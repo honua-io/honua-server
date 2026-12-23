@@ -382,11 +382,11 @@ public sealed class EndpointRegistryDriftTests
 
     // A helper such as `private static void MapQueryRoutes(RouteGroupBuilder group)` maps its routes
     // once for every group its callers pass in, so each caller's prefix yields a separate route.
-    private static IReadOnlyCollection<string> ResolveReceiverPrefixes(
+    private static List<string> ResolveReceiverPrefixes(
         CompilationUnitSyntax syntaxRoot,
         InvocationExpressionSyntax invocation,
         string? receiver,
-        IReadOnlyDictionary<string, string> groupPrefixes)
+        Dictionary<string, string> groupPrefixes)
     {
         if (receiver is null)
         {
