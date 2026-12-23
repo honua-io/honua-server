@@ -95,8 +95,7 @@ internal static class ScopedChangeFeedEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status403Forbidden, "Access to the requested layer is denied.");
         }
 
-        var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(ScopedChangeFeedEndpoints).FullName!);
-        return Results.Json(MapResponse(response, access.LayerSrid, logger), ScopedChangeFeedJsonContext.Default.ScopedChangeFeedApiResponse);
+        return Results.Json(MapResponse(response, access.LayerSrid), ScopedChangeFeedJsonContext.Default.ScopedChangeFeedApiResponse);
     }
 
     private static (ScopedChangeFeedRequest? Request, string? Error) BuildRequest(int layerId, IQueryCollection query)
@@ -158,11 +157,11 @@ internal static class ScopedChangeFeedEndpoints
             : (null, "Query parameter 'pageSize' must be a positive integer.");
     }
 
-    private static ScopedChangeFeedApiResponse MapResponse(ScopedChangeFeedResponse response, int? layerSrid, ILogger? logger)
+    private static ScopedChangeFeedApiResponse MapResponse(ScopedChangeFeedResponse response, int? layerSrid)
         => new()
         {
             Status = response.Status.ToString(),
-            Entries = response.Entries.Select(entry => MapEntry(entry, layerSrid, logger)).ToArray(),
+            Entries = response.Entries.Select(entry => MapEntry(entry, layerSrid)).ToArray(),
             NextCursor = response.NextCursor,
             HasMore = response.HasMore,
             ThroughGeneration = response.ThroughGeneration,
@@ -192,13 +191,13 @@ internal static class ScopedChangeFeedEndpoints
     private static int ParsePositiveIntOrDefault(string? raw, int fallback)
         => int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value > 0 ? value : fallback;
 
-    internal static ScopedChangeFeedApiEntry MapEntry(ScopedChangeEntry entry, int? layerSrid, ILogger? logger = null)
+    internal static ScopedChangeFeedApiEntry MapEntry(ScopedChangeEntry entry, int? layerSrid)
     {
         JsonElement? geometry = null;
         JsonElement? attributes = null;
         if (entry.Kind != ScopedChangeKind.Tombstone && entry.Feature is { } feature)
         {
-            var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, layerSrid, logger);
+            var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, layerSrid);
             geometry = ParseOptionalJson(enrichment.GeometryJson);
             attributes = ParseOptionalJson(enrichment.PropertiesJson);
         }

@@ -723,8 +723,7 @@ internal static partial class FeatureStreamEndpoints
                         filter,
                         snapshotId,
                         subscriptionId,
-                        baselineCursor,
-                        logger);
+                        baselineCursor);
                     if (projection is null)
                     {
                         continue;
@@ -874,11 +873,10 @@ internal static partial class FeatureStreamEndpoints
         StreamSubscriptionFilter filter,
         string snapshotId,
         string subscriptionId,
-        long baselineCursor,
-        ILogger logger)
+        long baselineCursor)
     {
         var objectId = feature.ObjectId ?? feature.Id;
-        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, layerSrid, logger);
+        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, layerSrid);
         var rawAttributes = FeatureStreamPublisher.ParseAttributes(enrichment.PropertiesJson);
 
         // Evaluate the subscription predicate against an insert-shaped envelope: the same
