@@ -2285,6 +2285,12 @@ internal static partial class SearchEndpoints
                 matches = CollectionsMeantBy(StacV2Lookups.LayerIndexName(matches[0].Snapshot, layerIndex), matches);
             }
 
+            if (!numericId.HasValue && matches.Length > 0)
+            {
+                StacV2Lookups.EnsureNameLeadsToOneOf(matches[0].Snapshot, matches, requestedId);
+                matches = StacV2Lookups.MeantByName(matches[0].Snapshot, matches, requestedId);
+            }
+
             if (numericId.HasValue && byStorage.Length == 0
                 && matches.Select(static m => m.Resource.Metadata.Id).Distinct(StringComparer.Ordinal).Skip(1).Any())
             {

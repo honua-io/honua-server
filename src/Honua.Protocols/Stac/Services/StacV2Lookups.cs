@@ -173,7 +173,15 @@ internal static class StacV2Lookups
             .ToArray();
         if (!numericId.HasValue)
         {
-            return SelectNamedStacResolution(matches);
+            var named = MeantByName(snapshot, matches, collectionId);
+            if (named.Length > 0)
+            {
+                return new StacPublicationResolution(named[0], null);
+            }
+
+            EnsureNameLeadsToOneOf(
+                snapshot, await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false), collectionId);
+            return default;
         }
 
         var index = LayerIndexName(snapshot, numericId.Value);
@@ -216,8 +224,18 @@ internal static class StacV2Lookups
         return [.. readable];
     }
 
-    private static StacPublicationResolution SelectNamedStacResolution(ResolvedStacPublication[] matches)
-        => matches.Length == 0 ? default : new StacPublicationResolution(matches[0], null);
+    internal static ResolvedStacPublication[] MeantByName(
+        MetadataV2GraphSnapshot snapshot, ResolvedStacPublication[] matches, string collectionId)
+        => Array.FindAll(matches, item => LayerValidationHelpers.NameLeadsTo(snapshot, item.Publication, collectionId));
+
+    internal static void EnsureNameLeadsToOneOf(
+        MetadataV2GraphSnapshot snapshot, ResolvedStacPublication[] readable, string collectionId)
+    {
+        if (readable.Length > 0 && MeantByName(snapshot, readable, collectionId).Length == 0)
+        {
+            LayerValidationHelpers.EnsureNameLeadsTo(snapshot, readable[0].Publication, collectionId);
+        }
+    }
 
     private static StacPublicationResolution SelectNumericStacResolution(
         ResolvedStacPublication[] matches,

@@ -382,7 +382,7 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
     [InlineData("/tiles/0/0/0/0.mvt")]
     public async Task StorageNumber_AnotherLayerBecomesPrimary_EveryProtocolFollowsWithoutAKeptResponse(string url)
     {
-        using var client = fixture.App.CreateAdminClient();
+        using var client = fixture.App.CreateClient();
         fixture.MakePrimary("pub-layer-0");
         var whole = await ReadBodyAsync(await client.GetAsync(url));
 
@@ -393,6 +393,37 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
 
             whole.Should().Contain(PublishedLayerScopeMatrixFixture.HiddenRow);
             narrowed.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow).And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
+        }
+        finally
+        {
+            fixture.MakePrimary("pub-layer-0");
+        }
+    }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.OgcApiTiles, TestProtocols.FeatureServer)]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [Endpoint("GET /tiles/{layerId}/tile.json")]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    [InlineData("/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0")]
+    [InlineData("/tiles/0/tile.json")]
+    [InlineData("/tiles/0/0/0/0.mvt")]
+    public async Task StorageNumber_AnotherLayerBecomesPrimary_KeptResponseIsNotReplayed(string url)
+    {
+        using var visitor = fixture.App.CreateClient();
+        fixture.MakePrimary("pub-layer-0");
+        await visitor.GetByteArrayAsync(url);
+        using var kept = await visitor.GetAsync(url);
+
+        fixture.MakePrimary("pub-layer-0-filtered");
+        try
+        {
+            using var fresh = await visitor.GetAsync(url);
+
+            kept.Headers.GetValues("Cache-Status").Should().ContainSingle().Which.Should().Contain("; hit");
+            fresh.Headers.GetValues("Cache-Status").Should().ContainSingle().Which.Should().NotContain("; hit");
+            (await fresh.Content.ReadAsByteArrayAsync()).Should().NotEqual(await kept.Content.ReadAsByteArrayAsync());
         }
         finally
         {

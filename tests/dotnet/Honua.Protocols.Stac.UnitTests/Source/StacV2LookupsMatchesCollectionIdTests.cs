@@ -214,7 +214,44 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
         read.Publication!.Value.Publication.Metadata.Id.Should().Be("stac-b", "the access check that follows then refuses it");
     }
 
-    private static DefaultHttpContext BuildTwoFilteredLayersContext(string? primaryService, bool primaryIsPublic = true)
+    [UnitTest]
+    public async Task SharedCollectionName_LayersWithDifferentFilters_LeadsToThePrimaryLayer()
+    {
+        var context = BuildTwoFilteredLayersContext(primaryService: "svc-b", sharedPath: "parcels-view");
+
+        var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
+        var searched = SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("parcels-view"));
+        var read = await StacV2Lookups.ResolveStacPublicationResultAsync(context, "parcels-view", CancellationToken.None);
+
+        searched.Targets.Should().ContainSingle().Which.Publication.Metadata.Id.Should().Be("stac-b");
+        read.Publication!.Value.Publication.Metadata.Id.Should().Be("stac-b");
+    }
+
+    [UnitTest]
+    public async Task SharedCollectionName_CallerMayNotReadThePrimaryLayer_NeverSelectsTheEntryOfAnotherLayer()
+    {
+        var context = BuildTwoFilteredLayersContext(primaryService: "svc-b", primaryIsPublic: false, sharedPath: "parcels-view");
+
+        var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
+        var search = () => SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("parcels-view"));
+        var read = await StacV2Lookups.ResolveStacPublicationResultAsync(context, "parcels-view", CancellationToken.None);
+
+        search.Should().Throw<PublishedLayerNotNamedException>();
+        read.Publication!.Value.Publication.Metadata.Id.Should().Be("stac-b", "the access check that follows then refuses it");
+    }
+
+    [UnitTest]
+    public async Task SharedCollectionName_NoPrimaryLayer_IsRefused()
+    {
+        var context = BuildTwoFilteredLayersContext(primaryService: null, sharedPath: "parcels-view");
+
+        var read = () => StacV2Lookups.ResolveStacPublicationResultAsync(context, "parcels-view", CancellationToken.None);
+
+        await read.Should().ThrowAsync<PublishedLayerNotNamedException>();
+    }
+
+    private static DefaultHttpContext BuildTwoFilteredLayersContext(
+        string? primaryService, bool primaryIsPublic = true, string? sharedPath = null)
     {
         var anonymousAccess = new AccessPolicy { AllowAnonymous = true };
         var graph = new TestMetadataV2GraphBuilder()
@@ -231,9 +268,13 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
         {
             Publications =
             [
-                .. graph.Publications.Select(static layer => layer.Metadata.Id.StartsWith("layer-", StringComparison.Ordinal)
-                    ? layer with { PermanentFilter = new MetadataV2PermanentFilter { Expression = $"part = '{layer.Metadata.Id}'" } }
-                    : layer),
+                .. graph.Publications.Select(layer => layer with
+                {
+                    Path = sharedPath ?? layer.Path,
+                    PermanentFilter = layer.Metadata.Id.StartsWith("layer-", StringComparison.Ordinal)
+                        ? new MetadataV2PermanentFilter { Expression = $"part = '{layer.Metadata.Id}'" }
+                        : layer.PermanentFilter,
+                }),
             ],
         };
         var services = new ServiceCollection()

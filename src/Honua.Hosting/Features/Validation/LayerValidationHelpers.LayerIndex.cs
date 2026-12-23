@@ -172,7 +172,7 @@ internal static partial class LayerValidationHelpers
         }
     }
 
-    private static bool NameLeadsTo(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication, string collectionId)
+    internal static bool NameLeadsTo(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication, string collectionId)
     {
         if (string.Equals(publication.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase))
         {

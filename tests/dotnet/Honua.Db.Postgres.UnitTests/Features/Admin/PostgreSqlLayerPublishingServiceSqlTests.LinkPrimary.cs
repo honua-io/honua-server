@@ -89,6 +89,24 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
+    public void BuildLinkedLayerMetadataV2Graph_NumberLeadsToNoneOfTheExistingLayers_NoLayerBecomesPrimary()
+    {
+        var graph = LinkIntoService(CreateLinkPrimaryGraph(MetadataV2LayerType.EsriFeatureLayer), "beta");
+        graph = graph with
+        {
+            Publications = graph.Publications.Select(p => p with
+            {
+                IsPrimary = false,
+                PermanentFilter = new MetadataV2PermanentFilter { Expression = $"zone = '{p.ServiceId}'" },
+            }).ToArray(),
+        };
+
+        var updated = LinkIntoService(graph, "gamma");
+
+        updated.Publications.Should().HaveCount(graph.Publications.Count + 1).And.OnlyContain(layer => !layer.IsPrimary);
+    }
+
+    [UnitTest]
     public void BuildLinkedLayerMetadataV2Graph_ExistingLayerNamesNoStorage_KeepsItsFilterAndPrimaryRole()
     {
         var filter = new MetadataV2PermanentFilter { Expression = "zone = 'R1'", Language = "geoservices-sql" };

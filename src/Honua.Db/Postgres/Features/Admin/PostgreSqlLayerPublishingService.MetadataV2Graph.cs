@@ -15,12 +15,13 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
-using Npgsql;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
 
@@ -479,30 +480,38 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .FirstOrDefault() is { } earliestId
            && string.Equals(earliestId, publication.Metadata.Id, StringComparison.Ordinal);
 
-    // The primary layer can have been deleted with its service. The oldest layer that is left takes its place before
-    // another one is added, so that the number of the dataset does not move to the new layer.
-    private static MetadataV2Graph WithPrimaryAmongExistingLayers(MetadataV2Graph graph, MetadataV2Object resource)
+    // The primary layer can have been deleted with its service. The oldest layer that the number of the dataset still leads
+    // to takes its place before another one is added. When it leads to none of several layers, no layer becomes primary, so
+    // that adding one never decides which rows the number shows.
+    private static (MetadataV2Graph Graph, bool AddedLayerIsPrimary) WithPrimaryAmongExistingLayers(
+        MetadataV2Graph graph, MetadataV2Object resource)
     {
-        var oldest = HasPrimaryPublication(graph, resource.Metadata.Id)
-            ? null
-            : graph.Publications
-                .Where(publication => string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal)
-                    && publication.PublicationType != MetadataV2LayerType.StacCollection
-                    && publication.IsRoutable(resource))
-                .OrderBy(static publication => publication.Metadata.CreatedAt ?? DateTimeOffset.MaxValue)
-                .ThenBy(static publication => publication.Metadata.Id, StringComparer.Ordinal)
-                .FirstOrDefault();
-        return oldest is null
-            ? graph
-            : graph with
+        if (HasPrimaryPublication(graph, resource.Metadata.Id))
+        {
+            return (graph, false);
+        }
+
+        var existing = graph.Publications
+            .Where(publication => string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal)
+                && publication.PublicationType != MetadataV2LayerType.StacCollection
+                && publication.IsRoutable(resource))
+            .OrderBy(static publication => publication.Metadata.CreatedAt ?? DateTimeOffset.MaxValue)
+            .ThenBy(static publication => publication.Metadata.Id, StringComparer.Ordinal)
+            .ToArray();
+        var number = SharedLayerName.SharedBy(
+            new MetadataV2GraphSnapshot(graph, "\"link-primary\"", DateTimeOffset.UtcNow), existing);
+        var primary = Array.Find(existing, number.Means);
+        return primary is null
+            ? (graph, existing.Length == 0)
+            : (graph with
             {
                 Publications =
                 [
-                    .. graph.Publications.Select(publication => ReferenceEquals(publication, oldest)
+                    .. graph.Publications.Select(publication => ReferenceEquals(publication, primary)
                         ? publication with { IsPrimary = true }
                         : publication),
                 ],
-            };
+            }, false);
     }
 
     private static IEnumerable<MetadataV2Layer> PrimaryPublications(MetadataV2Graph graph, string resourceId)
@@ -583,7 +592,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
         else
         {
-            graph = WithPrimaryAmongExistingLayers(graph, resource);
+            (graph, var addedLayerIsPrimary) = WithPrimaryAmongExistingLayers(graph, resource);
             var serviceLayerIndex = ResolvePublishedLayerIndex(
                 graph, (service.Metadata.Id, serviceName, null, null), (resource.Metadata.Id, binding.Metadata.Id));
             service = WithLayerIndexHighWater(service, serviceLayerIndex);
@@ -596,7 +605,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 BuildLayerGraphId("layer", layerId, storageScope?.ManagedLayerIds?.Contains(layerId) == true ? null : storageScope?.ConnectionId),
                 layerName,
                 MetadataV2LayerType.EsriFeatureLayer,
-                isPrimary: !HasPrimaryPublication(graph, resource.Metadata.Id),
+                isPrimary: addedLayerIsPrimary,
                 idPrefix: "pub",
                 enabled,
                 now);
