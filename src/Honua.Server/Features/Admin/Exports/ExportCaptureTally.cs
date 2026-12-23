@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Services;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -61,10 +62,22 @@ internal sealed class ExportCaptureTally(ExportFields fields, long expectedCount
         Measure(feature);
         if (FeatureCount % _thumbnailStride == 0 && _thumbnailFeatures.Count < ExportThumbnail.MaxFeatures)
         {
-            _thumbnailFeatures.Add(feature);
+            _thumbnailFeatures.Add(WithNumericDecimals(feature));
         }
 
         FeatureCount++;
+    }
+
+    private Feature WithNumericDecimals(Feature feature)
+    {
+        if (fields.ExactDecimals.Length == 0)
+        {
+            return feature;
+        }
+
+        var attributes = feature.Attributes.ToBuilder();
+        ExactDecimalAttributes.ReadAsNumbers(fields.ExactDecimals, attributes);
+        return feature with { Attributes = attributes.ToImmutable() };
     }
 
     // A rendered feature resolves to exactly one GeoParquet row through this value.

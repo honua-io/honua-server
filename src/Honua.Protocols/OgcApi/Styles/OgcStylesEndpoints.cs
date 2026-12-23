@@ -303,13 +303,24 @@ public static partial class OgcStylesEndpoints
         if (stylesheet.Diagnostics is { Count: > 0 })
         {
             context.Response.Headers["X-Style-Diagnostics"] =
-                string.Join(" | ", stylesheet.Diagnostics.Select(EncodeDiagnosticHeaderValue));
+                FormatDiagnosticHeader(stylesheet.Diagnostics);
         }
 
         var entityTag = stylesheet.CanonicalMapLibreJson is { Length: > 0 } canonical
             ? ServedStyleEntityTag.Of(stylesheet.StoredVersion, canonical)
             : null;
         return new VersionedTextResult(content, stylesheet.MediaType, entityTag);
+    }
+
+    internal static string FormatDiagnosticHeader(IReadOnlyList<string> diagnostics)
+    {
+        const string separator = " | ";
+        var encoded = diagnostics.Select(EncodeDiagnosticHeaderValue).ToArray();
+        var shown = DiagnosticHeaderLimit.CountThatFits(encoded, separator.Length);
+        return shown == encoded.Length
+            ? string.Join(separator, encoded)
+            : string.Join(separator, encoded.Take(shown).Append(
+                $"{(encoded.Length - shown).ToString(CultureInfo.InvariantCulture)} more diagnostics omitted"));
     }
 
     internal static string EncodeDiagnosticHeaderValue(string value)

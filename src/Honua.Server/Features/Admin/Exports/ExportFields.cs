@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Exports;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Services;
 
 namespace Honua.Server.Features.Admin.Exports;
@@ -13,6 +14,8 @@ namespace Honua.Server.Features.Admin.Exports;
 internal sealed record ExportFields
 {
     public required IReadOnlyList<ExportVersionField> Declared { get; init; }
+
+    public string[] ExactDecimals { get; init; } = [];
 
     public required ImmutableArray<string> Hidden { get; init; }
 
@@ -61,6 +64,7 @@ internal sealed record ExportFields
         return new ExportFields
         {
             Declared = declared,
+            ExactDecimals = ExactDecimalAttributes.FieldNames(visible),
             Hidden = hidden,
             TileFields = declared.Where(field => field.Public).Select(field => field.Name).ToList(),
             ParquetFields = parquetFields,

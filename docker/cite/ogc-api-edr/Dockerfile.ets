@@ -12,7 +12,7 @@ RUN git clone --filter=blob:none https://github.com/opengeospatial/ets-ogcapi-ed
 
 FROM eclipse-temurin:17-jre@sha256:13cc28a6cc72a38ce1f00c906be3580c1a3e604b8984d694f369a96742abc93b
 
-ARG ETS_COMMIT=88656db8e3f89a0a9e8da07953644a4831d150138f27f116d7105a639b82
+ARG ETS_COMMIT=88656db8e3f89a0a9e8da07953644a4831d15012
 
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin cite
 COPY --from=build /tmp/ets-aio.jar /opt/ets/ets-ogcapi-edr10-aio.jar
