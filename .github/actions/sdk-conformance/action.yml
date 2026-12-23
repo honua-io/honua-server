@@ -12,7 +12,7 @@ inputs:
   server-image:
     description: >
       Digest of a candidate server image, either sha256:... or a full reference that ends in one.
-      Empty uses the image in tests/sdk-conformance/server.lock.json.
+      Empty uses the image in tests/sdk-conformance/server.lock.json. The tier candidate requires it.
     required: false
     default: ''
   port:

@@ -1,0 +1,35 @@
+name: SDK Conformance Drift
+
+# Fails when an SDK repository pins a suite commit that lacks a change older than 14 days, or when the scenario
+# list and the required counts of an SDK disagree. A failed scheduled run files an issue (scheduled-failure-issues.yml).
+on:
+  schedule:
+    - cron: '23 10 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-conformance-drift
+  cancel-in-progress: true
+
+jobs:
+  pins:
+    name: Suite pins of the SDK repositories
+    if: ${{ github.repository == 'honua-io/honua-server' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Compare the pins with the suite
+        run: python3 tests/sdk-conformance/pin_drift.py

@@ -189,6 +189,231 @@
       "ticket": "https://github.com/honua-io/honua-server/issues/11876",
       "added": "2026-12-22",
       "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R08",
+      "transport": "geoservices-rest",
+      "parameters": {"srid": 3857},
+      "observations": ["sample0Vertices", "sample1Vertices", "sample2Vertices"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11929",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R08",
+      "transport": "geoservices-rest",
+      "parameters": {"srid": 26904},
+      "observations": ["sample0Vertices", "sample1Vertices", "sample2Vertices"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11929",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R09",
+      "transport": "ogc-features",
+      "observations": ["deletedCount", "remainingIdsSha256"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R09",
+      "transport": "odata",
+      "observations": ["deletedCount", "remainingIdsSha256"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R09",
+      "transport": "grpc",
+      "observations": ["deletedCount", "remainingIdsSha256"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R09",
+      "transport": "odata",
+      "observations": ["viewIdsSha256"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3131",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R09",
+      "transport": "grpc",
+      "observations": ["viewIdsSha256"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3131",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R10",
+      "transport": "odata",
+      "observations": ["polygonCount", "polygonIdsSha256"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3131",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R10",
+      "transport": "grpc",
+      "observations": ["polygonCount", "polygonIdsSha256"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3131",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R10",
+      "transport": "grpc",
+      "observations": ["idListCount", "idListIdsSha256"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11930",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R12",
+      "transport": "geoservices-rest",
+      "observations": ["layers"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3132",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R12",
+      "transport": "ogc-features",
+      "observations": ["layers"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3132",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R12",
+      "transport": "odata",
+      "observations": ["layers"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3132",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R12",
+      "transport": "grpc",
+      "observations": ["layers"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3132",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "W01",
+      "transport": "ogc-features",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "W01",
+      "transport": "odata",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "W01",
+      "transport": "grpc",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "W02",
+      "transport": "grpc",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "W03",
+      "transport": "grpc",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "W04",
+      "transport": "grpc",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3130",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "W04",
+      "transport": "replica-sync",
+      "observations": ["rejectedIds"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11928",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "W08",
+      "transport": "replica-sync",
+      "observations": ["clientStatus", "serverStatus", "finalServerStatus"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3134",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
+    },
+    {
+      "sdk": "js",
+      "scenario": "W09",
+      "transport": "geoservices-rest",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3133",
+      "added": "2026-12-22",
+      "expires": "2027-01-21"
     }
   ]
 }

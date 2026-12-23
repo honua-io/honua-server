@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -9,7 +9,8 @@
     {"id": 72004, "name": "zones_utm", "rowCount": 500},
     {"id": 72005, "name": "points_filtered", "rowCount": 600},
     {"id": 72006, "name": "editable", "rowCount": 100},
-    {"id": 72007, "name": "replica", "rowCount": 2500}
+    {"id": 72007, "name": "replica", "rowCount": 2500},
+    {"id": 72008, "name": "points_900", "rowCount": 900}
   ],
   "scenarios": [
     {
@@ -448,7 +449,7 @@
       "id": "R12",
       "title": "Discovery without admin rights",
       "tier": "pr",
-      "layers": ["points_50k", "points_100k", "edge", "zones_utm", "points_filtered", "editable", "replica"],
+      "layers": ["points_50k", "points_100k", "edge", "zones_utm", "points_filtered", "editable", "replica", "points_900"],
       "appliesTo": {
         "sdks": ["dotnet", "python", "js", "mobile"],
         "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
@@ -476,6 +477,10 @@
       "parameters": {
         "route": ["next-link", "redirect", "opened-address"]
       },
+      "exceptions": [
+        {"when": {"transport": "geoservices-rest", "route": "next-link"}, "reason": "The client asks for the next page by offset, and a reply has no next link"},
+        {"when": {"transport": "grpc", "route": "next-link"}, "reason": "The client asks for the next page by offset, and a reply has no next link"}
+      ],
       "steps": [
         "Configure the client with a credential for the first origin.",
         "Read one row from the first origin, then lead the client to a second origin by the given route.",
@@ -532,7 +537,7 @@
       "id": "R15",
       "title": "File sources honour the query",
       "tier": "pr",
-      "layers": ["points_50k"],
+      "layers": ["points_50k", "points_900"],
       "appliesTo": {
         "sdks": ["js", "python", "dotnet"],
         "transports": ["geoservices-rest", "geoparquet", "flatgeobuf"]
@@ -542,8 +547,8 @@
         "source": ["live", "geoparquet-export", "flatgeobuf-file"]
       },
       "steps": [
-        "Open the source: the live layer, a GeoParquet export of it, or a FlatGeobuf file of it.",
-        "Apply where, bbox, timeFrom, timeTo and orderBy from queries.combined. Both time bounds are inclusive.",
+        "Open the source: for live the layer points_50k, otherwise a GeoParquet or FlatGeobuf export of the layer points_900.",
+        "Apply where, bbox, timeFrom, timeTo and orderBy, for live from queries.combined and otherwise from queries.combinedInFile. Both time bounds are inclusive.",
         "For the JavaScript SDK, run this in a production bundle."
       ],
       "observations": {
@@ -551,8 +556,12 @@
         "orderedIdsSha256": {"type": "string", "description": "SHA-256 of the ids in returned order, as decimal text joined with commas"}
       },
       "assertions": [
-        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combined.count"}},
-        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combined.orderedIdsSha256"}}
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combined.count"}, "when": {"source": "live"}},
+        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combined.orderedIdsSha256"}, "when": {"source": "live"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}, "when": {"source": "geoparquet-export"}},
+        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}, "when": {"source": "geoparquet-export"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}, "when": {"source": "flatgeobuf-file"}},
+        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}, "when": {"source": "flatgeobuf-file"}}
       ]
     },
     {
@@ -815,6 +824,9 @@
       "parameters": {
         "key": ["supplied", "absent"]
       },
+      "exceptions": [
+        {"when": {"transport": "replica-sync", "key": "absent"}, "reason": "The server recognizes a repeated upload without a key, so a retry is safe and no outcome stays unknown"}
+      ],
       "steps": [
         "Add one row with a unique name through a proxy that drops the reply after the server commits.",
         "For key supplied, let the SDK retry or replay its queue. For key absent, use the call that sends no idempotency key.",

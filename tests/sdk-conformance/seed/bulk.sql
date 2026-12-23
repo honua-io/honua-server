@@ -7,7 +7,7 @@
 
 SET LOCAL honua.snapshot_load = 'on';
 
-DELETE FROM honua.features WHERE layer_id BETWEEN 72001 AND 72005;
+DELETE FROM honua.features WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id = 72008;
 
 INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 SELECT
@@ -83,5 +83,19 @@ SELECT
         'visibility', CASE WHEN n % 5 < 3 THEN 'public' ELSE 'hidden' END,
         'amount', (n * 17) % 100)
 FROM generate_series(1, 1000) AS n;
+
+-- The place of a row does not follow its time, so a filter on one never stands in for the other.
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+SELECT
+    728000000 + n,
+    72008,
+    ST_SetSRID(ST_MakePoint(-158.3 + 0.02 * (place % 30), 21.2 + 0.02 * (place / 30)), 4326),
+    jsonb_build_object(
+        'name', 'file point ' || n,
+        'category', 'group-' || (1 + n % 7),
+        'amount', (n * 7919) % 20,
+        'observed_at', to_char(TIMESTAMP '2026-01-01' + n * INTERVAL '8 hours', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
+FROM generate_series(1, 900) AS n
+CROSS JOIN LATERAL (SELECT (n * 71) % 900 AS place) AS cell;
 
 SET LOCAL honua.snapshot_load TO DEFAULT;

@@ -2,6 +2,8 @@
   "$schema": "./sdks.schema.json",
   "sdks": {
     "dotnet": {
+      "repository": "honua-io/honua-sdk-dotnet",
+      "requiredCases": {"pr": 171, "nightly": 179, "candidate": 179},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "read", "live"],
@@ -15,6 +17,8 @@
       "http2Transports": ["grpc"]
     },
     "python": {
+      "repository": "honua-io/honua-sdk-python",
+      "requiredCases": {"pr": 175, "nightly": 183, "candidate": 183},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "data-frame", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "data-frame", "read", "live"],
@@ -28,6 +32,8 @@
       "http2Transports": ["grpc"]
     },
     "js": {
+      "repository": "honua-io/honua-sdk-js",
+      "requiredCases": {"pr": 173, "nightly": 181, "candidate": 181},
       "readPaths": {
         "geoservices-rest": ["collect", "table", "dashboard-source", "read", "live"],
         "ogc-features": ["collect", "table", "dashboard-source", "read", "live"],
@@ -41,6 +47,8 @@
       "http2Transports": []
     },
     "mobile": {
+      "repository": "honua-io/honua-mobile",
+      "requiredCases": {"pr": 129, "nightly": 135, "candidate": 135},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "read", "live"],
         "ogc-features": ["collect", "stream", "read", "live"],

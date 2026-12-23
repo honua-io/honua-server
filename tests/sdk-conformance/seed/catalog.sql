@@ -6,7 +6,7 @@
 -- credentials can run every scenario that does not test credentials.
 
 DELETE FROM honua.service_layers WHERE service_name = 'sdk_conformance';
-DELETE FROM honua.layers WHERE layer_id BETWEEN 72001 AND 72007;
+DELETE FROM honua.layers WHERE layer_id BETWEEN 72001 AND 72008;
 
 INSERT INTO honua.services (
     service_name, description, srid, supported_formats, capabilities, service_extent, metadata)
@@ -45,13 +45,14 @@ FROM (VALUES
     (72004, 'zones_utm',       'Square zones stored in a projected coordinate system',             'Polygon', 26904, NULL),
     (72005, 'points_filtered', 'Points behind a permanent layer filter',                           'Point', 4326, NULL),
     (72006, 'editable',        'Editable points with attachments',                                 'Point', 4326, NULL),
-    (72007, 'replica',         'Points available for offline synchronization',                     'Point', 4326, NULL)
+    (72007, 'replica',         'Points available for offline synchronization',                     'Point', 4326, NULL),
+    (72008, 'points_900',      'Points that fit in one exported file',                             'Point', 4326, 'observed_at')
 ) AS layer(layer_id, layer_name, description, geometry_type, srid, temporal_column);
 
 INSERT INTO honua.service_layers (service_name, layer_id, layer_order)
 SELECT 'sdk_conformance', layer_id, layer_id - 72001
 FROM honua.layers
-WHERE layer_id BETWEEN 72001 AND 72007;
+WHERE layer_id BETWEEN 72001 AND 72008;
 
 INSERT INTO honua.layer_fields (layer_id, field_name, field_type, field_order, max_length, nullable, description)
 SELECT
@@ -102,5 +103,11 @@ FROM (VALUES
     ( 3, 72007, 'name',          'String',   64,   false, 'Name'),
     ( 4, 72007, 'status',        'String',   32,   false, 'Text value changed by edits'),
     ( 5, 72007, 'amount',        'Integer',  NULL, false, 'Whole number used for sums'),
-    ( 6, 72007, 'shape',         'Geometry', NULL, true,  'Geometry')
+    ( 6, 72007, 'shape',         'Geometry', NULL, true,  'Geometry'),
+    ( 1, 72008, 'objectid',      'Integer',  NULL, false, 'Object id'),
+    ( 2, 72008, 'name',          'String',   64,   false, 'Name'),
+    ( 3, 72008, 'category',      'String',   32,   false, 'One of seven groups'),
+    ( 4, 72008, 'amount',        'Integer',  NULL, false, 'Whole number that several rows share'),
+    ( 5, 72008, 'observed_at',   'DateTime', NULL, false, 'Observation time'),
+    ( 6, 72008, 'shape',         'Geometry', NULL, true,  'Geometry')
 ) AS field(position, layer_id, field_name, field_type, max_length, nullable, description);
