@@ -163,19 +163,18 @@ public static class MetadataV2GraphSnapshotExtensions
     public static IEnumerable<MetadataV2Layer> LayersServedThrough(
         this MetadataV2GraphSnapshot snapshot,
         MetadataV2Service service,
-        string protocol,
-        string? tenantId)
+        (string Protocol, string? TenantId) request)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(service);
         return snapshot.PublicationsForService(service.Metadata.Id)
             .Where(publication => publication.LayerIndex.HasValue
-                && snapshot.IsRoutable(publication, protocol)
+                && snapshot.IsRoutable(publication, request.Protocol)
                 && MetadataV2TenantVisibility.IsVisibleToTenant(
-                    publication, snapshot.ResolveResource(publication), service, tenantId))
+                    publication, snapshot.ResolveResource(publication), service, request.TenantId))
             .GroupBy(static publication => publication.LayerIndex)
             .Select(sameLayer => sameLayer
-                .OrderByDescending(publication => ServiceProtocols.IsPreferredPublicationType(protocol, publication.PublicationType))
+                .OrderByDescending(publication => ServiceProtocols.IsPreferredPublicationType(request.Protocol, publication.PublicationType))
                 .ThenByDescending(static publication => publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer)
                 .ThenBy(static publication => publication.Metadata.Id, StringComparer.Ordinal)
                 .First());

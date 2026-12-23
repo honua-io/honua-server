@@ -57,7 +57,7 @@ public sealed class LayersServedThroughTests
             Resources = [new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "dataset", Name = "dataset" } }],
             Publications = publications
         }, "layers-served-through", DateTimeOffset.UnixEpoch);
-        return snapshot.LayersServedThrough(Service, protocol, tenantId: null).Select(static layer => layer.Metadata.Id);
+        return snapshot.LayersServedThrough(Service, (protocol, null)).Select(static layer => layer.Metadata.Id);
     }
 
     private static MetadataV2Layer Layer(string id, MetadataV2LayerType type, int layerIndex = 0) => new()

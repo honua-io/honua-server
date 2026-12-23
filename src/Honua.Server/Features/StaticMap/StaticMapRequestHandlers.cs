@@ -721,7 +721,7 @@ internal static partial class StaticMapEndpoints
         HttpContext context)
     {
         foreach (var publication in snapshot.LayersServedThrough(
-                     service, MetadataV2ServiceProtocols.MapServer, TenantScopeHelpers.ResolveRequestTenantId(context)))
+                     service, (MetadataV2ServiceProtocols.MapServer, TenantScopeHelpers.ResolveRequestTenantId(context))))
         {
             var resource = snapshot.ResolveResource(publication)!;
             var geometryType = resource.ReadGeometryType();

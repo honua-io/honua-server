@@ -11,5 +11,5 @@ internal static class MapServerPublicationResolver
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service service,
         string? tenantId = null)
-        => [.. snapshot.LayersServedThrough(service, ServiceProtocols.MapServer, tenantId)];
+        => [.. snapshot.LayersServedThrough(service, (ServiceProtocols.MapServer, tenantId))];
 }
