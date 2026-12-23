@@ -23,6 +23,7 @@ Honua implements the modern OGC API family — Features, Maps, Tiles, Coverages,
 | Maps | `GET /ogc/maps/openapi.json` |
 | Tiles | `GET /ogc/tiles/openapi.json` |
 | Coverages | `GET /ogc/coverages/openapi.json` and `GET /ogc/coverages/api` |
+| EDR (Preview) | `GET /edr/openapi.json` |
 | Processes | `GET /ogc/processes/openapi.json` |
 | Styles | `GET /ogc/styles/openapi.json` |
 | Records | `GET /ogc/records/openapi.json` |

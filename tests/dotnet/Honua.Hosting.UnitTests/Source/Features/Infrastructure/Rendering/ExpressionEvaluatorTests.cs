@@ -44,6 +44,51 @@ public class ExpressionEvaluatorTests
         result.Should().BeNull();
     }
 
+    public static TheoryData<object, string> NumberSpellings => new()
+    {
+        { 12.00m, "12" },
+        { 12.50m, "12.5" },
+        { 9007199254740993m, "9007199254740993" },
+        { 0.00001d, "0.00001" },
+        { 10000000f, "10000000" },
+        { 0.1f, "0.1" },
+        { 12, "12" }
+    };
+
+    [UnitTheory]
+    [MemberData(nameof(NumberSpellings))]
+    public void Evaluate_ToString_SpellsNumbersAsMapLibreClientsDo(object stored, string expected)
+    {
+        var props = Props(("code", stored));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse("""["to-string", ["get", "code"]]"""), props, _noZoom)
+            .Should().Be(expected);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["==", ["get", "code"], "{{expected}}"]"""), props, _noZoom)
+            .Should().Be(true);
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["match", ["get", "code"], "{{expected}}", "hit", "miss"]"""), props, _noZoom)
+            .Should().Be("hit");
+    }
+
+    public static TheoryData<object, string> StoredSpellings => new() { { 12.00m, "12.00" }, { 0.00005d, "5E-05" } };
+
+    [UnitTheory]
+    [MemberData(nameof(StoredSpellings))]
+    public void Evaluate_NumberNamedByItsStoredSpelling_StillMatches(object stored, string label)
+    {
+        var props = Props(("code", stored));
+
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["match", ["to-string", ["get", "code"]], "{{label}}", "hit", "miss"]"""), props, _noZoom)
+            .Should().Be("hit");
+        ExpressionEvaluator.Evaluate(MapLibreExpressionParser.Parse($$"""["==", ["to-string", ["get", "code"]], "{{label}}"]"""), props, _noZoom)
+            .Should().Be(true);
+    }
+
+    [UnitTest]
+    public void Evaluate_TextCodesThatDifferOnlyInTrailingZeros_StayDistinct()
+        => ExpressionEvaluator.Evaluate(
+            MapLibreExpressionParser.Parse("""["match", ["to-string", ["get", "code"]], "1.1", "hit", "miss"]"""), Props(("code", "1.10")), _noZoom)
+            .Should().Be("miss");
+
     [UnitTest]
     public void Evaluate_HasExpression_ReturnsTrueWhenPresent()
     {

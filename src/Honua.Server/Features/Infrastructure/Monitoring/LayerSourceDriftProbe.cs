@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Admin.Services;
 
@@ -21,6 +22,8 @@ internal sealed record LayerSourceDriftScanResult(IReadOnlyList<LayerSourceDrift
     public bool Truncated { get; init; }
 
     public int FailedLayerChecks { get; init; }
+
+    public IReadOnlyList<int> UncheckedLayerIds { get; init; } = [];
 }
 
 internal interface ILayerSourceDriftProbe
@@ -30,9 +33,13 @@ internal interface ILayerSourceDriftProbe
 
 internal sealed class LayerValidationSourceDriftProbe(
     IMetadataV2GraphProvider graphProvider,
-    LayerValidationService validationService) : ILayerSourceDriftProbe
+    LayerValidationService validationService,
+    LayerSourceDriftSweep sweep) : ILayerSourceDriftProbe
 {
     internal const int MaxLayersPerPass = 200;
+
+    internal static readonly TimeSpan PassTimeLimit = TimeSpan.FromSeconds(20);
+    internal static readonly TimeSpan LayerTimeLimit = TimeSpan.FromSeconds(10);
 
     private static readonly HashSet<string> DriftCheckCodes = new(StringComparer.Ordinal)
     {
@@ -47,61 +54,104 @@ internal sealed class LayerValidationSourceDriftProbe(
     public async Task<LayerSourceDriftScanResult> ScanAsync(CancellationToken cancellationToken)
     {
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var layerIds = snapshot.Index.StorageBindingsByStorageLayerId.Keys
-            .OrderBy(static id => id)
-            .ToArray();
-        var truncated = layerIds.Length > MaxLayersPerPass;
-        var limit = Math.Min(layerIds.Length, MaxLayersPerPass);
+        var bindings = snapshot.Index.StorageBindingsByStorageLayerId;
+        var layerIds = bindings.Keys.Order().ToArray();
 
-        var drifted = new List<LayerSourceDriftEntry>();
-        var failedChecks = 0;
-
-        for (var i = 0; i < limit; i++)
+        // A caller that arrives during another caller's pass reads the results so far instead of queueing behind it.
+        if (sweep.TryBeginPass())
         {
-            var entry = await InspectLayerAsync(layerIds[i], cancellationToken).ConfigureAwait(false);
-            if (entry.Failed)
+            try
             {
-                failedChecks++;
+                sweep.ForgetLayersExcept(bindings.Keys.ToHashSet());
+                await InspectNextLayersAsync(layerIds, bindings, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                sweep.EndPass();
+            }
+        }
+
+        return sweep.Summarize(layerIds);
+    }
+
+    private async Task InspectNextLayersAsync(
+        int[] layerIds,
+        IReadOnlyDictionary<int, MetadataV2StorageBinding> bindings,
+        CancellationToken cancellationToken)
+    {
+        using var passLimit = new CancellationTokenSource(PassTimeLimit, sweep.Clock);
+        using var pass = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, passLimit.Token);
+        var inspected = 0;
+        foreach (var layerId in sweep.LeastRecentlyInspectedFirst(layerIds))
+        {
+            var connectionId = bindings[layerId].ConnectionId;
+            if (sweep.IsAwaitingRetry(connectionId))
+            {
+                sweep.RecordSkipped(layerId);
                 continue;
             }
 
-            if (entry.Drift is { } drift)
+            if (inspected == MaxLayersPerPass)
             {
-                drifted.Add(drift);
+                continue;
             }
-        }
 
-        return new LayerSourceDriftScanResult(drifted)
-        {
-            Truncated = truncated,
-            FailedLayerChecks = failedChecks,
-        };
+            var check = await InspectLayerAsync(layerId, connectionId, pass.Token).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (passLimit.IsCancellationRequested && !check.Conclusive)
+            {
+                return;
+            }
+
+            sweep.RecordInspection(layerId, check);
+            inspected++;
+        }
     }
 
-    private async Task<(LayerSourceDriftEntry? Drift, bool Failed)> InspectLayerAsync(
+    private async Task<LayerSourceDriftCheck> InspectLayerAsync(
         int storageLayerId,
-        CancellationToken cancellationToken)
+        string? connectionId,
+        CancellationToken passToken)
     {
+        using var layerLimit = new CancellationTokenSource(LayerTimeLimit, sweep.Clock);
+        using var layer = CancellationTokenSource.CreateLinkedTokenSource(passToken, layerLimit.Token);
         try
         {
-            var validation = await validationService.ValidateLayerAsync(storageLayerId, cancellationToken)
+            var validation = await validationService.ValidateLayerAsync(storageLayerId, layer.Token)
                 .ConfigureAwait(false);
             if (!validation.IsValid || validation.Resource is null)
             {
-                return (null, false);
+                return LayerSourceDriftCheck.NoDrift;
             }
 
-            return (ToDriftEntry(validation.Resource), false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
+            if (HasError(validation.Resource, LayerValidationService.ConnectionCheckCode))
+            {
+                sweep.PostponeConnection(connectionId);
+                return LayerSourceDriftCheck.Inconclusive;
+            }
+
+            if (HasError(validation.Resource, LayerValidationService.TableDiscoveryCheckCode))
+            {
+                return LayerSourceDriftCheck.Inconclusive;
+            }
+
+            return new LayerSourceDriftCheck(ToDriftEntry(validation.Resource));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return (null, true);
+            if (layerLimit.IsCancellationRequested)
+            {
+                sweep.PostponeConnection(connectionId);
+            }
+
+            return LayerSourceDriftCheck.Inconclusive;
         }
     }
+
+    private static bool HasError(LayerValidationResponse response, string code)
+        => response.Checks.Any(check =>
+            string.Equals(check.Severity, "error", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(check.Code, code, StringComparison.Ordinal));
 
     private static LayerSourceDriftEntry? ToDriftEntry(LayerValidationResponse response)
     {

@@ -2700,7 +2700,7 @@
                 }
               },
               "X-Sld-Diagnostics": {
-                "description": "JSON-encoded array of SldConversionDiagnostic entries; only present when X-Sld-Diagnostic-Count > 0.",
+                "description": "JSON-encoded array of SldConversionDiagnostic entries; only present when X-Sld-Diagnostic-Count > 0. Holds the first entries that fit in 4 KiB, so it can list fewer than the count.",
                 "schema": {
                   "type": "string"
                 }

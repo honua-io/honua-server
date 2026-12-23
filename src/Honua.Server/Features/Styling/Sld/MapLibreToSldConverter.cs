@@ -139,14 +139,14 @@ internal static class MapLibreToSldConverter
         var mark = new XElement(Sld + "Mark",
             new XElement(Sld + "WellKnownName", "circle"));
 
-        var fillColor = TryGetLiteralString(layer, "circle-color", diagnostics);
+        var fillColor = TryGetLiteralColor(layer, "circle-color", diagnostics);
         var fillOpacity = TryGetLiteralNumber(layer, "circle-opacity", diagnostics);
         if (fillColor != null || fillOpacity.HasValue)
         {
             mark.Add(BuildFill(fillColor, fillOpacity));
         }
 
-        var strokeColor = TryGetLiteralString(layer, "circle-stroke-color", diagnostics);
+        var strokeColor = TryGetLiteralColor(layer, "circle-stroke-color", diagnostics);
         var strokeOpacity = TryGetLiteralNumber(layer, "circle-stroke-opacity", diagnostics);
         var strokeWidth = TryGetLiteralNumber(layer, "circle-stroke-width", diagnostics);
         if (strokeColor != null || strokeOpacity.HasValue || strokeWidth.HasValue)
@@ -166,7 +166,7 @@ internal static class MapLibreToSldConverter
 
     private static void AddLineSymbolizer(XElement rule, MapLibreStyleLayer layer, List<SldConversionDiagnostic> diagnostics)
     {
-        var color = TryGetLiteralString(layer, "line-color", diagnostics);
+        var color = TryGetLiteralColor(layer, "line-color", diagnostics);
         var opacity = TryGetLiteralNumber(layer, "line-opacity", diagnostics);
         var width = TryGetLiteralNumber(layer, "line-width", diagnostics);
         var dashArray = TryGetLiteralNumberArray(layer, "line-dasharray", diagnostics);
@@ -180,9 +180,9 @@ internal static class MapLibreToSldConverter
 
     private static void AddPolygonSymbolizer(XElement rule, MapLibreStyleLayer layer, List<SldConversionDiagnostic> diagnostics)
     {
-        var fillColor = TryGetLiteralString(layer, "fill-color", diagnostics);
+        var fillColor = TryGetLiteralColor(layer, "fill-color", diagnostics);
         var fillOpacity = TryGetLiteralNumber(layer, "fill-opacity", diagnostics);
-        var outlineColor = TryGetLiteralString(layer, "fill-outline-color", diagnostics);
+        var outlineColor = TryGetLiteralColor(layer, "fill-outline-color", diagnostics);
 
         var symbolizer = new XElement(Sld + "PolygonSymbolizer",
             BuildFill(fillColor, fillOpacity));
@@ -240,7 +240,7 @@ internal static class MapLibreToSldConverter
         List<SldConversionDiagnostic> diagnostics)
     {
         var mark = new XElement(Sld + "Mark", new XElement(Sld + "WellKnownName", markName));
-        var iconColor = TryGetLiteralString(layer, "icon-color", diagnostics);
+        var iconColor = TryGetLiteralColor(layer, "icon-color", diagnostics);
         var iconOpacity = TryGetLiteralNumber(layer, "icon-opacity", diagnostics);
         if (iconColor != null || iconOpacity.HasValue)
         {
@@ -437,14 +437,14 @@ internal static class MapLibreToSldConverter
     // fill-opacity in the SLD <Fill> rather than dropped; otherwise it round-trips as 1.0.
     private static XElement? BuildTextFill(MapLibreStyleLayer layer, List<SldConversionDiagnostic> diagnostics)
     {
-        var textColor = TryGetLiteralString(layer, "text-color", diagnostics);
+        var textColor = TryGetLiteralColor(layer, "text-color", diagnostics);
         var textOpacity = TryGetLiteralNumber(layer, "text-opacity", diagnostics);
         return !string.IsNullOrEmpty(textColor) || textOpacity.HasValue ? BuildFill(textColor, textOpacity) : null;
     }
 
     private static XElement? BuildHalo(MapLibreStyleLayer layer, List<SldConversionDiagnostic> diagnostics)
     {
-        var haloColor = TryGetLiteralString(layer, "text-halo-color", diagnostics);
+        var haloColor = TryGetLiteralColor(layer, "text-halo-color", diagnostics);
         var haloWidth = TryGetLiteralNumber(layer, "text-halo-width", diagnostics);
         if (!haloWidth.HasValue && string.IsNullOrEmpty(haloColor))
         {
@@ -469,6 +469,7 @@ internal static class MapLibreToSldConverter
         return new XElement(Sld + "Label", textField);
     }
 
+    // SLD writes a colour only as #rrggbb, with any transparency in the matching opacity parameter.
     private static (string? Color, double? Opacity) NormalizeSldColor(string? color, double? opacity)
     {
         if (string.IsNullOrEmpty(color))
@@ -477,12 +478,10 @@ internal static class MapLibreToSldConverter
         }
 
         var trimmed = color.Trim();
-        var needsConversion = trimmed.StartsWith("rgb", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("hsl", StringComparison.OrdinalIgnoreCase)
-            || (trimmed.StartsWith('#') && trimmed.Length is 5 or 9);
-        if (!needsConversion || !StyleJsonUtilities.TryParseMapLibreColor(trimmed, out var parsed))
+        var isSldColor = trimmed.StartsWith('#') && trimmed.Length == 7;
+        if (isSldColor || !StyleJsonUtilities.TryParseMapLibreColor(trimmed, out var parsed))
         {
-            return (color, opacity);
+            return (trimmed, opacity);
         }
 
         var hex = string.Create(CultureInfo.InvariantCulture, $"#{parsed.R:x2}{parsed.G:x2}{parsed.B:x2}");
@@ -619,6 +618,13 @@ internal static class MapLibreToSldConverter
         var lhs = expression.Items[1];
         var rhs = expression.Items[2];
 
+        // SLD equality ignores whether the attribute holds text or a number; its ordering does not.
+        var isEquality = predicateName is "PropertyIsEqualTo" or "PropertyIsNotEqualTo";
+        if (isEquality && lhs.Items is [{ StringValue: "to-string" }, var convertedProperty])
+        {
+            lhs = convertedProperty;
+        }
+
         if (!TryExtractPropertyName(lhs, out var propertyName))
         {
             diagnostics.Add(Warn(
@@ -694,6 +700,21 @@ internal static class MapLibreToSldConverter
         diagnostics.Add(Warn(
             key,
             $"Property '{key}' is a non-literal expression and was omitted from SLD output.",
+            layer.Id));
+        return null;
+    }
+
+    private static string? TryGetLiteralColor(MapLibreStyleLayer layer, string key, List<SldConversionDiagnostic> diagnostics)
+    {
+        var color = TryGetLiteralString(layer, key, diagnostics);
+        if (string.IsNullOrEmpty(color) || StyleJsonUtilities.TryParseMapLibreColor(color, out _))
+        {
+            return color;
+        }
+
+        diagnostics.Add(Warn(
+            key,
+            $"Property '{key}' is not a colour SLD can express and was omitted from SLD output.",
             layer.Id));
         return null;
     }
