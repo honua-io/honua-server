@@ -280,7 +280,7 @@ public sealed class Wfs20TransactionRegressionTests
         return (context.Response.StatusCode, await reader.ReadToEndAsync());
     }
 
-    private static IFeatureReader CreateFeatureReader(IReadOnlyDictionary<(int LayerId, long ObjectId), Feature> rows)
+    private static IFeatureReader CreateFeatureReader(Dictionary<(int LayerId, long ObjectId), Feature> rows)
     {
         var reader = Substitute.For<IFeatureReader>();
         reader.GetAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
