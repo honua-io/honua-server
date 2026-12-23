@@ -784,7 +784,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 }
             }
 
-            if (!ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && IsTransientAwsException(ex))
+            if (EcsTaskDefinitionRevision.IsRevisionArn(spec.DesiredRevision) && IsTransientAwsException(ex))
             {
                 throw new DeployProviderTransientException("ECS/ALB submission hit a transient AWS error.", ex);
             }

@@ -114,7 +114,15 @@ internal sealed partial class AwsEcsAlbDeployBackend
             .ConfigureAwait(false);
         if (health.HealthyCount >= context.DesiredCount)
         {
-            await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await EnsureAlarmAdmissionAsync(spec, cancellationToken).ConfigureAwait(false);
+            }
+            catch (DeployAdmissionBlockedException ex)
+            {
+                return ObserveBoundedWait(context.Operation, ZeroTrafficWaitingObservation(context, ex.Message));
+            }
+
             var share = context.DesiredCanaryWeight ?? 100;
             await SetCanaryShareAsync(context.Target, share, cancellationToken).ConfigureAwait(false);
             return new DeployObservation
@@ -126,14 +134,21 @@ internal sealed partial class AwsEcsAlbDeployBackend
             };
         }
 
-        return ObserveBoundedWait(context.Operation, new DeployObservation
+        return ObserveBoundedWait(
+            context.Operation,
+            ZeroTrafficWaitingObservation(context, "ECS candidate is waiting for healthy load balancer targets before taking traffic."));
+    }
+
+    private static DeployObservation ZeroTrafficWaitingObservation(ZeroTrafficObservationContext context, string message)
+        => new()
         {
-            Status = spec.TrafficExposedAt is null ? WorkflowOperationStatus.Submitted : WorkflowOperationStatus.Reconciling,
+            Status = context.Operation.Deploy!.TrafficExposedAt is null
+                ? WorkflowOperationStatus.Submitted
+                : WorkflowOperationStatus.Reconciling,
             ProviderOperationId = context.Operation.ProviderOperationId,
             ObservedRevision = context.PrimaryRevision,
-            Message = "ECS candidate is waiting for healthy load balancer targets before taking traffic."
-        });
-    }
+            Message = message
+        };
 
     private sealed record ZeroTrafficObservationContext
     {

@@ -6,6 +6,8 @@ using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -175,5 +177,47 @@ public sealed partial class AwsEcsAlbDeployBackendTests
 
         observation.RollbackRecommended.Should().BeTrue();
         observation.Status.Should().Be(WorkflowOperationStatus.Submitted);
+    }
+
+    [UnitTest]
+    public async Task ObserveAsync_ZeroTaskCandidateHealthyButAlarmBlockedPastLimit_RecommendsRollback()
+    {
+        var parameters = CanaryParameters();
+        parameters[AwsEcsAlbDeployBackend.ServiceUnsettledSinceParameterKey] =
+            DateTimeOffset.UtcNow.AddMinutes(-31).ToString("O", CultureInfo.InvariantCulture);
+        var albClient = new StubAwsAlbClient { TargetHealth = HealthyTargets(2) };
+        await SetCanaryShareAsync(albClient, 0);
+        var ecsClient = new StubAwsEcsClient { ServiceState = ConvergedServiceState(TaskDefArn) };
+        var admission = Substitute.For<IAwsDeploymentAlarmAdmission>();
+        admission.GetBlockingReasonAsync("prod-ecs", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<string?>("Deployment alarm admission is blocked."));
+        var backend = new AwsEcsAlbDeployBackend(
+            new AwsEcsAlbDeployClients(albClient, ecsClient),
+            NullLogger<AwsEcsAlbDeployBackend>.Instance,
+            alarmAdmission: admission);
+        var operation = CreateOperation(
+            currentRevision: PreviousTaskDefArn,
+            parameters: parameters,
+            status: WorkflowOperationStatus.Submitted);
+
+        var observation = await backend.ObserveAsync(operation);
+
+        observation.RollbackRecommended.Should().BeTrue();
+        observation.Status.Should().Be(WorkflowOperationStatus.Submitted);
+        CanaryShare(albClient).Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task StartAsync_TransientEcsErrorOnNonArnNonDigestRevision_ReturnsSanitizedFailureInsteadOfDeferring()
+    {
+        var ecsClient = new StubAwsEcsClient { DescribeException = ThrottledElbError() };
+        var backend = CreateBackend(ecsClient: ecsClient);
+
+        var submission = await backend.StartAsync(CreateOperation(
+            desiredRevision: "honua-api:floating",
+            currentRevision: PreviousTaskDefArn,
+            parameters: CanaryParameters()));
+
+        submission.Status.Should().Be(WorkflowOperationStatus.Failed);
     }
 }
