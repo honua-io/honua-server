@@ -27,7 +27,7 @@ metrics, metric filters, or a sidecar.
   omits the health-metric sampler so only the legacy `Heartbeat` datum is emitted
 
 A replica that is not ready while another one speaks for the stack publishes only what the other cannot see, at most
-once every 60 seconds: `MigrationFailed` when its own migrations failed, and the outcomes of its own alert
+once every 30 seconds: `MigrationFailed` when its own migrations failed, and the outcomes of its own alert
 deliveries. The stack counts as ready for 90 seconds after the last report of a ready replica, so `ReadinessHealthy`
 turns `0` about 90 seconds after the last ready replica stops being ready. When the database is unavailable, it
 turns `0` as soon as a replica finds itself not ready.

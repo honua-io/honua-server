@@ -311,7 +311,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     {
         var failedChecks = _alertDeliverySinksSample.Findings.ToLookup(static finding => finding.Subject.Channel);
         var deliveringChannels = (source.ReadAlertDeliveryHealth()?.Channels ?? [])
-            .Where(channel => channel.Status == AlertDeliverySinkHealthStatus.Healthy
+            .Where(channel => channel is { LastSuccessAt: not null, ConsecutiveFailureCount: 0 }
                 && failedChecks[channel.ChannelType.ToString()].All(failed => channel.LastSuccessAt > failed.DetectedAt))
             .Select(static channel => channel.ChannelType)
             .ToHashSet();

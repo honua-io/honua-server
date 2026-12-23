@@ -618,11 +618,13 @@ public sealed class OpsSelfChecksTests
 
         Assert.Equal(open, Assert.Single(await checks.EvaluateAsync()));
 
+        tracker.RecordFailure(AlertChannelType.AwsSns, clock.GetUtcNow(), "503");
+        tracker.RecordFailure(AlertChannelType.AwsSns, clock.GetUtcNow(), "503");
         tracker.RecordSuccess(AlertChannelType.AwsSns, clock.GetUtcNow());
         source.AlertDeliveryHealth = tracker.GetSnapshot();
         clock.Advance(TimeSpan.FromMinutes(5));
 
-        Assert.Empty(await checks.EvaluateAsync());
+        Assert.DoesNotContain(await checks.EvaluateAsync(), finding => finding.Rule == OpsSelfChecks.AlertSinkUnhealthyRule);
     }
 
     [UnitTest]

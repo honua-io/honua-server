@@ -13,8 +13,8 @@ internal sealed class OpsHeartbeatCoordinator(
     IOpsHeartbeatPublisher publisher,
     IServiceScopeFactory? scopeFactory = null)
 {
-    // Short enough that an alarm period of one minute always holds a report from a task without a database.
-    internal static readonly TimeSpan ReportIntervalWithoutDatabase = TimeSpan.FromSeconds(30);
+    // Short enough that an alarm period of one minute always holds a report from a task that speaks for itself.
+    internal static readonly TimeSpan OwnReportInterval = TimeSpan.FromSeconds(30);
 
     private const string ReadyMarkerOwner = "ready";
     private const int ReadyMarkerAttempts = 3;
@@ -113,10 +113,10 @@ internal sealed class OpsHeartbeatCoordinator(
                 await ReleaseLeaseOnFailureAsync(target.LeaseKey, async () =>
                     await PublishNotReadyAsync(target.StackName, sampler, limit.Token).ConfigureAwait(false)).ConfigureAwait(false);
                 break;
-            case NotReadyScope.TaskWithoutDatabase when IsReportDue(ReportIntervalWithoutDatabase):
+            case NotReadyScope.TaskWithoutDatabase when IsOwnReportDue():
                 await PublishNotReadyAsync(target.StackName, sampler, limit.Token).ConfigureAwait(false);
                 break;
-            case NotReadyScope.TaskOnly when IsReportDue(ReportWindow):
+            case NotReadyScope.TaskOnly when IsOwnReportDue():
                 await publisher.PublishAsync(target.StackName, sampler.SampleThisTaskOnly(), limit.Token).ConfigureAwait(false);
                 _notReadyReportedAt = Clock.GetUtcNow();
                 break;
@@ -164,7 +164,7 @@ internal sealed class OpsHeartbeatCoordinator(
         _notReadyReportedAt = Clock.GetUtcNow();
     }
 
-    private bool IsReportDue(TimeSpan interval) => !(Clock.GetUtcNow() - _notReadyReportedAt < interval);
+    private bool IsOwnReportDue() => !(Clock.GetUtcNow() - _notReadyReportedAt < OwnReportInterval);
 
     // Every ready task marks under one shared owner, so any of them can extend the marker.
     // A task that is not ready can hold it for a moment while it looks for a ready one.

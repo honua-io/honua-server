@@ -267,11 +267,28 @@ public sealed class OpsHeartbeatHealthMetricsTests
         await replica.PublishAsync("honua-stack");
         await replica.PublishAsync("honua-stack");
         reports.Should().ContainSingle().Which.ReadinessHealthy.Should().BeFalse();
-        clock.Now += OpsHeartbeatCoordinator.ReportIntervalWithoutDatabase;
+        clock.Now += OpsHeartbeatCoordinator.OwnReportInterval;
         await replica.PublishAsync("honua-stack");
 
         reports.Should().HaveCount(2).And.OnlyContain(report => report.ReadinessHealthy == false);
         await publisher.DidNotReceive().PublishAsync("honua-stack", Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Coordinator_FailedMigrationBesideAnotherReporter_IsReportedInEveryAlarmPeriod()
+    {
+        var clock = new SteppingTimeProvider();
+        var publisher = Substitute.For<IOpsHeartbeatPublisher>();
+        await using var replica = new OpsHeartbeatReplica(Substitute.For<IExecutionJobStore>(), publisher, clock) { IsReady = false };
+        replica.Migrations.MarkFailed("schema");
+
+        await replica.PublishAsync("honua-stack");
+        clock.Now += TimeSpan.FromSeconds(30);
+        await replica.PublishAsync("honua-stack");
+
+        await publisher.Received(2).PublishAsync(
+            "honua-stack", Arg.Is<OpsHeartbeatHealthMetrics>(report => report.MigrationFailed == true), Arg.Any<CancellationToken>());
     }
 
     [UnitTest]
