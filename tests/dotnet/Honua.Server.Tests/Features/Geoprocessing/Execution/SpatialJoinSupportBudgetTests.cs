@@ -95,6 +95,84 @@ public sealed class SpatialJoinSupportBudgetTests
         act.Should().Throw<OperationCanceledException>();
     }
 
+    [UnitTest]
+    public void Join_DuplicateCarryFields_AppendsAndChargesOncePerMatch()
+    {
+        var target = new Feature(Factory.CreatePoint(new Coordinate(0, 0)), new AttributesTable());
+        var matchAttrs = new AttributesTable { { "tag", "alpha" } };
+        var joinFeature = new Feature(Factory.CreatePoint(new Coordinate(0, 0)), matchAttrs);
+        var index = SpatialJoinSupport.BuildIndex([joinFeature], CancellationToken.None);
+        var budget = new SpatialJoinSupport.MatchBudget(limit: 1);
+
+        var result = SpatialJoinSupport.Join(
+            target, index, SpatialJoinPredicate.Intersects, distance: 0,
+            carryFields: ["tag", "tag"], stats: [], budget: budget);
+
+        result.Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute).Should().Be(1L);
+        var carried = result.Attributes.GetOptionalValue("tag").Should().BeAssignableTo<object?[]>().Subject;
+        carried.Should().Equal("alpha");
+    }
+
+    [UnitTest]
+    public void Join_GeographicTargetStraddlingAntimeridian_MatchesIndexedFeatureBeyond180()
+    {
+        var targetPolygon = Factory.CreatePolygon([
+            new Coordinate(175, 0),
+            new Coordinate(185, 0),
+            new Coordinate(185, 5),
+            new Coordinate(175, 5),
+            new Coordinate(175, 0),
+        ]);
+        targetPolygon.SRID = 4326;
+        var joinPolygon = Factory.CreatePolygon([
+            new Coordinate(182, 1),
+            new Coordinate(183, 1),
+            new Coordinate(183, 2),
+            new Coordinate(182, 2),
+            new Coordinate(182, 1),
+        ]);
+        joinPolygon.SRID = 4326;
+        var target = new Feature(targetPolygon, new AttributesTable());
+        var index = SpatialJoinSupport.BuildIndex([new Feature(joinPolygon, new AttributesTable { { "id", "east" } })], CancellationToken.None);
+
+        var result = SpatialJoinSupport.Join(
+            target, index, SpatialJoinPredicate.Intersects, distance: 0,
+            carryFields: ["id"], stats: [], srid: 4326);
+
+        result.Attributes.GetOptionalValue(SpatialJoinSupport.JoinCountAttribute).Should().Be(1L);
+        result.Attributes.GetOptionalValue("id").Should().BeAssignableTo<object?[]>().Subject.Should().Equal("east");
+    }
+
+    [UnitTest]
+    public void NearestOnGround_SourceAndCandidateBeyond180_FindsCandidate()
+    {
+        var source = Factory.CreatePoint(new Coordinate(185, 0));
+        source.SRID = 4326;
+        var candidatePoint = Factory.CreatePoint(new Coordinate(186, 0));
+        candidatePoint.SRID = 4326;
+        var candidate = new Feature(candidatePoint, new AttributesTable { { "id", "east" } });
+        var index = SpatialJoinSupport.BuildIndex([candidate], CancellationToken.None);
+
+        var nearest = SpatialJoinSupport.NearestOnGround(index, source);
+
+        nearest.Should().BeSameAs(candidate);
+    }
+
+    [UnitTest]
+    public void NearestOnGround_WrappedTargetFindsIndexedFeatureBeyond180()
+    {
+        var source = Factory.CreatePoint(new Coordinate(-178, 0));
+        source.SRID = 4326;
+        var candidatePoint = Factory.CreatePoint(new Coordinate(182, 0));
+        candidatePoint.SRID = 4326;
+        var candidate = new Feature(candidatePoint, new AttributesTable { { "id", "wrapped" } });
+        var index = SpatialJoinSupport.BuildIndex([candidate], CancellationToken.None);
+
+        var nearest = SpatialJoinSupport.NearestOnGround(index, source);
+
+        nearest.Should().BeSameAs(candidate);
+    }
+
     private static (IFeature Target, NetTopologySuite.Index.Strtree.STRtree<IFeature> Index) BuildOffDiagonalCase(
         int candidateCount)
     {

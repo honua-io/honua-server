@@ -125,7 +125,7 @@ public sealed class GeoservicesImportCatalogReconciliationTests(PostgresFixture 
             new DefaultObjectPoolProvider().Create(new Honua.Core.Features.Infrastructure.ServiceRegistration.DictionaryPooledObjectPolicy()),
             resource, new FeatureStorageMapping(TableName: tableName, SchemaName: schemaName,
                 PrimaryKeyColumn: "objectid", GeometryColumn: "geom", StorageSrid: 4326),
-            connection: null, connectionEncryptionService: null);
+            connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null));
         var reconciliation = new LayerReconciliationService(reader, TimeProvider.System,
             NullLogger<LayerReconciliationService>.Instance);
         try

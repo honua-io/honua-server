@@ -182,6 +182,31 @@ public sealed class WorkTaskRequestPhotoPolicyTests
     }
 
     [UnitTest]
+    public async Task TaskEvidenceCleanup_WhenOneDeleteFails_ContinuesRemainingItemsAndRethrows()
+    {
+        var storage = Substitute.For<ICloudFileStorage>();
+        var idA = Guid.NewGuid();
+        var idB = Guid.NewGuid();
+        var cleaned = new List<Guid>();
+        storage.DeleteAsync("key-a", Arg.Any<CancellationToken>())
+            .Returns<bool>(_ => throw new IOException("transient delete failure"));
+        storage.DeleteAsync("key-b", Arg.Any<CancellationToken>()).Returns(true);
+
+        Task MarkCleaned(Guid id, CancellationToken _)
+        {
+            cleaned.Add(id);
+            return Task.CompletedTask;
+        }
+
+        await Assert.ThrowsAsync<IOException>(() => TaskEvidenceCleanup.RunAsync(
+            storage,
+            (_ => Task.FromResult<ExpiredTaskBlob[]>([new(idA, "key-a"), new(idB, "key-b")]), MarkCleaned),
+            CancellationToken.None));
+
+        cleaned.Should().Equal(idB);
+    }
+
+    [UnitTest]
     public async Task ReconcileMissedReadyTransition_ExpiredDuringUpload_DeletesOrphanBlob()
     {
         var storage = Substitute.For<ICloudFileStorage>();

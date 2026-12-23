@@ -54,7 +54,7 @@ internal sealed partial class ZarrCoverageService
     public async Task<ZarrRegistration?> FindServableRegistrationAsync(int storageLayerId, CancellationToken cancellationToken)
     {
         var registrations = await _zarrStore.ListByLayerAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
-        return registrations.FirstOrDefault(registration => registration.Metadata is not null);
+        return ZarrServableRegistrationResolver.OrderServable(registrations).FirstOrDefault();
     }
 
     public static OgcCoverageCollection CreateCollection(

@@ -33,7 +33,7 @@ internal static partial class PrintingToolsRequestHandlers
     private static string? DefinitionExpressionFor(WebMapOperationalLayer opLayer, MetadataV2Layer publication)
         => opLayer.ResolvedLayerId.HasValue
             ? opLayer.LayerDefinition?.DefinitionExpression
-            : opLayer.Layers?.FirstOrDefault(sublayer => sublayer.Id == publication.LayerIndex)?.LayerDefinition?.DefinitionExpression;
+            : opLayer.Layers?.FirstOrDefault(sublayer => sublayer.Id is { } id && id == publication.LayerIndex)?.LayerDefinition?.DefinitionExpression;
 
     // Validated as MapServer export validates layerDefs: a field the caller may not see is refused like a missing one.
     private static async Task<SqlFragment?> TranslateDefinitionExpressionAsync(

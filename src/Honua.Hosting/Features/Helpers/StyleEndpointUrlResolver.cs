@@ -71,7 +71,8 @@ internal static class StyleEndpointUrlResolver
         }
 
         var assetContext = urlContext with { Request = null, OwnedLayerGeneration = null };
-        changed = ResolveProperty(root, "sprite", assetContext);
+        changed = StyleGlyphs.EnsureReferenced(root);
+        changed |= ResolveProperty(root, "sprite", assetContext);
         changed |= ResolveProperty(root, "glyphs", assetContext);
 
         if (root["sources"] is JsonObject sources)

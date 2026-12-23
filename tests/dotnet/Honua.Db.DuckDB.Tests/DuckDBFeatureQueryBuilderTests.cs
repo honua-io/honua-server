@@ -1002,4 +1002,23 @@ public class DuckDBFeatureQueryBuilderTests
 
         Assert.Throws<ArgumentOutOfRangeException>(() => _builder.BuildBinsQuery(TestLayerId, new FeatureQuery(), bin));
     }
+
+    [Fact]
+    public void BuildTopFeaturesCountQuery_CastsAggregateToBigInt()
+    {
+        var query = new FeatureQuery
+        {
+            TopFilter = new TopFilter
+            {
+                GroupByFields = ImmutableArray.Create("type"),
+                TopCount = 3,
+                OrderByFields = ImmutableArray.Create(OrderByClause.Desc("area"))
+            }
+        };
+
+        var result = _builder.BuildTopFeaturesCountQuery(TestLayerId, query);
+
+        Assert.Contains("SELECT CAST(COALESCE(SUM(LEAST(sub.cnt, 3)), 0) AS BIGINT)", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("GROUP BY \"type\"", result.Sql, StringComparison.Ordinal);
+    }
 }

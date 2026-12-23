@@ -17,7 +17,7 @@
     "id": "honua.canonical-json-digest/v1",
     "description": "SHA-256 over the canonical compact sorted-key UTF-8 JSON serialization of spec."
   },
-  "specRevision": "sha256:fc2d79efcbebbe4f1334dabb2ae3ecc523f105ef2df87af99d9c1cfd5fba2d11",
+  "specRevision": "sha256:5e0eff54d5cb4d4890ca59df39d5499c7c629836d12f776779d232fe019d8612",
   "spec": {
     "scenarioFamilies": [
       {
@@ -90,7 +90,7 @@
         },
         "warehouse": {
           "promotionPermittedByFixture": false,
-          "note": "Warehouse provider depth is governed by warehouse nightly lanes."
+          "note": "Warehouse-nightly workflow was retired on 2026-12-21; provider connector unit tests run in ci-shards.json and fixture presence never promotes maturity."
         },
         "raster-expansion": {
           "promotionPermittedByFixture": false,

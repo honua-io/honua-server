@@ -54,6 +54,24 @@ public sealed class PostgresWorkflowDefinitionStoreTests
     }
 
     [IntegrationTest]
+    public async Task TryReplaceAsync_DefinitionChangedSinceItWasRead_IsRefusedAndNeverRecreated()
+    {
+        await using var host = CreateHost();
+        await host.InitializeAsync();
+        var store = host.GetService<IWorkflowDefinitionStore>();
+        var original = Definition();
+        var changed = original with { UpdatedAt = FireTime.AddMinutes(1) };
+        await store.SetAsync(original);
+
+        (await store.TryReplaceAsync(original, changed)).Should().BeTrue();
+        (await store.TryReplaceAsync(original, replacement: null)).Should().BeFalse();
+        (await store.GetAsync(original.WorkflowId)).Should().BeEquivalentTo(changed);
+        (await store.TryReplaceAsync(changed, replacement: null)).Should().BeTrue();
+        (await store.TryReplaceAsync(changed, changed)).Should().BeFalse();
+        (await store.GetAsync(original.WorkflowId)).Should().BeNull();
+    }
+
+    [IntegrationTest]
     public async Task ListEventTriggeredAsync_DisabledDefinition_IsExcludedUntilEnabled()
     {
         await using var host = CreateHost();

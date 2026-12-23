@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What each SDK supports",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "sdks": {
+      "type": "object",
+      "properties": {
+        "dotnet": {
+          "$ref": "#/$defs/sdk"
+        },
+        "python": {
+          "$ref": "#/$defs/sdk"
+        },
+        "js": {
+          "$ref": "#/$defs/sdk"
+        },
+        "mobile": {
+          "$ref": "#/$defs/sdk"
+        }
+      },
+      "required": [
+        "dotnet",
+        "python",
+        "js",
+        "mobile"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "sdks"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "transport": {
+      "enum": [
+        "geoservices-rest",
+        "ogc-features",
+        "odata",
+        "grpc",
+        "replica-sync",
+        "geoparquet",
+        "flatgeobuf",
+        "feature-stream"
+      ]
+    },
+    "sdk": {
+      "type": "object",
+      "properties": {
+        "readPaths": {
+          "description": "Every transport the SDK ships, with the ways it reads over it: values of the scenario parameters readPath, path and source. A combination applies when all of its values are listed for its transport.",
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "geoservices-rest": {
+              "$ref": "#/$defs/readPaths"
+            },
+            "ogc-features": {
+              "$ref": "#/$defs/readPaths"
+            },
+            "odata": {
+              "$ref": "#/$defs/readPaths"
+            },
+            "grpc": {
+              "$ref": "#/$defs/readPaths"
+            },
+            "replica-sync": {
+              "$ref": "#/$defs/readPaths"
+            },
+            "geoparquet": {
+              "$ref": "#/$defs/readPaths"
+            },
+            "flatgeobuf": {
+              "$ref": "#/$defs/readPaths"
+            },
+            "feature-stream": {
+              "$ref": "#/$defs/readPaths"
+            }
+          },
+          "additionalProperties": false
+        },
+        "http2Transports": {
+          "description": "The transports that need HTTP/2 and so cannot pass through the fault proxy.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/transport"
+          }
+        }
+      },
+      "required": [
+        "readPaths",
+        "http2Transports"
+      ],
+      "additionalProperties": false
+    },
+    "readPaths": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "collect",
+          "stream",
+          "table",
+          "data-frame",
+          "dashboard-source",
+          "read",
+          "offline-download",
+          "live",
+          "geoparquet-export",
+          "flatgeobuf-file"
+        ]
+      }
+    }
+  }
+}

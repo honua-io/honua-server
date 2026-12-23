@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Orchestration.Domain;
+using Honua.Geoprocessing;
 using Honua.Server.Features.Orchestration;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -27,7 +28,7 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         var run = Assert.Single(harness.RunStore.Snapshot);
         Assert.Equal(WorkflowRunStatus.Failed, run.Status);
         Assert.Equal(WorkflowTriggerKind.Cron, run.TriggerKind);
-        Assert.Equal(WorkflowSchedulerBackgroundService.RefusedRunId(definition.WorkflowId, start.AddMinutes(60)), run.RunId);
+        Assert.Equal(WorkflowSchedulerBackgroundService.FiringRunId(definition.WorkflowId, start.AddMinutes(60)), run.RunId);
         Assert.Contains("Republish", run.ErrorMessage, StringComparison.Ordinal);
         Assert.Equal(
             start.AddMinutes(60).ToString("O", System.Globalization.CultureInfo.InvariantCulture),
@@ -35,6 +36,23 @@ public sealed partial class WorkflowSchedulerBackgroundServiceTests
         var notice = Assert.Single(notices.Raised);
         Assert.Equal(definition.WorkflowId, notice.Attributes!["workflowId"]);
         Assert.Contains(definition.Name, notice.Title, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public async Task TickAsync_PlanTheInstallationCannotRun_RecordsTheReasonOnTheFailedRun()
+    {
+        var start = new DateTimeOffset(2026, 4, 16, 12, 0, 0, TimeSpan.Zero);
+        var harness = BuildHarness(start);
+        await harness.Definitions.TryCreateAsync(BuildCronDefinition(start, "0 * * * *"));
+        harness.JobService.PlanRefusal = new GeoprocessingValidationException("Operation 'gdal.gdalwarp' needs a native GDAL worker");
+        using var scheduler = SchedulerWithNotices(harness, new RecordingOpsNoticeSink());
+
+        harness.Clock.Advance(TimeSpan.FromMinutes(65));
+        await scheduler.TickAsync(CancellationToken.None);
+
+        var run = Assert.Single(harness.RunStore.Snapshot);
+        Assert.Equal(WorkflowRunStatus.Failed, run.Status);
+        Assert.Contains("gdal.gdalwarp", run.ErrorMessage, StringComparison.Ordinal);
     }
 
     [UnitTest]

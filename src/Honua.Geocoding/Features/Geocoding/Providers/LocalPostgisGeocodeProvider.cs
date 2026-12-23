@@ -108,7 +108,7 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
         command.CommandText = BuildForwardGeocodeSql(_qualifiedTable, whereClause);
         command.Parameters.AddWithValue("ranking_window", rankingWindow);
 
-        var normalized = string.Join(' ', tokens);
+        var normalized = Normalize(searchText);
         var ranked = new List<RankedCandidate>();
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

@@ -62,8 +62,11 @@ Run `POST /api/v1/admin/metadata/layers/{storageLayerId}/suggest-style` with `{}
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/styles/{layerId}.json` | Public MapLibre style fetch; optional `?theme=default\|dark\|colorblind-safe\|print` applies a deterministic theme transform |
+| GET | `/api/styles/glyphs/{fontstack}/{range}.pbf` | Glyphs for style labels; needs no credential |
 
 `layerId` is the exact graph Layer ID, independent of its storage handle and Service-local index. Follow the style URL advertised by TileJSON or the OGC Features collection.
+
+MapLibre refuses a style that uses `text-field` without `glyphs`. When a stored style names no `glyphs`, the served document points to the glyph route above; a `glyphs` URL in the stored style is kept. The route draws every font with one bundled sans-serif face that covers Basic Latin, Latin-1, Latin Extended and general punctuation. Characters outside those ranges are not drawn, so name your own `glyphs` server when you need other scripts or the original typeface.
 
 The output cache varies per theme; the admin update endpoint invalidates every variant on each revision.
 

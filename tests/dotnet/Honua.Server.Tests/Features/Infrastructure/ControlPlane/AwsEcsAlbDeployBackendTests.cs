@@ -7,6 +7,7 @@ using Amazon.Runtime;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.ControlPlane;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
@@ -767,8 +768,8 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         submission.Message.Should().NotContain("xyz");
     }
 
-    [Fact]
-    public async Task ObserveAsync_AmazonClientException_ReturnsFailedWithoutLeakingProviderDetail()
+    [UnitTest]
+    public async Task ObserveAsync_AmazonClientException_DefersWithoutLeakingProviderDetail()
     {
         var albClient = new StubAwsAlbClient
         {
@@ -776,15 +777,15 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         };
         var backend = CreateBackend(albClient);
 
-        var observation = await backend.ObserveAsync(CreateOperation());
+        var act = () => backend.ObserveAsync(CreateOperation());
 
-        observation.Status.Should().Be(WorkflowOperationStatus.Failed);
-        observation.Message.Should().NotContain("secret-imds-host");
-        observation.Message.Should().NotContain("169.254");
+        var deferral = (await act.Should().ThrowAsync<DeployProviderTransientException>()).Which;
+        deferral.Message.Should().NotContain("secret-imds-host");
+        deferral.Message.Should().NotContain("169.254");
     }
 
-    [Fact]
-    public async Task PromoteAsync_AmazonClientException_ReturnsFailedWithoutLeakingProviderDetail()
+    [UnitTest]
+    public async Task PromoteAsync_AmazonClientException_DefersWithoutLeakingProviderDetail()
     {
         var albClient = new StubAwsAlbClient
         {
@@ -792,14 +793,14 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         };
         var backend = CreateBackend(albClient);
 
-        var observation = await backend.PromoteAsync(CreateOperation(parameters: CanaryParameters()));
+        var act = () => backend.PromoteAsync(CreateOperation(parameters: CanaryParameters()));
 
-        observation.Status.Should().Be(WorkflowOperationStatus.Failed);
-        observation.Message.Should().NotContain("secret-role-arn");
+        (await act.Should().ThrowAsync<DeployProviderTransientException>())
+            .Which.Message.Should().NotContain("secret-role-arn");
     }
 
-    [Fact]
-    public async Task RollbackAsync_AmazonClientException_ReturnsFailedWithoutLeakingProviderDetail()
+    [UnitTest]
+    public async Task RollbackAsync_AmazonClientException_ReportsATransientFailureWithoutLeakingProviderDetail()
     {
         var albClient = new StubAwsAlbClient
         {
@@ -811,7 +812,8 @@ public sealed partial class AwsEcsAlbDeployBackendTests
             currentRevision: PreviousTaskDefArn,
             parameters: CanaryParameters()));
 
-        observation.Status.Should().Be(WorkflowOperationStatus.Failed);
+        observation.IsTransientFailure.Should().BeTrue();
+        observation.Status.Should().Be(WorkflowOperationStatus.Submitted);
         observation.Message.Should().NotContain("secret-endpoint-arn");
     }
 
@@ -1032,7 +1034,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
 
         public Exception? UpdateException { get; set; }
 
-        public AwsAlbTargetHealthState TargetHealth { get; set; } = new();
+        public AwsAlbTargetHealthState TargetHealth { get; set; } = HealthyTargets(2);
 
         public Task<AwsAlbTargetHealthState> DescribeTargetHealthAsync(
             string targetGroupArn,
@@ -1083,17 +1085,11 @@ public sealed partial class AwsEcsAlbDeployBackendTests
 
     private sealed class StubAwsEcsClient : IAwsEcsClient
     {
-        public AwsEcsServiceState ServiceState { get; set; } = new()
-        {
-            ServiceName = CanaryService,
-            TaskDefinitionArn = TaskDefArn,
-            RunningCount = 2,
-            DesiredCount = 2,
-            PendingCount = 0,
-            Status = "ACTIVE"
-        };
+        public AwsEcsServiceState ServiceState { get; set; } = ConvergedServiceState(TaskDefArn);
 
         public string? LastUpdateTaskDefinitionArn { get; private set; }
+
+        public string? LastUpdatedService { get; private set; }
 
         public Exception? DescribeException { get; set; }
 
@@ -1133,6 +1129,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
             }
 
             LastUpdateTaskDefinitionArn = taskDefinitionArn;
+            LastUpdatedService = serviceName;
             return System.Threading.Tasks.Task.CompletedTask;
         }
     }

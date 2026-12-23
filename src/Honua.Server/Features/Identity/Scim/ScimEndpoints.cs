@@ -411,8 +411,7 @@ internal static partial class ScimEndpoints
         }
 
         var displayName = input.DisplayName.Trim();
-        var memberIds = ExtractMemberIds(input.Members);
-        if (ValidateGroupInput(displayName, memberIds) is { } validationError)
+        if (ValidateGroupInput(displayName, input.Members) is { } validationError)
         {
             return validationError;
         }
@@ -421,7 +420,7 @@ internal static partial class ScimEndpoints
             new ScimGroupProvisioning
             {
                 DisplayName = displayName,
-                MemberUserIds = memberIds,
+                MemberUserIds = ExtractMemberIds(input.Members),
             },
             context.RequestAborted).ConfigureAwait(false);
 
@@ -470,8 +469,7 @@ internal static partial class ScimEndpoints
         }
 
         var displayName = input.DisplayName.Trim();
-        var memberIds = ExtractMemberIds(input.Members);
-        if (ValidateGroupInput(displayName, memberIds) is { } validationError)
+        if (ValidateGroupInput(displayName, input.Members) is { } validationError)
         {
             return validationError;
         }
@@ -484,7 +482,7 @@ internal static partial class ScimEndpoints
                 new ScimGroupProvisioning
                 {
                     DisplayName = displayName,
-                    MemberUserIds = memberIds,
+                    MemberUserIds = ExtractMemberIds(input.Members),
                 },
                 context.RequestAborted).ConfigureAwait(false);
         }
@@ -520,9 +518,9 @@ internal static partial class ScimEndpoints
             return ScimErrorResult(StatusCodes.Status400BadRequest, "At least one PATCH operation is required.", "invalidValue");
         }
 
-        if (!TryResolveMemberPatch(patch, out var change))
+        if (ResolveMemberPatch(patch.Operations) is not { } change)
         {
-            return ScimErrorResult(StatusCodes.Status400BadRequest, "Unsupported PATCH operation; only the 'members' attribute is patchable.", "invalidValue");
+            return ScimErrorResult(StatusCodes.Status400BadRequest, "Unsupported PATCH operation; only the 'members' attribute is patchable, and each member needs a 'value'.", "invalidValue");
         }
 
         if (ValidateGroupMembers([.. change.Add, .. change.Remove]) is { } validationError)
@@ -681,16 +679,12 @@ internal static partial class ScimEndpoints
         return null;
     }
 
-    private static List<string> ExtractMemberIds(IReadOnlyList<ScimMember>? members)
+    private static List<string> ExtractMemberIds(IReadOnlyList<ScimMember?>? members)
         => members is null
             ? []
-            : members
-                .Select(m => m.Value)
-                .Where(v => !string.IsNullOrWhiteSpace(v))
-                .Select(v => v!.Trim())
-                .ToList();
+            : members.Select(static member => member!.Value!.Trim()).ToList();
 
-    private static IResult? ValidateGroupInput(string displayName, IReadOnlyList<string> memberIds)
+    private static IResult? ValidateGroupInput(string displayName, IReadOnlyList<ScimMember?>? members)
     {
         if (displayName.Length > MaxGroupDisplayNameLength)
         {
@@ -698,7 +692,9 @@ internal static partial class ScimEndpoints
                 $"displayName must be at most {MaxGroupDisplayNameLength} characters.", "invalidValue");
         }
 
-        return ValidateGroupMembers(memberIds);
+        return members?.Any(static member => string.IsNullOrWhiteSpace(member?.Value)) == true
+            ? ScimErrorResult(StatusCodes.Status400BadRequest, "Each member needs a 'value'.", "invalidValue")
+            : ValidateGroupMembers(ExtractMemberIds(members));
     }
 
     private static IResult? ValidateGroupMembers(IReadOnlyList<string> memberIds)
@@ -771,76 +767,55 @@ internal static partial class ScimEndpoints
         }
     }
 
-    private static bool TryResolveMemberPatch(ScimPatchRequest patch, out ScimGroupMemberChange change)
+    private static ScimGroupMemberChange? ResolveMemberPatch(IReadOnlyList<ScimPatchOperation> operations)
     {
         var add = new List<string>();
         var remove = new List<string>();
-        var resolved = false;
 
-        foreach (var op in patch.Operations!)
+        foreach (var op in operations)
         {
-            var verb = op.Op?.Trim().ToLowerInvariant();
-            if (!string.Equals(op.Path, "members", StringComparison.OrdinalIgnoreCase) || op.Value is null)
+            if (ReadMemberOperation(op) is not { } operation)
             {
-                return Fail(out change);
+                return null;
             }
 
-            var ids = ReadMemberValues(op.Value.Value);
-            switch (verb)
+            if (operation.Verb == "add")
             {
-                case "add":
-                    add.AddRange(ids);
-                    resolved = true;
-                    break;
-                case "remove":
-                    remove.AddRange(ids);
-                    resolved = true;
-                    break;
-                default:
-                    return Fail(out change);
+                add.AddRange(operation.Ids);
+            }
+            else
+            {
+                remove.AddRange(operation.Ids);
             }
         }
 
-        change = new ScimGroupMemberChange { Add = add, Remove = remove };
-        return resolved;
-
-        static bool Fail(out ScimGroupMemberChange c)
-        {
-            c = new ScimGroupMemberChange();
-            return false;
-        }
+        return new ScimGroupMemberChange { Add = add, Remove = remove };
     }
 
-    private static List<string> ReadMemberValues(JsonElement value)
+    private static (string Verb, List<string> Ids)? ReadMemberOperation(ScimPatchOperation op)
     {
-        var ids = new List<string>();
-        if (value.ValueKind != JsonValueKind.Array)
-        {
-            return ids;
-        }
+        var verb = op.Op?.Trim().ToLowerInvariant();
+        return verb is "add" or "remove"
+            && string.Equals(op.Path, "members", StringComparison.OrdinalIgnoreCase)
+            && op.Value is { } value
+            && ReadMemberValues(value) is { } ids
+                ? (verb, ids)
+                : null;
+    }
 
-        foreach (var element in value.EnumerateArray())
-        {
-            if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("value", out var v) &&
-                v.ValueKind == JsonValueKind.String)
-            {
-                var id = v.GetString();
-                if (!string.IsNullOrWhiteSpace(id))
-                {
-                    ids.Add(id.Trim());
-                }
-            }
-            else if (element.ValueKind == JsonValueKind.String)
-            {
-                var id = element.GetString();
-                if (!string.IsNullOrWhiteSpace(id))
-                {
-                    ids.Add(id.Trim());
-                }
-            }
-        }
+    private static List<string>? ReadMemberValues(JsonElement value)
+    {
+        IEnumerable<JsonElement> members = value.ValueKind == JsonValueKind.Array ? value.EnumerateArray() : [value];
+        var ids = members.Select(ReadMemberId).ToList();
+        return ids.Contains(null) ? null : ids.OfType<string>().ToList();
+    }
 
-        return ids;
+    private static string? ReadMemberId(JsonElement member)
+    {
+        var id = member.ValueKind == JsonValueKind.Object && member.TryGetProperty("value", out var value) ? value : member;
+        return id.ValueKind == JsonValueKind.String && id.GetString() is { } text && !string.IsNullOrWhiteSpace(text)
+            ? text.Trim()
+            : null;
     }
 
     // ---- Request parsing & responses --------------------------------------------------

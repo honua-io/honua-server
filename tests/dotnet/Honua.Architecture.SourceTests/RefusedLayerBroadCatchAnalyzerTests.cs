@@ -13,7 +13,9 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
 {
     private const string BroadCatchFlaggedSource = """
         using System;
+        using System.Runtime.Serialization;
         using System.Threading.Tasks;
+        using Honua.Core.Exceptions;
 
         public sealed class BadHandlers
         {
@@ -143,13 +145,58 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
                 catch (Exception ex) { return MapEnrichmentExecutionFailure(ctx, ex); }
             }
 
+            public async Task<IResult> UnrelatedVariableFilter(HttpContext ctx, Exception other)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (other is TimeoutException) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> InnerExceptionTypeFilter(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex.InnerException is FormatException) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> InnerExceptionNegatedFilter(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex.InnerException is not ResourceAccessDeniedException) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> InterfacePositiveFilter(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is ISerializable) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> UnnamedCatchUnrelatedFilter(HttpContext ctx, Exception other)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception) when (other is TimeoutException) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> WrongNamespaceSiblingCatch(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (OtherExceptions.ResourceAccessDeniedException) { return Results.StatusCode(403); }
+                catch (Exception) { return Results.StatusCode(500); }
+            }
+
+            public async Task<IResult> WrongNamespaceNegatedFilter(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is not OtherExceptions.ResourceAccessDeniedException) { return Results.StatusCode(500); }
+            }
+
             private Task ResolveLocalAsync() => _mask.ResolveAsync();
         }
         """;
 
     private const string BroadCatchSafeSource = """
         using System;
+        using System.Runtime.Serialization;
         using System.Threading.Tasks;
+        using Honua.Core.Exceptions;
 
         public sealed class GoodHandlers
         {
@@ -238,6 +285,12 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
                 catch (Exception ex) when (ex is ArgumentException) { return Results.StatusCode(400); }
             }
 
+            public async Task<IResult> NegatedBaseInterfaceFilter(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex) when (ex is not ISerializable) { return Results.StatusCode(500); }
+            }
+
             public IResult PureParserTry()
             {
                 try { _ = int.Parse("42"); return Results.StatusCode(200); }
@@ -252,7 +305,7 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Protocols.OgcApi" });
         var hn0006a = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId).ToArray();
 
-        Assert.Equal(18, hn0006a.Length);
+        Assert.Equal(25, hn0006a.Length);
         Assert.All(hn0006a, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
         var messages = hn0006a.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("'DirectMaskSwallow'", StringComparison.Ordinal));
@@ -264,6 +317,13 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         Assert.Contains(messages, m => m.Contains("'UsesUnsafeCreateReadFailure'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'UsesUnsafeReaderFailureHelper'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'UsesUnsafeEnrichmentHelper'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'UnrelatedVariableFilter'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'InnerExceptionTypeFilter'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'InnerExceptionNegatedFilter'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'InterfacePositiveFilter'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'UnnamedCatchUnrelatedFilter'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'WrongNamespaceSiblingCatch'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'WrongNamespaceNegatedFilter'", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -330,6 +390,6 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         Assert.Empty(testPathDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
 
         var ioDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = BroadCatchFlaggedSource, AssemblyName = "Honua.Io" });
-        Assert.Equal(18, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+        Assert.Equal(25, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
     }
 }

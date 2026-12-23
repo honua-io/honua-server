@@ -214,13 +214,18 @@ internal sealed partial class GdalSurfaceJobExecutor(
                     failure = $"unsupported slope units '{unitsRaw}'; allowed values: degrees, percent";
                     return false;
                 }
-                if (!TryReadPositiveDouble(parameters, "zFactor", defaultValue: 1.0, out var slopeZ, out var zErr))
+                if (!TryReadOptionalPositiveDouble(parameters, "zFactor", out var slopeZ, out var zErr))
                 {
                     failure = zErr;
                     return false;
                 }
-                modeArgs.Add("-s");
-                modeArgs.Add(FormatDouble(slopeZ));
+                // Omit -s when zFactor is unspecified so gdaldem derives the
+                // horizontal scale from geographic CRS or linear unit metadata.
+                if (slopeZ.HasValue)
+                {
+                    modeArgs.Add("-s");
+                    modeArgs.Add(FormatDouble(slopeZ.Value));
+                }
                 return true;
 
             case AspectProcessId:
@@ -239,7 +244,7 @@ internal sealed partial class GdalSurfaceJobExecutor(
                     failure = altErr;
                     return false;
                 }
-                if (!TryReadPositiveDouble(parameters, "zFactor", defaultValue: 1.0, out var hillScale, out var hillZErr))
+                if (!TryReadOptionalPositiveDouble(parameters, "zFactor", out var hillScale, out var hillZErr))
                 {
                     failure = hillZErr;
                     return false;
@@ -250,11 +255,13 @@ internal sealed partial class GdalSurfaceJobExecutor(
                 modeArgs.Add(FormatDouble(altitude));
                 // Catalog declares zFactor as the "vertical-to-horizontal scale
                 // factor", which is gdaldem's -s/-scale (unit ratio) — NOT -z
-                // (vertical exaggeration). Map to -s so a caller passing the
-                // canonical 111120 degrees-to-meters scale gets unit-correct
-                // shading instead of extreme vertical exaggeration.
-                modeArgs.Add("-s");
-                modeArgs.Add(FormatDouble(hillScale));
+                // (vertical exaggeration). Omit -s when unspecified so gdaldem
+                // derives the horizontal scale from geographic/unit CRS metadata.
+                if (hillScale.HasValue)
+                {
+                    modeArgs.Add("-s");
+                    modeArgs.Add(FormatDouble(hillScale.Value));
+                }
                 return true;
 
             case RugosityTriProcessId:
@@ -294,17 +301,16 @@ internal sealed partial class GdalSurfaceJobExecutor(
         return true;
     }
 
-    private static bool TryReadPositiveDouble(
+    private static bool TryReadOptionalPositiveDouble(
         IReadOnlyDictionary<string, string> parameters,
         string name,
-        double defaultValue,
-        out double value,
+        out double? value,
         out string failure)
     {
+        value = null;
         failure = "";
-        if (!GdalJobInputReader.TryGetInput(parameters, name, out var raw))
+        if (!GdalJobInputReader.TryGetInput(parameters, name, out var raw) || string.IsNullOrWhiteSpace(raw))
         {
-            value = defaultValue;
             return true;
         }
 
@@ -313,7 +319,6 @@ internal sealed partial class GdalSurfaceJobExecutor(
             || double.IsInfinity(parsed)
             || parsed <= 0d)
         {
-            value = 0d;
             failure = $"{name} must be a positive finite number; got '{raw}'";
             return false;
         }

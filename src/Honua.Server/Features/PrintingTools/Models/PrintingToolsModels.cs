@@ -55,6 +55,7 @@ internal sealed class WebMapOperationalLayer
     public double? Opacity { get; set; }
     public bool? Visibility { get; set; }
     public WebMapLayerDefinition? LayerDefinition { get; set; }
+    [JsonConverter(typeof(WebMapSublayerIdsConverter))]
     public int[]? VisibleLayers { get; set; }
     public WebMapSublayer[]? Layers { get; set; }
 
@@ -79,7 +80,9 @@ internal sealed class WebMapLayerDefinition
 
 internal sealed class WebMapSublayer
 {
-    public int Id { get; set; }
+    [JsonConverter(typeof(WebMapSublayerIdConverter))]
+    public int? Id { get; set; }
+
     public WebMapLayerDefinition? LayerDefinition { get; set; }
 }
 
