@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
@@ -189,7 +190,7 @@ internal static class ImageServerCogStatistics
             }
 
             var overlappingEarlier = CollectOverlappingExtents(Earlier, bounds);
-            var noData = ImageServerCogIdentify.ParseFiniteNoData(metadata);
+            var noData = CogNoData.ParseFinite(metadata);
             Span<double> bandBuffer = metadata.BandCount <= MaxBands
                 ? stackalloc double[metadata.BandCount]
                 : new double[metadata.BandCount];
@@ -253,7 +254,7 @@ internal static class ImageServerCogStatistics
             {
                 var accumulator = accumulators[i];
                 var value = accumulator.Band <= bands.Length ? bands[accumulator.Band - 1] : double.NaN;
-                if (!double.IsFinite(value) || (hasNoData && ImageServerCogIdentify.IsExactMatch(value, noDataValue)))
+                if (!double.IsFinite(value) || (hasNoData && CogNoData.Matches(value, noDataValue)))
                 {
                     continue;
                 }

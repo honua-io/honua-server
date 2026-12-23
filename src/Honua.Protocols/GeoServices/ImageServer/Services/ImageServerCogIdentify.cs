@@ -1,8 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Models;
@@ -163,21 +163,6 @@ internal static class ImageServerCogIdentify
         return true;
     }
 
-    internal static bool IsExactMatch(double left, double right)
-        => BitConverter.DoubleToInt64Bits(left + 0d) == BitConverter.DoubleToInt64Bits(right + 0d);
-
-    internal static double? ParseFiniteNoData(CogMetadata metadata)
-    {
-        if (!double.TryParse(metadata.NoData, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
-        {
-            return null;
-        }
-
-        // A float32 NoData is compared at float32 precision, as the decoded samples carry it.
-        var narrowed = metadata.PixelType == "float32" ? (float)value : value;
-        return double.IsFinite(narrowed) ? narrowed : null;
-    }
-
     private static double ReadSample(ReadOnlySpan<byte> sample, CogMetadata metadata)
     {
         Span<byte> ordered = stackalloc byte[sample.Length];
@@ -205,7 +190,7 @@ internal static class ImageServerCogIdentify
     // as raster_data identify reports them; the pixel has data when any band does.
     private static PixelValueResult Pixel(CogRegistration registration, ImageServerCogIdentifyRequest request, double[] bands)
     {
-        var parsedNoData = ParseFiniteNoData(registration.Metadata!);
+        var parsedNoData = CogNoData.ParseFinite(registration.Metadata!);
         var hasNoData = parsedNoData.HasValue;
         var noData = parsedNoData.GetValueOrDefault();
         var values = new Dictionary<int, object?>(bands.Length);
@@ -213,7 +198,7 @@ internal static class ImageServerCogIdentify
         for (var band = 0; band < bands.Length; band++)
         {
             var sample = bands[band];
-            var isMissing = !double.IsFinite(sample) || (hasNoData && IsExactMatch(sample, noData));
+            var isMissing = !double.IsFinite(sample) || (hasNoData && CogNoData.Matches(sample, noData));
             values[band + 1] = isMissing ? null : sample;
             hasData |= !isMissing;
         }
