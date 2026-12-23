@@ -210,6 +210,11 @@ internal static partial class OidcProviderEndpoints
             return "Validation failed: name must not be empty or contain control characters.";
         }
 
+        if (request.ClientId is not null && (string.IsNullOrWhiteSpace(request.ClientId) || request.ClientId.Any(char.IsControl)))
+        {
+            return "Validation failed: clientId must not be empty or contain control characters.";
+        }
+
         return request.Authority is null
             ? null
             : await ValidateAuthorityAsync(request.Authority, cancellationToken).ConfigureAwait(false);

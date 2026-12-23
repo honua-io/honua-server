@@ -3395,7 +3395,7 @@
       "owningIssue": "https://github.com/honua-io/honua-server/issues/3395",
       "needsOwningIssue": false,
       "exclusionRationale": "No geospatial server connector; it only reaches Honua through a warehouse.",
-      "coveredAlternative": "The warehouse nightly already covers the only reachable path.",
+      "coveredAlternative": "The warehouse-nightly.yml workflow was retired on 2026-12-21; provider connector unit tests run in ci-shards.json.",
       "notes": null
     }
   ]

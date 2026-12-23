@@ -457,6 +457,8 @@ public sealed record WorkflowOperationRecord
 
     public required DateTimeOffset CreatedAt { get; init; }
 
+    public DateTimeOffset? SubmittedAt { get; init; }
+
     public required DateTimeOffset UpdatedAt { get; init; }
 
     public DateTimeOffset? CompletedAt { get; init; }

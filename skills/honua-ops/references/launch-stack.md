@@ -43,7 +43,7 @@ Database migrations only go forward. Putting the old image back does not undo th
 - `UPDATE_ROLLBACK_COMPLETE`: the previous image serves. Fix forward with a corrected image or template.
 - `UPDATE_ROLLBACK_FAILED`: if the stack events show that `Service` never started updating, fix the failed resource and continue the rollback. Otherwise restore the pre-upgrade snapshot first. The restore loses every write made after the snapshot, so a person decides.
 
-Follow [backup and restore](https://honua.gitbook.io/honuaio/deploy-and-operate/honua-server/deploy-and-operate/backup-and-restore) for the restore.
+Follow [backup and restore](https://honua.gitbook.io/honuaio/deploy-and-operate/honua-server/deploy-and-operate/backup-and-restore#recover-from-update_rollback_failed) for the in-place recovery and restore procedure.
 
 ## Never
 
