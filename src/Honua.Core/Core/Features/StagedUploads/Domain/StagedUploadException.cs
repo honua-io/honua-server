@@ -37,7 +37,7 @@ public sealed class StagedUploadException(StagedUploadFailure failure, string me
         => new(StagedUploadFailure.InsufficientStorage, "Staged upload storage is full. Free space or lower the file size, then retry.");
 
     public static StagedUploadException SessionLimitReached()
-        => new(StagedUploadFailure.SessionLimitReached, "Too many uploads are open. Complete or abort one, or retry later.");
+        => new(StagedUploadFailure.SessionLimitReached, "Too many uploads are open. Retry after some of them are completed, aborted or expired.");
 
     public static StagedUploadException StagedBytesLimitReached()
         => new(StagedUploadFailure.StagedBytesLimitReached, "The file does not fit in the space allowed for staged uploads. Retry after earlier uploads are removed.");

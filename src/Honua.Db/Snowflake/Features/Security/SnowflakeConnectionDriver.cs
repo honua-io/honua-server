@@ -51,9 +51,9 @@ internal sealed partial class SnowflakeConnectionDriver : IConnectionDriver, ISe
                  !string.IsNullOrWhiteSpace(account.ToString()) &&
                  account.ToString()!.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.'))
         {
-            // Snowflake.Data 5.7 defaults allowUnderscoresInHost=false and folds
+            // Snowflake.Data 6.1 defaults allowUnderscoresInHost=false and folds
             // account underscores to hyphens before composing its destination.
-            // https://github.com/snowflakedb/snowflake-connector-net/blob/v5.7.0/Snowflake.Data/Core/Session/SFSessionProperty.cs
+            // https://github.com/snowflakedb/snowflake-connector-net/blob/v6.1.0/Snowflake.Data/Core/Session/SFSessionProperty.cs
             host = account.ToString()!.Replace('_', '-') + ".snowflakecomputing.com";
         }
         else

@@ -9,8 +9,8 @@ using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Observability.Domain;
-using Honua.Core.Features.Observability.Services;
 using Honua.Infrastructure.Monitoring;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Options;
 using Xunit;
 

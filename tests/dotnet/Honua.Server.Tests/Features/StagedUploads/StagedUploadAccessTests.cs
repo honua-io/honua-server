@@ -112,6 +112,7 @@ public sealed class StagedUploadAccessTests(StagedUploadEndpointTests.SmallPartH
     [Endpoint("POST /api/v1/admin/upload-sessions")]
     [Endpoint("PUT /api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}")]
     [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    [Endpoint("DELETE /api/v1/admin/upload-sessions/{sessionId}")]
     public async Task AuditLog_JoinsEveryChangeOfAnUploadToItsCallerAndSession()
     {
         var key = await host.CreateApiKeyAsync("admin:*");
@@ -120,6 +121,8 @@ public sealed class StagedUploadAccessTests(StagedUploadEndpointTests.SmallPartH
         await ShouldFailAsync(await uploader.PutPartAsync(id, 1, "abcx"u8.ToArray()), HttpStatusCode.Conflict, "upload.part_conflict");
         await ShouldSucceedAsync(await uploader.PutPartAsync(id, 2, _content[4..]));
         var reference = await uploader.CompleteSessionAsync(id);
+        var abandoned = await BeginWithFirstPartAsync(uploader);
+        await ShouldSucceedAsync(await uploader.AbortAsync(abandoned));
 
         var events = (await ReadAuditAsync(id)).OrderBy(item => item.AuditId).ToList();
 
@@ -129,6 +132,8 @@ public sealed class StagedUploadAccessTests(StagedUploadEndpointTests.SmallPartH
             ("admin.put", $"{UploadSessionClient.Path}/{id}/parts/1", AuditOutcome.Failure),
             ("admin.put", $"{UploadSessionClient.Path}/{id}/parts/2", AuditOutcome.Success),
             ("admin.post", $"{UploadSessionClient.Path}/{id}/complete", AuditOutcome.Success));
+        (await ReadAuditAsync(abandoned)).Should().Contain(
+            item => item.Action == "admin.delete" && item.ResourceId == $"{UploadSessionClient.Path}/{abandoned}" && item.Outcome == AuditOutcome.Success);
         events.Should().OnlyContain(item => item.Actor.Contains(key.ApiKey.Id.ToString()));
         string.Concat(events.Select(item => item.Details)).Should().NotContain(key.Key).And.NotContain(reference.Submitter);
     }

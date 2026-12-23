@@ -81,6 +81,21 @@ public sealed class StagedUploadLimitTests(PostgresFixture fixture) : IAsyncLife
     }
 
     [IntegrationTest]
+    public async Task Begin_BytesOfAnExpiredSession_CountUntilItIsSwept()
+    {
+        var limits = StagedUploadSchema.AmpleLimits with { MaxStagedBytes = FileBytes };
+        var expired = await BeginAsync("expired", limits);
+        await _schema.ExpireSessionAsync(expired.Session.SessionId);
+        await ShouldFailAsync(() => BeginAsync("next", limits), StagedUploadFailure.StagedBytesLimitReached);
+
+        await _schema.NewCleanupStore().ExpireDueAsync(StagedUploadSchema.Tombstone);
+        await ShouldFailAsync(() => BeginAsync("next", limits), StagedUploadFailure.StagedBytesLimitReached);
+        await CleanAsync();
+
+        await BeginAsync("next", limits);
+    }
+
+    [IntegrationTest]
     public async Task Begin_ConcurrentServersRacingForTheLastSlot_AdmitExactlyOne()
     {
         await BeginAsync("first", _twoSessions);

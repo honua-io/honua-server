@@ -208,7 +208,7 @@ internal sealed partial class ODataBatchHandler
             return Task.FromResult<(bool, string?)>((true, null));
         }
 
-        var etag = FeatureVersionToken.Compute(feature, layer.Resource.HiddenSchemaFieldNames());
+        var etag = FeatureVersionToken.Compute(feature, layer.Resource);
 
         if (!string.IsNullOrWhiteSpace(ifMatch) &&
             !_etagService.MatchesPrecondition(ifMatch, etag))

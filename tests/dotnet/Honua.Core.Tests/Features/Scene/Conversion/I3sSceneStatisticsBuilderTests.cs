@@ -15,7 +15,7 @@ public sealed class I3sSceneStatisticsBuilderTests
     {
         var features = Features();
 
-        var stats = I3sSceneStatisticsBuilder.Build(features, I3sAttributeSchemaBuilder.BuildObjectIdField());
+        var stats = I3sSceneStatisticsBuilder.Build(features, ObjectIdField());
 
         stats.Stats.TotalValuesCount.Should().Be(3);
         stats.Stats.Min.Should().Be(11);
@@ -105,5 +105,12 @@ public sealed class I3sSceneStatisticsBuilderTests
             },
         },
         Attributes = attributes,
+    };
+
+    private static I3sAttributeStorageInfo ObjectIdField() => new()
+    {
+        Key = "f_0",
+        Name = "OBJECTID",
+        AttributeValues = new I3sAttributeValues { ValueType = I3sAttributeBufferBuilder.Oid32ValueType, ValuesPerElement = 1 },
     };
 }

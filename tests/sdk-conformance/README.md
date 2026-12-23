@@ -11,7 +11,8 @@ Honua API.
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
-| `faults/proxy.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
+| `faults/proxy.py`, `faults/exchange.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
+| `faults/http2.py`, `faults/http2_proxy.py`, `faults/grpc_messages.py` | The same proxy for HTTP/2, which native gRPC speaks |
 | `faults/second_origin.py` | A second origin that records what it receives |
 | `cases.py` | The combinations each SDK runs at each tier |
 | `nightly_gate.py`, `pin_drift.py` | Watch the nightly runs and the pins of the SDK repositories |
@@ -20,7 +21,7 @@ Honua API.
 | `sdks.v1.json`, `sdks.schema.json` | The transports each SDK supports, and its read paths on each |
 | `gaps.v1.json`, `gaps.schema.json` | The known gaps of all SDKs |
 | `environment.py`, `server.lock.json` | Starts everything a run needs, with the images named in the lock file |
-| `live_environment.py` | Checks on a running environment, over plain HTTP |
+| `live_environment.py` | Checks on a running environment, over HTTP |
 | `test_*.py` | Checks on the list and the seed |
 
 An SDK repository uses the suite through an action, as [below](#in-another-repository).
@@ -41,6 +42,10 @@ The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier an
   counted from 0), a literal `value`, or another `observation` of the same run. An assertion with `when` applies only
   to matching parameter values. `anyOf` passes when every check of at least one alternative passes; `when` belongs on the
   assertion, not on a check inside `anyOf`.
+- `variants` holds the assertions, and `observations` if they differ, that count instead for some combinations, and why. One with `paging` counts only
+  on the transports in `pagesByOffset` of the SDK's entry in `sdks.v1.json`. There the SDK asks for the next page by
+  offset and never follows a next link. In R13 its first read, its page with the changed link and its next page make
+  three requests to the first origin.
 
 | Operator | Passes when |
 |---|---|
@@ -57,7 +62,7 @@ infinite or not a number. A boolean is not a number.
 
 Every run reports every observation, and the assertions constrain each of them for every combination of parameter
 values and in every alternative. An alternative that accepts partial data or a gap still bounds the result: what is
-shown must equal what the recorded traffic delivered, and it cannot be empty.
+shown must equal what the recorded traffic delivered or the total of the whole layer, and it cannot be empty.
 
 A count that has no single right value has a lower and an upper bound. The upper bound is a limit on runaway requests or
 events, with room for retries and for requests that read metadata.
@@ -109,9 +114,10 @@ or is missing.
 
 `version` is `major.minor.patch`.
 
-- A new scenario, or a new SDK or transport on an existing one, raises the minor version.
+- A new scenario, or a new SDK, transport or parameter value on an existing one, raises the minor version.
 - A new layer in the seed, an exception, or a corrected assertion for combinations that no SDK could pass raises the
   minor version too.
+- A variant that corrects how some combinations are judged, with the reason in its description, raises the minor version.
 - Any other changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
   `scenarios.v2.json`.
 - A wording change that does not alter what a runner does raises the patch version.
@@ -143,6 +149,7 @@ does, so use a database that holds test data only. Every command refuses a datab
 | `editable` | 72006 | 100 | Edits and attachments |
 | `replica` | 72007 | 2,500 | Edits and offline sync, with `globalid` as the stable client id |
 | `points_900` | 72008 | 900 | Few enough rows for one exported file. Categories, times and amounts that rows share |
+| `zones_north_first` | 72009 | 3 | Squares stored in EPSG:3851, whose definition puts northing before easting |
 
 All layers except `editable` and `replica` refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
 type; every seeded decimal has at most 11 significant digits and survives that type.
@@ -204,6 +211,17 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
   end, does not count. A response that was cut does not release a held one.
 - The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
 
+Native gRPC uses the same address, faults and log. A client that opens the connection with the HTTP/2 preface gets HTTP/2
+without TLS, and its calls go to the gRPC endpoint of the server. There:
+
+- `drop-response`, `refuse` and `cut` end the whole connection, as a lost connection does, and with it every other call on it.
+- `respond` with the status 503 or 401 is `UNAVAILABLE` or `UNAUTHENTICATED` to a gRPC client. For an error that comes with
+  the status 200, which R11 needs, send it the gRPC way: `"headers": {"Content-Type": "application/grpc",
+  "grpc-status": "13", "grpc-message": "..."}` and no `body`.
+- `delay` pauses before every message, because each message of a stream is a page.
+- `next-link` never acts, because a reply has no links.
+- A path prefix comes before the name of the gRPC service, as in `/gis/geospatial.v1.FeatureService/QueryFeatures`.
+
 | Control request | Effect |
 |---|---|
 | `POST /faults`, `GET /faults`, `DELETE /faults` | Arm one, list all with `fired` and `remaining`, or clear all and release held replies |
@@ -211,18 +229,19 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
 | `PUT /credentials` with `{"values": [...]}` | Replace the secrets to look for, for example after a client obtained a token |
 | `GET /health` | Answers when ready |
 
-The second origin answers every request with an empty result and has the same control requests except `/faults`.
+The second origin answers every request with an empty result, or a gRPC call with an empty message, and has the same
+control requests except `/faults`.
 
 Both logs hold a `request` entry when a request arrives and, with the same `sequence`, a `response` entry before its last
-byte leaves. A request has the time, method, path, `queryNames`, `headerNames`, the SHA-256 of an `Idempotency-Key`, and
-`credentialIn`: which of path, query, header and body hold a configured secret. Values are never logged, and a path or
-a name that holds a secret is `[redacted]`. A response of the proxy has `status`, `upstreamStatus`, `outcome` and the
-`fault` that acted. After a `hold`, `releasedBy` is `later-response`, `timeout` or `cleared`.
+byte leaves. A request has the time, method, path, `queryNames`, `headerNames`, `headerSha256` and `credentialIn`: which
+of path, query, header and body hold a configured secret. Values are never logged, and a path or a name that holds a
+secret is `[redacted]`. `headerSha256` has the SHA-256 of an `Idempotency-Key` as `idempotency-key`. A gRPC edit carries
+its key in the message, and that key is there in the same way, over HTTP/2 and over gRPC-Web. A response of the proxy
+has `status`, `upstreamStatus`, `outcome` and the `fault` that acted. After a `hold`, `releasedBy` is `later-response`, `timeout` or `cleared`.
 
 Not covered:
 
-- **gRPC over HTTP/2.** The proxy speaks HTTP/1.1. R03, R05, R11, R13, R14, W02 and W03 are therefore harness gaps on
-  `grpc` for the SDKs whose client needs HTTP/2. gRPC-Web passes through the proxy.
+- **HTTP/2 with TLS, and streams from the client.** The proxy sends a call on when the client has finished it.
 - **Path prefixes on the server.** The proxy adds `/gis` to links itself, so R14 tests the SDK and not how the server
   builds links when `Public__BaseUrl` has a path.
 - **WebSocket.** An upgrade is answered with 501. W10 runs over server-sent events.
@@ -246,15 +265,15 @@ python3 tests/sdk-conformance/check_results.py results.json --sdk python --tier 
 What applies to an SDK is the intersection of the scenario list and `sdks.v1.json`. That file lists every transport the
 SDK ships and, for each, the values of the parameters `readPath`, `path` and `source` it can run there. A combination
 applies when all of its values are listed for its transport, so `offline-download` runs on `replica-sync` only. An SDK
-that gains a transport or a read path adds it there.
+that gains a transport or a read path adds it there. One that starts to follow the next links of a transport takes it out
+of `pagesByOffset`.
 
 The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
 skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result
 that is not in the scenario list. The tier `nightly` includes `pr`, and `candidate` includes both.
 
 A gap in `gaps.v1.json` excuses one scenario on one transport for one SDK, or with `parameters` only some of its
-combinations. Its `cause` is `sdk`, `server`, or `harness` when the scenario requires something the environment does not
-provide on that transport. It has a ticket and lasts at most 30 days from `added`.
+combinations. Its `cause` is `sdk` or `server`. It has a ticket and lasts at most 30 days from `added`.
 
 With `observations` a gap excuses only the values it names, and the rest of the scenario still has to be right. Use it
 whenever one missing capability or server defect spoils part of a scenario, so that a defect in the SDK next to it stays
@@ -284,7 +303,8 @@ use it, on a runner that outlives the job, has to call `environment.py stop --st
 
 The file at `environment-path` holds every address and path, the API key and `dataCommand`, an executable that takes
 `reset` or `server-edit`. The server and database images come from `server.lock.json`; the input `server-image` tests a
-candidate digest instead. The same script works on a workstation with Docker:
+candidate digest instead. The same script works on a workstation with Docker. The checks need the
+packages in `requirements.txt`:
 
 ```bash
 python3 tests/sdk-conformance/environment.py start --state-dir artifacts/sdk-conformance/run

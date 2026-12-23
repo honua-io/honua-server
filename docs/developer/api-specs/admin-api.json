@@ -28294,7 +28294,7 @@
           "Import"
         ],
         "summary": "Create Upload Session",
-        "description": "Creates a resumable upload for one file. Repeating the same request with the same Idempotency-Key returns the existing session with its stored parts, whatever its state. The server fixes the part size. Available when file storage uses the Local provider and the server has a PostgreSQL system database. Platform administrators only; agents are refused.",
+        "description": "Creates a resumable upload for one file. Repeating the same request with the same Idempotency-Key returns the existing session with its stored parts, whatever its state. The server fixes the part size. Available when file storage uses the Local or S3 provider and the server has a PostgreSQL system database. Platform administrators only; agents are refused.",
         "operationId": "createUploadSession",
         "parameters": [
           {
