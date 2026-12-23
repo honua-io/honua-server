@@ -31,6 +31,7 @@ public sealed class CogReprojectedLayerTests : IDisposable
     private readonly ICogStore _store = Substitute.For<ICogStore>();
     private readonly TileMatrixSetDefinitionOptions _matrixSets = new();
     private ICogMetadataReader _metadataReader = new CogMetadataExtractor();
+    private ICogFootprintTransformer? _footprints;
 
     public void Dispose()
     {
@@ -172,6 +173,41 @@ public sealed class CogReprojectedLayerTests : IDisposable
         elsewhere.Should().Be(new CogTileLookup(null, false));
     }
 
+    // protects=a file without georeferencing is explained wherever it is requested; fails_when=its pixel grid is taken for
+    // map coordinates and the tile is reported as missing; no_claim=files refused at registration.
+    [UnitTest]
+    public async Task ResolveStandaloneTileAsync_FileWithoutGeoreferencing_ReportsWhyInsteadOfAMissingTile()
+    {
+        var resolver = await CreateResolverAsync(ReprojectedCogFixtures.ControlPointsOnly);
+
+        var outcome = await resolver.ResolveStandaloneTileAsync(new CogStandaloneTileRequest
+        {
+            Registration = (await _store.ListByLayerAsync(1))[0],
+            Tile = new TileIndex(12, 2200, 1400),
+            OutputFormat = CogTileOutputFormat.Png,
+        });
+
+        outcome.SupportFailure!.Code.Should().Be("COG_NOT_GEOREFERENCED");
+    }
+
+    // protects=an unsupported file is still refused when its place on the map is unknown; fails_when=a failed transform is
+    // read as lying elsewhere; no_claim=which projections the database can transform.
+    [UnitTest]
+    public async Task GetTileForLayerAsync_UnsupportedFileWithUnknownFootprint_KeepsTheRefusal()
+    {
+        var (registration, _) = await ReprojectedCogFixtures.OpenAsync(ReprojectedCogFixtures.RgbUint16);
+        _metadataReader = Substitute.For<ICogMetadataReader>();
+        _metadataReader.ReadMetadataAsync(null!, null!, null!, default)
+            .ReturnsForAnyArgs(registration.Metadata! with { PixelType = "int64", BitsPerSample = 64 });
+        _footprints = Substitute.For<ICogFootprintTransformer>();
+        var resolver = await CreateResolverAsync(ReprojectedCogFixtures.RgbUint16);
+        var covered = TileOverSource(12);
+
+        var lookup = await resolver.GetTileForLayerAsync(covered with { Col = covered.Col + 40 });
+
+        lookup.Failure!.Reason.Should().Be(CogTileFailureReason.UnsupportedSampleType);
+    }
+
     // protects=ground outside a file stays transparent when its tiles are drawn into a map; fails_when=a reprojected tile
     // of a JPEG layer arrives as an opaque image; no_claim=tiles requested directly as JPEG.
     [UnitTest]
@@ -299,7 +335,7 @@ public sealed class CogReprojectedLayerTests : IDisposable
             Cache = _metadata,
             Logger = NullLogger<CogTileResolver>.Instance,
             TileMatrixSets = registry,
-            Footprints = transformer,
+            Footprints = _footprints ?? transformer,
             WarpedReader = new CogWarpedTileReader(
                 [ranges],
                 registry,

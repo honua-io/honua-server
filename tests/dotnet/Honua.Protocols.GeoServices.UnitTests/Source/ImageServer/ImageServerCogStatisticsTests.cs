@@ -243,8 +243,8 @@ public sealed class ImageServerCogStatisticsTests
         ImageServerCogStatistics.IsReadable(jpeg).Should().BeFalse();
     }
 
-    // protects=statistics are never computed from zero samples; fails_when=a Web Mercator file off the tile grid, whose
-    // stored tiles cannot be read, is described as a layer without values; no_claim=statistics of reprojected files.
+    // protects=clients never get statistics of a file that is not read; fails_when=a Web Mercator file off the tile grid, whose
+    // stored tiles cannot be read, is described as a layer without values; no_claim=statistics of reprojected or damaged files.
     [UnitTest]
     [Operation(Operations.Query)]
     public async Task ComputeStatisticsHistograms_CogOffTheTileGrid_AnswersNotFoundInsteadOfEmptyStatistics()

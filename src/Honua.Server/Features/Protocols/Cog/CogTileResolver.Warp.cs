@@ -42,7 +42,9 @@ internal sealed partial class CogTileResolver
         var support = CogSupportMatrix.EvaluateForWarpedServe(serve.Pinned.Metadata, outputFormat);
         if (!support.IsSupported)
         {
-            return await IsOutsideFootprintAsync(serve, cancellationToken).ConfigureAwait(false)
+            // The extent of a source without usable georeferencing is not a place on the map.
+            return support.Disposition != CogSupportDisposition.InvalidSource
+                && await IsOutsideFootprintAsync(serve, cancellationToken).ConfigureAwait(false)
                 ? LogTileNotFound(serve)
                 : DescribeWarpedRefusal(serve, support);
         }
