@@ -188,7 +188,10 @@ def stop_container_stack(session: DockerSession) -> str:
 
 
 def read_container_logs(container_name: str) -> str:
+    """Return the container's output, or nothing when Docker could not read it."""
     result = _run_docker_unchecked(["logs", container_name])
+    if result.returncode != 0:
+        return ""
     return (result.stdout or "") + "\n" + (result.stderr or "")
 
 

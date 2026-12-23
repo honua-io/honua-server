@@ -8,6 +8,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Tiles;
 using Honua.Protocols.GeoServices.ImageServer;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -24,6 +25,8 @@ public sealed class ImageServerWmtsMatrixSetTests : IClassFixture<ImageServerWmt
 {
     private const int TestLayerId = 0;
     private const string WorldCrs84Quad = "WorldCRS84Quad";
+    private const string EnabledCatalogGrid = "NZTM2000Quad";
+    private const string CatalogGridLeftOut = "UTM33NWGS84Quad";
     private readonly MatrixSetHosts _hosts;
 
     public ImageServerWmtsMatrixSetTests(MatrixSetHosts hosts) => _hosts = hosts;
@@ -50,16 +53,27 @@ public sealed class ImageServerWmtsMatrixSetTests : IClassFixture<ImageServerWmt
                     UseStorage(services, worldCrs84QuadStorage);
                     services.Configure<ImageServerTileMatrixSetOptions>(options => options.Enabled.Add(WorldCrs84Quad));
                 });
+            CatalogGridEnabled = new SwitchedServiceHost<IRasterStore>(
+                CreateRasterStoreSubstitute(),
+                static services =>
+                {
+                    services.Configure<TileMatrixSetDefinitionOptions>(
+                        static options => options.Catalog = [EnabledCatalogGrid, CatalogGridLeftOut]);
+                    services.Configure<ImageServerTileMatrixSetOptions>(static options => options.Enabled.Add(EnabledCatalogGrid));
+                });
         }
 
         public SwitchedServiceHost<IRasterStore> Default { get; }
 
         public SwitchedServiceHost<IRasterStore> WorldCrs84QuadEnabled { get; }
 
+        public SwitchedServiceHost<IRasterStore> CatalogGridEnabled { get; }
+
         public async Task InitializeAsync()
         {
             await Default.InitializeAsync();
             await WorldCrs84QuadEnabled.InitializeAsync();
+            await CatalogGridEnabled.InitializeAsync();
         }
 
         public async Task DisposeAsync()
@@ -71,6 +85,7 @@ public sealed class ImageServerWmtsMatrixSetTests : IClassFixture<ImageServerWmt
             finally
             {
                 await WorldCrs84QuadEnabled.DisposeAsync();
+                await CatalogGridEnabled.DisposeAsync();
                 _storageRoot.Delete(recursive: true);
             }
         }
@@ -181,6 +196,31 @@ public sealed class ImageServerWmtsMatrixSetTests : IClassFixture<ImageServerWmt
             content.Should().Contain($"<ows:Identifier>{WorldCrs84Quad}</ows:Identifier>");
             content.Should().Contain("<ows:SupportedCRS>http://www.opengis.net/def/crs/OGC/1.3/CRS84</ows:SupportedCRS>");
             content.Should().Contain("<TopLeftCorner>-180 90</TopLeftCorner>");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    // protects=ImageServer WMTS advertises a catalogue grid only when its own Enabled list names it; fails_when=the enabled grid is missing or a grid that is only in TileMatrixSets:Catalog appears; no_claim=tiles rendered in the grid
+    [IntegrationTest]
+    [Endpoint("GET /rest/services/{id}/ImageServer/WMTS")]
+    [Operation(Operations.Metadata)]
+    public async Task Wmts_GetCapabilities_WithCatalogGridEnabled_AdvertisesOnlyTheNamedCatalogGrid()
+    {
+        var fixture = await _hosts.CatalogGridEnabled.BorrowAsync(CreateRasterStoreSubstitute());
+        try
+        {
+            using var response = await fixture.Client.GetAsync(
+                $"/rest/services/{TestLayerId}/ImageServer/WMTS?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var content = await response.Content.ReadAsStringAsync();
+            content.Should().Contain($"<TileMatrixSet>{EnabledCatalogGrid}</TileMatrixSet>");
+            content.Should().Contain($"<ows:Identifier>{EnabledCatalogGrid}</ows:Identifier>");
+            content.Should().Contain("<ows:SupportedCRS>urn:ogc:def:crs:EPSG::2193</ows:SupportedCRS>");
+            content.Should().NotContain(CatalogGridLeftOut);
         }
         finally
         {
