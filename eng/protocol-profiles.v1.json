@@ -42,6 +42,7 @@
         "src/Honua.Server/ogc-tiles-openapi.json",
         "src/Honua.Server/ogc-maps-openapi.json",
         "src/Honua.Server/ogc-coverages-openapi.json",
+        "src/Honua.Server/ogc-edr-openapi.json",
         "src/Honua.Server/ogc-processes-openapi.json",
         "src/Honua.Server/ogc-styles-openapi.json"
       ],

@@ -108,7 +108,10 @@ jobs:
 
       - name: Restore dependencies
         if: inputs.server_image == ''
-        run: dotnet restore tests/dotnet/Honua.Protocols.OgcApi.Tests/Honua.Protocols.OgcApi.Tests.csproj
+        run: |
+          for project in OgcApi.Tests OgcApi.ComponentTests OgcApi.UnitTests; do
+            dotnet restore "tests/dotnet/Honua.Protocols.$project/Honua.Protocols.$project.csproj"
+          done
 
       - name: Run OGC API - Maps conformance tests
         id: run-tests
@@ -142,36 +145,18 @@ jobs:
           echo "results_available=true" >> "$GITHUB_OUTPUT"
 
           # Detect conformance class coverage from TRX results
-          TRX_FILE=$(find ogc-maps-results -maxdepth 2 -name "*.trx" -type f | head -1 || true)
-          CORE_PASSED="false"
-          COLLECTION_MAP_PASSED="false"
-          DATASET_MAP_PASSED="false"
-          FORMATS_PASSED="false"
-          SPATIAL_PASSED="false"
-
-          if [[ -n "$TRX_FILE" && -f "$TRX_FILE" ]]; then
-            if grep -q "IncludesCoreConformance.*outcome=\"Passed\"" "$TRX_FILE" 2>/dev/null; then
-              CORE_PASSED="true"
+          report_class() {
+            local passed=false
+            if grep -qs "$2.*outcome=\"Passed\"" ogc-maps-results/*.trx; then
+              passed=true
             fi
-            if grep -q "IncludesCollectionMapConformance.*outcome=\"Passed\"" "$TRX_FILE" 2>/dev/null; then
-              COLLECTION_MAP_PASSED="true"
-            fi
-            if grep -q "IncludesDatasetMapConformance.*outcome=\"Passed\"" "$TRX_FILE" 2>/dev/null; then
-              DATASET_MAP_PASSED="true"
-            fi
-            if grep -q "IncludesFormatConformance.*outcome=\"Passed\"" "$TRX_FILE" 2>/dev/null; then
-              FORMATS_PASSED="true"
-            fi
-            if grep -q "IncludesSpatialConformance.*outcome=\"Passed\"" "$TRX_FILE" 2>/dev/null; then
-              SPATIAL_PASSED="true"
-            fi
-          fi
-
-          echo "core_passed=$CORE_PASSED" >> "$GITHUB_OUTPUT"
-          echo "collection_map_passed=$COLLECTION_MAP_PASSED" >> "$GITHUB_OUTPUT"
-          echo "dataset_map_passed=$DATASET_MAP_PASSED" >> "$GITHUB_OUTPUT"
-          echo "formats_passed=$FORMATS_PASSED" >> "$GITHUB_OUTPUT"
-          echo "spatial_passed=$SPATIAL_PASSED" >> "$GITHUB_OUTPUT"
+            echo "$1=$passed" >> "$GITHUB_OUTPUT"
+          }
+          report_class core_passed IncludesCoreConformance
+          report_class collection_map_passed IncludesCollectionMapConformance
+          report_class dataset_map_passed IncludesDatasetMapConformance
+          report_class formats_passed IncludesFormatConformance
+          report_class spatial_passed IncludesSpatialConformance
 
       - name: Upload OGC API - Maps artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

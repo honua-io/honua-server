@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Microsoft.Extensions.Logging;
@@ -238,7 +239,7 @@ public sealed partial class StyleSuggestionService
                 .Take(classCount)
                 .Select(sv => isNumeric && double.TryParse(sv.Value, NumberStyles.Float,
                     CultureInfo.InvariantCulture, out var num)
-                    ? num.ToString("G", CultureInfo.InvariantCulture)
+                    ? EcmaScriptNumberFormatter.Format(num)
                     : sv.Value)
                 .ToArray();
 

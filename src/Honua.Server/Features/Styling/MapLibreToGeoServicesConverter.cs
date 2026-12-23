@@ -836,7 +836,12 @@ internal static partial class MapLibreToGeoServicesConverter
                 continue;
             }
 
-            stops.Add(new ImageMatchStop(ConvertValue(items[i]), imageId));
+            if (ReadMatchLabels(items[i]) is not { } labels)
+            {
+                return false;
+            }
+
+            stops.AddRange(labels.Select(label => new ImageMatchStop(ConvertValue(label), imageId)));
         }
 
         if (items[^1].ValueKind == JsonValueKind.String)
@@ -1326,10 +1331,12 @@ internal static partial class MapLibreToGeoServicesConverter
                 continue;
             }
 
-            if (!TryAppendMatchStops(items[i], color, stops))
+            if (ReadMatchLabels(items[i]) is not { } labels)
             {
                 return false;
             }
+
+            stops.AddRange(labels.Select(label => new MatchStop(ConvertValue(label), color)));
         }
 
         if (StyleJsonUtilities.TryParseMapLibreColor(items[^1], out var fallback))

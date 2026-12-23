@@ -18,6 +18,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
@@ -40,6 +41,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly ObjectPool<Dictionary<string, object?>> _dictionaryPool;
     private readonly MetadataV2Object _resource;
     private readonly ImmutableArray<string>? _jsonFields;
+    private readonly string[] _decimalFields;
     private readonly FeatureStorageMapping _mapping;
     private readonly DataConnection? _connection;
     private readonly IConnectionEncryptionService? _connectionEncryptionService;
@@ -95,6 +97,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _dictionaryPool = dictionaryPool ?? throw new ArgumentNullException(nameof(dictionaryPool));
         _resource = resource ?? throw new ArgumentNullException(nameof(resource));
         _jsonFields = FeatureQuery.JsonFieldsOf(_resource.SchemaFields);
+        _decimalFields = ExactDecimalAttributes.FieldNames(_resource.SchemaFields);
         _mapping = mapping ?? throw new ArgumentNullException(nameof(mapping));
         _managedFeatureSchema = string.IsNullOrWhiteSpace(managedFeatureSchema) ? null : managedFeatureSchema.Trim();
         _preferSerialBoundedSpatialReads = preferSerialBoundedSpatialReads;
@@ -1882,10 +1885,26 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         // A distinct row aggregates many features: it has no key of its own, only the values it projects.
         public bool IsDistinctRow { get; init; }
+
+        public string[]? NumericDecimalFields { get; init; }
     }
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
         => ReadFeatureRow(reader, context).Feature;
+
+    private static void ReadStoredAttributes(
+        NpgsqlDataReader reader,
+        MappedFeatureRowContext context,
+        Dictionary<string, object?> attributes)
+    {
+        if (!reader.IsDBNull(2) && (context.NativeAttributes is null || context.NativeAttributes.HasJsonFallback))
+        {
+            context.AttributesReader.ReadInto(reader, 2, attributes);
+        }
+
+        context.NativeAttributes?.ReadInto(reader, attributes);
+        ExactDecimalAttributes.ReadAsNumbers(context.NumericDecimalFields ?? [], attributes);
+    }
 
     private FeatureRowRead ReadFeatureRow(NpgsqlDataReader reader, MappedFeatureRowContext context)
     {
@@ -1895,12 +1914,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         try
         {
-            if (!reader.IsDBNull(2) && (context.NativeAttributes is null || context.NativeAttributes.HasJsonFallback))
-            {
-                context.AttributesReader.ReadInto(reader, 2, attributesDictionary);
-            }
-
-            context.NativeAttributes?.ReadInto(reader, attributesDictionary);
+            ReadStoredAttributes(reader, context, attributesDictionary);
             if (_injectObjectId)
             {
                 attributesDictionary[FieldNames.ObjectId] = id;

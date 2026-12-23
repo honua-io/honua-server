@@ -844,6 +844,7 @@ internal static partial class RasterMapRenderingPipeline
         // rendered immediately, while the request timeout token bounds total database/render work.
         var pageSize = Math.Max(1, query.Limit ?? MaxFeaturesPerLayer);
         var offset = query.Offset ?? 0;
+        query = query with { ReadDecimalsAsNumbers = true };
         if (featureReader is not IPagedFeatureReader pagedFeatureReader)
         {
             while (true)

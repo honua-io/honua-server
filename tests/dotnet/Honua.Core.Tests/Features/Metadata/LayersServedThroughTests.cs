@@ -1,0 +1,71 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.Core.Features.Metadata.Domain.V2;
+
+namespace Honua.Core.Tests.Features.Metadata;
+
+[Trait("Tier", "Fast")]
+public sealed class LayersServedThroughTests
+{
+    private static readonly MetadataV2Service Service = new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "service", Name = "service" }
+    };
+
+    [Theory]
+    [InlineData(ServiceProtocols.MapServer, "map")]
+    [InlineData(ServiceProtocols.FeatureServer, "feature")]
+    [InlineData(ServiceProtocols.Stac, "stac")]
+    [InlineData(ServiceProtocols.Grpc, "feature")]
+    public void LayersServedThrough_LayerPublishedAsSeveralTypes_ReturnsOnePublicationPreferringTheProtocolsOwn(
+        string protocol, string expectedId)
+        => ServedIds(protocol,
+            Layer("stac", ServiceProtocols.Stac),
+            Layer("map", ServiceProtocols.MapServer),
+            Layer("feature", ServiceProtocols.FeatureServer)).Should().Equal(expectedId);
+
+    [Fact]
+    public void LayersServedThrough_LayerPublishedOnlyAsAnotherType_IsStillServed()
+        => ServedIds(ServiceProtocols.MapServer, Layer("stac", ServiceProtocols.Stac)).Should().Equal("stac");
+
+    [Fact]
+    public void LayersServedThrough_PreferredPublicationHiddenOrWithdrawn_ServesTheRemainingOne()
+    {
+        var otherTenant = Layer("map", ServiceProtocols.MapServer);
+        otherTenant = otherTenant with { Metadata = otherTenant.Metadata with { Tenant = "another-tenant" } };
+        var withdrawn = Layer("feature", ServiceProtocols.FeatureServer) with { DisabledProtocols = [ServiceProtocols.MapServer] };
+
+        ServedIds(ServiceProtocols.MapServer, otherTenant, withdrawn, Layer("stac", ServiceProtocols.Stac))
+            .Should().Equal("stac");
+    }
+
+    [Fact]
+    public void LayersServedThrough_SeveralLayers_KeepsTheirPublishedOrder()
+        => ServedIds(ServiceProtocols.MapServer,
+            Layer("b-stac", ServiceProtocols.Stac, layerIndex: 1),
+            Layer("a", ServiceProtocols.FeatureServer),
+            Layer("b", ServiceProtocols.FeatureServer, layerIndex: 1)).Should().Equal("b", "a");
+
+    private static IEnumerable<string> ServedIds(string protocol, params MetadataV2Layer[] publications)
+    {
+        var snapshot = new MetadataV2GraphSnapshot(new MetadataV2Graph
+        {
+            Revision = 1,
+            Services = [Service],
+            Resources = [new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "dataset", Name = "dataset" } }],
+            Publications = publications
+        }, "layers-served-through", DateTimeOffset.UnixEpoch);
+        return snapshot.LayersServedThrough(Service, (protocol, null)).Select(static layer => layer.Metadata.Id);
+    }
+
+    private static MetadataV2Layer Layer(string id, string publishedFor, int layerIndex = 0) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id },
+        PublicationType = Enum.GetValues<MetadataV2LayerType>().Single(type => ServiceProtocols.IsPreferredPublicationType(publishedFor, type)),
+        ServiceId = Service.Metadata.Id,
+        ResourceId = "dataset",
+        LayerIndex = layerIndex
+    };
+}

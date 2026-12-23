@@ -4,6 +4,9 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
+using Honua.Geoprocessing.CustomCode;
+using Honua.Infrastructure.Tiles;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -34,6 +37,31 @@ public sealed partial class JobExecutionServiceTests
         Assert.Equal(ExecutionJobStatus.Failed, durable.Status);
         Assert.Contains("contract version", durable.ErrorMessage, StringComparison.OrdinalIgnoreCase);
         await executor.DidNotReceive().ExecuteAsync(
+            Arg.Any<ExecutionJobRecord>(),
+            Arg.Any<IJobExecutionContext>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [InlineData("tile-export", TileExportExecutionSpecBuilder.ContractVersion)]
+    [InlineData("typed-raster-source", RasterSourceContract.JobContractVersion)]
+    [InlineData("custom-code", CustomCodeJobContract.ContractVersion)]
+    public async Task ProcessJob_ContractVersionThisServerSubmits_RunsTheExecutor(string workloadName, int contractVersion)
+    {
+        var baseJob = CreateProvisioningJob();
+        var durable = baseJob with
+        {
+            Spec = baseJob.Spec with { WorkloadName = workloadName, ContractVersion = contractVersion }
+        };
+        var store = CreateStatefulJobStore(() => durable, updated => durable = updated);
+        var executor = Substitute.For<IJobExecutor>();
+        executor.Kind.Returns(ExecutionJobKind.Geoprocessing);
+        using var service = new JobExecutionService(Substitute.For<IJobQueue>(), store, [executor],
+            new ExecutionJobCancellationTokens(), [], null, NullLogger<JobExecutionService>.Instance);
+
+        await InvokeProcessJobAsync(service, durable.OperationId, durable.ClaimedBy!);
+
+        await executor.Received(1).ExecuteAsync(
             Arg.Any<ExecutionJobRecord>(),
             Arg.Any<IJobExecutionContext>(),
             Arg.Any<CancellationToken>());
