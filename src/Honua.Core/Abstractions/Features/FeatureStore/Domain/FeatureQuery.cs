@@ -48,6 +48,9 @@ public readonly record struct FeatureQuery
     // A JSON field's top-level number reads back as its stored JSON value, not a rounded long or double.
     public ImmutableArray<string>? JsonFields { get; init; }
 
+    // An exact decimal reads back as a number instead of its text, so a map style compares it as clients do.
+    public bool ReadDecimalsAsNumbers { get; init; }
+
     public SpatialFilter? SpatialFilter { get; init; }
 
     public MetadataV2GeometryType? GeometryType { get; init; }

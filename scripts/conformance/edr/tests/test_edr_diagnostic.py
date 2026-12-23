@@ -39,11 +39,12 @@ def _complete_testng(opts: dict | None = None) -> str:
     omit_config = cfg.get("omit_config_method")
     counts = {"total": 0, "PASS": 0, "FAIL": 0, "SKIP": 0}
     classes_xml: list[str] = []
-    for class_name in sorted(parser.MANDATORY_VERDICT_CLASSES - omitted_classes):
+    required_methods = parser.MANDATORY_VERDICT_METHODS | parser.EXECUTED_QUERY_METHODS
+    for class_name in sorted({class_name for class_name, _ in required_methods} - omitted_classes):
         items: list[str] = []
         if class_name == parser.CONFORMANCE_CLASS and omit_config != (parser.CONFORMANCE_CLASS, "storeRequirementClassesInTestContext"):
             items.append(f'<test-method status="{config_status}" name="storeRequirementClassesInTestContext" is-config="true" />')
-        for _, method_name in sorted(m for m in parser.MANDATORY_VERDICT_METHODS if m[0] == class_name and m not in omitted_methods):
+        for _, method_name in sorted(m for m in required_methods if m[0] == class_name and m not in omitted_methods):
             status, xml = _render_method(class_name, method_name, overrides)
             counts["total"] += 1
             if status in counts:
@@ -75,7 +76,7 @@ class EdrDiagnosticTests(unittest.TestCase):
         provenance.write_text(json.dumps(prov_data), encoding="utf-8")
         config = root / "test-run-props.xml"
         iut = cfg.get("iut", "http://honua-server:8080/edr")
-        config.write_text(f"<properties><entry key='iut'>{iut}</entry><entry key='noofcollections'>0</entry></properties>", encoding="utf-8")
+        config.write_text(f"<properties><entry key='iut'>{iut}</entry><entry key='apiDefinition'>{cfg.get('api_definition', iut + '/openapi.json')}</entry><entry key='noofcollections'>{cfg.get('no_of_collections', '100')}</entry></properties>", encoding="utf-8")
         ets_prov = root / "ets-provenance.txt"
         commit = cfg.get("ets_commit", parser.ETS_COMMIT)
         ets_prov.write_text(f"suite={parser.SUITE_NAME}\nversion={parser.ETS_VERSION}\ncommit={commit}\n", encoding="utf-8")
@@ -129,6 +130,14 @@ class EdrDiagnosticTests(unittest.TestCase):
                 self.assertEqual(2, exit_code)
                 self.assertIn(missing_class, " ".join(payload["infrastructureErrors"]))
 
+    def test_unexecuted_query_method_fails_closed(self) -> None:
+        for method in sorted(parser.EXECUTED_QUERY_METHODS):
+            for options in ({"overrides": {method: ("SKIP", "no collections")}}, {"omitted_methods": frozenset({method})}):
+                with self.subTest(method=method, options=options), tempfile.TemporaryDirectory() as directory:
+                    payload, exit_code = self._parse(self._files(Path(directory), _complete_testng(options)))
+                    self.assertEqual(2, exit_code)
+                    self.assertIn(method[1], " ".join(payload["infrastructureErrors"]))
+
     def test_missing_pinned_method_and_unmapped_class_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             xml = _complete_testng({"omitted_methods": frozenset({(parser.CUBE_CLASS, "cubeBboxParameterDefinition")})})
@@ -154,13 +163,15 @@ class EdrDiagnosticTests(unittest.TestCase):
                 self.assertIn(expected, " ".join(payload["infrastructureErrors"]))
         with tempfile.TemporaryDirectory() as directory:
             swapped = _complete_testng().replace('failed="0"', 'failed="1"', 1)
-            swapped = swapped.replace(f'passed="{len(parser.MANDATORY_VERDICT_METHODS)}"', f'passed="{len(parser.MANDATORY_VERDICT_METHODS) - 1}"', 1)
+            passed = len(parser.MANDATORY_VERDICT_METHODS | parser.EXECUTED_QUERY_METHODS)
+            self.assertIn(f'passed="{passed}"', swapped)
+            swapped = swapped.replace(f'passed="{passed}"', f'passed="{passed - 1}"', 1)
             payload, exit_code = self._parse(self._files(Path(directory), swapped))
         self.assertEqual(2, exit_code)
         self.assertIn("totals do not match", " ".join(payload["infrastructureErrors"]))
 
     def test_all_skip_and_nonzero_exit_fail_closed(self) -> None:
-        overrides = {m: ("SKIP", "skipped") for m in parser.MANDATORY_VERDICT_METHODS}
+        overrides = {m: ("SKIP", "skipped") for m in parser.MANDATORY_VERDICT_METHODS | parser.EXECUTED_QUERY_METHODS}
         with tempfile.TemporaryDirectory() as directory:
             payload, exit_code = self._parse(self._files(Path(directory), _complete_testng({"overrides": overrides})), {"exit_code": 1})
         self.assertEqual(2, exit_code)
@@ -199,6 +210,18 @@ class EdrDiagnosticTests(unittest.TestCase):
             payload, exit_code = self._parse(self._files(Path(directory), _complete_testng(), {"iut": "http://honua-server:8080/wfs"}))
         self.assertEqual(2, exit_code)
         self.assertIn("/edr endpoint", " ".join(payload["infrastructureErrors"]))
+        for api_definition in ("", "/edr/openapi.json"):
+            with self.subTest(api_definition=api_definition), tempfile.TemporaryDirectory() as directory:
+                payload, exit_code = self._parse(
+                    self._files(Path(directory), _complete_testng(), {"api_definition": api_definition}))
+                self.assertEqual(2, exit_code)
+                self.assertIn("apiDefinition", " ".join(payload["infrastructureErrors"]))
+        for no_of_collections in ("0", "-1", ""):
+            with self.subTest(no_of_collections=no_of_collections), tempfile.TemporaryDirectory() as directory:
+                payload, exit_code = self._parse(
+                    self._files(Path(directory), _complete_testng(), {"no_of_collections": no_of_collections}))
+                self.assertEqual(2, exit_code)
+                self.assertIn("noofcollections", " ".join(payload["infrastructureErrors"]))
         with tempfile.TemporaryDirectory() as directory, self.assertRaises(ValueError):
             self._parse(self._files(Path(directory), "<not-testng/>"))
 
@@ -228,10 +251,13 @@ class EdrDiagnosticTests(unittest.TestCase):
         props = (REPO_ROOT / "docker/cite/ogc-api-edr/config/test-run-props.xml").read_text()
         workflow = (REPO_ROOT / ".github/workflows/edr10-cite-nightly.yml").read_text()
         self.assertRegex(pin, r"^[0-9a-f]{40}$")
-        self.assertIn(f"ARG ETS_COMMIT={pin}", dockerfile)
+        self.assertEqual([f"ARG ETS_COMMIT={pin}"] * 2, [
+            line for line in dockerfile.splitlines() if line.startswith("ARG ETS_COMMIT=")])
         self.assertIn(f"ETS_COMMIT: {pin}", compose)
         self.assertIn('Capabilities__Experimental__serve.ogc-api-edr__Enabled: "true"', compose)
-        self.assertIn("http://honua-server:8080/edr", props)
+        self.assertIn('<entry key="iut">http://honua-server:8080/edr</entry>', props)
+        self.assertIn('<entry key="apiDefinition">http://honua-server:8080/edr/openapi.json</entry>', props)
+        self.assertIn('<entry key="noofcollections">100</entry>', props)
         self.assertIn("schedule:", workflow)
         self.assertNotIn("pull_request", workflow)
         self.assertIn("diagnostic-only: true", workflow)

@@ -66,6 +66,37 @@ public sealed class EdrEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /edr")]
+    [Endpoint("GET /edr/openapi.json")]
+    public async Task Edr_LandingPage_LinksToApiDefinitionDescribingEveryEdrPath()
+    {
+        const string openApiMediaType = "application/vnd.oai.openapi+json;version=3.0";
+        using var landing = await GetJsonAsync("/edr");
+        var serviceDescription = landing.RootElement.GetProperty("links").EnumerateArray()
+            .Should().ContainSingle(link => link.GetProperty("rel").GetString() == "service-desc").Subject;
+        serviceDescription.GetProperty("type").GetString().Should().Be(openApiMediaType);
+
+        var definition = await _fixture.Client.GetAsync(serviceDescription.GetProperty("href").GetString());
+        var content = await definition.Content.ReadAsStringAsync();
+        definition.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        definition.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.oai.openapi+json");
+
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("servers")[0].GetProperty("url").GetString().Should().Be("/edr");
+        document.RootElement.GetProperty("paths").EnumerateObject().Select(path => path.Name).Should().BeEquivalentTo(
+            "/",
+            "/conformance",
+            "/openapi.json",
+            "/collections",
+            "/collections/{collectionId}",
+            "/collections/{collectionId}/position",
+            "/collections/{collectionId}/cube");
+
+        (await _fixture.Client.GetAsync("/edr/openapi.json?unknown=1")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /edr/collections/{collectionId}/position")]
     public async Task Edr_Position_ReturnsCoverageJsonPointSeries()

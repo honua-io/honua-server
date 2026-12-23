@@ -86,7 +86,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         NativeAttributes = session.NativeAttributes,
         AttributesReader = new FeatureAttributeReadContext(_jsonFields),
         DistanceOrdinal = ResolveDistanceOrdinal(session.Reader!, session.NativeAttributes),
-        IsDistinctRow = session.ReadsDistinctRows
+        IsDistinctRow = session.ReadsDistinctRows,
+        NumericDecimalFields = session.ReadsDecimalsAsNumbers ? _decimalFields : null
     };
 
     private async Task<ImmutableArray<Feature>> ExecuteFeatureQueryWithMaxServedAsync(

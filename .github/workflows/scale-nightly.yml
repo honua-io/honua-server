@@ -281,6 +281,8 @@ jobs:
               environment:
                 # FeatureServer createReplica requires the Pro offline-sync entitlement in Test mode.
                 Licensing__DevGrantEdition: "Pro"
+                # sync.offline is preview-gated and returns 404 unless explicitly enabled.
+                Capabilities__Experimental__sync.offline__Enabled: "true"
           EOF
 
       - name: Start multi-instance scale stack

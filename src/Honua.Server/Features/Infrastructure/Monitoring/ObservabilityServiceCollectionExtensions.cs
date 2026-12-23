@@ -93,6 +93,7 @@ internal static class ObservabilityServiceCollectionExtensions
         // Singleton: the scoped engine must still report a store source's last successful collection
         // after a failed read in a later scope.
         services.AddSingleton(sp => new OpsFindingsCollectionLedger(sp.GetService<ILogger<OpsFindingsCollectionLedger>>()));
+        services.AddSingleton(sp => new LayerSourceDriftSweep(sp.GetService<TimeProvider>() ?? TimeProvider.System));
         AddOpsCacheObservabilitySignal(services);
         services.AddScoped(sp => new OpsFindingsExtendedSignals
         {
@@ -103,7 +104,7 @@ internal static class ObservabilityServiceCollectionExtensions
             ExternalEventStore = sp.GetService<IOpsExternalEventStore>(),
             LayerSourceDriftProbe = sp.GetService<Honua.Server.Features.Admin.Services.LayerValidationService>() is { } validation
                 && sp.GetService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>() is { } graph
-                ? new LayerValidationSourceDriftProbe(graph, validation)
+                ? new LayerValidationSourceDriftProbe(graph, validation, sp.GetRequiredService<LayerSourceDriftSweep>())
                 : null,
             CollectionLedger = sp.GetRequiredService<OpsFindingsCollectionLedger>(),
             TimeProvider = sp.GetService<TimeProvider>(),

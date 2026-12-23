@@ -11,6 +11,8 @@ import gdalkit
 from cellkit import Cell, expect
 from osgeo import gdal, ogr, osr
 from rosterenv import (
+    WFS_PROTECTED_TYPE,
+    WFS_TYPE,
     EXPIRED_BEARER,
     WRONG_API_KEY,
     api_key_headers,
@@ -21,9 +23,6 @@ from rosterenv import (
 CLIENT_DETAIL = gdal.VersionInfo("--version")
 OAPIF = url("/ogc/features")
 WFS = url("/wfs?SERVICE=WFS&VERSION=2.0.0")
-# WFS type names are publication graph IDs: layer 0 and its protected mirror 2011.
-WFS_TYPE = "honua:pub-test-service-feature-0"
-WFS_PROTECTED_TYPE = "honua:pub-cert-auth-vector-feature-2011"
 WCS_PUBLIC = url("/ogc/wcs/svc-browser-compat-image")
 WCS_PROTECTED = url("/ogc/wcs/svc-cert-auth-raster-image")
 
@@ -488,8 +487,8 @@ def _wfs_checks(cell: Cell) -> None:
                     del dataset
                 except RuntimeError as error:
                     advertised[label] = gdalkit.http_status_in(str(error)) or str(error)[:80]
-        expect(all(advertised[label] in ("hidden", 401) for label in ("anonymous", "wrong-api-key", "expired-bearer")),
-               advertised)
+        expect(advertised["anonymous"] == "hidden", advertised)
+        expect(advertised["wrong-api-key"] == 401 and advertised["expired-bearer"] == 401, advertised)
         expect(advertised["api-key"] == 10 and advertised["oidc-bearer"] == 10, advertised)
         c.detail = f"{advertised}"
     with cell.check("crs-axis", "EPSG:4326 layer extent and lat/lon BBOX filter follow the fixture") as c:

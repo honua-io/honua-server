@@ -12,6 +12,7 @@ using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.Server.Features.Styling;
@@ -264,14 +265,19 @@ internal static class AdminSldStyleEndpoints
         context.Response.Headers["X-Sld-Diagnostic-Count"] = diagnosticCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (diagnosticCount > 0)
         {
-            context.Response.Headers["X-Sld-Diagnostics"] = JsonSerializer.Serialize(
-                export.Diagnostics,
-                SldStyleJsonContext.Default.SldConversionDiagnosticArray);
+            context.Response.Headers["X-Sld-Diagnostics"] = FormatDiagnosticHeader(export.Diagnostics);
         }
 
         SldStyleLog.ExportSucceeded(logger, storageLayerId, layers.Length, diagnosticCount);
 
         return Results.Content(export.SldXml, "application/xml", Encoding.UTF8);
+    }
+
+    internal static string FormatDiagnosticHeader(SldConversionDiagnostic[] diagnostics)
+    {
+        var entries = diagnostics.Select(static diagnostic => JsonSerializer.Serialize(
+            diagnostic, SldStyleJsonContext.Default.SldConversionDiagnostic)).ToArray();
+        return $"[{string.Join(',', entries.Take(DiagnosticHeaderLimit.CountThatFits(entries, separatorLength: 1)))}]";
     }
 
     private static IResult ExportFailure(string message, string construct, string diagnosticMessage)

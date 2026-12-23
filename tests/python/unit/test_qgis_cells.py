@@ -100,6 +100,10 @@ def _fake_harness_modules(gdal_state: dict) -> dict[str, types.ModuleType]:
 
     rosterenv_mod = types.ModuleType("rosterenv")
     rosterenv_mod.url = lambda path: "http://honua:5000" + path
+    rosterenv_mod.WFS_TYPE = "service:layer"
+    rosterenv_mod.WFS_PROTECTED_TYPE = "protected:layer"
+    rosterenv_mod.MAP_LAYER = "service:layer"
+    rosterenv_mod.MAP_PROTECTED_LAYER = "protected:layer"
     rosterenv_mod.EXPIRED_BEARER = {"Authorization": "Bearer expired"}
     rosterenv_mod.WRONG_API_KEY = {"X-API-Key": "wrong"}
     rosterenv_mod.api_key_headers = lambda: {"X-API-Key": "good"}

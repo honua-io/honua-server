@@ -727,6 +727,7 @@ public partial class OidcAuthenticationTests
     [Endpoint("GET /ogc/features/api")]
     [Endpoint("GET /ogc/coverages/api")]
     [Endpoint("GET /ogc/coverages/openapi.json")]
+    [Endpoint("GET /edr/openapi.json")]
     [Endpoint("GET /ogc/tiles/openapi.json")]
     [Endpoint("GET /ogc/maps/openapi.json")]
     [Endpoint("GET /ogc/styles/openapi.json")]
@@ -759,6 +760,7 @@ public partial class OidcAuthenticationTests
             "/ogc/features/api",
             "/ogc/coverages/api",
             "/ogc/coverages/openapi.json",
+            "/edr/openapi.json",
             "/ogc/tiles/openapi.json",
             "/ogc/maps/openapi.json",
             "/ogc/styles/openapi.json",
@@ -1071,6 +1073,7 @@ public partial class OidcAuthenticationTests
     [Endpoint("GET /ogc/features/api")]
     [Endpoint("GET /ogc/coverages/api")]
     [Endpoint("GET /ogc/coverages/openapi.json")]
+    [Endpoint("GET /edr/openapi.json")]
     [Endpoint("GET /ogc/tiles/openapi.json")]
     [Endpoint("GET /ogc/maps/openapi.json")]
     [Endpoint("GET /ogc/styles/openapi.json")]
@@ -1093,6 +1096,7 @@ public partial class OidcAuthenticationTests
             "/ogc/features/api",
             "/ogc/coverages/api",
             "/ogc/coverages/openapi.json",
+            "/edr/openapi.json",
             "/ogc/tiles/openapi.json",
             "/ogc/maps/openapi.json",
             "/ogc/styles/openapi.json",

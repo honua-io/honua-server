@@ -27,34 +27,12 @@ internal static partial class MapLibreToGeoServicesConverter
         return downgrades;
     }
 
-    private static bool TryAppendMatchStops(JsonElement labelElement, StyleColor color, List<MatchStop> stops)
+    // A match arm is labelled with one value or with an array of values that share its output.
+    private static JsonElement[]? ReadMatchLabels(JsonElement labelElement)
     {
-        if (labelElement.ValueKind == JsonValueKind.Array)
-        {
-            if (labelElement.GetArrayLength() == 0)
-            {
-                return false;
-            }
-
-            foreach (var entry in labelElement.EnumerateArray())
-            {
-                if (!MapLibreStyleNormalizer.IsMatchLabelScalar(entry))
-                {
-                    return false;
-                }
-
-                stops.Add(new MatchStop(ConvertValue(entry), color));
-            }
-
-            return true;
-        }
-
-        if (!MapLibreStyleNormalizer.IsMatchLabelScalar(labelElement))
-        {
-            return false;
-        }
-
-        stops.Add(new MatchStop(ConvertValue(labelElement), color));
-        return true;
+        JsonElement[] labels = labelElement.ValueKind == JsonValueKind.Array
+            ? [.. labelElement.EnumerateArray()]
+            : [labelElement];
+        return labels.Length > 0 && labels.All(MapLibreStyleNormalizer.IsMatchLabelScalar) ? labels : null;
     }
 }
