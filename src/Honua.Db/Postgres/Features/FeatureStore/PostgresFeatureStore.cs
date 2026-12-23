@@ -846,7 +846,11 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         var writeCheck = await _readSecurity
             .ResolveRowLevelSecurityFilterAsync(layerId, cancellationToken)
             .ConfigureAwait(false);
-        return editBatch with { RowSecurityWriteCheck = writeCheck };
+        return editBatch with
+        {
+            RowSecurityWriteCheck = writeCheck,
+            ExpectedAbsences = await PrepareAbsenceSearchesAsync(layerId, editBatch.ExpectedAbsences, cancellationToken).ConfigureAwait(false),
+        };
     }
 
     private sealed class SecuredWriterTransaction(
