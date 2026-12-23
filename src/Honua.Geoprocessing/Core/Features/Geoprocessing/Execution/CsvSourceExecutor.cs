@@ -65,6 +65,10 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         {
             parsed = ParseCsv(parsedInputs!, cancellationToken);
         }
+        catch (TransformInputException ex)
+        {
+            return JobExecutionResult.InvalidInput($"Invalid {HandledProcessId} inputs: {ex.PublicMessage}");
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return JobExecutionResult.Failed($"{HandledProcessId} parse failed: {ex.GetType().Name}.");
@@ -286,8 +290,11 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         private readonly List<string> _fields = [];
         private readonly StringBuilder _current = new();
         private bool _inQuotes;
+        private bool _fieldWasQuoted;
         private bool _recordHasField;
         private int _index;
+        private int _line = 1;
+        private int _quoteOpenedOnLine;
 
         public List<string>? ReadNext(CancellationToken cancellationToken)
         {
@@ -301,12 +308,29 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
                 }
             }
 
-            return FlushPending();
+            return _inQuotes ? throw UnbalancedQuote() : FlushPending();
+        }
+
+        // Reading on would fold the rows after the stray quote into one field and lose them.
+        private TransformInputException UnbalancedQuote()
+            => new(string.Create(
+                CultureInfo.InvariantCulture,
+                $"the quote opened on line {_quoteOpenedOnLine} is not balanced; close it, or double each quote inside a quoted field."));
+
+        private char ReadCharacter()
+        {
+            var c = body[_index++];
+            if (c == '\n' || (c == '\r' && (_index == body.Length || body[_index] != '\n')))
+            {
+                _line++;
+            }
+
+            return c;
         }
 
         private List<string>? StepQuoted()
         {
-            var c = body[_index++];
+            var c = ReadCharacter();
             if (c != '"')
             {
                 _current.Append(c);
@@ -328,34 +352,60 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
 
         private List<string>? StepUnquoted()
         {
-            var c = body[_index++];
-            if (c == '"')
+            var c = ReadCharacter();
+            if (c == '"' && !_fieldWasQuoted && IsBlank(_current))
             {
                 _inQuotes = true;
+                _fieldWasQuoted = true;
+                _quoteOpenedOnLine = _line;
                 _recordHasField = true;
                 return null;
             }
 
             if (c == delimiter)
             {
-                _fields.Add(_current.ToString());
-                _current.Clear();
+                CompleteField();
                 _recordHasField = true;
                 return null;
             }
 
             if (c is not ('\r' or '\n'))
             {
+                if (_fieldWasQuoted && _line > _quoteOpenedOnLine && !char.IsWhiteSpace(c))
+                {
+                    throw UnbalancedQuote();
+                }
+
                 _current.Append(c);
                 return null;
             }
 
             if (c == '\r' && _index < body.Length && body[_index] == '\n')
             {
-                _index++;
+                _ = ReadCharacter();
             }
 
             return FlushPending();
+        }
+
+        private static bool IsBlank(StringBuilder text)
+        {
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (!char.IsWhiteSpace(text[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private void CompleteField()
+        {
+            _fields.Add(_current.ToString());
+            _current.Clear();
+            _fieldWasQuoted = false;
         }
 
         private List<string>? FlushPending()
@@ -365,8 +415,7 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
                 return null;
             }
 
-            _fields.Add(_current.ToString());
-            _current.Clear();
+            CompleteField();
             var result = _fields.Count > 1 || !string.IsNullOrWhiteSpace(_fields[0])
                 ? new List<string>(_fields)
                 : null;

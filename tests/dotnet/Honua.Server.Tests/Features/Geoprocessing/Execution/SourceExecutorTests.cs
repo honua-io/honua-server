@@ -263,6 +263,38 @@ public sealed class SourceExecutorTests
         features[0].Attributes.GetOptionalValue("lon").Should().Be("10");
     }
 
+    [UnitTheory]
+    [InlineData("name,note\na,\"open\nb,two\nc,three\n")]
+    [InlineData("name,note\na,\"open\nb,\"two\"\nc,three\n")]
+    [InlineData("name,note\n\"a,one\n\"b\",two\nc,three\n")]
+    public async Task CsvSource_UnbalancedQuote_IsRefusedInsteadOfSwallowingRows(string inline)
+    {
+        var (status, uri, isRetryable, error, _) = await ExecuteAsync(
+            new CsvSourceExecutor(Options()), CsvSourceExecutor.HandledProcessId, ("inline", inline));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+        uri.Should().BeNull();
+        isRetryable.Should().BeFalse();
+        error.Should().Contain("line 2").And.Contain("quote");
+    }
+
+    [UnitTheory]
+    [InlineData("name,note\na,5\" pipe\nb,two\n", "5\" pipe")]
+    [InlineData("name,note\na,\"one, two\"\nb,two\n", "one, two")]
+    [InlineData("name,note\na, \"one, two\"\nb,two\n", " one, two")]
+    [InlineData("name,note\na,\"line one\nline two\"\nb,two\n", "line one\nline two")]
+    [InlineData("name,note\r\na,\"line one\r\nline two\"  \r\nb,two\r\n", "line one\r\nline two  ")]
+    [InlineData("name,note\na,\"say \"\"hi\"\"\"\nb,two\n", "say \"hi\"")]
+    [InlineData("name,note\na,\"Ann\" Lee\nb,two\n", "Ann Lee")]
+    public async Task CsvSource_QuotesThatDoNotHideRows_KeepEveryRow(string inline, string expectedNote)
+    {
+        var (status, uri) = await RunAsync(
+            new CsvSourceExecutor(Options()), CsvSourceExecutor.HandledProcessId, ("inline", inline));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        ReadFeatures(uri!).Select(feature => feature.Attributes.GetOptionalValue("note")).Should().Equal(expectedNote, "two");
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

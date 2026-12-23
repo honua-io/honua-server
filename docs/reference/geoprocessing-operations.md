@@ -246,7 +246,7 @@ GeoETL DAG sources that produce a FeatureCollection artifact. Seven are managed 
 | Process ID | Description | Key parameters | Profile | Entry points |
 | --- | --- | --- | --- | --- |
 | `source.geojson` | Parse inline GeoJSON (or a data URI) into the standard FeatureCollection. | `inline` or `input` | managed | workflow |
-| `source.csv` | Parse inline CSV; geometry from a WKT column or lon/lat pair. | `inline`, `delimiter` | managed | workflow |
+| `source.csv` | Parse inline CSV; geometry from a WKT column or lon/lat pair. A field is quoted only when it starts with a quote; an unbalanced quote fails the job and names its line. | `inline`, `delimiter` | managed | workflow |
 | `source.honua-layer` | Stream a Honua catalog layer through the canonical query pipeline. | `layerId`, `where`, `bbox`, `outFields`, `outSrid`, `since`, `watermarkField` | managed | workflow |
 | `source.esri-featureserver` | Stream a GeoServices REST FeatureServer/MapServer layer (paged), GSR JSON → GeoJSON. | `serviceUrl`, `esriLayerId`, `where`, `outFields`, `outSrid`, `pageSize`, token/credential params, `since` | managed | workflow |
 | `source.ogc-features` | Stream an OGC API Features collection via `rel=next` link paging; `where` is CQL2-text. | `serviceUrl`, `collectionId`, `where`, `bbox`, `pageSize`, credential params, `since` | managed | workflow |
