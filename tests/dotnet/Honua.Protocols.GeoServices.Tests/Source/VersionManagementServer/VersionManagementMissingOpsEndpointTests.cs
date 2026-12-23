@@ -148,10 +148,11 @@ public sealed class VersionManagementMissingOpsEndpointTests
         await using var fixture = CreateSubjectOnlyFixture();
         await fixture.InitializeAsync();
         using var client = fixture.CreateClient();
-        using var createForm = Form(("versionName", $"selflock_{Guid.NewGuid():N}"), ("accessPermission", "private"), ("f", "json"));
+        using var createForm = Form(("versionName", $"selflock_{Guid.NewGuid():N}"), ("accessPermission", "public"), ("f", "json"));
         using var create = await client.PostAsync($"{ServiceBase}/create", createForm);
         var createBody = await create.Content.ReadAsStringAsync();
         create.StatusCode.Should().Be(HttpStatusCode.OK, createBody);
+        createBody.Should().NotContain("\"error\"");
         using var doc = JsonDocument.Parse(createBody);
         var versionGuid = doc.RootElement.GetProperty("versionInfo").GetProperty("versionGuid").GetString()!;
 
