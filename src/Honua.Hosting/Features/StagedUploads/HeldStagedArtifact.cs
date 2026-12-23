@@ -112,6 +112,7 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
         }
         catch (OperationCanceledException) when (released.IsCancellationRequested)
         {
+            // Released: there is nothing left to renew.
         }
     }
 
