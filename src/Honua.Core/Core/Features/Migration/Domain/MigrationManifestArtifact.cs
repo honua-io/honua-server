@@ -216,7 +216,8 @@ public sealed record MigrationManifestRelationshipRecord
 
     public string? Role { get; init; }
 
-    // Origin and destination key fields can differ; populated from paired layer relationship metadata when available.
+    // OriginKeyField is the key on the resource that lists this relationship and DestinationKeyField the key on the
+    // related one, whichever role the resource has.
     public string? OriginKeyField { get; init; }
 
     public string? DestinationKeyField { get; init; }
