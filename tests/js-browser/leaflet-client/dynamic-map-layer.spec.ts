@@ -76,32 +76,7 @@ test.describe('DynamicMapLayer — MapServer Consumption', () => {
     });
     await waitForMapIdle(page);
 
-    const result = await page.evaluate(({ baseUrl, serviceId }) => {
-      return new Promise((resolve) => {
-        const layer = (window as any).__dynamicMapLayer;
-        if (!layer) { resolve({ error: 'No dynamic map layer' }); return; }
-
-        const map = (window as any).__map;
-        const center = map.getCenter();
-
-        layer.identify()
-          .at(center)
-          .on(map)
-          .run((error: any, featureCollection: any) => {
-            if (error) {
-              resolve({ error: error.message ?? String(error) });
-              return;
-            }
-            resolve({
-              type: featureCollection?.type,
-              featureCount: featureCollection?.features?.length ?? 0,
-              firstFeatureProperties: featureCollection?.features?.[0]?.properties ?? null,
-            });
-          });
-      });
-    }, { baseUrl, serviceId });
-
-    const r = result as any;
+    const r = await identifyAtMapCenter(page);
     expect(r.error, 'MapServer identify error').toBeFalsy();
 
     // Identify must return a GeoJSON FeatureCollection with at least one feature and attributes
@@ -147,3 +122,26 @@ test.describe('DynamicMapLayer — MapServer Consumption', () => {
     expect(stateAfter.zoom).toBe(stateBefore.zoom);
   });
 });
+
+async function identifyAtMapCenter(page: import('@playwright/test').Page): Promise<any> {
+  return page.evaluate(() => new Promise((resolve) => {
+    const layer = (window as any).__dynamicMapLayer;
+    if (!layer) { resolve({ error: 'No dynamic map layer' }); return; }
+
+    const map = (window as any).__map;
+    layer.identify()
+      .at(map.getCenter())
+      .on(map)
+      .run((error: any, featureCollection: any) => {
+        if (error) {
+          resolve({ error: error.message ?? String(error) });
+          return;
+        }
+        resolve({
+          type: featureCollection?.type,
+          featureCount: featureCollection?.features?.length ?? 0,
+          firstFeatureProperties: featureCollection?.features?.[0]?.properties ?? null,
+        });
+      });
+  }));
+}
