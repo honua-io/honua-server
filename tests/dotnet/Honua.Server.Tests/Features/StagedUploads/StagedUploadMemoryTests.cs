@@ -64,7 +64,7 @@ public sealed class StagedUploadMemoryTests : IAsyncLifetime
         (LiveBytes() - baseline).Should().BeLessThan(MaxRetainedBytes);
     }
 
-    // Measured while the request runs, so a part or file held only for its own request is seen too.
+    // Measured while the request runs, so content held only for its own request counts too.
     private static async Task<long> PeakLiveBytesAsync(Task request)
     {
         var peak = LiveBytes();
