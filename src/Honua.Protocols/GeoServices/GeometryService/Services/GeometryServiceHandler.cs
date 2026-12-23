@@ -376,7 +376,7 @@ internal sealed partial class GeometryServiceHandler(
             transformationValue, datumResolution.Selection, inputs.InputSrid, inputs.OutputSrid, transformationInSr, transformationOutSr), null);
     }
 
-    private static DatumAreaEnvelope? FindGeographicEnvelope(ProjectSpatialInputs inputs)
+    private DatumAreaEnvelope? FindGeographicEnvelope(ProjectSpatialInputs inputs)
         => TryGeographicGeometryEnvelope(inputs.Geometries, inputs.InputSrid, out var west, out var south, out var east, out var north)
             ? new DatumAreaEnvelope(west, south, east, north)
             : null;
