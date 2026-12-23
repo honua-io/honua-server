@@ -163,14 +163,14 @@ The optional `worker-nvidia-geoai` image (`docker/worker-nvidia-geoai/Dockerfile
 
 | Component | Version / Pin | License | Project |
 |---|---|---|---|
-| PyTorch (`pytorch/pytorch` runtime) | 2.5.1 (CUDA 12.4) | BSD-3-Clause | https://pytorch.org/ |
-| NVIDIA CUDA Runtime & cuDNN | CUDA 12.4 / cuDNN 9 | NVIDIA CUDA Toolkit EULA / cuDNN SLA | https://developer.nvidia.com/cuda-toolkit |
+| PyTorch and torchvision (on the `pytorch/pytorch` 2.5.1 runtime) | 2.13.0, 0.28.0 (CUDA 12.6) | BSD-3-Clause | https://pytorch.org/ |
+| NVIDIA CUDA Runtime & cuDNN | CUDA 12.6 / cuDNN 9 | NVIDIA CUDA Toolkit EULA / cuDNN SLA | https://developer.nvidia.com/cuda-toolkit |
 | NVIDIA GeoNeMo (Clay & Sentinel pack adapters) | pinned Git SHA (`GEONEMO_GIT_SHA`) | Apache-2.0 | https://github.com/NVIDIA/GeoNeMo |
 | Clay Foundation Model (`claymodel`) | pinned Git SHA (`CLAY_SOURCE_SHA`) | Apache-2.0 | https://github.com/Clay-foundation/model |
 | timm (PyTorch Image Models) | 1.0.22 | Apache-2.0 | https://github.com/huggingface/pytorch-image-models |
 | einops | 0.8.1 | MIT | https://github.com/arogozhnikov/einops |
 | pystac-client | 0.8.6 | Apache-2.0 | https://github.com/stac-utils/pystac-client |
-| pyarrow | 19.0.1 | Apache-2.0 | https://arrow.apache.org/ |
+| pyarrow | 23.0.1 | Apache-2.0 | https://arrow.apache.org/ |
 | rasterio, GeoPandas, Shapely, pyproj, pandas, requests | pinned in `docker/worker-nvidia-geoai/Dockerfile` | BSD-3-Clause, BSD-3-Clause, BSD-3-Clause, MIT, BSD-3-Clause, Apache-2.0 | https://github.com/honua-io/honua-server |
 | `honua-nvidia-packs` (wildfire burn impact & GPU raster ops) | pinned Git SHA (`HONUA_NVIDIA_PACKS_SHA`) | Apache-2.0 | https://github.com/honua-io/honua-nvidia-packs |
 

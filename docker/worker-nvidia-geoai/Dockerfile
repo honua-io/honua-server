@@ -52,18 +52,45 @@ RUN apt-get update \
       git \
  && rm -rf /var/lib/apt/lists/*
 
+# Replaces packages of the base image that have known vulnerabilities. The cu126 wheels keep the CUDA 12
+# driver requirement of the base image, torchaudio only works with the torch it came with, and the conda
+# cache holds a second copy of the replaced packages.
+# hadolint ignore=DL3013
+RUN python3 -m pip uninstall --yes torchaudio \
+ && python3 -m pip install --no-cache-dir \
+      --extra-index-url https://download.pytorch.org/whl/cu126 \
+      "torch==2.13.0+cu126" \
+      "torchvision==0.28.0+cu126" \
+      "brotli==1.2.1" \
+      "certifi==2026.11.20" \
+      "dnspython==2.9.2" \
+      "filelock==4.3.0" \
+      "fsspec==2026.6.0" \
+      "h2==4.4.1" \
+      "hpack==4.2.0" \
+      "jinja2==3.1.6" \
+      "lief==0.17.2" \
+      "pillow==13.0.0" \
+      "pip==26.3.1" \
+      "pygments==2.20.0" \
+      "setuptools==84.2.1" \
+      "soupsieve==4.0.0" \
+      "urllib3==2.8.0" \
+      "wheel==0.46.2" \
+ && conda clean --all --yes
+
 # Geospatial stack + GeoNeMo Clay dependencies + Honua SDK (strictly pinned versions)
 # hadolint ignore=DL3013
 RUN python3 -m pip install --no-cache-dir \
       "timm==1.0.22" \
       "einops==0.8.1" \
       "rasterio==1.4.3" \
-      "geopandas==1.0.1" \
+      "geopandas==1.1.2" \
       "shapely==2.0.7" \
       "pyproj==3.7.1" \
-      "pyarrow==19.0.1" \
+      "pyarrow==23.0.1" \
       "pystac-client==0.8.6" \
-      "requests==2.32.3" \
+      "requests==2.33.0" \
       "pandas==2.2.3" \
       "honua-sdk==${HONUA_SDK_VERSION}" \
  && git clone --no-checkout https://github.com/Clay-foundation/model.git /opt/clay-source \
