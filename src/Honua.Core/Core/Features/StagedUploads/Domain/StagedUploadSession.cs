@@ -16,7 +16,9 @@ public sealed record StagedUploadRequest
 }
 
 // Server policy fixed when the session is created; a later configuration change never alters an open session.
-public readonly record struct StagedUploadTerms(int PartSizeBytes, TimeSpan Lifetime);
+public readonly record struct StagedUploadLimits(int MaxOpenSessions, long MaxStagedBytes);
+
+public readonly record struct StagedUploadTerms(int PartSizeBytes, TimeSpan Lifetime, StagedUploadLimits Limits);
 
 public readonly record struct StagedUploadSessionKey(string OwnerId, Guid SessionId);
 

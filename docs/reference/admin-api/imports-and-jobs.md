@@ -71,9 +71,13 @@ An upload session sends one large file in parts and publishes it as an immutable
 
 The result carries an opaque `reference` such as `honua-staged:v1:…`, which names no provider, location or credential. Errors are problem documents with a stable `code`, such as `upload.part_conflict`, `upload.digest_mismatch` or `upload.expired`. If the completed file has the wrong digest (`upload.digest_mismatch`) or is not allowed (`upload.content_rejected`), the server closes the session and discards its parts; start again with a new key. If an uploaded part is no longer stored (`upload.content_lost`), abort the session first, then start again with a new key. If the server's upload storage is full (`upload.insufficient_storage`, HTTP 507), retrying does not help until an operator frees space.
 
+The server refuses a new session, before it accepts any part, when too many sessions are open (`upload.session_limit`, HTTP 429 with `Retry-After`) or when the declared file size does not fit in the space allowed for staged uploads (`upload.staged_bytes_limit`, HTTP 507). Both limits count the uploads of every caller on every server that shares the database. An upload counts towards the space at its declared size from creation until its files are removed: a completed artifact until its retention and leases end, and an aborted or expired session until the next cleanup, which runs every 30 seconds. Repeating the request of an existing session is never refused by a limit.
+
 | Setting | Default | Meaning |
 |---|---|---|
 | `StagedUploads__MaxFileBytes` | 50 GiB | Largest file. A file also cannot need more than 10,000 parts. |
+| `StagedUploads__MaxOpenSessions` | 100 | Most unfinished, unexpired sessions at one time |
+| `StagedUploads__MaxStagedBytes` | 250 GiB | Most declared bytes of uploads whose files are still stored. It cannot be lower than `StagedUploads__MaxFileBytes`. |
 | `StagedUploads__PartBytes` | 8 MiB | Part size for new sessions, capped by `Limits__Edits__MaxPayloadSize` |
 | `StagedUploads__SessionLifetime` | 24 hours | Time to finish an upload |
 | `StagedUploads__ArtifactRetention` | 7 days | Time a completed artifact is kept when no job holds it |
@@ -81,6 +85,19 @@ The result carries an opaque `reference` such as `honua-staged:v1:…`, which na
 | `StagedUploads__MaxLeaseDuration` | 1 hour | Longest lease a job can take at once; it renews for longer work |
 
 With Local storage, completion needs free disk space for a second copy of the file until the parts are removed; it checks for that space before joining and fails with `upload.insufficient_storage` when it is missing. Once an hour the server also removes session folders that no session names and that have not changed for `StagedUploads__TombstoneRetention`.
+
+The space limit does not count that second copy.
+
+The server exports these metrics for uploads:
+
+| Metric | Meaning |
+|---|---|
+| `honua_staged_upload_accepted_bytes_total` | Part bytes stored for the first time |
+| `honua_staged_upload_retried_bytes_total` | Part bytes sent again after they were stored, or received and then discarded |
+| `honua_staged_upload_limit_rejections_total` | Sessions refused, by `limit` (`open_sessions`, `staged_bytes`) |
+| `honua_staged_upload_completion_duration_ms` | Time to join, verify and publish a file, by `outcome` (`published`, `rejected`, `failed`) |
+| `honua_staged_upload_cleanups_total` | Cleanups of stored files, by `kind` and `outcome` (`removed`, `failed`) |
+| `honua_staged_upload_oldest_orphan_age_seconds` | Age of the oldest files still waiting to be removed; absent when the last cleanup run failed |
 
 ### Upload sessions in S3
 

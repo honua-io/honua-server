@@ -15,7 +15,7 @@ namespace Honua.Db.Postgres.Tests.Features.StagedUploads;
 [Collection("Database")]
 public sealed class StagedUploadSessionStoreTests(PostgresFixture fixture) : IAsyncLifetime
 {
-    private static readonly StagedUploadTerms _terms = new(PartSizeBytes: 4, Lifetime: TimeSpan.FromHours(1));
+    private static readonly StagedUploadTerms _terms = new(PartSizeBytes: 4, Lifetime: TimeSpan.FromHours(1), StagedUploadSchema.AmpleLimits);
     private static readonly byte[] _content = "abcdefghij"u8.ToArray();
     private StagedUploadSchema _schema = null!;
 
@@ -30,7 +30,7 @@ public sealed class StagedUploadSessionStoreTests(PostgresFixture fixture) : IAs
         var first = await _schema.NewSessionStore().BeginAsync(request, _terms);
         await _schema.NewSessionStore().AcknowledgePartAsync(KeyOf(first), StagedUploadSchema.Part(1, "abcd"u8.ToArray(), "part-1.a"));
 
-        var replay = await _schema.NewSessionStore().BeginAsync(request, new StagedUploadTerms(2, TimeSpan.FromMinutes(1)));
+        var replay = await _schema.NewSessionStore().BeginAsync(request, new StagedUploadTerms(2, TimeSpan.FromMinutes(1), StagedUploadSchema.AmpleLimits));
 
         first.IsReplay.Should().BeFalse();
         replay.IsReplay.Should().BeTrue();

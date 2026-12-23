@@ -31,8 +31,10 @@ internal sealed class StagedUploadOrphanSweep(
         {
             foreach (var sessionId in await cleanups.ListUnknownSessionsAsync(batch, cancellationToken).ConfigureAwait(false))
             {
-                await _guard.RunAsync(sessionId, () => content.DeleteAllAsync(sessionId, cancellationToken), cancellationToken)
-                    .ConfigureAwait(false);
+                await _guard.RunAsync(
+                    new StagedUploadSweepItem(StagedUploadCleanupKind.OrphanFolder, sessionId),
+                    () => content.DeleteAllAsync(sessionId, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
             }
         }
     }

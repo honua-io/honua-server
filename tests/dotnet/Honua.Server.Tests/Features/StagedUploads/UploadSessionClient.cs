@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Server.Features.Admin.Models;
@@ -54,10 +56,10 @@ internal sealed class UploadSessionClient(HttpClient http) : IDisposable
     public Task<HttpResponseMessage> PutPartAsync(Guid sessionId, int number, byte[] part)
         => PutPartAsync(sessionId, number, new ByteArrayContent(part), SHA256.HashData(part));
 
-    public async Task<HttpResponseMessage> PutPartAsync(Guid sessionId, int number, HttpContent content, byte[]? sha256)
+    public async Task<HttpResponseMessage> PutPartAsync(Guid sessionId, int number, HttpContent content, byte[]? sha256, string mediaType = "application/octet-stream")
     {
         using var message = new HttpRequestMessage(HttpMethod.Put, $"{Path}/{sessionId}/parts/{number}") { Content = content };
-        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
         if (sha256 is not null)
         {
             content.Headers.TryAddWithoutValidation("Content-Digest", $"sha-256=:{Convert.ToBase64String(sha256)}:");
@@ -84,6 +86,18 @@ internal sealed class UploadSessionClient(HttpClient http) : IDisposable
     {
         await ShouldSucceedAsync(response);
         return (await response.Content.ReadFromJsonAsync(StagedUploadJsonContext.Default.UploadSessionResponse))!;
+    }
+
+    public static async Task ShouldFailAsync(HttpResponseMessage response, HttpStatusCode status, string code)
+    {
+        using (response)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(status, body);
+            response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+            using var problem = JsonDocument.Parse(body);
+            problem.RootElement.GetProperty("code").GetString().Should().Be(code);
+        }
     }
 
     public void Dispose() => http.Dispose();
