@@ -10,6 +10,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Server.Features.Operations;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
@@ -91,6 +92,35 @@ public sealed class OperationGatewayApprovalConcurrencyTests
 
         await act.Should().ThrowAsync<InvalidOperationException>();
         executorCallCount.Should().Be(0, "an already-resolved proposal must not be executed again");
+    }
+
+    [UnitTheory]
+    [InlineData("finding-1", "caller-key", "p-keyed")]
+    [InlineData(null, "caller-key", "caller-key")]
+    [InlineData(null, null, "p-keyed")]
+    public async Task ApplyApprovedProposal_Deploy_ExecutesUnderAKeyOfItsOwn(string? findingId, string? callerKey, string expectedKey)
+    {
+        var proposal = CreateProposal("p-keyed", OperationProposalStatus.AwaitingApproval);
+        proposal = proposal with
+        {
+            Audit = proposal.Audit with { IdempotencyKey = callerKey },
+            AutonomyMetadata = findingId is not null
+                ? new OperationProposalAutonomyMetadata { FindingId = findingId, Rule = "deploy-manual-intervention" }
+                : null,
+        };
+        string? executedKey = null;
+        var executor = Substitute.For<IOperationExecutor>();
+        executor.OperationClass.Returns(OperationClass.Deploy);
+        executor.ExecuteAsync(
+                Arg.Do<OperationGatewayRequest>(request => executedKey = request.IdempotencyKey),
+                Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns("exec-op-id");
+
+        await BuildGateway(new InMemoryProposalStore(proposal), executor)
+            .ApplyApprovedProposalAsync("p-keyed", new OperationProposalApprovalContext { ApprovedBy = "admin", TenantId = string.Empty });
+
+        executedKey.Should().Be(expectedKey);
     }
 
     // ── sequential approval then reject confirms no double-execute ────────────

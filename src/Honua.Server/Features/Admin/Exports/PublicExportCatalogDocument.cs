@@ -24,7 +24,9 @@ internal static class PublicExportCatalogDocument
             (JsonNode)CreateSelfLink("root")
         };
 
-        foreach (var export in exports.OrderBy(item => item.PublicationId, StringComparer.Ordinal))
+        foreach (var export in exports
+                     .Where(static item => !item.IsPendingCopy)
+                     .OrderBy(item => item.PublicationId, StringComparer.Ordinal))
         {
             links.Add((JsonNode)CreateChildLink(export));
         }

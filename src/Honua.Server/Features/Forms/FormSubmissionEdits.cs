@@ -6,6 +6,7 @@ using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -31,6 +32,7 @@ internal sealed class FormSubmissionEdits(
         FormSubmissionEdit submission,
         CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(submission.Target.Publication);
         var dispatch = submission.Dispatch;
         for (var attempt = 1; ; attempt++)
         {
@@ -186,6 +188,7 @@ internal sealed class FormSubmissionEdits(
     // The row is already saved, so nothing here is cancelled with the request or allowed to fail the submission.
     public async Task NotifyCommittedAsync(PreparedFormEdit prepared, FeatureEditResult result, long? featureId)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(prepared.Submission.Target.Publication);
         try
         {
             await ProtocolEditGate.RunAfterAsync(prepared.GateTarget, prepared.Batch, result).ConfigureAwait(false);

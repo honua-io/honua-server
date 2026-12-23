@@ -352,7 +352,12 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         // throw, preventing double-execution of non-idempotent operations (BH4-031).
         proposal = await ClaimForExecutionAsync(proposal, approval, cancellationToken).ConfigureAwait(false);
 
-        var request = RebuildRequest(proposal) with { ApprovedBy = approvedBy, ApprovedProposalId = proposal.ProposalId };
+        var request = RebuildRequest(proposal) with
+        {
+            ApprovedBy = approvedBy,
+            ApprovedProposalId = proposal.ProposalId,
+            IdempotencyKey = ApprovedExecutionKey.For(proposal),
+        };
         string? executionOperationId = null;
         var status = OperationProposalStatus.Failed;
         string? failureMessage = null;
@@ -1189,7 +1194,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         return renews;
     }
 
-    private static bool IsFindingProposal(OperationProposal proposal)
+    internal static bool IsFindingProposal(OperationProposal proposal)
         => !string.IsNullOrWhiteSpace(proposal.AutonomyMetadata?.FindingId);
 
     private static bool IsFinished(OperationProposalStatus status) => status is OperationProposalStatus.Succeeded

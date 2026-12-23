@@ -71,7 +71,7 @@ internal sealed partial class JobExecutionService
             return null;
         }
 
-        var lateExpiredSuccess = termination.Reason == "license expired" && job.Status == ExecutionJobStatus.Succeeded &&
+        var lateExpiredSuccess = termination.Reason == ExecutionJobCancellationHelper.LicenseExpiredError && job.Status == ExecutionJobStatus.Succeeded &&
             string.Equals(job.ClaimedBy, termination.WorkerId, StringComparison.Ordinal);
         if (IsTerminalOrNotOwnedBy(job, termination.WorkerId) && !lateExpiredSuccess)
         {
@@ -121,7 +121,7 @@ internal sealed partial class JobExecutionService
     private static ExecutionJobRecord CreateTerminatedJob(ExecutionJobRecord job, JobTermination termination)
     {
         var now = DateTimeOffset.UtcNow;
-        return job with
+        var terminated = job with
         {
             Status = termination.Status,
             UpdatedAt = now,
@@ -132,16 +132,17 @@ internal sealed partial class JobExecutionService
                 ? [.. job.Warnings, CommittedCancellationWarning] : job.Warnings,
             ArtifactReferences = termination.Reason switch
             {
-                "license expired" => [],
+                ExecutionJobCancellationHelper.LicenseExpiredError => [],
                 DrainDeadlineFailureMessage => job.CommittedEffectReferences,
                 _ => job.ArtifactReferences
             },
-            CommittedEffectReferences = termination.Reason == "license expired" ? [] : job.CommittedEffectReferences,
-            PercentComplete = termination.Reason is "license expired" or DrainDeadlineFailureMessage ? null : job.PercentComplete,
+            CommittedEffectReferences = termination.Reason == ExecutionJobCancellationHelper.LicenseExpiredError ? [] : job.CommittedEffectReferences,
+            PercentComplete = termination.Reason is ExecutionJobCancellationHelper.LicenseExpiredError or DrainDeadlineFailureMessage ? null : job.PercentComplete,
             CurrentPhase = termination.Status == ExecutionJobStatus.Cancelled
                 ? job.CommittedEffectReferences.Count > 0 ? "Cancelled after committed effects" : "Cancelled"
                 : "Failed"
         };
+        return ExecutionJobCancellationHelper.KeepPolicyFailure(job, terminated);
     }
 
     private async Task CompleteTerminationAsync(ExecutionJobRecord terminal, CancellationToken cancellationToken)

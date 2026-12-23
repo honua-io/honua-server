@@ -282,6 +282,7 @@ public sealed class PostgresStorageMappedFeatureReaderConnectionTests
             new FeatureStorageMapping(TableName: "maui_features", PrimaryKeyColumn: "objectid"),
             connection,
             connectionEncryptionService,
+            readSecurity: new(null, null, null, null),
             secretReferenceResolver: secretReferenceResolver,
             resolvedConnectionStringValidator: validator);
 

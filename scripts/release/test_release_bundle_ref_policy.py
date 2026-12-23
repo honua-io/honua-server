@@ -19,7 +19,7 @@ REQUIRED_FRAGMENTS = (
     "Candidate promotion is permitted only from refs/heads/trunk",
     "needs.release-context.outputs.candidate == 'true' && needs.rc-image.result == 'success'",
     "needs.release-context.outputs.candidate == 'true' && github.event.inputs.promote == 'true'",
-    'tag="${{ needs.release-context.outputs.tag_prefix }}-${{ github.event.inputs.release_id }}-${short}"',
+    'tag="${TAG_PREFIX}-${RELEASE_ID}-${short}"',
 )
 
 

@@ -189,7 +189,7 @@ internal static class ServiceResourceValidationHelpers
         }
 
         var triple = resourceResult.Resource;
-        if (!MetadataV2ServiceProtocols.IsProtocolEnabled(triple.Service, protocol))
+        if (!MetadataV2ServiceProtocols.IsProtocolEnabled(triple.Service, triple.Publication, protocol))
         {
             return new ServiceLayerValidationV2Result(
                 false,

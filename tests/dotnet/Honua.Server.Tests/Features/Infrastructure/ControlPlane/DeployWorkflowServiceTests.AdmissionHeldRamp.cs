@@ -28,21 +28,7 @@ public sealed partial class DeployWorkflowServiceTests
                 Message = telemetryFailure ? "Error rate exceeded threshold." : "Healthy telemetry.",
                 UpdatedDeployParameters = new Dictionary<string, string> { ["breach-count"] = "1" }
             });
-        var operation = CreateOperationRecord(WorkflowOperationStatus.Reconciling);
-        operation = operation with
-        {
-            CurrentPhase = ICheckpointedDeployBackend.RampPhase,
-            Deploy = operation.Deploy! with
-            {
-                TrafficExposedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
-                CanaryRamp = new CanaryRampSpec
-                {
-                    StepWeights = [10, 50, 100],
-                    CurrentStepIndex = 1,
-                    StepBakeDuration = TimeSpan.FromMinutes(5)
-                }
-            }
-        };
+        var operation = CreateRampingOperation();
         await store.TryCreateAsync(operation);
 
         await CreateReconciler(store, backend, evaluator).ReconcileWorkflowOperationAsync(operation.OperationId);
@@ -65,6 +51,47 @@ public sealed partial class DeployWorkflowServiceTests
             retained.Deploy.Parameters["breach-count"].Should().Be("1");
             await backend.DidNotReceive().RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
         }
+    }
+
+    [UnitTest]
+    public async Task Reconciler_AdmissionHeldRampWithAThrottledRollback_RetriesTheRollbackBeforeAnyFurtherStep()
+    {
+        var store = new TestWorkflowOperationStore();
+        var backend = CreateAdmissionHeldRampBackend(providerFailure: true);
+        backend.RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>()).Returns(
+            new DeployObservation { Status = WorkflowOperationStatus.Reconciling, IsTransientFailure = true },
+            new DeployObservation { Status = WorkflowOperationStatus.RollbackRequested });
+        var evaluator = Substitute.For<IDeployTelemetrySignalEvaluator>();
+        evaluator.EvaluateAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>()).Returns(new DeployTelemetryDecision());
+        var operation = CreateRampingOperation();
+        await store.TryCreateAsync(operation);
+        var reconciler = CreateReconciler(store, backend, evaluator);
+
+        await reconciler.ReconcileWorkflowOperationAsync(operation.OperationId);
+        await reconciler.ReconcileWorkflowOperationAsync(operation.OperationId);
+
+        (await store.GetAsync(operation.OperationId))!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
+        await backend.Received(1).StartAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
+        await backend.Received(2).RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
+    }
+
+    private static WorkflowOperationRecord CreateRampingOperation()
+    {
+        var operation = CreateOperationRecord(WorkflowOperationStatus.Reconciling);
+        return operation with
+        {
+            CurrentPhase = ICheckpointedDeployBackend.RampPhase,
+            Deploy = operation.Deploy! with
+            {
+                TrafficExposedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+                CanaryRamp = new CanaryRampSpec
+                {
+                    StepWeights = [10, 50, 100],
+                    CurrentStepIndex = 1,
+                    StepBakeDuration = TimeSpan.FromMinutes(5)
+                }
+            }
+        };
     }
 
     private static IDeployBackend CreateAdmissionHeldRampBackend(bool providerFailure)

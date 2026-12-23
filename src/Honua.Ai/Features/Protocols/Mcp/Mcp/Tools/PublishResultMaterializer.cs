@@ -13,6 +13,7 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security;
 using Honua.Geoprocessing;
@@ -124,14 +125,19 @@ internal static class PublishResultMaterializer
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resource))
+        var names = snapshot.ResourcesForStorageLayer(layerId)
+            .Select(static resource => resource.Metadata.Name)
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var name in names)
         {
-            return true;
+            if (await ImmutableArchiveReadPolicy.AnyPolicyTargetsLayerAsync(services, name, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
         }
 
-        return await ImmutableArchiveReadPolicy
-            .AnyPolicyTargetsLayerAsync(services, resource.Metadata.Name, cancellationToken)
-            .ConfigureAwait(false);
+        return names.Count == 0;
     }
 
     public static async Task<MaterializedResultTable> MaterializeAsync(

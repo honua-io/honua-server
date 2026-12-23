@@ -1079,6 +1079,14 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             .ConfigureAwait(false);
         var connection = databases.Catalog;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (!await ServiceExistsAsync(connection, transaction, normalizedService, cancellationToken)
+                .ConfigureAwait(false))
+        {
+            throw new LayerPublishingException(
+                LayerPublishingErrorKind.NotFound,
+                $"Service '{normalizedService}' was not found.");
+        }
+
         var layerIds = await ListServiceLayerIdsAsync(
                 connection,
                 transaction,

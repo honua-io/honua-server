@@ -111,8 +111,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
             appliedDeletes,
             Failed: failed,
             FailureMessage: withheldEditsFailure ?? (failed ? "Uploaded replica edits failed to apply." : null),
-            CommittedEditIndexes: CollectEditIndexes(response, partitioned.UpdateSlots, partitioned.DeleteSlots, committed: true),
-            IndeterminateEditIndexes: CollectEditIndexes(response, partitioned.UpdateSlots, partitioned.DeleteSlots, committed: false))
+            CommittedEditIndexes: CollectEditIndexes(response, new EditSlotSets([], partitioned.UpdateSlots, partitioned.DeleteSlots)),
+            IndeterminateEditIndexes: CollectEditIndexes(response, new EditSlotSets(partitioned.AddSlots, partitioned.UpdateSlots, partitioned.DeleteSlots), committed: false))
         {
             OperationEvidence = evidence.ToImmutable(),
             FailureDetails = withheldEditsFailure is null
@@ -121,16 +121,18 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
         };
     }
 
+    internal readonly record struct EditSlotSets(List<int> AddSlots, List<int> UpdateSlots, List<int> DeleteSlots);
+
     // With rollbackOnFailure=false an indeterminate row is neither committed nor failed, because recording it as unapplied makes a later keep-server skip an overwrite that may already be in place.
-    private static ImmutableArray<int> CollectEditIndexes(
+    internal static ImmutableArray<int> CollectEditIndexes(
         ApplyEditsResponse response,
-        List<int> updateSlots,
-        List<int> deleteSlots,
-        bool committed)
+        EditSlotSets slotSets,
+        bool committed = true)
     {
         var slotsOut = ImmutableArray.CreateBuilder<int>();
-        Append(response.UpdateResults, updateSlots);
-        Append(response.DeleteResults, deleteSlots);
+        Append(response.AddResults, slotSets.AddSlots);
+        Append(response.UpdateResults, slotSets.UpdateSlots);
+        Append(response.DeleteResults, slotSets.DeleteSlots);
         return slotsOut.ToImmutable();
 
         void Append(EditResult[]? results, List<int> slots)

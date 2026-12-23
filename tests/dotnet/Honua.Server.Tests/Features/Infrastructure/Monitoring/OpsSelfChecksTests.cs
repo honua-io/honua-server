@@ -2,7 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using Honua.Alerts;
 using Honua.Core.Features.Alerts.Abstractions;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
@@ -529,5 +531,91 @@ public sealed class OpsSelfChecksTests
 
         public Task<bool> ReadObjectStorageReachableAsync(CancellationToken cancellationToken)
             => Task.FromResult(ObjectStorageReachable);
+
+        public bool MonitorsAlertDeliveryHealth { get; init; }
+        public AlertDeliveryHealthSnapshot? AlertDeliveryHealth { get; set; }
+
+        public AlertDeliveryHealthSnapshot? ReadAlertDeliveryHealth() => AlertDeliveryHealth;
+
+        public bool MonitorsAlertDeliverySinks { get; init; }
+        public IReadOnlyList<AlertSinkSelfCheckResult> AlertDeliverySinks { get; set; } = [];
+
+        public Task<IReadOnlyList<AlertSinkSelfCheckResult>> ReadAlertDeliverySinksAsync(CancellationToken cancellationToken)
+            => Task.FromResult(AlertDeliverySinks);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AlertDeliveryHealth_EscalatesFromWarningToCriticalAndClearsOnRecovery()
+    {
+        var clock = new TestClock();
+        var tracker = new AlertDeliveryOutcomeTracker(windowSize: 3, unhealthyThreshold: 3);
+        var source = new FakeSource { MonitorsAlertDeliveryHealth = true };
+        using var checks = new OpsSelfChecks(clock, source);
+
+        tracker.RecordFailure(AlertChannelType.AwsSns, clock.GetUtcNow(), "transient 503");
+        source.AlertDeliveryHealth = tracker.GetSnapshot();
+        var warning = Assert.Single(await checks.EvaluateAsync());
+        Assert.Equal(OpsSelfChecks.AlertDeliveryDegradedRule, warning.Rule);
+        Assert.Equal(OpsFindingSeverity.Warning, warning.Severity);
+
+        tracker.RecordFailure(AlertChannelType.AwsSns, clock.GetUtcNow().AddSeconds(10), "503");
+        tracker.RecordFailure(AlertChannelType.AwsSns, clock.GetUtcNow().AddSeconds(20), "503");
+        source.AlertDeliveryHealth = tracker.GetSnapshot();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var critical = Assert.Single(await checks.EvaluateAsync());
+        Assert.Equal(OpsSelfChecks.AlertDeliveryDegradedRule, critical.Rule);
+        Assert.Equal(OpsFindingSeverity.Critical, critical.Severity);
+
+        tracker.RecordSuccess(AlertChannelType.AwsSns, clock.GetUtcNow());
+        tracker.RecordSuccess(AlertChannelType.AwsSns, clock.GetUtcNow().AddSeconds(1));
+        tracker.RecordSuccess(AlertChannelType.AwsSns, clock.GetUtcNow().AddSeconds(2));
+        source.AlertDeliveryHealth = tracker.GetSnapshot();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Empty(await checks.EvaluateAsync());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AlertDeliverySinks_MisconfiguredSinkReportsCriticalAndClearsWhenHealthy()
+    {
+        var clock = new TestClock();
+        var source = new FakeSource
+        {
+            MonitorsAlertDeliverySinks = true,
+            AlertDeliverySinks = [new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Misconfigured, "AWS SNS topic ARN is missing or invalid.")],
+        };
+        using var checks = new OpsSelfChecks(clock, source);
+
+        var finding = Assert.Single(await checks.EvaluateAsync());
+        Assert.Equal(OpsSelfChecks.AlertSinkUnhealthyRule, finding.Rule);
+        Assert.Equal(OpsFindingSeverity.Critical, finding.Severity);
+        Assert.Contains("AwsSns", finding.Title, StringComparison.Ordinal);
+
+        source.AlertDeliverySinks = [new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Healthy, "SNS topic is reachable.")];
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Empty(await checks.EvaluateAsync());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void AlertDeliveryOutcomeTracker_BoundsWindowAndSanitizesErrorDetails()
+    {
+        var tracker = new AlertDeliveryOutcomeTracker(windowSize: 2, unhealthyThreshold: 2);
+        var now = new DateTimeOffset(2026, 12, 23, 4, 0, 0, TimeSpan.Zero);
+
+        tracker.RecordFailure(AlertChannelType.AwsSns, now, "secret-token-value https://internal.example.com");
+        tracker.RecordSuccess(AlertChannelType.AwsSns, now.AddSeconds(1));
+        tracker.RecordSuccess(AlertChannelType.AwsSns, now.AddSeconds(2));
+
+        var channel = Assert.Single(tracker.GetSnapshot().Channels);
+        Assert.Equal(AlertDeliverySinkHealthStatus.Healthy, channel.Status);
+        Assert.Equal(2, channel.RecentSuccessCount);
+        Assert.Equal(0, channel.RecentFailureCount);
+        Assert.Equal(0, channel.ConsecutiveFailureCount);
+        Assert.Equal(AlertDeliveryErrorSummaries.Failed, channel.LastFailureSummary);
+        Assert.DoesNotContain("secret-token-value", channel.LastFailureSummary, StringComparison.Ordinal);
+        Assert.Equal(now, channel.LastFailureAt);
+        Assert.Equal(now.AddSeconds(2), channel.LastSuccessAt);
     }
 }

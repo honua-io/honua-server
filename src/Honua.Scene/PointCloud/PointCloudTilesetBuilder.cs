@@ -9,11 +9,14 @@ namespace Honua.Core.Features.Scene.PointCloud;
 
 public static class PointCloudTilesetBuilder
 {
+    private const int PointsPerCancellationCheck = 65_536;
+
     public static PointCloudTilesetResult Build(
         IReadOnlyList<LasPoint> points,
         PointCloudGeoTransform transform,
         PointCloudTilingOptions options,
-        string? generatorTag = null)
+        string? generatorTag = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(points);
         ArgumentNullException.ThrowIfNull(transform);
@@ -51,7 +54,7 @@ public static class PointCloudTilesetBuilder
         // already requires random access).
 
         // 1. Project every point once; track the geographic envelope.
-        var cloud = ProjectPoints(points, transform);
+        var cloud = ProjectPoints(points, transform, cancellationToken);
         var projected = cloud.Projected;
         var boundsDegrees = cloud.BoundsDegrees;
         var (west, south, east, north) = (boundsDegrees[0], boundsDegrees[1], boundsDegrees[2], boundsDegrees[3]);
@@ -59,19 +62,14 @@ public static class PointCloudTilesetBuilder
         var rootGeometricError = ComputeRootGeometricError(boundsDegrees, cloud.MinHeight, cloud.MaxHeight);
 
         // 2. Partition by lon/lat into a quadtree of point indices.
-        var indices = new int[projected.Length];
-        for (var i = 0; i < indices.Length; i++)
-        {
-            indices[i] = i;
-        }
+        var indices = Enumerable.Range(0, projected.Length).ToArray();
 
         var root = BuildNode(
-            projected,
+            new Partitioning(projected, options, cancellationToken),
             indices,
             west, south, east, north,
             depth: 0,
-            geometricError: rootGeometricError,
-            options);
+            geometricError: rootGeometricError);
 
         // 3. Walk pre-order, emit one .pnts per content-bearing node.
         var contentNodes = new List<PointTileNode>();
@@ -80,11 +78,15 @@ public static class PointCloudTilesetBuilder
         var tiles = new Dictionary<string, byte[]>(contentNodes.Count, StringComparer.Ordinal);
         var content = new Dictionary<SceneTileNode, SceneTileContent>(contentNodes.Count);
 
+        var totalBytes = 0L;
         for (var i = 0; i < contentNodes.Count; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var node = contentNodes[i];
             var uri = string.Create(CultureInfo.InvariantCulture, $"points_{i:0000}.pnts");
             var pnts = PntsTileWriter.Build(node.Points, eightBitColor);
+            totalBytes += pnts.LongLength;
+            options.OnTileBuilt?.Invoke(i + 1, totalBytes);
             tiles[uri] = pnts;
             content[node.SceneNode] = new SceneTileContent(uri, node.MinHeight, node.MaxHeight);
         }
@@ -93,7 +95,16 @@ public static class PointCloudTilesetBuilder
         var tileset = TilesetDocumentWriter.BuildTree(tree, content, generatorTag);
         var tilesetBytes = TilesetDocumentWriter.Serialize(tileset);
 
-        return new PointCloudTilesetResult(tilesetBytes, tiles, boundsDegrees, contentNodes.Count, points.Count);
+        return new PointCloudTilesetResult
+        {
+            TilesetJsonBytes = tilesetBytes,
+            Tiles = tiles,
+            BoundsDegrees = boundsDegrees,
+            MinHeightMeters = cloud.MinHeight,
+            MaxHeightMeters = cloud.MaxHeight,
+            TileCount = contentNodes.Count,
+            PointCount = points.Count,
+        };
     }
 
     private sealed class ProjectedCloud
@@ -114,11 +125,17 @@ public static class PointCloudTilesetBuilder
 
     private static ProjectedCloud ProjectPoints(
         IReadOnlyList<LasPoint> points,
-        PointCloudGeoTransform transform)
+        PointCloudGeoTransform transform,
+        CancellationToken cancellationToken)
     {
         var projected = new ProjectedPoint[points.Count];
         for (var i = 0; i < points.Count; i++)
         {
+            if (i % PointsPerCancellationCheck == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             projected[i] = ProjectPoint(points[i], transform);
         }
 
@@ -206,16 +223,18 @@ public static class PointCloudTilesetBuilder
     }
 
     private static PointTileNode BuildNode(
-        ProjectedPoint[] projected,
+        Partitioning partitioning,
         int[] memberIndices,
         double west,
         double south,
         double east,
         double north,
         int depth,
-        double geometricError,
-        PointCloudTilingOptions options)
+        double geometricError)
     {
+        var (projected, options, cancellationToken) = partitioning;
+        cancellationToken.ThrowIfCancellationRequested();
+
         var leafReached = memberIndices.Length <= options.MaxPointsPerTile;
         var depthReached = depth >= options.MaxDepth;
         if (leafReached || depthReached)
@@ -252,15 +271,15 @@ public static class PointCloudTilesetBuilder
             var envelope = MemberEnvelope(projected, memberIndices);
             return envelope == (west, south, east, north)
                 ? MakeLeaf(projected, memberIndices, west, south, east, north, depth, geometricError)
-                : BuildNode(projected, memberIndices, envelope.West, envelope.South, envelope.East, envelope.North, depth, geometricError, options);
+                : BuildNode(partitioning, memberIndices, envelope.West, envelope.South, envelope.East, envelope.North, depth, geometricError);
         }
 
         var childError = geometricError * 0.5;
         var children = new List<PointTileNode>(4);
-        AddChild(children, projected, sw, west, south, midLon, midLat, depth + 1, childError, options);
-        AddChild(children, projected, se, midLon, south, east, midLat, depth + 1, childError, options);
-        AddChild(children, projected, nw, west, midLat, midLon, north, depth + 1, childError, options);
-        AddChild(children, projected, ne, midLon, midLat, east, north, depth + 1, childError, options);
+        AddChild(children, partitioning, sw, west, south, midLon, midLat, depth + 1, childError);
+        AddChild(children, partitioning, se, midLon, south, east, midLat, depth + 1, childError);
+        AddChild(children, partitioning, nw, west, midLat, midLon, north, depth + 1, childError);
+        AddChild(children, partitioning, ne, midLon, midLat, east, north, depth + 1, childError);
 
         // Interior coarse LOD: deterministic strided sample of the member points.
         var sample = SamplePoints(projected, memberIndices, options.InteriorSampleCount);
@@ -305,21 +324,20 @@ public static class PointCloudTilesetBuilder
 
     private static void AddChild(
         List<PointTileNode> children,
-        ProjectedPoint[] projected,
+        Partitioning partitioning,
         List<int> members,
         double west,
         double south,
         double east,
         double north,
         int depth,
-        double geometricError,
-        PointCloudTilingOptions options)
+        double geometricError)
     {
         if (members.Count == 0)
         {
             return;
         }
-        children.Add(BuildNode(projected, members.ToArray(), west, south, east, north, depth, geometricError, options));
+        children.Add(BuildNode(partitioning, members.ToArray(), west, south, east, north, depth, geometricError));
     }
 
     private static PointTileNode MakeLeaf(
@@ -426,6 +444,11 @@ public static class PointCloudTilesetBuilder
         // point-cloud, BSL, and I3S builders stay numerically identical.
         => GeodesicError.RootGeometricError(boundsDegrees, minHeight, maxHeight);
 
+    private readonly record struct Partitioning(
+        ProjectedPoint[] Projected,
+        PointCloudTilingOptions Options,
+        CancellationToken CancellationToken);
+
     private readonly record struct ProjectedPoint(
         double Lon,
         double Lat,
@@ -466,11 +489,25 @@ public sealed record PointCloudTilingOptions
     public int InteriorSampleCount { get; init; } = 8_192;
 
     public long MaxPointCount { get; init; } = 250_000_000L;
+
+    // Receives the number of tiles built so far and their total size, so a caller can stop a build
+    // that outgrows its limits.
+    public Action<int, long>? OnTileBuilt { get; init; }
 }
 
-public readonly record struct PointCloudTilesetResult(
-    byte[] TilesetJsonBytes,
-    IReadOnlyDictionary<string, byte[]> Tiles,
-    double[] BoundsDegrees,
-    int TileCount,
-    int PointCount);
+public readonly record struct PointCloudTilesetResult
+{
+    public required byte[] TilesetJsonBytes { get; init; }
+
+    public required IReadOnlyDictionary<string, byte[]> Tiles { get; init; }
+
+    public required double[] BoundsDegrees { get; init; }
+
+    public required double MinHeightMeters { get; init; }
+
+    public required double MaxHeightMeters { get; init; }
+
+    public required int TileCount { get; init; }
+
+    public required int PointCount { get; init; }
+}

@@ -235,6 +235,8 @@ internal static class GeoprocessingResultPackageFactory
                 metadata[GeoprocessingProtocolMetadataKeys.GeoServicesOutputParameterMetadataKey] = outputName;
             }
 
+            AppendStepReportMetadata(metadata, job);
+
             // The sink's committed receipt and immutable job spec are the two halves of
             // a materialized destination identity. Neither caller-authored output kinds
             // nor an arbitrary artifact URI may by themselves authorize publication.
@@ -343,6 +345,36 @@ internal static class GeoprocessingResultPackageFactory
             ".json" => "application/json",
             _ => string.IsNullOrWhiteSpace(fallback) ? "application/octet-stream" : fallback,
         };
+    }
+
+    private static readonly string[] ReportParameterKeys =
+    [
+        "distance",
+        "unit",
+        "units",
+        "dissolve",
+        "mode",
+        "groupByFields",
+        "zFactor",
+        "cellSize",
+        "cellSizeMeters"
+    ];
+
+    private static void AppendStepReportMetadata(Dictionary<string, string> metadata, ExecutionJobRecord job)
+    {
+        var prefix = $"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.";
+        foreach (var key in ReportParameterKeys)
+        {
+            if (metadata.ContainsKey(key))
+            {
+                continue;
+            }
+
+            if (job.Spec.Parameters.TryGetValue(prefix + key, out var value) && !string.IsNullOrWhiteSpace(value))
+            {
+                metadata[key] = value;
+            }
+        }
     }
 
     private static void AppendCommittedPostgisDestination(

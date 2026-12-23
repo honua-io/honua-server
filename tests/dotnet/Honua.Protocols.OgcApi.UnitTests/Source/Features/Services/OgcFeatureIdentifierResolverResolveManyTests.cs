@@ -144,6 +144,66 @@ public sealed class OgcFeatureIdentifierResolverResolveManyTests
         queryProcessor.ToFeatureQueryCalls.Should().Be(0);
     }
 
+    [UnitTest]
+    public void TryCreateIdsFilter_MixedNumericAndNonNumericTokensOnNumericIdLayer_MatchesValidToken()
+    {
+        var (_, _, resource) = BuildGraph(objectIdField: true);
+        var translator = new RecordingFilterExpressionTranslator();
+
+        var ok = OgcFeatureIdentifierResolver.TryCreateIdsFilter(
+            "1,abc",
+            resource,
+            translator,
+            out var objectIds,
+            out var sqlFilter,
+            out var error);
+
+        ok.Should().BeTrue();
+        error.Should().BeNull();
+        objectIds.Should().BeNull();
+        sqlFilter.Should().NotBeNull();
+        sqlFilter!.Sql.Should().NotBe("FALSE");
+        var expression = translator.LastExpression.Should().BeOfType<BinaryExpression>().Subject;
+        expression.Operator.Should().Be(BinaryOperator.In);
+        var values = expression.Right.Should().BeOfType<ValueList>().Subject.Values;
+        values.Should().ContainSingle().Which.Should().BeOfType<Literal>().Which.Value.Should().Be(1L);
+    }
+
+    [UnitTest]
+    public void TryCreateIdsFilter_OnlyNonNumericTokensOnNumericIdLayer_ReturnsNoMatchingFilter()
+    {
+        var (_, _, resource) = BuildGraph(objectIdField: true);
+        var translator = new RecordingFilterExpressionTranslator();
+
+        var ok = OgcFeatureIdentifierResolver.TryCreateIdsFilter(
+            "abc",
+            resource,
+            translator,
+            out var objectIds,
+            out var sqlFilter,
+            out var error);
+
+        ok.Should().BeTrue();
+        error.Should().BeNull();
+        objectIds.Should().BeNull();
+        sqlFilter.Should().NotBeNull();
+        sqlFilter!.Sql.Should().Be("FALSE");
+    }
+
+    private sealed class RecordingFilterExpressionTranslator : IFilterExpressionTranslator
+    {
+        public FilterExpression? LastExpression { get; private set; }
+
+        public FilterExpression Normalize(FilterExpression expression, MetadataV2Object resource)
+            => expression;
+
+        public SqlFragment Translate(FilterExpression expression, MetadataV2Object resource)
+        {
+            LastExpression = expression;
+            return new SqlFragment("objectid IN (@p0)", [1L]);
+        }
+    }
+
     private static Feature CreateFeature(long objectId, params (string Key, object? Value)[] attributes)
     {
         var builder = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);

@@ -12,21 +12,34 @@ namespace Honua.Analyzers;
 internal static class RefusedLayerCatchFilterAnalysis
 {
     private const string ResourceAccessDeniedName = "ResourceAccessDeniedException";
+    private const string ResourceAccessDeniedNamespace = "Honua.Core.Exceptions";
     private const string ResourceAccessDeniedFullName = "Honua.Core.Exceptions.ResourceAccessDeniedException";
 
-    public static bool FilterExcludesRefusal(CatchFilterClauseSyntax? filter, SyntaxNodeAnalysisContext context)
-        => filter is not null && ExpressionExcludesRefusal(filter.FilterExpression, context);
+    public static bool FilterExcludesRefusal(CatchClauseSyntax catchClause, SyntaxNodeAnalysisContext context)
+    {
+        if (catchClause.Filter is null || catchClause.Declaration is null)
+        {
+            return false;
+        }
+
+        var exceptionSymbol = context.SemanticModel.GetDeclaredSymbol(catchClause.Declaration, context.CancellationToken);
+        return exceptionSymbol is not null
+            && ExpressionExcludesRefusal(catchClause.Filter.FilterExpression, exceptionSymbol, context);
+    }
 
     public static ITypeSymbol? ResolveTypeSyntax(ExpressionSyntax syntax, SyntaxNodeAnalysisContext context)
         => context.SemanticModel.GetSymbolInfo(syntax, context.CancellationToken).Symbol as ITypeSymbol
             ?? context.SemanticModel.GetTypeInfo(syntax, context.CancellationToken).Type;
 
     public static bool IsExactResourceAccessDeniedType(ITypeSymbol? type)
-        => type is not null
-            && (string.Equals(type.Name, ResourceAccessDeniedName, StringComparison.Ordinal)
-                || string.Equals(type.ToDisplayString(), ResourceAccessDeniedFullName, StringComparison.Ordinal));
+        => type is INamedTypeSymbol { ContainingType: null, TypeKind: TypeKind.Class } named
+            && string.Equals(named.MetadataName, ResourceAccessDeniedName, StringComparison.Ordinal)
+            && string.Equals(named.ContainingNamespace?.ToDisplayString(), ResourceAccessDeniedNamespace, StringComparison.Ordinal);
 
-    private static bool ExpressionExcludesRefusal(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
+    private static bool ExpressionExcludesRefusal(
+        ExpressionSyntax expression,
+        ILocalSymbol exceptionSymbol,
+        SyntaxNodeAnalysisContext context)
     {
         expression = RefusedLayerSyntaxHelpers.UnwrapParentheses(expression);
         if (expression is BinaryExpressionSyntax binary)
@@ -34,38 +47,62 @@ internal static class RefusedLayerCatchFilterAnalysis
             return binary.Kind() switch
             {
                 SyntaxKind.LogicalAndExpression =>
-                    ExpressionExcludesRefusal(binary.Left, context) || ExpressionExcludesRefusal(binary.Right, context),
+                    ExpressionExcludesRefusal(binary.Left, exceptionSymbol, context)
+                    || ExpressionExcludesRefusal(binary.Right, exceptionSymbol, context),
                 SyntaxKind.LogicalOrExpression =>
-                    ExpressionExcludesRefusal(binary.Left, context) && ExpressionExcludesRefusal(binary.Right, context),
-                SyntaxKind.IsExpression => IsSafePositiveAllowlistType(ResolveTypeSyntax(binary.Right, context)),
+                    ExpressionExcludesRefusal(binary.Left, exceptionSymbol, context)
+                    && ExpressionExcludesRefusal(binary.Right, exceptionSymbol, context),
+                SyntaxKind.IsExpression =>
+                    IsCaughtException(binary.Left, exceptionSymbol, context)
+                    && IsSafePositiveAllowlistType(ResolveTypeSyntax(binary.Right, context), context.Compilation),
                 _ => false,
             };
         }
 
         if (expression is PrefixUnaryExpressionSyntax unary && unary.IsKind(SyntaxKind.LogicalNotExpression))
         {
-            return NegatedExpressionMatchesRefusal(unary.Operand, context);
+            return NegatedExpressionMatchesRefusal(unary.Operand, exceptionSymbol, context);
         }
 
         return expression is IsPatternExpressionSyntax isPattern
+            && IsCaughtException(isPattern.Expression, exceptionSymbol, context)
             && PatternExcludesRefusal(isPattern.Pattern, context);
     }
 
-    private static bool NegatedExpressionMatchesRefusal(ExpressionSyntax operand, SyntaxNodeAnalysisContext context)
+    private static bool NegatedExpressionMatchesRefusal(
+        ExpressionSyntax operand,
+        ILocalSymbol exceptionSymbol,
+        SyntaxNodeAnalysisContext context)
     {
         operand = RefusedLayerSyntaxHelpers.UnwrapParentheses(operand);
         if (operand is IsPatternExpressionSyntax isPattern)
         {
-            return PatternMatchesRefusal(isPattern.Pattern, context);
+            return IsCaughtException(isPattern.Expression, exceptionSymbol, context)
+                && PatternMatchesRefusal(isPattern.Pattern, context);
         }
 
         if (operand is BinaryExpressionSyntax isExpr && isExpr.IsKind(SyntaxKind.IsExpression))
         {
+            if (!IsCaughtException(isExpr.Left, exceptionSymbol, context))
+            {
+                return false;
+            }
+
             var type = ResolveTypeSyntax(isExpr.Right, context);
-            return IsExactResourceAccessDeniedType(type) || IsBaseOfRefusal(type);
+            return IsExactResourceAccessDeniedType(type) || IsBaseOrInterfaceOfRefusal(type, context.Compilation);
         }
 
         return false;
+    }
+
+    private static bool IsCaughtException(
+        ExpressionSyntax expression,
+        ILocalSymbol exceptionSymbol,
+        SyntaxNodeAnalysisContext context)
+    {
+        expression = RefusedLayerSyntaxHelpers.UnwrapParentheses(expression);
+        var symbol = context.SemanticModel.GetSymbolInfo(expression, context.CancellationToken).Symbol;
+        return SymbolEqualityComparer.Default.Equals(symbol, exceptionSymbol);
     }
 
     private static bool PatternExcludesRefusal(PatternSyntax pattern, SyntaxNodeAnalysisContext context)
@@ -92,7 +129,7 @@ internal static class RefusedLayerCatchFilterAnalysis
             };
         }
 
-        return IsSafePositiveAllowlistType(TryResolvePatternType(pattern, context));
+        return IsSafePositiveAllowlistType(TryResolvePatternType(pattern, context), context.Compilation);
     }
 
     private static bool PatternMatchesRefusal(PatternSyntax pattern, SyntaxNodeAnalysisContext context)
@@ -115,7 +152,7 @@ internal static class RefusedLayerCatchFilterAnalysis
         }
 
         var type = TryResolvePatternType(pattern, context);
-        return IsExactResourceAccessDeniedType(type) || IsBaseOfRefusal(type);
+        return IsExactResourceAccessDeniedType(type) || IsBaseOrInterfaceOfRefusal(type, context.Compilation);
     }
 
     private static ITypeSymbol? TryResolvePatternType(PatternSyntax pattern, SyntaxNodeAnalysisContext context)
@@ -133,18 +170,50 @@ internal static class RefusedLayerCatchFilterAnalysis
             : context.SemanticModel.GetSymbolInfo(syntax, context.CancellationToken).Symbol as ITypeSymbol;
     }
 
-    private static bool IsSafePositiveAllowlistType(ITypeSymbol? type)
+    private static bool IsSafePositiveAllowlistType(ITypeSymbol? type, Compilation compilation)
         => type is not null
-            && type.TypeKind != TypeKind.Error
+            && type.TypeKind is not (TypeKind.Error or TypeKind.Interface or TypeKind.TypeParameter or TypeKind.Dynamic)
             && !IsRefusalOrDerivedType(type)
-            && !IsBaseOfRefusal(type);
+            && !IsBaseOrInterfaceOfRefusal(type, compilation);
 
-    private static bool IsBaseOfRefusal(ITypeSymbol? type)
+    private static bool IsBaseOrInterfaceOfRefusal(ITypeSymbol? type, Compilation compilation)
     {
-        var name = type?.ToDisplayString();
-        return string.Equals(name, "System.Exception", StringComparison.Ordinal)
+        if (type is null)
+        {
+            return false;
+        }
+
+        var name = type.ToDisplayString();
+        if (string.Equals(name, "System.Exception", StringComparison.Ordinal)
             || string.Equals(name, "object", StringComparison.Ordinal)
-            || string.Equals(name, "System.Object", StringComparison.Ordinal);
+            || string.Equals(name, "System.Object", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var refusalType = compilation.GetTypeByMetadataName(ResourceAccessDeniedFullName);
+        if (refusalType is null)
+        {
+            return false;
+        }
+
+        for (var current = refusalType.BaseType; current is not null; current = current.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(current, type))
+            {
+                return true;
+            }
+        }
+
+        foreach (var iface in refusalType.AllInterfaces)
+        {
+            if (SymbolEqualityComparer.Default.Equals(iface, type))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsRefusalOrDerivedType(ITypeSymbol? type)

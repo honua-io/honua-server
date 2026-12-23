@@ -30,6 +30,9 @@ public sealed class ApplyEditsRequest
     [JsonIgnore]
     public ImmutableArray<FeatureEditPrecondition> Preconditions { get; set; }
 
+    [JsonIgnore]
+    internal ImmutableArray<ExpectedAbsence> ExpectedAbsences { get; set; } = [];
+
     [JsonPropertyName("useGlobalIds")]
     public bool UseGlobalIds { get; set; } = false;
 

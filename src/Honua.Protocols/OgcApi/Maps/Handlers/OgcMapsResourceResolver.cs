@@ -7,6 +7,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
@@ -24,16 +25,23 @@ internal static class OgcMapsResourceResolver
     private static readonly ConditionalWeakTable<MetadataV2GraphSnapshot, ConcurrentDictionary<(string ResourceId, int TargetSrid), CachedTransform>>
         TransformCache = new();
 
-    internal sealed record AuthorizedCollection(MetadataV2Object Resource, MetadataV2Service Service);
+    internal sealed record AuthorizedCollection(MetadataV2Object Resource, MetadataV2Service Service)
+    {
+        public MetadataV2ServiceLayerTriple? Source { get; init; }
+
+        public ResolvedMapLayer ToMapLayer(int layerId) => new(layerId, Resource.Metadata.Id) { Source = Source };
+    }
 
     internal static async Task<(AuthorizedCollection? Collection, IResult? Error)> ResolveAuthorizedCollectionAsync(
         MetadataV2GraphSnapshot snapshot,
-        (int LayerId, HttpContext? Context, ILogger Logger) request,
+        (RequestedMapCollection Collection, HttpContext? Context, ILogger Logger) request,
         CancellationToken cancellationToken)
     {
-        var (layerId, context, logger) = request;
+        var ((layerId, source), context, logger) = request;
         var tenantId = context is null ? null : TenantScopeHelpers.ResolveRequestTenantId(context);
-        var (resource, service) = ResolveMapsResource(snapshot, (layerId, logger), tenantId);
+        var (resource, service) = source is { } requested
+            ? (requested.Resource, requested.Service)
+            : ResolveMapsResource(snapshot, (layerId, logger), tenantId);
         if (resource is null)
         {
             OgcMapsLog.CollectionNotFound(logger, layerId);
@@ -54,7 +62,10 @@ internal static class OgcMapsResourceResolver
                 return (null, error);
             }
         }
-        return (new(resource, service!), null);
+        return (new(resource, service!)
+        {
+            Source = source ?? ResolveRenderSource(snapshot, (layerId, resource, service), tenantId),
+        }, null);
     }
 
     public static List<(int LayerId, MetadataV2Object Resource, MetadataV2Service? Service)> EnumerateDatasetEntries(

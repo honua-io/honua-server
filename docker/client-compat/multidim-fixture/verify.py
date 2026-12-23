@@ -150,9 +150,15 @@ def main() -> None:
     else:
         raise RuntimeError(f"registration failed: HTTP {status}: {body.decode()}")
 
-    status, body, _ = request(
-        f"/api/v1/admin/multidim-coverages/{registration['id']}/refresh", method="POST"
-    )
+    # A scan is refused with 503 until the worker container has announced itself to the server.
+    worker_deadline = time.monotonic() + 60
+    while True:
+        status, body, _ = request(
+            f"/api/v1/admin/multidim-coverages/{registration['id']}/refresh", method="POST"
+        )
+        if status != 503 or time.monotonic() >= worker_deadline:
+            break
+        time.sleep(2)
     if status != 202:
         raise RuntimeError(f"refresh failed: HTTP {status}: {body.decode()}")
     job = json.loads(body)

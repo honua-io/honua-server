@@ -137,6 +137,57 @@ public class SceneDatasetEndpointsTests(SceneDatasetEndpointsTests.SceneHost hos
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/scenes")]
+    [Endpoint("PUT /api/v1/admin/scenes/{id}")]
+    [Endpoint("GET /api/v1/admin/scenes/{id}")]
+    public async Task VerticalExtent_RegisterThenUpdate_RoundTripsHeights()
+    {
+        var request = BuildValidRequest(NewSceneId("heights"));
+        request.Extent = new SceneExtentDto { XMin = -10, YMin = -10, XMax = 10, YMax = 10, ZMin = -4.5, ZMax = 120.25 };
+        var created = await CreateAsync(request);
+
+        using var update = await _client.PutAsJsonAsync(
+            $"/api/v1/admin/scenes/{created.DatasetId}",
+            new UpdateSceneDatasetRequest
+            {
+                Extent = new SceneExtentDto { XMin = -10, YMin = -10, XMax = 10, YMax = 10, ZMin = 0, ZMax = 60 }
+            },
+            _jsonOptions);
+        var stored = await _client.GetFromJsonAsync<SceneDatasetDetail>(
+            $"/api/v1/admin/scenes/{created.DatasetId}", _jsonOptions);
+
+        Assert.Equal(-4.5, created.Extent!.ZMin);
+        Assert.Equal(120.25, created.Extent.ZMax);
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+        Assert.Equal(0, stored!.Extent!.ZMin);
+        Assert.Equal(60, stored.Extent.ZMax);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes")]
+    public async Task Register_InvertedVerticalExtent_Returns400Problem()
+    {
+        var request = BuildValidRequest(NewSceneId("inverted"));
+        request.Extent = new SceneExtentDto { XMin = -10, YMin = -10, XMax = 10, YMax = 10, ZMin = 2, ZMax = 1 };
+
+        using var response = await _client.PostAsJsonAsync("/api/v1/admin/scenes", request, _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes")]
+    public async Task Register_OneSidedVerticalExtent_Returns400Problem()
+    {
+        var request = BuildValidRequest(NewSceneId("one-height"));
+        request.Extent = new SceneExtentDto { XMin = -10, YMin = -10, XMax = 10, YMax = 10, ZMax = 50 };
+
+        using var response = await _client.PostAsJsonAsync("/api/v1/admin/scenes", request, _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes")]
     public async Task Register_DuplicateId_Returns409Problem()
     {
         var id = NewSceneId("dup");
@@ -532,6 +583,28 @@ public class SceneDatasetEndpointsTests(SceneDatasetEndpointsTests.SceneHost hos
         Assert.NotNull(resolved!.AccessPolicy);
         Assert.False(resolved.AccessPolicy!.AllowAnonymous);
         Assert.Contains("admin", resolved.AccessPolicy.AllowedRoles!);
+    }
+
+    [IntegrationTheory]
+    [InlineData(SharedAssetRoot + "/moved", null)]
+    [InlineData(SharedAssetRoot + "/", "scenes/published")]
+    [InlineData(null, "scenes/published")]
+    [Endpoint("PUT /api/v1/admin/scenes/{id}")]
+    public async Task Update_AssetRoot_DropsPublishedObjectsOnlyWhenTheDirectoryChanges(string? assetRoot, string? expectedPrefix)
+    {
+        var initial = await CreateAsync(BuildValidRequest(NewSceneId("prefix")));
+        using var scope = _fixture.Services.CreateScope();
+        var registration = scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>();
+        var published = await registration.GetAsync(initial.DatasetId);
+        await registration.UpdateAsync(published! with { AssetStoragePrefix = "scenes/published" });
+
+        using var response = await _client.PutAsJsonAsync(
+            $"/api/v1/admin/scenes/{initial.DatasetId}",
+            new UpdateSceneDatasetRequest { AssetRoot = assetRoot, Description = "Edited" },
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(expectedPrefix, (await registration.GetAsync(initial.DatasetId))!.AssetStoragePrefix);
     }
 
     private async Task<SceneDatasetDetail> CreateAsync(RegisterSceneDatasetRequest request)

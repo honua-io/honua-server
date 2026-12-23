@@ -6,6 +6,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Collaboration;
@@ -533,7 +534,7 @@ internal sealed partial class ODataBatchHandler
                 {
                     continue;
                 }
-
+                using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
                 var axisOrder = await ResolveAxisOrderAsync(layer, cancellationToken);
                 // Preserve per-subrequest correlation and protocol-level geometry-change
                 // intent in the outbox payload: ApplyEditsAsync invokes the entry factory

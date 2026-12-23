@@ -25,6 +25,10 @@ internal sealed record OpsSelfCheckEnvironment(ManagedKeyRingProtection? Ring, s
 
     public IAuthenticationFailureLedger? AuthenticationFailureLedger { get; init; }
 
+    public IAlertDeliveryHealthTracker? AlertDeliveryHealth { get; init; }
+
+    public IReadOnlyList<IAlertDeliverySelfCheck>? AlertDeliverySelfChecks { get; init; }
+
     public static string ReadVersion() => typeof(OpsSelfCheckSource).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 }
@@ -67,6 +71,45 @@ internal sealed class OpsSelfCheckSource(
 
     public bool MonitorsSignInFailures => environment.AuthenticationFailureLimiter is not null
         || environment.AuthenticationFailureLedger is not null;
+
+    public bool MonitorsAlertDeliveryHealth => environment.AlertDeliveryHealth is not null;
+
+    public AlertDeliveryHealthSnapshot? ReadAlertDeliveryHealth()
+        => environment.AlertDeliveryHealth?.GetSnapshot();
+
+    public bool MonitorsAlertDeliverySinks => environment.AlertDeliverySelfChecks is { Count: > 0 };
+
+    public async Task<IReadOnlyList<AlertSinkSelfCheckResult>> ReadAlertDeliverySinksAsync(CancellationToken cancellationToken)
+    {
+        if (environment.AlertDeliverySelfChecks is not { Count: > 0 } checks)
+        {
+            return [];
+        }
+
+        var results = new List<AlertSinkSelfCheckResult>(checks.Count);
+        foreach (var check in checks)
+        {
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            budget.CancelAfter(RequestTimeout);
+            try
+            {
+                results.Add(await check.CheckAsync(budget.Token).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                results.Add(new AlertSinkSelfCheckResult(
+                    check.ChannelType,
+                    AlertSinkCheckStatus.Unreachable,
+                    $"Alert sink {check.ChannelType} self-check failed."));
+            }
+        }
+
+        return results;
+    }
 
     public async Task<int> ReadActiveSignInLockoutCountAsync(CancellationToken cancellationToken)
     {
