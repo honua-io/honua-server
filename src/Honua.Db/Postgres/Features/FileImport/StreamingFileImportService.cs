@@ -583,6 +583,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                     errorMessage,
                     stopwatch.Elapsed,
                     warnings,
+                    ImportFailureCodes.ReplaceNotApplied,
                     validationErrors: rowIssues) with
                 {
                     FailedFeatureCount = failedCount

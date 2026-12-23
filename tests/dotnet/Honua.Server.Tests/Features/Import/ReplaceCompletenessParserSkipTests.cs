@@ -55,6 +55,7 @@ public sealed class ReplaceCompletenessParserSkipTests : IAsyncLifetime
 
         using (new AssertionScope())
         {
+            failure.Code.Should().Be(ImportFailureCodes.ReplaceNotApplied);
             failure.Detail.Should().Contain($"{skipped} feature(s) could not be imported")
                 .And.Contain("prior target is unchanged");
             failure.Warnings.Should().Contain($"{skipped} record(s) could not be parsed as WKT, EWKT, or WKB and were skipped.");
