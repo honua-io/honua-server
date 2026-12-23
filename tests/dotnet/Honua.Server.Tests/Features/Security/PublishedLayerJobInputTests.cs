@@ -114,12 +114,15 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
         fixture.RestrictUnfilteredLayerTo(OwnerRole);
         try
         {
+            fixture.ShowLayersToBackgroundWork();
+
             var job = await SubmitEnrichmentAsync(source);
             var throughTheOtherLayer = () => SubmitEnrichmentAsync(UnfilteredLayer);
 
-            var layer = fixture.App.GetCurrentV2GraphSnapshot().Graph.Publications
-                .Single(static layer => layer.LayerIndex == PublishedLayerScopeMatrixFixture.FilteredIndex);
-            job.Audit.SubmitterSecurityContext!.InputLayers.Should().Equal(new JobInputLayer(0, layer.Metadata.Id));
+            var input = job.Audit.SubmitterSecurityContext!.InputLayers.Should().ContainSingle().Which;
+            input.StorageLayerId.Should().Be(0);
+            fixture.App.GetCurrentV2GraphSnapshot().Index.PublicationsById[input.LayerId].LayerIndex
+                .Should().Be(PublishedLayerScopeMatrixFixture.FilteredIndex);
             await throughTheOtherLayer.Should().ThrowAsync<GeoprocessingAuthorizationException>();
         }
         finally
