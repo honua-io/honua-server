@@ -105,6 +105,24 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
         return await response.Content.ReadAsStringAsync();
     }
 
+    [IntegrationTheory]
+    [Protocol(TestProtocols.Wfs20)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /wfs")]
+    [InlineData("version=2.0.0&request=GetCapabilities")]
+    [InlineData("version=1.1.0&request=GetCapabilities")]
+    [InlineData("version=1.0.0&request=GetCapabilities")]
+    [InlineData("version=2.0.0&request=DescribeFeatureType")]
+    public async Task WfsListing_DatasetPublishedWithAndWithoutAFilter_NamesBothLayers(string request)
+    {
+        using var client = fixture.App.CreateAdminClient();
+
+        var listing = await PublishedLayerScopeMatrixFixture.ReadBodyAsync(await client.GetAsync($"/wfs?service=WFS&{request}"));
+
+        listing.Should().Contain($"{WebAppFixture.TestServiceId}:Test_Layer")
+            .And.Contain($"{PublishedLayerScopeMatrixFixture.FilteredService}:Test_Layer");
+    }
+
     [IntegrationTest]
     [Protocol(TestProtocols.Stac)]
     [Endpoint("GET /stac/search")]
