@@ -5,6 +5,8 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
+public readonly record struct ResyncTargetUpdate(long? Expected, long? Next);
+
 public interface IReplicaRepository
 {
     bool SupportsReplicaPersistence => true;
@@ -19,11 +21,25 @@ public interface IReplicaRepository
         return record;
     }
 
+    async Task<ReplicaRecord> RegisterForInitialDownloadAsync(
+        ReplicaRecord record,
+        CancellationToken cancellationToken = default)
+    {
+        var registered = await RegisterAtCurrentGenerationAsync(record, cancellationToken).ConfigureAwait(false);
+        return registered with { ResyncTargetGeneration = registered.LastSyncGeneration };
+    }
+
     Task<bool> TryUpdateSyncStateAsync(
         ReplicaRecord record,
         long expectedLastSyncGeneration,
         long expectedUploadBaseGeneration,
         CancellationToken cancellationToken = default);
+
+    Task<bool> TryUpdateResyncTargetAsync(
+        string replicaId,
+        ResyncTargetUpdate update,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
 
     Task<ReplicaRecord?> GetAsync(string replicaId, CancellationToken cancellationToken = default);
 
