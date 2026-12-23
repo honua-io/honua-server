@@ -192,7 +192,14 @@ public sealed partial class AdminDiscoveryMetadataEndpointsTests : IAsyncLifetim
         var before = await ReadAsync(client, path);
         (await UpdateAsync(client, path, before.Etag)).StatusCode.Should().Be(HttpStatusCode.OK);
         var saved = await ReadAsync(client, path);
-        var response = await client.PutAsJsonAsync(path, new DiscoveryMetadataUpdateRequest { Etag = saved.Etag },
+        var response = await client.PutAsJsonAsync(path,
+            new DiscoveryMetadataUpdateRequest
+            {
+                Etag = saved.Etag,
+                Title = null,
+                Description = null,
+                Keywords = [],
+            },
             DiscoveryMetadataJsonContext.Default.DiscoveryMetadataUpdateRequest);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var cleared = await ReadAsync(client, path);
