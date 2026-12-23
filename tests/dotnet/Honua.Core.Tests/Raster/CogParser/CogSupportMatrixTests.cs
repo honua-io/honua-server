@@ -155,11 +155,12 @@ public sealed class CogSupportMatrixTests
     {
         var source = CreateBaseMetadata() with { Srid = 32610 };
         var level = source.OverviewLevels[0];
+        var pixelGrid = new RasterExtent { XMin = 0, YMin = 0, XMax = source.Width, YMax = source.Height };
         CogMetadata With(CogOverviewLevel changed) => source with { OverviewLevels = [changed] };
 
         CogSupportMatrix.EvaluateSource(source).IsSupported.Should().BeTrue();
-        CogSupportMatrix.EvaluateSource(source with { Extent = default }).Code.Should().Be("COG_NOT_GEOREFERENCED");
-        CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { Extent = default }).Code.Should().Be("COG_NOT_GEOREFERENCED");
+        CogSupportMatrix.EvaluateSource(source with { Extent = pixelGrid }).Code.Should().Be("COG_NOT_GEOREFERENCED");
+        CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { Extent = pixelGrid }).Code.Should().Be("COG_NOT_GEOREFERENCED");
         CogSupportMatrix.EvaluateSource(With(level with { Compression = "JPEG" })).Code.Should().Be("COG_MIXED_COMPRESSION");
         CogSupportMatrix.EvaluateSource(With(level with { Mask = new CogLevelMask([], [], "DEFLATE") })).Code.Should().Be("COG_UNTILED_SOURCE");
         CogSupportMatrix.EvaluateSource(With(level with { Mask = new CogLevelMask(level.TileOffsets, level.TileByteCounts, "LERC") })).Code

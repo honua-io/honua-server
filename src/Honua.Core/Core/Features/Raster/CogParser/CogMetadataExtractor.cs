@@ -408,8 +408,8 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             return;
         }
 
-        // Without a pixel size nothing places the image; an extent without area says so wherever it is stored.
-        (state.XMin, state.YMin, state.XMax, state.YMax) = (0, 0, 0, 0);
+        // Without a pixel size nothing places the image, so its extent is its own pixel grid.
+        (state.XMin, state.YMin, state.XMax, state.YMax) = (0, 0, state.Width, state.Height);
     }
 
     private static bool IsNonZero(double value) => (BitConverter.DoubleToInt64Bits(value) & long.MaxValue) != 0;

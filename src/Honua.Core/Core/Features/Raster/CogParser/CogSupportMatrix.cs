@@ -184,7 +184,8 @@ public static class CogSupportMatrix
     private static CogSupportEvaluation? EvaluateGeoreferencing(CogMetadata metadata)
     {
         var extent = metadata.Extent;
-        return extent.XMax > extent.XMin && extent.YMax > extent.YMin
+        var isPixelGrid = (extent.XMin, extent.YMin, extent.XMax, extent.YMax).Equals((0d, 0d, (double)metadata.Width, (double)metadata.Height));
+        return !isPixelGrid && extent.XMax > extent.XMin && extent.YMax > extent.YMin
             ? null
             : Unsupported(
                 CogSupportDisposition.InvalidSource,
