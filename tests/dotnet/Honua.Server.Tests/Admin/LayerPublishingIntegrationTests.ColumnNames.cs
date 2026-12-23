@@ -94,6 +94,26 @@ public sealed partial class LayerPublishingIntegrationTests
         (await CountSnapshotRowsAsync(layer.StorageLayerId, published, value)).Should().Be(1);
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/metadata/layers/{storageLayerId}/sync-schema")]
+    public async Task SyncSchema_AddsAColumnDifferingOnlyByCaseFromAPublishedOne_RefusesIt()
+    {
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""ALTER TABLE public.{_tableName} ADD COLUMN "NAME" TEXT;""");
+        var layer = await PublishLayerAsync(CensusLayerRequest(["id", "name"]));
+        TrackPublishedLayer(layer);
+        var syncPath = $"/api/v1/admin/metadata/layers/{layer.StorageLayerId}/sync-schema";
+
+        using var publishedColumn = JsonBody("""{"addFields":["name"]}""");
+        using var accepted = await _client.PostAsync(syncPath, publishedColumn);
+        accepted.StatusCode.Should().Be(HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
+
+        using var otherColumn = JsonBody("""{"addFields":["NAME"]}""");
+        using var refused = await _client.PostAsync(syncPath, otherColumn);
+        var body = await refused.Content.ReadAsStringAsync();
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        body.Should().Contain("cannot add").And.Contain("NAME");
+    }
+
     private async Task<long> CountSnapshotRowsAsync(int layerId, string field, string value)
     {
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);

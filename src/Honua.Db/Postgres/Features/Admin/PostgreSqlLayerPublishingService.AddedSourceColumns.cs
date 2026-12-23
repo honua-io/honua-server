@@ -115,8 +115,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
         foreach (var name in request.Names.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var inTable = request.Table.Columns.Any(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (inTable && request.PublishedSourceColumns.Contains(name))
+            if (inTable && request.PublishedSourceColumns.TryGetValue(name, out var published))
             {
+                if (published != name && HasColumn(request.Table, name) && HasColumn(request.Table, published))
+                {
+                    refused.Add(name);
+                }
+
                 continue;
             }
 
@@ -134,6 +139,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         return new SourceColumnSelection(columns, refused);
     }
+
+    private static bool HasColumn(TableInfo table, string name)
+        => table.Columns.Any(column => column.Name == name);
 
     // The geometry column and the columns an import keeps for itself are never offered as fields.
     internal static IReadOnlyList<ColumnInfo> FindUnpublishedSourceColumns(
