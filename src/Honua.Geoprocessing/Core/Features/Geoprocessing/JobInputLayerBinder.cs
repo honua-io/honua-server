@@ -120,9 +120,10 @@ internal sealed class JobInputLayerBinder(
         var numbered = NumberedInputs(input.Plan, submission.Catalog);
         var enrichedFrom = EnrichmentDatasetsRead(input.Plan).ToHashSet();
         var namedAndEnrichedFrom = enrichedFrom.Where(named.Contains).ToArray();
-        var unnamed = new JobSecurityScopeState(submission.Security).SubmitterIsAdministrator
-            ? []
-            : numbered.Union(enrichedFrom).Except(named).ToArray();
+        var submitter = new JobSecurityScopeState(submission.Security);
+        var unnamed = numbered.Union(enrichedFrom).Except(named)
+            .Where(storageLayerId => !submitter.SubmitterIsAdministrator || submitter.InputLayerFor(storageLayerId) is not null)
+            .ToArray();
         if (unnamed.Length == 0 && namedAndEnrichedFrom.Length == 0)
         {
             return input.NamedLayers;
@@ -142,7 +143,7 @@ internal sealed class JobInputLayerBinder(
                 .. input.NamedLayers,
                 .. await ResolveUnnamedAsync(
                     new LayerReader(snapshot, submission.Principal),
-                    new UnnamedInputs(unnamed, numbered, new JobSecurityScopeState(submission.Security)),
+                    new UnnamedInputs(unnamed, numbered, submitter),
                     cancellationToken).ConfigureAwait(false),
             ];
     }
@@ -155,39 +156,38 @@ internal sealed class JobInputLayerBinder(
         var layers = new List<JobInputLayer>();
         foreach (var storageLayerId in inputs.StorageLayerIds)
         {
-            if (reader.Snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is not { } resource)
+            if (reader.Snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is { } resource
+                && await ReadableViewsAsync(reader, resource, cancellationToken).ConfigureAwait(false) is { Count: > 0 } readable)
             {
-                continue;
+                var layerId = inputs.Submitter.InputLayerFor(storageLayerId) is { } approvedId
+                    ? RequireStillReadable(readable, approvedId)
+                    : ChooseLayer(reader.Snapshot, resource, (readable, inputs.Numbered.Contains(storageLayerId))).Metadata.Id;
+                layers.Add(new JobInputLayer(storageLayerId, layerId));
             }
-
-            var readable = await ReadableViewsAsync(reader, resource, cancellationToken).ConfigureAwait(false);
-            if (inputs.Submitter.InputLayerFor(storageLayerId) is { } approvedId)
+            else if (inputs.Submitter.InputLayerFor(storageLayerId) is not null)
             {
-                layers.Add(readable.SelectMany(static view => view).Any(layer => string.Equals(layer.Metadata.Id, approvedId, StringComparison.Ordinal))
-                    ? new JobInputLayer(storageLayerId, approvedId)
-                    : throw ApprovedLayerReplaced());
-                continue;
-            }
-
-            if (readable.Count > 1 && inputs.Numbered.Contains(storageLayerId))
-            {
-                throw LayerNotNamed(resource);
-            }
-
-            var layer = readable switch
-            {
-                [] => null,
-                [var sameRows] => Array.Find(sameRows, static layer => layer.IsPrimary) ?? sameRows[0],
-                _ => PrimaryAmong(reader.Snapshot, resource, readable),
-            };
-            if (layer is not null)
-            {
-                layers.Add(new JobInputLayer(storageLayerId, layer.Metadata.Id));
+                throw ApprovedLayerReplaced();
             }
         }
 
         return layers;
     }
+
+    private static string RequireStillReadable(List<MetadataV2Layer[]> readable, string approvedId)
+        => readable.Exists(view => Array.Exists(view, layer => string.Equals(layer.Metadata.Id, approvedId, StringComparison.Ordinal)))
+            ? approvedId
+            : throw ApprovedLayerReplaced();
+
+    private static MetadataV2Layer ChooseLayer(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Object resource,
+        (List<MetadataV2Layer[]> Readable, bool IsNumbered) input)
+        => input switch
+        {
+            ([var sameRows], _) => Array.Find(sameRows, static layer => layer.IsPrimary) ?? sameRows[0],
+            (_, true) => throw LayerNotNamed(resource),
+            _ => PrimaryAmong(snapshot, resource, input.Readable),
+        };
 
     // The layers the caller may read, grouped by the rows they show.
     private async Task<List<MetadataV2Layer[]>> ReadableViewsAsync(
