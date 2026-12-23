@@ -173,7 +173,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
                 MediaTypes.GeoJson,
                 inputCrs.Uri);
             context.Response.Headers["Content-Crs"] = $"<{inputCrs.Uri}>";
-            context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(stored, _etagService, resource.HiddenSchemaFieldNames());
+            context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(stored, _etagService, resource);
             var locationUrl = OgcFeaturesUtilities.BuildFeatureSelfUrl(context.Request, collectionId, featureIdString);
             context.Response.Headers.Location = locationUrl;
             var response = ToOgcFeature(projected, resource, inputCrs.AxisOrder, createLinks);
@@ -288,7 +288,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var preconditionInput = new OgcFeatureEntityTag.PreconditionInput
             {
                 Existing = existing,
-                HiddenFields = resource.HiddenSchemaFieldNames(),
+                Resource = resource,
                 IfMatch = ifMatch,
                 IfNoneMatch = ifNoneMatch
             };
