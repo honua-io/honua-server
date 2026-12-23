@@ -854,7 +854,7 @@ internal sealed partial class DeployWorkflowReconciler(
         };
     }
 
-    private static async Task<WorkflowOperationRecord> ApplyPostActivationProtectionWindowCoreAsync(
+    private async Task<WorkflowOperationRecord> ApplyPostActivationProtectionWindowCoreAsync(
         WorkflowOperationRecord current,
         IDeployBackend backend,
         CancellationToken cancellationToken)
@@ -893,6 +893,13 @@ internal sealed partial class DeployWorkflowReconciler(
         }
 
         var finalize = await backend.CompleteProtectionAsync(current, cancellationToken).ConfigureAwait(false);
+        if (finalize.RollbackRecommended)
+        {
+            return await RollBackAsync(new ProtectedCandidate(current, backend), finalize.Message, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        deploy = WithoutAlarmHold(deploy);
         if (finalize.Status is WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling)
         {
             return current with
@@ -900,7 +907,8 @@ internal sealed partial class DeployWorkflowReconciler(
                 Status = WorkflowOperationStatus.Reconciling,
                 UpdatedAt = now,
                 CompletedAt = null,
-                CurrentPhase = finalize.Message ?? "Post-activation handoff is still in progress."
+                CurrentPhase = finalize.Message ?? "Post-activation handoff is still in progress.",
+                Deploy = deploy
             };
         }
 
@@ -1028,9 +1036,12 @@ internal sealed partial class DeployWorkflowReconciler(
             : 0;
 
     private static DateTimeOffset? ReadRollbackObservationStartedAt(DeployOperationSpec spec)
-        => spec.Parameters.TryGetValue(RollbackObservationStartedAtParameterKey, out var raw) &&
-           DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var startedAt)
-            ? startedAt
+        => ReadTimestamp(spec, RollbackObservationStartedAtParameterKey);
+
+    private static DateTimeOffset? ReadTimestamp(DeployOperationSpec spec, string parameterKey)
+        => spec.Parameters.TryGetValue(parameterKey, out var raw) &&
+           DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var timestamp)
+            ? timestamp
             : null;
 
     private static int ResolveRollbackRetryBudget(DeployOperationSpec spec)
@@ -1069,11 +1080,14 @@ internal sealed partial class DeployWorkflowReconciler(
     }
 
     private static DeployOperationSpec WithRollbackObservationStartedAt(DeployOperationSpec spec, DateTimeOffset startedAt)
+        => WithTimestamp(spec, RollbackObservationStartedAtParameterKey, startedAt);
+
+    private static DeployOperationSpec WithTimestamp(DeployOperationSpec spec, string parameterKey, DateTimeOffset timestamp)
         => spec with
         {
             Parameters = new Dictionary<string, string>(spec.Parameters, StringComparer.Ordinal)
             {
-                [RollbackObservationStartedAtParameterKey] = startedAt.ToString("O", CultureInfo.InvariantCulture)
+                [parameterKey] = timestamp.ToString("O", CultureInfo.InvariantCulture)
             }
         };
 
@@ -1107,6 +1121,12 @@ internal sealed partial class DeployWorkflowReconciler(
 
         if (ramp.CurrentStepStartedAt == null)
         {
+            // A candidate that carries no traffic yet has nothing to bake.
+            if (current.Status == WorkflowOperationStatus.Submitted && deploy.TrafficExposedAt is null)
+            {
+                return current;
+            }
+
             // First observation of this step: start its bake clock and pin the step weight onto
             // the spec parameters so the backend serves the configured share on the next apply.
             var initialized = current with

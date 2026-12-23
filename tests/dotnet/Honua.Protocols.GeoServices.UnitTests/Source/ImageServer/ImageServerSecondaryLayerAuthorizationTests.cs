@@ -48,6 +48,86 @@ public sealed class ImageServerSecondaryLayerAuthorizationTests
         (await AuthorizeAnonymousAsync(services)).Should().BeNull();
     }
 
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task AuthorizeSecondaryLayerReadAsync_RestrictedRasterSharesItsNumberWithAnOpenFeatureLayer_RequiresTheRasterPolicy()
+    {
+        using var services = CreatePublishedServices(
+            (MetadataV2ObjectType.FeatureDataset, null),
+            (MetadataV2ObjectType.RasterDataset, ReaderRole));
+
+        (await AuthorizeAnonymousAsync(services)).Should().NotBeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task AuthorizeSecondaryLayerReadAsync_OpenRasterSharesItsNumberWithARestrictedFeatureLayer_IsAllowed()
+    {
+        using var services = CreatePublishedServices(
+            (MetadataV2ObjectType.FeatureDataset, ReaderRole),
+            (MetadataV2ObjectType.RasterDataset, null));
+
+        (await AuthorizeAnonymousAsync(services)).Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData(null, ReaderRole)]
+    [InlineData(ReaderRole, null)]
+    [Operation(Operations.Query)]
+    public async Task AuthorizeSecondaryLayerReadAsync_OneOfTwoPublishedRastersIsRestricted_RequiresAccessToBoth(
+        string? firstRole, string? secondRole)
+    {
+        using var services = CreatePublishedServices(
+            (MetadataV2ObjectType.RasterDataset, firstRole),
+            (MetadataV2ObjectType.RasterDataset, secondRole));
+
+        (await AuthorizeAnonymousAsync(services)).Should().NotBeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task AuthorizeSecondaryLayerReadAsync_BothPublishedRastersAreOpen_IsAllowed()
+    {
+        using var services = CreatePublishedServices(
+            (MetadataV2ObjectType.RasterDataset, null),
+            (MetadataV2ObjectType.RasterDataset, null));
+
+        (await AuthorizeAnonymousAsync(services)).Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData(ReaderRole)]
+    [Operation(Operations.Query)]
+    public async Task AuthorizeSecondaryLayerReadAsync_UnpublishedRasterSharesItsNumberWithAPublishedFeatureLayer_FollowsTheRasterPolicy(
+        string? rasterRole)
+    {
+        var featureRole = rasterRole is null ? ReaderRole : null;
+        using var services = BuildServices(CreateGraph(
+                (MetadataV2ObjectType.FeatureDataset, featureRole), (MetadataV2ObjectType.RasterDataset, rasterRole))
+            .AddService("features", "features", protocols: [ServiceProtocols.ImageServer], accessPolicy: PolicyFor(featureRole))
+            .AddPublication("feature-layer", "features", "first", layerIndex: 0, storageBindingId: "first-binding"));
+
+        var refusal = await AuthorizeAnonymousAsync(services);
+
+        (refusal is null).Should().Be(rasterRole is null);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task AuthorizeSecondaryLayerReadAsync_UnpublishedRasterWithoutAPolicy_DoesNotUseTheFeatureServicePolicy()
+    {
+        using var services = BuildServices(new TestMetadataV2GraphBuilder()
+            .AddResource("first", "first", MetadataV2ObjectType.FeatureDataset, accessPolicy: PolicyFor(null))
+            .AddResource("second", "second", MetadataV2ObjectType.RasterDataset)
+            .AddStorageBinding("first-binding", "first", "first", storageLayerId: StorageLayerId)
+            .AddStorageBinding("second-binding", "second", "second", storageLayerId: StorageLayerId)
+            .AddService("features", "features", protocols: [ServiceProtocols.ImageServer], accessPolicy: PolicyFor(null))
+            .AddPublication("feature-layer", "features", "first", layerIndex: 0, storageBindingId: "first-binding"));
+
+        (await AuthorizeAnonymousAsync(services)).Should().NotBeNull();
+    }
+
     private static string? RoleFor(MetadataV2ObjectType type) => type == MetadataV2ObjectType.RasterDataset ? null : ReaderRole;
 
     private static AccessPolicy PolicyFor(string? role)
@@ -60,16 +140,32 @@ public sealed class ImageServerSecondaryLayerAuthorizationTests
     private static ServiceProvider CreateServices(
         (MetadataV2ObjectType Type, string? Role) first,
         (MetadataV2ObjectType Type, string? Role) second)
+        => BuildServices(CreateGraph(first, second));
+
+    private static ServiceProvider CreatePublishedServices(
+        (MetadataV2ObjectType Type, string? Role) first,
+        (MetadataV2ObjectType Type, string? Role) second)
+        => BuildServices(CreateGraph(first, second)
+            .AddService("a-first", "a-first", protocols: [ServiceProtocols.ImageServer], accessPolicy: PolicyFor(first.Role))
+            .AddService("b-second", "b-second", protocols: [ServiceProtocols.ImageServer], accessPolicy: PolicyFor(second.Role))
+            .AddPublication("first-layer", "a-first", "first", layerIndex: 0, storageBindingId: "first-binding")
+            .AddPublication("second-layer", "b-second", "second", layerIndex: 0, storageBindingId: "second-binding"));
+
+    private static TestMetadataV2GraphBuilder CreateGraph(
+        (MetadataV2ObjectType Type, string? Role) first,
+        (MetadataV2ObjectType Type, string? Role) second)
+        => new TestMetadataV2GraphBuilder()
+            .AddResource("first", "first", first.Type, accessPolicy: PolicyFor(first.Role))
+            .AddResource("second", "second", second.Type, accessPolicy: PolicyFor(second.Role))
+            .AddStorageBinding("first-binding", "first", "first", storageLayerId: StorageLayerId)
+            .AddStorageBinding("second-binding", "second", "second", storageLayerId: StorageLayerId);
+
+    private static ServiceProvider BuildServices(TestMetadataV2GraphBuilder graph)
     {
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
         services.AddValidationServices();
-        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphBuilder()
-            .AddResource("first", "first", first.Type, accessPolicy: PolicyFor(first.Role))
-            .AddResource("second", "second", second.Type, accessPolicy: PolicyFor(second.Role))
-            .AddStorageBinding("first-binding", "first", "first", storageLayerId: StorageLayerId)
-            .AddStorageBinding("second-binding", "second", "second", storageLayerId: StorageLayerId)
-            .BuildProvider());
+        services.AddSingleton<IMetadataV2GraphProvider>(graph.BuildProvider());
         return services.BuildServiceProvider();
     }
 }

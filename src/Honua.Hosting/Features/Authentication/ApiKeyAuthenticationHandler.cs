@@ -23,8 +23,6 @@ internal sealed class ApiKeyAuthenticationHandler(
 {
     private const string ApiKeyHeader = AuthenticationChallenge.ApiKeyHeader;
     private const string AuthorizationHeader = "Authorization";
-    private const string BasicSchemePrefix = "Basic ";
-    private const string ApiKeySchemeName = "ApiKey";
     private const string AdminPasswordEnvVar = "HONUA_ADMIN_PASSWORD";
     private const string AuthFailureMessageKey = "AuthFailureMessage";
     private const string AdminAuthenticationNotConfigured = "Admin authentication not configured";
@@ -375,18 +373,16 @@ internal sealed class ApiKeyAuthenticationHandler(
     private string? GetApiKeyFromAuthorizationScheme()
     {
         var authorization = Request.Headers[AuthorizationHeader]
-            .Select(static value => value?.TrimStart())
             .FirstOrDefault(static value => value is not null && ApiKeyAuthenticationFailure.IsAuthorizationApiKeyScheme(value));
         if (authorization is null)
         {
             return null;
         }
 
-        var providedApiKey = authorization[ApiKeySchemeName.Length..].Trim();
-        if (providedApiKey.Length == 0)
+        var providedApiKey = ApiKeyAuthenticationFailure.ReadAuthorizationSchemeApiKey(authorization);
+        if (providedApiKey is null)
         {
             AuthenticationLog.EmptyApiKeyProvided(Logger, AuthorizationHeader);
-            return null;
         }
 
         return providedApiKey;
@@ -409,7 +405,7 @@ internal sealed class ApiKeyAuthenticationHandler(
 
         var authorization = authHeaderValues.FirstOrDefault();
         if (string.IsNullOrWhiteSpace(authorization) ||
-            !authorization.StartsWith(BasicSchemePrefix, StringComparison.OrdinalIgnoreCase))
+            !authorization.StartsWith(ApiKeyAuthenticationFailure.BasicSchemePrefix, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -425,37 +421,8 @@ internal sealed class ApiKeyAuthenticationHandler(
             return false;
         }
 
-        var encoded = authorization[BasicSchemePrefix.Length..].Trim();
-        if (string.IsNullOrWhiteSpace(encoded))
-        {
-            AuthenticationLog.InvalidBasicAuthorizationHeader(Logger);
-            failureMessage = "Invalid HTTP Basic authorization header.";
-            return false;
-        }
-
-        byte[] decodedBytes;
-        try
-        {
-            decodedBytes = Convert.FromBase64String(encoded);
-        }
-        catch (FormatException)
-        {
-            AuthenticationLog.InvalidBasicAuthorizationHeader(Logger);
-            failureMessage = "Invalid HTTP Basic authorization header.";
-            return false;
-        }
-
-        var decoded = Encoding.UTF8.GetString(decodedBytes);
-        var separatorIndex = decoded.IndexOf(':');
-        if (separatorIndex < 0 || separatorIndex == decoded.Length - 1)
-        {
-            AuthenticationLog.InvalidBasicAuthorizationHeader(Logger);
-            failureMessage = "Invalid HTTP Basic authorization header.";
-            return false;
-        }
-
-        var password = decoded[(separatorIndex + 1)..];
-        if (string.IsNullOrWhiteSpace(password))
+        var password = ApiKeyAuthenticationFailure.ReadBasicAuthorizationPassword(authorization);
+        if (password is null)
         {
             AuthenticationLog.InvalidBasicAuthorizationHeader(Logger);
             failureMessage = "Invalid HTTP Basic authorization header.";

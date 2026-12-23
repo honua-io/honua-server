@@ -139,6 +139,11 @@ class PinDriftTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(output.count("but the scenario list gives"), 4)
 
+    def test_the_file_runs_as_a_program(self):
+        shown = subprocess.run([sys.executable, SUITE_DIR / "pin_drift.py", "--help"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn("--max-lag-days", shown.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

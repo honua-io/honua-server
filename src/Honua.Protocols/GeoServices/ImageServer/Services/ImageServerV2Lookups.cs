@@ -73,6 +73,18 @@ internal static class ImageServerV2Lookups
     public static ResolvedImageLayer? FindPinnedStorageLayer(MetadataV2GraphSnapshot snapshot, int storageLayerId)
         => FindStorageLayer(snapshot, storageLayerId, null);
 
+    public static MetadataV2Object[] PublishedRasters(MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return snapshot.PublicationsForStorageLayer(storageLayerId)
+            .Where(publication => IsVisibleForRequest(snapshot, publication, context: null))
+            .Select(publication => snapshot.ResolveResource(publication))
+            .OfType<MetadataV2Object>()
+            .Where(static resource => resource.Type == MetadataV2ObjectType.RasterDataset)
+            .DistinctBy(static resource => resource.Metadata.Id)
+            .ToArray();
+    }
+
     private static ResolvedImageLayer? FindStorageLayer(
         MetadataV2GraphSnapshot snapshot,
         int storageLayerId,

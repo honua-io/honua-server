@@ -116,8 +116,8 @@ or is missing.
 `version` is `major.minor.patch`.
 
 - A new scenario, or a new SDK, transport or parameter value on an existing one, raises the minor version.
-- A new layer in the seed, an exception, or a corrected assertion for combinations that no SDK could pass raises the
-  minor version too.
+- A new layer in the seed, an exception, or a corrected assertion that no SDK could pass or that refused a right
+  outcome raises the minor version too.
 - A variant that corrects how some combinations are judged, with the reason in its description, raises the minor version.
 - An observation that proves that the fault of a scenario took place, with its assertion, raises the minor version.
 - Any other changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
@@ -208,9 +208,11 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
 
 - `times` is a number, 1 by default, or `until-cleared`.
 - `match` and `releaseAfter` hold a `method` and regular expressions for `path`, `query` and `body`, the last two
-  after percent-decoding. The path is without the prefix. A preflight takes a fault only when `method` is `OPTIONS`.
+  after percent-decoding. The path is without the prefix. A preflight takes a fault,
+  or releases a held reply, only when `method` is `OPTIONS`.
 - A request takes the first armed fault that matches. A `next-link` without a next link, or a `cut` that lies beyond the
-  end, does not count. A response that was cut does not release a held one.
+  end, does not count. Neither does a fault other than `delay` on a reply that the server breaks off. A response that
+  was cut does not release a held one.
 - The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
 
 Native gRPC uses the same address, faults and log. A client that opens the connection with the HTTP/2 preface gets HTTP/2
@@ -240,6 +242,10 @@ of path, query, header and body hold a configured secret. Values are never logge
 secret is `[redacted]`. `headerSha256` has the SHA-256 of an `Idempotency-Key` as `idempotency-key`. A gRPC edit carries
 its key in the message, and that key is there in the same way, over HTTP/2 and over gRPC-Web. A response of the proxy
 has `status`, `upstreamStatus`, `outcome` and the `fault` that acted. After a `hold`, `releasedBy` is `later-response`, `timeout` or `cleared`.
+
+The `outcome` is `forwarded`, `answered-by-proxy`, `response-dropped`, `connection-refused`, `stream-cut`, `client-gone` when
+the client left before its reply was sent, or `upstream-failed`. A client that leaves while its reply is held is logged
+when the hold ends, so the time of that entry is not the time it left.
 
 Not covered:
 
@@ -281,6 +287,11 @@ With `observations` a gap excuses only the values it names, and the rest of the 
 whenever one missing capability or server defect spoils part of a scenario, so that a defect in the SDK next to it stays
 visible. Several gaps can then share a combination, each with its own ticket. The cause `sdk` stands for a capability that the
 SDK does not have yet, as its ticket records. A wrong answer from a capability it does have is never a gap.
+
+With `onlyUnanswered` such a gap excuses a missing value and never a wrong one: the result has to say `failed`, give a
+`message`, leave the observation out and report no name that the scenario does not have. The checker cannot tell whether
+the message is about that value, so the runner has to report there what the SDK said. Use it where the
+server cannot give an answer and the SDK has to say so, as for a total over a large layer.
 
 An expired gap fails the run. So does a stale one, whose combinations all pass, or one that names an observation that is
 right in all of them: remove it, or that name.

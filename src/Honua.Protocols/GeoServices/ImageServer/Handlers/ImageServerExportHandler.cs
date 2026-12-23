@@ -256,7 +256,7 @@ internal sealed partial class ImageServerExportHandler
                     context,
                     new(new(snapshot, resolvedLayer.Publication, []), request, exportQuery)
                     {
-                        LockRasterIds = mosaicRule.Method == MosaicMethod.LockRaster ? mosaicRule.LockRasterIds ?? [] : null,
+                        LockRasterIds = mosaicRule.RestrictedRasterIds,
                     },
                     cancellationToken).ConfigureAwait(false);
                 if (cogExport?.Image is { } cogImage)

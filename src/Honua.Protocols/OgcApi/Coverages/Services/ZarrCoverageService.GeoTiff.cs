@@ -12,9 +12,8 @@ using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Api.Coverages.Services;
 
-// GeoTIFF responses follow OGC API - Coverages subsetting: spatial axes are trimmed in storage-CRS
-// coordinates (the domainset axis labels), unlike the CoverageJSON path whose spatial subsets are
-// grid indices. A GeoTIFF is one 2D slice, so every other axis resolves to a single position: the
+// Like CoverageJSON, GeoTIFF responses trim spatial axes in storage-CRS coordinates (the domainset
+// axis labels). A GeoTIFF is one 2D slice, so every other axis resolves to a single position: the
 // time axis through datetime (first step by default) and at most one further axis through subset.
 internal sealed partial class ZarrCoverageService
 {
@@ -112,7 +111,7 @@ internal sealed partial class ZarrCoverageService
         }
 
         var datetime = ParseGeoTiffDateTime(context, metadata);
-        var scaleSize = ParseGeoTiffScaleSize(context, metadata);
+        var scaleSize = ParseGeoTiffScaleSize(context, (metadata, ResolveRequestedArray(metadata, variable)));
         if (datetime.Error is not null || scaleSize.Error is not null)
         {
             return (null, datetime.Error ?? scaleSize.Error);
@@ -142,7 +141,7 @@ internal sealed partial class ZarrCoverageService
         var trimmed = segment.Trim();
         var open = trimmed.IndexOf('(', StringComparison.Ordinal);
         var axisName = open > 0 ? trimmed[..open].Trim() : trimmed;
-        var axis = ResolveGeoTiffSpatialAxis(metadata, axisName);
+        var axis = ResolveSpatialAxis((metadata, ResolveRequestedArray(metadata, request.Variable)), axisName);
         if (axis != ZarrSpatialAxis.None)
         {
             var range = ParseCoordinateRange(trimmed, open);
@@ -178,8 +177,7 @@ internal sealed partial class ZarrCoverageService
     // The planner carries one index for the single non-spatial, non-temporal axis of the variable.
     private static string? ValidateSliceAxis(ZarrStoreMetadata metadata, string? variable, string axisName)
     {
-        var array = metadata.Arrays.FirstOrDefault(candidate => string.Equals(candidate.Name, variable, StringComparison.Ordinal))
-            ?? ResolvePrimaryArray(metadata);
+        var array = ResolveRequestedArray(metadata, variable);
         var sliceAxes = array.DimensionNames
             .Where(name => !IsXDimension(metadata, name) && !IsYDimension(metadata, name) &&
                 !string.Equals(name, metadata.TemporalDimension, StringComparison.OrdinalIgnoreCase))
@@ -211,21 +209,26 @@ internal sealed partial class ZarrCoverageService
             : (null, $"Subset '{segment.Trim()}' must select a single position for GeoTIFF output, which is one 2D slice.");
     }
 
-    // Lon/Lat labels are CRS84 elsewhere in this API, so they address only EPSG:4326 stores here.
-    private static ZarrSpatialAxis ResolveGeoTiffSpatialAxis(ZarrStoreMetadata metadata, string axis)
+    // Lon/Lat labels are CRS84 elsewhere in this API, so as aliases they address only EPSG:4326 stores.
+    private static ZarrSpatialAxis ResolveSpatialAxis((ZarrStoreMetadata Metadata, ZarrArrayMetadata Array) target, string axis)
     {
-        var lower = axis.ToLowerInvariant();
-        var geographic = metadata.Srid == 4326;
-        if (string.Equals(metadata.SpatialXDimension, axis, StringComparison.OrdinalIgnoreCase) ||
-            lower == "x" || (geographic && lower is "lon" or "long" or "longitude"))
+        var metadata = target.Metadata;
+        if (target.Array.DimensionNames.Contains(axis, StringComparer.OrdinalIgnoreCase))
         {
-            return ZarrSpatialAxis.X;
+            return IsXDimension(metadata, axis) ? ZarrSpatialAxis.X
+                : IsYDimension(metadata, axis) ? ZarrSpatialAxis.Y
+                : ZarrSpatialAxis.None;
         }
 
-        return string.Equals(metadata.SpatialYDimension, axis, StringComparison.OrdinalIgnoreCase) ||
-            lower == "y" || (geographic && lower is "lat" or "latitude")
-            ? ZarrSpatialAxis.Y
-            : ZarrSpatialAxis.None;
+        var geographic = metadata.Srid == 4326;
+        return axis.ToLowerInvariant() switch
+        {
+            "x" => ZarrSpatialAxis.X,
+            "y" => ZarrSpatialAxis.Y,
+            "lon" or "long" or "longitude" when geographic => ZarrSpatialAxis.X,
+            "lat" or "latitude" when geographic => ZarrSpatialAxis.Y,
+            _ => ZarrSpatialAxis.None,
+        };
     }
 
     private static (double Low, double High)? ParseCoordinateRange(string segment, int open)
@@ -266,7 +269,7 @@ internal sealed partial class ZarrCoverageService
 
     private static ((int Width, int Height)? Value, string? Error) ParseGeoTiffScaleSize(
         HttpContext context,
-        ZarrStoreMetadata metadata)
+        (ZarrStoreMetadata Metadata, ZarrArrayMetadata Array) target)
     {
         var values = context.Request.Query["scale-size"].Concat(context.Request.Query["scaleSize"])
             .Where(static value => !string.IsNullOrWhiteSpace(value))
@@ -277,7 +280,7 @@ internal sealed partial class ZarrCoverageService
         }
 
         var sizes = values.Length == 1
-            ? values[0]!.Split(',', StringSplitOptions.TrimEntries).Select(axis => ParseAxisSize(metadata, axis)).ToArray()
+            ? values[0]!.Split(',', StringSplitOptions.TrimEntries).Select(axis => ParseAxisSize(target, axis)).ToArray()
             : [];
         var width = sizes.Where(static size => size.Axis == ZarrSpatialAxis.X).Select(static size => size.Size).ToArray();
         var height = sizes.Where(static size => size.Axis == ZarrSpatialAxis.Y).Select(static size => size.Size).ToArray();
@@ -286,7 +289,8 @@ internal sealed partial class ZarrCoverageService
             : (null, $"scale-size must give both spatial axes once, such as x(256),y(256), each between 1 and {MaxGeoTiffAxisPixels}.");
     }
 
-    private static (ZarrSpatialAxis Axis, int Size) ParseAxisSize(ZarrStoreMetadata metadata, string value)
+    private static (ZarrSpatialAxis Axis, int Size) ParseAxisSize(
+        (ZarrStoreMetadata Metadata, ZarrArrayMetadata Array) target, string value)
     {
         var open = value.IndexOf('(', StringComparison.Ordinal);
         if (open <= 0 || !value.EndsWith(')') ||
@@ -296,7 +300,7 @@ internal sealed partial class ZarrCoverageService
             return (ZarrSpatialAxis.None, 0);
         }
 
-        return (ResolveGeoTiffSpatialAxis(metadata, value[..open].Trim()), size);
+        return (ResolveSpatialAxis(target, value[..open].Trim()), size);
     }
 
     // With scale-size the output grid is exactly the requested trim, so a tiled client receives the
@@ -389,10 +393,7 @@ internal sealed partial class ZarrCoverageService
             string.Join(",", FormatDouble(extent.XMin), FormatDouble(extent.YMin), FormatDouble(extent.XMax), FormatDouble(extent.YMax)));
         if (extent.Srid is { } srid and > 0)
         {
-            var contentCrs = srid == 4326
-                ? SpatialReferenceHelpers.Crs84Uri
-                : CreateEpsgUri(srid);
-            context.Response.Headers.Append("Content-Crs", $"<{contentCrs}>");
+            context.Response.Headers.Append("Content-Crs", $"<{ResolveContentCrs(srid)}>");
         }
     }
 }

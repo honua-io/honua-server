@@ -63,6 +63,7 @@ internal sealed class CloudFrontLimits : ICdnInvalidator
     public Task<CdnInvalidationResult> InvalidateAsync(
         IReadOnlyCollection<string> paths, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
             var wildcards = paths.Count(path => path.Contains('*'));

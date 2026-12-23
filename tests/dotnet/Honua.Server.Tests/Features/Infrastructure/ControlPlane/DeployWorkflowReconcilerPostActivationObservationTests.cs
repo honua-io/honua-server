@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
-public sealed class DeployWorkflowReconcilerPostActivationObservationTests
+public sealed partial class DeployWorkflowReconcilerPostActivationObservationTests
 {
     [Fact]
     public async Task Reconcile_PromotionSucceeds_OpensObservationWindow_StaysNonTerminal()
@@ -364,6 +364,8 @@ public sealed class DeployWorkflowReconcilerPostActivationObservationTests
 
         public int CompleteProtectionCalls { get; private set; }
 
+        public Exception? CompleteProtectionFailure { get; init; }
+
         public string BackendName => "honua-compose";
 
         public DeployTargetKind TargetKind => DeployTargetKind.LocalCompose;
@@ -411,6 +413,11 @@ public sealed class DeployWorkflowReconcilerPostActivationObservationTests
         public Task<DeployObservation> CompleteProtectionAsync(WorkflowOperationRecord operation, CancellationToken cancellationToken = default)
         {
             CompleteProtectionCalls++;
+            if (CompleteProtectionFailure is { } failure)
+            {
+                throw failure;
+            }
+
             return Task.FromResult((completeProtection ?? new DeployObservation { Status = WorkflowOperationStatus.Succeeded }) with
             {
                 ProviderOperationId = operation.ProviderOperationId

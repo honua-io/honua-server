@@ -176,6 +176,11 @@ internal sealed partial class ZarrCoverageService
             return format.Error;
         }
 
+        if (metadata.Arrays.Length == 0)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "The Zarr store does not expose any variables.");
+        }
+
         if (format.Format == ZarrCoverageFormat.GeoTiff)
         {
             return await GetGeoTiffCoverageAsync(context, new ZarrCoverageTarget(collectionId, registration), cancellationToken)
@@ -187,7 +192,7 @@ internal sealed partial class ZarrCoverageService
         {
             return StandardErrorHelpers.CreateBadRequest(
                 context,
-                $"Parameter '{unsupportedParameter}' is not supported for Zarr-backed coverage collections. Use properties and subset=dim(low:high) grid-index subsetting.");
+                $"Parameter '{unsupportedParameter}' is not supported for Zarr-backed coverage collections. Use properties and subset=axis(low:high).");
         }
 
         if (!TryResolveVariable(context, out var variable, out var variableError))
@@ -195,7 +200,7 @@ internal sealed partial class ZarrCoverageService
             return StandardErrorHelpers.CreateBadRequest(context, variableError!);
         }
 
-        if (!TryParseSubsets(context.Request.Query["subset"], metadata, out var subsets, out var subsetError))
+        if (!TryParseSubsets(context.Request.Query["subset"], (metadata, ResolveRequestedArray(metadata, variable)), out var subsets, out var subsetError))
         {
             return StandardErrorHelpers.CreateBadRequest(context, subsetError!);
         }
@@ -244,11 +249,11 @@ internal sealed partial class ZarrCoverageService
         }
 
         var result = read.Result!;
-        var (axes, xAxis, yAxis) = BuildAxes(request.Metadata, request.Plan);
+        var (axes, crs) = BuildGridAxes(request.Metadata, request.Plan);
         byte[] payload;
         try
         {
-            payload = CoverageJsonWriter.Write(result, axes, xAxis, yAxis, request.Metadata.Srid);
+            payload = CoverageJsonWriter.Write(result, axes, crs);
         }
         catch (InvalidOperationException ex)
         {
@@ -334,6 +339,10 @@ internal sealed partial class ZarrCoverageService
         }
         return metadata.Arrays[0];
     }
+
+    private static ZarrArrayMetadata ResolveRequestedArray(ZarrStoreMetadata metadata, string? variable)
+        => metadata.Arrays.FirstOrDefault(candidate => string.Equals(candidate.Name, variable, StringComparison.Ordinal))
+            ?? ResolvePrimaryArray(metadata);
 
     private static Extent CreateExtent(ZarrStoreMetadata metadata, string epsgUri)
     {
@@ -519,7 +528,7 @@ internal sealed partial class ZarrCoverageService
 
     private static bool TryParseSubsets(
         StringValues raw,
-        ZarrStoreMetadata metadata,
+        (ZarrStoreMetadata Metadata, ZarrArrayMetadata Array) target,
         out List<ZarrCoverageDimensionSubset> subsets,
         out string? error)
     {
@@ -535,23 +544,12 @@ internal sealed partial class ZarrCoverageService
 
             foreach (var segment in SplitTopLevel(value))
             {
-                // A subset targeting a declared additional coordinate axis
-                // (vertical/elevation/named) is resolved from coordinate values to a
-                // grid-index slice through the shared coordinate-axis indexer.
-                if (TryMatchCoordinateAxis(metadata, segment, out var axis))
-                {
-                    if (!TryResolveCoordinateSubset(axis!, segment, out var resolved, out error))
-                    {
-                        return false;
-                    }
-                    subsets.Add(resolved!);
-                    continue;
-                }
-
-                if (!TryParseSubsetSegment(segment, out var subset, out error))
+                (var subset, error) = ResolveCoordinateSubset(target, segment);
+                if (error is not null || (subset is null && !TryParseSubsetSegment(segment, out subset, out error)))
                 {
                     return false;
                 }
+
                 subsets.Add(subset!);
             }
         }
@@ -586,52 +584,13 @@ internal sealed partial class ZarrCoverageService
         out string? error)
     {
         subset = null;
-        error = null;
-        var trimmed = segment.Trim();
-
-        var open = trimmed.IndexOf('(', StringComparison.Ordinal);
-        if (open <= 0 || !trimmed.EndsWith(')'))
+        (var bounds, error) = ParseCoordinateBounds(axis.Name, segment);
+        if (bounds is not { } range)
         {
-            error = $"Invalid subset expression '{trimmed}'. Use subset={axis.Name}(value) or subset={axis.Name}(low:high).";
             return false;
         }
 
-        var spec = trimmed[(open + 1)..^1].Trim();
-        if (spec.Length == 0)
-        {
-            error = $"Invalid subset expression '{trimmed}'. Use subset={axis.Name}(value) or subset={axis.Name}(low:high).";
-            return false;
-        }
-
-        double? low;
-        double? high;
-        var separator = spec.IndexOf(':', StringComparison.Ordinal);
-        if (separator < 0)
-        {
-            if (!TryParseCoordinate(spec, out var instant))
-            {
-                error = CreateCoordinateError(trimmed, axis.Name);
-                return false;
-            }
-            low = instant;
-            high = instant;
-        }
-        else
-        {
-            var lowText = spec[..separator].Trim();
-            var highText = spec[(separator + 1)..].Trim();
-
-            // Open-ended bounds: `axis(*:high)` / `axis(low:*)` per OGC subsetting.
-            low = ParseOpenBound(lowText, out var lowOk);
-            high = ParseOpenBound(highText, out var highOk);
-            if (!lowOk || !highOk)
-            {
-                error = CreateCoordinateError(trimmed, axis.Name);
-                return false;
-            }
-        }
-
-        var resolved = CfCoordinateAxisIndexer.ResolveIndexRange(axis, low, high);
+        var resolved = CfCoordinateAxisIndexer.ResolveIndexRange(axis, range.Low, range.High);
         if (!resolved.Succeeded)
         {
             error = resolved.Error ?? $"The requested subset on axis '{axis.Name}' could not be resolved.";
@@ -744,10 +703,23 @@ internal sealed partial class ZarrCoverageService
     }
 
     private static string CreateIndexError(string segment)
-        => $"Subset bounds in '{segment}' must be non-negative integer grid indices. Coordinate-based subsetting is not yet supported for Zarr-backed collections.";
+        => $"Subset bounds in '{segment}' must be non-negative integer grid indices, because the store declares no coordinates for that axis.";
 
     private static bool TryParseIndex(string value, out int index)
         => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out index) && index >= 0;
+
+    // CoverageJSON calls the horizontal axes x and y. A store that uses those names for other
+    // dimensions keeps its own names, and then no axis pair can be tied to the CRS.
+    private static (IReadOnlyList<CoverageJsonAxis> Axes, string? Crs) BuildGridAxes(
+        ZarrStoreMetadata metadata,
+        ZarrCoverageSubsetPlan plan)
+    {
+        var (axes, xAxis, yAxis) = BuildAxes(metadata, plan);
+        return axes.Any(axis => (axis.Name == "x" && xAxis != "x") || (axis.Name == "y" && yAxis != "y"))
+            ? (axes, null)
+            : ([.. axes.Select(axis => axis with { Name = axis.Name == xAxis ? "x" : axis.Name == yAxis ? "y" : axis.Name })],
+                ResolveContentCrs(metadata.Srid));
+    }
 
     private static (List<CoverageJsonAxis> Axes, string? XAxis, string? YAxis) BuildAxes(
         ZarrStoreMetadata metadata,
@@ -766,9 +738,12 @@ internal sealed partial class ZarrCoverageService
             var name = array.DimensionNames[i];
             var count = request.Stop[i] - request.Start[i];
 
-            if (georeferenced && IsXDimension(metadata, name) && array.Shape[i] > 0)
+            var isXAxis = xAxis is null && IsXDimension(metadata, name);
+            var isYAxis = !isXAxis && yAxis is null && IsYDimension(metadata, name);
+            xAxis = isXAxis ? name : xAxis;
+            yAxis = isYAxis ? name : yAxis;
+            if (georeferenced && isXAxis && array.Shape[i] > 0)
             {
-                xAxis = name;
                 var cellWidth = (extent.XMax - extent.XMin) / array.Shape[i];
                 axes.Add(new CoverageJsonAxis(
                     name,
@@ -778,9 +753,8 @@ internal sealed partial class ZarrCoverageService
                 continue;
             }
 
-            if (georeferenced && IsYDimension(metadata, name) && array.Shape[i] > 0)
+            if (georeferenced && isYAxis && array.Shape[i] > 0)
             {
-                yAxis = name;
                 var cellHeight = (extent.YMax - extent.YMin) / array.Shape[i];
                 if (metadata.YAxisAscending)
                 {
@@ -870,11 +844,17 @@ internal sealed partial class ZarrCoverageService
                     FormatDouble(yMax.Value)));
         }
 
-        var contentCrs = metadata.Srid == 4326
-            ? OgcFeaturesUtilities.Crs84Uri
-            : CreateEpsgUri(metadata.Srid);
-        context.Response.Headers.Append("Content-Crs", $"<{contentCrs}>");
+        context.Response.Headers.Append("Content-Crs", $"<{ResolveContentCrs(metadata.Srid)}>");
     }
+
+    // Longitude-first output of an EPSG:4326 store is CRS84.
+    private static string? ResolveContentCrs(int srid)
+        => srid switch
+        {
+            <= 0 => null,
+            4326 => OgcFeaturesUtilities.Crs84Uri,
+            _ => CreateEpsgUri(srid)
+        };
 
     private static bool IsFloatingPoint(string dtype)
         => dtype.Length >= 2 && dtype[0] is '<' or '|' or '=' ? dtype[1] == 'f' : dtype.StartsWith('f');

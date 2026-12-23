@@ -82,18 +82,10 @@ public static class ZarrTileSlicePlanner
         var cellHeight = (extent.YMax - extent.YMin) / height;
 
         // Map the tile bbox to a half-open grid-index window on each spatial axis.
-        var xStart = ClampToGridBound(Math.Floor((bounds.MinX - extent.XMin) / cellWidth), width);
-        var xStop = ClampToGridBound(Math.Ceiling((bounds.MaxX - extent.XMin) / cellWidth), width);
-        var yStart = ClampToGridBound(
-            metadata.YAxisAscending
-                ? Math.Floor((bounds.MinY - extent.YMin) / cellHeight)
-                : Math.Floor((extent.YMax - bounds.MaxY) / cellHeight),
-            height);
-        var yStop = ClampToGridBound(
-            metadata.YAxisAscending
-                ? Math.Ceiling((bounds.MaxY - extent.YMin) / cellHeight)
-                : Math.Ceiling((extent.YMax - bounds.MinY) / cellHeight),
-            height);
+        var (xStart, xStop) = ZarrSpatialAxisCells.AlongX(metadata, width)
+            .Overlapping(bounds.MinX, bounds.MaxX);
+        var (yStart, yStop) = ZarrSpatialAxisCells.AlongY(metadata, height)
+            .Overlapping(bounds.MinY, bounds.MaxY);
 
         if (xStop <= xStart || yStop <= yStart)
         {
@@ -190,9 +182,6 @@ public static class ZarrTileSlicePlanner
         error = $"Variable '{resolved}' is not available in the coverage.";
         return null;
     }
-
-    private static int ClampToGridBound(double value, int upperBound)
-        => double.IsNaN(value) || value <= 0d ? 0 : value >= upperBound ? upperBound : (int)value;
 
     private static int FindSpatialDimension(ZarrStoreMetadata metadata, ZarrArrayMetadata array, bool isX)
     {

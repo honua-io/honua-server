@@ -192,6 +192,10 @@ internal sealed class ImageServerCatalogQueryHandler
             scope.SetSuccess(1);
             return Results.Json(feature, ImageServerJsonContext.Default.CatalogQueryFeature);
         }
+        catch (ImageServerCatalogFilterException)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "The raster catalog item is addressed by a masked catalog field.");
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
