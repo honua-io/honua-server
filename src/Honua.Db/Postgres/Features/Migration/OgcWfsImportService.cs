@@ -767,30 +767,22 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var schema = SqlIdentifier.QuoteIdentifier(promotion.Schema);
         var target = SqlIdentifier.QuoteIdentifier(promotion.TargetTable);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        try
+        var targetExists = await ImportTableOwnership.AssertOwnedAsync(connection, promotion.Schema, promotion.TargetTable, cancellationToken).ConfigureAwait(false);
+        await ImportTableOwnership.AssertExistingOwnedAsync(connection, promotion.Schema, promotion.StagingTable, cancellationToken).ConfigureAwait(false);
+        var familyScope = new GeometryFamilyViews.TableScope
         {
-            var targetExists = await ImportTableOwnership.AssertOwnedAsync(connection, promotion.Schema, promotion.TargetTable, cancellationToken).ConfigureAwait(false);
-            await ImportTableOwnership.AssertExistingOwnedAsync(connection, promotion.Schema, promotion.StagingTable, cancellationToken).ConfigureAwait(false);
-            var familyScope = new GeometryFamilyViews.TableScope
-            {
-                Connection = connection,
-                Transaction = transaction,
-                Schema = promotion.Schema,
-                Table = promotion.TargetTable
-            };
-            await GeometryFamilyViews.ReplaceAsync(
-                familyScope,
-                (targetExists && promotion.ExistingTarget == ExistingTarget.Replace ? $"DROP TABLE {schema}.{target} RESTRICT; " : string.Empty) +
-                $"ALTER TABLE {schema}.{SqlIdentifier.QuoteIdentifier(promotion.StagingTable)} RENAME TO {target}; " +
-                $"ALTER INDEX {schema}.{SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.StagingTable))} RENAME TO {SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.TargetTable))}",
-                cancellationToken).ConfigureAwait(false);
-            await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-            throw;
-        }
+            Connection = connection,
+            Transaction = transaction,
+            Schema = promotion.Schema,
+            Table = promotion.TargetTable
+        };
+        await GeometryFamilyViews.ReplaceAsync(
+            familyScope,
+            (targetExists && promotion.ExistingTarget == ExistingTarget.Replace ? $"DROP TABLE {schema}.{target} RESTRICT; " : string.Empty) +
+            $"ALTER TABLE {schema}.{SqlIdentifier.QuoteIdentifier(promotion.StagingTable)} RENAME TO {target}; " +
+            $"ALTER INDEX {schema}.{SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.StagingTable))} RENAME TO {SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.TargetTable))}",
+            cancellationToken).ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<bool> TableExistsAsync(NpgsqlConnection connection, string schemaName, string tableName, CancellationToken cancellationToken)

@@ -126,8 +126,10 @@ public sealed partial class OgcWfsImportServiceTests
             await command.ExecuteNonQueryAsync();
         }
 
-        await ImportAsync(BuildPointInventory(), new FakeWfsHandler(payload), RequestInto(schema.Name));
+        var skipped = await ImportAsync(BuildPointInventory(), new FakeWfsHandler(payload), RequestInto(schema.Name));
 
+        skipped.Success.Should().BeTrue(skipped.ErrorMessage);
+        skipped.FeaturesCopied.Should().Be(0);
         (await FindTablesLikeAsync(schema.Name, "__honua_wfs_stage_%")).Should().BeEmpty();
         (await ReadCityRowsAsync(schema.Name, "wfs_cities")).Should().ContainSingle();
     }
