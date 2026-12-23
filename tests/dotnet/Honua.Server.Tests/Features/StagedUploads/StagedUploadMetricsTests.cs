@@ -46,7 +46,8 @@ public sealed class StagedUploadMetricsTests : IAsyncLifetime
         using var client = new UploadSessionClient(_fixture.CreateAdminClient());
         var before = await ScrapeAsync();
         var id = (await client.CreateSessionAsync(_content)).SessionId;
-        await ShouldFailAsync(await client.PutPartAsync(id, 1, new CutOffPart(_content[..3]), new byte[32]), HttpStatusCode.UnprocessableEntity, "upload.size_mismatch");
+        using var cutOff = new ByteArrayContent(_content[..3]) { Headers = { ContentLength = 4 } };
+        await ShouldFailAsync(await client.PutPartAsync(id, 1, cutOff, new byte[32]), HttpStatusCode.UnprocessableEntity, "upload.size_mismatch");
         await ShouldSucceedAsync(await client.PutPartAsync(id, 1, _content[..4]));
         await ShouldSucceedAsync(await client.PutPartAsync(id, 1, _content[..4]));
         await ShouldSucceedAsync(await client.PutPartAsync(id, 2, _content[4..]));
@@ -109,18 +110,6 @@ public sealed class StagedUploadMetricsTests : IAsyncLifetime
         using var response = await client.GetAsync("/metrics");
         await ShouldSucceedAsync(response);
         return new Exposition(await response.Content.ReadAsStringAsync());
-    }
-
-    // Declares no length, so the server only learns that the part is short when its content ends.
-    private sealed class CutOffPart(byte[] received) : HttpContent
-    {
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => stream.WriteAsync(received).AsTask();
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = 0;
-            return false;
-        }
     }
 
     private sealed class Exposition(string text)
