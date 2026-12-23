@@ -2,24 +2,53 @@
   "$schema": "./sdks.schema.json",
   "sdks": {
     "dotnet": {
-      "transports": ["geoservices-rest", "ogc-features", "odata", "grpc", "replica-sync", "geoparquet", "flatgeobuf", "feature-stream"],
-      "http2Transports": ["grpc"],
-      "readPaths": ["collect", "stream", "table"]
+      "readPaths": {
+        "geoservices-rest": ["collect", "stream", "table", "read", "live"],
+        "ogc-features": ["collect", "stream", "table", "read", "live"],
+        "odata": ["collect", "stream", "read", "live"],
+        "grpc": ["collect", "stream", "read", "live"],
+        "replica-sync": ["offline-download"],
+        "geoparquet": ["geoparquet-export"],
+        "flatgeobuf": ["flatgeobuf-file"],
+        "feature-stream": []
+      },
+      "http2Transports": ["grpc"]
     },
     "python": {
-      "transports": ["geoservices-rest", "ogc-features", "odata", "grpc", "replica-sync", "geoparquet", "flatgeobuf", "feature-stream"],
-      "http2Transports": ["grpc"],
-      "readPaths": ["collect", "stream", "table", "data-frame"]
+      "readPaths": {
+        "geoservices-rest": ["collect", "stream", "table", "data-frame", "read", "live"],
+        "ogc-features": ["collect", "stream", "table", "data-frame", "read", "live"],
+        "odata": ["collect", "stream", "table", "data-frame", "read", "live"],
+        "grpc": ["collect", "stream", "table", "data-frame", "read", "live"],
+        "replica-sync": ["offline-download"],
+        "geoparquet": ["geoparquet-export"],
+        "flatgeobuf": ["flatgeobuf-file"],
+        "feature-stream": []
+      },
+      "http2Transports": ["grpc"]
     },
     "js": {
-      "transports": ["geoservices-rest", "ogc-features", "odata", "grpc", "replica-sync", "geoparquet", "flatgeobuf", "feature-stream"],
-      "http2Transports": [],
-      "readPaths": ["collect", "table", "dashboard-source"]
+      "readPaths": {
+        "geoservices-rest": ["collect", "table", "dashboard-source", "read", "live"],
+        "ogc-features": ["collect", "table", "dashboard-source", "read", "live"],
+        "odata": ["collect", "table", "dashboard-source", "read", "live"],
+        "grpc": ["collect", "table", "dashboard-source", "read", "live"],
+        "replica-sync": ["offline-download"],
+        "geoparquet": ["geoparquet-export"],
+        "flatgeobuf": ["flatgeobuf-file"],
+        "feature-stream": []
+      },
+      "http2Transports": []
     },
     "mobile": {
-      "transports": ["geoservices-rest", "ogc-features", "grpc", "replica-sync", "geoparquet"],
-      "http2Transports": ["grpc"],
-      "readPaths": ["collect", "stream"]
+      "readPaths": {
+        "geoservices-rest": ["collect", "stream", "read", "live"],
+        "ogc-features": ["collect", "stream", "read", "live"],
+        "grpc": ["collect", "stream", "read", "live"],
+        "replica-sync": ["offline-download"],
+        "geoparquet": ["geoparquet-export"]
+      },
+      "http2Transports": ["grpc"]
     }
   }
 }

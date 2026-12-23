@@ -11,11 +11,11 @@ Honua API.
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
-| `faults/proxy.py` | The fault proxy between a client and the server |
+| `faults/proxy.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
 | `faults/second_origin.py` | A second origin that records what it receives |
 | `check_results.py` | Decides whether an SDK's results are complete and green |
 | `results.schema.json` | The results file that every SDK runner writes |
-| `sdks.v1.json`, `sdks.schema.json` | The transports and read paths each SDK supports |
+| `sdks.v1.json`, `sdks.schema.json` | The transports each SDK supports, and its read paths on each |
 | `gaps.v1.json`, `gaps.schema.json` | The known gaps of all SDKs |
 | `environment.py`, `server.lock.json` | Starts everything a run needs, with the images named in the lock file |
 | `live_environment.py` | Checks on a running environment, over plain HTTP |
@@ -200,8 +200,10 @@ transport and parameter values. The file goes to a CI artifact and never into a 
 python3 tests/sdk-conformance/check_results.py results.json --sdk python --tier pr --expected expected.json
 ```
 
-What applies to an SDK is the intersection of the scenario list and `sdks.v1.json`, which lists the transports the SDK
-ships and the values of `readPath` it has a call for. An SDK that gains a transport adds it there.
+What applies to an SDK is the intersection of the scenario list and `sdks.v1.json`. That file lists every transport the
+SDK ships and, for each, the values of the parameters `readPath`, `path` and `source` it can run there. A combination
+applies when all of its values are listed for its transport, so `offline-download` runs on `replica-sync` only. An SDK
+that gains a transport or a read path adds it there.
 
 The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
 skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result
