@@ -12,28 +12,39 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Admin;
 
+internal sealed record LayerUsageBackends
+{
+    public ILayerUsageStore Store { get; init; } = new InMemoryLayerUsageStore();
+
+    public IReadOnlyList<IAuditSink> Sinks { get; init; } = [];
+}
+
 internal sealed class LayerUsageHarness : IAsyncDisposable
 {
     private readonly ServiceProvider _services;
     private readonly StaticOptionsMonitor _options;
     private readonly ILayerUsageStore _store;
 
-    public LayerUsageHarness(
-        LayerUsageOptions options, DateTimeOffset now, ILayerUsageStore? store = null, params IAuditSink[] sinks)
+    public LayerUsageHarness(LayerUsageOptions options, DateTimeOffset now, ILayerUsageStore? store = null)
+        : this(options, now, new LayerUsageBackends { Store = store ?? new InMemoryLayerUsageStore() })
+    {
+    }
+
+    public LayerUsageHarness(LayerUsageOptions options, DateTimeOffset now, LayerUsageBackends backends)
     {
         _options = new StaticOptionsMonitor(options);
         Clock = new ManualClock(now);
-        _store = store ?? new InMemoryLayerUsageStore();
-        _services = new ServiceCollection().AddSingleton(_store).BuildServiceProvider();
+        _store = backends.Store;
+        History = new LayerUsageHistory(_store, _options, Clock);
+        _services = new ServiceCollection().AddSingleton(_store).AddSingleton(History).BuildServiceProvider();
         var dispatcher = new AuditExportDispatcher(
             new AuditExportDispatcherOptions { MaxRetries = 0 },
             DeadLetters,
             NullLogger<AuditExportDispatcher>.Instance);
         Exporter = new LayerUsageAuditSinkExporter(
-            sinks, dispatcher, _options, NullLogger<LayerUsageAuditSinkExporter>.Instance);
-        Recorder = new LayerUsageRecorder(
-            _services.GetRequiredService<IServiceScopeFactory>(), Exporter, Clock, NullLogger<LayerUsageRecorder>.Instance);
-        History = new LayerUsageHistory(_store, _options, Clock);
+            backends.Sinks, dispatcher, NullLogger<LayerUsageAuditSinkExporter>.Instance);
+        var writer = new LayerUsageBatchWriter(_services.GetRequiredService<IServiceScopeFactory>(), Exporter, _options);
+        Recorder = new LayerUsageRecorder(writer, Clock, NullLogger<LayerUsageRecorder>.Instance);
     }
 
     public bool SettingsAreUnreadable
@@ -83,7 +94,6 @@ internal sealed class LayerUsageHarness : IAsyncDisposable
     {
         using var retention = new LayerUsageRetentionService(
             _services.GetRequiredService<IServiceScopeFactory>(),
-            _options,
             Clock,
             NullLogger<LayerUsageRetentionService>.Instance);
         await retention.SweepAsync(CancellationToken.None);

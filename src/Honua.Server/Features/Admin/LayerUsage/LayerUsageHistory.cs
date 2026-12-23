@@ -30,6 +30,13 @@ internal sealed class LayerUsageHistory(
     public IAsyncEnumerable<LayerUsageRecord> ReadAsync(DateTimeOffset? since, CancellationToken cancellationToken)
         => store.ReadAsync(ResolveWindow(since), cancellationToken);
 
+    public Task<int> PruneAsync(CancellationToken cancellationToken)
+    {
+        var current = options.CurrentValue;
+        var retention = new LayerUsageRetention(current.KeepSince(timeProvider.GetUtcNow()), current.EffectiveMaxStoredRows);
+        return store.PruneAsync(retention, cancellationToken);
+    }
+
     private LayerUsageWindow ResolveWindow(DateTimeOffset? since)
     {
         var now = timeProvider.GetUtcNow();

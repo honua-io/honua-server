@@ -20,7 +20,7 @@ public sealed class LayerUsageAuditSinkExporterTests
     {
         var sink = new CapturingSink(AuditSinkResult.Success());
         await using var usage = new LayerUsageHarness(
-            new LayerUsageOptions { ExportToAuditSinks = true }, Now, store: null, sink);
+            new LayerUsageOptions { ExportToAuditSinks = true }, Now, new LayerUsageBackends { Sinks = [sink] });
         var refused = Sample("parcels") with { StatusCode = 403, CallerId = "key-7", CallerType = AuditActorType.ApiKey };
         await usage.Exporter.StartAsync(CancellationToken.None);
         usage.Recorder.Record(refused);
@@ -45,7 +45,7 @@ public sealed class LayerUsageAuditSinkExporterTests
     {
         var healthy = new CapturingSink(AuditSinkResult.Success());
         await using var usage = new LayerUsageHarness(
-            new LayerUsageOptions { ExportToAuditSinks = true }, Now, store: null, new HangingSink(), healthy);
+            new LayerUsageOptions { ExportToAuditSinks = true }, Now, new LayerUsageBackends { Sinks = [new HangingSink(), healthy] });
         usage.Exporter.ShutdownDrainLimit = TimeSpan.FromSeconds(1);
         await usage.Exporter.StartAsync(CancellationToken.None);
         for (var flush = 0; flush < 3; flush++)
@@ -64,7 +64,7 @@ public sealed class LayerUsageAuditSinkExporterTests
     public async Task ExportToAuditSinks_DestinationIgnoresCancellation_StillStopsInTime()
     {
         await using var usage = new LayerUsageHarness(
-            new LayerUsageOptions { ExportToAuditSinks = true }, Now, store: null, new UncancellableSink());
+            new LayerUsageOptions { ExportToAuditSinks = true }, Now, new LayerUsageBackends { Sinks = [new UncancellableSink()] });
         usage.Exporter.ShutdownDrainLimit = TimeSpan.FromSeconds(1);
         await usage.Exporter.StartAsync(CancellationToken.None);
         usage.Recorder.Record(Sample("parcels"));
@@ -79,7 +79,7 @@ public sealed class LayerUsageAuditSinkExporterTests
     public async Task ExportToAuditSinks_LeftOff_SendsNothing()
     {
         var sink = new CapturingSink(AuditSinkResult.Success());
-        await using var usage = new LayerUsageHarness(new LayerUsageOptions(), Now, store: null, sink);
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions(), Now, new LayerUsageBackends { Sinks = [sink] });
         await usage.Exporter.StartAsync(CancellationToken.None);
         usage.Recorder.Record(Sample("parcels"));
 
@@ -94,7 +94,7 @@ public sealed class LayerUsageAuditSinkExporterTests
     {
         var sink = new CapturingSink(AuditSinkResult.PermanentFailure("refused"));
         await using var usage = new LayerUsageHarness(
-            new LayerUsageOptions { ExportToAuditSinks = true }, Now, store: null, sink);
+            new LayerUsageOptions { ExportToAuditSinks = true }, Now, new LayerUsageBackends { Sinks = [sink] });
         await usage.Exporter.StartAsync(CancellationToken.None);
         usage.Recorder.Record(Sample("parcels"));
 

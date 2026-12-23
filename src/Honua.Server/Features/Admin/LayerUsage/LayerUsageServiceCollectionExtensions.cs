@@ -21,6 +21,7 @@ internal static class LayerUsageServiceCollectionExtensions
         services.TryAddSingleton<ILayerUsageStore, InMemoryLayerUsageStore>();
         services.AddScoped<LayerUsageHistory>();
         services.AddSingleton<LayerUsageAuditSinkExporter>();
+        services.AddSingleton<LayerUsageBatchWriter>();
         services.AddSingleton<LayerUsageRecorder>();
 
         if (ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(configuration))

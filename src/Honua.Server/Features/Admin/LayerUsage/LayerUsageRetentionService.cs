@@ -1,17 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.Observability.Abstractions;
-using Honua.Core.Features.Observability.Domain;
-using Microsoft.Extensions.Options;
-
 namespace Honua.Server.Features.Admin.LayerUsage;
 
 // Runs while sampling is off too, so rows from an earlier period still expire. Between two sweeps the
 // table can pass the row limit by at most what the servers' recorders write in one interval.
 internal sealed partial class LayerUsageRetentionService(
     IServiceScopeFactory scopeFactory,
-    IOptionsMonitor<LayerUsageOptions> options,
     TimeProvider timeProvider,
     ILogger<LayerUsageRetentionService> logger) : BackgroundService
 {
@@ -43,11 +38,9 @@ internal sealed partial class LayerUsageRetentionService(
     {
         try
         {
-            var current = options.CurrentValue;
-            var retention = new LayerUsageRetention(current.KeepSince(timeProvider.GetUtcNow()), current.EffectiveMaxStoredRows);
             await using var scope = scopeFactory.CreateAsyncScope();
-            var store = scope.ServiceProvider.GetRequiredService<ILayerUsageStore>();
-            var removed = await store.PruneAsync(retention, cancellationToken).ConfigureAwait(false);
+            var history = scope.ServiceProvider.GetRequiredService<LayerUsageHistory>();
+            var removed = await history.PruneAsync(cancellationToken).ConfigureAwait(false);
             if (removed > 0)
             {
                 LogSwept(logger, removed);

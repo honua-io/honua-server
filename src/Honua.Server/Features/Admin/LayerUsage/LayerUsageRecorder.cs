@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Threading.Channels;
-using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 
 namespace Honua.Server.Features.Admin.LayerUsage;
@@ -28,8 +27,7 @@ internal sealed partial class LayerUsageRecorder : BackgroundService
     private readonly Channel<bool> _flushRequests = Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite });
     private readonly List<LayerUsageRecord> _batch = new(BatchSize);
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly LayerUsageAuditSinkExporter _exporter;
+    private readonly LayerUsageBatchWriter _writer;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LayerUsageRecorder> _logger;
     private readonly LayerUsageDropCounter _dropped = new();
@@ -37,13 +35,11 @@ internal sealed partial class LayerUsageRecorder : BackgroundService
     private volatile bool _storeIsFailing;
 
     public LayerUsageRecorder(
-        IServiceScopeFactory scopeFactory,
-        LayerUsageAuditSinkExporter exporter,
+        LayerUsageBatchWriter writer,
         TimeProvider timeProvider,
         ILogger<LayerUsageRecorder> logger)
     {
-        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
-        _exporter = exporter ?? throw new ArgumentNullException(nameof(exporter));
+        _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -156,9 +152,8 @@ internal sealed partial class LayerUsageRecorder : BackgroundService
         LayerUsageRecord[] batch = [.. _batch];
         try
         {
-            await using var scope = _scopeFactory.CreateAsyncScope();
-            var store = scope.ServiceProvider.GetRequiredService<ILayerUsageStore>();
-            await store.AppendAsync(batch, cancellationToken).ConfigureAwait(false);
+            await _writer.WriteAsync(batch, cancellationToken).ConfigureAwait(false);
+            return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -168,9 +163,6 @@ internal sealed partial class LayerUsageRecorder : BackgroundService
         {
             return GiveUpWhenFailingTooLong(batch.Length, ex);
         }
-
-        _exporter.Enqueue(batch);
-        return true;
     }
 
     private bool GiveUpWhenFailingTooLong(int batchLength, Exception exception)

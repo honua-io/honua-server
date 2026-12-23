@@ -7,7 +7,6 @@ using System.Threading.Channels;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.AuditLog.Export;
 using Honua.Core.Features.Observability.Domain;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Admin.LayerUsage;
 
@@ -26,19 +25,16 @@ internal sealed partial class LayerUsageAuditSinkExporter : BackgroundService
 
     private readonly SinkQueue[] _queues;
     private readonly AuditExportDispatcher _dispatcher;
-    private readonly IOptionsMonitor<LayerUsageOptions> _options;
     private readonly ILogger<LayerUsageAuditSinkExporter> _logger;
     private readonly CancellationTokenSource _shutdownDrain = new();
 
     public LayerUsageAuditSinkExporter(
         IEnumerable<IAuditSink> sinks,
         AuditExportDispatcher dispatcher,
-        IOptionsMonitor<LayerUsageOptions> options,
         ILogger<LayerUsageAuditSinkExporter> logger)
     {
         _queues = [.. sinks.Select(static sink => new SinkQueue(sink))];
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
-        _options = options ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -46,11 +42,6 @@ internal sealed partial class LayerUsageAuditSinkExporter : BackgroundService
 
     public void Enqueue(LayerUsageRecord[] storedBatch)
     {
-        if (_options.ReadOrNull() is not { ExportToAuditSinks: true })
-        {
-            return;
-        }
-
         foreach (var queue in _queues)
         {
             if (!queue.Batches.Writer.TryWrite(storedBatch))
