@@ -6,6 +6,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Geoprocessing;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NSubstitute;
@@ -233,7 +234,7 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         Assert.Equal("3|P1|-|9|POINT(7 8)", await ReadParcelsAsync("parcel_id = 'P1'"));
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData(HonuaLayerLoadMode.Append, "Geometry", "POINT(7 8)")]
     [InlineData(HonuaLayerLoadMode.Append, "GeometryZ", "POINT Z (7 8 9)")]
     [InlineData(HonuaLayerLoadMode.Append, "GeometryM", "POINT M (7 8 0)")]
@@ -253,7 +254,7 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         Assert.Equal(expected, await ScalarAsync("SELECT ST_AsText(geom) FROM \"{0}\".target WHERE geom IS NOT NULL"));
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task LoadAsync_BatchIdReusedForDifferentFeatures_ReportsAReplayAndWritesNothing()
     {
         await ExecuteAsync("""CREATE TABLE "{0}".target (id bigserial PRIMARY KEY, geom geometry(Point, 4326))""");
@@ -267,7 +268,7 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         Assert.Equal("1", await ScalarAsync("SELECT count(*)::text FROM \"{0}\".target"));
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("GeometryZ", "POINT Z (7 8 0)")]
     [InlineData("GeometryZM", "POINT ZM (7 8 0 0)")]
     public async Task LoadAsync_FlatFeatureIntoAnElevatedColumn_StoresZeroElevation(string columnType, string expected)
@@ -279,7 +280,7 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         Assert.Equal(expected, await ScalarAsync("SELECT ST_AsText(geom) FROM \"{0}\".target"));
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task LoadAsync_ElevatedFeatureIntoAnUntypedColumn_KeepsItsElevation()
     {
         await ExecuteAsync("""CREATE TABLE "{0}".target (id bigserial PRIMARY KEY, geom geometry, CHECK (ST_SRID(geom) = 4326))""");

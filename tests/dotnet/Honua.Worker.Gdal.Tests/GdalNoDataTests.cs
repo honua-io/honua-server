@@ -91,9 +91,7 @@ public sealed class GdalNoDataTests
         GdalNoData.ParseBandNoData(json).Should().BeNull();
     }
 
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", "Fast")]
+    [UnitTheory]
     [InlineData("Byte", "0", true)]
     [InlineData("Byte", "255", true)]
     [InlineData("Byte", "-9999", false)]

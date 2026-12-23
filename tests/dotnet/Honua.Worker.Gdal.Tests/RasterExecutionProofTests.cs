@@ -5,6 +5,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.IO;
@@ -592,7 +593,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         assert.Should().Throw<XunitException>();
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("Byte", -9999, 0, "raster.reproject", "targetSrid")]
     [InlineData("Byte", -9999, 0, "gdal.gdalwarp", "targetSrs")]
     [InlineData("UInt16", 70000, 65535, "raster.reproject", "targetSrid")]
@@ -610,7 +611,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
             .Should().Equal(values);
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task Clip_NoDataTagOutsideTheByteRange_KeepsValidZeros()
     {
         var source = await CreateRaster("Byte", -9999, 2, [0, 2, 3, 0]);
@@ -624,7 +625,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         band.GetProperty("values").EnumerateArray().Select(value => value.GetDouble()).Should().Equal(0, 2, 3, 0);
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task Reclassify_NaNNoDataToInt32_MasksTheHoleWithTheDeclaredNoData()
     {
         var output = await ExecuteRaster("raster.reclassify",
@@ -634,7 +635,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         AssertBand(output, 0, [-int.MaxValue, 1, 50, 60], "Int32", -int.MaxValue);
     }
 
-    [Theory]
+    [IntegrationTheory]
     [InlineData("where(A>100,1,0)", "Byte", 255)]
     [InlineData("A>100", "Byte", 255)]
     [InlineData("where(A>100,1,0)", "Int32", -int.MaxValue)]
@@ -647,7 +648,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         AssertBand(output, 0, [noData, 0, 1, 0], dataType, noData);
     }
 
-    [Fact]
+    [IntegrationTest]
     public async Task MapAlgebra_NaNNoDataInTheSecondSourceOnly_MasksTheUnionOfBothHoles()
     {
         var first = await CreateRaster("Float32", NoData, 2, [NoData, 5, 150, 60]);
