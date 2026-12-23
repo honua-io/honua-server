@@ -392,6 +392,12 @@ An image candidate that already serves traffic is rolled back when its ECS servi
 
 Transient provider errors (including throttling) on task definition submission and observation are deferred under the 30-minute transient retry limit rather than failing immediately or looping without a deadline. When a deployment alarm blocks further steps on an exposed candidate and no telemetry gate is configured, the reconciler rolls the candidate back instead of holding traffic indefinitely; when a telemetry gate is configured, it keeps holding while telemetry remains healthy. On non-checkpointed backends, a failed canary ramp step on an exposed candidate triggers rollback through the same bounded retry path as checkpointed backends.
 
+### Worker rollback and contract compatibility
+
+Both single-job execution workers and shared-queue polling workers enforce the job execution contract window (`1..MaxSupportedContractVersion`, currently `1`) before transitioning a job to `Running` or invoking any executor. An incompatible or out-of-range contract version fails cleanly with a diagnostic naming the supported and required versions and zero partial mutation.
+
+During shutdown or rollback, an execution worker releases its exclusive partition lease and returns unstarted or unfinalized work to `Queued` so a compatible replacement can resume idempotently. A planned drain that expires stamps the worker's deployment revision; a worker on a different revision fails the attempt once instead of re-executing it on the replacement image. If a failed rollback leaves a stale PostgreSQL session holding the migration advisory lock, the lock timeout error reports the holder's `pid`, `application`, `state`, and age in seconds without exposing SQL text.
+
 For an ECS image convergence target, before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
 
 ### Governed restart and config

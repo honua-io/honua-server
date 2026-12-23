@@ -328,6 +328,22 @@ public sealed class ExecutionWorkerProfileTests
     }
 
     [UnitTest]
+    public async Task AssignedQueue_InvalidZeroContractVersion_FailsTheJobClosed()
+    {
+        var store = new VersionedJobStore(SubmittedRemoteJob() with
+        {
+            Spec = SubmittedRemoteJob().Spec with { ContractVersion = 0 },
+        });
+        var queue = new AssignedExecutionJobQueue(Launch(), store, NullLogger<AssignedExecutionJobQueue>.Instance);
+
+        (await queue.TryClaimAsync("worker-a", Kinds(), RuntimeProfiles.DefaultAccepted)).Should().BeNull();
+
+        (await queue.Completion).Should().Be(ExecutionWorkerClaimOutcome.Unrunnable);
+        store.Get(OperationId).Status.Should().Be(ExecutionJobStatus.Failed);
+        store.Get(OperationId).ErrorMessage.Should().Contain("contract version");
+    }
+
+    [UnitTest]
     public async Task AssignedQueue_NeverDispatchesWork()
     {
         var queue = Queue(new VersionedJobStore(SubmittedRemoteJob()));

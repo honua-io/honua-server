@@ -486,6 +486,14 @@ internal sealed partial class JobExecutionService : BackgroundService
             return;
         }
 
+        if (ExecutionWorkerContractCompatibility.DescribeRefusal(job.Spec.ContractVersion) is { } contractRefusal)
+        {
+            await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed, contractRefusal),
+                CancellationToken.None).ConfigureAwait(false);
+            cancellationTokens.Remove(operationId, workerId);
+            return;
+        }
+
         if (await TryRecoverPendingOutcomeAsync(job, workerId, stoppingToken).ConfigureAwait(false))
         {
             return;
