@@ -144,14 +144,14 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         }
         var cacheSource = await EvaluateCacheSignalsAsync(new CacheEvaluationContext(now, options, findings), cancellationToken).ConfigureAwait(false);
         var catalogSource = await EvaluateCatalogRollbacksAsync(findings, cancellationToken).ConfigureAwait(false);
-        var layerSourceDriftSource = await EvaluateLayerSourceDriftAsync(now, findings, cancellationToken).ConfigureAwait(false);
+        var layerSourceDrift = await EvaluateLayerSourceDriftAsync(now, findings, cancellationToken).ConfigureAwait(false);
         var workflowSource = workflowCollection?.Publish(_collectionLedger, SignalValidity)
             ?? EvidencePostureFactory.NotConfigured(
                 EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 WorkflowOperationStoreBackendId);
 
-        var storeSources = new List<EvidenceSourceEnvelope> { failedJobSource, workflowSource, catalogSource, layerSourceDriftSource };
+        var storeSources = new List<EvidenceSourceEnvelope> { failedJobSource, workflowSource, catalogSource, layerSourceDrift.Source };
         if (cacheSource is not null) storeSources.Add(cacheSource);
         if (selfCheckEvaluation is not null)
         {
@@ -164,7 +164,8 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         }
 
         return CreateEvaluation(now, findings,
-            BuildEvidencePosture(now, options, rollupDegraded, alertSource, storeSources, managedTargets));
+            BuildEvidencePosture(now, options, rollupDegraded, alertSource, storeSources, managedTargets))
+            with { UncheckedFindingIds = layerSourceDrift.UncheckedFindingIds };
     }
 
     private static OpsFindingsEvaluation CreateEvaluation(
