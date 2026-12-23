@@ -36,6 +36,9 @@ METADATA_FUNCTION = re.compile(
 
 
 SEEDED_GRAPH_ID = "ci-compatibility-seed"
+# A server starts an empty database with a graph that holds the geoprocessing service and nothing else.
+CONTENT_BEYOND_SERVER_DEFAULTS = (
+    '$.keyvalue() ? (@.value.type() == "array").value[*] ? (!(@.metadata.id == "svc-geoprocessing"))')
 TEST_DATABASE_NAME = re.compile(r"(^|[_-])test([_-]|$)")
 
 
@@ -45,16 +48,16 @@ class SeedError(RuntimeError):
 
 def require_test_database(connection) -> None:
     """Refuse a database whose services, layers or metadata someone may want to keep."""
-    name = connection.info.dbname
+    name = connection.execute("SELECT current_database()").fetchone()[0]
     if not TEST_DATABASE_NAME.search(name):
         raise SeedError(f"the database name {name} does not contain the word test")
-    # A running server saves later revisions of a seeded graph itself and keeps the graph's id.
-    edited = connection.execute(
+    foreign = connection.execute(
         "SELECT environment, revision FROM honua.metadata_v2_current JOIN honua.metadata_v2_snapshots "
-        "USING (environment, revision) WHERE revision > 1 AND document #>> '{metadata,id}' IS DISTINCT FROM %s",
+        "USING (environment, revision) WHERE document #>> '{metadata,id}' IS DISTINCT FROM %s "
+        f"AND jsonb_path_exists(document, '{CONTENT_BEYOND_SERVER_DEFAULTS}')",
         (SEEDED_GRAPH_ID,)).fetchone()
-    if edited is not None:
-        raise SeedError(f"the {edited[0]} metadata is at revision {edited[1]} and no test seed created it")
+    if foreign is not None:
+        raise SeedError(f"no test seed created the {foreign[0]} metadata, which is at revision {foreign[1]}")
 
 
 def metadata_function_sql() -> str:

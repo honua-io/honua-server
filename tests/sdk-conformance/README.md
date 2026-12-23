@@ -25,19 +25,25 @@ The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier an
 - `observations` are the values the runner reports, by name and type.
 - `assertions` compare an observation with `expected`: a `key` in `expected.json` (dotted path, list positions
   counted from 0), a literal `value`, or another `observation` of the same run. An assertion with `when` applies only
-  to matching parameter values. `anyOf` passes when every check of at least one alternative passes.
+  to matching parameter values. `anyOf` passes when every check of at least one alternative passes; `when` belongs on the
+  assertion, not on a check inside `anyOf`.
 
 | Operator | Passes when |
 |---|---|
 | `equals` | The values are equal. Numbers compare by value, objects by member, lists by order |
 | `atLeast` | The observation is greater than or equal to the expected value |
+| `atMost` | The observation is less than or equal to the expected value |
 | `lessThan` | The observation is less than the expected value |
 | `within` | The absolute difference is at most `tolerance` |
-| `verticesWithin` | The vertices match one to one, each x and y within `tolerance`. Start point and direction do not count, and a ring is given without the closing vertex that repeats its first |
-| `growsAbove` | The list has at least as many numbers as the expected list, each number is at or above the expected one at its position, and the last of them is greater than the first. Jitter above the lower bounds is allowed |
+| `verticesWithin` | Both lists walk the same ring, each x and y within `tolerance`. Start point and direction do not count, the order along the ring does, and a ring is given without the closing vertex that repeats its first |
+| `growsAbove` | The list has at least as many numbers as the expected list, each number is at or above the expected one at its position, and the number at the last expected position is greater than the first. Later numbers stay at or above the last expected one. Only the lower bounds rise: with random jitter a number may be smaller than the one before it |
 
-An alternative that accepts partial data or a gap still bounds the result: what is shown must equal what the recorded
-traffic delivered, and it cannot be empty.
+The four operators that compare one number, `atLeast`, `atMost`, `lessThan` and `within`, fail when either side is a
+boolean.
+
+Every run reports every observation, and the assertions constrain each of them for every combination of parameter
+values and in every alternative. An alternative that accepts partial data or a gap still bounds the result: what is
+shown must equal what the recorded traffic delivered, and it cannot be empty.
 
 Hash formats, all SHA-256 over UTF-8 text in lower-case hexadecimal:
 
@@ -70,7 +76,7 @@ with status 1, writes no file and rolls the database back when a row count diffe
 scenario refers to a key the answer key does not hold. It can run again at any time and gives the same bytes. A running server picks the service up without a
 restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
 does, so use a database that holds test data only. Every command refuses a database whose name does not contain the word
-`test`, or whose metadata is past its first revision and was not created by a test seed. `--allow-any-database` skips both checks.
+`test`, or whose metadata has content that no test seed created. `--allow-any-database` skips both checks.
 
 | Layer | Id | Rows | Contents |
 |---|---:|---:|---|

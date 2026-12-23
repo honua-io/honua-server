@@ -4,7 +4,7 @@
 """Validate a JSON document with the JSON Schema keywords scenarios.schema.json uses.
 
 A keyword this module does not implement is an error, so the schema cannot promise a check that
-never runs. The extension keyword x-uniqueBy lists members whose values must differ between the
+never runs. In a pattern, $ is the end of the text, as in ECMAScript. The extension keyword x-uniqueBy lists members whose values must differ between the
 items of an array, which standard JSON Schema cannot express.
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterator
 
+PATTERN_TOKEN = re.compile(r"\\.|\[(?:\\.|[^\]\\])*\]|\$", re.DOTALL)
 ANNOTATIONS = {"$schema", "$defs", "title", "description"}
 TYPES = {
     "object": lambda value: isinstance(value, dict),
@@ -37,9 +38,15 @@ def all_distinct(values: list[Any]) -> bool:
     return len({canonical(value) for value in values}) == len(values)
 
 
+def matches(pattern: str, text: str) -> bool:
+    """Search with $ as the end of the text; Python alone also accepts a line feed after it."""
+    python_pattern = PATTERN_TOKEN.sub(lambda token: r"\Z" if token.group() == "$" else token.group(), pattern)
+    return re.search(python_pattern, text) is not None
+
+
 SIMPLE_KEYWORDS = {
     "enum": lambda value, allowed: canonical(value) in {canonical(item) for item in allowed},
-    "pattern": lambda value, pattern: not isinstance(value, str) or re.search(pattern, value) is not None,
+    "pattern": lambda value, pattern: not isinstance(value, str) or matches(pattern, value),
     "minLength": lambda value, length: not isinstance(value, str) or len(value) >= length,
     "minItems": lambda value, length: not isinstance(value, list) or len(value) >= length,
     "minProperties": lambda value, length: not isinstance(value, dict) or len(value) >= length,
@@ -47,7 +54,7 @@ SIMPLE_KEYWORDS = {
     "exclusiveMinimum": lambda value, bound: not TYPES["number"](value) or value > bound,
     "uniqueItems": lambda value, unique: not unique or not isinstance(value, list) or all_distinct(value),
     "x-uniqueBy": lambda value, members: not isinstance(value, list)
-    or all(all_distinct([item[member] for item in value if member in item]) for member in members),
+    or all(all_distinct([item[member] for item in value if isinstance(item, dict) and member in item]) for member in members),
 }
 
 
@@ -62,6 +69,9 @@ def schema_errors(value: Any, schema: dict[str, Any], root: dict[str, Any] | Non
             allowed = argument if isinstance(argument, list) else [argument]
             if not any(TYPES[name](value) for name in allowed):
                 yield f"{path} is not of type {' or '.join(allowed)}"
+        elif keyword == "not":
+            if next(schema_errors(value, argument, root, path), None) is None:
+                yield f"{path} matches a schema it must not match"
         elif keyword == "required":
             if isinstance(value, dict):
                 yield from (f"{path} lacks {name}" for name in argument if name not in value)

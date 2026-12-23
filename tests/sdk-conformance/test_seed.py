@@ -101,28 +101,46 @@ class SeededDatabaseTests(unittest.TestCase):
             seed.seed(self.connection, broken)
         self.assertEqual(before, self.layer_fingerprint(72006))
 
-    def test_a_database_not_named_for_tests_is_refused(self):
-        class Connection:
+    def test_the_connected_database_decides_not_the_connection_string(self):
+        class AliasedConnection:
             class info:
-                dbname = "honua_latest"
+                dbname = "honua_test"
+
+            def execute(self, _):
+                return self
+
+            def fetchone(self):
+                return ("honua_latest",)
 
         with self.assertRaisesRegex(seed.SeedError, "honua_latest does not contain the word test"):
-            seed.require_test_database(Connection)
+            seed.require_test_database(AliasedConnection())
 
-    def test_only_metadata_a_test_seed_created_may_be_past_the_first_revision(self):
+    def replace_active_metadata(self, document):
+        self.connection.execute(
+            "UPDATE honua.metadata_v2_snapshots SET document = %s::jsonb WHERE environment = 'Test' AND revision = 1",
+            (json.dumps(document),))
+
+    def test_metadata_no_test_seed_created_is_refused_at_any_revision(self):
         self.assertIn(f"'id', '{seed.SEEDED_GRAPH_ID}'", seed.metadata_function_sql())
         with self.connection.transaction(force_rollback=True):
-            self.connection.execute(
-                "INSERT INTO honua.metadata_v2_snapshots (environment, revision, schema_version, api_version, document, etag, generated_at) "
-                "SELECT environment, 2, schema_version, api_version, document, etag, generated_at "
-                "FROM honua.metadata_v2_snapshots WHERE environment = 'Test' AND revision = 1")
-            self.connection.execute("UPDATE honua.metadata_v2_current SET revision = 2 WHERE environment = 'Test'")
+            self.connection.execute("DELETE FROM honua.metadata_v2_current WHERE environment <> 'Test'")
+            server_default = {"metadata": {"id": ""}, "resources": [], "services": [{"metadata": {"id": "svc-geoprocessing"}}]}
+            self.replace_active_metadata(server_default)
             seed.require_test_database(self.connection)
-            self.connection.execute(
-                "UPDATE honua.metadata_v2_snapshots SET document = jsonb_set(document, '{metadata,id}', '\"other\"') "
-                "WHERE environment = 'Test' AND revision = 2")
-            with self.assertRaisesRegex(seed.SeedError, "Test metadata is at revision 2"):
-                seed.require_test_database(self.connection)
+            for content in ({"resources": [{"metadata": {"id": "roads"}}]}, {"services": [{"metadata": {"id": "svc-roads"}}]},
+                            {"roles": ["planner"]}):
+                with self.subTest(content):
+                    self.replace_active_metadata({**server_default, **content})
+                    with self.assertRaisesRegex(seed.SeedError, "Test metadata, which is at revision 1"):
+                        seed.require_test_database(self.connection)
+        seed.require_test_database(self.connection)
+
+    def test_change_logging_is_on_again_after_the_bulk_load(self):
+        with self.connection.transaction(force_rollback=True), self.connection.cursor() as cursor:
+            seed.run_script(cursor, "seed/bulk.sql")
+            before = self.fetch("SELECT count(*) FROM honua.feature_changes WHERE layer_id = 72006")
+            cursor.execute("UPDATE honua.features SET attributes = attributes || '{\"status\": \"logged\"}' WHERE objectid = 726000001")
+            self.assertEqual(before + 1, self.fetch("SELECT count(*) FROM honua.feature_changes WHERE layer_id = 72006"))
 
     def test_vertices_leave_out_the_closing_vertex(self):
         for sample in self.answer_key["layers"]["zones_utm"]["samples"]:

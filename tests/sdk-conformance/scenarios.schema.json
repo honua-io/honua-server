@@ -284,6 +284,7 @@
               "enum": [
                 "equals",
                 "atLeast",
+                "atMost",
                 "lessThan",
                 "growsAbove"
               ]
@@ -388,7 +389,12 @@
             "type": "array",
             "minItems": 1,
             "items": {
-              "$ref": "#/$defs/check"
+              "$ref": "#/$defs/check",
+              "not": {
+                "required": [
+                  "when"
+                ]
+              }
             }
           }
         },

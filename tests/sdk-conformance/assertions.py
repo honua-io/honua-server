@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from itertools import product
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from json_schema import canonical
 
@@ -29,39 +29,62 @@ def parameter_combinations(scenario: dict[str, Any]) -> Iterator[dict[str, Any]]
         yield dict(zip(parameters, values))
 
 
+def is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def numeric(compare: Callable[..., bool]) -> Callable[..., bool]:
+    """The comparison, false when either side is not a number. A boolean is not a number."""
+    return lambda actual, expected, tolerance: (
+        is_number(actual) and is_number(expected) and compare(actual, expected, tolerance))
+
+
 def grows_above(delays: list[float], lower_bounds: list[float]) -> bool:
-    compared = delays[:len(lower_bounds)]
-    return (len(compared) == len(lower_bounds)
-            and all(delay >= bound for delay, bound in zip(compared, lower_bounds))
-            and compared[-1] > compared[0])
+    """Whether delays back off while each one may carry random jitter.
+
+    Only the lower bounds must rise, so a delay may be shorter than the one before it. The delay at
+    the last bound must exceed the first delay, and every later delay stays at or above that bound.
+    """
+    if len(delays) < len(lower_bounds) or not all(is_number(delay) for delay in delays):
+        return False
+    bounds = lower_bounds + lower_bounds[-1:] * (len(delays) - len(lower_bounds))
+    return (all(delay >= bound for delay, bound in zip(delays, bounds))
+            and delays[len(lower_bounds) - 1] > delays[0])
 
 
 def vertices_match(actual: list[list[float]], expected: list[list[float]], tolerance: float) -> bool:
-    unmatched = list(expected)
-    for x, y in actual:
-        match = next((v for v in unmatched if abs(v[0] - x) <= tolerance and abs(v[1] - y) <= tolerance), None)
-        if match is None:
-            return False
-        unmatched.remove(match)
-    return not unmatched
+    """Whether both lists walk the same ring, from any start point and in either direction."""
+    if len(actual) != len(expected) or not all(is_number(number) for vertex in actual for number in vertex):
+        return False
+
+    def same_walk(walk: list[list[float]]) -> bool:
+        return all(
+            len(vertex) == len(target) and all(abs(a - b) <= tolerance for a, b in zip(vertex, target))
+            for vertex, target in zip(walk, expected))
+
+    return any(
+        same_walk(direction[start:] + direction[:start])
+        for direction in (actual, actual[::-1]) for start in range(len(actual)))
 
 
 OPERATORS = {
     "equals": lambda actual, expected, _: canonical(actual) == canonical(expected),
-    "atLeast": lambda actual, expected, _: actual >= expected,
-    "lessThan": lambda actual, expected, _: actual < expected,
-    "within": lambda actual, expected, tolerance: abs(actual - expected) <= tolerance,
+    "atLeast": numeric(lambda actual, expected, _: actual >= expected),
+    "atMost": numeric(lambda actual, expected, _: actual <= expected),
+    "lessThan": numeric(lambda actual, expected, _: actual < expected),
+    "within": numeric(lambda actual, expected, tolerance: abs(actual - expected) <= tolerance),
     "verticesWithin": vertices_match,
     "growsAbove": lambda actual, expected, _: grows_above(actual, expected),
 }
 
 
+def applies(assertion: dict[str, Any], parameters: dict[str, Any]) -> bool:
+    return all(canonical(parameters[name]) == canonical(value) for name, value in assertion.get("when", {}).items())
+
+
 def failures(scenario: dict[str, Any], parameters: dict[str, Any], observed: dict[str, Any],
              answer_key: dict[str, Any]) -> list[dict[str, Any]]:
     """The assertions that apply to these parameter values and do not hold."""
-    def applies(item: dict[str, Any]) -> bool:
-        return all(parameters[name] == value for name, value in item.get("when", {}).items())
-
     def holds(check: dict[str, Any]) -> bool:
         (source, reference), = check["expected"].items()
         expected = {
@@ -73,5 +96,5 @@ def failures(scenario: dict[str, Any], parameters: dict[str, Any], observed: dic
 
     return [
         assertion for assertion in scenario["assertions"]
-        if applies(assertion)
+        if applies(assertion, parameters)
         and not any(all(holds(check) for check in alternative) for alternative in assertion.get("anyOf", [[assertion]]))]

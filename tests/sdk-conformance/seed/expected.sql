@@ -88,6 +88,7 @@ SELECT jsonb_build_object(
             SELECT jsonb_build_object(
                 'firstId', min(objectid),
                 'lastId', max(objectid),
+                'first1000IdsSha256', pg_temp.ids_sha256((array_agg(objectid ORDER BY objectid))[1:1000]),
                 'amountSum', sum((attributes ->> 'amount')::bigint))
             FROM honua.features WHERE layer_id = 72002),
         'edge', pg_temp.layer_totals(72003) || (

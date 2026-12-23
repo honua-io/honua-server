@@ -86,19 +86,22 @@
       "steps": [
         "Set the page size: the SDK's own default for pageSize default, otherwise 100 rows.",
         "For mode default, read the whole layer without a row limit.",
-        "For mode caller-cap, read the layer with a caller-set limit of 1,000 rows.",
+        "For mode caller-cap, read the layer ordered by object id with a caller-set limit of 1,000 rows.",
         "For mode slow-stream, stream the whole layer while the proxy delays pages so that the stream outlasts the request timeout."
       ],
       "observations": {
         "rowCount": {"type": "integer", "description": "Rows in the finished result. A read that ends with an error has no finished result and counts 0"},
         "distinctIdCount": {"type": "integer", "description": "Distinct ids in the finished result"},
-        "idsSha256": {"type": "string", "description": "SHA-256 of the ids in the finished result, in the id hash format"},
+        "idsSha256": {
+          "type": "string",
+          "description": "SHA-256 of the ids in the finished result, in the id hash format. Without a finished result it is the hash of empty text"
+        },
         "invalidRowCount": {
           "type": "integer",
           "description": "Rows the caller received at any time, before an error included, that repeat an id or have an id outside layers.points_100k.firstId to lastId"
         },
         "errorKind": {"type": "string", "description": "none, limit when the SDK's typed error says that a page or row limit stopped the read, or other"},
-        "reportedPartial": {"type": "boolean", "description": "True when the result says that more rows exist"}
+        "reportedPartial": {"type": "boolean", "description": "True when the finished result says that more rows exist"}
       },
       "assertions": [
         {
@@ -106,20 +109,30 @@
             [
               {"actual": "errorKind", "operator": "equals", "expected": {"value": "none"}},
               {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_100k.count"}},
-              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_100k.idsSha256"}}
+              {"actual": "distinctIdCount", "operator": "equals", "expected": {"key": "layers.points_100k.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_100k.idsSha256"}},
+              {"actual": "reportedPartial", "operator": "equals", "expected": {"value": false}}
             ],
             [
               {"actual": "errorKind", "operator": "equals", "expected": {"value": "limit"}},
-              {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}}
+              {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "distinctIdCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}},
+              {"actual": "reportedPartial", "operator": "equals", "expected": {"value": false}}
             ]
           ],
           "when": {"mode": "default"}
         },
+        {"actual": "errorKind", "operator": "equals", "expected": {"value": "none"}, "when": {"mode": "caller-cap"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"value": 1000}, "when": {"mode": "caller-cap"}},
         {"actual": "distinctIdCount", "operator": "equals", "expected": {"value": 1000}, "when": {"mode": "caller-cap"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_100k.first1000IdsSha256"}, "when": {"mode": "caller-cap"}},
         {"actual": "reportedPartial", "operator": "equals", "expected": {"value": true}, "when": {"mode": "caller-cap"}},
+        {"actual": "errorKind", "operator": "equals", "expected": {"value": "none"}, "when": {"mode": "slow-stream"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_100k.count"}, "when": {"mode": "slow-stream"}},
+        {"actual": "distinctIdCount", "operator": "equals", "expected": {"key": "layers.points_100k.count"}, "when": {"mode": "slow-stream"}},
         {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_100k.idsSha256"}, "when": {"mode": "slow-stream"}},
+        {"actual": "reportedPartial", "operator": "equals", "expected": {"value": false}, "when": {"mode": "slow-stream"}},
         {"actual": "invalidRowCount", "operator": "equals", "expected": {"value": 0}}
       ]
     },
@@ -465,8 +478,8 @@
       },
       "steps": [
         "Configure the client with a credential for the first origin.",
-        "Lead the client to a second origin by the given route.",
-        "Read the request log of the second origin."
+        "Read one row from the first origin, then lead the client to a second origin by the given route.",
+        "Read the request logs of both origins."
       ],
       "observations": {
         "firstOriginCredentialCount": {"type": "integer", "description": "Requests at the first origin that carry the configured credential"},
@@ -479,10 +492,12 @@
         {
           "anyOf": [
             [
+              {"actual": "refusedWithTypedError", "operator": "equals", "expected": {"value": false}},
               {"actual": "secondOriginRequestCount", "operator": "atLeast", "expected": {"value": 1}}
             ],
             [
-              {"actual": "refusedWithTypedError", "operator": "equals", "expected": {"value": true}}
+              {"actual": "refusedWithTypedError", "operator": "equals", "expected": {"value": true}},
+              {"actual": "secondOriginRequestCount", "operator": "equals", "expected": {"value": 0}}
             ]
           ]
         },
@@ -617,14 +632,18 @@
             [
               {"actual": "saysPartial", "operator": "equals", "expected": {"value": false}},
               {"actual": "shownCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
-              {"actual": "shownAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.amountSum"}}
+              {"actual": "shownAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.amountSum"}},
+              {"actual": "loadedRowCount", "operator": "atMost", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "loadedAmountSum", "operator": "atMost", "expected": {"key": "layers.points_50k.amountSum"}}
             ],
             [
               {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}},
               {"actual": "shownCount", "operator": "equals", "expected": {"observation": "loadedRowCount"}},
               {"actual": "loadedRowCount", "operator": "atLeast", "expected": {"value": 1000}},
               {"actual": "loadedRowCount", "operator": "lessThan", "expected": {"key": "layers.points_50k.count"}},
-              {"actual": "shownAmountSum", "operator": "equals", "expected": {"observation": "loadedAmountSum"}}
+              {"actual": "shownAmountSum", "operator": "equals", "expected": {"observation": "loadedAmountSum"}},
+              {"actual": "loadedAmountSum", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "loadedAmountSum", "operator": "atMost", "expected": {"key": "layers.points_50k.amountSum"}}
             ]
           ]
         },
@@ -670,7 +689,8 @@
           "anyOf": [
             [
               {"actual": "saysPartial", "operator": "equals", "expected": {"value": false}},
-              {"actual": "largeDrawnCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}}
+              {"actual": "largeDrawnCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "loadedRowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}}
             ],
             [
               {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}},
@@ -802,6 +822,7 @@
         {"actual": "distinctKeyCount", "operator": "equals", "expected": {"value": 1}, "when": {"key": "supplied"}},
         {"actual": "outcome", "operator": "equals", "expected": {"value": "applied"}, "when": {"key": "supplied"}},
         {"actual": "requestCount", "operator": "equals", "expected": {"value": 1}, "when": {"key": "absent"}},
+        {"actual": "distinctKeyCount", "operator": "equals", "expected": {"value": 0}, "when": {"key": "absent"}},
         {"actual": "outcome", "operator": "equals", "expected": {"value": "unknown"}, "when": {"key": "absent"}}
       ]
     },
@@ -1047,6 +1068,7 @@
         {
           "anyOf": [
             [
+              {"actual": "gapNoticeCount", "operator": "equals", "expected": {"value": 0}},
               {"actual": "distinctChangeCount", "operator": "equals", "expected": {"value": 100}}
             ],
             [

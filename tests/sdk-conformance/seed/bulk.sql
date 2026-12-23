@@ -1,8 +1,9 @@
 -- Copyright (c) Honua Geo Inc. All rights reserved.
 -- Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
--- Rows of the read-only layers. The transaction-local setting below is the change trigger's own
--- switch for bulk loads: these rows write no change-log entries.
+-- Rows of the read-only layers. The setting below is the change trigger's own switch for bulk
+-- loads: these rows write no change-log entries. The last statement turns it off again, so later
+-- statements of the same transaction are logged.
 
 SET LOCAL honua.snapshot_load = 'on';
 
@@ -82,3 +83,5 @@ SELECT
         'visibility', CASE WHEN n % 5 < 3 THEN 'public' ELSE 'hidden' END,
         'amount', (n * 17) % 100)
 FROM generate_series(1, 1000) AS n;
+
+SET LOCAL honua.snapshot_load TO DEFAULT;
