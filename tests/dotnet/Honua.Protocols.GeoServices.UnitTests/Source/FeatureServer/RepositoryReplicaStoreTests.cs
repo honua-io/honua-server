@@ -140,7 +140,8 @@ public sealed class RepositoryReplicaStoreTests
             CancellationToken cancellationToken = default)
         {
             if (!_rows.TryGetValue(replicaId, out var existing) ||
-                existing.ResyncTargetGeneration != update.Expected)
+                existing.ResyncTargetGeneration != update.Expected ||
+                (update.Next is { } next && existing.LastSyncGeneration >= next))
             {
                 return Task.FromResult(false);
             }

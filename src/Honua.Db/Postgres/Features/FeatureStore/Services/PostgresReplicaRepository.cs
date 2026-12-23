@@ -60,10 +60,10 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
         _ = await FeatureChangePrefix.SettleAsync(connection, cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
-        await AcquireAdvisoryLockAsync(connection, transaction, FeatureRecoveryLockKey, cancellationToken).ConfigureAwait(false);
+        await AcquireAdvisoryLockAsync(new AdvisoryLockScope(connection, transaction), FeatureRecoveryLockKey, cancellationToken).ConfigureAwait(false);
         if (mode == RegistrationMode.PendingInitialDownload)
         {
-            await AcquireAdvisoryLockAsync(connection, transaction, CompactionAdvisoryLockKey, cancellationToken).ConfigureAwait(false);
+            await AcquireAdvisoryLockAsync(new AdvisoryLockScope(connection, transaction), CompactionAdvisoryLockKey, cancellationToken).ConfigureAwait(false);
         }
 
         long currentGeneration;
@@ -85,14 +85,15 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
         return registered;
     }
 
+    private readonly record struct AdvisoryLockScope(NpgsqlConnection Connection, NpgsqlTransaction Transaction);
+
     private static async Task AcquireAdvisoryLockAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
+        AdvisoryLockScope scope,
         int key,
         CancellationToken cancellationToken)
     {
         await using var lockCommand = new NpgsqlCommand(
-            "SELECT pg_advisory_xact_lock(@namespace, @key)", connection, transaction);
+            "SELECT pg_advisory_xact_lock(@namespace, @key)", scope.Connection, scope.Transaction);
         lockCommand.Parameters.AddWithValue("@namespace", FeatureRecoveryLockNamespace);
         lockCommand.Parameters.AddWithValue("@key", key);
         await lockCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -119,7 +120,12 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
             """;
 
         var command = new NpgsqlCommand(sql, connection, transaction);
+        AddReplicaParameters(command, record);
+        return command;
+    }
 
+    private static void AddReplicaParameters(NpgsqlCommand command, ReplicaRecord record)
+    {
         command.Parameters.AddWithValue(NpgsqlDbType.Text, record.ReplicaId);
         command.Parameters.AddWithValue(NpgsqlDbType.Text, record.ReplicaName);
         command.Parameters.AddWithValue(NpgsqlDbType.Text, record.ServiceId);
@@ -141,8 +147,6 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
             Value = record.ResyncTargetGeneration.HasValue ? record.ResyncTargetGeneration.Value : DBNull.Value,
             NpgsqlDbType = NpgsqlDbType.Bigint
         });
-
-        return command;
     }
 
     public async Task<bool> TryUpdateSyncStateAsync(
@@ -194,6 +198,7 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
             SET resync_target_generation = $2
             WHERE replica_id = $1
               AND resync_target_generation IS NOT DISTINCT FROM $3
+              AND ($2::BIGINT IS NULL OR last_sync_generation < $2)
             """;
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);

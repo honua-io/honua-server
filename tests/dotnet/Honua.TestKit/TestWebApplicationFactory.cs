@@ -435,7 +435,8 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             while (true)
             {
                 if (!_replicas.TryGetValue(replicaId, out var current) ||
-                    current.ResyncTargetGeneration != update.Expected)
+                    current.ResyncTargetGeneration != update.Expected ||
+                    (update.Next is { } next && current.LastSyncGeneration >= next))
                 {
                     return Task.FromResult(false);
                 }
@@ -509,7 +510,8 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             while (true)
             {
                 if (!_records.TryGetValue(replicaId, out var current) ||
-                    current.ResyncTargetGeneration != update.Expected)
+                    current.ResyncTargetGeneration != update.Expected ||
+                    (update.Next is { } next && current.LastSyncGeneration >= next))
                 {
                     return Task.FromResult(false);
                 }
