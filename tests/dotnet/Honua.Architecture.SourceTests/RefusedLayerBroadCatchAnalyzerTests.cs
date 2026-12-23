@@ -9,13 +9,16 @@ using static Honua.Architecture.Tests.RefusedLayerAnalyzerTestHarness;
 
 namespace Honua.Architecture.Tests;
 
-public sealed class RefusedLayerBroadCatchAnalyzerTests
+public sealed partial class RefusedLayerBroadCatchAnalyzerTests
 {
     private const string BroadCatchFlaggedSource = """
         using System;
         using System.Runtime.Serialization;
         using System.Threading.Tasks;
+        using Grpc.Core;
         using Honua.Core.Exceptions;
+        using Honua.Infrastructure.Models;
+        using Microsoft.AspNetCore.Http;
 
         public sealed class BadHandlers
         {
@@ -197,6 +200,9 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         using System.Runtime.Serialization;
         using System.Threading.Tasks;
         using Honua.Core.Exceptions;
+        using Honua.Infrastructure.Models;
+        using Honua.Protocols.OData.Services;
+        using Microsoft.AspNetCore.Http;
 
         public sealed class GoodHandlers
         {
@@ -341,6 +347,7 @@ public sealed class RefusedLayerBroadCatchAnalyzerTests
         const string mainPart = """
             using System;
             using System.Threading.Tasks;
+            using Microsoft.AspNetCore.Http;
 
             public sealed partial class SplitHandler
             {
