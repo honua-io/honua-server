@@ -98,6 +98,31 @@ public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
         };
     });
 
+    // Returns the graph to restore.
+    public MetadataV2Graph ShowOnlyTheFilteredLayerToEveryone()
+    {
+        MetadataV2Graph? previous = null;
+        App.MutateV2Graph(graph =>
+        {
+            previous = graph;
+            var hosts = graph.Publications.Where(static layer => layer.ResourceId == "res-layer-0")
+                .Select(static layer => layer.ServiceId).ToHashSet(StringComparer.Ordinal);
+            return graph with
+            {
+                Services =
+                [
+                    .. graph.Services.Select(service => hosts.Contains(service.Metadata.Id)
+                        ? service with
+                        {
+                            AccessPolicy = new AccessPolicy { AllowAnonymous = service.Metadata.Id.EndsWith(FilteredSuffix, StringComparison.Ordinal) },
+                        }
+                        : service),
+                ],
+            };
+        });
+        return previous!;
+    }
+
     // Requests read the graph of the test's own schema; work outside a request, such as the refresh of a stream's
     // routes, reads the default one.
     public void ShowLayersToBackgroundWork()
@@ -139,7 +164,7 @@ public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
             ],
             Publications =
             [
-                .. graph.Publications,
+                .. graph.Publications.Select(static layer => layer.Metadata.Id == "pub-layer-0" ? layer with { IsPrimary = true } : layer),
                 .. layers.Select(static layer => layer with
                 {
                     Metadata = layer.Metadata with { Id = layer.Metadata.Id + FilteredSuffix },
@@ -257,6 +282,79 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
             var tile = await client.GetByteArrayAsync(new Uri(DatasetTile, UriKind.Relative));
 
             tile.Should().Equal(expected, "both layers are drawn whichever of them is the primary one");
+        }
+        finally
+        {
+            fixture.MakePrimary("pub-layer-0");
+        }
+    }
+
+    // The address is asked first by a caller who may read the primary layer, so that a kept response would show.
+    [IntegrationTheory]
+    [Protocol(
+        TestProtocols.OgcApiFeatures, TestProtocols.OgcApiTiles, TestProtocols.OgcApiMaps, TestProtocols.ODataV4, TestProtocols.Stac)]
+    [Endpoint("GET /odata/Features({layerId})")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    [InlineData("/odata/Features(0)?$top=1000")]
+    [InlineData("/ogc/features/collections/0/items?limit=1000")]
+    [InlineData("/ogc/features/collections/0")]
+    [InlineData("/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0")]
+    [InlineData("/ogc/maps/collections/0/map?bbox=-123,37,-122,38&width=64&height=64&f=png")]
+    [InlineData("/stac/collections/0/items?limit=1000")]
+    [InlineData("/tiles/0/0/0/0.mvt")]
+    public async Task StorageNumber_CallerMayReadOnlyTheOtherLayer_IsRefusedAfterThePrimaryLayerWasServed(string url)
+    {
+        var previous = fixture.ShowOnlyTheFilteredLayerToEveryone();
+        try
+        {
+            using var owner = fixture.App.CreateAdminClient();
+            using var visitor = fixture.App.CreateClient();
+            using var served = await owner.GetAsync(url);
+            served.StatusCode.Should().Be(System.Net.HttpStatusCode.OK, await served.Content.ReadAsStringAsync());
+
+            using var refused = await visitor.GetAsync(url);
+            using var named = await visitor.GetAsync("/ogc/features/collections/pub-layer-0-filtered/items?limit=1000");
+
+            refused.StatusCode.Should().BeOneOf(System.Net.HttpStatusCode.Unauthorized, System.Net.HttpStatusCode.NotFound);
+            (await refused.Content.ReadAsStringAsync()).Should().NotContain(PublishedLayerScopeMatrixFixture.ShownRow)
+                .And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
+            (await named.Content.ReadAsStringAsync()).Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow)
+                .And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+        }
+    }
+
+    [IntegrationTheory]
+    [Protocol(TestProtocols.OgcApiFeatures, TestProtocols.OgcApiTiles, TestProtocols.ODataV4, TestProtocols.Stac)]
+    [Endpoint("GET /odata/Features({layerId})")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    [InlineData("/odata/Features(0)?$top=1000")]
+    [InlineData("/ogc/features/collections/0/items?limit=1000")]
+    [InlineData("/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0")]
+    [InlineData("/stac/collections/0/items?limit=1000")]
+    [InlineData("/tiles/0/0/0/0.mvt")]
+    public async Task StorageNumber_AnotherLayerBecomesPrimary_EveryProtocolFollowsWithoutAKeptResponse(string url)
+    {
+        using var client = fixture.App.CreateAdminClient();
+        fixture.MakePrimary("pub-layer-0");
+        var whole = await ReadBodyAsync(await client.GetAsync(url));
+
+        fixture.MakePrimary("pub-layer-0-filtered");
+        try
+        {
+            var narrowed = await ReadBodyAsync(await client.GetAsync(url));
+
+            whole.Should().Contain(PublishedLayerScopeMatrixFixture.HiddenRow);
+            narrowed.Should().Contain(PublishedLayerScopeMatrixFixture.ShownRow).And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
         }
         finally
         {

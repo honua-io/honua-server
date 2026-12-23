@@ -1589,8 +1589,7 @@ internal static partial class TilesEndpoints
             return new TileRequestLayerResolution(null, accessError);
         }
 
-        await LayerValidationHelpers.EnsureNameLeadsToAsync(
-            context, (snapshot, publication, AuthorizationOperation.Query), (collectionId, OgcApiTilesProtocol), cancellationToken).ConfigureAwait(false);
+        LayerValidationHelpers.EnsureNameLeadsTo(snapshot, publication, collectionId);
         SharedCacheResponse.UsePublication(context, service, publication);
         if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken)
                 .ConfigureAwait(false) is not { } callerResource)

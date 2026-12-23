@@ -196,12 +196,26 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
         visible.Select(static collection => collection.CollectionId).Should().BeEquivalentTo("stac-a", "stac-b");
     }
 
-    private static DefaultHttpContext BuildTwoFilteredLayersContext(string? primaryService)
+    [UnitTest]
+    public async Task DatasetNumber_CallerMayNotReadThePrimaryLayer_NeverSelectsTheEntryOfAnotherLayer()
+    {
+        var context = BuildTwoFilteredLayersContext(primaryService: "svc-b", primaryIsPublic: false);
+
+        var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
+        var searched = SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("42"));
+        var read = await StacV2Lookups.ResolveStacPublicationResultAsync(context, "42", CancellationToken.None);
+
+        visible.Select(static collection => collection.CollectionId).Should().Equal("stac-a");
+        searched.Targets.Should().BeEmpty();
+        read.Publication!.Value.Publication.Metadata.Id.Should().Be("stac-b", "the access check that follows then refuses it");
+    }
+
+    private static DefaultHttpContext BuildTwoFilteredLayersContext(string? primaryService, bool primaryIsPublic = true)
     {
         var anonymousAccess = new AccessPolicy { AllowAnonymous = true };
         var graph = new TestMetadataV2GraphBuilder()
             .AddService("svc-a", "svc-a", protocols: ["Stac"], accessPolicy: anonymousAccess)
-            .AddService("svc-b", "svc-b", protocols: ["Stac"], accessPolicy: anonymousAccess)
+            .AddService("svc-b", "svc-b", protocols: ["Stac"], accessPolicy: new AccessPolicy { AllowAnonymous = primaryIsPublic })
             .AddResource("res-shared", "parcels")
             .AddStorageBinding("bind-shared", "res-shared", "public.parcels", storageLayerId: 42)
             .AddPublication("layer-a", "svc-a", "res-shared", null, 0, "bind-shared", isPrimary: primaryService == "svc-a")

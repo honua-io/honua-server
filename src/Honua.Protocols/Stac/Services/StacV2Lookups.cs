@@ -39,24 +39,19 @@ internal static class StacV2Lookups
             return (publication.LayerIndex ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        var collections = snapshot.PublicationsForStorageLayer(storageLayerId).Where(candidate => IsStacCollectionPublication(candidate)
-            && snapshot.Index.ServicesById.TryGetValue(candidate.ServiceId, out var service)
-            && StacProtocolConstants.IsEnabled(service, candidate));
-        return LayerValidationHelpers.LayerIdAlwaysLeadsTo(snapshot, publication, collections, storageLayerId)
+        return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication)
             ? storageLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture)
             : publication.Metadata.Id;
     }
 
-    // The collection that a dataset number means among those the caller may read.
-    internal static ResolvedStacPublication SelectNumberedCollection(
+    // The entry of the layer that a dataset number means, among the entries with that number that the caller may read.
+    private static ResolvedStacPublication SelectNumberedCollection(
         MetadataV2GraphSnapshot snapshot,
         ResolvedStacPublication[] readable,
         int storageLayerId)
     {
-        List<MetadataV2Layer> collections = [.. readable.Select(static item => item.Publication)];
-        LayerValidationHelpers.EnsureLayerIdNamesOneView(snapshot, collections, storageLayerId);
         var numbered = LayerValidationHelpers.SelectTripleForLayerId(
-            snapshot, collections, storageLayerId, StacProtocolConstants.ProtocolName).Publication;
+            snapshot, [.. readable.Select(static item => item.Publication)], storageLayerId, StacProtocolConstants.ProtocolName).Publication;
         return readable.First(item => ReferenceEquals(item.Publication, numbered));
     }
 
@@ -158,9 +153,18 @@ internal static class StacV2Lookups
                 .ToArray();
             if (byStorage.Length > 0)
             {
-                var readable = await FilterReadableStacMatchesAsync(context, byStorage, cancellationToken).ConfigureAwait(false);
+                var number = SharedLayerName.ForStorageNumber(snapshot, numericId.Value);
+                var meant = number.MeantAmong(byStorage.Select(static item => item.Publication)).ToHashSet();
+                var numbered = Array.FindAll(byStorage, item => meant.Contains(item.Publication));
+                if (numbered.Length == 0)
+                {
+                    return default;
+                }
+
+                var readable = await FilterReadableStacMatchesAsync(context, numbered, cancellationToken).ConfigureAwait(false);
+                number.EnsureDecidedFor(readable.Select(static item => item.Publication));
                 return new StacPublicationResolution(
-                    readable.Length > 0 ? SelectNumberedCollection(snapshot, readable, numericId.Value) : byStorage[0], null);
+                    readable.Length > 0 ? SelectNumberedCollection(snapshot, readable, numericId.Value) : numbered[0], null);
             }
         }
 

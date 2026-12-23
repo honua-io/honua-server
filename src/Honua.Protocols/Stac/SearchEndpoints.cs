@@ -2274,8 +2274,7 @@ internal static partial class SearchEndpoints
                 ? targets.Where(t => t.StorageLayerId == numericId.Value).ToArray()
                 : [];
             var matches = byStorage.Length > 0
-                ? [.. byStorage.GroupBy(static t => t.Resource.Metadata.Id, StringComparer.Ordinal)
-                    .SelectMany(collections => WithTheRowsOfTheNumberedCollection([.. collections], numericId!.Value))]
+                ? CollectionsMeantByNumber(byStorage, numericId!.Value)
                 : targets.Where(t => StacV2Lookups.MatchesCollectionId(t.Publication, requestedId, numericId)).ToArray();
             if (numericId.HasValue && byStorage.Length == 0
                 && matches.Select(static m => m.Resource.Metadata.Id).Distinct(StringComparer.Ordinal).Skip(1).Any())
@@ -2289,14 +2288,12 @@ internal static partial class SearchEndpoints
         return new(targets.Where(selected.Contains).ToArray(), null);
     }
 
-    private static IEnumerable<StacV2Lookups.ResolvedStacPublication> WithTheRowsOfTheNumberedCollection(
-        StacV2Lookups.ResolvedStacPublication[] collections,
+    private static StacV2Lookups.ResolvedStacPublication[] CollectionsMeantByNumber(
+        StacV2Lookups.ResolvedStacPublication[] readable,
         int storageLayerId)
     {
-        static (string, string) ViewOf(StacV2Lookups.ResolvedStacPublication collection)
-            => LayerReadSecurityTarget.ViewOf(collection.Snapshot, collection.Resource, collection.Publication);
-
-        var numbered = ViewOf(StacV2Lookups.SelectNumberedCollection(collections[0].Snapshot, collections, storageLayerId));
-        return collections.Where(collection => ViewOf(collection) == numbered);
+        var number = SharedLayerName.ForStorageNumber(readable[0].Snapshot, storageLayerId);
+        number.EnsureDecidedFor(readable.Select(static collection => collection.Publication));
+        return Array.FindAll(readable, collection => number.Means(collection.Publication));
     }
 }

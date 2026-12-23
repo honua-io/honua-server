@@ -52,8 +52,79 @@ public sealed class LayerValidationHelpersSharedNumberTests
             validation.Publication!.Metadata.Id.Should().Be(layer.Metadata.Id);
         }
 
-        var unnamed = () => LayerValidationHelpers.ValidateCollectionWithAccessV2Async(context, DatasetNumber);
-        await unnamed.Should().ThrowAsync<PublishedLayerNotNamedException>();
+        var numbered = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(context, DatasetNumber);
+        numbered.Publication!.Metadata.Id.Should().Be("red-public", "it shows the rows of the primary layer");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ValidateCollection_CallerMayReadOnlyAnotherLayerThanThePrimary_NumberIsRefused()
+    {
+        var (context, snapshot) = Build(primary: "red-private", readable: ["blue-public"]);
+        var readable = snapshot.Graph.Publications.Single(static layer => layer.Metadata.Id == "blue-public");
+
+        var numbered = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(context, DatasetNumber);
+        var named = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
+            context,
+            LayerValidationHelpers.AdvertisedCollectionId(snapshot, readable, snapshot.ResolveResource(readable))!,
+            snapshot,
+            preferExactPublicationId: true);
+
+        numbered.IsValid.Should().BeFalse();
+        numbered.ErrorResult.Should().BeAssignableTo<IStatusCodeHttpResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        named.Publication!.Metadata.Id.Should().Be("blue-public");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ValidateCollection_NoPrimaryLayerAndOneReadable_NumberIsRefused()
+    {
+        var (context, _) = Build(primary: null, readable: ["blue-public"]);
+
+        var numbered = () => LayerValidationHelpers.ValidateCollectionWithAccessV2Async(context, DatasetNumber);
+
+        await numbered.Should().ThrowAsync<PublishedLayerNotNamedException>();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task EvaluateLayerReadAccess_OnlyAnotherLayerServesTheProtocol_NumberDoesNotSwitchToIt()
+    {
+        var (_, original) = Build(primary: "red-public", readable: ["red-public", "blue-public"]);
+        var (context, _) = Serve(original.Graph with
+        {
+            Services =
+            [
+                .. original.Graph.Services.Select(static service => service.Metadata.Id == "service-blue-public"
+                    ? service with { Protocols = ["OgcFeatures", "OData"] }
+                    : service),
+            ],
+        });
+
+        var features = await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(context, 5, "OgcFeatures");
+        var odata = await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(context, 5, "OData");
+
+        features.Service!.Metadata.Id.Should().Be("service-red-public");
+        odata.NotFound.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Metadata)]
+    [InlineData("red-public")]
+    [InlineData("red-private", "red-public")]
+    [InlineData("red-public", "blue-public", "red-private")]
+    public async Task ValidateCollection_OtherLayersPublishedOrWithdrawn_NumberStillMeansThePrimaryLayer(params string[] published)
+    {
+        var (_, original) = Build(primary: "red-public", readable: ["red-public", "blue-public", "red-private"]);
+        var (context, snapshot) = Serve(original.Graph with
+        {
+            Publications = [.. published.Select(id => original.Graph.Publications.Single(layer => layer.Metadata.Id == id))],
+        });
+
+        var numbered = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(context, DatasetNumber, snapshot);
+
+        numbered.Publication!.Metadata.Id.Should().Be("red-public");
     }
 
     [UnitTest]
@@ -70,7 +141,7 @@ public sealed class LayerValidationHelpersSharedNumberTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public async Task ValidateCollection_AnotherLayerIsPrimary_LayerWithThatLayerNumberIsMeant()
+    public async Task ValidateCollection_AnotherLayerHasThatLayerNumber_NumberStillMeansThePrimaryLayer()
     {
         var (_, original) = Build(primary: "blue-public", readable: ["red-public", "blue-public"]);
         var (context, snapshot) = Serve(original.Graph with
@@ -81,8 +152,10 @@ public sealed class LayerValidationHelpersSharedNumberTests
         });
 
         var validation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(context, DatasetNumber, snapshot);
+        var sibling = snapshot.Graph.Publications.Single(static layer => layer.Metadata.Id == "red-public");
 
-        validation.Publication!.Metadata.Id.Should().Be("red-public");
+        validation.Publication!.Metadata.Id.Should().Be("blue-public");
+        LayerValidationHelpers.AdvertisedCollectionId(snapshot, sibling, snapshot.ResolveResource(sibling)).Should().Be("red-public");
     }
 
     [UnitTest]

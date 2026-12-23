@@ -895,7 +895,7 @@ internal static partial class FeatureStreamEndpoints
     }
 
     // Only a layer number within a named service says which layer is meant. A storage layer number is shared by every layer
-    // of its dataset. When those show different rows it means the primary one among the layers the caller may read.
+    // of its dataset. When those show different rows it means the primary one.
     internal static async Task<(StreamLayerDescriptor? Layer, string? NotNamed)> ChooseStreamLayerAsync(
         HttpContext context,
         (MetadataV2GraphSnapshot Snapshot, MetadataV2Service? Service) scope,
@@ -909,22 +909,25 @@ internal static partial class FeatureStreamEndpoints
             return (layer, null);
         }
 
-        var (meant, showTheSameRows) = await LayerValidationHelpers.FindReadableLayersMeantAsync(
-            context,
-            snapshot,
-            [.. snapshot.Index.PublicationsByResource[layer.Resource.Metadata.Id]
-                .Where(candidate => snapshot.IsRoutable(candidate) && (service is null || candidate.ServiceId == service.Metadata.Id))],
-            cancellationToken).ConfigureAwait(false);
-        if (!showTheSameRows)
+        MetadataV2Layer[] numbered =
+        [
+            .. snapshot.Index.PublicationsByResource[layer.Resource.Metadata.Id]
+                .Where(candidate => snapshot.IsRoutable(candidate) && (service is null || candidate.ServiceId == service.Metadata.Id)),
+        ];
+        var number = SharedLayerName.SharedBy(snapshot, numbered);
+        var meant = number.MeantAmong(numbered);
+        var readable = await LayerValidationHelpers.FindReadableLayersAsync(context, snapshot, meant, cancellationToken).ConfigureAwait(false);
+        if (number.IsUndecidedFor(readable))
         {
             return (layer, service is null
                 ? $"Layer {layerId} is published as layers with different filters. Name a service and one of its layer numbers."
                 : $"Layer {layerId} is published as layers with different filters. Use the number of one layer of service '{service.Metadata.Name}'.");
         }
 
-        return meant.Count == 0 || meant.Contains(layer.Publication)
+        var chosen = readable.Count > 0 ? readable : meant;
+        return chosen.Count == 0 || chosen.Contains(layer.Publication)
             ? (layer, null)
-            : (CreateStreamLayer(snapshot, meant[0], snapshot.Index.ServicesById.GetValueOrDefault(meant[0].ServiceId)), null);
+            : (CreateStreamLayer(snapshot, chosen[0], snapshot.Index.ServicesById.GetValueOrDefault(chosen[0].ServiceId)), null);
     }
 
     // Resolve once per metadata refresh. Storage ids take precedence over public aliases, with

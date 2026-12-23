@@ -94,30 +94,31 @@ internal static partial class LayerValidationHelpers
         return resolved.AmbiguityError is null && readable is (null, _, _, null) ? resolved : readable;
     }
 
-    // When multiple distinct resources share a storage layer id, prefer one the caller can perform the requested
-    // operation on, keeping protocol preference ahead of exact layer-index preference.
+    // The number is resolved to a layer before the caller's access is looked at. When multiple distinct resources share a
+    // storage layer id, prefer one the caller can perform the requested operation on, keeping protocol preference ahead of
+    // exact layer-index preference.
     private static async Task<(MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)>
         SelectStorageTripleAsync(
             HttpContext context,
             StorageCandidateLookup lookup,
             CancellationToken cancellationToken)
     {
-        var protocolCandidates = FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
+        var number = SharedLayerName.ForStorageNumber(lookup.Snapshot, lookup.LayerId);
+        var meant = number.MeantAmong(FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol));
         // Check accessibility whenever multiple protocol-matched publications exist, even for one resource,
         // because one service policy may allow access while a preferred publication type does not.
-        if (protocolCandidates.Count <= 1)
+        if (meant.Count <= 1 && !number.IsUndecidedFor(meant))
         {
-            return SelectTripleFromCandidates(lookup.Snapshot, protocolCandidates, lookup.RequiredProtocol);
+            return SelectTripleFromCandidates(lookup.Snapshot, meant, lookup.RequiredProtocol);
         }
 
         var accessible = await FilterAccessiblePublicationsAsync(
-            context, (lookup.Snapshot, protocolCandidates, lookup.Operation), cancellationToken).ConfigureAwait(false);
-        // A caller who may read none of them is told so by the access check, not that the layers differ.
-        EnsureLayerIdNamesOneView(lookup.Snapshot, accessible, lookup.LayerId);
-        return SelectTripleForLayerId(lookup.Snapshot, accessible.Count > 0 ? accessible : protocolCandidates, lookup.LayerId, lookup.RequiredProtocol);
+            context, (lookup.Snapshot, meant, lookup.Operation), cancellationToken).ConfigureAwait(false);
+        number.EnsureDecidedFor(accessible);
+        return SelectTripleForLayerId(lookup.Snapshot, accessible.Count > 0 ? accessible : meant, lookup.LayerId, lookup.RequiredProtocol);
     }
 
-    // One dataset can be published as several layers, so every read of a layer id has to choose the same one.
+    // The layers all show the same rows of their dataset, so the choice decides only which entry of the layer is used.
     internal static (MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)
         SelectTripleForLayerId(
             MetadataV2GraphSnapshot snapshot,
@@ -125,74 +126,17 @@ internal static partial class LayerValidationHelpers
             int layerId,
             string? requiredProtocol)
     {
-        return SelectTripleFromCandidates(snapshot, LayersNamedBy(snapshot, readableLayers, layerId), requiredProtocol);
-    }
-
-    private static List<MetadataV2Layer> LayersNamedBy(MetadataV2GraphSnapshot snapshot, List<MetadataV2Layer> readableLayers, int layerId)
-    {
         var exactIndex = readableLayers.Where(p => p.LayerIndex == layerId).ToList();
-        return LayersMeant(snapshot, exactIndex.Count > 0 ? exactIndex : readableLayers);
+        return SelectTripleFromCandidates(snapshot, exactIndex.Count > 0 ? exactIndex : readableLayers, requiredProtocol);
     }
 
-    // A name or number that several layers of a dataset share means the primary one when those layers show different rows.
-    private static List<MetadataV2Layer> LayersMeant(MetadataV2GraphSnapshot snapshot, List<MetadataV2Layer> sameName)
-    {
-        bool IsPrimary(MetadataV2Layer layer) => LayerReadSecurityTarget.IsPrimary(snapshot, layer);
-
-        return sameName.Count < 2
-            ? sameName
-            :
-            [
-                .. sameName.GroupBy(static layer => layer.ResourceId, StringComparer.Ordinal)
-                    .SelectMany(layers => layers.Any(IsPrimary) && ViewsOf(snapshot, layers).Skip(1).Any()
-                        ? layers.Where(IsPrimary)
-                        : layers),
-            ];
-    }
-
-    private static IEnumerable<(string DatasetId, string Filters)> ViewsOf(MetadataV2GraphSnapshot snapshot, IEnumerable<MetadataV2Layer> layers)
-        => layers
-            .Select(layer => (Layer: layer, Resource: snapshot.ResolveResource(layer)))
-            .Where(static candidate => candidate.Resource is not null)
-            .Select(candidate => LayerReadSecurityTarget.ViewOf(snapshot, candidate.Resource!, candidate.Layer))
-            .Distinct();
-
-    // When no single primary layer decides, a shared name or number does not say which layer the request is for.
-    internal static void EnsureLayerIdNamesOneView(MetadataV2GraphSnapshot snapshot, List<MetadataV2Layer> readableLayers, int layerId)
-        => EnsureOneViewOfEachDataset(snapshot, LayersNamedBy(snapshot, readableLayers, layerId));
-
-    private static void EnsureOneViewOfEachDataset(MetadataV2GraphSnapshot snapshot, List<MetadataV2Layer> candidates)
-    {
-        var divided = candidates.Count < 2
-            ? null
-            : ViewsOf(snapshot, candidates)
-                .GroupBy(static view => view.DatasetId, StringComparer.Ordinal)
-                .FirstOrDefault(static views => views.Skip(1).Any());
-        if (divided is not null)
-        {
-            throw new PublishedLayerNotNamedException(divided.Key);
-        }
-    }
-
-    // For a request that names a dataset by a relationship. The first layer wins among those that show the same rows.
-    internal static MetadataV2Layer? SelectLayerMeant(MetadataV2GraphSnapshot snapshot, List<MetadataV2Layer> readableLayers)
-    {
-        var meant = LayersMeant(snapshot, readableLayers);
-        EnsureOneViewOfEachDataset(snapshot, meant);
-        return meant.FirstOrDefault();
-    }
-
-    // Which of the layers with one name or number the caller means, of those the caller may read.
-    internal static async Task<(IReadOnlyList<MetadataV2Layer> Layers, bool ShowTheSameRows)> FindReadableLayersMeantAsync(
+    internal static async Task<List<MetadataV2Layer>> FindReadableLayersAsync(
         HttpContext context,
         MetadataV2GraphSnapshot snapshot,
-        List<MetadataV2Layer> sameName,
+        List<MetadataV2Layer> layers,
         CancellationToken cancellationToken)
-    {
-        var meant = LayersMeant(snapshot, await FilterAccessiblePublicationsAsync(
-            context, (snapshot, sameName, AuthorizationOperation.Query), cancellationToken).ConfigureAwait(false));
-        return (meant, !ViewsOf(snapshot, meant).Skip(1).Any());
-    }
+        => await FilterAccessiblePublicationsAsync(
+            context, (snapshot, layers, AuthorizationOperation.Query), cancellationToken).ConfigureAwait(false);
 
     // Whether the caller may read the dataset with this storage layer number through at least one of its layers.
     internal static async Task<LayerReadAccessResult> EvaluateAnyLayerReadAccessAsync(
@@ -220,85 +164,34 @@ internal static partial class LayerValidationHelpers
         return new LayerReadAccessResult(NotFound: false, decision, visible, snapshot.Index.ServicesById.GetValueOrDefault(readable[0].ServiceId));
     }
 
-    // Whether a number that these layers share leads to this layer for every caller who may read it, whichever of the
-    // other layers that caller may read too.
-    internal static bool LayerIdAlwaysLeadsTo(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Layer layer,
-        IEnumerable<MetadataV2Layer> sameId,
-        int layerId)
-        => AlwaysLeadsTo(snapshot, layer, sameId, layers => LayersNamedBy(snapshot, layers, layerId));
-
-    private static bool DatasetNameAlwaysLeadsTo(MetadataV2GraphSnapshot snapshot, MetadataV2Layer layer)
-        => AlwaysLeadsTo(
-            snapshot, layer, snapshot.Index.PublicationsByResource[layer.ResourceId], layers => LayersMeant(snapshot, layers));
-
-    private static bool AlwaysLeadsTo(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Layer layer,
-        IEnumerable<MetadataV2Layer> sameName,
-        Func<List<MetadataV2Layer>, List<MetadataV2Layer>> selectMeant)
-    {
-        var sameDataset = sameName.Where(candidate => candidate.ResourceId == layer.ResourceId && snapshot.IsRoutable(candidate)).ToList();
-        if (!ViewsOf(snapshot, sameDataset).Skip(1).Any())
-        {
-            return true;
-        }
-
-        var meant = selectMeant(sameDataset);
-        return meant.Contains(layer) && !ViewsOf(snapshot, meant).Skip(1).Any();
-    }
-
     // The access check ran on this layer. A name it shares with other layers must not have meant one that shows other rows.
-    internal static async Task EnsureNameLeadsToAsync(
-        HttpContext context,
-        (MetadataV2GraphSnapshot Snapshot, MetadataV2Layer Publication, AuthorizationOperation Operation) chosen,
-        (string CollectionId, string? RequiredProtocol) request,
-        CancellationToken cancellationToken)
+    internal static void EnsureNameLeadsTo(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication, string collectionId)
     {
-        var (snapshot, publication, operation) = chosen;
-        if (string.Equals(publication.Metadata.Id, request.CollectionId, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        var isNamedItself = IsNamedItself(publication, request.CollectionId);
-        var sameName = snapshot.Index.PublicationsByResource[publication.ResourceId]
-            .Where(candidate => MatchesCollectionCandidate(snapshot, candidate, request.CollectionId)
-                && IsNamedItself(candidate, request.CollectionId) == isNamedItself
-                && TenantScopeHelpers.IsPublicationVisible(
-                    context, candidate, snapshot.ResolveResource(candidate), snapshot.Index.ServicesById.GetValueOrDefault(candidate.ServiceId)))
-            .ToList();
-        if (sameName.Count < 2)
-        {
-            return;
-        }
-
-        var readable = FilterByRequiredProtocol(
-            snapshot,
-            await FilterAccessiblePublicationsAsync(context, (snapshot, sameName, operation), cancellationToken).ConfigureAwait(false),
-            request.RequiredProtocol);
-        var named = int.TryParse(request.CollectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var layerId)
-            ? LayersNamedBy(snapshot, readable, layerId)
-            : readable;
-        if (!SharedNameLeadsTo(snapshot, publication, snapshot.ResolveResource(publication)!, named))
+        if (!NameLeadsTo(snapshot, publication, collectionId))
         {
             throw new PublishedLayerNotNamedException(publication.ResourceId);
         }
     }
 
-    // Whether a name that these layers share leads to this layer, or to one that shows the same rows.
-    private static bool SharedNameLeadsTo(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Layer layer,
-        MetadataV2Object resource,
-        IEnumerable<MetadataV2Layer> sameName)
+    private static bool NameLeadsTo(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication, string collectionId)
     {
-        var view = LayerReadSecurityTarget.ViewOf(snapshot, resource, layer);
-        return ViewsOf(snapshot, LayersMeant(
-                snapshot,
-                [.. sameName.Where(candidate => candidate.ResourceId == layer.ResourceId && snapshot.IsRoutable(candidate))]))
-            .All(meant => meant == view);
+        if (string.Equals(publication.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (int.TryParse(collectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var storageLayerId)
+            && snapshot.ResolveStorageLayerId(publication) == storageLayerId)
+        {
+            return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication);
+        }
+
+        // The own name of a layer comes before the name of its dataset.
+        var isNamedItself = IsNamedItself(publication, collectionId);
+        return SharedLayerName.SharedBy(snapshot, snapshot.Index.PublicationsByResource[publication.ResourceId]
+                .Where(candidate => MatchesCollectionCandidate(snapshot, candidate, collectionId)
+                    && IsNamedItself(candidate, collectionId) == isNamedItself))
+            .Means(publication);
     }
 
     private static List<MetadataV2Layer> FilterByRequiredProtocol(
@@ -340,24 +233,19 @@ internal static partial class LayerValidationHelpers
             (MetadataV2GraphSnapshot Snapshot, int LayerId, string? RequiredProtocol, AuthorizationOperation Operation) lookup,
             CancellationToken cancellationToken)
     {
-        var accessible = new List<MetadataV2Layer>();
-        foreach (var candidate in lookup.Snapshot.Graph.Publications)
-        {
-            if (candidate.LayerIndex == lookup.LayerId
-                && lookup.Snapshot.IsRoutable(candidate)
-                && await IsAccessiblePublicationAsync(context, (lookup.Snapshot, candidate, lookup.Operation), cancellationToken).ConfigureAwait(false))
-            {
-                accessible.Add(candidate);
-            }
-        }
-
+        var numbered = lookup.Snapshot.Graph.Publications
+            .Where(candidate => candidate.LayerIndex == lookup.LayerId && lookup.Snapshot.IsRoutable(candidate))
+            .ToList();
+        var number = SharedLayerName.SharedBy(lookup.Snapshot, numbered);
+        var accessible = await FilterAccessiblePublicationsAsync(
+            context, (lookup.Snapshot, number.MeantAmong(numbered), lookup.Operation), cancellationToken).ConfigureAwait(false);
         if (accessible.Count == 0)
         {
             return (null, null, null, null);
         }
 
-        accessible = LayersMeant(lookup.Snapshot, FilterByRequiredProtocol(lookup.Snapshot, accessible, lookup.RequiredProtocol));
-        EnsureOneViewOfEachDataset(lookup.Snapshot, accessible);
+        number.EnsureDecidedFor(accessible);
+        accessible = FilterByRequiredProtocol(lookup.Snapshot, accessible, lookup.RequiredProtocol);
         var ambiguity = CheckAmbiguousLayerCandidates(lookup.Snapshot, accessible, (lookup.LayerId, lookup.RequiredProtocol));
         return ambiguity is not null
             ? (null, null, null, ambiguity)

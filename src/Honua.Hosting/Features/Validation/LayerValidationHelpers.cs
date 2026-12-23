@@ -362,21 +362,21 @@ internal static partial class LayerValidationHelpers
             if (int.TryParse(localId, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
                 && snapshot.ResolveStorageLayerId(publication, resource) is int storageLayerId)
             {
-                return LayerIdAlwaysLeadsTo(snapshot, publication, snapshot.PublicationsForStorageLayer(storageLayerId), storageLayerId)
+                return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication)
                     ? storageLayerId.ToString(CultureInfo.InvariantCulture)
                     : publication.Metadata.Id;
             }
 
-            return localId;
+            return NameLeadsTo(snapshot, publication, localId) ? localId : publication.Metadata.Id;
         }
 
         if (!string.IsNullOrWhiteSpace(publication.Path))
         {
-            return publication.Path;
+            return NameLeadsTo(snapshot, publication, publication.Path) ? publication.Path : publication.Metadata.Id;
         }
 
         // The name of the dataset is shared by all of its layers.
-        return resource is null || DatasetNameAlwaysLeadsTo(snapshot, publication)
+        return resource is null || SharedLayerName.ForDataset(snapshot, publication.ResourceId).Means(publication)
             ? string.IsNullOrWhiteSpace(resource?.Metadata.Name) ? resource?.Metadata.Id : resource.Metadata.Name
             : publication.Metadata.Id;
     }
@@ -622,8 +622,7 @@ internal static partial class LayerValidationHelpers
             return new MetadataV2ValidationResult(false, publication, resource, service, error);
         }
 
-        await EnsureNameLeadsToAsync(
-            context, (snapshot, publication, resolvedOperation), (collectionId, requiredProtocol), cancellationToken).ConfigureAwait(false);
+        EnsureNameLeadsTo(snapshot, publication, collectionId);
         ValidatedMetadataSnapshot.Remember(context, resource!, snapshot);
         SharedCacheResponse.UsePublication(context, service, publication);
         return new MetadataV2ValidationResult(true, publication, resource, service, null, snapshot);

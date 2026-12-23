@@ -4,10 +4,10 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -61,8 +61,9 @@ internal sealed partial class ODataSearchService
         }
 
         // A relationship names the related dataset, not one of its layers.
-        var meant = LayerValidationHelpers.SelectLayerMeant(snapshot, [.. readable.Select(static candidate => candidate.Publication)]);
-        return readable.Find(candidate => ReferenceEquals(candidate.Publication, meant));
+        var dataset = SharedLayerName.ForDataset(snapshot, resource.Metadata.Id);
+        dataset.EnsureDecidedFor(readable.Select(static candidate => candidate.Publication));
+        return readable.Find(candidate => dataset.Means(candidate.Publication));
     }
 
     private static async Task<ResolvedRelatedResource?> TryResolveRelatedPublicationAsync(
