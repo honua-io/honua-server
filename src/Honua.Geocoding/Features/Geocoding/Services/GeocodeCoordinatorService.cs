@@ -702,6 +702,7 @@ internal sealed class GeocodeCoordinatorService : IGeocodeCoordinatorService
         {
             GeocodeRequestException requestException => requestException.Message,
             GeocodeRateLimitException => "Geocoding provider rate limit was exceeded.",
+            GeocodeProviderException { ErrorCode: GeocodeErrorCodes.RateLimitExceeded } => "Geocoding provider rate limit was exceeded.",
             GeocodeAuthenticationException => "Geocoding provider authentication failed.",
             _ => $"Geocoding provider failed while performing {operation}."
         };
