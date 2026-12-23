@@ -569,29 +569,34 @@ class SoakDriver:
 
     # ----------------------------------------------------------------- recovery
 
-    async def run_recovery_drill(self, client: httpx.AsyncClient) -> None:
-        """Restart the server container and measure time to the first served request.
-
-        Run after the steady-state window: a deliberate outage inside the window would be
-        charged against the frozen availability budget.
-        """
-        if not self.args.compose_file:
-            self.recovery = {"status": "not-run", "reason": "no compose file supplied"}
-            return
-        injected_at = utcnow()
+    def _restart_compose_service(self, injected_at: datetime) -> bool:
         command = ["docker", "compose", "-f", self.args.compose_file, "restart", self.args.compose_service]
-        start = time.monotonic()
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=self.args.recovery_timeout,
+            )
+        except subprocess.TimeoutExpired:
+            self.recovery = {
+                "status": "failed",
+                "reason": f"{' '.join(command)} timed out after {self.args.recovery_timeout}s",
+                "injectedAt": iso(injected_at),
+            }
+            return False
         if result.returncode != 0:
             self.recovery = {
                 "status": "failed",
                 "reason": f"{' '.join(command)} exited {result.returncode}",
                 "stderr": result.stderr[-2000:],
             }
-            return
+            return False
+        return True
 
+    async def _probe_until_recovered(self, client: httpx.AsyncClient, start: float) -> tuple[float | None, int]:
         deadline = start + self.args.recovery_timeout
-        recovered_at = None
         attempts = 0
         while time.monotonic() < deadline:
             attempts += 1
@@ -602,12 +607,26 @@ class SoakDriver:
                     timeout=10.0,
                 )
                 if response.status_code == 200 and "error" not in response.json():
-                    recovered_at = time.monotonic()
-                    break
+                    return time.monotonic(), attempts
             except Exception:  # noqa: BLE001 - an unreachable server during restart is the point
                 pass
             await asyncio.sleep(1.0)
+        return None, attempts
 
+    async def run_recovery_drill(self, client: httpx.AsyncClient) -> None:
+        """Restart the server container and measure time to the first served request.
+
+        Run after the steady-state window: a deliberate outage inside the window would be
+        charged against the frozen availability budget.
+        """
+        if not self.args.compose_file:
+            self.recovery = {"status": "not-run", "reason": "no compose file supplied"}
+            return
+        injected_at = utcnow()
+        start = time.monotonic()
+        if not self._restart_compose_service(injected_at):
+            return
+        recovered_at, attempts = await self._probe_until_recovered(client, start)
         if recovered_at is None:
             self.recovery = {
                 "status": "failed",
@@ -616,7 +635,6 @@ class SoakDriver:
                 "attempts": attempts,
             }
             return
-
         self.recovery = {
             "status": "observed",
             "fault": f"docker compose restart {self.args.compose_service}",
