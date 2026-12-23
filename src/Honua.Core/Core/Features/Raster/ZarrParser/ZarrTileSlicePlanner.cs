@@ -82,9 +82,9 @@ public static class ZarrTileSlicePlanner
         var cellHeight = (extent.YMax - extent.YMin) / height;
 
         // Map the tile bbox to a half-open grid-index window on each spatial axis.
-        var (xStart, xStop) = new ZarrSpatialAxisCells(extent.XMin, extent.XMax, width, IsAscending: true)
+        var (xStart, xStop) = ZarrSpatialAxisCells.AlongX(metadata, width)
             .Overlapping(bounds.MinX, bounds.MaxX);
-        var (yStart, yStop) = new ZarrSpatialAxisCells(extent.YMin, extent.YMax, height, metadata.YAxisAscending)
+        var (yStart, yStop) = ZarrSpatialAxisCells.AlongY(metadata, height)
             .Overlapping(bounds.MinY, bounds.MaxY);
 
         if (xStop <= xStart || yStop <= yStart)

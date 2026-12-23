@@ -185,18 +185,18 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
     }
 
     [IntegrationTheory]
-    [InlineData("16BUI", "NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
-    [InlineData("16BUI", "0", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{NULL,120},{255,7}}")]
-    [InlineData("16BUI", "65535", "ARRAY[ARRAY[0, 120], ARRAY[255, 65535]]", "{{1,120},{255,NULL}}")]
-    [InlineData("16BSI", "NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
-    [InlineData("32BF", "NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
+    [InlineData("'16BUI'::text, 0, NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
+    [InlineData("'16BUI'::text, 0, 0", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{NULL,120},{255,7}}")]
+    [InlineData("'16BUI'::text, 0, 65535", "ARRAY[ARRAY[0, 120], ARRAY[255, 65535]]", "{{1,120},{255,NULL}}")]
+    [InlineData("'16BSI'::text, 0, NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
+    [InlineData("'32BF'::text, 0, NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
     public async Task ExportImageAsync_SamplesInsideTheByteRange_KeepsValidBlackAndWhiteOpaque(
-        string pixelType, string noData, string values, string expected)
+        string bandDefinition, string values, string expected)
     {
         var schemaName = await CreateIsolatedRasterSchemaAsync();
         try
         {
-            var grid = new RasterGrid($"'{pixelType}'::text, 0, {noData}", $"{values}::double precision[][]");
+            var grid = new RasterGrid(bandDefinition, $"{values}::double precision[][]");
             var rasterId = await InsertGridRasterAsync(schemaName, "byte-range", grid);
 
             var exported = await CreateStore(schemaName).ExportImageAsync(

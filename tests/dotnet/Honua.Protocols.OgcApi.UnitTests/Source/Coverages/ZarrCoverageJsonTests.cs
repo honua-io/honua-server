@@ -27,12 +27,12 @@ public sealed class ZarrCoverageJsonTests
     private const int GridSize = 10;
 
     [UnitTheory]
-    [InlineData(4326, "http://www.opengis.net/def/crs/OGC/1.3/CRS84", "GeographicCRS", "x", "y")]
-    [InlineData(4269, "http://www.opengis.net/def/crs/EPSG/0/4269", "GeographicCRS", "y", "x")]
-    [InlineData(3006, "http://www.opengis.net/def/crs/EPSG/0/3006", "ProjectedCRS", "y", "x")]
-    [InlineData(3857, "http://www.opengis.net/def/crs/EPSG/0/3857", "ProjectedCRS", "x", "y")]
+    [InlineData(4326, new[] { "GeographicCRS", "http://www.opengis.net/def/crs/OGC/1.3/CRS84" }, new[] { "x", "y" })]
+    [InlineData(4269, new[] { "GeographicCRS", "http://www.opengis.net/def/crs/EPSG/0/4269" }, new[] { "y", "x" })]
+    [InlineData(3006, new[] { "ProjectedCRS", "http://www.opengis.net/def/crs/EPSG/0/3006" }, new[] { "y", "x" })]
+    [InlineData(3857, new[] { "ProjectedCRS", "http://www.opengis.net/def/crs/EPSG/0/3857" }, new[] { "x", "y" })]
     public async Task GetCoverageAsync_GeoreferencedStore_WritesGridAxesInTheOrderOfTheirCrs(
-        int srid, string crs, string crsType, string firstCoordinate, string secondCoordinate)
+        int srid, string[] crsTypeAndId, string[] coordinates)
     {
         using var coverage = await ReadCoverageJsonAsync(await CreateRegistrationAsync(srid));
 
@@ -40,9 +40,9 @@ public sealed class ZarrCoverageJsonTests
         domain.GetProperty("domainType").GetString().Should().Be("Grid");
         domain.GetProperty("axes").EnumerateObject().Select(axis => axis.Name).Should().BeEquivalentTo("x", "y");
         var referencing = domain.GetProperty("referencing")[0];
-        Strings(referencing.GetProperty("coordinates")).Should().Equal(firstCoordinate, secondCoordinate);
-        referencing.GetProperty("system").GetProperty("id").GetString().Should().Be(crs);
-        referencing.GetProperty("system").GetProperty("type").GetString().Should().Be(crsType);
+        Strings(referencing.GetProperty("coordinates")).Should().Equal(coordinates);
+        var system = referencing.GetProperty("system");
+        new[] { system.GetProperty("type").GetString(), system.GetProperty("id").GetString() }.Should().Equal(crsTypeAndId);
         Strings(Range(coverage).GetProperty("axisNames")).Should().Equal("y", "x");
     }
 

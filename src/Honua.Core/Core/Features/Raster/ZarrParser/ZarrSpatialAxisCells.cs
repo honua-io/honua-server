@@ -1,10 +1,26 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Raster.Domain;
+
 namespace Honua.Core.Features.Raster.ZarrParser;
 
-public readonly record struct ZarrSpatialAxisCells(double Min, double Max, int Count, bool IsAscending)
+public readonly record struct ZarrSpatialAxisCells
 {
+    private double Min { get; init; }
+
+    private double Max { get; init; }
+
+    private int Count { get; init; }
+
+    private bool IsAscending { get; init; }
+
+    public static ZarrSpatialAxisCells AlongX(ZarrStoreMetadata metadata, int count)
+        => new() { Min = metadata.Extent.XMin, Max = metadata.Extent.XMax, Count = count, IsAscending = true };
+
+    public static ZarrSpatialAxisCells AlongY(ZarrStoreMetadata metadata, int count)
+        => new() { Min = metadata.Extent.YMin, Max = metadata.Extent.YMax, Count = count, IsAscending = metadata.YAxisAscending };
+
     // The half-open grid-index window of the cells a coordinate range overlaps; empty outside the axis.
     public (int Start, int Stop) Overlapping(double low, double high)
         => IsAscending

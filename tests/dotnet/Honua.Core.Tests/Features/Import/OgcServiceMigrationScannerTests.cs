@@ -301,8 +301,8 @@ public sealed class OgcServiceMigrationScannerTests
 
         var axes = await ScanCoverageAxesAsync("WCS", description);
 
-        AssertAxisBounds(axes, "Lat", "-90", "90");
-        AssertAxisBounds(axes, "Long", "-180", "180");
+        AssertAxisBounds(axes, "Lat", ("-90", "90"));
+        AssertAxisBounds(axes, "Long", ("-180", "180"));
         axes.Should().NotContain(axis => (axis.Name == "i" || axis.Name == "j") && axis.Metadata.ContainsKey("lowerBound"));
     }
 
@@ -314,8 +314,8 @@ public sealed class OgcServiceMigrationScannerTests
 
         var axes = await ScanCoverageAxesAsync("WCS", description);
 
-        AssertAxisBounds(axes, "Lat", "-90", "90");
-        AssertAxisBounds(axes, "Long", "-180", "180");
+        AssertAxisBounds(axes, "Lat", ("-90", "90"));
+        AssertAxisBounds(axes, "Long", ("-180", "180"));
     }
 
     [Trait("Tier", "Fast")]
@@ -327,9 +327,9 @@ public sealed class OgcServiceMigrationScannerTests
 
         var axes = await ScanCoverageAxesAsync("OGC API Coverages", collections);
 
-        AssertAxisBounds(axes, "x", "-180", "180");
-        AssertAxisBounds(axes, "y", "-90", "90");
-        AssertAxisBounds(axes, "z", "0", "500");
+        AssertAxisBounds(axes, "x", ("-180", "180"));
+        AssertAxisBounds(axes, "y", ("-90", "90"));
+        AssertAxisBounds(axes, "z", ("0", "500"));
     }
 
     [Trait("Tier", "Fast")]
@@ -400,11 +400,11 @@ public sealed class OgcServiceMigrationScannerTests
         return artifact.ExternalDependencies.Where(static dependency => dependency.Kind == "coverage-axis").ToArray();
     }
 
-    private static void AssertAxisBounds(MigrationExternalDependency[] axes, string name, string lower, string upper)
+    private static void AssertAxisBounds(MigrationExternalDependency[] axes, string name, (string Lower, string Upper) bounds)
     {
         var metadata = axes.Should().ContainSingle(axis => axis.Name == name).Which.Metadata;
-        metadata["lowerBound"].Should().Be(lower);
-        metadata["upperBound"].Should().Be(upper);
+        metadata["lowerBound"].Should().Be(bounds.Lower);
+        metadata["upperBound"].Should().Be(bounds.Upper);
     }
 
     private static OgcServiceMigrationScanner CreateScanner(HttpClient httpClient, Mock<ICrsRegistry> crsRegistry)
