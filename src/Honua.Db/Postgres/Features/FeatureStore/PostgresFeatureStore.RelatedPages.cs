@@ -3,6 +3,8 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 
 namespace Honua.Db.Postgres.Features.FeatureStore;
@@ -15,6 +17,7 @@ internal sealed partial class PostgresFeatureStoreRefactored
     {
         public required int OriginLayerId { get; init; }
         public int? RelatedLayerId { get; init; }
+        public MetadataV2Layer? RelatedPublication { get; init; }
         public string? OriginForeignKeyField { get; init; }
         public string? DestinationForeignKeyField { get; init; }
     }
@@ -33,6 +36,7 @@ internal sealed partial class PostgresFeatureStoreRefactored
             {
                 OriginLayerId = layerId,
                 RelatedLayerId = relatedLayerId,
+                RelatedPublication = query.Relationship.RelatedPublication,
                 OriginForeignKeyField = query.Relationship.OriginForeignKeyField,
                 DestinationForeignKeyField = query.Relationship.DestinationForeignKeyField
             },
@@ -60,6 +64,8 @@ internal sealed partial class PostgresFeatureStoreRefactored
         }
 
         var originFilter = await ResolveEnforcedSqlFilterAsync(request.OriginLayerId, cancellationToken).ConfigureAwait(false);
+        using var relatedFilterScope = LayerDefinitionFilterScope.Push(
+            request.RelatedPublication ?? LayerDefinitionFilterScope.Current);
         var relatedFilter = request.RelatedLayerId is int filterLayerId
             ? await ResolveEnforcedSqlFilterAsync(filterLayerId, cancellationToken).ConfigureAwait(false)
             : null;

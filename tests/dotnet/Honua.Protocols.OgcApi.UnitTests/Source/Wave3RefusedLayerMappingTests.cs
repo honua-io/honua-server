@@ -142,7 +142,7 @@ public sealed class Wave3RefusedLayerMappingTests
             graph, renderer, Substitute.For<IOgcStyleProjection>(), NullLogger<OgcMapsRenderingHandler>.Instance);
 
         var result = await handler.RenderCollectionMapAsync(
-            7, new OgcMapRequest { Width = 64, Height = 64, Bbox = "-10,-10,10,10" }, context, CancellationToken.None);
+            new RequestedMapCollection(7), new OgcMapRequest { Width = 64, Height = 64, Bbox = "-10,-10,10,10" }, context, CancellationToken.None);
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);

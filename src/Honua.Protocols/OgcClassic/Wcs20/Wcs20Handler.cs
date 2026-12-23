@@ -858,7 +858,7 @@ internal sealed partial class Wcs20Handler
             .Where(entry => entry.Resource is not null &&
                 entry.Service is not null &&
                 snapshot.IsRoutable(entry.Publication) &&
-                IsCoverageProtocol(entry.Service) &&
+                IsCoverageProtocol(entry.Service, entry.Publication) &&
                 TenantScopeHelpers.IsPublicationVisible(context, entry.Publication, entry.Resource, entry.Service))
             .Select(entry => (Resource: entry.Resource!, Service: entry.Service!))
             .ToArray();
@@ -893,7 +893,7 @@ internal sealed partial class Wcs20Handler
             }
 
             if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) &&
-                IsCoverageProtocol(service) &&
+                IsCoverageProtocol(service, publication) &&
                 snapshot.IsRoutable(publication) &&
                 TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
@@ -939,9 +939,10 @@ internal sealed partial class Wcs20Handler
         return grantMatch ?? policyBearing ?? visible[0];
     }
 
-    private static bool IsCoverageProtocol(MetadataV2Service service)
-        => ServiceProtocols.IsProtocolEnabled(service, WcsProtocolName) ||
-           ServiceProtocols.IsProtocolEnabled(service, ServiceProtocols.ImageServer);
+    private static bool IsCoverageProtocol(MetadataV2Service service, MetadataV2Layer publication)
+        => !ServiceProtocols.IsDisabledOnLayer(publication, WcsProtocolName) &&
+           (ServiceProtocols.IsProtocolEnabled(service, WcsProtocolName) ||
+            ServiceProtocols.IsProtocolEnabled(service, publication, ServiceProtocols.ImageServer));
 
     private static MetadataV2Service? FindServiceForProtocol(
         MetadataV2GraphSnapshot snapshot,

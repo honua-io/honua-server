@@ -422,7 +422,8 @@ public sealed class PostgresBoundConnectionProviderTests(PostgresFixture fixture
                     ["postgresSmallintColumn:name"] = "true"
                 } : null),
             binding ?? new DataConnection { Id = "source", IsEncrypted = false, ConnectionString = _sourceString },
-            encryption, boundConnectionProvider: harness.Bound);
+            encryption,
+            readSecurity: new(null, null, null, null), boundConnectionProvider: harness.Bound);
 
     private sealed class Harness : IDisposable
     {

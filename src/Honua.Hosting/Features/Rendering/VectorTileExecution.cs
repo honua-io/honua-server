@@ -129,6 +129,7 @@ internal static partial class VectorTileExecution
             new MvtTileCachePlanRequest
             {
                 StorageLayerId = request.LayerId,
+                ResourceId = response.Layer.Resource.Metadata.Id,
                 X = request.X,
                 Y = request.Y,
                 Z = request.Z,
