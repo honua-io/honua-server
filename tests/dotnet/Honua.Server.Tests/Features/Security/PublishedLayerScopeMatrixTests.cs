@@ -400,14 +400,34 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
         }
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /tiles/{layerId}/tile.json")]
+    public async Task TileJson_AnotherLayerBecomesPrimary_DescribesThatLayer()
+    {
+        using var visitor = fixture.App.CreateClient();
+        fixture.MakePrimary("pub-layer-0");
+        var before = await visitor.GetStringAsync("/tiles/0/tile.json");
+
+        fixture.MakePrimary("pub-layer-0-filtered");
+        try
+        {
+            before.Should().Contain("/api/styles/pub-layer-0.json");
+            (await visitor.GetStringAsync("/tiles/0/tile.json")).Should().Contain("/api/styles/pub-layer-0-filtered.json");
+        }
+        finally
+        {
+            fixture.MakePrimary("pub-layer-0");
+        }
+    }
+
     [IntegrationTheory]
     [Protocol(TestProtocols.OgcApiTiles, TestProtocols.FeatureServer)]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
-    [Endpoint("GET /tiles/{layerId}/tile.json")]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     [InlineData("/ogc/tiles/collections/0/tiles/WebMercatorQuad/0/0/0")]
-    [InlineData("/tiles/0/tile.json")]
     [InlineData("/tiles/0/0/0/0.mvt")]
     public async Task StorageNumber_AnotherLayerBecomesPrimary_KeptResponseIsNotReplayed(string url)
     {
