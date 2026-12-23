@@ -29,6 +29,16 @@ function retryDelayMs(ctx, attempt) {
   return Math.min(fetchRetryBaseMs * attempt, Math.max(0, ctx.deadline - ctx.now()));
 }
 
+function recordConsumeFailure({record, error, ctx}) {
+  if (Number.isInteger(error.attempts)) {
+    record.attempts = (record.attempts ?? 0) + error.attempts;
+  }
+  record.detail = sanitizeDetail(error);
+  if (error.identityFailure) return;
+  if (ctx.requireRestore) ctx.fetchFailures.push(record);
+  ctx.log(`::warning title=Managed artifact fetch failed::${record.project} (${record.reason}, attempts=${record.attempts ?? 1}): ${record.detail}`);
+}
+
 async function retryTransfer(ctx, request) {
   let lastError;
   for (let attempt = 1; attempt <= maxFetchAttempts; attempt++) {
@@ -303,12 +313,14 @@ export async function run(options, deps = {}) {
   const restoredFile = path.join(resultDir, 'restored-projects.json');
   const receiptFile = path.join(resultDir, 'receipt.json');
   const restored = [], receipts = [], fetchFailures = [];
+  const requireRestore = (options.requireRestore ?? 'false') === 'true';
+  const log = deps.log ?? console.log;
   const reportFields = ['reason', 'budget', 'observed', 'limit', 'artifactId', 'archiveSha256', 'transport', 'localStoreFallback', 'attempts', 'detail'];
   const report = record => {
     const payload = {kind: 'managed-test-artifact', project: record.project, status: record.status,
       sourceSha: record.sourceSha ?? sourceSha};
     for (const key of reportFields) payload[key] = record[key] ?? null;
-    (deps.log ?? console.log)(JSON.stringify(payload));
+    log(JSON.stringify(payload));
   };
   await writeFile(restoredFile, '[]\n');
   const save = () => writeFile(receiptFile, JSON.stringify({sourceSha, workflowRunId: env.GITHUB_RUN_ID,
@@ -364,7 +376,7 @@ export async function run(options, deps = {}) {
         archive: path.join(temp, `server-test-binaries-${suffix}.tar.gz`)
       };
       let packaging = options.mode === 'publish';
-      const ctx = {root, env, attempt, sourceSha, identity, runner, transfer, localStore, localOnlyProjects, restored, restoredFile, sleep, now, deadline};
+      const ctx = {root, env, attempt, sourceSha, identity, runner, transfer, localStore, localOnlyProjects, restored, restoredFile, sleep, now, deadline, requireRestore, fetchFailures, log};
       try {
         if (options.mode === 'publish') {
           const packaged = await packageProject(ctx, item);
@@ -387,14 +399,7 @@ export async function run(options, deps = {}) {
             `${error.stderr ?? ''} ${error.message ?? ''}`));
         record.reason = error.code === 'TRANSPORT_BUDGET' ? 'transport-budget-exhausted' : error.identityFailure ? 'identity-mismatch' : packageBudget ? 'package-budget-exceeded' :
           timedOut ? 'timeout' : 'artifact-unavailable-or-invalid';
-        if (Number.isInteger(error.attempts)) {
-          record.attempts = (record.attempts ?? 0) + error.attempts;
-        }
-        record.detail = sanitizeDetail(error);
-        if (options.mode === 'consume' && !error.identityFailure) {
-          if ((options.requireRestore ?? 'false') === 'true') fetchFailures.push(record);
-          (deps.log ?? console.log)(`::warning title=Managed artifact fetch failed::${record.project} (${record.reason}, attempts=${record.attempts ?? 1}): ${record.detail}`);
-        }
+        if (options.mode === 'consume') recordConsumeFailure({record, error, ctx});
         if (error.groupNotQuiescent) { record.reason = 'owned-process-group-not-quiescent'; record.preservedPayloadDirectory = temp; throw error; }
         if (error.identityFailure || (packaging && !packageBudget && error.code !== 'TRANSPORT_BUDGET')) throw error;
       } finally {
