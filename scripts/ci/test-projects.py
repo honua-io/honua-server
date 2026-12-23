@@ -16,6 +16,7 @@ from shard_projects import shard_projects
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = '.github/test-projects.json'
+FOUNDATION_RUNNER = 'scripts/ci/run-foundation-family.sh'
 ROLES = {'unit', 'mixed', 'component', 'integration', 'architecture', 'support', 'host'}
 
 
@@ -177,6 +178,34 @@ def artifact_projects(root):
         ['python3', str(helper), 'inventory', '--root', str(root)], text=True)))
 
 
+def workflow_test_projects(root):
+    """Projects a workflow or action runs, as a dotnet test argument or through a project variable."""
+    runs_project = re.compile(r'(?:dotnet test|\w*(?:CSPROJ|PROJECT)\w*:)\s+["\']?(tests/dotnet/[\w./-]+\.csproj)')
+    sources = [*(root / '.github/workflows').glob('*.yml'), *(root / '.github/actions').glob('*/action.yml')]
+    return {project for source in sources for line in source.read_text().splitlines()
+            if not line.lstrip().startswith('#') for project in runs_project.findall(line)}
+
+
+def validate_lanes(root, catalog, registry):
+    runner = root / FOUNDATION_RUNNER
+    if not runner.is_file():
+        return  # Synthetic catalog fixtures need not supply the foundation families.
+    foundation = set(subprocess.check_output(['bash', str(runner), 'list-all'], text=True).split())
+    sharded = {project for shard in registry['shards'] for project in shard_projects(shard)}
+    lanes = foundation | sharded | workflow_test_projects(root)
+    for project, entry in catalog['projects'].items():
+        if entry['role'] in {'support', 'host'}:
+            continue
+        if entry.get('notInCi'):
+            if project in lanes:
+                raise ValueError(f'{project}: catalogued as notInCi, but a CI lane runs it')
+        elif project not in lanes:
+            raise ValueError(f'{project}: no CI lane runs this test project; route it in .github/ci-shards.json, '
+                             f'{FOUNDATION_RUNNER} or a workflow, or give the reason as notInCi')
+        elif project in sharded - foundation and entry['role'] not in {'unit', 'component'}:
+            raise ValueError(f'{project}: full CI shards leave out Fast tests and no foundation family runs its Fast tests')
+
+
 def validate(root, catalog):
     entries = catalog['projects']
     validate_solution_members(root, entries)
@@ -230,7 +259,9 @@ def validate(root, catalog):
             raise ValueError(f'{project}: integration infrastructure in isolated unit sources (including links)')
     shard_path = root / '.github/ci-shards.json'
     if shard_path.is_file():
-        validate_modular_shard_owners(catalog, json.loads(shard_path.read_text()))
+        registry = json.loads(shard_path.read_text())
+        validate_modular_shard_owners(catalog, registry)
+        validate_lanes(root, catalog, registry)
         registry_path = root / '.github/server-test-artifact-projects.json'
         if not registry_path.is_file():
             raise ValueError('Missing shard artifact inventory; run update')

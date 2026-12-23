@@ -260,7 +260,8 @@
       "resources": [],
       "isolated": false,
       "coverageRequired": false,
-      "shardRouted": false
+      "shardRouted": false,
+      "notInCi": "Needs a live Databricks warehouse. Honua.Databricks.UnitTests covers the connector in CI."
     },
     "tests/dotnet/Honua.Db.Databricks.UnitTests/Honua.Databricks.UnitTests.csproj": {
       "role": "unit",
@@ -466,7 +467,8 @@
       ],
       "isolated": false,
       "coverageRequired": false,
-      "shardRouted": false
+      "shardRouted": false,
+      "notInCi": "Needs a live Redshift warehouse. Honua.Redshift.UnitTests covers the connector in CI."
     },
     "tests/dotnet/Honua.Db.Redshift.UnitTests/Honua.Redshift.UnitTests.csproj": {
       "role": "unit",
@@ -491,7 +493,8 @@
       "resources": [],
       "isolated": false,
       "coverageRequired": false,
-      "shardRouted": false
+      "shardRouted": false,
+      "notInCi": "Needs a live SQL Server. Honua.SqlServer.UnitTests covers the connector in CI."
     },
     "tests/dotnet/Honua.Db.SqlServer.UnitTests/Honua.SqlServer.UnitTests.csproj": {
       "role": "unit",
@@ -1510,7 +1513,8 @@
       "resources": [],
       "isolated": false,
       "coverageRequired": false,
-      "shardRouted": false
+      "shardRouted": false,
+      "notInCi": "Needs a live Snowflake warehouse. Honua.Snowflake.UnitTests covers the connector in CI."
     },
     "tests/dotnet/Honua.Snowflake.UnitTests/Honua.Snowflake.UnitTests.csproj": {
       "role": "unit",

@@ -203,6 +203,44 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Stale shard artifact inventory'):
             catalog.validate(self.root, updated)
 
+    def add_lanes(self, foundation=(), workflow=''):
+        """Give the synthetic repository the files that decide where a test project runs."""
+        (self.root / '.github/ci-shards.json').write_text(json.dumps({'shards': [{'csproj': self.unit}]}))
+        (self.root / '.github/server-test-artifact-projects.json').write_text(json.dumps({'projects': [{'csproj': self.unit}]}))
+        (self.root / '.github/workflows').mkdir(exist_ok=True)
+        (self.root / '.github/workflows/lane.yml').write_text(workflow)
+        runner = self.root / catalog.FOUNDATION_RUNNER
+        runner.parent.mkdir(parents=True, exist_ok=True)
+        runner.write_text(''.join(f'echo {project}\n' for project in foundation) or 'true\n')
+
+    def test_a_test_project_without_a_lane_is_rejected(self):
+        mention = f'on: {{pull_request: {{paths: [{self.integration}]}}}}\n# dotnet test {self.integration}\n'
+        self.add_lanes(workflow=mention)
+        with self.assertRaisesRegex(ValueError, 'Example.Tests.csproj: no CI lane runs this test project'):
+            catalog.validate(self.root, self.entries)
+        self.add_lanes(foundation=[self.integration])
+        catalog.validate(self.root, self.entries)
+        for command in (f'run: dotnet test {self.integration}', f'env: {{CSPROJ: {self.integration}}}'):
+            self.add_lanes(workflow=command)
+            catalog.validate(self.root, self.entries)
+
+    def test_a_project_outside_ci_names_its_reason_until_a_lane_runs_it(self):
+        self.entries['projects'][self.integration]['notInCi'] = 'Needs a live account.'
+        self.add_lanes()
+        catalog.validate(self.root, self.entries)
+        self.add_lanes(foundation=[self.integration])
+        with self.assertRaisesRegex(ValueError, 'notInCi, but a CI lane runs'):
+            catalog.validate(self.root, self.entries)
+
+    def test_a_sharded_project_whose_shards_leave_out_fast_tests_needs_a_foundation_family(self):
+        self.add_lanes()
+        shards = {'shards': [{'csproj': self.unit}, {'csproj': self.integration}]}
+        (self.root / '.github/ci-shards.json').write_text(json.dumps(shards))
+        (self.root / '.github/server-test-artifact-projects.json').write_text(
+            json.dumps({'projects': [{'csproj': self.unit}, {'csproj': self.integration}]}))
+        with self.assertRaisesRegex(ValueError, 'no foundation family runs its Fast tests'):
+            catalog.validate(self.root, self.entries)
+
     def test_external_linked_content_selects_unit_consumer(self):
         schema = self.root / 'tests/schemas/contract.json'
         schema.parent.mkdir()
