@@ -86,7 +86,7 @@ The server refuses a new session, before it accepts any part, when too many sess
 
 With Local storage, completion needs free disk space for a second copy of the file until the parts are removed; it checks for that space before joining and fails with `upload.insufficient_storage` when it is missing. Once an hour the server also removes session folders that no session names and that have not changed for `StagedUploads__TombstoneRetention`.
 
-The space limit does not count that second copy.
+The space limit counts declared file sizes. It does not count that second copy, or extra copies of a part while two requests send the same part at once.
 
 The server exports these metrics for uploads:
 
