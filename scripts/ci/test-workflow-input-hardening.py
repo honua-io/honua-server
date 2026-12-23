@@ -139,33 +139,20 @@ def _run_bash(script: str, env_overrides: dict[str, str], cwd: Path | None = Non
 
 class WorkflowInputHardeningTests(unittest.TestCase):
     def test_flaky_detection_rejects_multiline_and_unknown_shards(self) -> None:
-        step = find_step_by_id("flaky-detection.yml", "plan", "plan")
-        script = step["run"]
+        script = find_step_by_id("flaky-detection.yml", "plan", "plan")["run"]
         self.assertNotIn("${{", script)
-
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            output = tmp_path / "output"
-            summary = tmp_path / "summary"
+            output = Path(tmp) / "output"
             base_env = {
-                **os.environ,
-                "IN_ITERATIONS": "2",
-                "IN_SHARD_COUNT": "6",
-                "IN_SHARDS": "WFS 1",
-                "IN_PROJECT": "",
-                "IN_FILTER": "",
-                "IN_ADHOC_TIMEOUT": "45",
-                "GITHUB_OUTPUT": str(output),
-                "GITHUB_STEP_SUMMARY": str(summary),
+                "IN_ITERATIONS": "2", "IN_SHARD_COUNT": "6", "IN_SHARDS": "WFS 1",
+                "IN_PROJECT": "", "IN_FILTER": "", "IN_ADHOC_TIMEOUT": "45",
+                "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary"),
             }
-
-            bad_cases = [
-                {"IN_SHARDS": "WFS 1\niterations=99"},
-                {"IN_SHARDS": "WFS 1\rmatrix={}"},
-                {"IN_SHARDS": "WFS 1,NotARealShard"},
-                {"IN_PROJECT": "tests/a.csproj\niterations=9"},
+            bad_cases = (
+                {"IN_SHARDS": "WFS 1\niterations=99"}, {"IN_SHARDS": "WFS 1\rmatrix={}"},
+                {"IN_SHARDS": "WFS 1,NotARealShard"}, {"IN_PROJECT": "tests/a.csproj\niterations=9"},
                 {"IN_FILTER": "Tier=Fast\nmatrix={}"},
-            ]
+            )
             for override in bad_cases:
                 output.unlink(missing_ok=True)
                 res = _run_bash(script, {**base_env, **override}, cwd=ROOT)
@@ -174,13 +161,13 @@ class WorkflowInputHardeningTests(unittest.TestCase):
 
             res = _run_bash(script, base_env, cwd=ROOT)
             self.assertEqual(res.returncode, 0, res.stderr)
-            parsed = parse_github_output(output.read_text(encoding="utf-8"))
+            raw_text = output.read_text(encoding="utf-8")
+            parsed = parse_github_output(raw_text)
             self.assertEqual(parsed["window"], "explicit: WFS 1")
             self.assertEqual(parsed["iterations"], "2")
             self.assertEqual(json.loads(parsed["matrix"])["include"][0]["shard_name"], "WFS 1")
-            raw_lines = output.read_text(encoding="utf-8").splitlines()
-            self.assertTrue(raw_lines[0].startswith("matrix<<EOF_"))
-            self.assertTrue(any(line.startswith("window<<EOF_") for line in raw_lines))
+            self.assertTrue(raw_text.splitlines()[0].startswith("matrix<<EOF_"))
+            self.assertTrue(any(line.startswith("window<<EOF_") for line in raw_text.splitlines()))
 
     def test_store_image_size_moves_release_stage_to_env_and_validates(self) -> None:
         step = find_step("store-image-size.yml", "measure", "Record image size and verify store and format files")
