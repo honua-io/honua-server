@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Primitives;
 
@@ -76,9 +77,9 @@ internal static class CloudDemoEndpoints
                 "Cloud demo reset token is not configured.");
         }
 
-        if (!CloudDemoCredentials.TokenMatches(context.Request, CloudDemoConfiguration.ResetTokenHeader, resetToken))
+        if (!HeaderTokenCredential.TokenMatches(context.Request, CloudDemoConfiguration.ResetTokenHeader, resetToken))
         {
-            var statusCode = CloudDemoCredentials.HasPresentedToken(context.Request, CloudDemoConfiguration.ResetTokenHeader)
+            var statusCode = HeaderTokenCredential.HasPresentedToken(context.Request, CloudDemoConfiguration.ResetTokenHeader)
                 ? StatusCodes.Status403Forbidden
                 : StatusCodes.Status401Unauthorized;
             return JsonProblem(
