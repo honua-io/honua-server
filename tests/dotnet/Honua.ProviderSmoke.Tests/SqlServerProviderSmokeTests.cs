@@ -9,13 +9,6 @@ namespace Honua.ProviderSmoke.Tests;
 [Trait("Provider", "SqlServer")]
 public sealed class SqlServerProviderSmokeTests : IClassFixture<SqlServerProviderWebAppFixture>
 {
-    private const string Cql2FilterUnsupportedReason =
-        "Blocked on #11583: no SQL Server ISqlFilterTranslator is registered, so the " +
-        "shared CQL2 pipeline emits a Postgres-flavored SqlFilter that " +
-        "SqlServerFeatureQueryBuilder rejects with NotSupportedException, and " +
-        "OgcFeaturesQueryHandler maps that to 500 via StandardErrorHelpers.CreateQueryFailure " +
-        "instead of 400 or 501. Remove this skip once #11583 lands.";
-
     private readonly SqlServerProviderWebAppFixture _fixture;
 
     public SqlServerProviderSmokeTests(SqlServerProviderWebAppFixture fixture)
@@ -85,7 +78,7 @@ public sealed class SqlServerProviderSmokeTests : IClassFixture<SqlServerProvide
         document.RootElement.GetProperty("features").GetArrayLength().Should().Be(ProviderSmokeData.Parcels.Count);
     }
 
-    [IntegrationTest(Skip = Cql2FilterUnsupportedReason)]
+    [IntegrationTest]
     [Protocol(ProtocolNames.OgcApiFeatures)]
     [Operation(Operations.CqlFilter)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
