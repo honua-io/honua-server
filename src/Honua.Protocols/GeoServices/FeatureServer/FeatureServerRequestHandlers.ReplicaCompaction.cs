@@ -63,14 +63,77 @@ internal static partial class FeatureServerEndpoints
             $"Replica '{replica.ReplicaId}' is behind the change-log compaction point ({compactedThrough}). Perform a full download resync before uploading edits.");
     }
 
-    private static async Task<(long SinceGen, bool FullResyncRequired)> ResolveCompactedDownloadStartAsync(
+    private readonly record struct CompactionDownloadPlan(
+        bool FullResyncRequired,
+        bool IncludeOwnEdits,
+        long? ActiveResyncTarget);
+
+    private readonly record struct CompactionWindowRequest(
+        long? ActiveResyncTarget,
+        Dictionary<int, long> SinceByLayer,
+        long CurrentGeneration);
+
+    private static async Task<CompactionDownloadPlan> ResolveCompactedDownloadPlanAsync(
         IChangeTracker changeTracker,
-        long requestedSinceGen,
+        CompactionWindowRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.ActiveResyncTarget is { } target)
+        {
+            return new CompactionDownloadPlan(
+                FullResyncRequired: false,
+                IncludeOwnEdits: true,
+                ActiveResyncTarget: target);
+        }
+
         var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
-        return requestedSinceGen > 0 && requestedSinceGen < compactedThrough
-            ? (0L, true)
-            : (requestedSinceGen, false);
+        if (compactedThrough <= 0 ||
+            !request.SinceByLayer.Values.Any(since => since > 0 && since < compactedThrough))
+        {
+            return new CompactionDownloadPlan(
+                FullResyncRequired: false,
+                IncludeOwnEdits: false,
+                ActiveResyncTarget: null);
+        }
+
+        foreach (var layerId in request.SinceByLayer.Keys.ToArray())
+        {
+            request.SinceByLayer[layerId] = 0;
+        }
+
+        return new CompactionDownloadPlan(
+            FullResyncRequired: true,
+            IncludeOwnEdits: true,
+            ActiveResyncTarget: request.CurrentGeneration);
+    }
+
+    private static long? NextResyncTarget(long? activeTarget, long reachedGeneration, bool exceededTransferLimit)
+    {
+        if (activeTarget is null)
+        {
+            return null;
+        }
+
+        return reachedGeneration > activeTarget.Value ||
+               (reachedGeneration >= activeTarget.Value && !exceededTransferLimit)
+            ? null
+            : activeTarget;
+    }
+
+    private static async Task UpdateExtractResyncTargetAsync(
+        IReplicaStore replicaStore,
+        ReplicaState replica,
+        long? nextTarget,
+        CancellationToken cancellationToken)
+    {
+        if (nextTarget == replica.ResyncTargetGeneration)
+        {
+            return;
+        }
+
+        await replicaStore.TrySetResyncTargetAsync(
+            replica.ReplicaId,
+            new ResyncTargetUpdate(replica.ResyncTargetGeneration, nextTarget),
+            cancellationToken).ConfigureAwait(false);
     }
 }

@@ -427,6 +427,26 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             }
         }
 
+        public Task<bool> TrySetResyncTargetAsync(
+            string replicaId,
+            ResyncTargetUpdate update,
+            CancellationToken cancellationToken = default)
+        {
+            while (true)
+            {
+                if (!_replicas.TryGetValue(replicaId, out var current) ||
+                    current.ResyncTargetGeneration != update.Expected)
+                {
+                    return Task.FromResult(false);
+                }
+
+                if (_replicas.TryUpdate(replicaId, current with { ResyncTargetGeneration = update.Next }, current))
+                {
+                    return Task.FromResult(true);
+                }
+            }
+        }
+
         public Task<ReplicaState?> GetAsync(string replicaId, CancellationToken cancellationToken = default)
         {
             _replicas.TryGetValue(replicaId, out var replica);
@@ -475,6 +495,26 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
                 }
 
                 if (_records.TryUpdate(record.ReplicaId, record, current))
+                {
+                    return Task.FromResult(true);
+                }
+            }
+        }
+
+        public Task<bool> TryUpdateResyncTargetAsync(
+            string replicaId,
+            ResyncTargetUpdate update,
+            CancellationToken cancellationToken = default)
+        {
+            while (true)
+            {
+                if (!_records.TryGetValue(replicaId, out var current) ||
+                    current.ResyncTargetGeneration != update.Expected)
+                {
+                    return Task.FromResult(false);
+                }
+
+                if (_records.TryUpdate(replicaId, current with { ResyncTargetGeneration = update.Next }, current))
                 {
                     return Task.FromResult(true);
                 }

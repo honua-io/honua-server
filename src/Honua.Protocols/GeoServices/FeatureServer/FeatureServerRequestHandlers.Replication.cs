@@ -468,10 +468,10 @@ internal static partial class FeatureServerEndpoints
                 ScopeDefinition = SerializeReplicaScope(scope),
                 StorageLayerIds = BindReplicaStorageLayers(layerIds, createLayers)
             };
-            registered = await replicaStore.RegisterAtCurrentGenerationAsync(
+            registered = await replicaStore.RegisterForInitialDownloadAsync(
                 record,
                 cancellationToken: cancellationToken);
-            dataGeneration = registered.LastSyncGeneration;
+            dataGeneration = registered.ResyncTargetGeneration ?? registered.LastSyncGeneration;
         }
 
         // The replica data is the scoped change log from generation 0 through the registered generation
@@ -492,44 +492,57 @@ internal static partial class FeatureServerEndpoints
                 ReplicaChangeSelection.All,
                 returnIdsOnly: false,
                 cancellationToken);
+
+            if (deliveryError is not null || delivery!.ExceededTransferLimit && registered is null)
+            {
+                if (registered is not null)
+                {
+                    await replicaStore.RemoveAsync(registered.ReplicaId, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                return deliveryError ?? StandardErrorHelpers.CreateBadRequest(
+                    context,
+                    $"The replica scope holds more than {context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Replica.MaxChangesPerLayer} changes in a layer.",
+                    ["A syncModel=none snapshot cannot be continued. Register the replica (syncModel=perReplica or perLayer) and continue with synchronizeReplica downloads, narrow it with geometry or layerQueries, or raise Limits:Replica:MaxChangesPerLayer."]);
+            }
+
+            if (registered is not null)
+            {
+                var nextTarget = NextResyncTarget(
+                    registered.ResyncTargetGeneration,
+                    delivery!.ThroughGeneration,
+                    delivery.ExceededTransferLimit);
+                if (delivery.ThroughGeneration != registered.LastSyncGeneration ||
+                    nextTarget != registered.ResyncTargetGeneration)
+                {
+                    var windowed = registered with
+                    {
+                        LastSyncGeneration = delivery.ThroughGeneration,
+                        ResyncTargetGeneration = nextTarget
+                    };
+                    var cursorRecorded = await replicaStore.TrySetSyncStateAsync(
+                        windowed,
+                        registered.LastSyncGeneration,
+                        registered.UploadBaseGeneration,
+                        cancellationToken: cancellationToken);
+                    if (!cursorRecorded)
+                    {
+                        return StandardErrorHelpers.CreateConflict(
+                            context,
+                            $"Replica '{registered.ReplicaId}' was synchronized by a concurrent request before its initial data was recorded. Synchronize it from generation 0.");
+                    }
+                }
+            }
         }
         catch (Exception) when (registered is not null)
         {
-            // The registration is committed but this request fails before returning its replica ID, so
-            // the caller could never unregister it: remove it instead of leaving an orphan.
+            // The registration is committed but this request failed before returning its replica ID, so
+            // the caller could never unregister it: remove it instead of leaving an orphan holding compaction.
             await replicaStore.RemoveAsync(registered.ReplicaId, CancellationToken.None).ConfigureAwait(false);
             throw;
         }
 
-        if (deliveryError is not null || delivery!.ExceededTransferLimit && registered is null)
-        {
-            if (registered is not null)
-            {
-                await replicaStore.RemoveAsync(registered.ReplicaId, CancellationToken.None).ConfigureAwait(false);
-            }
-
-            return deliveryError ?? StandardErrorHelpers.CreateBadRequest(
-                context,
-                $"The replica scope holds more than {context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Replica.MaxChangesPerLayer} changes in a layer.",
-                ["A syncModel=none snapshot cannot be continued. Register the replica (syncModel=perReplica or perLayer) and continue with synchronizeReplica downloads, narrow it with geometry or layerQueries, or raise Limits:Replica:MaxChangesPerLayer."]);
-        }
-
-        var data = delivery;
-        if (registered is not null && data.ThroughGeneration != registered.LastSyncGeneration)
-        {
-            var windowed = registered with { LastSyncGeneration = data.ThroughGeneration };
-            var cursorRecorded = await replicaStore.TrySetSyncStateAsync(
-                windowed,
-                registered.LastSyncGeneration,
-                registered.UploadBaseGeneration,
-                cancellationToken: cancellationToken);
-            if (!cursorRecorded)
-            {
-                return StandardErrorHelpers.CreateConflict(
-                    context,
-                    $"Replica '{registered.ReplicaId}' was synchronized by a concurrent request before its initial data was recorded. Synchronize it from generation 0.");
-            }
-        }
+        var data = delivery!;
 
         var isPerLayer = string.Equals(syncModel, "perLayer", StringComparison.OrdinalIgnoreCase);
         var response = new CreateReplicaResponse
@@ -675,10 +688,13 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid serverGen parameter", [windowError!]);
         }
 
-        var fullResyncRequired = await ApplyCompactionResyncFloorAsync(changeTracker, sinceByLayer, cancellationToken);
+        var compactionPlan = await ResolveCompactedDownloadPlanAsync(
+            changeTracker,
+            new CompactionWindowRequest(replica.ResyncTargetGeneration, sinceByLayer, currentGen),
+            cancellationToken);
         var (extract, extractError) = await DeliverExtractWindowAsync(
             context,
-            fullResyncRequired ? null : replicaId,
+            compactionPlan.IncludeOwnEdits ? null : replicaId,
             replicaLayers,
             sinceByLayer,
             throughGeneration,
@@ -691,9 +707,16 @@ internal static partial class FeatureServerEndpoints
             return extractError;
         }
 
-        var extractResponse = CreateExtractChangesResponse(replicaId, extract!, returnIdsOnly);
+        var extractReached = extract!.ThroughByLayer.Values.DefaultIfEmpty(throughGeneration).Min();
+        var nextExtractTarget = NextResyncTarget(
+            compactionPlan.ActiveResyncTarget,
+            extractReached,
+            extract.ExceededTransferLimit);
+        await UpdateExtractResyncTargetAsync(replicaStore, replica, nextExtractTarget, cancellationToken);
+
+        var extractResponse = CreateExtractChangesResponse(replicaId, extract, returnIdsOnly);
         return Results.Json(
-            fullResyncRequired ? MarkFullResyncRequired(extractResponse) : extractResponse,
+            compactionPlan.FullResyncRequired ? MarkFullResyncRequired(extractResponse) : extractResponse,
             FeatureServerJsonContext.Default.ExtractChangesResponse,
             contentType: "application/json");
     }
@@ -1446,30 +1469,18 @@ internal static partial class FeatureServerEndpoints
         var downloadThroughGen = currentGen;
         var downloadExceededTransferLimit = false;
         var downloadFullResync = false;
+        var nextResyncTarget = replica.ResyncTargetGeneration;
         if (isDownloadDirection)
         {
-            // The download lower bound is the generation the client already holds (replicaServerGen,
-            // from its preceding extractChanges/createReplica) when supplied, otherwise the replica's
-            // recorded last-sync generation. The upper bound is always the current (post-upload)
-            // generation so the delta window is (downloadSinceGen, currentGen] — covering every
-            // server-side change including edits committed by other clients during the upload window
-            // (BH5-015). A previous cap at preUploadGen permanently excluded those concurrent edits,
-            // because the cursor was then advanced to uploadServerGen (BH2-012), making them
-            // undeliverable to this replica forever. The change tracker excludes this replica's own
-            // committed edits before collapsing the remaining per-object history.
             var downloadSinceByLayer = ResolveSyncDownloadSinceByLayer(
                 [.. replicaLayers.Select(static layer => layer.PublicLayerId)],
                 syncLayerGens,
                 new SyncDownloadBounds(acknowledgedServerGen, replica.LastSyncGeneration, currentGen));
-            (_, downloadFullResync) = await ResolveCompactedDownloadStartAsync(changeTracker,
-                downloadSinceByLayer.Values.DefaultIfEmpty(currentGen).Min(), cancellationToken);
-            if (downloadFullResync)
-            {
-                foreach (var key in downloadSinceByLayer.Keys.ToArray())
-                {
-                    downloadSinceByLayer[key] = 0;
-                }
-            }
+            var compactionPlan = await ResolveCompactedDownloadPlanAsync(
+                changeTracker,
+                new CompactionWindowRequest(replica.ResyncTargetGeneration, downloadSinceByLayer, currentGen),
+                cancellationToken);
+            downloadFullResync = compactionPlan.FullResyncRequired;
 
             // A backlog larger than Limits:Replica:MaxChangesPerLayer is delivered in consecutive
             // generation windows: the cursor advances to the generation this delivery reached and the
@@ -1477,7 +1488,7 @@ internal static partial class FeatureServerEndpoints
             // failing every download.
             var (extract, deltaError) = await DeliverExtractWindowAsync(
                 context,
-                downloadFullResync ? null : replicaId,
+                compactionPlan.IncludeOwnEdits ? null : replicaId,
                 replicaLayers,
                 downloadSinceByLayer,
                 currentGen,
@@ -1493,6 +1504,10 @@ internal static partial class FeatureServerEndpoints
             downloadEdits = [.. extract!.Layers.Select(static layer => layer.Changes)];
             downloadThroughGen = extract.ThroughByLayer.Values.DefaultIfEmpty(currentGen).Min();
             downloadExceededTransferLimit = extract.ExceededTransferLimit;
+            nextResyncTarget = NextResyncTarget(
+                compactionPlan.ActiveResyncTarget,
+                downloadThroughGen,
+                downloadExceededTransferLimit);
             downloadLayerServerGens = [.. extract.ThroughByLayer
                 .OrderBy(static entry => entry.Key)
                 .Select(static entry => new ReplicaInfoLayerServerGeneration
@@ -1510,7 +1525,8 @@ internal static partial class FeatureServerEndpoints
                 ? ClampDownloadWatermark(replica.LastSyncGeneration, downloadThroughGen)
                 : replica.LastSyncGeneration,
             // A replayed upload applied nothing, so it keeps the upload cursor its fingerprint record is keyed to.
-            UploadBaseGeneration = didUpload && !uploadReplayed ? currentGen : replica.UploadBaseGeneration
+            UploadBaseGeneration = didUpload && !uploadReplayed ? currentGen : replica.UploadBaseGeneration,
+            ResyncTargetGeneration = nextResyncTarget
         };
 
         // Compare-and-set against the cursors read at the top of the handler: a concurrent
