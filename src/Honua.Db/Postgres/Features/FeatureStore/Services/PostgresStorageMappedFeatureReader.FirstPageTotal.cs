@@ -185,17 +185,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         try
         {
-            var plan = UsesMatchedKeys(query) ? FeatureReadPlanMode.AllowSerial : FeatureReadPlanMode.Default;
-            var options = new FeatureReadOpenOptions(FeatureReadPagingMode.PageWithTotal, plan, connection)
-            {
-                SkippedRows = await FindSkippedRowsAsync(connection, query, cancellationToken).ConfigureAwait(false)
-            };
-            await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
+            await using var session = await OpenPageWithTotalAsync(query, connection, cancellationToken).ConfigureAwait(false);
             using var rows = await ReadFeatureRowsAsync(session, maxServedRows: null, cancellationToken).ConfigureAwait(false);
             var offset = query.Offset.GetValueOrDefault();
-            var total = offset == 0 && !UsesMatchedKeys(query) && rows.Count < query.Limit.GetValueOrDefault()
-                ? rows.Count
-                : session.MatchedTotal.GetValueOrDefault();
+            var total = TotalOf(query, session, rows.Count);
             if (!IsExactPage(query, rows.Count, total))
             {
                 return null;
@@ -217,6 +210,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return null;
         }
     }
+
+    private async Task<FeatureReadSession> OpenPageWithTotalAsync(
+        FeatureQuery query, NpgsqlConnectionLease connection, CancellationToken cancellationToken)
+    {
+        var plan = UsesMatchedKeys(query) ? FeatureReadPlanMode.AllowSerial : FeatureReadPlanMode.Default;
+        var options = new FeatureReadOpenOptions(FeatureReadPagingMode.PageWithTotal, plan, connection)
+        {
+            SkippedRows = await FindSkippedRowsAsync(connection, query, cancellationToken).ConfigureAwait(false)
+        };
+        return await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    private long TotalOf(FeatureQuery query, FeatureReadSession session, int rowCount) =>
+        query.Offset.GetValueOrDefault() == 0 && !UsesMatchedKeys(query) && rowCount < query.Limit.GetValueOrDefault()
+            ? rowCount
+            : session.MatchedTotal.GetValueOrDefault();
 
     private bool IsExactPage(FeatureQuery query, int rowCount, long total)
     {

@@ -145,8 +145,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         await using var explain = new NpgsqlCommand(
             $"EXPLAIN (FORMAT JSON) SELECT COUNT(*)::bigint FROM {_qualifiedTableName}", connection);
-        var plan = await explain.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
-        if (plan is null || SeriallyCountedIndex(plan) is not { } index)
+        if (await explain.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not string plan ||
+            SeriallyCountedIndex(plan) is not { } index)
         {
             return null;
         }

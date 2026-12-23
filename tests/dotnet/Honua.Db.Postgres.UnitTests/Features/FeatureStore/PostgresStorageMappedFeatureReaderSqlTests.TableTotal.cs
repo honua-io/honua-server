@@ -85,17 +85,20 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Theory]
-    [InlineData(null, true)]
-    [InlineData("true", true)]
-    [InlineData("false", false)]
-    public void PlannerOptions_ReuseTableTotals_IsOnUnlessConfiguredOff(string? setting, bool expected)
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Database:ReuseTableTotals"] = setting })
-            .Build();
+    [InlineData(null)]
+    [InlineData("true")]
+    public void PlannerOptions_ReuseTableTotals_IsOnByDefault(string? setting) =>
+        ReadPlannerOptions(setting).ReuseTableTotals.Should().BeTrue();
 
-        PostgresFeaturePlannerOptions.FromConfiguration(configuration).ReuseTableTotals.Should().Be(expected);
-    }
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void PlannerOptions_ReuseTableTotals_CanBeTurnedOff() =>
+        ReadPlannerOptions("false").ReuseTableTotals.Should().BeFalse();
+
+    private static PostgresFeaturePlannerOptions ReadPlannerOptions(string? reuseTableTotals) =>
+        PostgresFeaturePlannerOptions.FromConfiguration(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Database:ReuseTableTotals"] = reuseTableTotals })
+            .Build());
 
     private const string SkippedRowsCount =
         "SELECT CASE WHEN tail.remaining > 0 THEN $1::pg_catalog.int8 + tail.remaining " +
