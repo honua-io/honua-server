@@ -23,7 +23,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
 public sealed class GpGeometryAndLayerHardeningTests : ManagedExecutorTestBase
 {
-    [Theory]
+    [UnitTheory]
     [InlineData(double.PositiveInfinity, 0)]
     [InlineData(0, double.NegativeInfinity)]
     public void ReadBoundedWkb_NonFinitePointOrdinates_ReturnsInvalidWkb(double x, double y)
@@ -93,7 +93,7 @@ public sealed class GpGeometryAndLayerHardeningTests : ManagedExecutorTestBase
         result.ErrorMessage.Should().Contain("cannot be transformed");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("kilometers", 1000.0)]
     [InlineData("meters", 1.0)]
     public async Task CrsMeasurementFrame_PlanarGeographicLengthWithExplicitUnit_ReturnsError(string unit, double metersPerUnit)
@@ -175,7 +175,7 @@ public sealed class GpGeometryAndLayerHardeningTests : ManagedExecutorTestBase
         outcome.Value.Should().BeApproximately(3.0, 1e-9);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("0")]
     [InlineData("-4326")]
     [InlineData("junk/4326")]
@@ -261,7 +261,7 @@ public sealed class GpGeometryAndLayerHardeningTests : ManagedExecutorTestBase
         result.ErrorMessage.Should().Contain("resolvable layer CRS");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("dissolve")]
     [InlineData("buffer-aggregate")]
     public async Task LayerExecutors_UnknownGroupByField_FailsSchemaValidation(string kind)

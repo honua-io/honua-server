@@ -12,7 +12,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
 public sealed class GpTransformAndExpressionHardeningTests : ManagedExecutorTestBase
 {
-    [Theory]
+    [UnitTheory]
     [InlineData("FREQUENCY", "pop:sum")]
     [InlineData("zone", "pop:mean;pop:avg")]
     [InlineData("SUM_pop", "pop:sum")]
@@ -70,7 +70,7 @@ public sealed class GpTransformAndExpressionHardeningTests : ManagedExecutorTest
         Convert.ToDouble(row.Attributes.GetOptionalValue("total"), CultureInfo.InvariantCulture).Should().Be(10);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("cat", "x:count;y:count")]
     [InlineData("cat", "val:sum:dup;val:max:dup")]
     [InlineData("cat", "val:sum:cat")]
@@ -105,7 +105,7 @@ public sealed class GpTransformAndExpressionHardeningTests : ManagedExecutorTest
         result.ErrorMessage.Should().Contain("already exists");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("substr(\"abcdef\", 1e20)", "")]
     [InlineData("substr(\"abcdef\", 0, 1e20)", "abcdef")]
     [InlineData("substr(\"abcdef\", -5, 2)", "ab")]
@@ -144,7 +144,7 @@ public sealed class GpTransformAndExpressionHardeningTests : ManagedExecutorTest
         ExpressionEngine.Evaluate("year(epochInt)", context).Should().Be(1970.0);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("invalid", "drop")]
     [InlineData("int", "explode")]
     public async Task AttributeCast_InvalidParametersOnEmptyStream_Fails(string to, string onError)
@@ -163,7 +163,7 @@ public sealed class GpTransformAndExpressionHardeningTests : ManagedExecutorTest
         result.Status.Should().Be(ExecutionJobStatus.Failed);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("string")]
     [InlineData("int")]
     [InlineData("bool")]
