@@ -42,7 +42,7 @@ public sealed class RemoteSourceIncompleteReadTests
     [UnitTheory]
     [InlineData("source.wfs", "typeName", WfsPage)]
     [InlineData("source.ogc-features", "collectionId", OgcPage)]
-    [InlineData("source.esri-featureserver", "esriLayerId", FeatureServerPage)]
+    [InlineData(RemoteSourceExecutor.FeatureServiceSourceId, RemoteSourceExecutor.FeatureServiceLayerInput, FeatureServerPage)]
     public async Task RemoteSource_MoreFeaturesThanMaxPagesAllows_IsTerminalAndNamesTheLimit(
         string processId, string layerInput, string page)
     {
