@@ -29,6 +29,9 @@ public sealed record OgcWfsImportRequest
 
     public bool OverwriteExisting { get; init; }
 
+    // Lets a service whose address changed replace the tables that hold its earlier copy.
+    public bool AcceptMovedSource { get; init; }
+
     public bool DryRun { get; init; }
 
     public bool ApplyMode { get; init; }

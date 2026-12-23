@@ -42001,6 +42001,12 @@
             "nullable": true,
             "default": false
           },
+          "acceptMovedSource": {
+            "type": "boolean",
+            "nullable": true,
+            "default": false,
+            "description": "Set to true together with overwriteExisting when the same service has moved to a new address, so each feature type replaces the table that holds its earlier copy. Without it, a feature type from another address is imported into a table of its own and the result carries a warning."
+          },
           "dryRun": {
             "type": "boolean",
             "nullable": true,

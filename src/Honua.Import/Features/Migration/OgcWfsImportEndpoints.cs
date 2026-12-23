@@ -118,6 +118,7 @@ internal static partial class OgcWfsImportEndpoints
                     FeatureTypeNames = request.FeatureTypeNames,
                     TargetSchema = request.TargetSchema,
                     OverwriteExisting = request.OverwriteExisting ?? false,
+                    AcceptMovedSource = request.AcceptMovedSource ?? false,
                     DryRun = isDryRun,
                     ApplyMode = isApplyMode,
                     TargetSrid = request.TargetSrid,
@@ -199,6 +200,8 @@ internal sealed record OgcWfsImportApiRequest
     public string? TargetSchema { get; init; }
 
     public bool? OverwriteExisting { get; init; }
+
+    public bool? AcceptMovedSource { get; init; }
 
     public bool? DryRun { get; init; }
 
