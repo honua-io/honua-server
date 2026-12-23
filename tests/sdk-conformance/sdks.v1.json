@@ -27,7 +27,8 @@
         "geoparquet": ["geoparquet-export"],
         "flatgeobuf": ["flatgeobuf-file"],
         "feature-stream": []
-      }
+      },
+      "pagesByOffset": ["odata"]
     },
     "js": {
       "repository": "honua-io/honua-sdk-js",

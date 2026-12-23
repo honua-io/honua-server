@@ -17,6 +17,7 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
 from assertions import OPERATORS, ScenarioRun, applies, failures  # noqa: E402
+from cases import as_variant  # noqa: E402
 from test_scenarios import scenario_by_id  # noqa: E402
 
 ANSWER_KEY = {"layers": {
@@ -45,11 +46,13 @@ class OperatorCase:
 class AlternativeOutcomeTests(unittest.TestCase):
     """Each accepted outcome passes, and the same outcome with one wrong value does not."""
 
-    def assert_outcomes(self, scenario_id: str, expectation: OutcomeExpectation) -> None:
-        scenario = scenario_by_id(scenario_id)
+    def assert_outcomes(self, scenario: str | dict[str, Any], expectation: OutcomeExpectation) -> None:
+        """The scenario is an id, or a document with other assertions."""
+        if isinstance(scenario, str):
+            scenario = scenario_by_id(scenario)
         self.assertEqual([], failures(scenario, ScenarioRun(expectation.parameters, expectation.accepted, ANSWER_KEY)))
         for name, wrong in expectation.wrong_values:
-            with self.subTest(scenario=scenario_id, observation=name, wrong=wrong):
+            with self.subTest(scenario=scenario["id"], observation=name, wrong=wrong):
                 observed = {**expectation.accepted, name: wrong}
                 self.assertTrue(failures(scenario, ScenarioRun(expectation.parameters, observed, ANSWER_KEY)))
 
@@ -131,6 +134,15 @@ class AlternativeOutcomeTests(unittest.TestCase):
         refused = {**followed, "secondOriginRequestCount": 0, "refusedWithTypedError": True}
         self.assert_outcomes("R13", OutcomeExpectation(
             {}, refused, [("secondOriginRequestCount", 1), ("refusedWithTypedError", False)]))
+
+    def test_second_origin_when_the_client_asks_for_the_next_page_by_offset(self):
+        stayed = {"firstOriginCredentialCount": 3, "secondOriginRequestCount": 0, "refusedWithTypedError": False,
+                  "credentialCount": 0}
+        scenario = scenario_by_id("R13")
+        self.assert_outcomes(as_variant(scenario, scenario["variants"][0]), OutcomeExpectation({}, stayed, [
+            ("firstOriginCredentialCount", 2), ("firstOriginCredentialCount", 1000), ("secondOriginRequestCount", 1),
+            ("refusedWithTypedError", True), ("credentialCount", 1)]))
+        self.assertTrue(failures(scenario, ScenarioRun({}, stayed, ANSWER_KEY)))
 
     def test_writes_without_a_key(self):
         reported = {"newRowCount": 1, "requestCount": 1, "distinctKeyCount": 0, "outcome": "unknown"}

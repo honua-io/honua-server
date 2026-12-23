@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -483,7 +483,7 @@
       ],
       "steps": [
         "Configure the client with a credential for the first origin.",
-        "Read one row from the first origin, then lead the client to a second origin by the given route.",
+        "Read one row from the first origin, then lead the client to a second origin by the given route. For next-link, read a page and then the next one.",
         "Read the request logs of both origins."
       ],
       "observations": {
@@ -509,6 +509,20 @@
           ]
         },
         {"actual": "credentialCount", "operator": "equals", "expected": {"value": 0}}
+      ],
+      "variants": [
+        {
+          "description": "A client that asks for the next page by offset ignores the changed link. It has to go on reading from the first origin.",
+          "when": {"route": "next-link"},
+          "paging": "offset",
+          "assertions": [
+            {"actual": "firstOriginCredentialCount", "operator": "atLeast", "expected": {"value": 3}},
+            {"actual": "firstOriginCredentialCount", "operator": "atMost", "expected": {"value": 20}},
+            {"actual": "secondOriginRequestCount", "operator": "equals", "expected": {"value": 0}},
+            {"actual": "refusedWithTypedError", "operator": "equals", "expected": {"value": false}},
+            {"actual": "credentialCount", "operator": "equals", "expected": {"value": 0}}
+          ]
+        }
       ]
     },
     {

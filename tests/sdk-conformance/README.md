@@ -42,6 +42,10 @@ The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier an
   counted from 0), a literal `value`, or another `observation` of the same run. An assertion with `when` applies only
   to matching parameter values. `anyOf` passes when every check of at least one alternative passes; `when` belongs on the
   assertion, not on a check inside `anyOf`.
+- `variants` holds the assertions, and `observations` if they differ, that count instead for some combinations, and why. One with `paging` counts only
+  on the transports in `pagesByOffset` of the SDK's entry in `sdks.v1.json`. There the SDK asks for the next page by
+  offset and never follows a next link. In R13 its first read, its page with the changed link and its next page make
+  three requests to the first origin.
 
 | Operator | Passes when |
 |---|---|
@@ -259,7 +263,8 @@ python3 tests/sdk-conformance/check_results.py results.json --sdk python --tier 
 What applies to an SDK is the intersection of the scenario list and `sdks.v1.json`. That file lists every transport the
 SDK ships and, for each, the values of the parameters `readPath`, `path` and `source` it can run there. A combination
 applies when all of its values are listed for its transport, so `offline-download` runs on `replica-sync` only. An SDK
-that gains a transport or a read path adds it there.
+that gains a transport or a read path adds it there. One that starts to follow the next links of a transport takes it out
+of `pagesByOffset`.
 
 The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
 skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result
