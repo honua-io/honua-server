@@ -76,7 +76,11 @@ public sealed partial class OgcWfsImportServiceTests
             .Replace("\"numberMatched\":1", "\"numberMatched\":2", StringComparison.Ordinal);
 
         var stopped = await ImportAsync(BuildPointInventory(),
-            new StoppedAfterFirstPageHandler(firstPage, () => TerminateImportSessionAsync(schema.Name)), RequestInto(schema.Name));
+            new StoppedAfterFirstPageHandler(firstPage, async () =>
+            {
+                await TerminateImportSessionAsync(schema.Name);
+                return secondPage;
+            }), RequestInto(schema.Name));
         stopped.Success.Should().BeFalse();
         stopped.FeatureTypes.Should().ContainSingle().Which.Warnings.Should().Contain("PostGIS write failed for this feature type.");
 
@@ -203,7 +207,7 @@ public sealed partial class OgcWfsImportServiceTests
         }
     }
 
-    private sealed class StoppedAfterFirstPageHandler(string firstPage, Func<Task> stopServer) : HttpMessageHandler
+    private sealed class StoppedAfterFirstPageHandler(string firstPage, Func<Task<string>> stopServer) : HttpMessageHandler
     {
         private bool _firstPageSent;
 
@@ -211,7 +215,7 @@ public sealed partial class OgcWfsImportServiceTests
         {
             if (_firstPageSent)
             {
-                await stopServer();
+                return GeoJsonResponse(await stopServer());
             }
 
             _firstPageSent = true;
