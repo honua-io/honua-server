@@ -62,7 +62,11 @@ internal static class ServiceRelationshipIdRule
             return null;
         }
 
-        var usedIds = publications.SelectMany(pair => pair.Resource.Relationships)
+        // A disabled layer keeps its ids for when it is enabled again.
+        var usedIds = snapshots.Candidate.Index.PublicationsByService[service.Metadata.Id]
+            .Select(publication => snapshots.Candidate.ResolveResource(publication))
+            .OfType<MetadataV2Object>()
+            .SelectMany(static resource => resource.Relationships)
             .Select(FeatureServerEndpoints.EffectiveRelationshipId)
             .ToHashSet();
         var freeId = Enumerable.Range(0, usedIds.Count + 1).First(id => !usedIds.Contains(id));

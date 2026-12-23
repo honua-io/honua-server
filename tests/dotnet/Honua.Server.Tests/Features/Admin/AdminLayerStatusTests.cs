@@ -85,6 +85,40 @@ public sealed class AdminLayerStatusTests
 
     [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/status")]
+    public async Task Lifecycle_ActiveWithARelationshipIdAnotherLayerUses_IsRefusedWith400()
+    {
+        using var client = _fixture.CreateAdminClient();
+        using var draft = await client.PutJsonAsync(Route, ValidBody);
+        _host.UpdateGraph(static graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(resource => resource.Metadata.Id switch
+            {
+                "res-layer-0" => resource with { Relationships = [RelationshipZeroTo("res-layer-1")] },
+                "res-layer-1" => resource with { Relationships = [RelationshipZeroTo("res-layer-2")] },
+                _ => resource
+            })]
+        });
+
+        using var active = await client.PutJsonAsync(Route, """{"lifecycle":"active"}""");
+
+        active.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await active.Content.ReadAsStringAsync()).Should().Contain("GeoServices relationship id 0").And.Contain("1 is free");
+        (await IsServedAsync(client, ServedLayerPaths[0])).Should().BeFalse();
+    }
+
+    private static MetadataV2Relationship RelationshipZeroTo(string relatedResourceId) => new()
+    {
+        Id = $"to-{relatedResourceId}",
+        Name = $"To {relatedResourceId}",
+        RelatedResourceId = relatedResourceId,
+        Role = "origin",
+        OriginField = "objectid",
+        DestinationField = "objectid",
+        GeoServicesRelationshipId = 0
+    };
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/status")]
     public async Task Lifecycle_UnservedResourceSharesTheStorageLayer_ReturnsConflictWithoutMutation()
     {
         _host.UpdateGraph(static graph => graph with
