@@ -79,7 +79,7 @@ public sealed class I3sAttributeBufferBuilderTests
     {
         var features = ThreeFeaturesWithAttributes();
 
-        var bytes = I3sAttributeBufferBuilder.Build(features, I3sAttributeSchemaBuilder.BuildObjectIdField());
+        var bytes = I3sAttributeBufferBuilder.Build(features, ObjectIdField());
 
         bytes.Should().NotBeNull();
         var span = bytes!.AsSpan();
@@ -166,7 +166,7 @@ public sealed class I3sAttributeBufferBuilderTests
             FeatureWith((long)largeId, new Dictionary<string, object?>()),
         };
 
-        var act = () => I3sAttributeBufferBuilder.Build(features, I3sAttributeSchemaBuilder.BuildObjectIdField());
+        var act = () => I3sAttributeBufferBuilder.Build(features, ObjectIdField());
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*Oid32*");
@@ -267,5 +267,12 @@ public sealed class I3sAttributeBufferBuilderTests
             ValueType = I3sAttributeBufferBuilder.Oid32ValueType,
             ValuesPerElement = 1,
         },
+    };
+
+    private static I3sAttributeStorageInfo ObjectIdField() => new()
+    {
+        Key = "f_0",
+        Name = "OBJECTID",
+        AttributeValues = new I3sAttributeValues { ValueType = I3sAttributeBufferBuilder.Oid32ValueType, ValuesPerElement = 1 },
     };
 }

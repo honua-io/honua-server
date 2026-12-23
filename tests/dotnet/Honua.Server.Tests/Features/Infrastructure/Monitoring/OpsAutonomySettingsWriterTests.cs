@@ -8,6 +8,7 @@ using Honua.Server.Tests.Infrastructure;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Observability.Services;
 using Honua.Infrastructure.Monitoring;
+using Honua.TestKit.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Helpers;

@@ -15,6 +15,7 @@ using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Observability.Services;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Tests.Features.Infrastructure.ControlPlane;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
