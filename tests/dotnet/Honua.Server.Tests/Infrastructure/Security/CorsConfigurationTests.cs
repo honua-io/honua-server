@@ -61,6 +61,23 @@ public sealed class CorsConfigurationTests
         Assert.Contains("Last-Modified", policy.ExposedHeaders);
     }
 
+    [UnitTheory]
+    [InlineData(CorsConfiguration.DevelopmentPolicy, true)]
+    [InlineData(CorsConfiguration.ProductionPolicy, false)]
+    public async Task Policy_ExposesTheZarrStoreIdOfATileToOtherOrigins(string policyName, bool isDevelopment)
+    {
+        var policy = await ResolvePolicyAsync(
+            policyName,
+            isDevelopment,
+            new Dictionary<string, string?>
+            {
+                ["Cors:DevelopmentOrigins:0"] = "http://localhost:3000",
+                ["Cors:AllowedOrigins:0"] = "https://app.example.com"
+            });
+
+        Assert.Contains("X-Honua-Zarr-Store-Id", policy.ExposedHeaders);
+    }
+
     [UnitTest]
     public async Task ProductionPolicy_AllowsBrowserConsoleMcpSessionAndIdempotencyHeaders()
     {
