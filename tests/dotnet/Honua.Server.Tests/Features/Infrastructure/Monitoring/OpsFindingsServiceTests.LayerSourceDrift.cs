@@ -23,9 +23,7 @@ public sealed partial class OpsFindingsServiceTests
                     QualifiedTableName = "public.parcels",
                     SourceMissing = false,
                     ChangedColumns = ["owner_name"],
-                }],
-                Truncated: false,
-                FailedLayerChecks: 0));
+                }]));
 
         var service = CreateDriftService(probe);
         var evaluation = await service.EvaluateWithEvidenceAsync();
@@ -38,7 +36,7 @@ public sealed partial class OpsFindingsServiceTests
         Assert.Equal([OpsFindingsService.LayerSourceDriftSourceId], OpsFindingEvidenceMap.RequiredSourceIds(finding));
 
         probe.ScanAsync(Arg.Any<CancellationToken>())
-            .Returns(new LayerSourceDriftScanResult([], Truncated: false, FailedLayerChecks: 0));
+            .Returns(new LayerSourceDriftScanResult([]));
 
         var cleared = await service.EvaluateWithEvidenceAsync();
         Assert.DoesNotContain(cleared.Findings, item => item.Rule == OpsFindingsService.RuleLayerSourceDrift);
@@ -50,7 +48,7 @@ public sealed partial class OpsFindingsServiceTests
     {
         var probe = Substitute.For<ILayerSourceDriftProbe>();
         probe.ScanAsync(Arg.Any<CancellationToken>())
-            .Returns(new LayerSourceDriftScanResult([], Truncated: true, FailedLayerChecks: 0));
+            .Returns(new LayerSourceDriftScanResult([]) { Truncated = true });
 
         var evaluation = await CreateDriftService(probe).EvaluateWithEvidenceAsync();
 

@@ -16,10 +16,12 @@ internal sealed record LayerSourceDriftEntry(int StorageLayerId, string LayerNam
     public IReadOnlyList<string> ChangedColumns { get; init; } = [];
 }
 
-internal sealed record LayerSourceDriftScanResult(
-    IReadOnlyList<LayerSourceDriftEntry> DriftedLayers,
-    bool Truncated,
-    int FailedLayerChecks);
+internal sealed record LayerSourceDriftScanResult(IReadOnlyList<LayerSourceDriftEntry> DriftedLayers)
+{
+    public bool Truncated { get; init; }
+
+    public int FailedLayerChecks { get; init; }
+}
 
 internal interface ILayerSourceDriftProbe
 {
@@ -69,7 +71,11 @@ internal sealed class LayerValidationSourceDriftProbe(
             }
         }
 
-        return new LayerSourceDriftScanResult(drifted, truncated, failedChecks);
+        return new LayerSourceDriftScanResult(drifted)
+        {
+            Truncated = truncated,
+            FailedLayerChecks = failedChecks,
+        };
     }
 
     private async Task<(LayerSourceDriftEntry? Drift, bool Failed)> InspectLayerAsync(

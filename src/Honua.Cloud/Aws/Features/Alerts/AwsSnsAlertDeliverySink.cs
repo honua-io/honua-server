@@ -161,6 +161,18 @@ internal sealed partial class AwsSnsAlertDeliverySink : IAlertDeliverySink, IAle
                 AlertSinkCheckStatus.Unreachable,
                 "SNS topic probe timed out.");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.DeliveryFailed(_logger, ex);
+            return new AlertSinkSelfCheckResult(
+                AlertChannelType.AwsSns,
+                AlertSinkCheckStatus.Unreachable,
+                "SNS topic probe failed.");
+        }
     }
 
     public async Task<AlertDeliveryResult> DeliverAsync(

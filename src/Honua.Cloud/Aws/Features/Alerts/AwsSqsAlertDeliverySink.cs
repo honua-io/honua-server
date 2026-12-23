@@ -150,6 +150,18 @@ internal sealed partial class AwsSqsAlertDeliverySink : IAlertDeliverySink, IAle
                 AlertSinkCheckStatus.Unreachable,
                 "SQS queue probe timed out.");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.DeliveryFailed(_logger, ex);
+            return new AlertSinkSelfCheckResult(
+                AlertChannelType.AwsSqs,
+                AlertSinkCheckStatus.Unreachable,
+                "SQS queue probe failed.");
+        }
     }
 
     public async Task<AlertDeliveryResult> DeliverAsync(

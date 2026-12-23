@@ -15,7 +15,6 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
     private readonly Dictionary<AlertChannelType, IAlertDeliverySink> _sinks;
     private readonly AlertOptions _options;
     private readonly AlertPipelineMetrics _metrics;
-    private readonly IAlertDeliveryHealthTracker? _deliveryHealth;
     private readonly TimeProvider _time;
     private readonly ILogger<AlertDispatchBackgroundService> _logger;
 
@@ -30,8 +29,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         IOptions<AlertOptions> options,
         AlertPipelineMetrics metrics,
         ILogger<AlertDispatchBackgroundService> logger,
-        TimeProvider? time = null,
-        IAlertDeliveryHealthTracker? deliveryHealth = null)
+        TimeProvider? time = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _sinks = (sinks ?? throw new ArgumentNullException(nameof(sinks))).ToDictionary(static sink => sink.ChannelType);
@@ -39,7 +37,6 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _time = time ?? TimeProvider.System;
-        _deliveryHealth = deliveryHealth;
     }
 
     public bool IsDispatcherRunning => _isRunning;
@@ -207,7 +204,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             }
 
             _metrics.RecordDeliveryFailed(item.ChannelType, deadLettered: true, latencyMs: 0);
-            _deliveryHealth?.RecordFailure(item.ChannelType, now, "No delivery sink registered.");
+            services.DeliveryHealth?.RecordFailure(item.ChannelType, now, "No delivery sink registered.");
             return;
         }
 
@@ -223,7 +220,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             }
 
             _metrics.RecordDeliveryFailed(item.ChannelType, deadLettered: true, latencyMs: 0);
-            _deliveryHealth?.RecordFailure(item.ChannelType, now, "No delivery sink registered.");
+            services.DeliveryHealth?.RecordFailure(item.ChannelType, now, "No delivery sink registered.");
             return;
         }
 
@@ -280,7 +277,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
 
             await services.CircuitBreaker.RecordSuccessAsync(item.ChannelType, admission, cancellationToken).ConfigureAwait(false);
             _metrics.RecordDeliverySucceeded(item.ChannelType, elapsedMs);
-            _deliveryHealth?.RecordSuccess(item.ChannelType, now);
+            services.DeliveryHealth?.RecordSuccess(item.ChannelType, now);
             LogDelivered(_logger, item.DispatchId, item.ChannelType);
             return;
         }
@@ -299,7 +296,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         }
 
         _metrics.RecordDeliveryFailed(item.ChannelType, exhausted, elapsedMs);
-        _deliveryHealth?.RecordFailure(item.ChannelType, now, result.Error);
+        services.DeliveryHealth?.RecordFailure(item.ChannelType, now, result.Error);
         LogFailed(_logger, item.DispatchId, item.ChannelType, exhausted, result.Error ?? "Delivery failed.");
     }
 
@@ -394,6 +391,8 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         public IAlertLifecycleStore LifecycleStore { get; } = provider.GetRequiredService<IAlertLifecycleStore>();
 
         public IAlertEditionPolicy? EditionPolicy { get; } = provider.GetService<IAlertEditionPolicy>();
+
+        public IAlertDeliveryHealthTracker? DeliveryHealth { get; } = provider.GetService<IAlertDeliveryHealthTracker>();
 
         public AlertChannelCircuitBreaker CircuitBreaker { get; } = provider.GetRequiredService<AlertChannelCircuitBreaker>();
 

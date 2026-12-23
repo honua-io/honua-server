@@ -46,6 +46,11 @@ internal sealed partial class OpsFindingsService
             findings.Add(BuildLayerSourceDriftFinding(drift, now));
         }
 
+        return BuildLayerSourceDriftPosture(scan, now);
+    }
+
+    private static EvidenceSourceEnvelope BuildLayerSourceDriftPosture(LayerSourceDriftScanResult scan, DateTimeOffset now)
+    {
         if (scan.Truncated || scan.FailedLayerChecks > 0)
         {
             return EvidencePostureFactory.Partial(

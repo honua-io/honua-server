@@ -139,6 +139,10 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
             }
 
             _count--;
+            if (_consecutiveFailures > _failureCount)
+            {
+                _consecutiveFailures = _failureCount;
+            }
         }
 
         private AlertDeliverySinkHealthStatus Classify()
