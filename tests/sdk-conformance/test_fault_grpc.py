@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import socket
 import sys
 import threading
 import time
@@ -19,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fault_test_case import SECRET, WAIT_SECONDS, ProxyTestCase, origin_of  # noqa: E402
 from grpc_messages import EMPTY_MESSAGE  # noqa: E402
-from http2 import Call, serve_http2  # noqa: E402
+from http2 import CLIENT_SIDE, Call, Http2Connection, serve_http2  # noqa: E402
+from http2_proxy import Http2ExchangeHandler  # noqa: E402
 from request_log import QuietHandler, QuietServer, ReceivedRequest, serve_in_background  # noqa: E402
 
 SERVICE = "/geospatial.v1.FeatureService"
@@ -97,11 +99,6 @@ class GrpcFaultTests(ProxyTestCase):
             call()
         self.assertEqual(raised.exception.code(), code, raised.exception)
         return raised.exception
-
-    def await_until(self, happened):
-        deadline = time.monotonic() + WAIT_SECONDS
-        while not happened() and time.monotonic() < deadline:
-            time.sleep(0.01)
 
     def outcomes(self):
         return [entry["outcome"] for entry in self.logged()]
@@ -359,6 +356,32 @@ class FailingServerTests(ProxyTestCase):
                     list(self.call_through_proxy().chunks)
                 self.assertEqual([entry["outcome"] for entry in self.logged()], ["upstream-failed"])
                 self.assertEqual((self.fired() != [], self.armed()[0]["fired"]), (fault is delay, int(fault is delay)))
+                self.call(self.control, "DELETE", "/log")
+                self.call(self.control, "DELETE", "/faults")
+
+    def test_a_server_that_breaks_off_after_the_client_left_still_failed(self):
+        handlers = []
+        forward = Http2ExchangeHandler.forward
+
+        def remember_and_forward(handler, exchange):
+            handlers.append(handler)
+            forward(handler, exchange)
+
+        def reset_once_the_client_left(connection, http2, stream):
+            client.close()
+            proxy_side = handlers[-1]
+            self.assertTrue(proxy_side._http2.is_lost(proxy_side._stream, WAIT_SECONDS))
+            http2.reset_stream(stream)
+
+        self.finish = reset_once_the_client_left
+        for fault in ({"kind": "drop-response"}, {"kind": "hold", "releaseAfter": {"path": "/never"}}):
+            with self.subTest(**fault), mock.patch.object(Http2ExchangeHandler, "forward", remember_and_forward):
+                self.arm(**fault)
+                client = Http2Connection(socket.create_connection(self.proxy.server_address), CLIENT_SIDE)
+                client.open_stream([(":method", "POST"), (":scheme", "http"), (":authority", "test"), (":path", READ)], b"")
+                self.await_until(self.logged)
+                self.assertEqual([(entry["outcome"], entry["fault"]) for entry in self.logged()], [("upstream-failed", None)])
+                self.assertEqual([(armed["fired"], armed["remaining"]) for armed in self.armed()], [(0, 1)])
                 self.call(self.control, "DELETE", "/log")
                 self.call(self.control, "DELETE", "/faults")
 

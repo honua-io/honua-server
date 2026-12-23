@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
 from content import LINKED_CONTENT, Content, Headers, PathPrefix, StreamCut, lead_to_origin
-from exchange import Exchange, ExchangeHandler, ProxyContext, ProxySettings, cut_chunks
+from exchange import Exchange, ExchangeHandler, ProxyContext, ProxySettings, ServerLost, cut_chunks
 from fault_rules import Faults
 from http2 import opens_with_http2, serve_http2
 from http2_proxy import Http2ExchangeHandler
@@ -67,10 +67,6 @@ def without_length(headers: Headers) -> Headers:
 
 def has_links(response: http.client.HTTPResponse) -> bool:
     return LINKED_CONTENT.search(response.getheader("Content-Type", "")) is not None
-
-
-class ServerLost(http.client.HTTPException):
-    """The connection to the server ended inside its reply, which says nothing about the client."""
 
 
 def read_from_server(read: Callable[[], bytes]) -> bytes:
@@ -137,7 +133,7 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
             if exchange.kind == "delay":
                 time.sleep(exchange.fault.parameter("milliseconds") / 1000)
             self.send(exchange, self.reply_to(exchange, response))
-        except (ConnectionError, http.client.HTTPException) as error:
+        except (ConnectionError, ServerLost, http.client.HTTPException) as error:
             self.close_connection = True
             outcome = "client-gone" if isinstance(error, ConnectionError) else "upstream-failed"
             self.record_loss(exchange, outcome, response.status)

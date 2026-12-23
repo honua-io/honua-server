@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 SUITE_DIR = Path(__file__).resolve().parent
@@ -95,6 +96,11 @@ class ProxyTestCase(unittest.TestCase):
             self.addCleanup(server.shutdown)
         self.addCleanup(self.log.close)
         self.addCleanup(self.second_log.close)
+
+    def await_until(self, happened):
+        deadline = time.monotonic() + WAIT_SECONDS
+        while not happened() and time.monotonic() < deadline:
+            time.sleep(0.01)
 
     def call(self, server, method, path, **content):
         connection = http.client.HTTPConnection(*server.server_address, timeout=WAIT_SECONDS)

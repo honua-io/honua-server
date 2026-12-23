@@ -30,6 +30,10 @@ class ProxyContext:
     log: RequestLog
 
 
+class ServerLost(Exception):
+    """The connection to the server ended inside its reply, which says nothing about the client."""
+
+
 @dataclass
 class Exchange:
     """One request on its way through the proxy, and the fault that took it."""

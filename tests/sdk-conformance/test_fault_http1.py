@@ -18,7 +18,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fault_test_case import WAIT_SECONDS, ProxyTestCase  # noqa: E402
-from proxy import ServerLost, read_from_server  # noqa: E402
+from exchange import ServerLost  # noqa: E402
+from proxy import read_from_server  # noqa: E402
 from request_log import METHODS, QuietHandler, reset_socket  # noqa: E402
 
 PUBLIC_LINK = b"http://public.test:5000/item"
@@ -78,11 +79,6 @@ class ScriptedTestCase(ProxyTestCase):
 
     def outcomes(self):
         return [(entry["outcome"], entry["fault"] and entry["fault"]["kind"]) for entry in self.logged()]
-
-    def await_until(self, happened):
-        deadline = time.monotonic() + WAIT_SECONDS
-        while not happened() and time.monotonic() < deadline:
-            time.sleep(0.01)
 
 
 class RequestTests(ScriptedTestCase):
