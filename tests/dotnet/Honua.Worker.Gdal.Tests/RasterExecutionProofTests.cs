@@ -606,7 +606,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         double[] values = [edge, 2, edge, 4, 5, edge, 7, 8, 9, 10, edge, 12, 13, 14, 15, edge];
         var source = await CreateRaster(bandType, noData, 4, values);
 
-        var output = await ExecuteRaster(processId, ("source", source), (targetInput, "3857"));
+        var output = await ExecuteRaster(processId, ("source", source), (targetInput, "3857"), ("resampling", "nearest"));
 
         var band = output.GetProperty("bands")[0];
         band.GetProperty("mask").EnumerateArray().Select(value => value.GetInt32()).Should().OnlyContain(value => value == 255);
