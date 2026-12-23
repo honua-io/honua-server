@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.StagedUploads;
@@ -95,15 +96,24 @@ internal sealed class StagedUploadCompleter(
             throw new StagedUploadException(StagedUploadFailure.Incomplete, "Some parts have not been uploaded.");
         }
 
+        var startedAt = Stopwatch.GetTimestamp();
+        var outcome = StagedUploadOutcome.Failed;
         try
         {
-            return await PublishPartsAsync(session, cancellationToken).ConfigureAwait(false);
+            var reference = await PublishPartsAsync(session, cancellationToken).ConfigureAwait(false);
+            outcome = StagedUploadOutcome.Published;
+            return reference;
         }
         catch (StagedUploadException exception) when (IsPermanent(exception.Failure))
         {
+            outcome = StagedUploadOutcome.Rejected;
             // Aborting fails with InvalidState if another completion has already published this upload.
             await sessions.AbortAsync(key, options.Value.TombstoneRetention, CancellationToken.None).ConfigureAwait(false);
             throw;
+        }
+        finally
+        {
+            StagedUploadMetrics.RecordCompletion(Stopwatch.GetElapsedTime(startedAt), outcome);
         }
     }
 

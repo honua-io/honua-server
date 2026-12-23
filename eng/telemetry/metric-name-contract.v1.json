@@ -115,6 +115,62 @@
       "source": "src/Honua.Scene/Publishing/SceneJobMetrics.cs"
     },
     {
+      "instrument": "honua_staged_upload_accepted_bytes_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_staged_upload_accepted_bytes_total"
+      ],
+      "source": "src/Honua.Hosting/Features/StagedUploads/StagedUploadMetrics.cs"
+    },
+    {
+      "instrument": "honua_staged_upload_retried_bytes_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_staged_upload_retried_bytes_total"
+      ],
+      "source": "src/Honua.Hosting/Features/StagedUploads/StagedUploadMetrics.cs"
+    },
+    {
+      "instrument": "honua_staged_upload_limit_rejections_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_staged_upload_limit_rejections_total"
+      ],
+      "source": "src/Honua.Hosting/Features/StagedUploads/StagedUploadMetrics.cs"
+    },
+    {
+      "instrument": "honua_staged_upload_completion_duration_ms",
+      "kind": "Histogram",
+      "unit": null,
+      "series": [
+        "honua_staged_upload_completion_duration_ms_bucket",
+        "honua_staged_upload_completion_duration_ms_count",
+        "honua_staged_upload_completion_duration_ms_sum"
+      ],
+      "source": "src/Honua.Hosting/Features/StagedUploads/StagedUploadMetrics.cs"
+    },
+    {
+      "instrument": "honua_staged_upload_cleanups_total",
+      "kind": "Counter",
+      "unit": null,
+      "series": [
+        "honua_staged_upload_cleanups_total"
+      ],
+      "source": "src/Honua.Hosting/Features/StagedUploads/StagedUploadMetrics.cs"
+    },
+    {
+      "instrument": "honua_staged_upload_oldest_orphan_age_seconds",
+      "kind": "ObservableGauge",
+      "unit": null,
+      "series": [
+        "honua_staged_upload_oldest_orphan_age_seconds"
+      ],
+      "source": "src/Honua.Hosting/Features/StagedUploads/StagedUploadMetrics.cs"
+    },
+    {
       "instrument": "honua_authentication_failed_attempts_total",
       "kind": "Counter",
       "unit": null,

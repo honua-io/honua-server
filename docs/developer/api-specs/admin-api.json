@@ -28377,7 +28377,24 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/TooManyRequests"
+            "description": "The server already has its maximum number of open sessions (`upload.session_limit`), or the caller is rate limited; retry after the `Retry-After` header.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The file does not fit in the space allowed for staged uploads (`upload.staged_bytes_limit`); the request is not retried automatically.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -62221,7 +62238,9 @@
                   "upload.content_rejected",
                   "upload.content_lost",
                   "upload.storage_unavailable",
-                  "upload.insufficient_storage"
+                  "upload.insufficient_storage",
+                  "upload.session_limit",
+                  "upload.staged_bytes_limit"
                 ]
               },
               "retryable": {

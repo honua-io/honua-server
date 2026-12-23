@@ -33,7 +33,7 @@ internal sealed class StagedUploadService(
     private const int MaxMediaTypeLength = 127;
     private static readonly char[] _pathSeparators = ['/', '\\'];
 
-    public Task<StagedUploadBeginning> BeginAsync(StagedUploadRequest request, CancellationToken cancellationToken)
+    public async Task<StagedUploadBeginning> BeginAsync(StagedUploadRequest request, CancellationToken cancellationToken)
     {
         ValidateMetadata(request);
         var policy = options.Value;
@@ -44,7 +44,18 @@ internal sealed class StagedUploadService(
             throw new StagedUploadException(StagedUploadFailure.TooLarge, "The file exceeds the maximum staged upload size.");
         }
 
-        return sessions.BeginAsync(request, new StagedUploadTerms(partBytes, policy.SessionLifetime), cancellationToken);
+        var limitsOnUploads = new StagedUploadLimits(policy.MaxOpenSessions, policy.MaxStagedBytes);
+        try
+        {
+            return await sessions.BeginAsync(
+                request, new StagedUploadTerms(partBytes, policy.SessionLifetime, limitsOnUploads), cancellationToken).ConfigureAwait(false);
+        }
+        catch (StagedUploadException exception)
+            when (exception.Failure is StagedUploadFailure.SessionLimitReached or StagedUploadFailure.StagedBytesLimitReached)
+        {
+            StagedUploadMetrics.RecordLimitRejection(exception.Failure);
+            throw;
+        }
     }
 
     public Task<StagedUploadSession> GetAsync(StagedUploadSessionKey key, CancellationToken cancellationToken)
@@ -60,9 +71,13 @@ internal sealed class StagedUploadService(
         EnsureAccepting(session, upload);
         if (session.Parts.FirstOrDefault(part => part.Number == upload.PartNumber) is { } acknowledged)
         {
-            return CryptographicOperations.FixedTimeEquals(acknowledged.Sha256, upload.Sha256)
-                ? acknowledged
-                : throw new StagedUploadException(StagedUploadFailure.PartConflict, "This part was already uploaded with different content.");
+            if (!CryptographicOperations.FixedTimeEquals(acknowledged.Sha256, upload.Sha256))
+            {
+                throw new StagedUploadException(StagedUploadFailure.PartConflict, "This part was already uploaded with different content.");
+            }
+
+            StagedUploadMetrics.RecordRetried(acknowledged.SizeBytes);
+            return acknowledged;
         }
 
         var written = await content.WritePartAsync(
@@ -85,15 +100,19 @@ internal sealed class StagedUploadService(
 
             var part = new StagedUploadPart { Number = upload.PartNumber, SizeBytes = written.SizeBytes, Sha256 = written.Sha256, StorageKey = written.StorageKey };
             var winner = await sessions.AcknowledgePartAsync(key, part, CancellationToken.None).ConfigureAwait(false);
-            if (winner.StorageKey != written.StorageKey)
+            if (winner.StorageKey == written.StorageKey)
             {
-                await content.DiscardAsync(key.SessionId, written.StorageKey).ConfigureAwait(false);
+                StagedUploadMetrics.RecordAccepted(written.SizeBytes);
+                return winner;
             }
 
+            StagedUploadMetrics.RecordRetried(written.SizeBytes);
+            await content.DiscardAsync(key.SessionId, written.StorageKey).ConfigureAwait(false);
             return winner;
         }
         catch (StagedUploadException)
         {
+            StagedUploadMetrics.RecordRetried(written.SizeBytes);
             await content.DiscardAsync(key.SessionId, written.StorageKey).ConfigureAwait(false);
             throw;
         }

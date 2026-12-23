@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Honua.Core.Configuration;
 using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
 using Honua.Infrastructure.StagedUploads;
@@ -17,6 +18,7 @@ internal static class StagedUploadEndpoints
     private const string PublicPath = "/api/v1/admin/upload-sessions";
     private const string ContentDigestHeader = "Content-Digest";
     private const string Sha256DigestPrefix = "sha-256=:";
+    private const string AuditSessionIdDetail = "uploadSessionId";
     private const string PartMediaType = "application/octet-stream";
 
     public static void MapStagedUploadEndpoints(this IEndpointRouteBuilder endpoints)
@@ -77,6 +79,10 @@ internal static class StagedUploadEndpoints
             SizeBytes = request.SizeBytes,
             Sha256 = ParseHexDigest(request.Sha256),
         }, context.RequestAborted).ConfigureAwait(false);
+        context.Items[HttpAuditEventFactory.ExtraDetailsItemKey] = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [AuditSessionIdDetail] = beginning.Session.SessionId.ToString(),
+        };
         context.Response.Headers.Location = $"{context.Request.PathBase}{PublicPath}/{beginning.Session.SessionId}";
         return SessionResult(beginning.Session, beginning.IsReplay ? StatusCodes.Status200OK : StatusCodes.Status201Created);
     }
