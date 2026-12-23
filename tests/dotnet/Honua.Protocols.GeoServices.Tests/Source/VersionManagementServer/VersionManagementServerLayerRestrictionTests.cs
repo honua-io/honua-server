@@ -174,7 +174,7 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
         var insideTheFilter = await PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_hiddenId)), ("f", "json"));
 
         ErrorCodeOf(outsideTheFilter).Should().Be(403, outsideTheFilter);
-        RemainingOf(insideTheFilter).Should().Be(0, insideTheFilter);
+        RemainingOf(insideTheFilter).Should().Be(1, insideTheFilter);
     }
 
     private void PublishAsTwoFilteredLayers()

@@ -805,7 +805,6 @@ internal sealed partial class ReplicaConflictResolutionService
         return claimed;
     }
 
-    // Re-baselining runs after the claim is released, because the detection update only applies while the conflict is pending.
     private static ReplicaConflictRow RowOf(ReplicaConflictRecord conflict, int storageLayerId) => new()
     {
         ServiceId = conflict.ServiceId,
@@ -814,6 +813,7 @@ internal sealed partial class ReplicaConflictResolutionService
         ObjectId = conflict.ObjectId,
     };
 
+    // Re-baselining runs after the claim is released, because the detection update only applies while the conflict is pending.
     private async Task RebaselineAsync(ReplicaConflictRecord conflict, CancellationToken cancellationToken)
     {
         if (_applier is null || conflict.StorageLayerId is not { } storageLayerId)

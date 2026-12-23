@@ -99,6 +99,12 @@ public static partial class VersionManagementServerEndpoints
 
         var snapshot = await graphProvider.GetCurrentAsync(call.CancellationToken).ConfigureAwait(false);
         var entries = CollectServiceLayerEntries(service, snapshot, call.Context);
+        if (operation == AuthorizationOperation.Update)
+        {
+            entries.RemoveAll(entry => MetadataV2EditCapabilities
+                .SupportsDeclared(service, entry.Publication, MetadataV2EditCapabilities.Update) == false);
+        }
+
         if (entries.Count == 0)
         {
             return new VmsLayerMap(byPublic, byStorage);
