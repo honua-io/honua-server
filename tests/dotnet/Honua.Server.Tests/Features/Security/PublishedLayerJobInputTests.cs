@@ -199,6 +199,26 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
 
     private async Task<ExecutionJobRecord> SubmitAsync(string role, string processId, Dictionary<string, string> inputs)
     {
+        var plan = new AnalysisPlan
+        {
+            PlanId = "layer-input",
+            IntentId = "layer-input",
+            Steps =
+            [
+                new AnalysisPlanStep
+                {
+                    StepId = "read",
+                    Kind = AnalysisPlanStepKind.Geoprocess,
+                    ProcessId = processId,
+                    Inputs = inputs,
+                },
+            ],
+        };
+        return await CreateJobService().SubmitJobAsync(plan, null, Submitter(role));
+    }
+
+    private GeoprocessingJobService CreateJobService()
+    {
         var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
         authorization
             .EvaluateAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>(), Arg.Any<CancellationToken>())
@@ -207,7 +227,7 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
         approval.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>()).Returns(ApprovalRequirement.NotRequired());
         var jobs = Substitute.For<IExecutionJobStore>().WithTrySet();
         jobs.TryCreateAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>()).Returns(true);
-        var service = new GeoprocessingJobService(
+        return new GeoprocessingJobService(
             Substitute.For<IUniversalProgressStore>(),
             [],
             authorization,
@@ -220,24 +240,6 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
             layerAccessAuthorizer: fixture.App.GetService<ILayerAccessAuthorizer>(),
             serviceScopeFactory: fixture.App.GetService<IServiceScopeFactory>(),
             workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
-        return await service.SubmitJobAsync(
-            new AnalysisPlan
-            {
-                PlanId = "layer-input",
-                IntentId = "layer-input",
-                Steps =
-                [
-                    new AnalysisPlanStep
-                    {
-                        StepId = "read",
-                        Kind = AnalysisPlanStepKind.Geoprocess,
-                        ProcessId = processId,
-                        Inputs = inputs,
-                    },
-                ],
-            },
-            null,
-            Submitter(role));
     }
 
     private async Task<string[]> RunAsync(ExecutionJobRecord job)

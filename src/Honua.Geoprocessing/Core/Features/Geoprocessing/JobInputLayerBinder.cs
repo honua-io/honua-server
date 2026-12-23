@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Security.Claims;
 using Honua.Core.Features.Authorization;
@@ -21,6 +20,11 @@ namespace Honua.Geoprocessing;
 
 internal sealed record JobInputPlan(AnalysisPlan Plan, IReadOnlyList<JobInputLayer> NamedLayers);
 
+internal record JobInputSubmission(IProcessCatalog Catalog, ClaimsPrincipal Principal);
+
+internal sealed record AuthorizedJobInputSubmission(IProcessCatalog Catalog, ClaimsPrincipal Principal, JobSecurityContext Security)
+    : JobInputSubmission(Catalog, Principal);
+
 // Decides which published layer each job input is read through. An input names one as "service/layer number"; a bare number is
 // the storage layer number, which every layer of a dataset shares. Execution knows only what is recorded here.
 internal sealed class JobInputLayerBinder(
@@ -28,21 +32,22 @@ internal sealed class JobInputLayerBinder(
     IHttpContextAccessor httpContextAccessor,
     IServiceScopeFactory? serviceScopeFactory)
 {
-    public static bool IsLayerName(string? value) => TryParseName(value, out _, out _);
+    public static bool IsLayerName(string? value) => ParseName(value) is not null;
 
     // Replaces each named layer with its storage layer number, which is what validation and execution work with.
     public async Task<JobInputPlan> ResolveNamesAsync(
         AnalysisPlan plan,
-        IProcessCatalog catalog,
-        ClaimsPrincipal principal,
+        JobInputSubmission submission,
         CancellationToken cancellationToken)
     {
+        var (catalog, principal) = submission;
         if (!plan.Steps.Any(step => NamedInputs(step, catalog).Any()))
         {
             return new JobInputPlan(plan, []);
         }
 
         var snapshot = await ReadCatalogAsync(cancellationToken).ConfigureAwait(false);
+        var reader = snapshot is null ? null : new LayerReader(snapshot, principal);
         var numbered = NumberedInputs(plan, catalog);
         var named = new Dictionary<int, JobInputLayer>();
         var steps = new List<AnalysisPlanStep>(plan.Steps.Count);
@@ -51,7 +56,7 @@ internal sealed class JobInputLayerBinder(
             var inputs = new Dictionary<string, string>(step.Inputs, StringComparer.Ordinal);
             foreach (var (key, name) in NamedInputs(step, catalog))
             {
-                var layer = await FindReadableLayerAsync(snapshot, name, principal, cancellationToken).ConfigureAwait(false)
+                var layer = (reader is null ? null : await FindReadableLayerAsync(reader, name, cancellationToken).ConfigureAwait(false))
                     ?? throw LayerNotReadable(principal, name, step.StepId);
                 if ((named.TryGetValue(layer.StorageLayerId, out var other) && other != layer)
                     || (numbered.Contains(layer.StorageLayerId) && LayersDiffer(snapshot!, layer.StorageLayerId)))
@@ -88,19 +93,28 @@ internal sealed class JobInputLayerBinder(
                 })]
             };
 
+    public async Task<JobSecurityContext> RecordGrantedLayersAsync(
+        JobInputPlan input,
+        AuthorizedJobInputSubmission submission,
+        CancellationToken cancellationToken)
+    {
+        var layers = await ResolveGrantedLayersAsync(input, submission, cancellationToken).ConfigureAwait(false);
+        return layers.Count > 0 || submission.Security.InputLayers is not null
+            ? submission.Security with { InputLayers = layers }
+            : submission.Security;
+    }
+
     // The layers the submitter was admitted through, for the datasets whose layers show different rows.
     public async Task<IReadOnlyList<JobInputLayer>> ResolveGrantedLayersAsync(
         JobInputPlan input,
-        IProcessCatalog catalog,
-        ClaimsPrincipal principal,
-        JobSecurityContext submitter,
+        AuthorizedJobInputSubmission submission,
         CancellationToken cancellationToken)
     {
         var named = input.NamedLayers.Select(static layer => layer.StorageLayerId).ToHashSet();
-        var numbered = NumberedInputs(input.Plan, catalog);
+        var numbered = NumberedInputs(input.Plan, submission.Catalog);
         var enrichedFrom = EnrichmentDatasetsRead(input.Plan).ToHashSet();
         var namedAndEnrichedFrom = enrichedFrom.Where(named.Contains).ToArray();
-        var unnamed = new JobSecurityScopeState(submitter).SubmitterIsAdministrator
+        var unnamed = new JobSecurityScopeState(submission.Security).SubmitterIsAdministrator
             ? []
             : numbered.Union(enrichedFrom).Except(named).ToArray();
         if (unnamed.Length == 0 && namedAndEnrichedFrom.Length == 0)
@@ -118,9 +132,18 @@ internal sealed class JobInputLayerBinder(
         List<JobInputLayer> layers = [.. input.NamedLayers];
         foreach (var storageLayerId in unnamed)
         {
-            if (snapshot?.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is { } resource
-                && await FindGrantedLayerAsync(
-                    snapshot, resource, principal, numbered.Contains(storageLayerId), cancellationToken).ConfigureAwait(false) is { } layer)
+            if (snapshot?.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is not { } resource)
+            {
+                continue;
+            }
+
+            var readable = await ReadableViewsAsync(new LayerReader(snapshot, submission.Principal), resource, cancellationToken).ConfigureAwait(false);
+            var layer = readable.Count < 2
+                ? readable.FirstOrDefault()?[0]
+                : numbered.Contains(storageLayerId)
+                    ? throw LayerNotNamed(resource)
+                    : PrimaryAmong(snapshot, resource, readable);
+            if (layer is not null)
             {
                 layers.Add(new JobInputLayer(storageLayerId, layer.Metadata.Id));
             }
@@ -129,43 +152,38 @@ internal sealed class JobInputLayerBinder(
         return layers;
     }
 
-    // A submitter can name a layer in place of a number, but an enrichment dataset only has its own id, so that id means the
-    // primary layer.
-    private async Task<MetadataV2Layer?> FindGrantedLayerAsync(
-        MetadataV2GraphSnapshot snapshot,
+    // The layers the caller may read, grouped by the rows they show. Empty for a dataset whose layers all show the same rows.
+    private async Task<List<MetadataV2Layer[]>> ReadableViewsAsync(
+        LayerReader reader,
         MetadataV2Object resource,
-        ClaimsPrincipal principal,
-        bool isNumberedInput,
         CancellationToken cancellationToken)
     {
-        var views = LayersByRowsShown(snapshot, resource).ToArray();
+        var readable = new List<MetadataV2Layer[]>();
+        var views = LayersByRowsShown(reader.Snapshot, resource).ToArray();
         if (views.Length < 2)
         {
-            return null;
+            return readable;
         }
 
-        var readable = new List<MetadataV2Layer[]>();
         foreach (var view in views)
         {
-            var layers = await ReadableAsync(snapshot, resource, view, principal, cancellationToken).ConfigureAwait(false);
+            var layers = await ReadableAsync(reader, view, cancellationToken).ConfigureAwait(false);
             if (layers.Length > 0)
             {
                 readable.Add(layers);
             }
         }
 
-        if (readable.Count < 2)
-        {
-            return readable.FirstOrDefault()?[0];
-        }
+        return readable;
+    }
 
-        if (isNumberedInput)
-        {
-            throw new GeoprocessingValidationException(
-                $"Dataset '{resource.Metadata.Id}' is published as layers with different filters, and this job does not say which "
-                + "layer it reads. Name the layer as 'service/layer number'.");
-        }
-
+    // A submitter can name a layer in place of a number, but an enrichment dataset only has its own id, so that id means the
+    // primary layer.
+    private static MetadataV2Layer PrimaryAmong(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Object resource,
+        List<MetadataV2Layer[]> readable)
+    {
         var primaries = readable
             .Select(layers => layers.FirstOrDefault(layer => LayerReadSecurityTarget.IsPrimary(snapshot, layer)))
             .OfType<MetadataV2Layer>()
@@ -175,6 +193,10 @@ internal sealed class JobInputLayerBinder(
             : throw new GeoprocessingValidationException(
                 $"The enrichment dataset '{resource.Metadata.Id}' is published as layers with different filters, and no single one of them is primary.");
     }
+
+    private static GeoprocessingValidationException LayerNotNamed(MetadataV2Object resource)
+        => new($"Dataset '{resource.Metadata.Id}' is published as layers with different filters, and this job does not say which "
+            + "layer it reads. Name the layer as 'service/layer number'.");
 
     private static IEnumerable<IEnumerable<MetadataV2Layer>> LayersByRowsShown(MetadataV2GraphSnapshot snapshot, MetadataV2Object resource)
         => snapshot.Index.PublicationsByResource[resource.Metadata.Id]
@@ -186,16 +208,14 @@ internal sealed class JobInputLayerBinder(
             && LayersByRowsShown(snapshot, resource).Skip(1).Any();
 
     private async Task<MetadataV2Layer[]> ReadableAsync(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Object resource,
+        LayerReader reader,
         IEnumerable<MetadataV2Layer> layers,
-        ClaimsPrincipal principal,
         CancellationToken cancellationToken)
     {
         var readable = new List<MetadataV2Layer>();
         foreach (var layer in layers)
         {
-            if (await IsReadableAsync(snapshot, resource, layer, principal, cancellationToken).ConfigureAwait(false))
+            if (await IsReadableAsync(reader, layer, cancellationToken).ConfigureAwait(false))
             {
                 readable.Add(layer);
             }
@@ -210,20 +230,20 @@ internal sealed class JobInputLayerBinder(
     // Services of different protocols can share one name, so a name can match several entries of the same layer. A feature
     // layer wins over an image or map with the same number.
     private async Task<JobInputLayer?> FindReadableLayerAsync(
-        MetadataV2GraphSnapshot? snapshot,
+        LayerReader reader,
         string name,
-        ClaimsPrincipal principal,
         CancellationToken cancellationToken)
     {
-        if (snapshot is null || !TryParseName(name, out var serviceName, out var layerNumber))
+        if (ParseName(name) is not { } layerName)
         {
             return null;
         }
 
+        var snapshot = reader.Snapshot;
         var layers = snapshot.Graph.Services
-            .Where(service => AnswersTo(snapshot.Graph, service, serviceName))
+            .Where(service => AnswersTo(snapshot.Graph, service, layerName.Service))
             .SelectMany(service => snapshot.Index.PublicationsByService[service.Metadata.Id])
-            .Where(layer => layer.LayerIndex == layerNumber && snapshot.IsRoutable(layer))
+            .Where(layer => layer.LayerIndex == layerName.LayerNumber && snapshot.IsRoutable(layer))
             .Where(layer => snapshot.Index.ResourcesById.ContainsKey(layer.ResourceId))
             .ToArray();
         var views = layers
@@ -233,7 +253,7 @@ internal sealed class JobInputLayerBinder(
         foreach (var view in views)
         {
             var resource = snapshot.Index.ResourcesById[view.Key.DatasetId];
-            if (await ReadableAsync(snapshot, resource, view, principal, cancellationToken).ConfigureAwait(false) is not [var layer, ..]
+            if (await ReadableAsync(reader, view, cancellationToken).ConfigureAwait(false) is not [var layer, ..]
                 || snapshot.ResolveStorageLayerId(layer, resource) is not { } storageLayerId)
             {
                 continue;
@@ -255,17 +275,12 @@ internal sealed class JobInputLayerBinder(
             || string.Equals(service.Metadata.Name, name, StringComparison.OrdinalIgnoreCase)
             || string.Equals(MetadataV2ServicePaths.QualifiedName(graph, service), name, StringComparison.OrdinalIgnoreCase);
 
-    private async Task<bool> IsReadableAsync(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Object resource,
-        MetadataV2Layer layer,
-        ClaimsPrincipal principal,
-        CancellationToken cancellationToken)
+    private async Task<bool> IsReadableAsync(LayerReader reader, MetadataV2Layer layer, CancellationToken cancellationToken)
         => (await layerAccessAuthorizer.AuthorizePublicationAsync(
-            principal,
+            reader.Principal,
             layer,
-            resource,
-            snapshot.Index.ServicesById.GetValueOrDefault(layer.ServiceId),
+            reader.Snapshot.Index.ResourcesById[layer.ResourceId],
+            reader.Snapshot.Index.ServicesById.GetValueOrDefault(layer.ServiceId),
             AuthorizationOperation.Query,
             cancellationToken).ConfigureAwait(false)).IsAllowed;
 
@@ -312,13 +327,14 @@ internal sealed class JobInputLayerBinder(
               where string.Equals(input.Key, parameter.Name, StringComparison.OrdinalIgnoreCase) && IsLayerName(input.Value)
               select (input.Key, input.Value);
 
-    private static bool TryParseName(string? value, [NotNullWhen(true)] out string? serviceName, out int layerNumber)
+    private static LayerName? ParseName(string? value)
     {
         var separator = value?.LastIndexOf('/') ?? -1;
-        serviceName = separator > 0 ? value![..separator].Trim() : null;
-        layerNumber = 0;
-        return !string.IsNullOrEmpty(serviceName)
-            && int.TryParse(value.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out layerNumber);
+        var service = separator > 0 ? value![..separator].Trim() : null;
+        return !string.IsNullOrEmpty(service)
+            && int.TryParse(value.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var layerNumber)
+                ? new LayerName(service, layerNumber)
+                : null;
     }
 
     // The same answer for a layer that is missing and one that is not granted, so a submission does not reveal which exist.
@@ -334,4 +350,8 @@ internal sealed class JobInputLayerBinder(
             OperatorOperation.Read,
             AuthorizationDenialReason.InsufficientGrant);
     }
+
+    private sealed record LayerReader(MetadataV2GraphSnapshot Snapshot, ClaimsPrincipal Principal);
+
+    private sealed record LayerName(string Service, int LayerNumber);
 }

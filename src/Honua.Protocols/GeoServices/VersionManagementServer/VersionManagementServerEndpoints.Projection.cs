@@ -175,10 +175,7 @@ public static partial class VersionManagementServerEndpoints
         }
 
         var restoredThrough = parsed.Rows.Select(static row => row.LayerId).Distinct().ToArray();
-        if (restoredThrough
-            .Select(publicId => layerMap.ByPublicId[publicId])
-            .GroupBy(static entry => entry.StorageLayerId)
-            .Any(static layers => layers.DistinctBy(static entry => entry.View).Skip(1).Any()))
+        if (MixViewsOfOneDataset(restoredThrough.Select(publicId => layerMap.ByPublicId[publicId])))
         {
             return (default, null, StandardErrorHelpers.CreateBadRequest(
                 call.Context, "Layers with different filters over one dataset cannot be restored together. Send one request for each layer."));
@@ -191,6 +188,11 @@ public static partial class VersionManagementServerEndpoints
         };
         return (request, layerMap.ThroughLayers(restoredThrough), null);
     }
+
+    private static bool MixViewsOfOneDataset(IEnumerable<VmsLayerEntry> entries)
+        => entries
+            .GroupBy(static entry => entry.StorageLayerId)
+            .Any(static layers => layers.DistinctBy(static entry => entry.View).Skip(1).Any());
 
     private static async Task<IResult?> EnsureUnmaskedOnceAsync(
         VmsLayerEntry entry,

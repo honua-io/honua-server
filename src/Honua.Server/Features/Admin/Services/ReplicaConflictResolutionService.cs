@@ -216,12 +216,7 @@ internal sealed partial class ReplicaConflictResolutionService
                 claimed.StorageLayerId is { } tokenLayerId)
             {
                 var snapshot = await _applier
-                    .CaptureStateTokenAsync(
-                        claimed.ServiceId,
-                        claimed.LayerId,
-                        tokenLayerId,
-                        claimed.ObjectId,
-                        cancellationToken)
+                    .CaptureStateTokenAsync(new(claimed.ServiceId, claimed.LayerId, tokenLayerId, claimed.ObjectId), cancellationToken)
                     .ConfigureAwait(false);
                 expectedStateToken = snapshot.StateToken;
                 expectedRowAbsent = !snapshot.Exists;
@@ -820,30 +815,22 @@ internal sealed partial class ReplicaConflictResolutionService
 
         try
         {
+            var row = new ReplicaConflictRow(conflict.ServiceId, conflict.LayerId, storageLayerId, conflict.ObjectId);
+
             // State, then committed max, then settled prefix horizon, then a re-read. Requiring
             // prefix >= committed guarantees (1) every edit already reflected in snapshot is
             // <= prefix, and (2) every generation <= prefix had already committed before the
             // confirmation read, so no in-flight lower-generation edit to this row can hide behind
             // the recorded base generation.
             var snapshot = await _applier
-                .CaptureStateTokenAsync(
-                    conflict.ServiceId,
-                    conflict.LayerId,
-                    storageLayerId,
-                    conflict.ObjectId,
-                    cancellationToken)
+                .CaptureStateTokenAsync(row, cancellationToken)
                 .ConfigureAwait(false);
             var committedGeneration = await _changeTracker.GetCommittedGenerationAsync(cancellationToken)
                 .ConfigureAwait(false);
             var generation = await _changeTracker.GetCurrentGenerationAsync(cancellationToken)
                 .ConfigureAwait(false);
             var confirmation = await _applier
-                .CaptureStateTokenAsync(
-                    conflict.ServiceId,
-                    conflict.LayerId,
-                    storageLayerId,
-                    conflict.ObjectId,
-                    cancellationToken)
+                .CaptureStateTokenAsync(row, cancellationToken)
                 .ConfigureAwait(false);
             if (generation < committedGeneration ||
                 confirmation.Exists != snapshot.Exists ||

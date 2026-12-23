@@ -304,17 +304,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
-        catch (NotSupportedException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
         catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (ex is NotSupportedException || ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -664,17 +659,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
-        catch (NotSupportedException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
         catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (ex is NotSupportedException || ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -994,17 +984,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
-        catch (NotSupportedException ex)
-        {
-            HonuaTelemetry.RecordException(Activity.Current, ex);
-            return StandardErrorHelpers.CreateFromException(context, ex);
-        }
         catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        catch (Exception ex) when (ex is NotSupportedException || ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);

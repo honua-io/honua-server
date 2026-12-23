@@ -146,20 +146,24 @@ internal static class StacV2Lookups
                 : null;
 
         var visible = CollectVisibleStacPublications(context, snapshot);
+        var lookup = new CollectionLookup(context, visible, collectionId);
         if (numericId is not { } number)
         {
-            return await ResolveByNameAsync(context, visible, collectionId, cancellationToken).ConfigureAwait(false);
+            return await ResolveByNameAsync(lookup, cancellationToken).ConfigureAwait(false);
         }
 
         var numbered = visible.FindAll(item => item.StorageLayerId == number).ToArray();
         return numbered.Length > 0
-            ? await ResolveByStorageNumberAsync(context, numbered, number, cancellationToken).ConfigureAwait(false)
-            : await ResolveByLayerIndexAsync(context, visible, (collectionId, number), cancellationToken).ConfigureAwait(false);
+            ? await ResolveByStorageNumberAsync(context, numbered, cancellationToken).ConfigureAwait(false)
+            : await ResolveByLayerIndexAsync(lookup, number, cancellationToken).ConfigureAwait(false);
     }
 
+    private sealed record CollectionLookup(HttpContext Context, List<ResolvedStacPublication> Visible, string CollectionId);
+
     private static async Task<StacPublicationResolution> ResolveByStorageNumberAsync(
-        HttpContext context, ResolvedStacPublication[] numbered, int storageLayerId, CancellationToken cancellationToken)
+        HttpContext context, ResolvedStacPublication[] numbered, CancellationToken cancellationToken)
     {
+        var storageLayerId = numbered[0].StorageLayerId;
         var snapshot = numbered[0].Snapshot;
         var number = SharedLayerName.ForStorageNumber(snapshot, storageLayerId);
         var meant = AmongMeant(number, numbered);
@@ -175,8 +179,9 @@ internal static class StacV2Lookups
     }
 
     private static async Task<StacPublicationResolution> ResolveByNameAsync(
-        HttpContext context, List<ResolvedStacPublication> visible, string collectionId, CancellationToken cancellationToken)
+        CollectionLookup lookup, CancellationToken cancellationToken)
     {
+        var (context, visible, collectionId) = lookup;
         var matches = visible.FindAll(item => MatchesCollectionId(item.Publication, collectionId, null)).ToArray();
         if (matches.Length == 0)
         {
@@ -196,12 +201,11 @@ internal static class StacV2Lookups
     }
 
     private static async Task<StacPublicationResolution> ResolveByLayerIndexAsync(
-        HttpContext context,
-        List<ResolvedStacPublication> visible,
-        (string CollectionId, int LayerIndex) requested,
+        CollectionLookup lookup,
+        int layerIndex,
         CancellationToken cancellationToken)
     {
-        var (collectionId, layerIndex) = requested;
+        var (context, visible, collectionId) = lookup;
         var matches = visible.FindAll(item => MatchesCollectionId(item.Publication, collectionId, layerIndex)).ToArray();
         if (matches.Length == 0)
         {

@@ -268,7 +268,7 @@ public sealed class AuditFix_Postgres_Tests
     public void PostgresFieldProfilingService_NumericQueries_UseDoublePrecisionAndExcludeNonFinite()
     {
         var valuesSql = PostgresFieldProfilingService.BuildNumericValuesSql("honua.features", "metric");
-        var statsSql = PostgresFieldProfilingService.BuildProfileStatsSql("honua.features", "metric", isNumeric: true);
+        var statsSql = PostgresFieldProfilingService.BuildProfileStatsSql("honua.features", new ProfiledField("metric", IsNumeric: true));
 
         foreach (var sql in new[] { valuesSql, statsSql })
         {

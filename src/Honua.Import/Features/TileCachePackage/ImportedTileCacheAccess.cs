@@ -62,8 +62,16 @@ internal static class ImportedTileCacheAccess
             }
         }
 
-        // A package built outside this server carries no record of the read scope it was built with, so every layer the
-        // identifier binds to must be one the caller reads in full.
+        return await ReadsEveryLayerInFullAsync(context, sources, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A package built outside this server carries no record of the read scope it was built with, so every layer the
+    // identifier binds to must be one the caller reads in full.
+    private static async Task<bool> ReadsEveryLayerInFullAsync(
+        HttpContext context,
+        IReadOnlyList<ImportedTileCacheSource> sources,
+        CancellationToken cancellationToken)
+    {
         foreach (var source in sources)
         {
             using var layerScope = LayerDefinitionFilterScope.Push(source.Publication);

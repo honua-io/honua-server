@@ -57,6 +57,8 @@ internal sealed class GeoprocessingLayerAccessGuard
         return boundSteps is null ? plan : plan with { Steps = boundSteps };
     }
 
+    internal IServiceScopeFactory? ServiceScopeFactory => _serviceScopeFactory;
+
     private async Task<AuthorizedEnrichmentLayers> EnsureEnrichmentLayersReadableAsync(
         AnalysisPlanStep step,
         ClaimsPrincipal principal,
@@ -122,9 +124,9 @@ internal sealed class GeoprocessingLayerAccessGuard
             User = principal
         };
 
-        if (hasSourceLayer)
+        if (hasSourceLayer && !await IsReadableThroughAnyLayerAsync(context, sourceLayerId, cancellationToken).ConfigureAwait(false))
         {
-            await EnsureSourceReadableAsync(context, principal, sourceLayerId, cancellationToken)
+            await EnsureLayerReadableAsync(context, principal, sourceLayerId, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -170,17 +172,13 @@ internal sealed class GeoprocessingLayerAccessGuard
 
     // JobInputLayerBinder decides which layer the source is read through, and only takes one the caller may read. This gate
     // asks whether there is one, because the storage number in the plan leads to the primary layer alone.
-    private async Task EnsureSourceReadableAsync(
+    private static async Task<bool> IsReadableThroughAnyLayerAsync(
         HttpContext context,
-        ClaimsPrincipal principal,
         int layerId,
         CancellationToken cancellationToken)
     {
-        var throughAnyLayer = await LayerValidationHelpers.EvaluateAnyLayerReadAccessAsync(context, layerId, cancellationToken).ConfigureAwait(false);
-        if (throughAnyLayer.NotFound || !throughAnyLayer.Decision.IsAllowed)
-        {
-            await EnsureLayerReadableAsync(context, principal, layerId, cancellationToken).ConfigureAwait(false);
-        }
+        var access = await LayerValidationHelpers.EvaluateAnyLayerReadAccessAsync(context, layerId, cancellationToken).ConfigureAwait(false);
+        return !access.NotFound && access.Decision.IsAllowed;
     }
 
     private async Task EnsureLayerReadableAsync(

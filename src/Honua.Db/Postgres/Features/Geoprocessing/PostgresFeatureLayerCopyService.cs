@@ -61,7 +61,10 @@ internal sealed partial class PostgresFeatureLayerCopyService(
             throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
         }
 
-        var publication = SelectLayerToCopy(snapshot, resource, visible, JobSecurityScope.Current?.InputLayerFor(sourceLayerId));
+        var publication = JobSecurityScope.Current?.InputLayerFor(sourceLayerId) is { } inputLayer
+            ? visible.FirstOrDefault(layer => string.Equals(layer.Metadata.Id, inputLayer, StringComparison.Ordinal))
+                ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.")
+            : SelectLayerToCopy(snapshot, resource, visible);
         var service = snapshot.Index.ServicesById[publication.ServiceId];
         var serviceName = service.Metadata.Name;
         var binding = await router.ResolveBindingAsync(snapshot, service, resource, publication,
@@ -215,15 +218,8 @@ internal sealed partial class PostgresFeatureLayerCopyService(
     private static MetadataV2Layer SelectLayerToCopy(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Object resource,
-        MetadataV2Layer[] visible,
-        string? inputLayer)
+        MetadataV2Layer[] visible)
     {
-        if (inputLayer is not null)
-        {
-            return visible.FirstOrDefault(layer => string.Equals(layer.Metadata.Id, inputLayer, StringComparison.Ordinal))
-                ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
-        }
-
         if (LayerReadSecurityTarget.FindUnambiguousLayer(snapshot, resource) is not null)
         {
             return visible[0];

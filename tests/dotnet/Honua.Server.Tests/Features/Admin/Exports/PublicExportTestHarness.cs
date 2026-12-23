@@ -292,12 +292,6 @@ internal sealed class PromotionHarness
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "svc-parcels", Name = "parcels-svc" }
         };
-        var layer = new MetadataV2Layer
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "pub-parcels", Name = "parcels" },
-            ServiceId = service.Metadata.Id,
-            ResourceId = resource.Metadata.Id
-        };
         var store = ExportStore.Create(
             privateStorage,
             new CloudStorageOptions { PMTilesPublish = new PMTilesPublishOptions { KeyPrefix = string.Empty } },
@@ -308,10 +302,17 @@ internal sealed class PromotionHarness
             PrivateStore = store,
             Resource = resource,
             Service = service,
-            Layer = layer,
+            Layer = LayerOf(service, resource),
             StorageLayerId = 7,
             LayerIndex = 0,
             MetadataRevision = 12
         };
     }
+
+    private static MetadataV2Layer LayerOf(MetadataV2Service service, MetadataV2Object resource) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "pub-parcels", Name = "parcels" },
+        ServiceId = service.Metadata.Id,
+        ResourceId = resource.Metadata.Id
+    };
 }

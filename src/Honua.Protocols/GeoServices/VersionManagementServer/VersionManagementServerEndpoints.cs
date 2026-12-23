@@ -756,7 +756,7 @@ public static partial class VersionManagementServerEndpoints
         RouteVersionCall call,
         (ReconcileExecution Execution, VersionReconcileResult Result) outcome,
         CancellationToken cancellationToken)
-        => BuildReconcilePayloadAsync(call, outcome.Execution, (outcome.Result, (false, 0, 0L, outcome.Result.CanPost)), cancellationToken);
+        => BuildReconcilePayloadAsync(call, new(outcome.Execution, outcome.Result, (false, 0, 0L, outcome.Result.CanPost)), cancellationToken);
 
     private static async Task<ReconcileResponse> BuildReconcileAndPostResponseAsync(
         RouteVersionCall call,
@@ -772,16 +772,20 @@ public static partial class VersionManagementServerEndpoints
             postState = (post.Posted, post.AppliedChanges, post.ServerGeneration, !post.BlockedByConflicts && post.Posted);
         }
 
-        return await BuildReconcilePayloadAsync(call, execution, (result, postState), cancellationToken).ConfigureAwait(false);
+        return await BuildReconcilePayloadAsync(call, new(execution, result, postState), cancellationToken).ConfigureAwait(false);
     }
+
+    private sealed record CompletedReconcile(
+        ReconcileExecution Execution,
+        VersionReconcileResult Result,
+        (bool Posted, int AppliedChanges, long ServerGeneration, bool CanPost) PostState);
 
     private static async Task<ReconcileResponse> BuildReconcilePayloadAsync(
         RouteVersionCall call,
-        ReconcileExecution execution,
-        (VersionReconcileResult Result, (bool Posted, int AppliedChanges, long ServerGeneration, bool CanPost) PostState) payload,
+        CompletedReconcile completed,
         CancellationToken cancellationToken)
     {
-        var (result, postState) = payload;
+        var (execution, result, postState) = completed;
         var hasConflicts = !result.Conflicts.IsDefaultOrEmpty && result.Conflicts.Length > 0;
         var visibleConflicts = hasConflicts
             ? await ReadConflictsAsync(call.ServiceId, execution, new ContextToken(call.Context, cancellationToken)).ConfigureAwait(false)

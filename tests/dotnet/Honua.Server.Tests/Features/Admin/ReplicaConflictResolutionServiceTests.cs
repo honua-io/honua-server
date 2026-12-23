@@ -1170,7 +1170,7 @@ public sealed class ReplicaConflictResolutionServiceTests
     private sealed class AbsentRowPreconditionFailingApplier : IReplicaConflictResolutionApplier
     {
         public Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-            string serviceId, int publicLayerId, int storageLayerId, long objectId, CancellationToken cancellationToken = default)
+            ReplicaConflictRow row, CancellationToken cancellationToken = default)
             => Task.FromResult(new ReplicaConflictRowSnapshot(false, null, null));
 
         public Task<ReplicaConflictApplyResult> ApplyAsync(
@@ -1414,7 +1414,7 @@ public sealed class ReplicaConflictResolutionServiceTests
         public List<string> Trace { get; } = [];
 
         public Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-            string serviceId, int publicLayerId, int storageLayerId, long objectId, CancellationToken cancellationToken = default)
+            ReplicaConflictRow row, CancellationToken cancellationToken = default)
         {
             Trace.Add("capture");
             return Task.FromResult(new ReplicaConflictRowSnapshot(true, "token-1", "{\"attributes\":{}}"));
@@ -1434,7 +1434,7 @@ public sealed class ReplicaConflictResolutionServiceTests
     private sealed class FailingApplier : IReplicaConflictResolutionApplier
     {
         public Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-            string serviceId, int publicLayerId, int storageLayerId, long objectId, CancellationToken cancellationToken = default)
+            ReplicaConflictRow row, CancellationToken cancellationToken = default)
             => Task.FromResult(new ReplicaConflictRowSnapshot(true, "token-1", "{\"attributes\":{}}"));
 
         public Task<ReplicaConflictApplyResult> ApplyAsync(
@@ -1448,7 +1448,7 @@ public sealed class ReplicaConflictResolutionServiceTests
         public ReplicaConflictResolutionCommand? LastCommand { get; private set; }
 
         public Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-            string serviceId, int publicLayerId, int storageLayerId, long objectId, CancellationToken cancellationToken = default)
+            ReplicaConflictRow row, CancellationToken cancellationToken = default)
             => Task.FromResult(new ReplicaConflictRowSnapshot(false, null, null));
 
         public Task<ReplicaConflictApplyResult> ApplyAsync(
@@ -1465,7 +1465,7 @@ public sealed class ReplicaConflictResolutionServiceTests
         public List<ReplicaConflictResolutionCommand> Commands { get; } = [];
 
         public Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-            string serviceId, int publicLayerId, int storageLayerId, long objectId, CancellationToken cancellationToken = default)
+            ReplicaConflictRow row, CancellationToken cancellationToken = default)
             => Task.FromResult(new ReplicaConflictRowSnapshot(false, null, null));
 
         public Task<ReplicaConflictApplyResult> ApplyAsync(
@@ -1485,7 +1485,7 @@ public sealed class ReplicaConflictResolutionServiceTests
     private sealed class PreconditionFailingApplier : IReplicaConflictResolutionApplier
     {
         public Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-            string serviceId, int publicLayerId, int storageLayerId, long objectId, CancellationToken cancellationToken = default)
+            ReplicaConflictRow row, CancellationToken cancellationToken = default)
             => Task.FromResult(new ReplicaConflictRowSnapshot(true, "token-1", "{\"attributes\":{}}"));
 
         public int Calls { get; private set; }
@@ -1503,7 +1503,7 @@ public sealed class ReplicaConflictResolutionServiceTests
     private sealed class IndeterminateApplier : IReplicaConflictResolutionApplier
     {
         public Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-            string serviceId, int publicLayerId, int storageLayerId, long objectId, CancellationToken cancellationToken = default)
+            ReplicaConflictRow row, CancellationToken cancellationToken = default)
             => Task.FromResult(new ReplicaConflictRowSnapshot(true, "token-1", "{\"attributes\":{}}"));
 
         public Task<ReplicaConflictApplyResult> ApplyAsync(
@@ -1516,7 +1516,7 @@ public sealed class ReplicaConflictResolutionServiceTests
     private sealed class ThrowingApplier : IReplicaConflictResolutionApplier
     {
         public Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-            string serviceId, int publicLayerId, int storageLayerId, long objectId, CancellationToken cancellationToken = default)
+            ReplicaConflictRow row, CancellationToken cancellationToken = default)
             => Task.FromResult(new ReplicaConflictRowSnapshot(true, "token-1", "{\"attributes\":{}}"));
 
         public Task<ReplicaConflictApplyResult> ApplyAsync(

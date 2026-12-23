@@ -22,7 +22,6 @@ internal sealed class GeoprocessingJobAuthorizer
     private readonly IOperatorScopeAuthorizer _scopeAuthorizer;
     private readonly ILayerAccessAuthorizer _layerAccessAuthorizer;
     private readonly GeoprocessingLayerAccessGuard _layerAccessGuard;
-    private readonly JobInputLayerBinder _inputLayers;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly IPrincipalMembershipSource? _principalMembershipSource;
     private readonly ILogger<GeoprocessingJobService> _logger;
@@ -33,7 +32,6 @@ internal sealed class GeoprocessingJobAuthorizer
         IOperatorScopeAuthorizer scopeAuthorizer,
         ILayerAccessAuthorizer layerAccessAuthorizer,
         GeoprocessingLayerAccessGuard layerAccessGuard,
-        JobInputLayerBinder inputLayers,
         IHttpContextAccessor httpContextAccessor,
         ILogger<GeoprocessingJobService> logger,
         IPrincipalMembershipSource? principalMembershipSource = null)
@@ -43,7 +41,7 @@ internal sealed class GeoprocessingJobAuthorizer
         _scopeAuthorizer = scopeAuthorizer;
         _layerAccessAuthorizer = layerAccessAuthorizer;
         _layerAccessGuard = layerAccessGuard;
-        _inputLayers = inputLayers;
+        InputLayers = new JobInputLayerBinder(layerAccessAuthorizer, httpContextAccessor, layerAccessGuard.ServiceScopeFactory);
         _httpContextAccessor = httpContextAccessor;
         _principalMembershipSource = principalMembershipSource;
         _logger = logger;
@@ -147,20 +145,7 @@ internal sealed class GeoprocessingJobAuthorizer
         CancellationToken cancellationToken)
         => _layerAccessGuard.EnsureLayerReadAccessAsync(plan, principal, cancellationToken);
 
-    public Task<JobInputPlan> ResolveInputLayerNamesAsync(
-        AnalysisPlan plan,
-        IProcessCatalog catalog,
-        ClaimsPrincipal principal,
-        CancellationToken cancellationToken)
-        => _inputLayers.ResolveNamesAsync(plan, catalog, principal, cancellationToken);
-
-    public Task<IReadOnlyList<JobInputLayer>> ResolveGrantedInputLayersAsync(
-        JobInputPlan input,
-        IProcessCatalog catalog,
-        ClaimsPrincipal principal,
-        JobSecurityContext submitter,
-        CancellationToken cancellationToken)
-        => _inputLayers.ResolveGrantedLayersAsync(input, catalog, principal, submitter, cancellationToken);
+    public JobInputLayerBinder InputLayers { get; }
 
     public Task EnsureGPServerExecutionAuthorizedAsync(
         ClaimsPrincipal principal,

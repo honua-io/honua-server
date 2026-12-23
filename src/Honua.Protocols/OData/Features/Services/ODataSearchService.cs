@@ -546,15 +546,20 @@ internal sealed partial class ODataSearchService
             throw new ResourceNotFoundException($"Layer {layerId} not found");
         }
 
-        var readableLayers = accessible.ConvertAll(static layer => layer.Publication);
-        number.EnsureDecidedFor(readableLayers);
-        var (preferred, _, _, _) = LayerValidationHelpers.SelectTripleForLayerId(
-            snapshot, readableLayers, layerId, ServiceProtocols.OData);
-        var selected = accessible.First(layer => ReferenceEquals(layer.Publication, preferred));
+        number.EnsureDecidedFor(accessible.Select(static layer => layer.Publication));
+        var selected = SelectPreferred(snapshot, accessible, layerId);
         var reader = await _providerResolver.ResolveQueryReaderAsync(
             snapshot, snapshot.Index.ServicesById[selected.Publication.ServiceId], selected.Resource, selected.Publication, selected.StorageLayerId,
             requireCount, requireTextSearch, cancellationToken).ConfigureAwait(false);
         return new ResolvedODataLayer(reader, selected.Publication, selected.Resource, selected.StorageLayerId, selected.StorageLayerId);
+    }
+
+    private static AccessibleODataLayer SelectPreferred(
+        MetadataV2GraphSnapshot snapshot, List<AccessibleODataLayer> accessible, int layerId)
+    {
+        var (preferred, _, _, _) = LayerValidationHelpers.SelectTripleForLayerId(
+            snapshot, accessible.ConvertAll(static layer => layer.Publication), layerId, ServiceProtocols.OData);
+        return accessible.First(layer => ReferenceEquals(layer.Publication, preferred));
     }
 
     private static async Task<(List<AccessibleODataLayer> Accessible, bool HasRefusedCandidate)> CollectAccessibleLayersAsync(

@@ -70,18 +70,27 @@ internal static class OgcMapsResourceResolver
                 return (null, error);
             }
         }
-        var callerResource = context is null
-            ? resource
-            : await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false);
-        if (callerResource is null)
+        return await WithCallerVisibleFieldsAsync(
+            context,
+            new(resource, service!) { Source = source ?? ResolveRenderSource(snapshot, (layerId, resource, service), tenantId) },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(AuthorizedCollection? Collection, IResult? Error)> WithCallerVisibleFieldsAsync(
+        HttpContext? context,
+        AuthorizedCollection collection,
+        CancellationToken cancellationToken)
+    {
+        if (context is null)
         {
-            return (null, StandardErrorHelpers.CreateForbidden(context!, AccessPolicyHelpers.AccessForbiddenMessage));
+            return (collection, null);
         }
 
-        return (new(callerResource, service!)
-        {
-            Source = source ?? ResolveRenderSource(snapshot, (layerId, resource, service), tenantId),
-        }, null);
+        var resource = await CallerVisibleSchema
+            .HideMaskedFieldsUnlessRefusedAsync(context, collection.Resource, cancellationToken).ConfigureAwait(false);
+        return resource is null
+            ? (null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage))
+            : (collection with { Resource = resource }, null);
     }
 
     // Layers of one dataset that show different rows are separate entries; layers that show the same rows are one.

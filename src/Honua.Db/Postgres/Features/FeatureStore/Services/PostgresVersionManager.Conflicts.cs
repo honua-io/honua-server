@@ -150,6 +150,18 @@ internal sealed partial class PostgresVersionManager
         return $"({StoredImageExistsSql("vc." + image)}) AND CASE {string.Join(' ', branches)} ELSE FALSE END";
     }
 
+    private static string BuildAnyStoredImageHiddenSql(string[] visibleColumns)
+        => $"""
+            WITH scored AS (
+                SELECT vc.*, {string.Join(", ", visibleColumns)}
+                FROM honua.version_conflicts vc
+                JOIN unnest($2, $3) AS requested(layer_id, objectid)
+                  ON requested.layer_id = vc.layer_id AND requested.objectid = vc.objectid
+                WHERE vc.version_id = $1 AND vc.status = 0
+            )
+            SELECT EXISTS (SELECT 1 FROM scored WHERE NOT ({AllStoredImagesVisibleSql}))
+            """;
+
     // A resolution writes one of the three images over the caller's branch, so the caller must be allowed all of them.
     [RequiresPublishedLayerScope]
     private async Task EnsureConflictsWritableAsync(
@@ -178,16 +190,7 @@ internal sealed partial class PostgresVersionManager
         };
         var visible = ConflictImages.Select(image => $"({BuildConflictImageVisibleSql(filters, image, parameters)}) AS {image}_visible").ToArray();
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand($"""
-            WITH scored AS (
-                SELECT vc.*, {string.Join(", ", visible)}
-                FROM honua.version_conflicts vc
-                JOIN unnest($2, $3) AS requested(layer_id, objectid)
-                  ON requested.layer_id = vc.layer_id AND requested.objectid = vc.objectid
-                WHERE vc.version_id = $1 AND vc.status = 0
-            )
-            SELECT EXISTS (SELECT 1 FROM scored WHERE NOT ({AllStoredImagesVisibleSql}))
-            """, connection);
+        await using var command = new NpgsqlCommand(BuildAnyStoredImageHiddenSql(visible), connection);
         BindPositionalParameters(command, parameters);
         if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true)
         {

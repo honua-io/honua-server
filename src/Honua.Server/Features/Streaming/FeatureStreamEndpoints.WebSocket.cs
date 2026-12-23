@@ -1220,7 +1220,7 @@ internal static partial class FeatureStreamEndpoints
                 // When no serviceId was provided, look up the layer's primary service so
                 // the access policy check evaluates the service-level policy too.
                 var (layer, notNamed) = await ChooseStreamLayerAsync(
-                    context, (snapshot, service), layerId, cancellationToken).ConfigureAwait(false);
+                    context, new(snapshot, service, layerId), cancellationToken).ConfigureAwait(false);
                 if (layer is null)
                 {
                     return (null, service is null

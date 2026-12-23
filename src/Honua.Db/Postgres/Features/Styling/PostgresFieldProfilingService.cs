@@ -16,6 +16,13 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Styling;
 
+internal sealed record SecuredFeatureTable(
+    IAdoNetDatabaseConnectionProvider ConnectionProvider,
+    LayerReadSecurityResolver ReadSecurity,
+    string? SchemaName);
+
+internal readonly record struct ProfiledField(string Name, bool IsNumeric);
+
 internal sealed partial class PostgresFieldProfilingService : IFieldProfilingService
 {
     private const int MaxSampleValues = 20;
@@ -28,15 +35,13 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
     private readonly string _featuresTable;
 
     public PostgresFieldProfilingService(
-        IAdoNetDatabaseConnectionProvider connectionProvider,
-        ILogger<PostgresFieldProfilingService> logger,
-        LayerReadSecurityResolver readSecurity,
-        string? schemaName = null)
+        SecuredFeatureTable features,
+        ILogger<PostgresFieldProfilingService> logger)
     {
-        _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
+        _connectionProvider = features.ConnectionProvider;
         _logger = logger;
-        _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
-        _featuresTable = DatabaseSchema.GetFeaturesTableName(schemaName);
+        _readSecurity = features.ReadSecurity;
+        _featuresTable = DatabaseSchema.GetFeaturesTableName(features.SchemaName);
     }
 
     public async Task<IReadOnlyList<FieldProfile>> ProfileFieldsAsync(
@@ -113,7 +118,7 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         var isNumeric = field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
             or MetadataV2FieldType.Double or MetadataV2FieldType.Float or MetadataV2FieldType.Decimal;
 
-        var statsSql = BuildProfileStatsSql(_featuresTable, field.Name, isNumeric, sample.RowFilter);
+        var statsSql = BuildProfileStatsSql(_featuresTable, new ProfiledField(field.Name, isNumeric), sample.RowFilter);
 
         await using var statsCmd = new NpgsqlCommand(statsSql, connection);
         BindSample(statsCmd, sample);
@@ -228,8 +233,9 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
             """;
     }
 
-    internal static string BuildProfileStatsSql(string featuresTable, string fieldName, bool isNumeric, SqlFragment? rowFilter = null)
+    internal static string BuildProfileStatsSql(string featuresTable, ProfiledField field, SqlFragment? rowFilter = null)
     {
+        var (fieldName, isNumeric) = field;
         var textPath = DatabaseSchema.BuildJsonPath(fieldName);
         var jsonbPath = DatabaseSchema.BuildJsonbAccessor(fieldName);
 

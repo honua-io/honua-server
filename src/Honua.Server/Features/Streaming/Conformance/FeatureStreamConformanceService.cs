@@ -388,7 +388,6 @@ internal sealed class FeatureStreamConformanceService
             Srid: descriptor.Resource.ReadSrid() ?? 4326,
             RunIdField: options.RunIdField,
             LabelField: labelField,
-            Resource: descriptor.Resource,
             Publication: publication);
     }
 
@@ -787,7 +786,6 @@ internal sealed class FeatureStreamConformanceService
         int Srid,
         string RunIdField,
         string? LabelField,
-        MetadataV2Object Resource,
         MetadataV2Layer Publication);
 }
 

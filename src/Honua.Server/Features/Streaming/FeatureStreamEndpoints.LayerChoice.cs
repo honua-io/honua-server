@@ -45,15 +45,16 @@ internal static partial class FeatureStreamEndpoints
         return null;
     }
 
+    internal sealed record StreamLayerRequest(MetadataV2GraphSnapshot Snapshot, MetadataV2Service? Service, int LayerId);
+
     // Only a layer number within a named service says which layer is meant. A storage layer number is shared by every layer
     // of its dataset. When those show different rows it means the primary one.
     internal static async Task<(StreamLayerDescriptor? Layer, string? NotNamed)> ChooseStreamLayerAsync(
         HttpContext context,
-        (MetadataV2GraphSnapshot Snapshot, MetadataV2Service? Service) scope,
-        int layerId,
+        StreamLayerRequest request,
         CancellationToken cancellationToken)
     {
-        var (snapshot, service) = scope;
+        var (snapshot, service, layerId) = request;
         var layer = ResolveRequestedStreamLayer(snapshot, service, layerId);
         if (layer?.Publication is null || (service is not null && layer.PublicLayerId == layerId))
         {
@@ -72,7 +73,7 @@ internal static partial class FeatureStreamEndpoints
             return (null, null);
         }
 
-        var readable = await LayerValidationHelpers.FindReadableLayersAsync(context, snapshot, meant, cancellationToken).ConfigureAwait(false);
+        var readable = await LayerValidationHelpers.FindReadableLayersAsync(context, new(snapshot, meant), cancellationToken).ConfigureAwait(false);
         if (number.IsUndecidedFor(readable))
         {
             return (layer, service is null

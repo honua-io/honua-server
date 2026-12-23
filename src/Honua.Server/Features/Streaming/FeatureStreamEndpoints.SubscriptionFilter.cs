@@ -775,7 +775,7 @@ internal static partial class FeatureStreamEndpoints
     {
         var service = authContext.Service;
         var (layer, notNamed) = await ChooseStreamLayerAsync(
-            authContext.HttpContext, (authContext.Snapshot, service), id, authContext.HttpContext.RequestAborted).ConfigureAwait(false);
+            authContext.HttpContext, new(authContext.Snapshot, service, id), authContext.HttpContext.RequestAborted).ConfigureAwait(false);
         var refusal = layer is null
             ? service is null ? $"Layer {id} not found." : $"Layer {id} is not part of service '{service.Metadata.Name}'."
             : notNamed;

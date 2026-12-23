@@ -473,7 +473,7 @@ internal static partial class FeatureStreamEndpoints
 
         foreach (var layerId in layerIds)
         {
-            var descriptor = ResolveSnapshotLayer(graph, filter, service, layerId);
+            var descriptor = ResolveSnapshotLayer(new(graph, service, layerId), filter);
             if (descriptor is null)
             {
                 FeatureStreamLog.SnapshotUnservable(logger, layerId, "layer-not-in-catalog");
@@ -527,13 +527,9 @@ internal static partial class FeatureStreamEndpoints
     }
 
     // A subscribed layer that is gone is not replaced by another layer of its dataset.
-    private static StreamLayerDescriptor? ResolveSnapshotLayer(
-        MetadataV2GraphSnapshot graph,
-        StreamSubscriptionFilter filter,
-        MetadataV2Service? service,
-        int layerId)
-        => ResolveSubscribedLayer(graph, filter, layerId)
-            ?? (ResolveStreamLayer(graph, service, layerId) is { } layer && (filter.PublicationIds is null || layer.Publication is null)
+    private static StreamLayerDescriptor? ResolveSnapshotLayer(StreamLayerRequest request, StreamSubscriptionFilter filter)
+        => ResolveSubscribedLayer(request.Snapshot, filter, request.LayerId)
+            ?? (ResolveStreamLayer(request.Snapshot, request.Service, request.LayerId) is { } layer && (filter.PublicationIds is null || layer.Publication is null)
                 ? layer
                 : null);
 
@@ -675,7 +671,7 @@ internal static partial class FeatureStreamEndpoints
                 break;
             }
 
-            var descriptor = ResolveSnapshotLayer(graph, filter, service, layerId);
+            var descriptor = ResolveSnapshotLayer(new(graph, service, layerId), filter);
             if (descriptor is null)
             {
                 // The subscription filter authorized this layer at subscribe time; a

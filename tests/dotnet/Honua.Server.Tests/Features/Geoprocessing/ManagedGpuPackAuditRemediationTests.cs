@@ -749,7 +749,6 @@ public sealed class ManagedGpuPackAuditRemediationTests
                 Honua.Core.Features.Authorization.NullOperatorScopeAuthorizer.Instance,
                 NullLayerAccessAuthorizer.Instance,
                 new GeoprocessingLayerAccessGuard(new HttpContextAccessor(), null, logger),
-                new JobInputLayerBinder(NullLayerAccessAuthorizer.Instance, new HttpContextAccessor(), null),
                 new HttpContextAccessor(),
                 logger),
             new GeoprocessingJobDispatcher(

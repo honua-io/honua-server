@@ -143,15 +143,7 @@ internal static class McpErrorMapper
             }
         },
 
-        PublishedLayerNotNamedException layerNotNamed => new McpJsonRpcError
-        {
-            Code = JsonRpcInvalidParams,
-            Message = layerNotNamed.Message,
-            Data = new McpErrorData
-            {
-                Code = Codes.InvalidArgument
-            }
-        },
+        PublishedLayerNotNamedException layerNotNamed => InvalidArgument(layerNotNamed.Message),
 
         GeoprocessingValidationException validationEx => new McpJsonRpcError
         {
@@ -429,6 +421,13 @@ internal static class McpErrorMapper
             RequiresReauthentication = true
         }
     });
+
+    private static McpJsonRpcError InvalidArgument(string message) => new()
+    {
+        Code = JsonRpcInvalidParams,
+        Message = message,
+        Data = new McpErrorData { Code = Codes.InvalidArgument },
+    };
 
     public static McpJsonRpcError SessionPrincipalMismatch() => new()
     {

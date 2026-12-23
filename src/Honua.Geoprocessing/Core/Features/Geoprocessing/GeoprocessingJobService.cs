@@ -146,10 +146,6 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 // which denies layer-sourced plans rather than waving them through.
                 new GeoprocessingLayerAccessGuard(
                     httpContextAccessor ?? new HttpContextAccessor(), serviceScopeFactory, logger),
-                new JobInputLayerBinder(
-                    layerAccessAuthorizer ?? NullLayerAccessAuthorizer.Instance,
-                    httpContextAccessor ?? new HttpContextAccessor(),
-                    serviceScopeFactory),
                 httpContextAccessor ?? new HttpContextAccessor(),
                 logger,
                 principalMembershipSource),
@@ -288,7 +284,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         // guard additionally resolves the indirect dataset layer and returns source/dataset
         // pins that close the publication-to-dispatch TOCTOU window.
         var requestedPlan = plan;
-        plan = (await _authorizer.ResolveInputLayerNamesAsync(plan, _processCatalog, principal, cancellationToken)
+        plan = (await _authorizer.InputLayers.ResolveNamesAsync(plan, new(_processCatalog, principal), cancellationToken)
             .ConfigureAwait(false)).Plan;
         await _authorizer.EnsurePlanLayerAccessAsync(principal, plan, _processCatalog, cancellationToken)
             .ConfigureAwait(false);
@@ -791,9 +787,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         EnsurePlanExecutable(plan);
 
         var requestedPlan = plan;
-        var inputPlan = await _authorizer
-            .ResolveInputLayerNamesAsync(plan, processCatalog, authorizationPrincipal, cancellationToken)
-            .ConfigureAwait(false);
+        var inputPlan = await _authorizer.InputLayers
+            .ResolveNamesAsync(plan, new(processCatalog, authorizationPrincipal), cancellationToken).ConfigureAwait(false);
         plan = inputPlan.Plan;
 
         // Custom-code submissions are parameter-driven: the catalog step is only a
@@ -918,15 +913,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                     .ConfigureAwait(false);
             }
 
-            var inputLayers = await _authorizer
-                .ResolveGrantedInputLayersAsync(
-                    inputPlan with { Plan = plan }, processCatalog, authorizationPrincipal, resolvedSecurityContext, cancellationToken)
-                .ConfigureAwait(false);
-            if (inputLayers.Count > 0 || resolvedSecurityContext.InputLayers is not null)
-            {
-                resolvedSecurityContext = resolvedSecurityContext with { InputLayers = inputLayers };
-            }
-
+            resolvedSecurityContext = await _authorizer.InputLayers.RecordGrantedLayersAsync(
+                inputPlan with { Plan = plan }, new(processCatalog, authorizationPrincipal, resolvedSecurityContext), cancellationToken).ConfigureAwait(false);
             requestedPlan = JobInputLayerBinder.WithRequestedNames(plan, requestedPlan, processCatalog);
         }
         catch (GeoprocessingAuthorizationException ex)

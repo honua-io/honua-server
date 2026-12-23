@@ -94,7 +94,8 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
         var geoJsonWriter = new GeoJsonWriter();
 
         await foreach (var feature in UnsupportedWhereSelection.Explain(
-                ReadLayer(stream, snapshot, layerId, query, cancellationToken),
+                LayerDefinitionFilterScope.PushJobInputForStream(
+                    snapshot, layerId, () => stream.StreamFeaturesAsync(layerId, query, cancellationToken)),
                 query.SqlFilter is null ? request.Where : null,
                 cancellationToken)
             .ConfigureAwait(false))
@@ -121,15 +122,6 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
             };
         }
     }
-
-    private static IAsyncEnumerable<Feature> ReadLayer(
-        IStreamingFeatureStore stream,
-        MetadataV2GraphSnapshot? snapshot,
-        int layerId,
-        FeatureQuery query,
-        CancellationToken cancellationToken)
-        => LayerDefinitionFilterScope.PushJobInputForStream(
-            snapshot, layerId, () => stream.StreamFeaturesAsync(layerId, query, cancellationToken));
 
     private async Task<IStreamingFeatureStore> ResolveStreamAsync(
         MetadataV2GraphSnapshot snapshot,

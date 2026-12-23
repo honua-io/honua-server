@@ -129,13 +129,14 @@ internal static partial class LayerValidationHelpers
         return SelectTripleFromCandidates(snapshot, exactIndex.Count > 0 ? exactIndex : readableLayers, requiredProtocol);
     }
 
+    internal sealed record LayersToRead(MetadataV2GraphSnapshot Snapshot, List<MetadataV2Layer> Layers);
+
     internal static async Task<List<MetadataV2Layer>> FindReadableLayersAsync(
         HttpContext context,
-        MetadataV2GraphSnapshot snapshot,
-        List<MetadataV2Layer> layers,
+        LayersToRead candidates,
         CancellationToken cancellationToken)
         => await FilterAccessiblePublicationsAsync(
-            context, (snapshot, layers, AuthorizationOperation.Query), cancellationToken).ConfigureAwait(false);
+            context, (candidates.Snapshot, candidates.Layers, AuthorizationOperation.Query), cancellationToken).ConfigureAwait(false);
 
     // Whether the caller may read the dataset with this storage layer number through at least one of its layers.
     internal static async Task<LayerReadAccessResult> EvaluateAnyLayerReadAccessAsync(

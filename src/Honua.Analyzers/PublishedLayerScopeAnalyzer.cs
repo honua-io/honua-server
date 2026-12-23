@@ -171,15 +171,7 @@ public sealed class PublishedLayerScopeAnalyzer : DiagnosticAnalyzer
         SyntaxNode child = operation.Syntax;
         for (var node = child.Parent; node is not null && node is not TypeDeclarationSyntax; child = node, node = node.Parent)
         {
-            var scopeChange = node switch
-            {
-                BlockSyntax block => LastScopeChange(block.Statements, child, operation.SemanticModel),
-                SwitchSectionSyntax section => LastScopeChange(section.Statements, child, operation.SemanticModel),
-                UsingStatementSyntax statement when statement.Statement == child =>
-                    ScopeChange(statement.Expression, operation.SemanticModel)
-                    ?? ScopeChange(statement.Declaration, operation.SemanticModel),
-                _ => null
-            };
+            var scopeChange = ScopeChangeBefore(child, node, operation.SemanticModel);
 
             // The innermost scope is the one the call runs in, so clearing it undoes the scopes around it.
             if (scopeChange == false && !insideScope)
@@ -209,6 +201,16 @@ public sealed class PublishedLayerScopeAnalyzer : DiagnosticAnalyzer
 
         return insideScope;
     }
+
+    private static bool? ScopeChangeBefore(SyntaxNode child, SyntaxNode parent, SemanticModel? model)
+        => parent switch
+        {
+            BlockSyntax block => LastScopeChange(block.Statements, child, model),
+            SwitchSectionSyntax section => LastScopeChange(section.Statements, child, model),
+            UsingStatementSyntax statement when statement.Statement == child =>
+                ScopeChange(statement.Expression, model) ?? ScopeChange(statement.Declaration, model),
+            _ => null
+        };
 
     private static bool IsOpenedForPagedScope(IOperation operation)
         => operation.Syntax.Ancestors().FirstOrDefault(IsFunction)

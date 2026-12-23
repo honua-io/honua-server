@@ -77,7 +77,7 @@ public sealed class JobInputLayerBinderTests
         await using var services = Serve("colour = 'red'", otherFilter, primary: ["red"]);
         var plan = PlanOf("analytics.spatial-join", new Dictionary<string, string> { ["layerId"] = "red-service/0", ["joinLayerId"] = "5" });
 
-        var resolve = () => Binder(services).ResolveNamesAsync(plan, Catalog, Submitter, CancellationToken.None);
+        var resolve = () => Binder(services).ResolveNamesAsync(plan, new(Catalog, Submitter), CancellationToken.None);
 
         if (refused)
         {
@@ -103,7 +103,7 @@ public sealed class JobInputLayerBinderTests
 
     private static Task<IReadOnlyList<JobInputLayer>> GrantAsync(ServiceProvider services, AnalysisPlan plan, JobInputLayer[] named)
         => Binder(services).ResolveGrantedLayersAsync(
-            new JobInputPlan(plan, named), Catalog, Submitter, new JobSecurityContext("analyst", null, []), CancellationToken.None);
+            new JobInputPlan(plan, named), new(Catalog, Submitter, new JobSecurityContext("analyst", null, [])), CancellationToken.None);
 
     private static JobInputLayerBinder Binder(ServiceProvider services)
         => new(NullLayerAccessAuthorizer.Instance, new HttpContextAccessor(), services.GetRequiredService<IServiceScopeFactory>());
@@ -132,7 +132,23 @@ public sealed class JobInputLayerBinderTests
 
     private static ServiceProvider Serve(string redFilter, string blueFilter, string[] primary)
     {
-        var graph = new MetadataV2Graph
+        var metadata = Substitute.For<IMetadataV2GraphProvider>();
+        metadata.GetCurrentAsync(Arg.Any<CancellationToken>())
+            .ReturnsForAnyArgs(new MetadataV2GraphSnapshot(PublishTwice(redFilter, blueFilter, primary), "test", DateTimeOffset.UnixEpoch));
+        var datasets = Substitute.For<IEnrichmentDatasetResolver>();
+        datasets.ResolveAsync("boundaries", Arg.Any<CancellationToken>()).Returns(new EnrichmentDatasetDefinition(
+            "boundaries", "Boundaries", "boundary", DatasetNumber, "intersects", DistanceMeters: null, Attributes: ["name"],
+            Attribution: null, MinimumEdition: HonuaEdition.Pro, Source: "config"));
+        return new ServiceCollection()
+            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
+            .AddSingleton(metadata)
+            .AddSingleton(datasets)
+            .BuildServiceProvider();
+    }
+
+    private static MetadataV2Graph PublishTwice(string redFilter, string blueFilter, string[] primary)
+    {
+        return new MetadataV2Graph
         {
             Services = [Service("red"), Service("blue")],
             Resources =
@@ -159,19 +175,6 @@ public sealed class JobInputLayerBinderTests
             ],
             Publications = [Layer("red", redFilter), Layer("blue", blueFilter)],
         };
-        var metadata = Substitute.For<IMetadataV2GraphProvider>();
-        metadata.GetCurrentAsync(Arg.Any<CancellationToken>())
-            .ReturnsForAnyArgs(new MetadataV2GraphSnapshot(graph, "test", DateTimeOffset.UnixEpoch));
-        var datasets = Substitute.For<IEnrichmentDatasetResolver>();
-        datasets.ResolveAsync("boundaries", Arg.Any<CancellationToken>()).Returns(new EnrichmentDatasetDefinition(
-            "boundaries", "Boundaries", "boundary", DatasetNumber, "intersects", DistanceMeters: null, Attributes: ["name"],
-            Attribution: null, MinimumEdition: HonuaEdition.Pro, Source: "config"));
-        return new ServiceCollection()
-            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
-            .AddSingleton(metadata)
-            .AddSingleton(datasets)
-            .BuildServiceProvider();
-
         static MetadataV2Service Service(string name) => new()
         {
             Metadata = new MetadataV2ObjectMetadata { Id = $"{name}-service", Name = $"{name}-service" },
