@@ -220,6 +220,85 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         client.Should().BeEquivalentTo(expected, "applying every window must converge on the stored rows");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_RetryFromAnOlderGenerationWithALargeBacklog_ReportsOnlyTheGenerationItDelivered()
+    {
+        const long firstObjectId = 7_440_000_000;
+        var created = await CreateReplicaAsync("windowed-retry", "{\"xmin\":-70.1,\"ymin\":-55.1,\"xmax\":-69.1,\"ymax\":-54.1}");
+        var replicaId = created.GetProperty("replicaID").GetString()!;
+        var held = (await DrainAsync(replicaId, created.GetProperty("serverGen").GetInt64())).Cursor;
+
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -70.0, latitude: -55.0);
+        var expected = await ReadRowsAsync(firstObjectId, firstObjectId + 599);
+        await DrainAsync(replicaId, held);
+
+        // The client lost every one of those responses, so it asks again from the generation it still holds.
+        var retried = await DrainAsync(replicaId, held);
+
+        retried.Rows.Should().BeEquivalentTo(expected, "a retry must deliver every change after the acknowledged generation");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_UploadBetweenRetriedWindows_DoesNotReportAnUndeliveredGeneration()
+    {
+        _fixture.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Query", "Create", "Sync"]);
+        _fixture.UpdateV2ServiceMetadata(WebAppFixture.TestServiceId, capabilities: ["Query", "Create", "Sync"]);
+        var created = await CreateReplicaAsync("windowed-upload", "{\"xmin\":-60.1,\"ymin\":-55.1,\"xmax\":-59.1,\"ymax\":-54.1}");
+        var replicaId = created.GetProperty("replicaID").GetString()!;
+        var held = (await DrainAsync(replicaId, created.GetProperty("serverGen").GetInt64())).Cursor;
+        await InsertFeaturesAsync(7_470_000_000, count: 600, longitude: -60.0, latitude: -55.0);
+        await DrainAsync(replicaId, held);
+        var retriedWindow = (await DownloadAsync(replicaId, held)).GetProperty("serverGen").GetInt64();
+
+        var uploaded = await PostJsonAsync("synchronizeReplica", new
+        {
+            replicaID = replicaId,
+            syncDirection = "upload",
+            replicaServerGen = retriedWindow,
+            edits = "[{\"id\":0,\"adds\":[{\"attributes\":{\"name\":\"windowed-upload\"},\"geometry\":{\"x\":-59.5,\"y\":-54.5}}]}]",
+            f = "json"
+        });
+
+        uploaded.GetProperty("serverGen").GetInt64().Should().Be(retriedWindow);
+    }
+
+    private Task<JsonElement> CreateReplicaAsync(string replicaName, string geometry)
+        => PostJsonAsync("createReplica", new
+        {
+            replicaName,
+            layers = "0",
+            syncModel = "perReplica",
+            geometry,
+            geometryType = "esriGeometryEnvelope",
+            inSR = "4326",
+            f = "json"
+        });
+
+    private async Task<(long Cursor, Dictionary<long, (string? Name, double X, double Y)> Rows)> DrainAsync(string replicaId, long cursor)
+    {
+        var rows = new Dictionary<long, (string? Name, double X, double Y)>();
+        for (var window = 0; window < 40; window++)
+        {
+            var synced = await DownloadAsync(replicaId, cursor);
+            if (synced.GetProperty("edits")[0].TryGetProperty("addFeatures", out var addFeatures))
+            {
+                ApplyAdds(rows, addFeatures);
+            }
+
+            cursor = synced.GetProperty("serverGen").GetInt64();
+            if (!synced.TryGetProperty("exceededTransferLimit", out var flag) || !flag.GetBoolean())
+            {
+                return (cursor, rows);
+            }
+        }
+
+        throw new InvalidOperationException("The replica did not finish its download within 40 windows.");
+    }
+
     private static void ApplyAdds(Dictionary<long, (string? Name, double X, double Y)> client, JsonElement features)
     {
         foreach (var row in features.EnumerateArray().Select(ReadFeature))

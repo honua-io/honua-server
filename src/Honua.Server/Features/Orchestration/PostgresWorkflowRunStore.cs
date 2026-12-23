@@ -22,6 +22,8 @@ internal sealed class PostgresWorkflowRunStore(
     private readonly OperationLeases _leases = new(storage.Leases, "workflow-run:");
     private const string Columns = "run_id, workflow_id, active, created_at, expires_at, record";
     private const string Values = "@id, @workflow, @active, @created, now() + @retention, @record";
+    private const string Replacement = "workflow_id = excluded.workflow_id, active = excluded.active, "
+        + "created_at = excluded.created_at, expires_at = excluded.expires_at, record = excluded.record";
 
     public Task<bool> TryAcquireLeaseAsync(string operationId, string ownerId, TimeSpan leaseDuration, CancellationToken cancellationToken = default)
         => _leases.TryAcquireAsync(new LeaseClaim(operationId, ownerId), leaseDuration, cancellationToken);
@@ -32,9 +34,14 @@ internal sealed class PostgresWorkflowRunStore(
     public Task ReleaseLeaseAsync(string operationId, string ownerId, CancellationToken cancellationToken = default)
         => _leases.ReleaseAsync(new LeaseClaim(operationId, ownerId), cancellationToken);
 
+    // An expired run is invisible to every read, so its id is free even before the sweep deletes the row.
     public async Task<bool> TryCreateAsync(WorkflowRun run, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
     {
-        var created = await WriteAsync($"INSERT INTO {_runs} ({Columns}) VALUES ({Values}) ON CONFLICT (run_id) DO NOTHING",
+        var created = await WriteAsync($"""
+            INSERT INTO {_runs} AS stored ({Columns}) VALUES ({Values})
+            ON CONFLICT (run_id) DO UPDATE SET {Replacement}
+                WHERE NOT stored.active AND stored.expires_at <= now()
+            """,
             new RunWrite(run, ttl ?? retention.Value.WorkflowRuns), cancellationToken).ConfigureAwait(false);
         if (created)
         {
@@ -48,9 +55,7 @@ internal sealed class PostgresWorkflowRunStore(
     {
         await WriteAsync($"""
             INSERT INTO {_runs} ({Columns}) VALUES ({Values})
-            ON CONFLICT (run_id) DO UPDATE SET workflow_id = excluded.workflow_id,
-                active = excluded.active, created_at = excluded.created_at,
-                expires_at = excluded.expires_at, record = excluded.record
+            ON CONFLICT (run_id) DO UPDATE SET {Replacement}
             """, new RunWrite(run, ttl ?? retention.Value.WorkflowRuns), cancellationToken).ConfigureAwait(false);
         wake?.Wake();
     }

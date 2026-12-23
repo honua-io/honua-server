@@ -83,6 +83,13 @@ internal sealed partial class CoordinatedReleaseControlService(
             CoordinatedRelease = context
         };
 
+        var legacy = await TryReuseLegacyAsync(
+            effectiveIdempotencyKey, requestFingerprint, cancellationToken).ConfigureAwait(false);
+        if (legacy is not null)
+        {
+            return legacy;
+        }
+
         var created = await _workflowStore!.TryCreateAsync(operation, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!created)
         {
@@ -97,6 +104,27 @@ internal sealed partial class CoordinatedReleaseControlService(
         }
 
         return operation;
+    }
+
+    private async Task<WorkflowOperationRecord?> TryReuseLegacyAsync(
+        string effectiveIdempotencyKey,
+        string requestFingerprint,
+        CancellationToken cancellationToken)
+    {
+        var legacyId = MetadataReleaseControlService.CreateLegacyOperationId("coordinated-release", effectiveIdempotencyKey);
+        if (legacyId is null)
+        {
+            return null;
+        }
+
+        var legacy = await _workflowStore!.GetAsync(legacyId, cancellationToken).ConfigureAwait(false);
+        if (legacy is null)
+        {
+            return null;
+        }
+
+        EnsureMatchingIdempotentRequest(legacy, effectiveIdempotencyKey, requestFingerprint);
+        return legacy;
     }
 
     public async Task<WorkflowOperationRecord?> ApproveGateAsync(
@@ -218,7 +246,24 @@ internal sealed partial class CoordinatedReleaseControlService(
     {
         EnsureDurableStoreConfigured();
         var operationId = CreateOperationId(packageId, packageId);
-        return await _workflowStore!.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+        var current = await _workflowStore!.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+        if (current is not null)
+        {
+            return current;
+        }
+
+        var legacyId = MetadataReleaseControlService.CreateLegacyOperationId("coordinated-release", packageId);
+        if (legacyId is null)
+        {
+            return null;
+        }
+
+        var legacy = await _workflowStore.GetAsync(legacyId, cancellationToken).ConfigureAwait(false);
+        return legacy is not null
+            && legacy.Kind == WorkflowOperationKind.CoordinatedRelease
+            && string.Equals(legacy.CoordinatedRelease?.PackageId.Trim(), packageId.Trim(), StringComparison.Ordinal)
+                ? legacy
+                : null;
     }
 
     private static IReadOnlyList<CoordinatedReleaseStepState> BuildInitialLedger(

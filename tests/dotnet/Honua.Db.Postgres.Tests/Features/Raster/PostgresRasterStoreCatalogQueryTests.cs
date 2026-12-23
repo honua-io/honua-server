@@ -154,6 +154,53 @@ public sealed class PostgresRasterStoreCatalogQueryTests(PostgresFixture fixture
         }
     }
 
+    [IntegrationTest]
+    public async Task QueryCatalogAsync_ExactContainsAndWithin_MatchFilterToRasterSemantics()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreCatalogQueryTests));
+        try
+        {
+            await CreateIndexedRasterTableAsync(schema);
+            var inner = await InsertRasterAsync(schema, "inner", 2, 4);
+            var outer = await InsertRasterAsync(schema, "outer", -5, 15);
+            var store = CreateStore(schema);
+            var filterBox = BoxWkb((0, 0), (10, 10));
+
+            var containsPage = await store.QueryCatalogAsync(LayerId, new RasterCatalogQuery
+            {
+                SpatialPredicate = RasterCatalogSpatialPredicate.Create(
+                    0, 0, 10, 10, 4326, filterBox, RasterCatalogSpatialRelation.Contains),
+                Limit = 10,
+            });
+            var withinPage = await store.QueryCatalogAsync(LayerId, new RasterCatalogQuery
+            {
+                SpatialPredicate = RasterCatalogSpatialPredicate.Create(
+                    0, 0, 10, 10, 4326, filterBox, RasterCatalogSpatialRelation.Within),
+                Limit = 10,
+            });
+
+            containsPage.Rasters.Select(r => r.Id).Should().Equal(inner);
+            withinPage.Rasters.Select(r => r.Id).Should().Equal(outer);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private static byte[] BoxWkb((double X, double Y) min, (double X, double Y) max)
+    {
+        var factory = new NetTopologySuite.Geometries.GeometryFactory();
+        return new NetTopologySuite.IO.WKBWriter().Write(factory.CreatePolygon(
+        [
+            new NetTopologySuite.Geometries.Coordinate(min.X, min.Y),
+            new NetTopologySuite.Geometries.Coordinate(max.X, min.Y),
+            new NetTopologySuite.Geometries.Coordinate(max.X, max.Y),
+            new NetTopologySuite.Geometries.Coordinate(min.X, max.Y),
+            new NetTopologySuite.Geometries.Coordinate(min.X, min.Y),
+        ]));
+    }
+
     private static byte[] TriangleWkb((double X, double Y) a, (double X, double Y) b, (double X, double Y) c)
     {
         var factory = new NetTopologySuite.Geometries.GeometryFactory();

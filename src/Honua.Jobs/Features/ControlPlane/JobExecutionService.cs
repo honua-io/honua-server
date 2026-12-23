@@ -810,7 +810,7 @@ internal sealed partial class JobExecutionService : BackgroundService
         {
             await StopHeartbeatPumpAsync().ConfigureAwait(false);
             await TerminateJobAsync(new(operationId, workerId, ExecutionJobStatus.Failed,
-                "license expired"), CancellationToken.None).ConfigureAwait(false);
+                ExecutionJobCancellationHelper.LicenseExpiredError), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when (stoppingToken.IsCancellationRequested &&
             Volatile.Read(ref _drainDeadlineExpired) != 0 && !timeoutCts.IsCancellationRequested && ex is not OutOfMemoryException)
@@ -1218,7 +1218,8 @@ internal sealed partial class JobExecutionService : BackgroundService
             }
         };
 
-        return (final, effectiveStatus);
+        final = ExecutionJobCancellationHelper.KeepPolicyFailure(job, final);
+        return (final, final.Status);
     }
 
     private async Task AbandonJobAsync(
@@ -1261,6 +1262,7 @@ internal sealed partial class JobExecutionService : BackgroundService
                     ? [.. current.Warnings, CommittedCancellationWarning] : current.Warnings,
                 CurrentPhase = current.CommittedEffectReferences.Count > 0 ? "Cancelled after committed effects" : "Cancelled"
             };
+            cancelled = ExecutionJobCancellationHelper.KeepPolicyFailure(current, cancelled);
             if (!await jobStore.TrySetAsync(cancelled, cancellationToken: cancellationToken).ConfigureAwait(false))
             {
                 cancellationTokens.Remove(current.OperationId, workerId);

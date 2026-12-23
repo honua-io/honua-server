@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
@@ -58,6 +59,35 @@ public sealed class GeoprocessingResultPackageFactoryOutputTests
         artifact.Metadata.Should().ContainKey(RasterOutputArtifactMetadata.Unsupported)
             .WhoseValue.Should().Be("true");
         artifact.Metadata.Should().NotContainKey(RasterOutputArtifactMetadata.Staged);
+    }
+
+    [UnitTest]
+    public void Create_BufferAggregateJobWithStepInputs_CopiesReportParametersToArtifactMetadata()
+    {
+        var job = CreateSucceededJob("https://example.test/buffer.geojson") with
+        {
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                Backend = "local",
+                WorkloadName = "analytics.buffer-aggregate",
+                Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [ExecutionJobParameterKeys.GeoprocessingProcessDefinitions] = "analytics.buffer-aggregate",
+                    [$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.distance"] = "250",
+                    [$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.unit"] = "meters",
+                    [$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.dissolve"] = "true",
+                }
+            }
+        };
+
+        var package = GeoprocessingResultPackageFactory.Create(job, Substitute.For<IProcessCatalog>());
+
+        var artifact = package.Artifacts.Should().ContainSingle().Subject;
+        artifact.Metadata.Should().Contain("distance", "250");
+        artifact.Metadata.Should().Contain("unit", "meters");
+        artifact.Metadata.Should().Contain("dissolve", "true");
     }
 
     [UnitTest]

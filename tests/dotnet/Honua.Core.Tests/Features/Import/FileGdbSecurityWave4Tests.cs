@@ -109,13 +109,16 @@ public sealed class FileGdbSecurityWave4Tests
         File.WriteAllBytes(tablePath, synthetic);
 
         const int entrySize = 4;
-        var forgedIndex = new byte[16 + (1024 * entrySize)];
+        const int trailerOffset = 16 + (1024 * entrySize);
+        var forgedIndex = new byte[trailerOffset + 16];
         BinaryPrimitives.WriteInt32LittleEndian(forgedIndex.AsSpan(0, 4), 3);
         BinaryPrimitives.WriteInt32LittleEndian(forgedIndex.AsSpan(4, 4), 1);
         BinaryPrimitives.WriteInt32LittleEndian(forgedIndex.AsSpan(8, 4), 2);
         BinaryPrimitives.WriteInt32LittleEndian(forgedIndex.AsSpan(12, 4), entrySize);
         BinaryPrimitives.WriteInt32LittleEndian(forgedIndex.AsSpan(16, 4), tableLengthBefore);
         BinaryPrimitives.WriteInt32LittleEndian(forgedIndex.AsSpan(20, 4), tableLengthBefore + 4);
+        BinaryPrimitives.WriteInt32LittleEndian(forgedIndex.AsSpan(trailerOffset + 4, 4), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(forgedIndex.AsSpan(trailerOffset + 8, 4), 1);
         File.WriteAllBytes(indexPath, forgedIndex);
 
         using var reader = GdbTableReader.Open(tablePath);

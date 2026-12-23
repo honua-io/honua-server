@@ -94,6 +94,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var (service, publication, resource) = layer!.Value;
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
 
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -133,6 +134,15 @@ internal static partial class FeatureServerEndpoints
                 "Invalid bin parameter",
                 [$"Field '{binDefinition.Field}' does not exist on the layer."]);
         }
+
+        var canonicalBinField = ResolveSchemaFieldName(resource, binDefinition.Field);
+        binDefinition = binDefinition with
+        {
+            Field = canonicalBinField,
+            DateBin = binDefinition.DateBin is { } parsedDateBin
+                ? parsedDateBin with { BinField = canonicalBinField }
+                : null
+        };
 
         // Parse optional outStatistics
         var outStatsJson = GetValueString(values, "outStatistics");
@@ -344,6 +354,9 @@ internal static partial class FeatureServerEndpoints
                 fieldName,
                 StringComparison.OrdinalIgnoreCase);
     }
+
+    private static string ResolveSchemaFieldName(MetadataV2Object resource, string fieldName)
+        => resource.FindVisibleSchemaField(fieldName)?.Name ?? fieldName;
 
     private static bool TryValidateStatisticsFields(
         MetadataV2Object resource,
@@ -632,8 +645,6 @@ internal static partial class FeatureServerEndpoints
     private static bool TryParseDateBinForQueryBins(JsonElement element, out BinDefinition binDef, out string? error)
     {
         binDef = default;
-        error = null;
-
         var field = FeatureServerJsonMembers.ReadString(element, "field");
         if (string.IsNullOrWhiteSpace(field))
         {
@@ -641,56 +652,59 @@ internal static partial class FeatureServerEndpoints
             return false;
         }
 
-        // Parse inner bin definition (calendarBin or fixedBin)
-        string? calendarUnit = null;
-        TimeSpan? fixedInterval = null;
-
-        if (element.TryGetProperty("calendarBin", out var calEl) && calEl.ValueKind == JsonValueKind.Object)
+        var (parsedDateBin, parseError) = ParseDateBinInnerForQueryBins(element, field);
+        if (parseError is not null)
         {
-            var requestedUnit = FeatureServerJsonMembers.ReadString(calEl, "unit");
-            if (string.IsNullOrWhiteSpace(requestedUnit))
-            {
-                error = "dateBin.calendarBin.unit is required.";
-                return false;
-            }
-
-            (calendarUnit, var unitError) = NormalizeCalendarUnit(requestedUnit, "dateBin.calendarBin");
-            if (unitError is not null)
-            {
-                error = unitError;
-                return false;
-            }
-        }
-        else if (element.TryGetProperty("fixedBin", out var fixEl) && fixEl.ValueKind == JsonValueKind.Object)
-        {
-            // An omitted intervalUnit defaults to days; a present one must be valid.
-            var (interval, intervalError) = ParseFixedBinInterval(fixEl, "dateBin.fixedBin", defaultUnit: "days");
-            if (intervalError is not null)
-            {
-                error = intervalError;
-                return false;
-            }
-
-            fixedInterval = interval;
-        }
-        else
-        {
-            error = "dateBin must contain calendarBin or fixedBin.";
+            error = parseError;
             return false;
         }
 
+        error = null;
         binDef = new BinDefinition
         {
             Type = BinType.Date,
             Field = field,
-            DateBin = new DateBinDefinition
-            {
-                BinField = field,
-                CalendarUnit = calendarUnit,
-                FixedInterval = fixedInterval
-            }
+            DateBin = parsedDateBin
         };
         return true;
+    }
+
+    private static (DateBinDefinition? DateBin, string? Error) ParseDateBinInnerForQueryBins(JsonElement element, string field)
+    {
+        if (element.TryGetProperty("calendarBin", out var calEl) && calEl.ValueKind == JsonValueKind.Object)
+        {
+            if (ValidateCalendarBinMembers(calEl, "dateBin.calendarBin") is { } calendarMemberError)
+            {
+                return (null, calendarMemberError);
+            }
+
+            var requestedUnit = FeatureServerJsonMembers.ReadString(calEl, "unit");
+            if (string.IsNullOrWhiteSpace(requestedUnit))
+            {
+                return (null, "dateBin.calendarBin.unit is required.");
+            }
+
+            var (calendarUnit, unitError) = NormalizeCalendarUnit(requestedUnit, "dateBin.calendarBin");
+            return unitError is not null
+                ? (null, unitError)
+                : (new DateBinDefinition { BinField = field, CalendarUnit = calendarUnit }, null);
+        }
+
+        if (element.TryGetProperty("fixedBin", out var fixEl) && fixEl.ValueKind == JsonValueKind.Object)
+        {
+            var (interval, intervalError) = ParseFixedBinInterval(fixEl, "dateBin.fixedBin", defaultUnit: "days");
+            if (intervalError is not null)
+            {
+                return (null, intervalError);
+            }
+
+            var (origin, originError) = ParseFixedBinOrigin(fixEl, "dateBin.fixedBin");
+            return originError is not null
+                ? (null, originError)
+                : (new DateBinDefinition { BinField = field, FixedInterval = interval, FixedIntervalOrigin = origin }, null);
+        }
+
+        return (null, "dateBin must contain calendarBin or fixedBin.");
     }
 
     private static bool TryParseClassificationBin(JsonElement element, out BinDefinition binDef, out string? error)

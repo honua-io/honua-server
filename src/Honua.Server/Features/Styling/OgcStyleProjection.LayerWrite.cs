@@ -4,6 +4,9 @@
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Styling.Domain;
+using Honua.Infrastructure.Rendering;
+using Honua.Server.Features.Styling.Sld;
 
 namespace Honua.Server.Features.Styling;
 
@@ -62,18 +65,107 @@ internal sealed partial class OgcStyleProjection
             new LayerStyleDocument { LayerId = storageLayerId, MapLibreStyle = parsed, ExpectedVersion = options.ExpectedVersion },
             cancellationToken).ConfigureAwait(false);
 
+        var warnings = CombineWarnings(null, result.UnsupportedSymbolizers);
+
         return result.Status switch
         {
-            LayerStyleUpdateStatus.Updated => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null)
+            LayerStyleUpdateStatus.Updated => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null, warnings)
             {
                 StorageLayerId = storageLayerId,
             },
             LayerStyleUpdateStatus.NotFound => LayerNotFound(),
             LayerStyleUpdateStatus.PreconditionFailed => StaleWrite(),
-            _ => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, result.ErrorMessage ?? "MapLibre style is invalid.")
+            _ => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, result.ErrorMessage ?? "MapLibre style is invalid.", warnings)
         };
     }
 
     private static OgcStyleUpdateResult LayerNotFound() =>
         new(OgcStyleUpdateStatus.NotFound, "The layer no longer exists.");
+
+    private static string[]? CombineWarnings(
+        string[]? first,
+        IReadOnlyList<UnsupportedSymbolizerInfo>? second)
+    {
+        if (second is not { Count: > 0 })
+        {
+            return first;
+        }
+
+        var combined = new List<string>();
+        if (first is { Length: > 0 })
+        {
+            combined.AddRange(first);
+        }
+
+        foreach (var item in second)
+        {
+            var formatted = $"{item.Code} ({item.SymbolizerType}): {item.Guidance}";
+            if (!combined.Contains(formatted, StringComparer.Ordinal))
+            {
+                combined.Add(formatted);
+            }
+        }
+
+        return combined.Count == 0 ? null : combined.ToArray();
+    }
+
+    private static string[]? FormatSldDiagnostics(
+        List<string> skippedDiagnostics,
+        SldConversionDiagnostic[] exportDiagnostics)
+    {
+        if (skippedDiagnostics.Count == 0 && exportDiagnostics.Length == 0)
+        {
+            return null;
+        }
+
+        var formatted = new List<string>(skippedDiagnostics.Count + exportDiagnostics.Length);
+        formatted.AddRange(skippedDiagnostics);
+        foreach (var diagnostic in exportDiagnostics)
+        {
+            var scope = string.IsNullOrWhiteSpace(diagnostic.RuleName)
+                ? diagnostic.Construct
+                : $"{diagnostic.Construct} [{diagnostic.RuleName}]";
+            formatted.Add($"{diagnostic.Severity} ({scope}): {diagnostic.Message}");
+        }
+
+        return formatted.ToArray();
+    }
+
+    private static MapLibreStyleLayer[] DeserializeSupportedSldLayers(
+        JsonElement layersElement,
+        List<string> diagnostics)
+    {
+        var layers = new List<MapLibreStyleLayer>();
+        foreach (var layerElement in layersElement.EnumerateArray())
+        {
+            if (layerElement.ValueKind != JsonValueKind.Object
+                || !layerElement.TryGetProperty("type", out var typeElement)
+                || typeElement.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            try
+            {
+                var layer = JsonSerializer.Deserialize(
+                    layerElement.GetRawText(),
+                    MapLibreStyleJsonContext.Default.MapLibreStyleLayer);
+                if (layer is not null)
+                {
+                    layers.Add(layer);
+                }
+            }
+            catch (JsonException)
+            {
+                var layerId = layerElement.TryGetProperty("id", out var idElement)
+                    && idElement.ValueKind == JsonValueKind.String
+                    ? idElement.GetString()
+                    : null;
+                var label = string.IsNullOrWhiteSpace(layerId) ? "layer" : $"layer '{layerId}'";
+                diagnostics.Add($"Warning (MapLibreLayer): Skipped {label} because it could not be serialized to SLD.");
+            }
+        }
+
+        return [.. layers];
+    }
 }

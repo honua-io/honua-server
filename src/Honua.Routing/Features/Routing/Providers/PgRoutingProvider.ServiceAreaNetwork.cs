@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data.Common;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 
 namespace Honua.Routing.Features.Routing.Providers;
@@ -21,21 +22,15 @@ internal sealed partial class PgRoutingProvider
                 return false;
             }
 
+            if (!NetworkDatasetValidation.IsValidTableIdentifier(dataset.EdgeTable)
+                || !NetworkDatasetValidation.IsValidTableIdentifier(dataset.VertexTable))
+            {
+                return false;
+            }
+
             await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
-            return await session.QuerySingleOrDefaultAsync(
-                    """
-                    SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'pgr_drivingdistance')
-                        AND to_regclass(@edge_table) IS NOT NULL
-                        AND to_regclass(@vertex_table) IS NOT NULL
-                    """,
-                    static row => row.GetFieldValue<bool>(0),
-                    new Dictionary<string, object?>
-                    {
-                        ["edge_table"] = dataset.EdgeTable,
-                        ["vertex_table"] = dataset.VertexTable,
-                    },
-                    cancellationToken)
-                .ConfigureAwait(false);
+            return await HasNetworkSchemaAsync(session, dataset, cancellationToken).ConfigureAwait(false)
+                && await HasNetworkRowsAsync(session, dataset, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is DbException or InvalidOperationException)
         {
@@ -43,6 +38,37 @@ internal sealed partial class PgRoutingProvider
             return false;
         }
     }
+
+    private static Task<bool> HasNetworkSchemaAsync(
+        IDatabaseSession session,
+        NetworkDataset dataset,
+        CancellationToken cancellationToken)
+        => session.QuerySingleOrDefaultAsync(
+            """
+            SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'pgr_drivingdistance')
+                AND to_regclass(@edge_table) IS NOT NULL
+                AND to_regclass(@vertex_table) IS NOT NULL
+            """,
+            static row => row.GetFieldValue<bool>(0),
+            new Dictionary<string, object?>
+            {
+                ["edge_table"] = dataset.EdgeTable,
+                ["vertex_table"] = dataset.VertexTable,
+            },
+            cancellationToken);
+
+    private static Task<bool> HasNetworkRowsAsync(
+        IDatabaseSession session,
+        NetworkDataset dataset,
+        CancellationToken cancellationToken)
+        => session.QuerySingleOrDefaultAsync(
+            $"""
+            SELECT EXISTS (SELECT 1 FROM {dataset.EdgeTable})
+                AND EXISTS (SELECT 1 FROM {dataset.VertexTable})
+            """,
+            static row => row.GetFieldValue<bool>(0),
+            parameters: null,
+            cancellationToken);
 
     // A distance area weighs each edge by its geodesic length in meters and keeps the profile's
     // closed directions, which have a negative or null profile cost.

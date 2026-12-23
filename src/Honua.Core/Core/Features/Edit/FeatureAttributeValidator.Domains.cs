@@ -48,7 +48,13 @@ public static partial class FeatureAttributeValidator
         var (field, domain, codedValues) = check;
         if (string.Equals(domain.Type, "codedValue", StringComparison.OrdinalIgnoreCase))
         {
-            if (domain.CodedValues.Count == 0 || codedValues?.Matches(value) == true)
+            if (domain.CodedValues.Count == 0
+                || codedValues?.Matches(value) == true
+                || MatchesTemporalCode(field, domain, value)
+                || (field.Type == MetadataV2FieldType.Decimal
+                    && value is string exactText
+                    && ParseExactDecimal(exactText) is { } exactDecimal
+                    && codedValues?.MatchesDecimal(exactDecimal) == true))
             {
                 return null;
             }
@@ -58,6 +64,13 @@ public static partial class FeatureAttributeValidator
         return string.Equals(domain.Type, "range", StringComparison.OrdinalIgnoreCase)
             ? ValidateRange(field, value, domain) : null;
     }
+
+    // One instant has several spellings, and a value may be judged after it was put in canonical form.
+    private static bool MatchesTemporalCode(MetadataV2Field field, MetadataV2FieldDomain domain, object value)
+        => field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date &&
+           TryCanonicalizeTemporalValue(field.Type, value, AttributeValidationProfile.GeoServices) is { } canonical &&
+           domain.CodedValues.Any(coded => TryCanonicalizeTemporalValue(
+               field.Type, JsonElementConverter.ConvertToScalar(coded.Code), AttributeValidationProfile.GeoServices) == canonical);
 
     private static CompiledCodedValueDomain CompileCodedValues(MetadataV2FieldDomain domain)
         => CompiledCodedValueDomain.Build(domain.CodedValues);
@@ -111,16 +124,21 @@ public static partial class FeatureAttributeValidator
         }
         if (bound.ValueKind == JsonValueKind.String)
         {
-            try
-            {
-                return ExactAttributeValues.ParseDecimal(bound.GetString()!);
-            }
-            catch (Exception exception) when (exception is ArgumentException or ExactValueRangeException)
-            {
-                // The caller rejects unsupported decimal range metadata.
-            }
+            return ParseExactDecimal(bound.GetString()!);
         }
         return null;
+    }
+
+    internal static decimal? ParseExactDecimal(string text)
+    {
+        try
+        {
+            return ExactAttributeValues.ParseDecimal(text);
+        }
+        catch (Exception exception) when (exception is ArgumentException or ExactValueRangeException)
+        {
+            return null;
+        }
     }
 
     private static double? ReadRangeBound(JsonElement bound)

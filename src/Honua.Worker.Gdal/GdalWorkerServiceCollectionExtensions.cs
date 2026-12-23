@@ -315,6 +315,7 @@ internal static class GdalWorkerServiceCollectionExtensions
         services.Configure<JobWorkerOptions>(static options => options.MaxConcurrentJobs = 1);
         services.AddJobExecutionDependencies();
         services.AddHostedService<JobExecutionService>();
+        services.AddHostedService<JobWorkerPresenceAnnouncer>();
         services.AddHostedService<JobReconciliationService>();
 
         return services;

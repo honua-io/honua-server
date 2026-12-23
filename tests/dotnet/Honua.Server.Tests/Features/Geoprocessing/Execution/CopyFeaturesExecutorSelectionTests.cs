@@ -39,6 +39,27 @@ public sealed class CopyFeaturesExecutorSelectionTests
         result.IsRetryable.Should().BeFalse("a rejected selector fails the same way on every attempt");
     }
 
+    [UnitTest]
+    public async Task CopyFeatures_Succeeded_RecordsCommittedEffect()
+    {
+        var copier = Substitute.For<IFeatureLayerCopyService>();
+        copier.CopyAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<FeatureQuery>(), Arg.Any<string>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
+            .Returns(new FeatureLayerCopyResult(42, 7, 4326));
+        using var services = new ServiceCollection().AddSingleton(copier).BuildServiceProvider();
+        var options = Substitute.For<IOptionsMonitor<GeoprocessingExecutorOptions>>();
+        options.CurrentValue.Returns(new GeoprocessingExecutorOptions());
+        var executor = new CopyFeaturesExecutor(services.GetRequiredService<IServiceScopeFactory>(),
+            options, NullLogger<CopyFeaturesExecutor>.Instance);
+        var context = Substitute.For<IJobExecutionContext>();
+
+        var result = await executor.ExecuteAsync(Job(), context, CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        result.CompletedWithCommittedEffects.Should().BeTrue();
+        await context.Received(1).RecordCommittedEffectAsync(Arg.Any<string>(), CancellationToken.None);
+        await context.DidNotReceive().PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
     private static ExecutionJobRecord Job()
     {
         const string prefix = ExecutionJobParameterKeys.GeoprocessingStepInputPrefix + "0.";

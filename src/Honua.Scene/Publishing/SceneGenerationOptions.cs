@@ -21,5 +21,7 @@ internal sealed class SceneGenerationServerOptions
 
     public int InteriorSampleCount { get; set; } = 256;
 
+    public SceneBudgetOptions Budgets { get; set; } = new();
+
     public string GeneratorTag { get; set; } = "honua-3dtiles-generator/1.0";
 }

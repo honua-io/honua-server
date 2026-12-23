@@ -354,7 +354,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
             table, SchemaName: _schema, PrimaryKeyColumn: "id", GeometryColumn: "geom", StorageSrid: 4326,
             LayerDiscriminatorColumn: _layerDiscriminator.HasValue ? "id" : null, LayerDiscriminatorValue: _layerDiscriminator,
             ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "True" }),
-        connection: null, connectionEncryptionService: null,
+        connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null),
         preferSerialBoundedSpatialReads: reads == Reads.OnePass ? null : false)
         {
             ForceCustomPlanForPointViewports = _forceCustomPlanForPointViewports

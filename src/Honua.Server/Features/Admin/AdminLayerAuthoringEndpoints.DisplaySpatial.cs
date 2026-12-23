@@ -18,6 +18,11 @@ internal static partial class AdminLayerAuthoringEndpoints
         public string Detail { get; } = detail;
     }
 
+    private sealed class LayerConfigurationRefusedException(IResult refusal) : Exception
+    {
+        public IResult Refusal { get; } = refusal;
+    }
+
     private static Task<IResult> HandleGetDisplay(int storageLayerId, HttpContext context) =>
         ReadLayerConfigurationAsync(storageLayerId, context, resource => DisplayResponse(storageLayerId, resource));
 
@@ -58,6 +63,10 @@ internal static partial class AdminLayerAuthoringEndpoints
         return null;
     }
 
+    private static IResult ConcurrentChangeProblem(HttpContext context)
+        => ProblemDetailsHelpers.CreateAdminProblem(
+            context, 409, "The layer's metadata kept changing while it was being saved. Read it again and retry.");
+
     private static async Task<IResult?> WriteLayerConfigurationAsync(int storageLayerId, HttpContext context,
         Func<MetadataV2Object, MetadataV2Object> mutate)
     {
@@ -76,6 +85,14 @@ internal static partial class AdminLayerAuthoringEndpoints
         catch (LayerConfigurationValidationException exception)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, 400, exception.Detail);
+        }
+        catch (LayerConfigurationRefusedException exception)
+        {
+            return exception.Refusal;
+        }
+        catch (MetadataV2GraphConcurrencyException)
+        {
+            return ConcurrentChangeProblem(context);
         }
         var problem = TargetProblem(context, previewSnapshot, target);
         if (problem is not null)

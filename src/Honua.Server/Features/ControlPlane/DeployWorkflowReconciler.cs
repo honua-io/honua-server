@@ -57,18 +57,12 @@ internal sealed partial class DeployWorkflowReconciler(
             var cutover = await ((IDeployBackend)backend).PromoteAsync(operation, cancellationToken).ConfigureAwait(false);
             if (cutover.RollbackRecommended)
             {
-                var rollback = await ((IDeployBackend)backend).RollbackAsync(operation, cancellationToken).ConfigureAwait(false);
-                var status = rollback.Status is WorkflowOperationStatus.RollbackRequested or WorkflowOperationStatus.RolledBack
-                    ? rollback.Status : WorkflowOperationStatus.ManualInterventionRequired;
-                var recovering = operation with
+                var failed = operation with
                 {
-                    Status = status,
-                    CurrentPhase = rollback.Message ?? "Cutover failed; rollback requested.",
-                    UpdatedAt = DateTimeOffset.UtcNow,
-                    CompletedAt = status == WorkflowOperationStatus.ManualInterventionRequired ? DateTimeOffset.UtcNow : null,
+                    ErrorMessage = cutover.Message ?? "Cutover failed; rollback requested.",
                     Deploy = operation.Deploy! with { TrafficExposedAt = operation.Deploy.TrafficExposedAt ?? DateTimeOffset.UtcNow }
                 };
-                await workflowStore.TrySetAsync(recovering, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await RollBackFailedStepAsync(failed, (IDeployBackend)backend, cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -233,6 +227,11 @@ internal sealed partial class DeployWorkflowReconciler(
             return null;
         }
 
+        if (FindInterruptedSubmission(operation, backend) is { } resumable)
+        {
+            return await ResumeSubmissionAsync(operation, resumable, cancellationToken).ConfigureAwait(false);
+        }
+
         return await ObserveAndApplyDeploySignalsAsync(operation, backend, cancellationToken).ConfigureAwait(false);
     }
 
@@ -256,7 +255,7 @@ internal sealed partial class DeployWorkflowReconciler(
         IDeployBackend backend)
     {
         if (backend is ICheckpointedDeployBackend candidate &&
-            candidate.RequiresCheckpoint(operation) &&
+            (candidate.RequiresCheckpoint(operation) || operation.CurrentPhase == ICheckpointedDeployBackend.RampPhase) &&
             operation.Status != WorkflowOperationStatus.RollbackRequested &&
             operation.CurrentPhase is ICheckpointedDeployBackend.PendingPhase or
                 ICheckpointedDeployBackend.PreparingPhase or ICheckpointedDeployBackend.PreparedPhase or
@@ -326,14 +325,7 @@ internal sealed partial class DeployWorkflowReconciler(
             }
         };
 
-        if (operation.Status == WorkflowOperationStatus.Reconciling &&
-            operation.Deploy.Protection is { Phase: DeployProtectionPhase.Observing } &&
-            updated.Status != WorkflowOperationStatus.Failed)
-        {
-            updated = updated with { Status = WorkflowOperationStatus.Reconciling, CompletedAt = null };
-        }
-
-        return updated;
+        return PreserveActiveStatus(operation, updated);
     }
 
     private async Task MarkDeployReconciliationFailedAsync(
@@ -422,7 +414,7 @@ internal sealed partial class DeployWorkflowReconciler(
             or WorkflowOperationStatus.RolledBack
             or WorkflowOperationStatus.ManualInterventionRequired;
 
-    private static async Task<WorkflowOperationRecord> ApplyRollbackSignalsAsync(
+    private async Task<WorkflowOperationRecord> ApplyRollbackSignalsAsync(
         WorkflowOperationRecord previous,
         WorkflowOperationRecord current,
         IDeployBackend backend,
@@ -581,7 +573,8 @@ internal sealed partial class DeployWorkflowReconciler(
         }
 
         if (string.IsNullOrWhiteSpace(rollbackReason) ||
-            current.Status is WorkflowOperationStatus.RollbackRequested or WorkflowOperationStatus.RolledBack)
+            AwaitsProviderEvidence(current, previous) ||
+            current.Status == WorkflowOperationStatus.RolledBack)
         {
             return current;
         }
@@ -592,7 +585,13 @@ internal sealed partial class DeployWorkflowReconciler(
             return current;
         }
 
-        var rollbackObservation = await backend.RollbackAsync(current, cancellationToken).ConfigureAwait(false);
+        if (await ClaimRollbackRetryAsync(current, cancellationToken).ConfigureAwait(false) is not { } claimed)
+        {
+            return current;
+        }
+
+        current = claimed;
+        var rollbackObservation = await RequestProviderRollbackAsync(current, backend, cancellationToken).ConfigureAwait(false);
         var updatedAt = DateTimeOffset.UtcNow;
 
         // Failure-of-failure handling: a rollback that itself fails must not silently park the
@@ -612,9 +611,9 @@ internal sealed partial class DeployWorkflowReconciler(
         //     persistently-failing rollback still pages loudly rather than looping forever.
         //
         // Progress statuses (RollbackRequested/RolledBack) fall through to the success path below.
-        var rollbackTerminallyFailed = rollbackObservation.Status
+        var rollbackTerminallyFailed = !rollbackObservation.IsTransientFailure && rollbackObservation.Status
             is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired;
-        var rollbackInProgress = rollbackObservation.Status
+        var rollbackInProgress = !rollbackObservation.IsTransientFailure && rollbackObservation.Status
             is WorkflowOperationStatus.RollbackRequested or WorkflowOperationStatus.RolledBack;
         var rollbackTransientlyFailed = !rollbackTerminallyFailed && !rollbackInProgress;
 
@@ -623,9 +622,7 @@ internal sealed partial class DeployWorkflowReconciler(
             // Count this cycle's transient failure. The attempt budget is carried in the deploy spec
             // parameters (mirroring the telemetry breach-streak pattern) so it survives to the next
             // reconcile without a separate store. While there is retry budget remaining we keep the
-            // operation in a re-drivable non-terminal status (Reconciling) — the RollbackRequested
-            // guard above only short-circuits RollbackRequested/RolledBack, so Reconciling re-enters
-            // RollbackAsync next cycle and the transient blip self-heals.
+            // operation non-terminal with its attempt count, which re-enters RollbackAsync next cycle.
             var attempts = ReadRollbackAttempts(deploySpec) + 1;
             var budget = ResolveRollbackRetryBudget(deploySpec);
             var transientDetail = rollbackObservation.Message ?? rollbackReason;
@@ -636,7 +633,9 @@ internal sealed partial class DeployWorkflowReconciler(
             {
                 return current with
                 {
-                    Status = WorkflowOperationStatus.Reconciling,
+                    Status = current.Status == WorkflowOperationStatus.RollbackRequested
+                        ? WorkflowOperationStatus.RollbackRequested
+                        : WorkflowOperationStatus.Reconciling,
                     UpdatedAt = updatedAt,
                     CompletedAt = null,
                     ProviderOperationId = rollbackObservation.ProviderOperationId ?? current.ProviderOperationId,
@@ -759,7 +758,9 @@ internal sealed partial class DeployWorkflowReconciler(
             return current with { Deploy = WithoutProtection(WithoutRollbackAttempts(current.Deploy)) };
         }
 
-        if (observation.Status != WorkflowOperationStatus.RollbackRequested)
+        // The bound follows the preserved rollback intent, so a backend that keeps reporting a forward
+        // status cannot hold the operation open indefinitely.
+        if (current.Status != WorkflowOperationStatus.RollbackRequested)
         {
             return current;
         }
@@ -771,11 +772,17 @@ internal sealed partial class DeployWorkflowReconciler(
         var timeout = ResolveRollbackObservationTimeout(current.Deploy);
         if (now - startedAt < timeout)
         {
+            var isRetryable = string.Equals(
+                current.CurrentPhase,
+                DeployWorkflowService.RollbackSubmissionRetryablePhase,
+                StringComparison.Ordinal);
             return current with
             {
                 Deploy = deploy,
-                CurrentPhase = $"Rollback evidence remains incomplete and will be retried until the {timeout.TotalSeconds:0}-second observation timeout. {detail}",
-                ErrorMessage = null
+                CurrentPhase = isRetryable
+                    ? current.CurrentPhase
+                    : $"Rollback evidence remains incomplete and will be retried until the {timeout.TotalSeconds:0}-second observation timeout. {detail}",
+                ErrorMessage = isRetryable ? current.ErrorMessage : null
             };
         }
 
@@ -1034,7 +1041,7 @@ internal sealed partial class DeployWorkflowReconciler(
         return DefaultRollbackRetryBudget;
     }
 
-    private static DeployOperationSpec WithRollbackAttempts(DeployOperationSpec spec, int attempts)
+    internal static DeployOperationSpec WithRollbackAttempts(DeployOperationSpec spec, int attempts)
         => spec with
         {
             Parameters = new Dictionary<string, string>(spec.Parameters, StringComparer.Ordinal)
@@ -1064,7 +1071,7 @@ internal sealed partial class DeployWorkflowReconciler(
             }
         };
 
-    private static DeployOperationSpec WithoutRollbackAttempts(DeployOperationSpec spec)
+    internal static DeployOperationSpec WithoutRollbackAttempts(DeployOperationSpec spec)
     {
         if (!spec.Parameters.ContainsKey(RollbackTransientAttemptsParameterKey) &&
             !spec.Parameters.ContainsKey(RollbackObservationStartedAtParameterKey))
@@ -1183,7 +1190,8 @@ internal sealed partial class DeployWorkflowReconciler(
                 }
             };
             var rampedOperation = current with { Deploy = rampedSpec };
-            if (backend is ICheckpointedDeployBackend rampCheckpoint && rampCheckpoint.RequiresCheckpoint(current))
+            // A step saved before its provider call can be repeated when the outcome of that call is unknown.
+            if (backend is ICheckpointedDeployBackend)
             {
                 return rampedOperation with
                 {
