@@ -51,7 +51,8 @@ in the same order. `scripts/ci/check-migration-numbers.py` checks this.
 
 The statement rule reads SQL, not intent. An `UPDATE` that stores a value the previous release cannot
 parse, or a replaced function with different behaviour, passes it and can still break that release.
-Check those by hand; the previous-image check covers only the paths it exercises.
+Check those by hand; the previous-image check covers only the paths it exercises. The rule knows existing
+columns from `CREATE TABLE` and `ADD COLUMN` in earlier migrations, not from a rename, `LIKE` or a query.
 
 A contract marker is a claim too. The checks prove that the named migration was released, not that it
 replaced everything the contract step removes. The review of a contract step must confirm that.

@@ -440,13 +440,14 @@ CloudFormation before acting:
       still reach the tasks. List the revisions the stack created and the start of the failed update:
 
       ```bash
-      aws cloudformation describe-stack-events --region "$REGION" --stack-name "$STACK" --output text \
+      aws cloudformation describe-stack-events --region "$REGION" --stack-name "$STACK" --output json \
         --query "StackEvents[?PhysicalResourceId==StackId && ResourceStatus=='UPDATE_IN_PROGRESS'] | [0].Timestamp"
       aws cloudformation describe-stack-events --region "$REGION" --stack-name "$STACK" --output table \
         --query "StackEvents[?LogicalResourceId=='ServerTask' && (ResourceStatus=='CREATE_COMPLETE' || ResourceStatus=='UPDATE_COMPLETE')].[Timestamp,PhysicalResourceId]"
       ```
 
-      Set `TASK_DEFINITION` to the newest revision completed before that start. Its image must equal the
+      Set `TASK_DEFINITION` to the newest revision completed before that start. Stack events expire; if none
+      is old enough, look through `aws ecs list-task-definitions --sort DESC` instead. The revision's image must equal the
       snapshot's `honua:previous-image` tag; if not, stop and check the snapshot and the revision again.
       Set `TASK_COUNT` to the recorded desired count, or to the `EffectiveTaskMinimum` output if that is
       higher. `CLUSTER` and `SERVICE` are the physical IDs of the stack resources with those names.
