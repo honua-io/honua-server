@@ -322,6 +322,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             // A cancelled request may still have been granted, so the release does not wait for confirmation.
             targetLockRequested = true;
             await AcquireTargetLockAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false);
+            await DropTableAsync(connection, targetSchema, loadTableName, cancellationToken).ConfigureAwait(false);
             if (!request.OverwriteExisting &&
                 await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
             {
@@ -338,7 +339,6 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 };
             }
 
-            await DropTableAsync(connection, targetSchema, loadTableName, cancellationToken).ConfigureAwait(false);
             await CreateTableAsync(connection, targetSchema, loadTableName, fields, resource.GeometryType, srid, cancellationToken).ConfigureAwait(false);
             loadTableExists = true;
 

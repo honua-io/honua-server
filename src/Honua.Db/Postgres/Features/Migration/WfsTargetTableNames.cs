@@ -14,13 +14,22 @@ internal static class WfsTargetTableNames
     // Names come from every feature type of the source, not only the selected ones, so a type keeps its table
     // whichever types are imported with it.
     public static IReadOnlyDictionary<string, string> ByFeatureType(IEnumerable<string> featureTypeNames)
-        => featureTypeNames
+    {
+        var namesByTable = featureTypeNames
             .Distinct(StringComparer.Ordinal)
-            .GroupBy(OgcWfsImportService.BuildTableName, StringComparer.Ordinal)
-            .SelectMany(sharing => sharing.Count() == 1
-                ? sharing.Select(name => (Name: name, Table: sharing.Key))
-                : sharing.Select(name => (Name: name, Table: BuildQualifiedName(name))))
+            .ToLookup(OgcWfsImportService.BuildTableName, StringComparer.Ordinal);
+        var qualifiedNames = namesByTable
+            .Where(sharing => sharing.Count() > 1)
+            .SelectMany(sharing => sharing)
+            .Select(BuildQualifiedName)
+            .ToHashSet(StringComparer.Ordinal);
+
+        return namesByTable
+            .SelectMany(sharing => sharing.Select(name => (
+                Name: name,
+                Table: sharing.Count() > 1 || qualifiedNames.Contains(sharing.Key) ? BuildQualifiedName(name) : sharing.Key)))
             .ToDictionary(entry => entry.Name, entry => entry.Table, StringComparer.Ordinal);
+    }
 
     private static string BuildQualifiedName(string featureTypeName)
     {

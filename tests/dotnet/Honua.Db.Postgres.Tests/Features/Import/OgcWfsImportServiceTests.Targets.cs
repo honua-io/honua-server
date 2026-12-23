@@ -6,6 +6,7 @@ using System.Text;
 using System.Web;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -90,6 +91,45 @@ public sealed partial class OgcWfsImportServiceTests
         rerun.FeaturesCopied.Should().Be(2);
         (await ReadCityRowsAsync(schema.Name, "wfs_cities")).Select(row => row.Name).Should().Equal("Maui", "Lanai");
         (await FindTablesLikeAsync(schema.Name, "__honua_wfs_stage_%")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ImportFeaturesAsync_PlainNameEqualsAGeneratedName_EachTypeKeepsItsOwnTable()
+    {
+        var colliding = await DryRunTablesAsync("north:roads", "south:roads");
+        var lookalike = "other:" + colliding["north:roads"]["wfs_".Length..];
+
+        var tables = await DryRunTablesAsync("north:roads", "south:roads", lookalike);
+
+        tables.Values.Should().OnlyHaveUniqueItems();
+        tables["north:roads"].Should().Be(colliding["north:roads"]);
+
+        async Task<Dictionary<string, string>> DryRunTablesAsync(params string[] names)
+        {
+            var result = await ImportAsync(WithFeatureTypes(names), new NamedFeatureHandler(),
+                RequestInto("honua_data") with { DryRun = true, ApplyMode = false });
+            return result.FeatureTypes.ToDictionary(type => type.SourceName, type => type.TargetTable!);
+        }
+    }
+
+    [Fact]
+    public async Task ImportFeaturesAsync_SkippedRerun_DropsALeftoverStagingTable()
+    {
+        await using var schema = await CreateTemporarySchemaAsync("wfs_leftover");
+        var payload = BuildPointFeatureCollection(("Maui", 1, -156.33, 20.80));
+        await ImportAsync(BuildPointInventory(), new FakeWfsHandler(payload), RequestInto(schema.Name));
+        await using (var connection = await fixture.GetConnectionAsync())
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = $"CREATE TABLE {QuoteIdentifier(schema.Name)}.\"__honua_wfs_stage_wfs_cities\" (partial text); "
+                + ImportTableOwnership.MarkSql(schema.Name, "__honua_wfs_stage_wfs_cities");
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await ImportAsync(BuildPointInventory(), new FakeWfsHandler(payload), RequestInto(schema.Name));
+
+        (await FindTablesLikeAsync(schema.Name, "__honua_wfs_stage_%")).Should().BeEmpty();
+        (await ReadCityRowsAsync(schema.Name, "wfs_cities")).Should().ContainSingle();
     }
 
     [Fact]
