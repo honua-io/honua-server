@@ -133,7 +133,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
     [UnitTest]
     public async Task ObserveAsync_ZeroTaskCandidateWithZeroTraffic_WaitsBeyondReplacementGracePeriod()
     {
-        var parameters = CanaryParameters();
+        var parameters = StableServiceParameters(CanaryParameters());
         parameters[AwsEcsAlbDeployBackend.ServiceUnsettledSinceParameterKey] =
             DateTimeOffset.UtcNow.AddMinutes(-5).ToString("O", CultureInfo.InvariantCulture);
         parameters[AwsEcsAlbDeployBackend.TargetReplacementStartedAtParameterKey] =
@@ -162,7 +162,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
     [UnitTest]
     public async Task ObserveAsync_ZeroTaskCandidateWithUnhealthyTargetsPastLimit_RecommendsRollback()
     {
-        var parameters = CanaryParameters();
+        var parameters = StableServiceParameters(CanaryParameters());
         parameters[AwsEcsAlbDeployBackend.ServiceUnsettledSinceParameterKey] =
             DateTimeOffset.UtcNow.AddMinutes(-31).ToString("O", CultureInfo.InvariantCulture);
         var albClient = new StubAwsAlbClient { TargetHealth = OneUnhealthyTarget() };
@@ -182,7 +182,7 @@ public sealed partial class AwsEcsAlbDeployBackendTests
     [UnitTest]
     public async Task ObserveAsync_ZeroTaskCandidateHealthyButAlarmBlockedPastLimit_RecommendsRollback()
     {
-        var parameters = CanaryParameters();
+        var parameters = StableServiceParameters(CanaryParameters());
         parameters[AwsEcsAlbDeployBackend.ServiceUnsettledSinceParameterKey] =
             DateTimeOffset.UtcNow.AddMinutes(-31).ToString("O", CultureInfo.InvariantCulture);
         var albClient = new StubAwsAlbClient { TargetHealth = HealthyTargets(2) };

@@ -85,6 +85,7 @@ internal sealed partial class AwsEcsAlbDeployBackend
     private static bool ShouldObserveZeroTrafficTaskDefinition(
         WorkflowOperationRecord operation, AwsAlbWeightSummary albWeights, AwsEcsServiceState serviceState)
         => !ReleaseImageDigest.IsImmutable(operation.Deploy!.DesiredRevision) &&
+           DistinctStableService(operation.Deploy) is not null &&
            albWeights.MatchesExpectedShare(0) &&
            serviceState.DesiredCount > 0 &&
            operation.Status is WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling;
@@ -93,7 +94,9 @@ internal sealed partial class AwsEcsAlbDeployBackend
         ZeroTrafficObservationContext context, AwsAlbWeightSummary albWeights, CancellationToken cancellationToken)
     {
         var spec = context.Operation.Deploy!;
-        var zeroTrafficTaskDefinition = !ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && albWeights.MatchesExpectedShare(0);
+        var zeroTrafficTaskDefinition = !ReleaseImageDigest.IsImmutable(spec.DesiredRevision) &&
+            DistinctStableService(spec) is not null &&
+            albWeights.MatchesExpectedShare(0);
         var unsettled = new DeployObservation
         {
             Status = zeroTrafficTaskDefinition && spec.TrafficExposedAt is null
