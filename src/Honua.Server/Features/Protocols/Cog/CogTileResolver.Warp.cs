@@ -45,11 +45,16 @@ internal sealed partial class CogTileResolver
             return DescribeWarpedRefusal(serve, support);
         }
 
-        if (ResolveOutputTile(serve) is not { } output)
-        {
-            return LogTileNotFound(serve);
-        }
+        return ResolveOutputTile(serve) is { } output
+            ? await ReadWarpedTileAsync(serve, (output.TileSize, output.Extent, outputFormat), cancellationToken).ConfigureAwait(false)
+            : LogTileNotFound(serve);
+    }
 
+    private async ValueTask<CogStandaloneTileOutcome> ReadWarpedTileAsync(
+        PinnedServeRequest serve,
+        (int TileSize, RasterExtent Extent, CogTileOutputFormat Format) output,
+        CancellationToken cancellationToken)
+    {
         if (output.TileSize is not (256 or 512))
         {
             return new CogStandaloneTileOutcome
@@ -59,14 +64,14 @@ internal sealed partial class CogTileResolver
             };
         }
 
-        var result = await _warpedReader.ReadTileAsync(BuildWarpedRead(serve, output.TileSize), cancellationToken).ConfigureAwait(false);
+        var result = await _warpedReader!.ReadTileAsync(BuildWarpedRead(serve, output.TileSize), cancellationToken).ConfigureAwait(false);
         if (result.AdmissionDenial is not null || result.Failure is not null)
         {
             return new CogStandaloneTileOutcome { AdmissionDenial = result.AdmissionDenial, Failure = result.Failure, ObjectETag = serve.Pinned.ETag };
         }
 
         return result.Block is { } block
-            && CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, (outputFormat, output.Extent)) is { } encoded
+            && CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, (output.Format, output.Extent)) is { } encoded
             ? new CogStandaloneTileOutcome
             {
                 Tile = new RasterResult { Data = encoded.Data, ContentType = encoded.ContentType, Width = block.Width, Height = block.Height, Srid = output.Extent.Srid },

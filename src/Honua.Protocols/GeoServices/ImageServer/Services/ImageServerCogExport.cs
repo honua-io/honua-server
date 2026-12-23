@@ -175,7 +175,7 @@ internal static class ImageServerCogExport
     }
 
     private static SKImage? DecodeTileImage(TilePixels pixels, CogMetadata metadata)
-        => pixels.IsRaw
+        => pixels.Format == RasterFormat.Raw
             ? CreateImageFromRawSamples(pixels.Data, metadata)
             : SKImage.FromEncodedData(pixels.Data);
 
@@ -197,7 +197,7 @@ internal static class ImageServerCogExport
     // One grid tile of one COG; Order is the registration's position in store order.
     internal sealed record TileRead(int Order, CogRegistration Registration, TileAddress Tile);
 
-    internal sealed record TilePixels(byte[] Data, bool IsRaw);
+    internal sealed record TilePixels(byte[] Data, RasterFormat Format);
 
     // Reads tiles through the tile route's resolver. Each COG's first tile is read alone so its
     // metadata scan is cached before the rest are read in parallel. Format overrides the rendered
@@ -251,7 +251,7 @@ internal static class ImageServerCogExport
                     format = RasterFormat.PNG;
                 }
 
-                return result is { Data.Length: > 0 } found ? new TilePixels(found.Data, format == RasterFormat.Raw) : null;
+                return result is { Data.Length: > 0 } found ? new TilePixels(found.Data, format) : null;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
             {

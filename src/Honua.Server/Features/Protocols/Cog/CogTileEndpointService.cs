@@ -106,7 +106,7 @@ internal sealed class CogTileEndpointService
                 "Cloud COG serving requires an active raster.cloud-cog-serving entitlement.");
         }
 
-        return await ResolveAdmittedTileAsync(route, new AdmittedTileTarget(registration, routeCheck.TileMatrixSetId, routeCheck.Format, routeCheck.RenderSpec), cancellationToken)
+        return await ResolveAdmittedTileAsync(route, new AdmittedTileTarget(registration, routeCheck), cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -123,17 +123,14 @@ internal sealed class CogTileEndpointService
     private readonly record struct TileRouteValidation(
         string TileMatrixSetId,
         CogTileOutputFormat Format,
-        RasterRenderSpec? RenderSpec,
-        IResult? Error)
+        RasterRenderSpec? RenderSpec)
     {
-        public static TileRouteValidation Refused(IResult error) => new(string.Empty, default, null, error);
+        public IResult? Error { get; private init; }
+
+        public static TileRouteValidation Refused(IResult error) => new(string.Empty, default, null) { Error = error };
     }
 
-    private readonly record struct AdmittedTileTarget(
-        CogRegistration Registration,
-        string TileMatrixSetId,
-        CogTileOutputFormat OutputFormat,
-        RasterRenderSpec? RenderSpec);
+    private readonly record struct AdmittedTileTarget(CogRegistration Registration, TileRouteValidation Route);
 
     private async Task<IResult> ResolveAdmittedTileAsync(
         CogTileRouteInput route,
@@ -154,7 +151,7 @@ internal sealed class CogTileEndpointService
                 cancellationToken)
             .ConfigureAwait(false);
 
-        return await MapOutcomeToHttpResultAsync(route.Context, outcome, target.RenderSpec).ConfigureAwait(false);
+        return await MapOutcomeToHttpResultAsync(route.Context, outcome, target.Route.RenderSpec).ConfigureAwait(false);
     }
 
     private async Task<TileRouteValidation> ValidateTileRouteAsync(CogTileRouteInput route)
@@ -184,7 +181,7 @@ internal sealed class CogTileEndpointService
             return TileRouteValidation.Refused(StandardErrorHelpers.CreateBadRequest(route.Context, boundRender.Error!.Message));
         }
 
-        return new TileRouteValidation(tileMatrixSetId, outputFormat, boundRender.Spec, null);
+        return new TileRouteValidation(tileMatrixSetId, outputFormat, boundRender.Spec);
     }
 
     private static CogStandaloneTileRequest BuildTileRequest(
@@ -194,12 +191,12 @@ internal sealed class CogTileEndpointService
         return new CogStandaloneTileRequest
         {
             Registration = target.Registration,
-            TileMatrixSetId = target.TileMatrixSetId,
+            TileMatrixSetId = target.Route.TileMatrixSetId,
             Tile = new TileIndex(route.Z, route.X, route.Y),
-            OutputFormat = target.OutputFormat,
+            OutputFormat = target.Route.Format,
             TenantId = TenantScopeHelpers.ResolveRequestTenantId(route.Context),
             AsyncRequested = IsAsyncOptIn(route.Context),
-            RenderSpec = target.RenderSpec,
+            RenderSpec = target.Route.RenderSpec,
         };
     }
 

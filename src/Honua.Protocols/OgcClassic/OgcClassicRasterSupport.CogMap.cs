@@ -213,15 +213,9 @@ internal static partial class OgcClassicRasterSupport
 
         var target = new CogTileReadTarget(plan.Resolver, CreateCogMapLogger(context));
         await ReadRegisteredCogTilesAsync(target, reads, cancellationToken).ConfigureAwait(false);
-        if (target.Refusal is { } refused && CogTileRefusalHttpResults.TryCreate(context, refused.Lookup) is { } refusal)
+        if (DescribeUnreadableMap(context, target) is { } error)
         {
-            return new RasterMapRenderResult(null, refusal);
-        }
-
-        if (target.OnlyFailed)
-        {
-            return new RasterMapRenderResult(null, StandardErrorHelpers.CreateServiceUnavailable(
-                context, "The layer's COG imagery could not be read."));
+            return new RasterMapRenderResult(null, error);
         }
 
         return target.Tiles.IsEmpty
@@ -233,6 +227,19 @@ internal static partial class OgcClassicRasterSupport
                 Reads = reads,
                 Tiles = target.Tiles
             }), null);
+    }
+
+    // Null when the tiles that were read make a map, or when the files hold nothing here.
+    private static IResult? DescribeUnreadableMap(HttpContext context, CogTileReadTarget target)
+    {
+        if (target.Refusal is { } refused && CogTileRefusalHttpResults.TryCreate(context, refused.Lookup) is { } refusal)
+        {
+            return refusal;
+        }
+
+        return target.OnlyFailed
+            ? StandardErrorHelpers.CreateServiceUnavailable(context, "The layer's COG imagery could not be read.")
+            : null;
     }
 
     private static IResult CreateTooManyCogReadsError(HttpContext context) =>

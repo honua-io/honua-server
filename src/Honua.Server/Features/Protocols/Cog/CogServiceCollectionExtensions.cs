@@ -70,15 +70,8 @@ internal static class CogServiceCollectionExtensions
             })
             .ValidateOnStart();
 
-    private static void AddCogTileServing(IServiceCollection services)
+    private static void AddCogReprojection(IServiceCollection services)
     {
-        services.TryAddSingleton<RuntimeProfileAvailability>();
-        services.AddSingleton<NativeGeoprocessingWorkers>();
-        services.AddSingleton(sp => new CogUnsupportedProblemWriter(sp.GetRequiredService<NativeGeoprocessingWorkers>()));
-        services.AddScoped(sp => new CogRegistrationSourceCheck(
-            sp.GetServices<ICloudRangeReader>(),
-            sp.GetRequiredService<ICogMetadataReader>(),
-            sp.GetRequiredService<ILogger<CogRegistrationSourceCheck>>()));
         services.AddSingleton<CogControlGridCache>();
         services.AddScoped(sp => new CogControlGridTransformer(
             sp.GetService<ICoordinateTransformService>(),
@@ -89,6 +82,18 @@ internal static class CogServiceCollectionExtensions
             sp.GetRequiredService<ITileMatrixSetRegistry>(),
             sp.GetRequiredService<CogControlGridTransformer>(),
             sp.GetRequiredService<IOptions<RasterDynamicTilingOptions>>()));
+    }
+
+    private static void AddCogTileServing(IServiceCollection services)
+    {
+        services.TryAddSingleton<RuntimeProfileAvailability>();
+        services.AddSingleton<NativeGeoprocessingWorkers>();
+        services.AddSingleton(sp => new CogUnsupportedProblemWriter(sp.GetRequiredService<NativeGeoprocessingWorkers>()));
+        services.AddScoped(sp => new CogRegistrationSourceCheck(
+            sp.GetServices<ICloudRangeReader>(),
+            sp.GetRequiredService<ICogMetadataReader>(),
+            sp.GetRequiredService<ILogger<CogRegistrationSourceCheck>>()));
+        AddCogReprojection(services);
         services.AddScoped(sp => new CogTileResolver(new CogTileResolverDependencies
         {
             RangeReaders = sp.GetServices<ICloudRangeReader>(),

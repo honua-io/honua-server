@@ -256,11 +256,9 @@ internal sealed class ImageServerTileHandler
                 }
             }
 
-            var cogTile = await TryServeCogTileAsync(
-                (context, scope),
-                (snapshot, resolvedLayer.Publication),
-                new CogLayerTileRequest { LayerId = layerId, Level = level, Row = row, Col = col, Format = rasterFormat },
-                cancellationToken).ConfigureAwait(false);
+            var cogRequest = new CogLayerTileRequest { LayerId = layerId, Level = level, Row = row, Col = col, Format = rasterFormat };
+            var cogTile = await TryServeCogTileAsync((context, scope), (snapshot, resolvedLayer.Publication, cogRequest), cancellationToken)
+                .ConfigureAwait(false);
             if (cogTile is not null)
             {
                 return cogTile;
@@ -387,11 +385,9 @@ internal sealed class ImageServerTileHandler
 
             if (selectedRasters.Length == 0)
             {
-                var cogTile = await TryServeCogTileAsync(
-                    (context, scope),
-                    (snapshot, resolvedLayer.Publication),
-                    new CogLayerTileRequest { LayerId = layerId, TileMatrixSetId = grid.Id, Level = level, Row = row, Col = col, Format = rasterFormat },
-                    cancellationToken).ConfigureAwait(false);
+                var cogRequest = new CogLayerTileRequest { LayerId = layerId, TileMatrixSetId = grid.Id, Level = level, Row = row, Col = col, Format = rasterFormat };
+                var cogTile = await TryServeCogTileAsync((context, scope), (snapshot, resolvedLayer.Publication, cogRequest), cancellationToken)
+                    .ConfigureAwait(false);
                 if (cogTile is not null)
                 {
                     return cogTile;
@@ -523,8 +519,7 @@ internal sealed class ImageServerTileHandler
     // layer the publication is bound to, which is what COG registrations are keyed by.
     private async Task<IResult?> TryServeCogTileAsync(
         (HttpContext Context, HonuaTelemetryScope Scope) request,
-        (MetadataV2GraphSnapshot Snapshot, MetadataV2Layer Publication) layer,
-        CogLayerTileRequest tile,
+        (MetadataV2GraphSnapshot Snapshot, MetadataV2Layer Publication, CogLayerTileRequest Tile) layer,
         CancellationToken cancellationToken)
     {
         if (_cogTileResolver is null
@@ -544,7 +539,7 @@ internal sealed class ImageServerTileHandler
 
         using var heavyScope = heavyLease;
         var lookup = await _cogTileResolver
-            .GetTileForLayerAsync(tile with { LayerId = storageLayerId }, cancellationToken)
+            .GetTileForLayerAsync(layer.Tile with { LayerId = storageLayerId }, cancellationToken)
             .ConfigureAwait(false);
         if (lookup.EditionGateHit)
         {
@@ -557,7 +552,7 @@ internal sealed class ImageServerTileHandler
             return CogTileRefusalHttpResults.TryCreate(request.Context, lookup);
         }
 
-        ImageServerLog.ImageTileGenerated(_logger, tile.LayerId, result.Data.Length);
+        ImageServerLog.ImageTileGenerated(_logger, layer.Tile.LayerId, result.Data.Length);
         request.Scope.SetSuccess(1);
         return Results.File(result.Data, result.ContentType, enableRangeProcessing: true);
     }

@@ -342,11 +342,17 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             return new CogStandaloneTileOutcome { SupportFailure = support, ObjectETag = serve.Pinned.ETag };
         }
 
-        if (ResolveTileSource(metadata, serve.Request.Tile) is not { } source)
-        {
-            return await TryServeWarpedTileAsync(serve, cancellationToken).ConfigureAwait(false);
-        }
+        return ResolveTileSource(metadata, serve.Request.Tile) is { } source
+            ? await ServeStoredTileAsync(reader, (serve, source), cancellationToken).ConfigureAwait(false)
+            : await TryServeWarpedTileAsync(serve, cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task<CogStandaloneTileOutcome> ServeStoredTileAsync(
+        ICloudRangeReader reader,
+        (PinnedServeRequest Serve, CogTileSource Source) stored,
+        CancellationToken cancellationToken)
+    {
+        var (serve, source) = stored;
         var spec = new TileReadSpec(serve.Request, serve.Pinned, source);
         if (TryGetValidatedTileRange(spec) is not { } range)
         {

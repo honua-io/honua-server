@@ -140,19 +140,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         CancellationToken cancellationToken)
     {
         var levelState = new IfdLevelState();
-        foreach (var entry in context.Entries)
-        {
-            if (context.LevelIndex == 0)
-            {
-                var target = new BaseLevelEntry { Entry = entry, Level = levelState, Base = context.BaseState };
-                await ApplyBaseLevelEntryAsync(source, target, cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                var target = new OverviewLevelEntry { Entry = entry, Level = levelState };
-                await ApplyOverviewLevelEntryAsync(source, target, cancellationToken).ConfigureAwait(false);
-            }
-        }
+        await ApplyLevelEntriesAsync(source, (context, levelState), cancellationToken).ConfigureAwait(false);
 
         if (context.LevelIndex == 0)
         {
@@ -174,6 +162,27 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             TileHeight = levelState.TileHeight,
             Compression = TiffConstants.GetCompressionName(levelState.Compression),
         };
+    }
+
+    private static async Task ApplyLevelEntriesAsync(
+        HeaderSliceReader source,
+        (LevelParseContext Context, IfdLevelState State) level,
+        CancellationToken cancellationToken)
+    {
+        var (context, levelState) = level;
+        foreach (var entry in context.Entries)
+        {
+            if (context.LevelIndex == 0)
+            {
+                var target = new BaseLevelEntry { Entry = entry, Level = levelState, Base = context.BaseState };
+                await ApplyBaseLevelEntryAsync(source, target, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var target = new OverviewLevelEntry { Entry = entry, Level = levelState };
+                await ApplyOverviewLevelEntryAsync(source, target, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     private static async Task ApplyOverviewLevelEntryAsync(
