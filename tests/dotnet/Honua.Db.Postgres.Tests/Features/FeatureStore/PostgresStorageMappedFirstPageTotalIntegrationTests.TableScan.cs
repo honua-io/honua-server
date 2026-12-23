@@ -112,8 +112,8 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await fixture.ExecuteAsync($"""
             ALTER TABLE {_schema}.points ALTER COLUMN name DROP NOT NULL;
             UPDATE {_schema}.points SET name = NULL WHERE id > 100;
-            CREATE INDEX ON {_schema}.points (name);
             """);
+        await IndexNamesAsync("points_name");
         var reader = await CreateSkippingReaderOfSeededPointsAsync();
 
         (await reader.QueryAsync(1, LaterPage)).TotalCount.Should().Be(ManyPoints);
@@ -164,6 +164,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     [InlineData("not vacuumed")]
     [InlineData("smaller index on two columns")]
     [InlineData("inherited")]
+    [InlineData("narrower than its index")]
     public async Task QueryAsync_TableASkipWouldNotHelp_KeepsThePlainCount(string reason)
     {
         await SeedManyPointsAsync();
@@ -171,6 +172,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         {
             "not vacuumed" => $"ALTER TABLE {_schema}.points SET (autovacuum_enabled = false);",
             "inherited" => $"CREATE TABLE {_schema}.child_points () INHERITS ({_schema}.points);",
+            "narrower than its index" => $"UPDATE {_schema}.points SET name = '';",
             _ => $"""
                 UPDATE {_schema}.points SET name = 'same';
                 CREATE INDEX ON {_schema}.points (name, name);
@@ -236,6 +238,13 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         }
 
         Assert.Fail("VACUUM did not mark every page of the table visible.");
+    }
+
+    // PostgreSQL does not yet use an index built over row versions that an older transaction can still see.
+    private async Task IndexNamesAsync(string index)
+    {
+        await VacuumPointsAsync();
+        await fixture.ExecuteAsync($"CREATE INDEX {index} ON {_schema}.points (name);");
     }
 
     private async Task ReadUntilSkippingAsync(PostgresStorageMappedFeatureReader reader)

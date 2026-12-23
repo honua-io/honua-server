@@ -83,11 +83,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_count");
-        var total = sql.RemembersTableTotal
-            ? await ReadTableTotalAsync(connection, readRequest, options.CancellationToken).ConfigureAwait(false)
-            : Convert.ToInt64(
-                await ExecuteScalarWithPlanHealAsync(readRequest, options.CancellationToken).ConfigureAwait(false),
-                CultureInfo.InvariantCulture);
+        if (sql.RemembersTableTotal)
+        {
+            var counted = await ReadTableTotalAsync(connection, readRequest, options.CancellationToken).ConfigureAwait(false);
+            RememberLastTotal(query, counted.Basis is null ? null : counted.Total);
+            return counted.Total;
+        }
+
+        var result = await ExecuteScalarWithPlanHealAsync(readRequest, options.CancellationToken).ConfigureAwait(false);
+        var total = Convert.ToInt64(result, CultureInfo.InvariantCulture);
         RememberLastTotal(query, total);
         return total;
     }

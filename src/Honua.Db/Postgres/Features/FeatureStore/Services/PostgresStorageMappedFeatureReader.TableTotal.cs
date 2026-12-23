@@ -157,7 +157,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private bool SawSameSnapshotBefore(string session)
     {
         var snapshot = session[(session.IndexOf(' ', StringComparison.Ordinal) + 1)..];
-        var table = string.Create(CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}");
+        var table = TableKey;
         var seen = CountedSnapshots.TryGetValue(table, out var counted) && counted.Snapshot == snapshot;
         CountedSnapshots[table] = new CountedSnapshot { Snapshot = snapshot, SeenAt = Environment.TickCount64 };
         DropExpired(CountedSnapshots, static known => known.SeenAt, CountedSnapshotLifetime);
@@ -186,7 +186,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             connection, new CountedTable(basis, session.MatchedTotal.GetValueOrDefault()), cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<long> ReadTableTotalAsync(
+    private async Task<CountedTable> ReadTableTotalAsync(
         NpgsqlConnectionLease connection, CachedPlanReadRequest request, CancellationToken cancellationToken)
     {
         CountedTable counted;
@@ -202,6 +202,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         await RememberTableTotalAsync(connection, counted, cancellationToken).ConfigureAwait(false);
-        return counted.Total;
+        return counted;
     }
 }

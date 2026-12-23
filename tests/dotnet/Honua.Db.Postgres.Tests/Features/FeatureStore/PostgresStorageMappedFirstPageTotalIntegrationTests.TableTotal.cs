@@ -244,9 +244,10 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         (await RememberedTotalAsync(table)).Should().BeNull();
     }
 
+    // The names are wide enough for PostgreSQL to count the rows through an index.
     private Task SeedManyPointsAsync() => fixture.ExecuteAsync($"""
         INSERT INTO {_schema}.points (id, name)
-            SELECT 100000 + n, 'more ' || n FROM generate_series(1, {ManyRows}) AS n;
+            SELECT 100000 + n, rpad('more ' || n, 200, '.') FROM generate_series(1, {ManyRows}) AS n;
         """);
 
     private string QualifiedName(string table) => $"\"{_schema}\".\"{table}\"";

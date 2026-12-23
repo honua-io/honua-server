@@ -2,10 +2,13 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Data;
 using System.Globalization;
+using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -17,110 +20,156 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 // no row follows the skipped ones the statement counts the whole table instead.
 internal sealed partial class PostgresStorageMappedFeatureReader
 {
-    // Below this the saving is smaller than the cost of planning the longer statement.
+    // Near this size the rest of the request outweighs what a cheaper scan can save.
     internal const int MinSkippingTableRows = 10_000;
-
-    // OFFSET rules out the parallel scan that PostgreSQL's default costs begin to prefer near this size.
-    internal const int MaxSkippingTableRows = 150_000;
 
     // One row in this many is counted after the skipped ones, so the total can shrink that much
     // before a statement has to scan twice.
     private const int CountedTailShare = 100;
 
-    // Short, because a table's visibility map and index sizes change with every vacuum.
-    private static readonly TimeSpan CountingColumnsLifetime = TimeSpan.FromMinutes(1);
+    // An older total is likelier to exceed the rows left, which would make the statement scan twice.
+    internal static readonly TimeSpan LastTotalLifetime = TimeSpan.FromMinutes(5);
 
-    private static readonly TimeSpan LastTotalLifetime = TimeSpan.FromMinutes(5);
+    // Short, because the plan of a count changes with every vacuum.
+    private static readonly TimeSpan CountingColumnLifetime = TimeSpan.FromMinutes(1);
 
-    private static readonly ConcurrentDictionary<string, CountingColumns> KnownCountingColumns = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, CountingColumn> CountingColumns = new(StringComparer.Ordinal);
+
+    private static readonly ConcurrentDictionary<string, byte> CountingColumnProbes = new(StringComparer.Ordinal);
 
     private static readonly ConcurrentDictionary<string, LastTotal> LastTotals = new(StringComparer.Ordinal);
 
-    // The columns of the smallest index, which is the one PostgreSQL reads to count a vacuumed table.
-    // Reading a column costs more than it saves through a larger index, or from the table itself
-    // when too few pages are known to be visible.
-    private const string CountingColumnsSql = """
+    // A geometry index can answer COUNT(*) from the index alone but cannot return the geometry.
+    private const string SingleColumnOfIndexSql = """
         SELECT a.attname::pg_catalog.text
-        FROM (
-            SELECT i.indrelid, i.indnatts, i.indkey[0] AS attnum, x.relpages, pg_catalog.min(x.relpages) OVER () AS smallest
-            FROM pg_catalog.pg_index i
-            JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
-            JOIN pg_catalog.pg_am m ON m.oid = x.relam
-            JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
-            WHERE i.indrelid = pg_catalog.to_regclass($1)
-              AND m.amname = 'btree' AND i.indisvalid AND i.indisready AND i.indpred IS NULL
-              AND t.relkind = 'r' AND NOT t.relhassubclass AND t.relallvisible >= 0.9 * t.relpages
-        ) AS usable
-        JOIN pg_catalog.pg_attribute a ON a.attrelid = usable.indrelid AND a.attnum = usable.attnum
-        WHERE usable.indnatts = 1 AND usable.relpages = usable.smallest
-        ORDER BY a.attnum
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
+        JOIN pg_catalog.pg_am m ON m.oid = x.relam
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+        WHERE i.indrelid = pg_catalog.to_regclass($1) AND x.relname = $2 AND m.amname = 'btree' AND i.indnatts = 1
         """;
 
-    private readonly record struct CountingColumns
-    {
-        public required string[] Quoted { get; init; }
-
-        public required long CheckedAt { get; init; }
-    }
+    private readonly record struct CountingColumn(string? Quoted, long CheckedAt);
 
     private readonly record struct LastTotal(long Rows, long SeenAt);
 
     private readonly record struct SkippedRows(string Column, long Rows);
 
-    private string TotalKey => string.Create(CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}");
+    private string TableKey => string.Create(CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}");
 
-    private void RememberLastTotal(FeatureQuery query, long rows)
+    // A total the session remembered needed no scan, so the next statement is not prepared for one either.
+    private void RememberLastTotal(FeatureQuery query, long? scannedRows)
     {
         if (query.Distinct || !IsWholeTable(query))
         {
             return;
         }
 
-        LastTotals[TotalKey] = new LastTotal(rows, Environment.TickCount64);
+        if (scannedRows is not { } rows)
+        {
+            LastTotals.TryRemove(TableKey, out _);
+            return;
+        }
+
+        LastTotals[TableKey] = new LastTotal(rows, Environment.TickCount64);
         DropExpired(LastTotals, static last => last.SeenAt, LastTotalLifetime);
     }
 
-    private long? RowsToSkip() =>
-        LastTotals.TryGetValue(TotalKey, out var last) && last.Rows is >= MinSkippingTableRows and <= MaxSkippingTableRows
-            ? last.Rows - (last.Rows / CountedTailShare)
-            : null;
+    internal static long? RowsToSkip(long lastTotal, TimeSpan age) =>
+        lastTotal >= MinSkippingTableRows && age < LastTotalLifetime ? lastTotal - (lastTotal / CountedTailShare) : null;
 
     private async Task<SkippedRows?> FindSkippedRowsAsync(
         NpgsqlConnectionLease connection, FeatureQuery query, CancellationToken cancellationToken)
     {
-        if (connection.Transaction is not null || query.Distinct || !IsWholeTable(query) || RowsToSkip() is not { } rows)
+        // A failed probe would abort a caller's transaction.
+        if (connection.Transaction is not null || System.Transactions.Transaction.Current is not null ||
+            query.Distinct || !IsWholeTable(query) || !LastTotals.TryGetValue(TableKey, out var last) ||
+            RowsToSkip(last.Rows, TimeSpan.FromMilliseconds(Environment.TickCount64 - last.SeenAt)) is not { } rows)
         {
             return null;
         }
 
         // Only a column the page reads as well. A count must not need a privilege or a column its page does not.
-        var pageColumns = BuildPageColumns(new SqlBuilder(), query).Names;
-        var indexed = await ReadCountingColumnsAsync(connection, cancellationToken).ConfigureAwait(false);
-        return Array.Find(indexed, pageColumns.Contains) is { } column ? new SkippedRows(column, rows) : null;
+        return await FindCountingColumnAsync(connection, cancellationToken).ConfigureAwait(false) is { } column &&
+            BuildPageColumns(new SqlBuilder(), query).Names.Contains(column)
+                ? new SkippedRows(column, rows)
+                : null;
     }
 
-    private async Task<string[]> ReadCountingColumnsAsync(NpgsqlConnectionLease connection, CancellationToken cancellationToken)
+    // One request at a time refreshes what is known. The others use it as it is.
+    private async Task<string?> FindCountingColumnAsync(NpgsqlConnectionLease connection, CancellationToken cancellationToken)
     {
-        var now = Environment.TickCount64;
-        if (KnownCountingColumns.TryGetValue(TotalKey, out var known) && now - known.CheckedAt < CountingColumnsLifetime.TotalMilliseconds)
+        var table = TableKey;
+        var isKnown = CountingColumns.TryGetValue(table, out var known);
+        if ((isKnown && Environment.TickCount64 - known.CheckedAt < CountingColumnLifetime.TotalMilliseconds) ||
+            !CountingColumnProbes.TryAdd(table, 0))
         {
             return known.Quoted;
         }
 
-        await using var command = new NpgsqlCommand(CountingColumnsSql, connection.Connection);
-        command.Parameters.AddWithValue(_qualifiedTableName);
-        var columns = new List<string>();
-        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        try
         {
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                columns.Add(SqlIdentifier.QuoteIdentifier(reader.GetString(0)));
-            }
+            var column = await TryReadCountingColumnAsync(connection.Connection, cancellationToken).ConfigureAwait(false);
+            CountingColumns[table] = new CountingColumn(column, Environment.TickCount64);
+            DropExpired(CountingColumns, static probe => probe.CheckedAt, CountingColumnLifetime);
+            return column;
+        }
+        finally
+        {
+            CountingColumnProbes.TryRemove(table, out _);
+        }
+    }
+
+    // The plain count needs no probe, so failing to read one must not fail the read. A caller that
+    // goes on to use a broken session still has to learn why it broke.
+    private async Task<string?> TryReadCountingColumnAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ReadCountingColumnAsync(connection, cancellationToken).ConfigureAwait(false);
+        }
+        catch (NpgsqlException error) when (
+            !cancellationToken.IsCancellationRequested && connection.FullState == ConnectionState.Open)
+        {
+            LogCountingColumnNotRead(_logger, error, _qualifiedTableName);
+            return null;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "The plan of a count of {Table} was not read. The table is counted with COUNT(*).")]
+    private static partial void LogCountingColumnNotRead(ILogger logger, Exception error, string table);
+
+    // The planner itself says how it would count the table. Skipping saves work only in a serial scan of
+    // an index alone: another process or the table's own pages would cost more than the aggregate.
+    private async Task<string?> ReadCountingColumnAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var explain = new NpgsqlCommand(
+            $"EXPLAIN (FORMAT JSON) SELECT COUNT(*)::bigint FROM {_qualifiedTableName}", connection);
+        var plan = await explain.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        if (plan is null || SeriallyCountedIndex(plan) is not { } index)
+        {
+            return null;
         }
 
-        KnownCountingColumns[TotalKey] = new CountingColumns { Quoted = [.. columns], CheckedAt = now };
-        DropExpired(KnownCountingColumns, static probe => probe.CheckedAt, CountingColumnsLifetime);
-        return [.. columns];
+        await using var command = new NpgsqlCommand(SingleColumnOfIndexSql, connection);
+        command.Parameters.AddWithValue(_qualifiedTableName);
+        command.Parameters.AddWithValue(index);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string column
+            ? SqlIdentifier.QuoteIdentifier(column)
+            : null;
+    }
+
+    internal static string? SeriallyCountedIndex(string explainedCount)
+    {
+        using var document = JsonDocument.Parse(explainedCount);
+        var aggregate = document.RootElement[0].GetProperty("Plan");
+        if (!aggregate.TryGetProperty("Plans", out var inputs) || inputs.GetArrayLength() != 1)
+        {
+            return null;
+        }
+
+        var scan = inputs[0];
+        return scan.GetProperty("Node Type").GetString() == "Index Only Scan" ? scan.GetProperty("Index Name").GetString() : null;
     }
 
     // num_nonnulls is never null itself, so a null in the column still counts as a row.

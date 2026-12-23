@@ -203,7 +203,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
             ReportOmittedGeometries(session.OmittedGeometryCount, query);
             var page = QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), (long)offset + rows.Count < total);
-            RememberLastTotal(query, total);
+            RememberLastTotal(query, session.ReadsTotalBasis && session.TotalBasis is null ? null : total);
             await RememberPageTotalAsync(session, connection, cancellationToken).ConfigureAwait(false);
             return page;
         }
