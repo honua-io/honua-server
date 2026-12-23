@@ -2,8 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.FeatureStore.Domain;
 
@@ -11,6 +14,80 @@ public static class FeatureVersionToken
 {
     private const int HashSize = 32;
     private const int Base64HashSize = 44;
+
+    // A number written out in this many digits is exact in a decimal; a longer or much smaller one would be
+    // rounded, which hides a change, so it is hashed as the reader returned it.
+    private const int ExactDecimalDigits = 28;
+
+    // Some readers repeat the feature id under the published key's name and others do not, so a key that only
+    // repeats it stays out of the token. A source table's own public id can differ from the row key and still counts.
+    public static string Compute(Feature feature, MetadataV2Object resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        return Compute(WithExactDecimals(WithoutRepeatedId(feature, resource), resource), resource.HiddenSchemaFieldNames());
+    }
+
+    // One reader returns a decimal field as text and another as a number.
+    private static Feature WithExactDecimals(Feature feature, MetadataV2Object resource)
+    {
+        var attributes = feature.Attributes;
+        foreach (var field in resource.SchemaFields.Where(static field => field.Type == MetadataV2FieldType.Decimal))
+        {
+            if (attributes.TryGetValue(field.Name, out var value) && TryReadDecimal(value, out var number))
+            {
+                attributes = attributes.SetItem(field.Name, number.ToString("G29", CultureInfo.InvariantCulture));
+            }
+        }
+
+        return feature with { Attributes = attributes };
+    }
+
+    private static bool TryReadDecimal(object? value, out decimal number)
+    {
+        var text = value switch
+        {
+            string stored => stored,
+            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+            JsonElement { ValueKind: JsonValueKind.Number } element => element.GetRawText(),
+            double or float or decimal or long or int => Convert.ToString(value, CultureInfo.InvariantCulture),
+            _ => null
+        };
+        number = 0;
+        return text is not null
+            && text.Count(char.IsAsciiDigit) <= ExactDecimalDigits
+            && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number)
+            && TryCountDecimalPlaces(text, out var decimalPlaces)
+            && decimalPlaces <= ExactDecimalDigits;
+    }
+
+    // False for an exponent that decimal parsing accepts and an integer cannot hold.
+    private static bool TryCountDecimalPlaces(string number, out long decimalPlaces)
+    {
+        var exponentAt = number.IndexOfAny(['e', 'E']);
+        var mantissa = exponentAt < 0 ? number : number[..exponentAt];
+        var pointAt = mantissa.IndexOf('.', StringComparison.Ordinal);
+        var exponent = 0;
+        var exponentIsReadable = exponentAt < 0
+            || int.TryParse(number.AsSpan(exponentAt + 1), NumberStyles.AllowLeadingSign | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out exponent);
+        decimalPlaces = (pointAt < 0 ? 0L : mantissa.Length - pointAt - 1) - exponent;
+        return exponentIsReadable;
+    }
+
+    private static Feature WithoutRepeatedId(Feature feature, MetadataV2Object resource)
+        => resource.FindDeclaredIntegerPrimaryIdField()?.Name is { } keyName
+            && !keyName.Equals(FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase)
+            && feature.Attributes.TryGetValue(keyName, out var key)
+            && RepeatsId(key, feature.Id)
+                ? feature with { Attributes = feature.Attributes.Remove(keyName) }
+                : feature;
+
+    private static bool RepeatsId(object? key, long featureId) => key switch
+    {
+        long value => value == featureId,
+        int value => value == featureId,
+        JsonElement { ValueKind: JsonValueKind.Number } element => element.TryGetInt64(out var value) && value == featureId,
+        _ => false
+    };
 
     // Derives the caller-visible strong ETag from visible, non-hidden attributes so
     // unmasked ReadStateToken and hidden-field mutations cannot leak through HTTP ETags.
