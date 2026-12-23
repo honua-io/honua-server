@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -10,7 +10,8 @@
     {"id": 72005, "name": "points_filtered", "rowCount": 600},
     {"id": 72006, "name": "editable", "rowCount": 100},
     {"id": 72007, "name": "replica", "rowCount": 2500},
-    {"id": 72008, "name": "points_900", "rowCount": 900}
+    {"id": 72008, "name": "points_900", "rowCount": 900},
+    {"id": 72009, "name": "zones_north_first", "rowCount": 3}
   ],
   "scenarios": [
     {
@@ -25,7 +26,11 @@
       "parameters": {
         "readPath": ["collect", "stream", "table", "data-frame", "dashboard-source"]
       },
-      "steps": ["Read the whole layer through the read path, with default options.", "Collect the id of every row the caller receives."],
+      "steps": [
+        "Read the whole layer through the read path, with default options.",
+        "Collect the id of every row the caller receives.",
+        "For readPath dashboard-source, show the layer in a collection with a count and a sum of amount, and read both from the element, together with the rows it holds and whether it says that they are only a part."
+      ],
       "observations": {
         "rowCount": {"type": "integer", "description": "Rows the caller received"},
         "distinctIdCount": {"type": "integer", "description": "Distinct ids among those rows"},
@@ -35,6 +40,42 @@
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
         {"actual": "distinctIdCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
         {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_50k.idsSha256"}}
+      ],
+      "variants": [
+        {
+          "description": "A data client returns every row or raises. A collection in a user interface may hold a window of a large layer, as long as it tells the truth: every total it shows is the total of the whole layer, and when it holds fewer rows than the layer has it reports itself as partial.",
+          "when": {"readPath": "dashboard-source"},
+          "observations": {
+            "shownCount": {"type": "integer", "description": "Count the element shows"},
+            "shownAmountSum": {"type": "integer", "description": "Sum of amount the element shows"},
+            "saysPartial": {"type": "boolean", "description": "True when the element reports that it holds only a part of the layer"},
+            "rowCount": {"type": "integer", "description": "Rows the element holds"},
+            "distinctIdCount": {"type": "integer", "description": "Distinct ids among those rows"},
+            "strayIdCount": {
+              "type": "integer",
+              "description": "Distinct ids among those rows that the layer does not have, compared with the ids the runner reads from the server without the SDK"
+            }
+          },
+          "assertions": [
+            {"actual": "shownCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+            {"actual": "shownAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.amountSum"}},
+            {"actual": "distinctIdCount", "operator": "equals", "expected": {"observation": "rowCount"}},
+            {"actual": "strayIdCount", "operator": "equals", "expected": {"value": 0}},
+            {
+              "anyOf": [
+                [
+                  {"actual": "saysPartial", "operator": "equals", "expected": {"value": false}},
+                  {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}}
+                ],
+                [
+                  {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}},
+                  {"actual": "rowCount", "operator": "atLeast", "expected": {"value": 1}},
+                  {"actual": "rowCount", "operator": "lessThan", "expected": {"key": "layers.points_50k.count"}}
+                ]
+              ]
+            }
+          ]
+        }
       ]
     },
     {
@@ -265,14 +306,16 @@
       "id": "R08",
       "title": "Coordinate systems and axis order",
       "tier": "pr",
-      "layers": ["zones_utm"],
+      "layers": ["zones_utm", "zones_north_first"],
       "appliesTo": {
         "sdks": ["dotnet", "python", "js", "mobile"],
         "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
       },
-      "parameters": {"srid": [4326, 3857, 26904], "spelling": ["EPSG:{srid}", "urn:ogc:def:crs:EPSG::{srid}", "http://www.opengis.net/def/crs/EPSG/0/{srid}"]},
+      "parameters": {"srid": [4326, 3857, 26904, 3851], "spelling": ["EPSG:{srid}", "urn:ogc:def:crs:EPSG::{srid}", "http://www.opengis.net/def/crs/EPSG/0/{srid}"]},
       "steps": [
-        "Read the three rows whose ids are in layers.zones_utm.samples, with the output coordinate system named in the given spelling.",
+        "For srid 3851 use the layer zones_north_first, which is stored in that system, and otherwise zones_utm.",
+        "Read the three rows whose ids are in the samples of that layer in expected.json, with the output coordinate system named in the given spelling.",
+        "Report x, y whatever order the protocol sends. EPSG:3851 defines northing as its first axis, so a protocol that follows the definition sends northing, easting.",
         "Read them again asking for EPSG:999999."
       ],
       "observations": {
@@ -348,6 +391,28 @@
           "expected": {"key": "layers.zones_utm.samples.2.epsg26904"},
           "tolerance": 0.01,
           "when": {"srid": 26904}
+        },
+        {"actual": "resultSrid", "operator": "equals", "expected": {"value": 3851}, "when": {"srid": 3851}},
+        {
+          "actual": "sample0Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_north_first.samples.0.epsg3851"},
+          "tolerance": 0.01,
+          "when": {"srid": 3851}
+        },
+        {
+          "actual": "sample1Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_north_first.samples.1.epsg3851"},
+          "tolerance": 0.01,
+          "when": {"srid": 3851}
+        },
+        {
+          "actual": "sample2Vertices",
+          "operator": "verticesWithin",
+          "expected": {"key": "layers.zones_north_first.samples.2.epsg3851"},
+          "tolerance": 0.01,
+          "when": {"srid": 3851}
         },
         {"actual": "unknownCrsTypedError", "operator": "equals", "expected": {"value": true}}
       ]
@@ -449,7 +514,7 @@
       "id": "R12",
       "title": "Discovery without admin rights",
       "tier": "pr",
-      "layers": ["points_50k", "points_100k", "edge", "zones_utm", "points_filtered", "editable", "replica", "points_900"],
+      "layers": ["points_50k", "points_100k", "edge", "zones_utm", "points_filtered", "editable", "replica", "points_900", "zones_north_first"],
       "appliesTo": {
         "sdks": ["dotnet", "python", "js", "mobile"],
         "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
@@ -483,7 +548,7 @@
       ],
       "steps": [
         "Configure the client with a credential for the first origin.",
-        "Read one row from the first origin, then lead the client to a second origin by the given route.",
+        "Read one row from the first origin, then lead the client to a second origin by the given route. For next-link, read a page and then the next one.",
         "Read the request logs of both origins."
       ],
       "observations": {
@@ -509,6 +574,20 @@
           ]
         },
         {"actual": "credentialCount", "operator": "equals", "expected": {"value": 0}}
+      ],
+      "variants": [
+        {
+          "description": "A client that asks for the next page by offset ignores the changed link. It has to go on reading from the first origin.",
+          "when": {"route": "next-link"},
+          "paging": "offset",
+          "assertions": [
+            {"actual": "firstOriginCredentialCount", "operator": "atLeast", "expected": {"value": 3}},
+            {"actual": "firstOriginCredentialCount", "operator": "atMost", "expected": {"value": 20}},
+            {"actual": "secondOriginRequestCount", "operator": "equals", "expected": {"value": 0}},
+            {"actual": "refusedWithTypedError", "operator": "equals", "expected": {"value": false}},
+            {"actual": "credentialCount", "operator": "equals", "expected": {"value": 0}}
+          ]
+        }
       ]
     },
     {
