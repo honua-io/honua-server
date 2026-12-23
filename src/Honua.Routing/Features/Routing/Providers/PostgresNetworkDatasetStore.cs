@@ -75,7 +75,7 @@ internal sealed class PostgresNetworkDatasetStore : INetworkDatasetStore
         ArgumentNullException.ThrowIfNull(dataset);
 
         var saved = await InsertAsync(dataset, cancellationToken).ConfigureAwait(false);
-        await EnsureGeographyIndexesAsync(saved, cancellationToken).ConfigureAwait(false);
+        await EnsureGeographyIndexesAsync(saved).ConfigureAwait(false);
         return saved;
     }
 
@@ -148,6 +148,17 @@ internal sealed class PostgresNetworkDatasetStore : INetworkDatasetStore
     {
         ArgumentNullException.ThrowIfNull(dataset);
 
+        if (!await TryUpdateAsync(dataset, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        await EnsureGeographyIndexesAsync(dataset).ConfigureAwait(false);
+        return await GetAsync(dataset.Id, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryUpdateAsync(NetworkDatasetRecord dataset, CancellationToken cancellationToken)
+    {
         const string sql = """
             UPDATE honua.network_datasets
             SET name = @name,
@@ -178,27 +189,20 @@ internal sealed class PostgresNetworkDatasetStore : INetworkDatasetStore
                 cancellationToken)
             .ConfigureAwait(false);
 
-        if (affected == 0)
-        {
-            return null;
-        }
-
-        await EnsureGeographyIndexesAsync(dataset, cancellationToken).ConfigureAwait(false);
-        return await GetAsync(dataset.Id, cancellationToken).ConfigureAwait(false);
+        return affected > 0;
     }
 
-    // The indexes only speed up nearest-vertex and nearest-edge searches, so the dataset is saved without them if need be.
-    private async Task EnsureGeographyIndexesAsync(NetworkDatasetRecord dataset, CancellationToken cancellationToken)
+    // The dataset is saved by now and works without the indexes, so neither a failure nor a departed caller fails the request.
+    private async Task EnsureGeographyIndexesAsync(NetworkDatasetRecord dataset)
     {
         foreach (var table in new[] { dataset.EdgeTable, dataset.VertexTable })
         {
             try
             {
-                await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+                await using var session = await _sessionFactory.OpenAsync().ConfigureAwait(false);
                 await session.ExecuteAsync(
                         "SELECT honua.ensure_network_geography_index(@network_table);",
-                        new Dictionary<string, object?> { ["network_table"] = table },
-                        cancellationToken)
+                        new Dictionary<string, object?> { ["network_table"] = table })
                     .ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is DbException or InvalidOperationException)

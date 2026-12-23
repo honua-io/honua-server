@@ -2,7 +2,9 @@
 -- the_geom::geography on whichever tables a network dataset names. The function gives such a
 -- table the GiST index that serves them. The server calls it when a dataset is registered or
 -- changed; the block below covers datasets that are registered already. Results are the same
--- without the index, so a table that cannot be indexed does not stop the migration.
+-- without the index, so a table that cannot be indexed does not stop the migration. Building
+-- it blocks writes and has to finish within a request, so a table over 128 MB is left for an
+-- operator to index concurrently.
 
 CREATE OR REPLACE FUNCTION honua.ensure_network_geography_index(network_table text)
 RETURNS void LANGUAGE plpgsql AS $$
@@ -33,6 +35,10 @@ BEGIN
           AND access_method.amname = 'gist'
           AND pg_get_indexdef(table_index.indexrelid, 1, true) LIKE '%the_geom::%geography%')
     THEN
+        IF pg_relation_size(indexed_table) > 128 * 1024 * 1024 THEN
+            RAISE EXCEPTION 'Table % is too large to index here. Run: CREATE INDEX CONCURRENTLY ON % USING GIST ((the_geom::geography))',
+                indexed_table, indexed_table;
+        END IF;
         EXECUTE format('CREATE INDEX ON %s USING GIST ((the_geom::geography))', indexed_table);
     END IF;
 END;

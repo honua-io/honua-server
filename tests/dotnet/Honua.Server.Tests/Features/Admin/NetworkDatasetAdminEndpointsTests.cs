@@ -360,6 +360,22 @@ public class NetworkDatasetAdminEndpointsTests
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/network-datasets")]
+    public async Task Register_LargeTable_SucceedsAndLeavesItUnindexed()
+    {
+        var network = await CreateNetworkTablesAsync(srid: 4326);
+        await ExecuteSqlAsync($"""
+            ALTER TABLE {network.EdgeTable} ADD COLUMN filler char(1500) DEFAULT '', ALTER COLUMN filler SET STORAGE PLAIN, SET (fillfactor = 10);
+            INSERT INTO {network.EdgeTable} (gid) SELECT generate_series(1, 17000);
+            """);
+
+        await RegisterAsync(network);
+
+        Assert.Equal(0, await CountGeographyIndexesAsync(network.EdgeTable));
+        Assert.Equal(1, await CountGeographyIndexesAsync(network.VertexTable));
+    }
+
+    [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/network-datasets/{id}")]
     public async Task Update_ToOtherTables_AddsGeographyIndexes()
     {
