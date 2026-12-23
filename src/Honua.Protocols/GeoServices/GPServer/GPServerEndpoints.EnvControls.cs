@@ -330,38 +330,4 @@ internal static partial class GPServerEndpoints
 
         return false;
     }
-
-    private static IResult? ValidateFormPostContentType(HttpContext context)
-    {
-        if (!HttpMethods.IsPost(context.Request.Method) ||
-            context.Request.ContentLength is null or 0 ||
-            context.Request.HasFormContentType)
-        {
-            return null;
-        }
-
-        var mediaType = string.IsNullOrWhiteSpace(context.Request.ContentType)
-            ? "(missing)"
-            : context.Request.ContentType.Split(';', 2)[0].Trim();
-
-        return ValidationErrorHelpers.CreateUnsupportedMediaType(context, mediaType, FormContentTypes);
-    }
-
-    private static async Task<IResult?> ValidateMetadataJsonFormatAsync(HttpContext context, CancellationToken cancellationToken)
-    {
-        var contentTypeError = ValidateFormPostContentType(context);
-        if (contentTypeError is not null)
-        {
-            return contentTypeError;
-        }
-
-        if (HttpMethods.IsPost(context.Request.Method) &&
-            context.Request.ContentLength is > 0)
-        {
-            var parameters = await GPServerParameterTranslation.ReadRequestParametersAsync(context, cancellationToken);
-            return ValidateJsonFormat(context, parameters);
-        }
-
-        return ValidateJsonFormat(context);
-    }
 }

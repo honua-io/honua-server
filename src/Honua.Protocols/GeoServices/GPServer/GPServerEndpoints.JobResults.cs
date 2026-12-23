@@ -4,7 +4,6 @@
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
-using Honua.Core.Features.Validation.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -304,26 +303,5 @@ internal static partial class GPServerEndpoints
             // exception type before mapping to a GeoServices-format error response.
             return MapExceptionToResult(context, logger, "JobResult", ex);
         }
-    }
-
-    // -----------------------------------------------------------------------
-    // Shared helpers
-    // -----------------------------------------------------------------------
-
-    internal static Task<ServiceResourceValidationHelpers.ServiceValidationV2Result> ValidateServiceAsync(
-        HttpContext context,
-        string serviceId,
-        ILogger logger,
-        CancellationToken cancellationToken)
-    {
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        return ServiceResourceValidationHelpers.ValidateServiceV2Async(
-            resourceValidator,
-            serviceId,
-            ProtocolName,
-            context,
-            id => GPServerLog.ServiceNotFound(logger, id),
-            requireServiceAccess: true,
-            cancellationToken);
     }
 }
