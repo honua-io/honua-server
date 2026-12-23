@@ -303,7 +303,6 @@ public sealed class QueryOnlyCompositeRelationshipApplyTests
         var service = new MetadataV2Service
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "svc-shared", Name = "shared" },
-            ServiceType = MetadataV2ServiceType.EsriFeatureService,
             Protocols = [ServiceProtocols.FeatureServer]
         };
         var publications = layerIds.Select((id, index) => new MetadataV2Layer
@@ -311,8 +310,7 @@ public sealed class QueryOnlyCompositeRelationshipApplyTests
             Metadata = new MetadataV2ObjectMetadata { Id = $"pub-{id}", Name = $"layer-{id}" },
             ServiceId = service.Metadata.Id,
             ResourceId = $"res-layer-{id}",
-            LayerIndex = index,
-            PublicationType = MetadataV2LayerType.EsriFeatureLayer
+            LayerIndex = index
         }).ToArray();
 
         return new MetadataV2Graph
