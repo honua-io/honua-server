@@ -19,7 +19,6 @@ internal sealed class PostgresCrsRegistryCache
 
 internal sealed partial class PostgresCrsRegistry : ICrsRegistry
 {
-
     // The built-in definitions answer 4326/3857 without touching spatial_ref_sys, so they must
     // carry the same WKT the catalog would have returned; without it every WKT consumer
     // (shapefile .prj, GeoPackage gpkg_spatial_ref_sys) got null for the two commonest SRIDs.

@@ -139,8 +139,22 @@ public sealed class CrsIdentifierTests
     [InlineData("http://www.opengis.net/def/crs/EPSG/0/2154", "http://www.opengis.net/def/crs/EPSG/0/2154")]
     [InlineData("urn:ogc:def:crs:EPSG::local", "local")]
     [InlineData("local", "local")]
+    [InlineData("srid=3857", "http://www.opengis.net/def/crs/EPSG/0/3857")]
+    [InlineData("EPSG:0", "http://www.opengis.net/def/crs/EPSG/0/0")]
+    [InlineData("EPSG:-1", "http://www.opengis.net/def/crs/EPSG/0/-1")]
+    [InlineData("EPSG:99999999999", "99999999999")]
     public void NormalizeToUri_GivesEveryKnownSpellingOneUri(string input, string expected)
     {
         CrsIdentifier.NormalizeToUri(input).Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("http://www.opengis.net/def/crs/EPSG/0/3857", 3857)]
+    [InlineData("http://www.opengis.net/def/crs/OGC/1.3/CRS84", null)]
+    [InlineData("99999999999", null)]
+    [InlineData("local", null)]
+    public void ReadNormalizedCode_ReadsOnlyAnEpsgCode(string input, int? expected)
+    {
+        CrsIdentifier.ReadNormalizedCode(input).Should().Be(expected);
     }
 }

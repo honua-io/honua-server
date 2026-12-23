@@ -9,7 +9,6 @@ namespace Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 
 public sealed class WellKnownCrsRegistry : ICrsRegistry
 {
-
     // Same three definitions as PostgresCrsRegistry's built-in fast path, WKT included: a
     // DuckDB/MySQL-backed export has no catalog to fall back to, so a WKT-less definition
     // here means a shapefile with no .prj sidecar at all.

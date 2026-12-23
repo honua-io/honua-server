@@ -19,6 +19,7 @@ public sealed class MetadataV2ServiceSridTests
         undeclared.ResolveSrid(Resource(null), Resource(3857), Resource(2193)).Should().Be(3857);
         undeclared.ResolveSrid(Resource(null)).Should().Be(4326);
         undeclared.ResolveSrid().Should().Be(4326);
+        ((MetadataV2Service?)null).ResolveSrid(Resource(3857)).Should().Be(3857);
     }
 
     private static MetadataV2Object Resource(int? srid)
