@@ -123,10 +123,9 @@ internal sealed partial class ODataAggregationHandler
         var attributes = feature.Attributes;
         foreach (var field in decimalFields)
         {
-            var matchKey = FindAttributeKey(attributes, field);
-            if (matchKey is not null && attributes[matchKey] is string text && ODataDecimalText.Parse(text) is { } exact)
+            if (attributes.GetValueOrDefault(field) is string text && ODataDecimalText.Parse(text) is { } exact)
             {
-                attributes = attributes.SetItem(matchKey, exact.ToString());
+                attributes = attributes.SetItem(field, exact.ToString());
             }
         }
 
@@ -148,9 +147,8 @@ internal sealed partial class ODataAggregationHandler
         var decimalFields = ODataDecimalText.FieldsOf(resource);
         return (terminal.GroupByFields ?? [])
             .Concat((terminal.Aggregates ?? []).Select(aggregate => aggregate.Field))
-            .Select(field => resource.FindVisibleSchemaField(field)?.Name ?? field)
             .Where(decimalFields.Contains)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(StringComparer.Ordinal)
             .ToArray();
     }
 
@@ -491,31 +489,7 @@ internal sealed partial class ODataAggregationHandler
             return feature.Id;
         }
 
-        if (feature.Attributes.TryGetValue(field, out var value))
-        {
-            return value;
-        }
-
-        var matchKey = FindAttributeKey(feature.Attributes, field);
-        return matchKey is not null ? feature.Attributes[matchKey] : null;
-    }
-
-    private static string? FindAttributeKey(ImmutableDictionary<string, object?> attributes, string field)
-    {
-        if (attributes.ContainsKey(field))
-        {
-            return field;
-        }
-
-        foreach (var key in attributes.Keys)
-        {
-            if (string.Equals(key, field, StringComparison.OrdinalIgnoreCase))
-            {
-                return key;
-            }
-        }
-
-        return null;
+        return feature.Attributes.TryGetValue(field, out var value) ? value : null;
     }
 
     // Equal numbers count once whatever their CLR type, so a long 1 and a double 1.0 are one distinct value.
