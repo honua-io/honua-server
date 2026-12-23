@@ -78,4 +78,28 @@ public sealed partial class GeoParquetQueryFormatterTests
         ((StringArray)batch.Column("unsigned_id")).GetString(0).Should().Be(unsignedLongMax);
         ((StringArray)batch.Column("precise_text")).GetString(0).Should().Be(highPrecision);
     }
+
+    [UnitTheory]
+    [InlineData("numeric(10,-2)", "12300")]
+    [InlineData("numeric(4,6)", "0.001234")]
+    public async Task FormatAsGeoParquet_SpecialPostgresNumericScale_WritesUtf8StringWithExactDigits(string sqlType, string expected)
+    {
+        var feature = Feature.Create(
+            1,
+            new WKBWriter().Write(new Point(0, 0)),
+            new Dictionary<string, object?> { ["special"] = expected }.ToImmutableDictionary());
+        var resource = CreateLayer(
+            Field("objectid", MetadataV2FieldType.BigInteger, nullable: false),
+            Field("special", MetadataV2FieldType.Decimal, sqlType: sqlType));
+
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
+
+        using var reader = ArrowParquetTestReader.Open(payload);
+        using var batchReader = reader.GetRecordBatchReader();
+        using var batch = await batchReader.ReadNextRecordBatchAsync();
+        batch!.Schema.GetFieldByName("special").DataType.Should().Be(Apache.Arrow.Types.StringType.Default);
+        ((StringArray)batch.Column("special")).GetString(0).Should().Be(expected);
+    }
 }

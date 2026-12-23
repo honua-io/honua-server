@@ -370,6 +370,13 @@ public sealed class FeatureServerStatisticsResponseTests
             null, [new Dictionary<string, object?> { ["total"] = beyondInt64 }], false);
         wideResponse.Fields.Should().ContainSingle().Which.Type.Should().Be("esriFieldTypeString");
         wideResponse.Features.Should().ContainSingle().Which.Attributes["total"].Should().Be("18446744073709551614");
+
+        const string beyondDecimal = "99999999999999999999999999999999999";
+        var hugeResponse = FeatureServerQueryHandler.BuildStatisticsResponse(resource,
+            [new StatisticDefinition { StatisticType = StatisticType.Sum, OnStatisticField = "amount", OutStatisticFieldName = "total" }],
+            null, [new Dictionary<string, object?> { ["total"] = beyondDecimal }], false);
+        hugeResponse.Fields.Should().ContainSingle().Which.Type.Should().Be("esriFieldTypeString");
+        hugeResponse.Features.Should().ContainSingle().Which.Attributes["total"].Should().Be(beyondDecimal);
     }
 }
 

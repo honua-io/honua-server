@@ -129,7 +129,7 @@ public sealed class GeoServicesExactFieldConventionsTests
         mappedQuery.Precision.Should().Be(20);
         mappedQuery.Scale.Should().Be(4);
 
-        var mappedLayer = FeatureServerUtilities.MapFieldInfoV2(field, "objectid");
+        var mappedLayer = FeatureServerEndpoints.MapFieldInfoV2(field, "objectid");
         mappedLayer.Precision.Should().Be(20);
         mappedLayer.Scale.Should().Be(4);
 

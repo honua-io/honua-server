@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Helpers;
 using Honua.Protocols.Ogc.Common;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Primitives;
@@ -64,13 +65,13 @@ internal sealed partial class OgcFeaturesQueryHandler
             return true;
         }
 
-        if (long.TryParse(raw.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed >= 0)
+        if (long.TryParse(raw.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
         {
             cursor = parsed;
             return true;
         }
 
-        error = "cursor must be a non-negative integer.";
+        error = "cursor must be a valid integer.";
         return false;
     }
 

@@ -69,20 +69,26 @@ public static partial class GeoParquetFeatureWriter
         ILogger? logger = null)
     {
         var builder = new Decimal128Array.Builder(column.Type);
-        ForEachAttribute(features, column.FieldName, v => AppendDecimalValue(builder, v), builder.AppendNull, logger);
+        ForEachAttribute(features, column.FieldName, v => AppendDecimalValue(builder, v), () => builder.AppendNull(), logger);
         return builder.Build();
     }
 
     private static void AppendDecimalValue(Decimal128Array.Builder builder, object value)
     {
+        if (value is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
+        {
+            builder.AppendNull();
+            return;
+        }
+
         if (TryConvertToDecimal(value, out var parsed))
         {
             builder.Append(parsed);
+            return;
         }
-        else
-        {
-            builder.AppendNull();
-        }
+
+        throw new InvalidOperationException(
+            $"GeoParquet export cannot encode value of type '{value.GetType().Name}' into a DECIMAL column without losing exactness.");
     }
 
     private static StringArray BuildNumericTextAttributeArray(
@@ -91,7 +97,7 @@ public static partial class GeoParquetFeatureWriter
         ILogger? logger = null)
     {
         var builder = new StringArray.Builder();
-        ForEachAttribute(features, fieldName, v => builder.Append(FormatNumericText(v)), builder.AppendNull, logger);
+        ForEachAttribute(features, fieldName, v => builder.Append(FormatNumericText(v)), () => builder.AppendNull(), logger);
         return builder.Build();
     }
 
@@ -120,8 +126,26 @@ public static partial class GeoParquetFeatureWriter
             case int i:
                 result = i;
                 return true;
+            case uint u:
+                result = u;
+                return true;
             case short s:
                 result = s;
+                return true;
+            case ushort us:
+                result = us;
+                return true;
+            case sbyte sb:
+                result = sb;
+                return true;
+            case byte b:
+                result = b;
+                return true;
+            case double d when double.IsFinite(d) && Math.Abs(d) < 7.922816251426433e28:
+                result = (decimal)d;
+                return true;
+            case float f when float.IsFinite(f) && Math.Abs(f) < 7.922816e28f:
+                result = (decimal)f;
                 return true;
             case string text:
                 return decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out result);
@@ -130,8 +154,8 @@ public static partial class GeoParquetFeatureWriter
             case JsonElement { ValueKind: JsonValueKind.Number } element:
                 return decimal.TryParse(element.GetRawText(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
             default:
-                result = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
-                return true;
+                result = 0m;
+                return false;
         }
     }
 }

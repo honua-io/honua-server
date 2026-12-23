@@ -285,8 +285,7 @@
             "description": "Keyset continuation cursor (last returned integer feature id) for default-order paging past Limits:Query:MaxOffset",
             "schema": {
               "type": "integer",
-              "format": "int64",
-              "minimum": 0
+              "format": "int64"
             }
           },
           {

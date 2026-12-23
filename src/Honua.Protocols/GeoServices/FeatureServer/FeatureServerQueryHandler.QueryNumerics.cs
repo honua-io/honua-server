@@ -11,7 +11,7 @@ internal sealed partial class FeatureServerQueryHandler
 {
     private const decimal MaxExactDoubleInteger = 9_007_199_254_740_992m;
 
-    private static FilterExpression BuildEmptyObjectIdsFilter(FilterExpression? filterExpression)
+    private static BinaryExpression BuildEmptyObjectIdsFilter(FilterExpression? filterExpression)
     {
         var matchNothing = new BinaryExpression(
             new Literal(1, LiteralType.Number),
@@ -32,13 +32,20 @@ internal sealed partial class FeatureServerQueryHandler
                 : new BinaryExpression(filterExpression, BinaryOperator.And, objectIdsExpression)
             : filterExpression!;
 
+    private enum IntegralSumWidth
+    {
+        SafeDouble,
+        Int64,
+        WideText,
+        Fractional
+    }
+
     private static MetadataV2FieldType ResolveIntegralSumFieldType(
         IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
         string fieldName,
         HashSet<string> stringSumFields)
     {
-        var exceedsSafeDouble = false;
-        var exceedsInt64 = false;
+        var width = IntegralSumWidth.SafeDouble;
         foreach (var row in rows)
         {
             if (!row.TryGetValue(fieldName, out var value) || value is null)
@@ -46,29 +53,57 @@ internal sealed partial class FeatureServerQueryHandler
                 continue;
             }
 
-            var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
-            if (number != decimal.Truncate(number))
+            var current = ClassifyIntegralSumWidth(value);
+            if (current == IntegralSumWidth.Fractional)
             {
                 return MetadataV2FieldType.Double;
             }
 
-            if (number is < long.MinValue or > long.MaxValue)
+            if (current > width)
             {
-                exceedsInt64 = true;
-            }
-            else if (Math.Abs(number) > MaxExactDoubleInteger)
-            {
-                exceedsSafeDouble = true;
+                width = current;
             }
         }
 
-        if (exceedsInt64)
+        if (width == IntegralSumWidth.WideText)
         {
             stringSumFields.Add(fieldName);
             return MetadataV2FieldType.String;
         }
 
-        return exceedsSafeDouble ? MetadataV2FieldType.BigInteger : MetadataV2FieldType.Double;
+        return width == IntegralSumWidth.Int64 ? MetadataV2FieldType.BigInteger : MetadataV2FieldType.Double;
+    }
+
+    private static IntegralSumWidth ClassifyIntegralSumWidth(object value) => value switch
+    {
+        long l => l == long.MinValue || Math.Abs(l) > (long)MaxExactDoubleInteger
+            ? IntegralSumWidth.Int64
+            : IntegralSumWidth.SafeDouble,
+        int or short or sbyte or byte or ushort => IntegralSumWidth.SafeDouble,
+        uint u => u > MaxExactDoubleInteger ? IntegralSumWidth.Int64 : IntegralSumWidth.SafeDouble,
+        ulong ul => ul > long.MaxValue
+            ? IntegralSumWidth.WideText
+            : ul > MaxExactDoubleInteger ? IntegralSumWidth.Int64 : IntegralSumWidth.SafeDouble,
+        decimal m when m != decimal.Truncate(m) => IntegralSumWidth.Fractional,
+        decimal m when m is < long.MinValue or > long.MaxValue => IntegralSumWidth.WideText,
+        decimal m => Math.Abs(m) > MaxExactDoubleInteger ? IntegralSumWidth.Int64 : IntegralSumWidth.SafeDouble,
+        string text when decimal.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            => ClassifyIntegralSumWidth(parsed),
+        string text when IsIntegerDigits(text) => IntegralSumWidth.WideText,
+        _ => IntegralSumWidth.Fractional
+    };
+
+    private static bool IsIntegerDigits(string text)
+    {
+        var span = text.AsSpan().Trim();
+        if (span.IsEmpty) return false;
+        if (span[0] is '+' or '-') span = span[1..];
+        if (span.IsEmpty) return false;
+        foreach (var ch in span)
+        {
+            if (!char.IsAsciiDigit(ch)) return false;
+        }
+        return true;
     }
 
     private static object? ResolveStatisticsAttributeValue(
