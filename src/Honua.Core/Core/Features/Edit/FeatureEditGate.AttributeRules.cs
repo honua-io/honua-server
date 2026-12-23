@@ -67,15 +67,20 @@ public static partial class FeatureEditGate
     // Their own domain did not apply under the row's previous subtype, so it has not been checked yet.
     private static IEnumerable<string> FieldsLosingTheirSubtypeDomain(
         FeatureEditCheck check, FeatureEditRow row, IReadOnlySet<string> subtypeDomainFields)
-        => SubtypeDomainValidator.FieldsWithSubtypeDomain(check.Resource, AttributesBeforeRules(check, row))
+        => SubtypeDomainValidator.FieldsWithSubtypeDomain(check.Resource, AttributesBeforeRules(check, row), MutationOperation(row))
             .Where(field => !subtypeDomainFields.Contains(field) &&
                 row.Feature!.Value.Attributes.Keys.Contains(field, StringComparer.OrdinalIgnoreCase));
 
-    // The owner is stamped on inserts after this check, so the calculated subtype would not be the written one.
-    private static bool IsSubtypeReplacedByTheOwner(MetadataV2Object resource, FeatureEditRow row)
+    private static AttributeMutationOperation MutationOperation(FeatureEditRow row)
+        => row.Kind == FeatureEditOperationKind.Create
+            ? AttributeMutationOperation.Insert
+            : AttributeMutationOperation.Update;
+
+    // The owner or store-assigned key replaces the submitted subtype after this check.
+    private static bool IsSubtypeReplacedOnInsert(MetadataV2Object resource, FeatureEditRow row)
         => row.Kind == FeatureEditOperationKind.Create &&
-           OwnerEditPolicyEvaluator.ShouldStampOwnerOnInsert(resource.OwnerEditPolicy) &&
-           string.Equals(resource.OwnerEditPolicy!.OwnerField, resource.Subtypes?.SubtypeField, StringComparison.OrdinalIgnoreCase);
+           resource.Subtypes is { } subtypes &&
+           SubtypeDomainValidator.IsReplacedOnInsert(resource, subtypes);
 
     private static bool IsStoredSubtypeHidden(MetadataV2Object resource, FeatureEditRow row, AttributeRuleApplicationResult result)
         => row.Kind == FeatureEditOperationKind.Update &&
@@ -86,8 +91,8 @@ public static partial class FeatureEditGate
         FeatureEditCheck check, FeatureEditRow row, AttributeRuleApplicationResult result)
     {
         var resource = check.Resource;
-        var subtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes);
-        var subtypeIsReplaced = IsSubtypeReplacedByTheOwner(resource, row);
+        var subtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, result.Attributes, MutationOperation(row));
+        var subtypeIsReplaced = IsSubtypeReplacedOnInsert(resource, row);
         var trackingFields = resource.Editing is null
             ? null
             : EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
