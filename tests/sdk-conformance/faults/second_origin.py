@@ -15,7 +15,8 @@ import os
 from pathlib import Path
 import threading
 
-from request_log import METHODS, Credentials, QuietHandler, QuietServer, RequestLog, control_server, serve_in_background
+from request_log import (
+    METHODS, Address, Credentials, QuietHandler, QuietServer, RequestLog, control_server, serve_in_background)
 
 EMPTY_RESULT = json.dumps({
     "type": "FeatureCollection", "features": [], "numberReturned": 0, "links": [],
@@ -23,12 +24,10 @@ EMPTY_RESULT = json.dumps({
 }).encode("utf-8")
 
 
-def second_origin_server(host: str, port: int, log: RequestLog) -> QuietServer:
+def second_origin_server(address: Address, log: RequestLog) -> QuietServer:
     class RecordingHandler(QuietHandler):
         def record(self) -> None:
-            body = self.read_body()
-            request = log.request(self.command, self.path, self.headers.items(), body)
-            log.response(request, status=200)
+            log.response(log.request(self.receive()), status=200)
             self.send_whole(200, [("Content-Type", "application/json"), *self.cross_origin_headers()], EMPTY_RESULT)
 
         def cross_origin_headers(self) -> list[tuple[str, str]]:
@@ -45,7 +44,7 @@ def second_origin_server(host: str, port: int, log: RequestLog) -> QuietServer:
 
     for method in METHODS:
         setattr(RecordingHandler, f"do_{method}", RecordingHandler.record)
-    return QuietServer((host, port), RecordingHandler)
+    return QuietServer(address, RecordingHandler)
 
 
 def main() -> None:
@@ -57,8 +56,8 @@ def main() -> None:
     options = parser.parse_args()
     log = RequestLog(options.log, Credentials(json.loads(os.environ.get("CONFORMANCE_CREDENTIALS", "[]"))))
     serve_in_background(
-        second_origin_server(options.host, options.port, log),
-        control_server(options.host, options.control_port, log))
+        second_origin_server((options.host, options.port), log),
+        control_server((options.host, options.control_port), log))
     threading.Event().wait()
 
 

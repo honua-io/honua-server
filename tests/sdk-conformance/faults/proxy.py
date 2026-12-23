@@ -11,475 +11,314 @@ Credentials to look for come from the environment variable CONFORMANCE_CREDENTIA
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import http.client
-from itertools import count
 import json
 import os
 from pathlib import Path
-import re
 import socket
 import struct
-import sys
 import threading
 import time
 from typing import Any, Callable, Iterator
-from urllib.parse import unquote_plus, urljoin, urlsplit
+from urllib.parse import urlsplit
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from content import (
+    LINKED_CONTENT, Content, Headers, PathPrefix, StreamCut, cut_after_bytes, cut_after_events, lead_to_origin, on_origin)
+from fault_rules import Fault, Faults, Request
+from request_log import (
+    METHODS, Address, Credentials, QuietHandler, QuietServer, RequestLog, control_server, serve_in_background)
 
-from json_schema import schema_errors  # noqa: E402
-from request_log import (  # noqa: E402
-    METHODS, Credentials, QuietHandler, QuietServer, RequestLog, body_text, control_server, serve_in_background)
-
-MATCH = {
-    "type": "object",
-    "properties": {name: {"type": "string"} for name in ("method", "path", "query", "body")},
-    "additionalProperties": False,
-}
-PARAMETERS: dict[str, dict[str, Any]] = {
-    "drop-response": {},
-    "refuse": {},
-    "respond": {"status": {"type": "integer", "minimum": 200}, "body": {}, "headers": {"type": "object"}},
-    "hold": {"releaseAfter": MATCH, "timeoutSeconds": {"type": "number", "exclusiveMinimum": 0}},
-    "next-link": {},
-    "redirect": {"status": {"enum": [301, 302, 303, 307, 308]}},
-    "cut": {
-        "afterBytes": {"type": "integer", "minimum": 0},
-        "afterEvents": {"type": "integer", "minimum": 1},
-        "eventText": {"type": "string"},
-    },
-    "delay": {"milliseconds": {"type": "integer", "minimum": 0}},
-}
-REQUIRED_PARAMETERS = {"respond": ["status"], "hold": ["releaseAfter"], "delay": ["milliseconds"]}
-UNTIL_CLEARED = "until-cleared"
 CONNECTION_HEADERS = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer",
     "transfer-encoding", "upgrade", "expect"}
-LINKED_CONTENT = re.compile(r"json|xml|html", re.IGNORECASE)
-NEXT_LINK_MEMBERS = ("@odata.nextLink", "nextLink", "next")
-NEXT_LINK_HEADER = re.compile(r'<([^>]*)>(?=[^,]*;\s*rel="?next"?)', re.IGNORECASE)
-END_OF_EVENT = re.compile(rb"\r?\n\r?\n")
 READ_SIZE = 65536
-DELIVERY_GRACE_SECONDS = 0.1
-
-
-def fault_schema(kind: str) -> dict[str, Any]:
-    return {
-        "type": "object",
-        "properties": {
-            "id": {"type": "string", "minLength": 1},
-            "kind": {"const": kind},
-            "times": {"oneOf": [{"type": "integer", "minimum": 1}, {"const": UNTIL_CLEARED}]},
-            "match": MATCH,
-            **PARAMETERS[kind],
-        },
-        "required": ["kind", *REQUIRED_PARAMETERS.get(kind, [])],
-        "additionalProperties": False,
-    }
-
-
-@dataclass(frozen=True)
-class Request:
-    method: str
-    path: str
-    query: str
-    headers: list[tuple[str, str]]
-    body: bytes
-    entry: dict[str, Any]
-
-    def matches(self, rule: dict[str, str]) -> bool:
-        """Whether every pattern of the rule is found. The method is compared as a whole."""
-        texts = {
-            "path": lambda: self.path,
-            "query": lambda: unquote_plus(self.query),
-            "body": lambda: unquote_plus(body_text(self.headers, self.body)),
-        }
-        return all(
-            self.method == pattern.upper() if name == "method" else re.search(pattern, texts[name]()) is not None
-            for name, pattern in rule.items())
-
-
-@dataclass
-class Fault:
-    document: dict[str, Any]
-    remaining: float
-    fired: int = 0
-
-    @property
-    def kind(self) -> str:
-        return self.document["kind"]
-
-    @property
-    def label(self) -> dict[str, str]:
-        return {"id": self.document["id"], "kind": self.kind}
-
-    def parameter(self, name: str, default: Any = None) -> Any:
-        return self.document.get(name, default)
-
-    def describe(self) -> dict[str, Any]:
-        remaining = UNTIL_CLEARED if self.remaining == float("inf") else self.remaining
-        return {**self.document, "fired": self.fired, "remaining": remaining}
-
-
-class Faults:
-    """The armed faults. A request takes the first one that matches, and one that could not act goes back.
-
-    A browser sends OPTIONS requests on its own, so those only take a fault whose rule names that method.
-    """
-
-    def __init__(self) -> None:
-        self._faults: list[Fault] = []
-        self._held: list[tuple[Request, Fault, threading.Event]] = []
-        self._lock = threading.Lock()
-        self._numbers = count(1)
-
-    def arm(self, document: Any) -> dict[str, Any]:
-        kind = document["kind"]
-        if kind not in PARAMETERS:
-            raise ValueError(f"the kind is one of {', '.join(PARAMETERS)}")
-        errors = list(schema_errors(document, fault_schema(kind)))
-        if kind == "cut" and ("afterBytes" in document) == ("afterEvents" in document):
-            errors.append("a cut has either afterBytes or afterEvents")
-        if errors:
-            raise ValueError("; ".join(errors))
-        for rule in (document.get("match", {}), document.get("releaseAfter", {})):
-            for pattern in rule.values():
-                try:
-                    re.compile(pattern)
-                except re.error as error:
-                    raise ValueError(f"{pattern} is not a regular expression: {error}") from error
-        times = document.get("times", 1)
-        with self._lock:
-            fault = Fault({"id": f"fault-{next(self._numbers)}", **document},
-                          float("inf") if times == UNTIL_CLEARED else times)
-            if any(other.document["id"] == fault.document["id"] for other in self._faults):
-                raise ValueError(f"the fault {fault.document['id']} is already armed")
-            self._faults.append(fault)
-            return fault.describe()
-
-    def describe(self) -> list[dict[str, Any]]:
-        with self._lock:
-            return [fault.describe() for fault in self._faults]
-
-    def clear(self) -> None:
-        with self._lock:
-            self._faults.clear()
-            for _, _, release in self._held:
-                release.set()
-
-    def take(self, request: Request) -> Fault | None:
-        with self._lock:
-            for fault in self._faults:
-                rule = fault.parameter("match", {})
-                if request.method == "OPTIONS" and "method" not in rule:
-                    continue
-                if fault.remaining > 0 and request.matches(rule):
-                    fault.remaining -= 1
-                    fault.fired += 1
-                    return fault
-        return None
-
-    def give_back(self, fault: Fault) -> None:
-        with self._lock:
-            fault.remaining += 1
-            fault.fired -= 1
-
-    def hold(self, request: Request, fault: Fault) -> str:
-        """Wait until a later request that matches releaseAfter has its response, and say what ended the wait."""
-        release = threading.Event()
-        held = (request, fault, release)
-        with self._lock:
-            self._held.append(held)
-        overtaken = release.wait(fault.parameter("timeoutSeconds", 30))
-        with self._lock:
-            self._held.remove(held)
-        time.sleep(DELIVERY_GRACE_SECONDS)
-        return "later-response" if overtaken else "timeout"
-
-    def delivered(self, request: Request) -> None:
-        with self._lock:
-            for held, fault, release in self._held:
-                if request.entry["sequence"] > held.entry["sequence"] and request.matches(fault.parameter("releaseAfter")):
-                    release.set()
-
-
-def on_origin(url: str, origin: str, base: str) -> str:
-    """The same path and query on another origin."""
-    parts = urlsplit(urljoin(base, url))
-    return origin + parts.path + (f"?{parts.query}" if parts.query else "")
-
-
-def with_next_links(document: Any, change: Callable[[str], str]) -> Any:
-    if isinstance(document, list):
-        return [with_next_links(item, change) for item in document]
-    if not isinstance(document, dict):
-        return document
-    changed = {
-        name: change(value) if name in NEXT_LINK_MEMBERS and isinstance(value, str) else with_next_links(value, change)
-        for name, value in document.items()}
-    if document.get("rel") == "next" and isinstance(document.get("href"), str):
-        changed["href"] = change(document["href"])
-    return changed
-
-
-def until_cut(chunks: Iterator[bytes], fault: Fault) -> Iterator[bytes]:
-    """The bytes before the cut. Leaves the iterator unfinished when it cuts and exhausts it when it does not."""
-    limit = fault.parameter("afterBytes")
-    if limit is not None:
-        for chunk in chunks:
-            if len(chunk) > limit:
-                yield chunk[:limit]
-                raise StreamCut
-            yield chunk
-            limit -= len(chunk)
-        return
-    text = fault.parameter("eventText", "").encode("utf-8")
-    missing = fault.parameter("afterEvents")
-    pending = b""
-    for chunk in chunks:
-        pending += chunk
-        while end := END_OF_EVENT.search(pending):
-            event, pending = pending[:end.end()], pending[end.end():]
-            yield event
-            missing -= text in event
-            if missing == 0:
-                raise StreamCut
-    yield pending
-
-
-class StreamCut(Exception):
-    """The cut point of a stream was reached."""
 
 
 @dataclass(frozen=True)
 class ProxySettings:
     upstream: str
-    public_origin: str
     second_origin: str
-    path_prefix: str
+    prefix: PathPrefix
 
 
-def proxy_server(host: str, port: int, settings: ProxySettings, faults: Faults, log: RequestLog) -> QuietServer:
-    upstream = urlsplit(settings.upstream)
-    unprefixed_link = re.compile(
-        re.escape(settings.public_origin) + r"(?![0-9])(?!" + re.escape(settings.path_prefix) + r"(?![^/\"'<>?\s]))")
+@dataclass(frozen=True)
+class ProxyContext:
+    settings: ProxySettings
+    faults: Faults
+    log: RequestLog
 
-    def add_prefix(text: str) -> str:
-        return unprefixed_link.sub(settings.public_origin + settings.path_prefix, text)
 
-    class ProxyHandler(QuietHandler):
-        def proxy(self) -> None:
-            self.is_recorded = False
-            body = self.read_body()
-            headers = self.headers.items()
-            entry = log.request(self.command, self.path, headers, body)
-            parts = urlsplit(self.path)
-            under_prefix = f"{parts.path}/".startswith(settings.path_prefix + "/")
-            path = (parts.path.removeprefix(settings.path_prefix) or "/") if under_prefix else parts.path
-            request = Request(self.command, path, parts.query, headers, body, entry)
-            if self.headers.get("Upgrade"):
-                self.answer(request, None, 501, [], b"The conformance proxy does not carry upgraded connections")
-                return
-            fault = faults.take(request)
-            kind = fault.kind if fault else None
-            if kind == "refuse":
-                self.abort(request, fault, "connection-refused", None)
-            elif kind == "respond":
-                self.respond(request, fault)
-            elif kind == "redirect":
-                location = on_origin(request.path, settings.second_origin, settings.second_origin)
-                location += f"?{request.query}" if request.query else ""
-                self.answer(request, fault, fault.parameter("status", 307), [("Location", location)], b"")
-            else:
-                self.forward(request, fault, under_prefix)
+@dataclass
+class Exchange:
+    """One request on its way through the proxy, and the fault that took it."""
 
-        def respond(self, request: Request, fault: Fault) -> None:
-            document = fault.parameter("body", "")
-            body = document if isinstance(document, str) else json.dumps(document)
-            headers = {
-                "Content-Type": "text/plain" if isinstance(document, str) else "application/json",
-                **fault.parameter("headers", {})}
-            self.answer(request, fault, fault.parameter("status"), list(headers.items()), body.encode("utf-8"))
+    request: Request
+    fault: Fault | None = None
+    is_under_prefix: bool = False
+    is_recorded: bool = False
+    sent_bytes: int = 0
 
-        def answer(self, request: Request, fault: Fault | None, status: int, headers: list[tuple[str, str]], body: bytes) -> None:
-            """Reply without the server. A browser needs the cross-origin headers to show the reply to the page."""
-            origin = self.headers.get("Origin")
-            if origin is not None:
-                headers = [*headers, ("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Credentials", "true")]
-            self.record(request, fault, "answered-by-proxy", status, None)
-            self.send_whole(status, headers, body)
-            faults.delivered(request)
+    @property
+    def kind(self) -> str | None:
+        return self.fault.kind if self.fault else None
 
-        def forward(self, request: Request, fault: Fault | None, under_prefix: bool) -> None:
-            kind = fault.kind if fault else None
-            reads_body = under_prefix or kind in ("next-link", "cut")
-            connection = http.client.HTTPConnection(upstream.hostname, upstream.port)
-            try:
-                response = self.send_upstream(connection, request, reads_body)
-            except (OSError, http.client.HTTPException) as error:
-                connection.close()
-                if fault:
-                    faults.give_back(fault)
-                self.record(request, None, "upstream-failed", 502, None)
-                self.send_whole(502, [], f"The server did not answer: {type(error).__name__}".encode("utf-8"))
-                return
-            try:
-                if kind == "drop-response":
-                    response.read()
-                    self.abort(request, fault, "response-dropped", response.status)
-                    return
-                if kind == "delay":
-                    time.sleep(fault.parameter("milliseconds") / 1000)
-                self.deliver(request, fault, under_prefix, response)
-            except (ConnectionError, http.client.HTTPException) as error:
-                self.close_connection = True
-                if kind == "cut":
-                    faults.give_back(fault)
-                    fault = None
-                outcome = "client-gone" if isinstance(error, ConnectionError) else "upstream-failed"
-                self.record(request, fault, outcome, None, response.status)
-            finally:
-                connection.close()
 
-        def send_upstream(self, connection: http.client.HTTPConnection, request: Request,
-                          reads_body: bool) -> http.client.HTTPResponse:
-            connection.putrequest(
-                request.method, request.path + (f"?{request.query}" if request.query else ""),
-                skip_host=True, skip_accept_encoding=True)
-            dropped = CONNECTION_HEADERS | {"content-length"} | ({"accept-encoding"} if reads_body else set())
-            for name, value in request.headers:
-                if name.lower() not in dropped:
-                    connection.putheader(name, value)
-            if request.body or "Content-Length" in self.headers or "Transfer-Encoding" in self.headers:
-                connection.putheader("Content-Length", str(len(request.body)))
-            connection.endheaders(request.body or None)
+@dataclass
+class Reply:
+    """A response of the server on its way to the client. The length is None when it is not known in advance."""
+
+    status: int
+    headers: Headers
+    chunks: Iterator[bytes]
+    length: int | None
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Framing:
+    """How the body of a reply is marked out on the connection."""
+
+    header: tuple[str, str] | None
+    encode: Callable[[bytes], bytes] = bytes
+    ending: bytes = b""
+
+
+def chunk_frame(data: bytes) -> bytes:
+    return b"%x\r\n%s\r\n" % (len(data), data)
+
+
+def without_length(headers: Headers) -> Headers:
+    return [(name, value) for name, value in headers if name.lower() != "content-length"]
+
+
+def has_links(response: http.client.HTTPResponse) -> bool:
+    return LINKED_CONTENT.search(response.getheader("Content-Type", "")) is not None
+
+
+class ProxyHandler(QuietHandler):
+    context: ProxyContext
+
+    def proxy(self) -> None:
+        exchange = self.begin()
+        if self.headers.get("Upgrade"):
+            self.answer(exchange, 501, Content([], b"The conformance proxy does not carry upgraded connections"))
+            return
+        exchange.fault = self.context.faults.take(exchange.request)
+        actions = {"refuse": self.refuse, "respond": self.respond, "redirect": self.redirect}
+        actions.get(exchange.kind, self.forward)(exchange)
+
+    def begin(self) -> Exchange:
+        received = self.receive()
+        prefix = self.context.settings.prefix
+        is_under_prefix = prefix.is_on(received.path)
+        path = (received.path.removeprefix(prefix.path) or "/") if is_under_prefix else received.path
+        return Exchange(Request(received, path, self.context.log.request(received)), is_under_prefix=is_under_prefix)
+
+    def refuse(self, exchange: Exchange) -> None:
+        self.record(exchange, "connection-refused")
+        self.reset_connection()
+
+    def respond(self, exchange: Exchange) -> None:
+        document = exchange.fault.parameter("body", "")
+        is_text = isinstance(document, str)
+        headers = {
+            "Content-Type": "text/plain" if is_text else "application/json",
+            **exchange.fault.parameter("headers", {})}
+        body = (document if is_text else json.dumps(document)).encode("utf-8")
+        self.answer(exchange, exchange.fault.parameter("status"), Content(list(headers.items()), body))
+
+    def redirect(self, exchange: Exchange) -> None:
+        request, origin = exchange.request, self.context.settings.second_origin
+        location = on_origin(request.path, origin, origin) + (f"?{request.query}" if request.query else "")
+        self.answer(exchange, exchange.fault.parameter("status", 307), Content([("Location", location)], b""))
+
+    def answer(self, exchange: Exchange, status: int, content: Content) -> None:
+        """Reply without the server. A browser needs the cross-origin headers to show the reply to the page."""
+        origin = self.headers.get("Origin")
+        allowed = [] if origin is None else [
+            ("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Credentials", "true")]
+        self.record(exchange, "answered-by-proxy", status=status)
+        self.send_whole(status, [*content.headers, *allowed], content.body)
+        self.context.faults.delivered(exchange.request)
+
+    def forward(self, exchange: Exchange) -> None:
+        upstream = urlsplit(self.context.settings.upstream)
+        connection = http.client.HTTPConnection(upstream.hostname, upstream.port)
+        try:
+            response = self.response_from(connection, exchange)
+            if response:
+                self.act_on_response(exchange, response)
+        finally:
+            connection.close()
+
+    def response_from(self, connection: http.client.HTTPConnection, exchange: Exchange) -> http.client.HTTPResponse | None:
+        try:
+            self.send_upstream(connection, exchange)
             return connection.getresponse()
+        except (OSError, http.client.HTTPException) as error:
+            self.withdraw_fault(exchange)
+            self.record(exchange, "upstream-failed", status=502)
+            self.send_whole(502, [], f"The server did not answer: {type(error).__name__}".encode("utf-8"))
+            return None
 
-        def deliver(self, request: Request, fault: Fault | None, under_prefix: bool, response: http.client.HTTPResponse) -> None:
-            kind = fault.kind if fault else None
-            headers = [(name, value) for name, value in response.getheaders() if name.lower() not in CONNECTION_HEADERS]
-            details: dict[str, Any] = {}
-            has_links = LINKED_CONTENT.search(response.getheader("Content-Type", "")) is not None
-            if kind == "hold" or kind == "next-link" or under_prefix and has_links:
-                body = response.read()
-                if under_prefix and has_links:
-                    body = add_prefix(body.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
-                if kind == "next-link":
-                    changed = self.lead_to_second_origin(headers, body, request)
-                    if changed is None:
-                        faults.give_back(fault)
-                        fault = None
-                    else:
-                        headers, body = changed
-                if kind == "hold":
-                    details["releasedBy"] = faults.hold(request, fault)
-                    if self.client_is_gone():
-                        raise ConnectionResetError
-                chunks = iter([body] if body else [])
-                headers = [(name, value) for name, value in headers if name.lower() != "content-length" or self.command == "HEAD"]
-                length: int | None = None if self.command == "HEAD" else len(body)
-            else:
-                chunks = iter(lambda: response.read1(READ_SIZE), b"")
-                length = response.length if response.getheader("Content-Length") and self.command != "HEAD" else None
-                headers = [(name, value) for name, value in headers if name.lower() != "content-length" or length is None]
-            if under_prefix:
-                headers = [(name, self.prefixed_header(name, value)) for name, value in headers]
-            self.stream(request, fault, response.status, headers, chunks, length, details)
+    def send_upstream(self, connection: http.client.HTTPConnection, exchange: Exchange) -> None:
+        request = exchange.request
+        dropped = CONNECTION_HEADERS | {"content-length"}
+        if exchange.is_under_prefix or exchange.kind in ("next-link", "cut"):
+            dropped = dropped | {"accept-encoding"}
+        connection.putrequest(
+            request.method, request.path + (f"?{request.query}" if request.query else ""),
+            skip_host=True, skip_accept_encoding=True)
+        for name, value in request.received.headers:
+            if name.lower() not in dropped:
+                connection.putheader(name, value)
+        body = request.received.body
+        if body or "Content-Length" in self.headers or "Transfer-Encoding" in self.headers:
+            connection.putheader("Content-Length", str(len(body)))
+        connection.endheaders(body or None)
 
-        def lead_to_second_origin(self, headers: list[tuple[str, str]], body: bytes,
-                                  request: Request) -> tuple[list[tuple[str, str]], bytes] | None:
-            """Point every next link at the second origin, or return None when the response has none."""
-            found: list[str] = []
-
-            def change(url: str) -> str:
-                found.append(url)
-                return on_origin(url, settings.second_origin, settings.public_origin + request.path)
-
-            headers = [
-                (name, NEXT_LINK_HEADER.sub(lambda link: f"<{change(link[1])}>", value) if name.lower() == "link" else value)
-                for name, value in headers]
-            try:
-                document = with_next_links(json.loads(body), change)
-                body = json.dumps(document, ensure_ascii=False).encode("utf-8") if found else body
-            except ValueError:
-                pass
-            return (headers, body) if found else None
-
-        def prefixed_header(self, name: str, value: str) -> str:
-            if name.lower() == "location" and value.startswith("/") and not value.startswith("//"):
-                return settings.path_prefix + value
-            return add_prefix(value) if name.lower() in ("location", "link", "content-location") else value
-
-        def client_is_gone(self) -> bool:
-            try:
-                return self.connection.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
-            except BlockingIOError:
-                return False
-            except OSError:
-                return True
-
-        def stream(self, request: Request, fault: Fault | None, status: int, headers: list[tuple[str, str]],
-                   chunks: Iterator[bytes], length: int | None, details: dict[str, Any]) -> None:
-            """Send the response. Its log entry comes before its last byte, so a client that has it can read the log."""
-            has_body = self.command != "HEAD" and status not in (204, 304)
-            chunked = has_body and length is None and self.request_version != "HTTP/1.0"
-            self.send_response_only(status)
-            for name, value in headers:
-                self.send_header(name, value)
-            if has_body and length is not None:
-                self.send_header("Content-Length", str(length))
-            elif chunked:
-                self.send_header("Transfer-Encoding", "chunked")
-            elif has_body:
-                self.send_header("Connection", "close")
-                self.close_connection = True
-            cuts = fault is not None and fault.kind == "cut"
-            if not cuts and (not has_body or length == 0):
-                self.record(request, fault, "forwarded", status, status, **details)
-            self.end_headers()
-            sent = 0
-            try:
-                for chunk in until_cut(chunks, fault) if cuts else chunks:
-                    if not chunk or not has_body:
-                        continue
-                    sent += len(chunk)
-                    if sent == length and not cuts:
-                        self.record(request, fault, "forwarded", status, status, **details)
-                    self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk) if chunked else chunk)
-            except StreamCut:
-                self.close_connection = True
-                self.record(request, fault, "stream-cut", status, status, sentBytes=sent)
+    def act_on_response(self, exchange: Exchange, response: http.client.HTTPResponse) -> None:
+        try:
+            if exchange.kind == "drop-response":
+                response.read()
+                self.record(exchange, "response-dropped", upstreamStatus=response.status)
+                self.reset_connection()
                 return
-            if length is not None and has_body and sent < length:
-                raise http.client.IncompleteRead(b"", length - sent)
-            if cuts:
-                faults.give_back(fault)
-                fault = None
-            self.record(request, fault, "forwarded", status, status, **details)
-            if chunked:
-                self.wfile.write(b"0\r\n\r\n")
-            faults.delivered(request)
-
-        def abort(self, request: Request, fault: Fault, outcome: str, upstream_status: int | None) -> None:
-            """Reset the connection without a reply."""
-            self.record(request, fault, outcome, None, upstream_status)
+            if exchange.kind == "delay":
+                time.sleep(exchange.fault.parameter("milliseconds") / 1000)
+            self.send(exchange, self.reply_to(exchange, response))
+        except (ConnectionError, http.client.HTTPException) as error:
             self.close_connection = True
-            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-            os.close(self.connection.detach())
+            if exchange.kind == "cut":
+                self.withdraw_fault(exchange)
+            outcome = "client-gone" if isinstance(error, ConnectionError) else "upstream-failed"
+            self.record(exchange, outcome, upstreamStatus=response.status)
 
-        def record(self, request: Request, fault: Fault | None, outcome: str, status: int | None,
-                   upstream_status: int | None, **details: Any) -> None:
-            """Log how the request ended, once: a client that leaves with the last byte changes nothing."""
-            if self.is_recorded:
-                return
-            self.is_recorded = True
-            log.response(request.entry, status=status, upstreamStatus=upstream_status, outcome=outcome,
-                         fault=fault.label if fault else None, **details)
+    def reply_to(self, exchange: Exchange, response: http.client.HTTPResponse) -> Reply:
+        headers = [(name, value) for name, value in response.getheaders() if name.lower() not in CONNECTION_HEADERS]
+        if exchange.is_under_prefix:
+            headers = self.context.settings.prefix.add_to_headers(headers)
+        if exchange.kind in ("hold", "next-link") or exchange.is_under_prefix and has_links(response):
+            return self.whole_reply(exchange, response, headers)
+        chunks = iter(lambda: response.read1(READ_SIZE), b"")
+        if self.command == "HEAD":
+            return Reply(response.status, headers, chunks, None)
+        return Reply(response.status, without_length(headers), chunks, response.length)
 
-    for method in METHODS:
-        setattr(ProxyHandler, f"do_{method}", ProxyHandler.proxy)
-    return QuietServer((host, port), ProxyHandler)
+    def whole_reply(self, exchange: Exchange, response: http.client.HTTPResponse, headers: Headers) -> Reply:
+        """A reply that is read to its end first, because its body changes or because it has to wait."""
+        content = Content(headers, response.read())
+        if exchange.is_under_prefix and has_links(response):
+            content = Content(headers, self.context.settings.prefix.add_to_body(content.body))
+        if exchange.kind == "next-link":
+            content = self.with_next_link_away(exchange, content)
+        details = {}
+        if exchange.kind == "hold":
+            details["releasedBy"] = self.context.faults.hold(exchange.request, exchange.fault)
+            if self.client_is_gone():
+                raise ConnectionResetError
+        if self.command == "HEAD":
+            return Reply(response.status, content.headers, iter(()), None, details)
+        return Reply(response.status, without_length(content.headers), iter([content.body]), len(content.body), details)
+
+    def with_next_link_away(self, exchange: Exchange, content: Content) -> Content:
+        settings = self.context.settings
+        changed = lead_to_origin(content, settings.second_origin, settings.prefix.public_origin + exchange.request.path)
+        if changed is None:
+            self.withdraw_fault(exchange)
+        return changed or content
+
+    def client_is_gone(self) -> bool:
+        try:
+            return self.connection.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
+        except BlockingIOError:
+            return False
+        except OSError:
+            return True
+
+    def framing_of(self, reply: Reply) -> Framing | None:
+        """None when a reply of this kind has no body."""
+        if self.command == "HEAD" or reply.status in (204, 304):
+            return None
+        if reply.length is not None:
+            return Framing(("Content-Length", str(reply.length)))
+        if self.request_version != "HTTP/1.0":
+            return Framing(("Transfer-Encoding", "chunked"), chunk_frame, b"0\r\n\r\n")
+        self.close_connection = True
+        return Framing(("Connection", "close"))
+
+    def send(self, exchange: Exchange, reply: Reply) -> None:
+        """Send the reply. Its log entry comes before its last byte, so a client that has it can read the log."""
+        framing = self.framing_of(reply)
+        self.send_response_only(reply.status)
+        for name, value in [*reply.headers, *([framing.header] if framing else [])]:
+            self.send_header(name, value)
+        if framing is None or reply.length == 0:
+            self.finish_exchange(exchange, reply)
+        self.end_headers()
+        if framing:
+            self.send_body(exchange, reply, framing)
+        self.context.faults.delivered(exchange.request)
+
+    def send_body(self, exchange: Exchange, reply: Reply, framing: Framing) -> None:
+        try:
+            for chunk in filter(None, self.chunks_to_send(exchange, reply)):
+                exchange.sent_bytes += len(chunk)
+                if exchange.sent_bytes == reply.length and exchange.kind != "cut":
+                    self.finish_exchange(exchange, reply)
+                self.wfile.write(framing.encode(chunk))
+        except StreamCut:
+            self.close_connection = True
+            self.record(exchange, "stream-cut", status=reply.status, upstreamStatus=reply.status,
+                        sentBytes=exchange.sent_bytes)
+            return
+        if reply.length is not None and exchange.sent_bytes < reply.length:
+            raise http.client.IncompleteRead(b"", reply.length - exchange.sent_bytes)
+        self.finish_exchange(exchange, reply)
+        self.wfile.write(framing.ending)
+
+    def chunks_to_send(self, exchange: Exchange, reply: Reply) -> Iterator[bytes]:
+        if exchange.kind != "cut":
+            return reply.chunks
+        fault = exchange.fault
+        if "afterBytes" in fault.document:
+            return cut_after_bytes(reply.chunks, fault.parameter("afterBytes"))
+        text = fault.parameter("eventText", "").encode("utf-8")
+        return cut_after_events(reply.chunks, text, fault.parameter("afterEvents"))
+
+    def finish_exchange(self, exchange: Exchange, reply: Reply) -> None:
+        if exchange.kind == "cut":
+            self.withdraw_fault(exchange)
+        self.record(exchange, "forwarded", status=reply.status, upstreamStatus=reply.status, **reply.details)
+
+    def withdraw_fault(self, exchange: Exchange) -> None:
+        """The fault did not act on this exchange, so it stays armed for another."""
+        if exchange.fault:
+            self.context.faults.give_back(exchange.fault)
+            exchange.fault = None
+
+    def reset_connection(self) -> None:
+        self.close_connection = True
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        os.close(self.connection.detach())
+
+    def record(self, exchange: Exchange, outcome: str, **details: Any) -> None:
+        """Log how the exchange ended, once: a client that leaves with the last byte changes nothing."""
+        if exchange.is_recorded:
+            return
+        exchange.is_recorded = True
+        self.context.log.response(exchange.request.entry, **{
+            "status": None, "upstreamStatus": None, "outcome": outcome,
+            "fault": exchange.fault.label if exchange.fault else None, **details})
+
+
+for http_method in METHODS:
+    setattr(ProxyHandler, f"do_{http_method}", ProxyHandler.proxy)
+
+
+def proxy_server(address: Address, context: ProxyContext) -> QuietServer:
+    return QuietServer(address, type("BoundProxyHandler", (ProxyHandler,), {"context": context}))
 
 
 def fault_routes(faults: Faults) -> dict[tuple[str, str], Callable[[Any], tuple[int, Any]]]:
@@ -507,10 +346,11 @@ def main() -> None:
     options = parser.parse_args()
     log = RequestLog(options.log, Credentials(json.loads(os.environ.get("CONFORMANCE_CREDENTIALS", "[]"))))
     faults = Faults()
-    settings = ProxySettings(options.upstream, options.public_origin, options.second_origin, options.path_prefix)
+    settings = ProxySettings(
+        options.upstream, options.second_origin, PathPrefix(options.public_origin, options.path_prefix))
     serve_in_background(
-        proxy_server(options.host, options.port, settings, faults, log),
-        control_server(options.host, options.control_port, log, fault_routes(faults)))
+        proxy_server((options.host, options.port), ProxyContext(settings, faults, log)),
+        control_server((options.host, options.control_port), log, fault_routes(faults)))
     threading.Event().wait()
 
 

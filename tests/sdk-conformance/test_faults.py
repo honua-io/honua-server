@@ -21,7 +21,9 @@ import unittest
 SUITE_DIR = Path(__file__).resolve().parent
 sys.path[:0] = [str(SUITE_DIR), str(SUITE_DIR / "faults")]
 
-from proxy import Faults, ProxySettings, fault_routes, proxy_server  # noqa: E402
+from content import PathPrefix  # noqa: E402
+from fault_rules import Faults  # noqa: E402
+from proxy import ProxyContext, ProxySettings, fault_routes, proxy_server  # noqa: E402
 from request_log import (  # noqa: E402
     METHODS, Credentials, QuietHandler, QuietServer, RequestLog, control_server, serve_in_background)
 from second_origin import second_origin_server  # noqa: E402
@@ -80,11 +82,12 @@ class FaultTests(unittest.TestCase):
         self.faults = Faults()
         self.upstream = QuietServer(("127.0.0.1", 0), SmallServer)
         self.upstream.seen, self.upstream.commits = [], []
-        self.second_origin = second_origin_server("127.0.0.1", 0, self.second_log)
-        settings = ProxySettings(origin_of(self.upstream), "http://public.test:5000", origin_of(self.second_origin), "/gis")
-        self.upstream.public_origin = settings.public_origin
-        self.proxy = proxy_server("127.0.0.1", 0, settings, self.faults, self.log)
-        self.control = control_server("127.0.0.1", 0, self.log, fault_routes(self.faults))
+        self.second_origin = second_origin_server(("127.0.0.1", 0), self.second_log)
+        self.upstream.public_origin = "http://public.test:5000"
+        settings = ProxySettings(
+            origin_of(self.upstream), origin_of(self.second_origin), PathPrefix(self.upstream.public_origin, "/gis"))
+        self.proxy = proxy_server(("127.0.0.1", 0), ProxyContext(settings, self.faults, self.log))
+        self.control = control_server(("127.0.0.1", 0), self.log, fault_routes(self.faults))
         servers = (self.upstream, self.second_origin, self.proxy, self.control)
         serve_in_background(*servers)
         for server in servers:
@@ -93,20 +96,20 @@ class FaultTests(unittest.TestCase):
         self.addCleanup(self.log.close)
         self.addCleanup(self.second_log.close)
 
-    def call(self, server, method, path, body=None, headers=None):
+    def call(self, server, method, path, **content):
         connection = http.client.HTTPConnection(*server.server_address, timeout=WAIT_SECONDS)
         try:
-            connection.request(method, path, body, headers or {})
+            connection.request(method, path, **content)
             response = connection.getresponse()
             return response.status, dict(response.getheaders()), response.read()
         finally:
             connection.close()
 
-    def send(self, method, path, body=None, headers=None):
-        return self.call(self.proxy, method, path, body, headers)
+    def send(self, method, path, **content):
+        return self.call(self.proxy, method, path, **content)
 
     def arm(self, **fault):
-        status, _, body = self.call(self.control, "POST", "/faults", json.dumps(fault))
+        status, _, body = self.call(self.control, "POST", "/faults", body=json.dumps(fault))
         self.assertEqual(status, 201, body)
         return json.loads(body)
 
@@ -126,7 +129,7 @@ class FaultTests(unittest.TestCase):
         self.assertEqual([(entry["outcome"], entry["fault"]) for entry in self.logged()], [("forwarded", None)])
 
     def test_chunked_request_body_reaches_the_server(self):
-        self.send("POST", "/edits", iter([b"one ", b"row"]))
+        self.send("POST", "/edits", body=iter([b"one ", b"row"]))
         self.assertEqual(self.upstream.commits, [b"one row"])
 
     def test_drop_response_commits_and_loses_exactly_the_set_number_of_replies(self):
@@ -134,8 +137,8 @@ class FaultTests(unittest.TestCase):
         self.assertEqual(self.send("GET", "/item")[0], 200)
         for _ in range(2):
             with self.assertRaises((ConnectionError, http.client.HTTPException)):
-                self.send("POST", "/edits", b"row")
-        self.assertEqual(self.send("POST", "/edits", b"row")[0], 200)
+                self.send("POST", "/edits", body=b"row")
+        self.assertEqual(self.send("POST", "/edits", body=b"row")[0], 200)
         self.assertEqual(len(self.upstream.commits), 3)
         self.assertEqual(self.fired(), ["lost", "lost"])
         dropped = [entry for entry in self.logged() if entry["outcome"] == "response-dropped"]
@@ -146,7 +149,7 @@ class FaultTests(unittest.TestCase):
         for status in (503, 401):
             with self.subTest(status=status):
                 self.arm(id=f"status-{status}", kind="respond", status=status, times=3, headers={"Retry-After": "0"})
-                replies = [self.send("POST", "/edits", b"row") for _ in range(4)]
+                replies = [self.send("POST", "/edits", body=b"row") for _ in range(4)]
                 self.assertEqual([reply[0] for reply in replies], [status] * 3 + [200])
                 self.assertEqual(replies[0][1]["Retry-After"], "0")
                 self.assertEqual(self.fired().count(f"status-{status}"), 3)
@@ -162,9 +165,9 @@ class FaultTests(unittest.TestCase):
         self.arm(id="outage", kind="refuse", times="until-cleared")
         for _ in range(4):
             with self.assertRaises((ConnectionError, http.client.HTTPException)):
-                self.send("POST", "/edits", b"row")
+                self.send("POST", "/edits", body=b"row")
         self.call(self.control, "DELETE", "/faults")
-        self.assertEqual(self.send("POST", "/edits", b"row")[0], 200)
+        self.assertEqual(self.send("POST", "/edits", body=b"row")[0], 200)
         self.assertEqual(len(self.upstream.commits), 1)
         self.assertEqual(self.fired(), ["outage"] * 4)
 
@@ -282,7 +285,7 @@ class FaultTests(unittest.TestCase):
             {"kind": "refuse", "time": 2}, {"kind": "refuse", "match": {"path": "("}}, {"kind": "refuse", "match": {"url": "x"}}]
         for fault in invalid:
             with self.subTest(fault=fault):
-                self.assertEqual(self.call(self.control, "POST", "/faults", json.dumps(fault))[0], 400)
+                self.assertEqual(self.call(self.control, "POST", "/faults", body=json.dumps(fault))[0], 400)
         self.assertEqual(self.armed(), [])
 
     def test_the_log_names_headers_and_never_holds_a_secret(self):
@@ -301,12 +304,12 @@ class FaultTests(unittest.TestCase):
             for place, method, path, body, headers in requests:
                 with self.subTest(place=place, headers=list(headers)):
                     log.clear()
-                    self.call(server, method, path, body, headers)
+                    self.call(server, method, path, body=body, headers=headers)
                     entry = log.entries()[0]
                     self.assertEqual(entry["credentialIn"], [place])
                     self.assertLessEqual({name.lower() for name in headers}, set(entry["headerNames"]))
             log.clear()
-            self.call(server, "GET", "/item?token=other", None, {"X-API-Key": "other"})
+            self.call(server, "GET", "/item?token=other", headers={"X-API-Key": "other"})
             self.assertEqual(log.entries()[0]["credentialIn"], [])
         written = self.log_path.read_text()
         for form in (SECRET, encoded, basic, "other"):
@@ -314,18 +317,18 @@ class FaultTests(unittest.TestCase):
         self.assertEqual(len(written.splitlines()), 2 * (len(requests) + 1))
 
     def test_credentials_can_be_replaced_while_running(self):
-        self.call(self.control, "PUT", "/credentials", json.dumps({"values": ["late-token"]}))
+        self.call(self.control, "PUT", "/credentials", body=json.dumps({"values": ["late-token"]}))
         self.send("GET", "/item", headers={"Authorization": "Bearer late-token"})
         self.assertEqual(self.logged("request")[0]["credentialIn"], ["header"])
-        self.assertEqual(self.call(self.control, "PUT", "/credentials", json.dumps({"values": [""]}))[0], 400)
+        self.assertEqual(self.call(self.control, "PUT", "/credentials", body=json.dumps({"values": [""]}))[0], 400)
 
     def test_an_idempotency_key_is_logged_as_a_hash(self):
-        self.send("POST", "/edits", b"row", {"Idempotency-Key": "key-1"})
+        self.send("POST", "/edits", body=b"row", headers={"Idempotency-Key": "key-1"})
         self.assertEqual(self.logged("request")[0]["headerSha256"],
                          {"idempotency-key": hashlib.sha256(b"key-1").hexdigest()})
 
     def test_the_second_origin_lets_a_browser_send_its_credential(self):
-        status, headers, _ = self.call(self.second_origin, "OPTIONS", "/page", None, {
+        status, headers, _ = self.call(self.second_origin, "OPTIONS", "/page", headers={
             "Origin": "http://page.test", "Access-Control-Request-Headers": "x-api-key"})
         self.assertEqual(status, 200)
         self.assertEqual((headers["Access-Control-Allow-Origin"], headers["Access-Control-Allow-Headers"]),

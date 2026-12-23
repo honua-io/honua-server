@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from dataclasses import dataclass
 import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -49,6 +50,26 @@ def body_text(headers: list[tuple[str, str]], body: bytes) -> str:
     return body.decode("utf-8", errors="replace")
 
 
+@dataclass(frozen=True)
+class ReceivedRequest:
+    method: str
+    target: str
+    headers: list[tuple[str, str]]
+    body: bytes
+
+    @property
+    def path(self) -> str:
+        return urlsplit(self.target).path
+
+    @property
+    def query(self) -> str:
+        return urlsplit(self.target).query
+
+    @property
+    def text(self) -> str:
+        return body_text(self.headers, self.body)
+
+
 class Credentials:
     """The secret values a client was configured with. They are searched for and never written."""
 
@@ -63,15 +84,14 @@ class Credentials:
     def _is_in(self, text: str) -> bool:
         return any(value in form for form in decoded_forms(text) for value in self._values)
 
-    def places(self, target: str, headers: list[tuple[str, str]], body: bytes) -> list[str]:
+    def places(self, request: ReceivedRequest) -> list[str]:
         """The parts of a request that carry a configured value: path, query, header or body."""
-        parts = urlsplit(target)
         texts = {
-            "path": [parts.path],
-            "query": [parts.query],
-            "header": [form for _, value in headers
+            "path": [request.path],
+            "query": [request.query],
+            "header": [form for _, value in request.headers
                        for form in (value, *map(base64_text, TOKEN_SEPARATORS.split(value)))],
-            "body": [body_text(headers, body)],
+            "body": [request.text],
         }
         return [place for place, candidates in texts.items() if any(map(self._is_in, candidates))]
 
@@ -92,18 +112,17 @@ class RequestLog:
         self._file.write(json.dumps(entry) + "\n")
         self._file.flush()
 
-    def request(self, method: str, target: str, headers: list[tuple[str, str]], body: bytes) -> dict[str, Any]:
-        parts = urlsplit(target)
-        places = self.credentials.places(target, headers, body)
+    def request(self, request: ReceivedRequest) -> dict[str, Any]:
+        places = self.credentials.places(request)
         entry = {
             "event": "request",
-            "method": method,
-            "path": "[redacted]" if "path" in places else parts.path,
-            "queryNames": sorted({name for name, _ in parse_qsl(parts.query, keep_blank_values=True)}),
-            "headerNames": sorted({name.lower() for name, _ in headers}),
+            "method": request.method,
+            "path": "[redacted]" if "path" in places else request.path,
+            "queryNames": sorted({name for name, _ in parse_qsl(request.query, keep_blank_values=True)}),
+            "headerNames": sorted({name.lower() for name, _ in request.headers}),
             "headerSha256": {
                 name.lower(): hashlib.sha256(value.encode("utf-8")).hexdigest()
-                for name, value in headers if name.lower() in HASHED_HEADERS},
+                for name, value in request.headers if name.lower() in HASHED_HEADERS},
             "credentialIn": places,
         }
         with self._lock:
@@ -144,6 +163,9 @@ class QuietHandler(BaseHTTPRequestHandler):
     def log_message(self, *_: Any) -> None:
         pass
 
+    def receive(self) -> ReceivedRequest:
+        return ReceivedRequest(self.command, self.path, self.headers.items(), self.read_body())
+
     def read_body(self) -> bytes:
         if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
             return self._read_chunks()
@@ -168,10 +190,11 @@ class QuietHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
 
+Address = tuple[str, int]
 Route = Callable[[Any], tuple[int, Any]]
 
 
-def control_server(host: str, port: int, log: RequestLog, routes: dict[tuple[str, str], Route] | None = None) -> QuietServer:
+def control_server(address: Address, log: RequestLog, routes: dict[tuple[str, str], Route] | None = None) -> QuietServer:
     """A separate listener that drives the tests, so its paths never collide with those of the API."""
     def clear_log(_: Any) -> tuple[int, Any]:
         log.clear()
@@ -201,7 +224,7 @@ def control_server(host: str, port: int, log: RequestLog, routes: dict[tuple[str
 
     for method in METHODS:
         setattr(ControlHandler, f"do_{method}", ControlHandler.answer)
-    return QuietServer((host, port), ControlHandler)
+    return QuietServer(address, ControlHandler)
 
 
 def serve_in_background(*servers: QuietServer) -> None:
