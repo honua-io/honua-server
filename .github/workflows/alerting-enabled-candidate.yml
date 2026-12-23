@@ -19,13 +19,8 @@ on:
         description: Exact 40-character candidate commit SHA
         required: true
         type: string
-      evidence_run_id:
-        description: Actions run id that produced the exact-candidate hosted evidence artifact
-        required: true
-        type: string
 
 permissions:
-  actions: read
   contents: read
   packages: read
 
@@ -54,16 +49,19 @@ jobs:
       Alerts__Enabled: 'true'
       DOTNET_NOLOGO: 'true'
       DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+      DOTNET_VERSION: '11.0.x'
     steps:
       - name: Resolve exact candidate
         id: candidate
         env:
           REQUESTED_SHA: ${{ inputs.candidate_source_sha }}
-          PR_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          candidate_sha="${PR_SHA:-${REQUESTED_SHA}}"
-          [[ "${candidate_sha}" =~ ^[0-9a-f]{40}$ ]] || { echo 'candidate_source_sha must be an exact 40-character commit SHA' >&2; exit 1; }
-          echo "sha=${candidate_sha}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          [[ "${REQUESTED_SHA}" =~ ^[0-9a-f]{40}$ ]] || {
+            echo 'candidate_source_sha must be an exact 40-character lowercase commit SHA' >&2
+            exit 1
+          }
+          echo "sha=${REQUESTED_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Check out exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,62 +73,55 @@ jobs:
           CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
         run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
 
-      - name: Verify evidence run identity
-        id: evidence_run
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+          nuget-cache-read-only: true
+
+      - name: Stamp candidate identity
         env:
-          EVIDENCE_RUN_ID: ${{ inputs.evidence_run_id }}
           CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ ! "${EVIDENCE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]; then
-            echo '::error::evidence_run_id must be a positive integer.' >&2
-            exit 1
-          fi
-          run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${EVIDENCE_RUN_ID}")"
-          jq -e \
-            --arg repo "${GITHUB_REPOSITORY}" \
-            --arg sha "${CANDIDATE_SHA}" \
-            '.repository.full_name == $repo and .head_repository.full_name == $repo and .head_sha == $sha and .conclusion == "success" and (.event | startswith("pull_request") | not)' \
-            <<<"${run_json}" >/dev/null
-          echo "run_id=${EVIDENCE_RUN_ID}" >> "$GITHUB_OUTPUT"
+          mkdir -p artifacts/alerting-enabled-candidate
+          printf '%s\n' "${CANDIDATE_SHA}" > artifacts/alerting-enabled-candidate/candidate-source-sha.txt
 
-      - name: Download exact-candidate hosted evidence
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: alerting-hosted-evidence-${{ steps.candidate.outputs.sha }}
-          path: artifacts/alerting-enabled-candidate
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.evidence_run.outputs.run_id }}
-
-      - name: Count selected tests
-        id: tests
+      - name: Run enabled Postgres webhook E2E tests
         run: |
-          selected="$(python3 - <<'PY'
+          set -euo pipefail
+          dotnet test tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj \
+            --configuration Release \
+            --filter 'FullyQualifiedName~AlertWebhookDeliveryE2eTests' \
+            --logger 'trx;LogFileName=alerting-enabled-candidate.trx' \
+            --results-directory artifacts/alerting-enabled-candidate \
+            -m:1 /nodeReuse:false
+
+      - name: Verify every selected test executed and passed
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import importlib.util
           import xml.etree.ElementTree as ET
-          root = ET.parse('artifacts/alerting-enabled-candidate/alerting-enabled-candidate.trx').getroot()
-          counters = next(node for node in root.iter() if node.tag.endswith('Counters'))
-          print(counters.attrib.get('total', '0'))
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location(
+              "validate_alerting_candidate",
+              Path("scripts/qualification/validate-alerting-candidate.py"),
+          )
+          module = importlib.util.module_from_spec(spec)
+          assert spec.loader is not None
+          spec.loader.exec_module(module)
+
+          trx = Path("artifacts/alerting-enabled-candidate/alerting-enabled-candidate.trx")
+          root = ET.parse(trx).getroot()
+          counters = next(node for node in root.iter() if module._local_tag(node.tag) == "Counters")
+          total = int(counters.attrib.get("total", "0"))
+          module.validate_trx(trx, total)
+          print(f"Verified {total} passing AlertWebhookDeliveryE2eTests results")
           PY
-          )"
-          test "${selected}" -gt 0
-          echo "selected=${selected}" >> "$GITHUB_OUTPUT"
 
-      - name: Validate immutable qualification receipt
-        env:
-          CANDIDATE_SHA: ${{ steps.candidate.outputs.sha }}
-        run: |
-          python3 scripts/qualification/validate-alerting-candidate.py \
-            --receipt artifacts/alerting-enabled-candidate/receipt.json \
-            --candidate-sha "${CANDIDATE_SHA}" \
-            --artifact artifacts/alerting-enabled-candidate/honua-server.tar \
-            --trx artifacts/alerting-enabled-candidate/alerting-enabled-candidate.trx \
-            --workflow .github/workflows/alerting-enabled-candidate.yml \
-            --evidence-root artifacts/alerting-enabled-candidate/evidence
-          test "$(jq -r '.testRun.selectedTests' artifacts/alerting-enabled-candidate/receipt.json)" \
-            -eq "${{ steps.tests.outputs.selected }}"
-
-      - name: Retain immutable candidate receipt
+      - name: Retain webhook E2E evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

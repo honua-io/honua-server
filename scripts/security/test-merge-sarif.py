@@ -101,6 +101,16 @@ class MergeSarifTests(unittest.TestCase):
         self.assertIn('merged_count" -eq 0', merge["run"])
         self.assertIn("exit 1", merge["run"])
 
+    def test_security_nightly_fails_closed_on_missing_sarif_artifacts(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/security-nightly.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["supported-release-image-sarif"]["steps"]
+        download = next(step for step in steps if step.get("name") == "Download release scan SARIF artifacts")
+        self.assertNotIn("continue-on-error", download)
+        merge = next(step for step in steps if step.get("name") == "Merge per-platform release SARIF documents")
+        self.assertIn("--allow-empty", merge["run"])
+        self.assertIn('merged_count" -eq 0', merge["run"])
+        self.assertIn("exit 1", merge["run"])
+
 
 if __name__ == "__main__":
     unittest.main()

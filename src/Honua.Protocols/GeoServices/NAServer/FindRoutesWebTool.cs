@@ -57,6 +57,10 @@ internal static class FindRoutesWebTool
             var limits = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value;
             var request = NAServerParameterTranslation.BuildRouteSolveRequest(
                 translated, NAServerInputCaps.FromConfiguration(configuration, limits));
+            request = request with
+            {
+                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+            };
             var capabilityError = RoutingRequestValidation.ValidateCapabilities(
                 capabilities, request.Barriers, request.TravelMode);
             if (capabilityError is not null)
