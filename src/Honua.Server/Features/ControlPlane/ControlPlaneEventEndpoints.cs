@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Serialization;
-using Honua.Server.Features.CloudDemo;
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -115,9 +115,9 @@ internal static class ControlPlaneEventEndpoints
                 "Control-plane event token is not configured.");
         }
 
-        if (!CloudDemoCredentials.TokenMatches(httpRequest, TokenHeader, expected))
+        if (!HeaderTokenCredential.TokenMatches(httpRequest, TokenHeader, expected))
         {
-            var statusCode = CloudDemoCredentials.HasPresentedToken(httpRequest, TokenHeader)
+            var statusCode = HeaderTokenCredential.HasPresentedToken(httpRequest, TokenHeader)
                 ? StatusCodes.Status403Forbidden
                 : StatusCodes.Status401Unauthorized;
             return Problem(statusCode, "control_plane_event_token_invalid", "A valid control-plane token is required.");
