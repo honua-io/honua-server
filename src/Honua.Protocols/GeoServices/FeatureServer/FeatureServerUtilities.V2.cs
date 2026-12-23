@@ -314,6 +314,8 @@ internal static partial class FeatureServerEndpoints
             Name = field.Name,
             Type = geoServicesType,
             SqlType = sqlType,
+            Precision = field.Precision,
+            Scale = field.Scale,
             Alias = field.Alias ?? field.Title ?? field.Name,
             // GSR clients require a positive length on string fields (a null length is
             // mapped to 0 and breaks inserts/updates). String fields source their length

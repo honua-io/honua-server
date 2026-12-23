@@ -111,6 +111,37 @@ public sealed class GeoServicesExactFieldConventionsTests
         arguments[2].Should().Be(MetadataV2FieldType.Decimal);
     }
 
+    [UnitTest]
+    public void DecimalField_CarriesAdditivePrecisionAndScaleThroughGeoServicesMetadata()
+    {
+        var field = new MetadataV2Field
+        {
+            Name = "amount",
+            Type = MetadataV2FieldType.Decimal,
+            Precision = 20,
+            Scale = 4,
+            SqlType = "numeric(20,4)"
+        };
+
+        var mappedQuery = Honua.Protocols.GeoServices.FeatureServer.Services.QueryFormatter.MapFieldInfo(field, "objectid");
+        mappedQuery.Type.Should().Be("esriFieldTypeDouble");
+        mappedQuery.SqlType.Should().Be("sqlTypeNumeric");
+        mappedQuery.Precision.Should().Be(20);
+        mappedQuery.Scale.Should().Be(4);
+
+        var mappedLayer = FeatureServerUtilities.MapFieldInfoV2(field, "objectid");
+        mappedLayer.Precision.Should().Be(20);
+        mappedLayer.Scale.Should().Be(4);
+
+        var serialized = JsonSerializer.Serialize(mappedQuery, FeatureServerJsonContext.Default.GeoServicesFieldInfo);
+        serialized.Should().Contain("\"precision\":20").And.Contain("\"scale\":4");
+
+        var plain = Honua.Protocols.GeoServices.FeatureServer.Services.QueryFormatter.MapFieldInfo(
+            new MetadataV2Field { Name = "ratio", Type = MetadataV2FieldType.Double }, "objectid");
+        var plainSerialized = JsonSerializer.Serialize(plain, FeatureServerJsonContext.Default.GeoServicesFieldInfo);
+        plainSerialized.Should().NotContain("\"precision\"").And.NotContain("\"scale\"");
+    }
+
     private static object? Invoke(string method, params object?[] arguments)
         => typeof(FeatureServerQueryHandler)
             .GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!

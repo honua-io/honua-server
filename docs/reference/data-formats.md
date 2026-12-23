@@ -77,6 +77,8 @@ Cloud-optimized HDF5 (`.h5`/`.hdf5`) and NetCDF4 multidimensional coverages are 
 
 GeoParquet (`f=parquet` and OData `$format=parquet`) and GeoArrow (`f=arrow`) DateTime columns are Arrow timestamps in UTC with microsecond resolution, matching PostgreSQL `timestamptz`. Integer attributes that already mean Unix epoch milliseconds stay milliseconds. Time-of-day columns use Arrow Time64 values with microsecond resolution, matching PostgreSQL `time`.
 
+When published with `exactTypes: true`, PostgreSQL `numeric`/`decimal` columns map to `MetadataV2FieldType.Decimal` and carry additive optional `precision` and `scale` metadata in `MetadataV2Field` and GeoServices field descriptors (omitted when unset). WFS 2.0 (`xsd:decimal`), OData (`Edm.Decimal`), gRPC (`Decimal`), and GeoJSON/edit storage keep exact decimal values; formats without an exact decimal type (GeoServices REST JSON numbers, Shapefile DBF, GeoPackage REAL, FlatGeobuf) emit IEEE 754 `double`.
+
 FlatGeobuf responses include a readable header even when no rows match. The header describes the selected fields and the CRS of the returned coordinates. Null attributes retain their column identities. A DateTime column carries UTC ISO-8601 text ending in `Z` with seven fractional digits (28 bytes), which stays inside the 32-byte value GDAL's FlatGeobuf reader accepts. Standalone times and UUIDs use strings. Null and empty geometries retain their rows. Responses include a packed spatial index when every returned geometry has a nonempty, finite bounding box; otherwise the index is omitted.
 
 #### GeoParquet runtime requirement
