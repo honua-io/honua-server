@@ -4,7 +4,7 @@
 -- changed; the block below covers datasets that are registered already. Results are the same
 -- without the index, so a table that cannot be indexed does not stop the migration. Building
 -- it blocks writes and has to finish within a request, so a table over 64 MB is left for an
--- operator to index concurrently.
+-- operator to index.
 
 CREATE OR REPLACE FUNCTION honua.ensure_network_geography_index(network_table text)
 RETURNS void LANGUAGE plpgsql AS $$
@@ -37,8 +37,8 @@ BEGIN
           AND pg_get_indexdef(table_index.indexrelid, 1, true) LIKE '%the_geom::%geography%')
     THEN
         IF pg_relation_size(indexed_table) > 64 * 1024 * 1024 THEN
-            RAISE EXCEPTION 'Table % is too large to index here. Run: CREATE INDEX CONCURRENTLY ON % USING GIST ((the_geom::geography))',
-                indexed_table, indexed_table;
+            RAISE EXCEPTION 'Table % is too large to index here. Build a GiST index on (the_geom::geography) that does not block writes.',
+                indexed_table;
         END IF;
         EXECUTE format('CREATE INDEX ON %s USING GIST ((the_geom::geography))', indexed_table);
     END IF;
