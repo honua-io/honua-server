@@ -20,7 +20,7 @@ Honua's support for the cloud-native geospatial format family: what each format 
 | GeoParquet | Import + wire format | File import (`.parquet`, `.geoparquet`; GeoParquet 1.0, 1.1, and 2.0 including native Parquet `GEOMETRY`) | Layer export and Exports write GeoParquet 2.0 (native `GEOMETRY`, geospatial statistics; `format=geoparquet-1.1` for older readers); FeatureServer `f=parquet` stays GeoParquet 1.1.0 (shared response formatter) | Live |
 | GeoArrow | Wire format | — | FeatureServer `f=arrow` (Arrow IPC stream, shared response formatter) | Live |
 | FlatGeobuf | Import + wire format | File import (`.fgb`) | FeatureServer `f=fgb` (native store output, not the shared formatter) | Live |
-| Zarr | Registered source | `POST /api/v1/admin/zarr-stores` (CRUD + `/refresh`) | OGC API Coverages pixel subsets (`ZarrCoverageService`) | Registration + serving live |
+| Zarr | Registered source | `POST /api/v1/admin/zarr-stores` (CRUD + `/refresh`) | OGC API Coverages subsets in storage-CRS coordinates; axes without coordinates take grid indices (`ZarrCoverageService`) | Registration + serving live |
 | Cloud-optimized HDF5 / NetCDF4 | Registered source | `POST /api/v1/admin/multidim-coverages` (CRUD; URL-registered, not file-imported); `/refresh` enqueues an async GDAL worker job (202 + jobId/statusUrl) | Metadata extracted + enriched, then auto-converted to Zarr and registered for OGC API Coverages serving | Registration + conversion live; pixel read via the derived Zarr (reader is build-optional) |
 | GRIB (`.grib`/`.grb`/`.grb2`/`.grib2`) | Registered source | `POST /api/v1/admin/multidim-coverages` (same path as HDF5/NetCDF) | Same GDAL→Zarr conversion and OGC API Coverages serving | Registration + conversion live |
 
