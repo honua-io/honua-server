@@ -70,6 +70,18 @@ internal sealed partial class AwsEcsAlbDeployBackend
            canaryServiceState.PendingCount == 0 &&
            canaryServiceState.DesiredCount > 0;
 
+    private static bool NeedsInitialAlbWeightUpdate(
+        AwsAlbListenerRuleState originalRuleState, AwsEcsAlbDeployTarget target, bool startingFromZeroTasks)
+        => !startingFromZeroTasks || !SummarizeAlbWeights(originalRuleState, target).MatchesExpectedShare(0);
+
+    private static string FormatSubmissionMessage(
+        AwsEcsAlbDeployTarget target, DeployOperationSpec spec, int? canaryWeight, bool startingFromZeroTasks)
+        => startingFromZeroTasks
+            ? $"ECS canary service '{target.CanaryService}' is starting from zero tasks for task definition '{spec.DesiredRevision}' with traffic held on stable."
+            : canaryWeight.HasValue
+                ? $"ECS canary service '{target.CanaryService}' is routing {canaryWeight.Value}% of traffic to task definition '{spec.DesiredRevision}'."
+                : $"ECS canary service '{target.CanaryService}' is moving 100% of traffic to task definition '{spec.DesiredRevision}'.";
+
     private static bool ShouldObserveZeroTrafficTaskDefinition(
         WorkflowOperationRecord operation, AwsAlbWeightSummary albWeights, AwsEcsServiceState serviceState)
         => !ReleaseImageDigest.IsImmutable(operation.Deploy!.DesiredRevision) &&

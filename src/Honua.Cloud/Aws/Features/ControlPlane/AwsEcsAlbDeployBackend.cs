@@ -703,16 +703,9 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             // call fails the ECS service has not yet been mutated.
             var startingFromZeroTasks = IsStartingFromZeroTasks(spec, canaryServiceState);
             var canaryShare = startingFromZeroTasks ? 0 : (canaryWeight ?? 100);
-            var stableShare = 100 - canaryShare;
-            var currentWeights = SummarizeAlbWeights(originalRuleState, target);
-            if (!startingFromZeroTasks || !currentWeights.MatchesExpectedShare(0))
+            if (NeedsInitialAlbWeightUpdate(originalRuleState, target, startingFromZeroTasks))
             {
-                await AlbClient.UpdateListenerRuleWeightsAsync(
-                        target.ListenerRuleArn!,
-                        BuildWeights(target.CanaryTargetGroupArn!, canaryShare, target.StableTargetGroupArn!, stableShare),
-                        target.Region,
-                        cancellationToken)
-                    .ConfigureAwait(false);
+                await SetCanaryShareAsync(target, canaryShare, cancellationToken).ConfigureAwait(false);
                 albWeightsShifted = true;
             }
 
@@ -751,11 +744,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 Status = WorkflowOperationStatus.Submitted,
                 ProviderOperationId = $"{target.Cluster}:{target.CanaryService}",
                 ObservedRevision = observedTaskDefinition,
-                Message = startingFromZeroTasks
-                    ? $"ECS canary service '{target.CanaryService}' is starting from zero tasks for task definition '{spec.DesiredRevision}' with traffic held on stable."
-                    : canaryWeight.HasValue
-                        ? $"ECS canary service '{target.CanaryService}' is routing {canaryShare}% of traffic to task definition '{spec.DesiredRevision}'."
-                        : $"ECS canary service '{target.CanaryService}' is moving 100% of traffic to task definition '{spec.DesiredRevision}'."
+                Message = FormatSubmissionMessage(target, spec, canaryWeight, startingFromZeroTasks)
             };
         }
         catch (Exception ex) when (IsAwsRuntimeException(ex))
