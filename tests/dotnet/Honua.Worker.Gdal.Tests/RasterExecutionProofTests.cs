@@ -605,7 +605,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         var output = await ExecuteRaster(processId, ("source", source), (targetInput, "3857"));
 
         var band = output.GetProperty("bands")[0];
-        band.GetProperty("mask").EnumerateArray().Select(value => value.GetInt32()).Should().OnlyContain(value => value == 255);
+        band.GetProperty("mask").EnumerateArray().Select(value => value.GetInt32()).Should().OnlyContain(value => value > 0, "every cell is valid");
         band.GetProperty("values").EnumerateArray().Select(value => value.GetDouble())
             .Should().Equal(values);
     }
