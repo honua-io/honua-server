@@ -1892,6 +1892,33 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
         => ReadFeatureRow(reader, context).Feature;
 
+    private static void ReadStoredAttributes(
+        NpgsqlDataReader reader,
+        MappedFeatureRowContext context,
+        Dictionary<string, object?> attributes)
+    {
+        if (!reader.IsDBNull(2) && (context.NativeAttributes is null || context.NativeAttributes.HasJsonFallback))
+        {
+            context.AttributesReader.ReadInto(reader, 2, attributes);
+        }
+
+        context.NativeAttributes?.ReadInto(reader, attributes);
+        ReadAsNumbers(context.NumericDecimalFields ?? [], attributes);
+    }
+
+    // NaN, Infinity and values beyond the decimal range stay text.
+    private static void ReadAsNumbers(string[] decimalFields, Dictionary<string, object?> attributes)
+    {
+        foreach (var field in decimalFields)
+        {
+            if (attributes.TryGetValue(field, out var value) && value is string text
+                && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+            {
+                attributes[field] = number;
+            }
+        }
+    }
+
     private FeatureRowRead ReadFeatureRow(NpgsqlDataReader reader, MappedFeatureRowContext context)
     {
         var id = ReadKey(reader);
@@ -1900,22 +1927,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         try
         {
-            if (!reader.IsDBNull(2) && (context.NativeAttributes is null || context.NativeAttributes.HasJsonFallback))
-            {
-                context.AttributesReader.ReadInto(reader, 2, attributesDictionary);
-            }
-
-            context.NativeAttributes?.ReadInto(reader, attributesDictionary);
-            foreach (var field in context.NumericDecimalFields ?? [])
-            {
-                // NaN, Infinity and values beyond the decimal range stay text.
-                if (attributesDictionary.TryGetValue(field, out var value) && value is string text
-                    && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
-                {
-                    attributesDictionary[field] = number;
-                }
-            }
-
+            ReadStoredAttributes(reader, context, attributesDictionary);
             if (_injectObjectId)
             {
                 attributesDictionary[FieldNames.ObjectId] = id;
