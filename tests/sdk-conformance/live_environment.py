@@ -1,0 +1,171 @@
+# Copyright (c) Honua Geo Inc. All rights reserved.
+# Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+"""Checks on a running conformance environment, over plain HTTP and without an SDK.
+
+SDK_CONFORMANCE_ENVIRONMENT names the environment.json that environment.py wrote. The file name keeps these
+checks out of the normal test discovery, so they fail and never skip when nothing is running.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+import unittest
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+SERVICE = "/rest/services/sdk_conformance/FeatureServer"
+READY_SECONDS_LIMIT = 180
+TIMEOUT_SECONDS = 60
+EDITABLE_LAYER, REPLICA_LAYER, POINTS_LAYER, EDGE_LAYER = 72006, 72007, 72001, 72003
+
+
+def setUpModule() -> None:
+    global ENVIRONMENT, EXPECTED
+    ENVIRONMENT = json.loads(Path(os.environ["SDK_CONFORMANCE_ENVIRONMENT"]).read_text(encoding="utf-8"))
+    EXPECTED = json.loads(Path(ENVIRONMENT["expectedPath"]).read_text(encoding="utf-8"))
+
+
+def fetch(url, form=None, method=None, body=None):
+    request = Request(url, data=urlencode(form).encode() if form else body, method=method,
+                      headers={"X-API-Key": ENVIRONMENT["apiKey"]})
+    with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        return response.read()
+
+
+def query(layer, base="proxyUrl", **parameters):
+    parameters = {"where": "1=1", "f": "json", **parameters}
+    return fetch(f"{ENVIRONMENT[base]}{SERVICE}/{layer}/query?{urlencode(parameters)}")
+
+
+def count(layer, base="proxyUrl", where="1=1"):
+    return json.loads(query(layer, base, where=where, returnCountOnly="true"))["count"]
+
+
+def operation(path, **form):
+    document = json.loads(fetch(f"{ENVIRONMENT['proxyUrl']}{SERVICE}/{path}", {"f": "json", **form}))
+    if "error" in document:
+        raise AssertionError(f"{path}: {document['error']}")
+    return document
+
+
+def control(method, path, document=None, base="proxyControlUrl"):
+    body = None if document is None else json.dumps(document).encode()
+    return json.loads(fetch(ENVIRONMENT[base] + path, method=method, body=body))
+
+
+def change_data(command):
+    subprocess.run([ENVIRONMENT["dataCommand"], command], check=True, capture_output=True, text=True)
+
+
+def add_row(name):
+    feature = {"attributes": {"name": name, "status": "new", "priority": 1, "amount": 1}, "geometry": {"x": -157.8, "y": 21.3}}
+    result, = operation(f"{EDITABLE_LAYER}/applyEdits", adds=json.dumps([feature]))["addResults"]
+    if not result["success"]:
+        raise AssertionError(f"the row {name} was not added: {result}")
+
+
+class LiveEnvironmentTests(unittest.TestCase):
+    def setUp(self):
+        for path in ("/faults", "/log"):
+            control("DELETE", path)
+        control("DELETE", "/log", base="secondOriginControlUrl")
+        change_data("reset")
+
+    def fired(self, outcome):
+        return [entry for entry in control("GET", "/log")
+                if entry["event"] == "response" and entry["outcome"] == outcome and entry["fault"]]
+
+    def test_the_environment_was_ready_in_time(self):
+        self.assertLessEqual(ENVIRONMENT["readySeconds"], READY_SECONDS_LIMIT)
+
+    def test_every_layer_holds_the_expected_rows(self):
+        layers = {layer["name"]: layer["id"] for layer in EXPECTED["service"]["layers"]}
+        self.assertEqual(layers["points_50k"], POINTS_LAYER)
+        for base in ("serverUrl", "proxyUrl", "prefixedUrl"):
+            for name, layer in layers.items():
+                with self.subTest(base=base, layer=name):
+                    self.assertEqual(count(layer, base), EXPECTED["layers"][name]["count"])
+
+    def test_a_replica_receives_the_server_edit_even_when_the_first_reply_is_lost(self):
+        replica = operation("createReplica", replicaName="live-check", layers=REPLICA_LAYER, syncModel="perLayer")
+        self.assertEqual(len(replica["layers"][0]["features"]), EXPECTED["layers"]["replica"]["count"])
+        change_data("server-edit")
+        control("POST", "/faults", {"kind": "drop-response", "match": {"path": "/synchronizeReplica$"}})
+
+        def synchronize():
+            return operation("synchronizeReplica", replicaID=replica["replicaID"], syncDirection="download",
+                             replicaServerGen=replica["layerServerGens"][0]["serverGen"])["edits"][0]
+
+        with self.assertRaises((ConnectionError, http.client.HTTPException, OSError)):
+            synchronize()
+        edits = synchronize()
+        after_edit = EXPECTED["layers"]["replica"]["afterServerEdit"]
+        self.assertEqual(sorted(edits["deleteIds"]), after_edit["deletedIds"])
+        for received, expected in (("addFeatures", "addedIds"), ("updateFeatures", "updatedIds")):
+            self.assertEqual(sorted(row["attributes"]["objectid"] for row in edits[received]), after_edit[expected])
+        self.assertEqual(len(self.fired("response-dropped")), 1)
+
+    def test_an_edit_whose_reply_is_lost_leaves_exactly_one_row(self):
+        control("POST", "/faults", {"kind": "drop-response", "match": {"path": "/applyEdits$"}})
+        with self.assertRaises((ConnectionError, http.client.HTTPException, OSError)):
+            add_row("lost reply")
+        self.assertEqual(count(EDITABLE_LAYER, where="name = 'lost reply'"), 1)
+        self.assertEqual([entry["upstreamStatus"] for entry in self.fired("response-dropped")], [200])
+
+    def test_next_links_stay_under_the_prefix_and_can_lead_away(self):
+        page = f"/ogc/features/collections/{POINTS_LAYER}/items?limit=5"
+
+        def next_link(base):
+            links = json.loads(fetch(ENVIRONMENT[base] + page))["links"]
+            return next(link["href"] for link in links if link["rel"] == "next")
+
+        following = next_link("prefixedUrl")
+        self.assertTrue(following.startswith(ENVIRONMENT["prefixedUrl"] + "/"), following)
+        self.assertEqual(len(json.loads(fetch(following))["features"]), 5)
+        control("POST", "/faults", {"kind": "next-link"})
+        away = next_link("proxyUrl")
+        self.assertTrue(away.startswith(ENVIRONMENT["secondOriginUrl"] + "/"), away)
+        fetch(away)
+        requests = [entry for entry in control("GET", "/log", base="secondOriginControlUrl") if entry["event"] == "request"]
+        self.assertEqual([entry["credentialIn"] for entry in requests], [["header"]])
+
+    def test_a_feature_stream_is_cut_after_the_set_number_of_changes(self):
+        control("POST", "/faults", {"kind": "cut", "afterEvents": 2, "eventText": "event: feature-change",
+                                    "match": {"path": "/streaming/features$"}})
+        url = f"{ENVIRONMENT['proxyUrl']}/api/v1/streaming/features?serviceId=sdk_conformance&layers={EDITABLE_LAYER}"
+        request = Request(url, headers={"Accept": "text/event-stream", "X-API-Key": ENVIRONMENT["apiKey"]})
+        with urlopen(request, timeout=TIMEOUT_SECONDS) as stream:
+            while b'"subscribed"' not in (line := stream.readline()):
+                self.assertTrue(line, "the stream ended before it was subscribed")
+            for number in range(4):
+                add_row(f"streamed {number}")
+            deadline = time.monotonic() + TIMEOUT_SECONDS
+            while not self.fired("stream-cut"):
+                self.assertLess(time.monotonic(), deadline, "the stream was not cut")
+                time.sleep(0.1)
+            with self.assertRaises(http.client.IncompleteRead) as raised:
+                stream.read()
+        self.assertEqual(raised.exception.partial.count(b"event: feature-change"), 2)
+        self.assertEqual(len(self.fired("stream-cut")), 1)
+
+    def test_a_layer_exports_as_a_file(self):
+        for file_format, signature in (("parquet", b"PAR1"), ("fgb", b"fgb")):
+            with self.subTest(file_format=file_format):
+                self.assertTrue(query(EDGE_LAYER, f=file_format, outFields="*").startswith(signature))
+
+    def test_the_log_never_holds_the_api_key(self):
+        query(POINTS_LAYER, returnCountOnly="true", token=ENVIRONMENT["apiKey"])
+        entry = next(entry for entry in control("GET", "/log") if entry["event"] == "request")
+        self.assertEqual(entry["credentialIn"], ["query", "header"])
+        for path in ("proxyLogPath", "secondOriginLogPath"):
+            self.assertNotIn(ENVIRONMENT["apiKey"], Path(ENVIRONMENT[path]).read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

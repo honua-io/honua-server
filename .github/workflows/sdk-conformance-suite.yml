@@ -8,6 +8,10 @@ on:
       - 'tests/sdk-conformance/**'
       - 'src/Honua.Server/Migrations/**'
       - '.github/actions/setup-honua-server/**'
+      - '.github/actions/sdk-conformance/**'
+      - 'scripts/ci/owned-server.py'
+      - 'tests/python/shared/process_ports.py'
+      - 'src/Honua.Server/appsettings.Development.json'
       - 'tests/seed/base-schema.sql'
       - '.github/workflows/sdk-conformance-suite.yml'
   push:
@@ -16,6 +20,10 @@ on:
       - 'tests/sdk-conformance/**'
       - 'src/Honua.Server/Migrations/**'
       - '.github/actions/setup-honua-server/**'
+      - '.github/actions/sdk-conformance/**'
+      - 'scripts/ci/owned-server.py'
+      - 'tests/python/shared/process_ports.py'
+      - 'src/Honua.Server/appsettings.Development.json'
       - 'tests/seed/base-schema.sql'
       - '.github/workflows/sdk-conformance-suite.yml'
 
@@ -53,6 +61,9 @@ jobs:
 
       - name: Test the result checker and the gap list
         run: python3 -m unittest discover -s tests/sdk-conformance -p test_check_results.py -v
+
+      - name: Test the environment script
+        run: python3 -m unittest discover -s tests/sdk-conformance -p test_environment.py -v
 
   seed:
     name: Seed and answer key
@@ -116,3 +127,51 @@ jobs:
             exit 1
           fi
         shell: bash
+
+  environment:
+    name: Environment action
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out beside the workspace root, where a consumer has no suite files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: suite
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Start the environment
+        id: conformance
+        uses: ./suite/.github/actions/sdk-conformance
+
+      - name: Check the running environment over HTTP
+        run: python3 -m unittest discover -s suite/tests/sdk-conformance -p live_environment.py -v
+        env:
+          SDK_CONFORMANCE_ENVIRONMENT: ${{ steps.conformance.outputs.environment-path }}
+
+      - name: Write a results file without results
+        run: |
+          version="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$SCENARIOS_PATH")"
+          printf '{"sdk":"python","suiteVersion":"%s","results":[]}' "$version" > "$RUNNER_TEMP/results.json"
+        env:
+          SCENARIOS_PATH: ${{ steps.conformance.outputs.scenarios-path }}
+
+      - name: Verify the results file
+        id: verify
+        continue-on-error: true
+        uses: ./suite/.github/actions/sdk-conformance/verify
+        with:
+          sdk: python
+          tier: ${{ steps.conformance.outputs.tier }}
+          results-path: ${{ runner.temp }}/results.json
+          expected-path: ${{ steps.conformance.outputs.expected-path }}
+
+      - name: Require that a run without results was refused
+        if: ${{ steps.verify.outcome != 'failure' }}
+        run: |
+          echo '::error::The verify action accepted a run without results'
+          exit 1

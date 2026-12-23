@@ -16,7 +16,11 @@ Honua API.
 | `check_results.py` | Decides whether an SDK's results are complete and green |
 | `results.schema.json` | The results file that every SDK runner writes |
 | `gaps.v1.json`, `gaps.schema.json` | The known gaps of all SDKs |
+| `environment.py`, `server.lock.json` | Starts everything a run needs, with the images named in the lock file |
+| `live_environment.py` | Checks on a running environment, over plain HTTP |
 | `test_*.py` | Checks on the list and the seed |
+
+An SDK repository uses the suite through an action, as [below](#in-another-repository).
 
 The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier and stays separate.
 
@@ -116,6 +120,7 @@ python3 tests/sdk-conformance/seed.py server-edit --dsn "$DSN"
 | `Licensing__DevGrantEdition` | `Pro` | The offline sync entitlement `fieldops.offline-sync`. A Production host refuses this setting |
 | `ASPNETCORE_ENVIRONMENT` | `Development` | Accepting the edition grant, and the page cap of 2,000 rows that R02 goes above |
 | `HONUA_ADMIN_PASSWORD` | any test value | The API key for calls that need an identity |
+| `Security__ConnectionEncryption__MasterKey` | any random text | Starting a published image |
 | `Public__BaseUrl` | the address of the fault proxy | Links in responses. For R14 the proxy adds its `/gis` prefix to them |
 | `Limits__Query__MaxOffset` | `1000000` | R03 at 100 rows per page. The Development settings stop at 100,000 |
 | `FileStorage__Provider` | `Local` | Attachments: W09. The Development settings already choose it |
@@ -198,6 +203,36 @@ that is not in the scenario list. The tier `nightly` includes `pr`, and `candida
 A gap in `gaps.v1.json` excuses one scenario on one transport for one SDK, or with `parameters` only some of its
 combinations. It has a ticket and lasts at most 30 days from `added`. An expired gap fails the run, and so does a gap
 whose combinations all pass: remove it.
+
+## In another repository
+
+```yaml
+- id: conformance
+  uses: honua-io/honua-server/.github/actions/sdk-conformance@<commit>
+- run: npm run conformance -- "${{ steps.conformance.outputs.environment-path }}"
+- if: ${{ !cancelled() }}
+  uses: honua-io/honua-server/.github/actions/sdk-conformance/verify@<commit>
+  with:
+    sdk: js
+    tier: ${{ steps.conformance.outputs.tier }}
+    results-path: results.json
+    expected-path: ${{ steps.conformance.outputs.expected-path }}
+```
+
+The file at `environment-path` holds every address and path, the API key and `dataCommand`, an executable that takes
+`reset` or `server-edit`. The server and database images come from `server.lock.json`; the input `server-image` tests a
+candidate digest instead. The same script works on a workstation with Docker:
+
+```bash
+python3 tests/sdk-conformance/environment.py start --state-dir artifacts/sdk-conformance/run
+SDK_CONFORMANCE_ENVIRONMENT=artifacts/sdk-conformance/run/environment.json \
+  python3 -m unittest discover -s tests/sdk-conformance -p live_environment.py
+python3 tests/sdk-conformance/environment.py stop --state-dir artifacts/sdk-conformance/run
+```
+
+The environment covers these values of `requires`: `fault-proxy`, `request-recorder`, `second-origin`, `credential`,
+`path-prefix`, `offline-sync`, `server-edit`, `feature-streams`, and `layer-export` as a FeatureServer query with
+`f=parquet` or `f=fgb`. The SDK's own job provides `browser`, `browser-or-emulator` and `controlled-clock`.
 
 ## Tests
 

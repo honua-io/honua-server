@@ -1,0 +1,4 @@
+{
+  "serverImage": "ghcr.io/honua-io/honua-server:nightly-aot",
+  "databaseImage": "mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5"
+}

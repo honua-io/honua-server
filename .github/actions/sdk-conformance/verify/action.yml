@@ -1,0 +1,49 @@
+name: Verify Honua SDK conformance results
+description: >
+  Fails unless the results file holds a passing result, or a current known gap, for every scenario that
+  applies to the SDK at the tier. Uploads the results and the request logs as a workflow artifact.
+  Run it after the sdk-conformance action in the same job.
+
+inputs:
+  sdk:
+    description: One of dotnet, python, js or mobile
+    required: true
+  tier:
+    description: The tier output of the sdk-conformance action
+    required: true
+  results-path:
+    description: The file the SDK's runner wrote, in the shape of tests/sdk-conformance/results.schema.json
+    required: true
+  expected-path:
+    description: The expected-path output of the sdk-conformance action
+    required: true
+  artifact-name:
+    description: Name of the uploaded artifact
+    required: false
+    default: sdk-conformance-results
+
+runs:
+  using: composite
+  steps:
+    - name: Check the results
+      shell: bash
+      run: |
+        python3 "$ACTION_DIR/../../../../tests/sdk-conformance/check_results.py" "$RESULTS_PATH" \
+          --sdk "$SDK" --tier "$TIER" --expected "$EXPECTED_PATH"
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        SDK: ${{ inputs.sdk }}
+        TIER: ${{ inputs.tier }}
+        RESULTS_PATH: ${{ inputs.results-path }}
+        EXPECTED_PATH: ${{ inputs.expected-path }}
+
+    - name: Upload the results and request logs
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ inputs.results-path }}
+          ${{ runner.temp }}/sdk-conformance/*.jsonl
+          ${{ runner.temp }}/sdk-conformance/expected.json
+        if-no-files-found: warn
