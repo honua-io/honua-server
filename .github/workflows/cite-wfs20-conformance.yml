@@ -13,6 +13,16 @@ on:
         - basic
         - transactional
         - full
+      server_image:
+        description: 'Optional immutable GHCR server image digest to test'
+        required: false
+        type: string
+        default: ''
+      source_sha:
+        description: 'Full 40-character lowercase commit SHA matching server_image'
+        required: false
+        type: string
+        default: ''
 
   # Invoked by the release-candidate qualification workflow.
   workflow_call:
