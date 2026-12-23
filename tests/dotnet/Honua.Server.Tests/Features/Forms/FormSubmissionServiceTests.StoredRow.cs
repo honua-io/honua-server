@@ -37,7 +37,7 @@ public sealed partial class FormSubmissionServiceTests
             Result = FeatureEditResult.Success(0, 1, 0),
             OnApplyEdits = () => batches.Add(writer.LastBatch!.Value),
         };
-        var reader = Substitute.For<IFeatureReader>();
+        var reader = ReaderHoldingTheStoredRow();
         reader.QueryAsync(TargetLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(StoredRow("first-writer"), StoredRow("second-writer"));
         var service = CreateService(store, writer, new() { FeatureReader = reader });
@@ -61,7 +61,7 @@ public sealed partial class FormSubmissionServiceTests
         using var requestServices = CreateRequestServices(new RecordingStoredRowHooks());
         var store = new FakeFormPackageStore(allowedOperations: [FormSubmissionOperations.Update]);
         var writer = new FakeFeatureWriter { Result = UpdateLostToConcurrentWrite };
-        var reader = Substitute.For<IFeatureReader>();
+        var reader = ReaderHoldingTheStoredRow();
         reader.QueryAsync(TargetLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(StoredRow("first-writer"), QueryResult<Feature>.Create(0, []));
         var service = CreateService(store, writer, new() { FeatureReader = reader });
@@ -80,7 +80,7 @@ public sealed partial class FormSubmissionServiceTests
         using var requestServices = CreateRequestServices(new RecordingStoredRowHooks());
         var store = new FakeFormPackageStore(allowedOperations: [FormSubmissionOperations.Update]);
         var writer = new FakeFeatureWriter { Result = UpdateLostToConcurrentWrite };
-        var reader = Substitute.For<IFeatureReader>();
+        var reader = ReaderHoldingTheStoredRow();
         reader.QueryAsync(TargetLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(_ => StoredRow("first-writer"), _ => throw new IOException("Read failed."));
         var service = CreateService(store, writer, new() { FeatureReader = reader });
