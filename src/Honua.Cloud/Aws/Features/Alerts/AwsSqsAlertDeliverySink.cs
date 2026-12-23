@@ -16,6 +16,9 @@ internal interface ISqsPublisher
         string messageBody,
         Dictionary<string, string> attributes,
         CancellationToken cancellationToken);
+
+    Task<AlertSinkSelfCheckResult> ProbeQueueAsync(string queueUrl, CancellationToken cancellationToken)
+        => Task.FromResult(new AlertSinkSelfCheckResult(AlertChannelType.AwsSqs, AlertSinkCheckStatus.Healthy, "SQS queue check skipped."));
 }
 
 internal sealed record SqsPublishResult(bool Succeeded, bool Retryable, string? Error);
@@ -70,9 +73,40 @@ internal sealed class AwsSqsPublisher : ISqsPublisher, IDisposable
             return new SqsPublishResult(false, false, "SQS queue not found.");
         }
     }
+
+    public async Task<AlertSinkSelfCheckResult> ProbeQueueAsync(string queueUrl, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var response = await _client.GetQueueAttributesAsync(new GetQueueAttributesRequest
+            {
+                QueueUrl = queueUrl,
+                AttributeNames = ["QueueArn"],
+            }, cancellationToken).ConfigureAwait(false);
+            return response.HttpStatusCode is >= System.Net.HttpStatusCode.OK and < System.Net.HttpStatusCode.MultipleChoices
+                ? new AlertSinkSelfCheckResult(AlertChannelType.AwsSqs, AlertSinkCheckStatus.Healthy, "SQS queue is reachable.")
+                : new AlertSinkSelfCheckResult(AlertChannelType.AwsSqs, AlertSinkCheckStatus.Unreachable, "SQS queue probe returned a non-success status.");
+        }
+        catch (QueueDoesNotExistException)
+        {
+            return new AlertSinkSelfCheckResult(AlertChannelType.AwsSqs, AlertSinkCheckStatus.Misconfigured, "Configured SQS queue was not found.");
+        }
+        catch (Amazon.Runtime.AmazonServiceException ex) when (ex.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
+        {
+            return new AlertSinkSelfCheckResult(AlertChannelType.AwsSqs, AlertSinkCheckStatus.Unauthorized, "SQS queue probe was denied.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new AlertSinkSelfCheckResult(AlertChannelType.AwsSqs, AlertSinkCheckStatus.Unreachable, "SQS queue probe failed.");
+        }
+    }
 }
 
-internal sealed partial class AwsSqsAlertDeliverySink : IAlertDeliverySink
+internal sealed partial class AwsSqsAlertDeliverySink : IAlertDeliverySink, IAlertDeliverySelfCheck
 {
     private readonly ISqsPublisher _publisher;
     private readonly AlertDeliveryOptions _options;
@@ -89,6 +123,34 @@ internal sealed partial class AwsSqsAlertDeliverySink : IAlertDeliverySink
     }
 
     public AlertChannelType ChannelType => AlertChannelType.AwsSqs;
+
+    public async Task<AlertSinkSelfCheckResult> CheckAsync(CancellationToken cancellationToken = default)
+    {
+        var queueUrl = _options.Dispatch.AwsSqs?.QueueUrl;
+        if (string.IsNullOrWhiteSpace(queueUrl)
+            || !Uri.TryCreate(queueUrl, UriKind.Absolute, out var uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return new AlertSinkSelfCheckResult(
+                AlertChannelType.AwsSqs,
+                AlertSinkCheckStatus.Misconfigured,
+                "AWS SQS queue URL is missing or invalid.");
+        }
+
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            return await _publisher.ProbeQueueAsync(queueUrl, budget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new AlertSinkSelfCheckResult(
+                AlertChannelType.AwsSqs,
+                AlertSinkCheckStatus.Unreachable,
+                "SQS queue probe timed out.");
+        }
+    }
 
     public async Task<AlertDeliveryResult> DeliverAsync(
         AlertDispatchItem dispatchItem,
