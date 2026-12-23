@@ -715,6 +715,42 @@ public sealed partial class CapabilityManifestEndpointTests
         }
     }
 
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/capabilities/manifest")]
+    [InlineData(HonuaEdition.Community, false, false)]
+    [InlineData(HonuaEdition.Community, true, false)]
+    [InlineData(HonuaEdition.Enterprise, false, true)]
+    [InlineData(HonuaEdition.Enterprise, true, true)]
+    public async Task GetManifest_I3sSceneServing_FollowsTheEditionThatTheRouteRequires(
+        HonuaEdition edition, bool manifestFromRegistry, bool licensed)
+    {
+        var fixture = CreateManifestFixture(edition: edition, manifestFromRegistry: manifestFromRegistry);
+        await fixture.InitializeAsync();
+
+        try
+        {
+            using var client = fixture.CreateAdminClient();
+            using var response = await client.GetAsync("/api/v1/capabilities/manifest");
+            using var route = await client.GetAsync("/scenes/no-such-scene/SceneServer");
+
+            using var document = await ReadDocumentAsync(response);
+            var i3s = GetCapability(document.RootElement, "serve.i3s-scene");
+            i3s.GetProperty("available").GetBoolean().Should().Be(licensed);
+            i3s.GetProperty("entitlementKey").GetString().Should().Be("serve.i3s-scene");
+            i3s.GetProperty("minimumEdition").GetString().Should().Be("Enterprise");
+            if (!licensed)
+            {
+                i3s.GetProperty("reasonCode").GetString().Should().Be("license-required");
+            }
+
+            route.StatusCode.Should().Be(licensed ? HttpStatusCode.NotFound : HttpStatusCode.PaymentRequired);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/capabilities/manifest")]
     public async Task GetManifest_WithWorkspaceClaimTypeDifferentCasing_MatchesRbacWorkspaceScope()
