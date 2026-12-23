@@ -127,7 +127,7 @@ public class CogTileResolverTests
 
     [UnitTest]
     [Operation(Operations.GetTile)]
-    public async Task GetTileAsync_AbbreviatedJpegTileWithoutTables_ReturnsNull()
+    public async Task GetTileAsync_AbbreviatedJpegTileWithoutTables_ReportsAnUnreadableTile()
     {
         var source = await File.ReadAllBytesAsync(Path.Join(GdalJpegOracle.FixtureDirectory, "jpeg_gray_uint8.tif"));
         var rangeReader = CreateObjectRangeReader(source);
@@ -149,10 +149,10 @@ public class CogTileResolverTests
             cache,
             NullLogger<CogTileResolver>.Instance);
 
-        var result = await resolver.GetTileAsync(
+        var read = async () => await resolver.GetTileAsync(
             CreateRegistration(withoutTables), level: 8, row: 0, col: 0, RasterFormat.JPEG);
 
-        result.Should().BeNull();
+        (await read.Should().ThrowAsync<CogTileRefusedException>()).Which.Lookup.ReadFailed.Should().BeTrue();
     }
 
     [UnitTest]
