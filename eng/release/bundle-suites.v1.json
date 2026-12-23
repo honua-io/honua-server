@@ -22,7 +22,7 @@
       "owningRepo": "honua-io/honua-server", "tier": "rc",
       "workflow": ".github/workflows/cite-conformance.yml",
       "mode": "dispatch", "imageInput": "honua_image", "refactorPending": false,
-      "requirement": "OGC API Features CITE suite at 100% against the RC image. Every RC also runs ogc-rc-conformance.yml. Image-capable suites reuse the immutable RC image; WFS, Maps and Building-Block source builds verify the exact RC source SHA. Existing certification receipts and the 14-day evidence freshness gate remain required." },
+      "requirement": "OGC API Features CITE suite at 100% against the RC image. Every RC also runs ogc-rc-conformance.yml, passing the immutable RC image and source SHA to every suite. Existing certification receipts and the 14-day evidence freshness gate remain required." },
     { "id": "server-integration-tests", "name": "Server integration tests",
       "owningRepo": "honua-io/honua-server", "tier": "ci",
       "workflow": ".github/workflows/ci.yml",
