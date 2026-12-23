@@ -187,13 +187,15 @@ internal sealed class ServiceRelationshipIdAllocator
             ? (relationship.RelatedResourceId, localResourceId, relationship.DestinationField, relationship.OriginField)
             : (localResourceId, relationship.RelatedResourceId, relationship.OriginField, relationship.DestinationField);
         return new RelationshipEntry(
-            new RelationshipClassKey(
-                originRes,
-                destRes,
-                originKey.ToUpperInvariant(),
-                destKey.ToUpperInvariant(),
-                relationship.Cardinality.ToUpperInvariant(),
-                relationship.Composite),
+            new RelationshipClassKey
+            {
+                OriginResourceId = originRes,
+                DestinationResourceId = destRes,
+                OriginPrimaryKey = originKey.ToUpperInvariant(),
+                OriginForeignKey = destKey.ToUpperInvariant(),
+                Cardinality = relationship.Cardinality.ToUpperInvariant(),
+                Kind = relationship.Composite ? RelationshipKind.Composite : RelationshipKind.Simple
+            },
             side);
     }
 
@@ -204,13 +206,15 @@ internal sealed class ServiceRelationshipIdAllocator
             ? (allocation.RelatedResourceId, allocation.OriginResourceId, allocation.DestinationKeyField, allocation.OriginKeyField)
             : (allocation.OriginResourceId, allocation.RelatedResourceId, allocation.OriginKeyField, allocation.DestinationKeyField);
         return new RelationshipEntry(
-            new RelationshipClassKey(
-                originRes,
-                destRes,
-                originKey.ToUpperInvariant(),
-                destKey.ToUpperInvariant(),
-                allocation.CardinalityV2.ToUpperInvariant(),
-                allocation.Composite),
+            new RelationshipClassKey
+            {
+                OriginResourceId = originRes,
+                DestinationResourceId = destRes,
+                OriginPrimaryKey = originKey.ToUpperInvariant(),
+                OriginForeignKey = destKey.ToUpperInvariant(),
+                Cardinality = allocation.CardinalityV2.ToUpperInvariant(),
+                Kind = allocation.Composite ? RelationshipKind.Composite : RelationshipKind.Simple
+            },
             side);
     }
 
@@ -246,15 +250,28 @@ internal sealed class ServiceRelationshipIdAllocator
         Destination
     }
 
+    private enum RelationshipKind
+    {
+        Simple,
+        Composite
+    }
+
     private readonly record struct RelationshipEntry(RelationshipClassKey Key, RelationshipSide Side);
 
-    private sealed record RelationshipClassKey(
-        string OriginResourceId,
-        string DestinationResourceId,
-        string OriginPrimaryKey,
-        string OriginForeignKey,
-        string Cardinality,
-        bool Composite);
+    private sealed record RelationshipClassKey
+    {
+        public required string OriginResourceId { get; init; }
+
+        public required string DestinationResourceId { get; init; }
+
+        public required string OriginPrimaryKey { get; init; }
+
+        public required string OriginForeignKey { get; init; }
+
+        public required string Cardinality { get; init; }
+
+        public required RelationshipKind Kind { get; init; }
+    }
 
     private sealed class ServiceIdState
     {

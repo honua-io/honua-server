@@ -175,22 +175,19 @@ public sealed class FileGdbRowIndexTests
         gdb.ReadingRowsOf(fileNumber).Should().Throw<InvalidDataException>().WithMessage("*table index*");
     }
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Discover_TableWithRowsAndUnusableIndex_ReportsTableAsUnreadable(bool deleteIndex)
+    [UnitTest]
+    public void Discover_TableWithRowsAndMissingIndex_ReportsTableAsUnreadable()
+        => AssertDiscoverReportsPointUnreadable(static (gdb, fileNumber) => gdb.DeleteIndex(fileNumber));
+
+    [UnitTest]
+    public void Discover_TableWithRowsAndShortIndex_ReportsTableAsUnreadable()
+        => AssertDiscoverReportsPointUnreadable(static (gdb, fileNumber) => gdb.TruncateIndexToLength(fileNumber, 8));
+
+    private static void AssertDiscoverReportsPointUnreadable(Action<GdbCopy, int> corruptIndex)
     {
         using var gdb = GdbCopy.Open();
-        var before = FileGdbReader.Discover(gdb.Path);
-        var point = before.Layers.Single(layer => layer.Name == "point");
-        if (deleteIndex)
-        {
-            gdb.DeleteIndex(point.FileNumber);
-        }
-        else
-        {
-            gdb.TruncateIndexToLength(point.FileNumber, 8);
-        }
+        var point = FileGdbReader.Discover(gdb.Path).Layers.Single(layer => layer.Name == "point");
+        corruptIndex(gdb, point.FileNumber);
 
         var after = FileGdbReader.Discover(gdb.Path);
 
@@ -202,35 +199,25 @@ public sealed class FileGdbRowIndexTests
 
     [UnitTest]
     public void Discover_TableWithRowsAndTruncatedBlockMapIndex_ReportsTableAsUnreadable()
-    {
-        using var gdb = GdbCopy.Open();
-        var point = FileGdbReader.Discover(gdb.Path).Layers.Single(layer => layer.Name == "point");
-        gdb.OmitBlocksBeforeTheRows(point.FileNumber, version: 3);
-        gdb.TruncateIndexToTrailerLength(point.FileNumber, trailerLength: 17);
+        => AssertDiscoverReportsPointUnreadable(static (gdb, fileNumber) =>
+        {
+            gdb.OmitBlocksBeforeTheRows(fileNumber, version: 3);
+            gdb.TruncateIndexToTrailerLength(fileNumber, trailerLength: 17);
+        });
 
-        var after = FileGdbReader.Discover(gdb.Path);
+    [UnitTest]
+    public Task ReadLayerStreamingAsync_TableWithRowsAndMissingIndex_ThrowsInvalidDataException()
+        => AssertStreamingThrowsOnUnusableIndexAsync(static (gdb, fileNumber) => gdb.DeleteIndex(fileNumber));
 
-        after.Layers.Should().NotContain(layer => layer.Name == "point")
-            .And.Contain(layer => layer.Name == "multipoint");
-        after.UnreadableTables.Should().Contain("point");
-        after.Warnings.Should().ContainSingle().Which.Should().Contain("point");
-    }
+    [UnitTest]
+    public Task ReadLayerStreamingAsync_TableWithRowsAndShortIndex_ThrowsInvalidDataException()
+        => AssertStreamingThrowsOnUnusableIndexAsync(static (gdb, fileNumber) => gdb.TruncateIndexToLength(fileNumber, 8));
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReadLayerStreamingAsync_TableWithRowsAndUnusableIndex_ThrowsInvalidDataException(bool deleteIndex)
+    private static async Task AssertStreamingThrowsOnUnusableIndexAsync(Action<GdbCopy, int> corruptIndex)
     {
         using var gdb = GdbCopy.Open();
         var layer = gdb.PointLayer();
-        if (deleteIndex)
-        {
-            gdb.DeleteIndex(layer.FileNumber);
-        }
-        else
-        {
-            gdb.TruncateIndexToLength(layer.FileNumber, 8);
-        }
+        corruptIndex(gdb, layer.FileNumber);
 
         var read = async () => await gdb.ReadObjectIdsAsync(layer);
 

@@ -30,7 +30,9 @@ internal static class OgcApiFeaturesSourceScope
     internal static string Encode(string sourceKey, string filterScope)
         => string.Concat(SourcePrefix, sourceKey, "|", filterScope);
 
-    internal static bool TryParse(string? storedScope, out string sourceKey, out string filterScope)
+    internal readonly record struct ParsedScope(string? SourceKey, string FilterScope);
+
+    internal static ParsedScope Parse(string? storedScope)
     {
         if (!string.IsNullOrEmpty(storedScope)
             && storedScope.StartsWith(SourcePrefix, StringComparison.Ordinal))
@@ -38,14 +40,10 @@ internal static class OgcApiFeaturesSourceScope
             var separator = storedScope.IndexOf('|', SourcePrefix.Length);
             if (separator > SourcePrefix.Length)
             {
-                sourceKey = storedScope[SourcePrefix.Length..separator];
-                filterScope = storedScope[(separator + 1)..];
-                return true;
+                return new ParsedScope(storedScope[SourcePrefix.Length..separator], storedScope[(separator + 1)..]);
             }
         }
 
-        sourceKey = string.Empty;
-        filterScope = storedScope ?? string.Empty;
-        return false;
+        return new ParsedScope(null, storedScope ?? string.Empty);
     }
 }

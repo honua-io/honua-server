@@ -864,7 +864,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             if (existing is not null)
             {
                 var allocation = BuildAllocationRequest(request, relationshipId);
-                if (RetainsCompositeOwnership(existing, request, allocation, idAllocator))
+                if (RetainsCompositeOwnership((existing, request), allocation, idAllocator))
                 {
                     accepted.Add(new CompositeRelationshipDecision(
                         request.SourceRelationshipId,
@@ -967,10 +967,20 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
     }
 
     private static bool RetainsCompositeOwnership(
-        MetadataV2Relationship existing,
-        MigrationRelationshipApplyRequest request,
+        (MetadataV2Relationship Existing, MigrationRelationshipApplyRequest Request) pair,
         ServiceRelationshipIdAllocator.RelationshipAllocationRequest allocation,
         ServiceRelationshipIdAllocator idAllocator)
+    {
+        var (existing, request) = pair;
+        if (!MatchesCompositeShape(existing, request))
+        {
+            return false;
+        }
+
+        return RetainsRequestedRelationshipId(existing, request, (allocation, idAllocator));
+    }
+
+    private static bool MatchesCompositeShape(MetadataV2Relationship existing, MigrationRelationshipApplyRequest request)
     {
         var role = NormalizeRelationshipRole(request.Role);
         if (!existing.Composite
@@ -983,12 +993,15 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Name)
-            && !string.Equals(existing.Name, request.Name, StringComparison.Ordinal))
-        {
-            return false;
-        }
+        return string.IsNullOrWhiteSpace(request.Name)
+            || string.Equals(existing.Name, request.Name, StringComparison.Ordinal);
+    }
 
+    private static bool RetainsRequestedRelationshipId(
+        MetadataV2Relationship existing,
+        MigrationRelationshipApplyRequest request,
+        (ServiceRelationshipIdAllocator.RelationshipAllocationRequest Allocation, ServiceRelationshipIdAllocator Allocator) ctx)
+    {
         if (!request.GeoServicesRelationshipId.HasValue)
         {
             return true;
@@ -1000,13 +1013,13 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             return false;
         }
 
-        if (idAllocator.IsIdUsedByAnotherClass(allocation, existingId))
+        if (ctx.Allocator.IsIdUsedByAnotherClass(ctx.Allocation, existingId))
         {
             return false;
         }
 
         // Accept a reallocated id only when the requested id is still held by another class.
-        return existingId == requestedId || idAllocator.IsIdUsedByAnotherClass(allocation, requestedId);
+        return existingId == requestedId || ctx.Allocator.IsIdUsedByAnotherClass(ctx.Allocation, requestedId);
     }
 
     private static string BuildRelationshipId(MigrationRelationshipApplyRequest request)

@@ -150,45 +150,34 @@ public sealed class QueryOnlyCompositeRelationshipApplyTests
 
         var firstPlan = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
             graph,
-            [
-                Request("0", 10, 11, "esriRelRoleOrigin"),
-                Request("0", 11, 10, "esriRelRoleDestination")
-            ]);
+            [Request("0", 10, 11, "esriRelRoleOrigin"), Request("0", 11, 10, "esriRelRoleDestination")]);
         var secondPlan = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
             firstPlan.Candidate,
-            [
-                Request("0", 20, 21, "esriRelRoleOrigin"),
-                Request("0", 21, 20, "esriRelRoleDestination")
-            ]);
+            [Request("0", 20, 21, "esriRelRoleOrigin"), Request("0", 21, 20, "esriRelRoleDestination")]);
 
         firstPlan.Changed.Should().BeTrue();
         firstPlan.Rejected.Should().BeEmpty();
         secondPlan.Changed.Should().BeTrue();
         secondPlan.Rejected.Should().BeEmpty();
 
-        var firstIds = secondPlan.Candidate.Resources
-            .Where(resource => resource.Metadata.Id is "res-layer-10" or "res-layer-11")
-            .Select(resource => resource.Relationships.Single().GeoServicesRelationshipId)
-            .ToArray();
-        var secondIds = secondPlan.Candidate.Resources
-            .Where(resource => resource.Metadata.Id is "res-layer-20" or "res-layer-21")
-            .Select(resource => resource.Relationships.Single().GeoServicesRelationshipId)
-            .ToArray();
-
-        firstIds.Should().Equal(0, 0);
+        RelationshipIdsFor(secondPlan.Candidate, "res-layer-10", "res-layer-11").Should().Equal(0, 0);
+        var secondIds = RelationshipIdsFor(secondPlan.Candidate, "res-layer-20", "res-layer-21");
         secondIds.Should().AllBeEquivalentTo(secondIds[0]);
         secondIds[0].Should().NotBeNull().And.NotBe(0);
 
         var replay = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
             secondPlan.Candidate,
-            [
-                Request("0", 20, 21, "esriRelRoleOrigin"),
-                Request("0", 21, 20, "esriRelRoleDestination")
-            ]);
+            [Request("0", 20, 21, "esriRelRoleOrigin"), Request("0", 21, 20, "esriRelRoleDestination")]);
         replay.Changed.Should().BeFalse();
         replay.Rejected.Should().BeEmpty();
         replay.Accepted.Should().OnlyContain(decision => !decision.Deferred);
     }
+
+    private static int?[] RelationshipIdsFor(MetadataV2Graph graph, string firstResourceId, string secondResourceId)
+        => graph.Resources
+            .Where(resource => resource.Metadata.Id == firstResourceId || resource.Metadata.Id == secondResourceId)
+            .Select(resource => resource.Relationships.Single().GeoServicesRelationshipId)
+            .ToArray();
 
     [UnitTest]
     public void PlanCompositeRelationships_ReplayWithClashingExistingId_RejectsInsteadOfRetaining()
@@ -200,19 +189,19 @@ public sealed class QueryOnlyCompositeRelationshipApplyTests
             {
                 "res-layer-10" => resource with
                 {
-                    Relationships = [Relationship("rel-10-0", "res-layer-11", "esriRelRoleOrigin", 0)]
+                    Relationships = [Relationship("rel-10-0", ("res-layer-11", "esriRelRoleOrigin"), 0)]
                 },
                 "res-layer-20" => resource with
                 {
-                    Relationships = [Relationship("rel-20-0", "res-layer-21", "esriRelRoleOrigin", 1)]
+                    Relationships = [Relationship("rel-20-0", ("res-layer-21", "esriRelRoleOrigin"), 1)]
                 },
                 "res-layer-21" => resource with
                 {
-                    Relationships = [Relationship("rel-21-0", "res-layer-20", "esriRelRoleDestination", 1)]
+                    Relationships = [Relationship("rel-21-0", ("res-layer-20", "esriRelRoleDestination"), 1)]
                 },
                 "res-layer-30" => resource with
                 {
-                    Relationships = [Relationship("rel-30-1", "res-layer-31", "esriRelRoleOrigin", 1)]
+                    Relationships = [Relationship("rel-30-1", ("res-layer-31", "esriRelRoleOrigin"), 1)]
                 },
                 _ => resource
             }).ToArray()
@@ -236,7 +225,7 @@ public sealed class QueryOnlyCompositeRelationshipApplyTests
             Resources = graph.Resources.Select(resource => resource.Metadata.Id == "res-layer-10"
                 ? resource with
                 {
-                    Relationships = [Relationship("rel-10-0", "res-layer-11", "esriRelRoleOrigin", 1)]
+                    Relationships = [Relationship("rel-10-0", ("res-layer-11", "esriRelRoleOrigin"), 1)]
                 }
                 : resource).ToArray()
         };
@@ -252,15 +241,14 @@ public sealed class QueryOnlyCompositeRelationshipApplyTests
 
     private static MetadataV2Relationship Relationship(
         string id,
-        string relatedResourceId,
-        string role,
+        (string RelatedResourceId, string Role) target,
         int geoServicesRelationshipId)
         => new()
         {
             Id = id,
             Name = "Summary",
-            RelatedResourceId = relatedResourceId,
-            Role = role,
+            RelatedResourceId = target.RelatedResourceId,
+            Role = target.Role,
             OriginField = "Join_ID",
             DestinationField = "Join_ID",
             Cardinality = "one-to-many",

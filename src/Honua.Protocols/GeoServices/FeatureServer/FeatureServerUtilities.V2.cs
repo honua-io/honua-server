@@ -842,8 +842,6 @@ internal static partial class FeatureServerEndpoints
            (value.Equals("destination", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("esriRelRoleDestination", StringComparison.OrdinalIgnoreCase));
 
-    internal static int StableStringHash(string value) => GeoServicesRelationshipId.StableHash(value);
-
     private static string? MapGeometryTypeV2(MetadataV2GeometryType geometryType)
         => QueryFormatter.MapGeometryType(geometryType);
 

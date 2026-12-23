@@ -214,13 +214,15 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             IReadOnlyList<OgcApiFeaturesSchemaMappingDiagnostic> mappingDiagnostics = [];
 
             var scopeCheck = await CheckAndRecordScopeAsync(
-                    new ScopeCheckContext(
-                        request,
-                        serviceUri,
-                        target,
-                        (normalizedFilter, normalizedBbox, normalizedDatetime),
-                        stopwatch.Elapsed,
-                        warnings),
+                    new ScopeCheckContext
+                    {
+                        Request = request,
+                        ServiceUri = serviceUri,
+                        Target = target,
+                        Filters = (normalizedFilter, normalizedBbox, normalizedDatetime),
+                        Elapsed = stopwatch.Elapsed,
+                        Warnings = warnings
+                    },
                     timeout.Token)
                 .ConfigureAwait(false);
             if (scopeCheck.ConflictResult is not null)

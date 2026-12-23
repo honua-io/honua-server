@@ -220,7 +220,7 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             var mutated = await MutateServicesByNameAsync(
-                BuildProtocolMutation(context, graphStore, serviceName, normalizedProtocols),
+                BuildProtocolMutation(context, graphStore, (serviceName, normalizedProtocols)),
                 context.RequestAborted).ConfigureAwait(false);
             if (!mutated)
             {
@@ -252,19 +252,18 @@ internal static partial class ServiceSettingsEndpoints
     private static ServiceMutation BuildProtocolMutation(
         HttpContext context,
         IMetadataV2GraphStore graphStore,
-        string serviceName,
-        string[] normalizedProtocols)
+        (string ServiceName, string[] NormalizedProtocols) request)
         => new(
             graphStore,
-            serviceName,
-            svc => svc with { Protocols = normalizedProtocols },
+            request.ServiceName,
+            svc => svc with { Protocols = request.NormalizedProtocols },
             svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
         {
 #if !HONUA_EXCLUDE_GEOSERVICES
             Validate = (current, candidate) =>
             {
                 var serviceIds = candidate.Graph.Services
-                    .Where(svc => string.Equals(svc.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase)
+                    .Where(svc => string.Equals(svc.Metadata.Name, request.ServiceName, StringComparison.OrdinalIgnoreCase)
                         && ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
                     .Select(static svc => svc.Metadata.Id)
                     .ToHashSet(StringComparer.Ordinal);

@@ -8,13 +8,20 @@ namespace Honua.Core.Features.Migration.Services;
 
 public sealed partial class OgcApiFeaturesImportService
 {
-    private sealed record ScopeCheckContext(
-        OgcApiFeaturesImportRequest Request,
-        Uri ServiceUri,
-        OgcApiFeaturesSinkTarget Target,
-        (string? Filter, string? Bbox, string? Datetime) Filters,
-        TimeSpan Elapsed,
-        List<string> Warnings);
+    private sealed record ScopeCheckContext
+    {
+        public required OgcApiFeaturesImportRequest Request { get; init; }
+
+        public required Uri ServiceUri { get; init; }
+
+        public required OgcApiFeaturesSinkTarget Target { get; init; }
+
+        public required (string? Filter, string? Bbox, string? Datetime) Filters { get; init; }
+
+        public required TimeSpan Elapsed { get; init; }
+
+        public required List<string> Warnings { get; init; }
+    }
 
     private async Task<(bool ScopeDriftDetected, string? ManualReviewReason, OgcApiFeaturesImportResult? ConflictResult)> CheckAndRecordScopeAsync(
         ScopeCheckContext context,
@@ -24,13 +31,11 @@ public sealed partial class OgcApiFeaturesImportService
         var filterScope = ComputeScopeSignature(context.Filters.Filter, context.Filters.Bbox, context.Filters.Datetime);
         var scopeSignature = OgcApiFeaturesSourceScope.Encode(sourceKey, filterScope);
         var targetName = $"{context.Target.Schema}.{context.Target.Table}";
-        var scopeDriftDetected = false;
-        string? manualReviewReason = null;
         try
         {
-            var priorScope = await _sink.GetLastScopeSignatureAsync(context.Target, cancellationToken).ConfigureAwait(false);
-            if (OgcApiFeaturesSourceScope.TryParse(priorScope, out var priorSourceKey, out var priorFilterScope)
-                && !string.Equals(priorSourceKey, sourceKey, StringComparison.Ordinal))
+            var prior = OgcApiFeaturesSourceScope.Parse(
+                await _sink.GetLastScopeSignatureAsync(context.Target, cancellationToken).ConfigureAwait(false));
+            if (prior.SourceKey is not null && !string.Equals(prior.SourceKey, sourceKey, StringComparison.Ordinal))
             {
                 return (false, null, Failure(
                     context.Request,
@@ -41,23 +46,31 @@ public sealed partial class OgcApiFeaturesImportService
                     warnings: context.Warnings));
             }
 
-            if (!string.IsNullOrEmpty(priorFilterScope) &&
-                !string.Equals(priorFilterScope, filterScope, StringComparison.Ordinal))
-            {
-                scopeDriftDetected = true;
-                manualReviewReason =
-                    "OGC API Features import scope changed since the previous run; previously-imported rows that fall outside the new filter/bbox/datetime were NOT deleted and require manual reconciliation.";
-                context.Warnings.Add(manualReviewReason);
-                Log.ScopeDriftDetected(_logger, context.Request.CollectionId, targetName, priorFilterScope, filterScope);
-            }
-
+            var driftReason = RecordScopeDrift(context, (targetName, prior.FilterScope, filterScope));
             await _sink.RecordScopeSignatureAsync(context.Target, scopeSignature, cancellationToken).ConfigureAwait(false);
+            return (driftReason is not null, driftReason, null);
         }
         catch (NotSupportedException)
         {
             // Sink implementation explicitly opted out of scope tracking; treat as a first run.
+            return (false, null, null);
+        }
+    }
+
+    private string? RecordScopeDrift(
+        ScopeCheckContext context,
+        (string TargetName, string PriorFilter, string CurrentFilter) scope)
+    {
+        if (string.IsNullOrEmpty(scope.PriorFilter)
+            || string.Equals(scope.PriorFilter, scope.CurrentFilter, StringComparison.Ordinal))
+        {
+            return null;
         }
 
-        return (scopeDriftDetected, manualReviewReason, null);
+        const string reason =
+            "OGC API Features import scope changed since the previous run; previously-imported rows that fall outside the new filter/bbox/datetime were NOT deleted and require manual reconciliation.";
+        context.Warnings.Add(reason);
+        Log.ScopeDriftDetected(_logger, context.Request.CollectionId, scope.TargetName, scope.PriorFilter, scope.CurrentFilter);
+        return reason;
     }
 }
