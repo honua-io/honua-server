@@ -85,6 +85,12 @@ internal static class RefusedLayerMapperBypassAnalysis
                 continue;
             }
 
+            if (node is InvocationExpressionSyntax call
+                && IsBypassExecuteAsyncInvocation(in scope, call))
+            {
+                return true;
+            }
+
             if (IsBypassJumpOrStatusWrite(node, scope.CatchClause.Block, scope.Context))
             {
                 return true;
@@ -92,6 +98,25 @@ internal static class RefusedLayerMapperBypassAnalysis
         }
 
         return false;
+    }
+
+    private static bool IsBypassExecuteAsyncInvocation(
+        in RefusedLayerMapperPropagationAnalysis.BypassCheckScope scope,
+        InvocationExpressionSyntax call)
+    {
+        if (!RefusedLayerMapperPropagationAnalysis.IsIResultExecuteAsync(call, scope.Context))
+        {
+            return false;
+        }
+
+        if (scope.ReturnKind == RefusedLayerMapperPropagationAnalysis.MapperReturnKind.Direct
+            && call.Expression is MemberAccessExpressionSyntax memberAccess
+            && IsAllowedMapperReturnExpression(in scope, memberAccess.Expression))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private static bool TargetReferencesSymbol(

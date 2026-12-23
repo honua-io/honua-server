@@ -296,6 +296,31 @@ public sealed partial class RefusedLayerBroadCatchAnalyzerTests
                     ctx.Response.StatusCode = 500;
                 }
             }
+
+            public async Task ConditionalExecuteAsyncBypassBeforeMapperExecuteAsync(HttpContext ctx, bool flag)
+            {
+                try { await _mask.ResolveAsync(); }
+                catch (Exception ex)
+                {
+                    var result = StandardErrorHelpers.CreateFromException(ctx, ex);
+                    if (flag)
+                    {
+                        await Results.StatusCode(500).ExecuteAsync(ctx);
+                    }
+
+                    await result.ExecuteAsync(ctx);
+                }
+            }
+
+            public async Task<IResult> ExecuteAsyncBypassBeforeMapperReturn(HttpContext ctx)
+            {
+                try { await _mask.ResolveAsync(); return Results.StatusCode(200); }
+                catch (Exception ex)
+                {
+                    await Results.StatusCode(500).ExecuteAsync(ctx);
+                    return StandardErrorHelpers.CreateFromException(ctx, ex);
+                }
+            }
         }
         """;
 
@@ -305,7 +330,7 @@ public sealed partial class RefusedLayerBroadCatchAnalyzerTests
         var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = MapperPropagationFlaggedSource, AssemblyName = "Honua.Protocols.OgcApi" });
         var hn0006a = diagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId).ToArray();
 
-        Assert.Equal(23, hn0006a.Length);
+        Assert.Equal(25, hn0006a.Length);
         Assert.All(hn0006a, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
         var messages = hn0006a.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("'DiscardedStandardErrorMapper'", StringComparison.Ordinal));
@@ -331,6 +356,8 @@ public sealed partial class RefusedLayerBroadCatchAnalyzerTests
         Assert.Contains(messages, m => m.Contains("'OkWithMappedStatusCodeInBody'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'StatusCodeReadIntoBodyWithHardcoded500'", StringComparison.Ordinal));
         Assert.Contains(messages, m => m.Contains("'FakeExecuteAsyncExtensionDoesNotPropagate'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'ConditionalExecuteAsyncBypassBeforeMapperExecuteAsync'", StringComparison.Ordinal));
+        Assert.Contains(messages, m => m.Contains("'ExecuteAsyncBypassBeforeMapperReturn'", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -340,6 +367,6 @@ public sealed partial class RefusedLayerBroadCatchAnalyzerTests
         Assert.Empty(coreDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
 
         var ioDiagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = MapperPropagationFlaggedSource, AssemblyName = "Honua.Io" });
-        Assert.Equal(23, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
+        Assert.Equal(25, ioDiagnostics.Count(d => d.Id == RefusedLayerInvariantAnalyzer.BroadCatchDiagnosticId));
     }
 }
