@@ -33,9 +33,9 @@ public sealed class WellKnownCrsRegistry : ICrsRegistry
             return ValueTask.FromResult<CrsDefinition?>(_crs84Definition);
         }
 
-        return !CrsIdentifier.TryReadNormalizedCode(normalized, out var srid)
-            ? ValueTask.FromResult<CrsDefinition?>(null)
-            : ResolveBySridAsync(srid, cancellationToken);
+        return CrsIdentifier.ReadNormalizedCode(normalized) is { } srid
+            ? ResolveBySridAsync(srid, cancellationToken)
+            : ValueTask.FromResult<CrsDefinition?>(null);
     }
 
     public ValueTask<CrsDefinition?> ResolveBySridAsync(int srid, CancellationToken cancellationToken = default)

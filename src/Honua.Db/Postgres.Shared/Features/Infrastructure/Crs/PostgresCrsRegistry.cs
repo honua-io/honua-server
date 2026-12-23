@@ -88,7 +88,7 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
             return _crs84Definition;
         }
 
-        if (!CrsIdentifier.TryReadNormalizedCode(normalized, out var srid))
+        if (CrsIdentifier.ReadNormalizedCode(normalized) is not { } srid)
         {
             return null;
         }

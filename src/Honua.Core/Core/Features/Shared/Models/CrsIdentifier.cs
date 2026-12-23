@@ -116,8 +116,10 @@ public static partial class CrsIdentifier
             : trimmed;
     }
 
-    public static bool TryReadNormalizedCode(string normalizedIdentifier, out int epsgCode)
-        => int.TryParse(WithoutPrefix(normalizedIdentifier, EpsgUriPrefix), NumberStyles.Integer, CultureInfo.InvariantCulture, out epsgCode);
+    public static int? ReadNormalizedCode(string normalizedIdentifier)
+        => int.TryParse(WithoutPrefix(normalizedIdentifier, EpsgUriPrefix), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epsgCode)
+            ? epsgCode
+            : null;
 
     private static string WithoutPrefix(string value, string prefix)
         => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? value[prefix.Length..] : value;
@@ -135,8 +137,7 @@ public static partial class CrsIdentifier
 
     // "urn:ogc:def:crs:EPSG::4326" (canonical empty version), an explicit version
     // segment ("urn:ogc:def:crs:EPSG:6.9:4326"), and the historical x-ogc
-    // authority — matching the spellings SpatialReferenceHelpers accepts on the
-    // WFS/FES query path.
+    // authority.
     [GeneratedRegex(
         @"^urn:(?:x-)?ogc:def:crs:EPSG:(?:[0-9]+(?:\.[0-9]+)*)?:(?<code>[1-9][0-9]*)$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
@@ -156,9 +157,8 @@ public static partial class CrsIdentifier
     private static partial Regex Crs84AliasPattern();
 
     // "urn:ogc:def:crs:OGC:1.3:CRS84", the empty-version "urn:ogc:def:crs:OGC::CRS84",
-    // the omitted-version compatibility spelling "urn:ogc:def:crs:OGC:CRS84" (which
-    // SpatialReferenceHelpers also accepts, so the two agree), and the WFS 2.0
-    // default "urn:ogc:def:crs:OGC:2:84".
+    // the omitted-version compatibility spelling "urn:ogc:def:crs:OGC:CRS84", and the
+    // WFS 2.0 default "urn:ogc:def:crs:OGC:2:84".
     [GeneratedRegex(
         @"^urn:(?:x-)?ogc:def:crs:OGC:(?:(?:(?:[0-9]+(?:\.[0-9]+)*)?:)?CRS84|2:84)$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
