@@ -110,7 +110,7 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
         single[resourceId].Should().Be(page[resourceId]);
     }
 
-    // protects=a feature read alone has the same GML geometry as in a page, whatever its geometry type; fails_when=element names, nesting, ring direction, ids or heights differ between the two reads; no_claim=curves with arcs
+    // protects=a feature read alone has the same GML geometry as in a page, whatever its geometry type; fails_when=element names, nesting, line or ring direction, ids or heights differ between the two reads; no_claim=curves with arcs
     [IntegrationTheory]
     [InlineData("LINESTRING(0 0, 1 2, 3 4)")]
     [InlineData("LINESTRING Z (0 0 5, 1 2 6)")]
@@ -119,6 +119,7 @@ public sealed partial class FeatureETagAgreementTests(EditableLayerRoundTrip rou
     [InlineData("POLYGON((0 0, 0 9, 9 9, 9 0, 0 0), (2 2, 4 2, 4 4, 2 4, 2 2))")]
     [InlineData("MULTIPOLYGON(((0 0, 0 9, 9 9, 9 0, 0 0)), ((20 20, 20 21, 21 21, 20 20)))")]
     [InlineData("GEOMETRYCOLLECTION(POINT(0 0), LINESTRING(1 2, 3 4))")]
+    [InlineData("GEOMETRYCOLLECTION(LINESTRING(1 2, 3 4), POLYGON((0 0, 0 9, 9 9, 0 0)))")]
     [Operation(Operations.Query)]
     [Endpoint("GET /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
