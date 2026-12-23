@@ -34,20 +34,32 @@ class InvalidInput(ValueError):
 
 @dataclass(frozen=True)
 class Problem:
-    """Why a combination is not green. Only a run that observed something wrong names observations."""
+    """Why a combination is not green. Only a run that observed something wrong names observations.
+
+    The unanswered ones have no value, because the runner reports a failure instead.
+    """
 
     text: str
     observations: frozenset[str] = frozenset()
+    unanswered: frozenset[str] = frozenset()
 
     def is_excused_by(self, gaps: list[dict[str, Any]]) -> bool:
         """A gap without observations excuses everything, the others together only the observations they name."""
         if any("observations" not in gap for gap in gaps):
             return True
-        excused = {name for gap in gaps for name in gap["observations"]}
+        excused = {name for gap in gaps for name in gap["observations"]
+                   if not gap.get("onlyUnanswered") or name in self.unanswered}
         return bool(self.observations) and self.observations <= excused
 
 
 Outcomes = list[tuple[Case, Problem | None]]
+
+
+def unanswered_in(case: Case, result: dict[str, Any]) -> frozenset[str]:
+    """The observations without a value, if the run reports a failure and why. An unknown name could hide a wrong value."""
+    expected, reported = frozenset(case.scenario["observations"]), result["observations"].keys()
+    explains_failure = result["status"] == "failed" and result.get("message", "").strip()
+    return expected - reported if explains_failure and reported <= expected else frozenset()
 
 
 def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str, Any]) -> Problem | None:
@@ -59,7 +71,8 @@ def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str
     if broken:
         return Problem(
             "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken),
-            frozenset(check["actual"] for assertion in broken for check in checks_in(assertion)))
+            frozenset(check["actual"] for assertion in broken for check in checks_in(assertion)),
+            unanswered_in(case, result))
     if result["status"] == "failed":
         return Problem(f"reports a failure: {result.get('message', 'no reason given')}")
     return None
@@ -84,6 +97,8 @@ def date_problem(gap: dict[str, Any], today: date) -> str | None:
 
 
 def coverage_problem(gap: dict[str, Any], suite: Suite) -> str | None:
+    if gap.get("onlyUnanswered") and "observations" not in gap:
+        return "counts only for unanswered observations and names none"
     covered = [case for case in cases_for(suite, gap["sdk"]) if case.is_covered_by(gap)]
     if not covered:
         return "covers no combination that applies to the SDK"

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 SUITE_DIR = Path(__file__).resolve().parent
@@ -70,6 +71,7 @@ class ProxyTestCase(unittest.TestCase):
     """Runs a proxy in front of the small server, a second origin and the control port."""
 
     grpc_upstream = "http://127.0.0.1:1"
+    upstream_handler = SmallServer
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -78,7 +80,7 @@ class ProxyTestCase(unittest.TestCase):
         self.log = RequestLog(self.log_path, Credentials([SECRET]))
         self.second_log = RequestLog(Path(directory.name) / "second-origin.jsonl", Credentials([SECRET]))
         self.faults = Faults()
-        self.upstream = QuietServer(("127.0.0.1", 0), SmallServer)
+        self.upstream = QuietServer(("127.0.0.1", 0), self.upstream_handler)
         self.upstream.seen, self.upstream.commits = [], []
         self.second_origin = second_origin_server(("127.0.0.1", 0), self.second_log)
         self.upstream.public_origin = "http://public.test:5000"
@@ -94,6 +96,11 @@ class ProxyTestCase(unittest.TestCase):
             self.addCleanup(server.shutdown)
         self.addCleanup(self.log.close)
         self.addCleanup(self.second_log.close)
+
+    def await_until(self, happened):
+        deadline = time.monotonic() + WAIT_SECONDS
+        while not happened() and time.monotonic() < deadline:
+            time.sleep(0.01)
 
     def call(self, server, method, path, **content):
         connection = http.client.HTTPConnection(*server.server_address, timeout=WAIT_SECONDS)
