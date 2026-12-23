@@ -54,7 +54,7 @@ on:
         required: false
         default: ''
       candidate_id:
-        description: 'Release candidate ID (sha256 of its platform-lock.json). A full run given one uploads the full-ci release promise receipt; dispatch it with full_ci=true while trunk head is the candidate source commit.'
+        description: 'Release candidate ID (sha256 of its platform-lock.json). A full run given one uses its own concurrency group per dispatch and uploads the full-ci release promise receipt; dispatch it with full_ci=true while trunk head is the candidate source commit.'
         required: false
         type: string
         default: ''
@@ -67,12 +67,15 @@ on:
 concurrency:
   # Trunk runs serialize without cancellation so at least one trailing matrix
   # always reaches a terminal result for the fleet lander's red/green brake.
+  # Candidate runs (candidate_id set) each take a group keyed by candidate and
+  # run id, so neither a scheduled run, another candidate, nor a duplicate
+  # dispatch replaces or cancels a waiting candidate run.
   # Selective runs (selective_base set, from trunk-affected.yml or the lander)
   # queue in their own group, so a burst of merges can only replace a pending
   # selective run, never a pending scheduled full run. Routed full runs queue in a third group, so
   # they neither wait behind a running full matrix nor replace a pending affected run. Each deferral
   # run has a group of its own, so no later push replaces the shards an earlier merge still owes.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.inherit_verdict_from && '-routed' || inputs.deferred_shards && format('-deferred-{0}', inputs.merge_train_nonce) || inputs.selective_base && '-affected' || '' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.candidate_id && format('-candidate-{0}-{1}', inputs.candidate_id, github.run_id) || inputs.inherit_verdict_from && '-routed' || inputs.deferred_shards && format('-deferred-{0}', inputs.merge_train_nonce) || inputs.selective_base && '-affected' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/trunk' }}
 
 env:
