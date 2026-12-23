@@ -259,11 +259,24 @@ internal static partial class OgcClassicRasterSupport
         foreach (var read in request.Reads)
         {
             var lookup = await request.Resolver.GetTileForLayerAsync(
-                request.LayerId, read.Tile.Z, read.Tile.Y, read.Tile.X, RasterFormat.PNG, cancellationToken)
+                new CogLayerTileRequest
+                {
+                    LayerId = request.LayerId,
+                    Level = read.Tile.Z,
+                    Row = read.Tile.Y,
+                    Col = read.Tile.X,
+                    Format = RasterFormat.PNG,
+                },
+                cancellationToken)
                 .ConfigureAwait(false);
             if (lookup.EditionGateHit)
             {
                 return (tiles, CreateCogEntitlementError(context));
+            }
+
+            if (CogTileRefusalHttpResults.TryCreate(context, lookup) is { } refusal)
+            {
+                return (tiles, refusal);
             }
 
             if (lookup.Result is { Data.Length: > 0 } found)

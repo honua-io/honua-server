@@ -9,11 +9,13 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
+using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
@@ -46,6 +48,8 @@ internal sealed record CogTileEndpointDependencies
 
     public required CogUnsupportedProblemWriter ProblemWriter { get; init; }
 
+    public required ITileMatrixSetRegistry TileMatrixSets { get; init; }
+
     public ILicenseEntitlementService? LicenseEntitlementService { get; init; }
 }
 
@@ -56,6 +60,7 @@ internal sealed class CogTileEndpointService
     private readonly IMetadataV2GraphProvider _graphProvider;
     private readonly ILayerAccessAuthorizer _layerAccessAuthorizer;
     private readonly CogUnsupportedProblemWriter _problemWriter;
+    private readonly ITileMatrixSetRegistry _tileMatrixSets;
     private readonly ILicenseEntitlementService? _licenseEntitlementService;
 
     public CogTileEndpointService(CogTileEndpointDependencies dependencies)
@@ -66,6 +71,7 @@ internal sealed class CogTileEndpointService
         _graphProvider = dependencies.GraphProvider;
         _layerAccessAuthorizer = dependencies.LayerAccessAuthorizer;
         _problemWriter = dependencies.ProblemWriter;
+        _tileMatrixSets = dependencies.TileMatrixSets;
         _licenseEntitlementService = dependencies.LicenseEntitlementService;
     }
 
@@ -100,7 +106,7 @@ internal sealed class CogTileEndpointService
                 "Cloud COG serving requires an active raster.cloud-cog-serving entitlement.");
         }
 
-        return await ResolveAdmittedTileAsync(route, new AdmittedTileTarget(registration, routeCheck.Format, routeCheck.RenderSpec), cancellationToken)
+        return await ResolveAdmittedTileAsync(route, new AdmittedTileTarget(registration, routeCheck.TileMatrixSetId, routeCheck.Format, routeCheck.RenderSpec), cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -115,12 +121,17 @@ internal sealed class CogTileEndpointService
     }
 
     private readonly record struct TileRouteValidation(
+        string TileMatrixSetId,
         CogTileOutputFormat Format,
         RasterRenderSpec? RenderSpec,
-        IResult? Error);
+        IResult? Error)
+    {
+        public static TileRouteValidation Refused(IResult error) => new(string.Empty, default, null, error);
+    }
 
     private readonly record struct AdmittedTileTarget(
-        Core.Features.Raster.Domain.CogRegistration Registration,
+        CogRegistration Registration,
+        string TileMatrixSetId,
         CogTileOutputFormat OutputFormat,
         RasterRenderSpec? RenderSpec);
 
@@ -150,31 +161,30 @@ internal sealed class CogTileEndpointService
     {
         if (ParsePublicFormat(route.Format) is not { } outputFormat)
         {
-            return new TileRouteValidation(default, null, StandardErrorHelpers.CreateBadRequest(
+            return TileRouteValidation.Refused(StandardErrorHelpers.CreateBadRequest(
                 route.Context,
                 $"Unsupported tile format '{route.Format}'. Supported formats: png, jpg, webp."));
         }
 
-        var tmsSupport = CogSupportMatrix.EvaluateTileMatrixSet(route.TileMatrixSetId);
-        if (!tmsSupport.IsSupported)
+        if (CogSupportMatrix.ResolveTileMatrixSetId(route.TileMatrixSetId, _tileMatrixSets) is not { } tileMatrixSetId)
         {
-            return new TileRouteValidation(default, null, await _problemWriter
-                .CreateAsync(route.Context, tmsSupport, StatusCodes.Status501NotImplemented)
+            return TileRouteValidation.Refused(await _problemWriter
+                .CreateAsync(route.Context, CogSupportMatrix.UnregisteredTileMatrixSet(route.TileMatrixSetId, _tileMatrixSets), StatusCodes.Status501NotImplemented)
                 .ConfigureAwait(false));
         }
 
-        if (!TryValidateCoordinates(route.Z, route.Y, route.X))
+        if (!IsInsideTileMatrix(tileMatrixSetId, route))
         {
-            return new TileRouteValidation(default, null, StandardErrorHelpers.CreateBadRequest(route.Context, "Invalid tile coordinates."));
+            return TileRouteValidation.Refused(StandardErrorHelpers.CreateBadRequest(route.Context, "Invalid tile coordinates."));
         }
 
         var boundRender = CogTileRenderProcessor.BindQuery(route.Context.Request.Query);
         if (!boundRender.IsSuccess)
         {
-            return new TileRouteValidation(default, null, StandardErrorHelpers.CreateBadRequest(route.Context, boundRender.Error!.Message));
+            return TileRouteValidation.Refused(StandardErrorHelpers.CreateBadRequest(route.Context, boundRender.Error!.Message));
         }
 
-        return new TileRouteValidation(outputFormat, boundRender.Spec, null);
+        return new TileRouteValidation(tileMatrixSetId, outputFormat, boundRender.Spec, null);
     }
 
     private static CogStandaloneTileRequest BuildTileRequest(
@@ -184,6 +194,7 @@ internal sealed class CogTileEndpointService
         return new CogStandaloneTileRequest
         {
             Registration = target.Registration,
+            TileMatrixSetId = target.TileMatrixSetId,
             Tile = new TileIndex(route.Z, route.X, route.Y),
             OutputFormat = target.OutputFormat,
             TenantId = TenantScopeHelpers.ResolveRequestTenantId(route.Context),
@@ -202,9 +213,9 @@ internal sealed class CogTileEndpointService
             return RasterAdmissionHttpResults.ToHttpResult(context, denial);
         }
 
-        if (outcome.BudgetExceededMessage is { } budgetMessage)
+        if (outcome.Failure is { } failure)
         {
-            return CreateBudgetExceededResult(context, budgetMessage);
+            return CreateFailureResult(context, failure);
         }
 
         if (outcome.SupportFailure is { } supportFailure)
@@ -242,23 +253,24 @@ internal sealed class CogTileEndpointService
         }
     }
 
-    private static IResult CreateBudgetExceededResult(HttpContext context, string budgetMessage)
+    private static IResult CreateFailureResult(HttpContext context, CogTileFailure failure)
     {
+        var statusCode = failure.IsUnsupportedMedia ? StatusCodes.Status415UnsupportedMediaType : StatusCodes.Status400BadRequest;
         var payload = new CogUnsupportedCapabilityProblem
         {
-            Type = "https://honua.io/problems/raster-budget-exceeded",
-            Title = "Bad Request",
-            Status = StatusCodes.Status400BadRequest,
-            Detail = budgetMessage,
+            Type = $"https://honua.io/problems/{failure.Code.Replace('_', '-')}",
+            Title = ReasonPhrases.GetReasonPhrase(statusCode),
+            Status = statusCode,
+            Detail = failure.Message,
             Instance = context.Request.Path.Value,
-            Code = "raster_budget_exceeded",
-            Disposition = "BudgetExceeded",
+            Code = failure.Code,
+            Disposition = failure.Reason.ToString(),
         };
         return Results.Json(
             payload,
             CogTileProblemJsonContext.Default.CogUnsupportedCapabilityProblem,
             contentType: RasterAdmissionHttpResults.ProblemMediaType,
-            statusCode: StatusCodes.Status400BadRequest);
+            statusCode: statusCode);
     }
 
     private bool IsCloudCogEntitled()
@@ -282,15 +294,23 @@ internal sealed class CogTileEndpointService
             : null;
     }
 
-    private static bool TryValidateCoordinates(int z, int y, int x)
+    private bool IsInsideTileMatrix(string tileMatrixSetId, CogTileRouteInput route)
     {
-        if (z is < 0 or > 30 || x < 0 || y < 0)
+        if (route.Z is < 0 or > 30 || route.X < 0 || route.Y < 0)
         {
             return false;
         }
 
-        var maxIndex = (1L << z) - 1L;
-        return x <= maxIndex && y <= maxIndex;
+        if (string.Equals(tileMatrixSetId, TileMatrixSetRegistry.WebMercatorQuadId, StringComparison.Ordinal))
+        {
+            var maxIndex = (1L << route.Z) - 1L;
+            return route.X <= maxIndex && route.Y <= maxIndex;
+        }
+
+        return _tileMatrixSets.TryGetGeometry(tileMatrixSetId, route.Z, out var geometry)
+            && geometry.FindLevel(route.Z) is { } level
+            && route.X < level.MatrixWidth
+            && route.Y < level.MatrixHeight;
     }
 
     private static bool IsAsyncOptIn(HttpContext context)

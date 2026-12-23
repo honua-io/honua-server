@@ -2,18 +2,29 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
+// Maps output pixels to source coordinates through a sparse grid of exactly transformed points. The
+// grid covers only the part of the tile the source can reach, so a projection is never evaluated
+// far outside the area it is defined for.
 internal sealed class CogControlGridTransformer
 {
+    internal const string TransformUnavailableMessage =
+        "The source coordinate reference system cannot be transformed to the tile matrix set's coordinate reference system.";
+    internal const string DistortionBudgetMessage =
+        "The source projection is too distorted across this tile to reproject it accurately; request a higher zoom.";
+
     private const int GridDimension = 17;
     private const int GridPointCount = GridDimension * GridDimension;
     private const int MidpointCellCount = (GridDimension - 1) * (GridDimension - 1);
     private const int MaxSubdivisionLevel = 2;
     private const double ApproximationThresholdPixels = 0.125;
+    private const double SampledBoundsPadding = 1.0 / (GridDimension - 1);
     private const double WebMercatorRadius = 6_378_137.0;
     private const double WebMercatorLimit = 20_037_508.342789244;
     private static readonly TimeSpan CacheSlidingExpiration = TimeSpan.FromMinutes(10);
@@ -27,92 +38,152 @@ internal sealed class CogControlGridTransformer
         _cache = cache;
     }
 
-    public async ValueTask<CogControlGrid?> BuildGridAsync(
+    public async ValueTask<CogControlGridResult> BuildGridAsync(
         CogControlGridRequest request,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         var cacheKey = BuildCacheKey(request);
-        if (_cache.TryGetValue(cacheKey, out CogControlGrid? cached) && cached is not null)
+        if (_cache.TryGetValue(cacheKey, out CogControlGridResult? cached) && cached is not null)
         {
             return cached;
         }
 
-        var root = new CogControlBounds
+        var reachable = await ResolveReachableBoundsAsync(request, cancellationToken).ConfigureAwait(false);
+        var result = reachable is null
+            ? CogControlGridResult.Outside
+            : await BuildCellsAsync(request, reachable, cancellationToken).ConfigureAwait(false);
+        if (result.Failure is not { Reason: CogTileFailureReason.CrsTransformUnavailable })
         {
-            MinX = request.Bounds.XMin,
-            MinY = request.Bounds.YMin,
-            MaxX = request.Bounds.XMax,
-            MaxY = request.Bounds.YMax,
-        };
-        var cells = await BuildCellsAsync(request, [root], cancellationToken).ConfigureAwait(false);
-        if (cells is null)
+            Cache(cacheKey, result, Math.Max(1, result.Grid?.Cells.Count ?? 0));
+        }
+
+        return result;
+    }
+
+    // Null when the tile and the source do not overlap. When the source outline itself has no image in the
+    // output system (a pole in Web Mercator), the whole tile is mapped.
+    private async ValueTask<CogControlBounds?> ResolveReachableBoundsAsync(
+        CogControlGridRequest request,
+        CancellationToken cancellationToken)
+    {
+        var tile = CogControlBounds.From(request.Bounds);
+        var source = await ResolveSourceOutlineAsync(request, cancellationToken).ConfigureAwait(false);
+        return source is null ? tile : tile.Intersect(source);
+    }
+
+    private async ValueTask<CogControlBounds?> ResolveSourceOutlineAsync(
+        CogControlGridRequest request,
+        CancellationToken cancellationToken)
+    {
+        var extent = request.SourceExtent;
+        var cacheKey = FormattableString.Invariant(
+            $"cog:warp-outline:{request.SourceSrid}:{request.OutputSrid}:{extent.XMin:R}:{extent.YMin:R}:{extent.XMax:R}:{extent.YMax:R}");
+        if (_cache.TryGetValue(cacheKey, out CogControlBounds? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var batch = BuildBatchPoints([new() { MinX = extent.XMin, MinY = extent.YMin, MaxX = extent.XMax, MaxY = extent.YMax }]);
+        if (!await TransformBatchAsync(batch, (request.SourceSrid, request.OutputSrid), cancellationToken).ConfigureAwait(false)
+            || CogControlBounds.Enclosing(batch.Xs, batch.Ys) is not { } outline)
         {
             return null;
         }
 
-        var grid = new CogControlGrid { RootBounds = root, Cells = cells };
-        _cache.Set(cacheKey, grid, new MemoryCacheEntryOptions { SlidingExpiration = CacheSlidingExpiration, Size = 1 });
-        return grid;
+        var padded = outline.Pad(SampledBoundsPadding);
+        Cache(cacheKey, padded, 1);
+        return padded;
     }
 
-    private async ValueTask<IReadOnlyList<CogControlGridCell>?> BuildCellsAsync(
+    private async ValueTask<CogControlGridResult> BuildCellsAsync(
         CogControlGridRequest request,
-        IReadOnlyList<CogControlBounds> initialBounds,
+        CogControlBounds root,
         CancellationToken cancellationToken)
     {
-        var pending = initialBounds.ToList();
+        var pending = new List<CogControlBounds> { root };
         var accepted = new List<CogControlGridCell>();
-        for (var level = 0; level <= MaxSubdivisionLevel; level++)
+        double? outputResolution = null;
+        for (var level = 0; level <= MaxSubdivisionLevel && pending.Count > 0; level++)
         {
             var batch = BuildBatchPoints(pending);
-            if (!await TransformBatchAsync(batch, request, cancellationToken).ConfigureAwait(false))
+            if (!await TransformBatchAsync(batch, (request.OutputSrid, request.SourceSrid), cancellationToken).ConfigureAwait(false))
             {
-                return null;
+                return CogControlGridResult.Failed(new CogTileFailure(CogTileFailureReason.CrsTransformUnavailable, TransformUnavailableMessage));
             }
 
-            var nextPending = new List<CogControlBounds>();
-            for (var i = 0; i < pending.Count; i++)
-            {
-                var cell = SliceCell(pending[i], batch, i);
-                if (level == MaxSubdivisionLevel || !ExceedsThreshold(cell, request))
-                {
-                    accepted.Add(cell);
-                }
-                else
-                {
-                    nextPending.AddRange(Subdivide(pending[i]));
-                }
-            }
-
-            if (nextPending.Count == 0)
-            {
-                return accepted;
-            }
-
-            pending = nextPending;
+            outputResolution ??= SliceCell(root, batch, 0).ResolutionAtCenter(request.OutputPixelSizeX, request.OutputPixelSizeY);
+            pending = SplitCells((pending, batch), (request.SourceExtent, ResolveTolerance(request, outputResolution.Value)), accepted);
         }
 
-        return accepted;
+        return pending.Count > 0
+            ? CogControlGridResult.Failed(new CogTileFailure(CogTileFailureReason.BudgetExceeded, DistortionBudgetMessage))
+            : new CogControlGridResult { Grid = new CogControlGrid { Cells = accepted, OutputResolution = outputResolution!.Value } };
     }
+
+    // Keeps the cells that interpolate accurately, drops those that miss the source and returns the quadrants of the rest.
+    private static List<CogControlBounds> SplitCells(
+        (List<CogControlBounds> Bounds, (double[] Xs, double[] Ys) Batch) level,
+        (RasterExtent SourceExtent, (double X, double Y) Tolerance) limits,
+        List<CogControlGridCell> accepted)
+    {
+        var unresolved = new List<CogControlBounds>();
+        for (var i = 0; i < level.Bounds.Count; i++)
+        {
+            var cell = SliceCell(level.Bounds[i], level.Batch, i);
+            if (!ReachesSource(cell, limits.SourceExtent))
+            {
+                continue;
+            }
+
+            if (ExceedsTolerance(cell, MidpointsOf(level.Batch, i), limits.Tolerance))
+            {
+                unresolved.AddRange(Subdivide(level.Bounds[i]));
+            }
+            else
+            {
+                accepted.Add(cell);
+            }
+        }
+
+        return unresolved;
+    }
+
+    private static bool ReachesSource(CogControlGridCell cell, RasterExtent source)
+        => CogControlBounds.Enclosing(cell.GridX, cell.GridY) is { } covered
+            && covered.Pad(SampledBoundsPadding).Intersect(
+                new() { MinX = source.XMin, MinY = source.YMin, MaxX = source.XMax, MaxY = source.YMax }) is not null;
+
+    // An overview at most as fine as the output is read, so an error is visible only relative to the
+    // coarser of the output pixel and the full-resolution source pixel.
+    private static (double X, double Y) ResolveTolerance(CogControlGridRequest request, double outputResolution)
+    {
+        var outputPixel = double.IsFinite(outputResolution) ? outputResolution : 0.0;
+        return (
+            ApproximationThresholdPixels * Math.Max(Math.Abs(request.SourcePixelSizeX), outputPixel),
+            ApproximationThresholdPixels * Math.Max(Math.Abs(request.SourcePixelSizeY), outputPixel));
+    }
+
+    private void Cache<TEntry>(string key, TEntry entry, int size)
+        => _cache.Set(key, entry, new MemoryCacheEntryOptions { SlidingExpiration = CacheSlidingExpiration, Size = size });
 
     private async ValueTask<bool> TransformBatchAsync(
         (double[] Xs, double[] Ys) batch,
-        CogControlGridRequest request,
+        (int From, int To) srids,
         CancellationToken cancellationToken)
     {
-        if (request.OutputSrid == request.SourceSrid)
+        if (srids.From == srids.To)
         {
             return true;
         }
 
-        if (request.OutputSrid == 3857 && request.SourceSrid == 4326)
+        if (srids is { From: 3857, To: 4326 })
         {
             WebMercatorToWgs84(batch.Xs, batch.Ys);
             return true;
         }
 
-        if (request.OutputSrid == 4326 && request.SourceSrid == 3857)
+        if (srids is { From: 4326, To: 3857 })
         {
             Wgs84ToWebMercator(batch.Xs, batch.Ys);
             return true;
@@ -124,7 +195,7 @@ internal sealed class CogControlGridTransformer
         }
 
         return await _transformService
-            .TransformPointsAsync(batch.Xs, batch.Ys, request.OutputSrid, request.SourceSrid, cancellationToken)
+            .TransformPointsAsync(batch.Xs, batch.Ys, srids.From, srids.To, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -174,36 +245,37 @@ internal sealed class CogControlGridTransformer
         (double[] Xs, double[] Ys) batch,
         int cellIndex)
     {
-        var stride = GridPointCount + MidpointCellCount;
-        var start = cellIndex * stride;
-        var gridX = batch.Xs.AsSpan(start, GridPointCount).ToArray();
-        var gridY = batch.Ys.AsSpan(start, GridPointCount).ToArray();
-        var midX = batch.Xs.AsSpan(start + GridPointCount, MidpointCellCount).ToArray();
-        var midY = batch.Ys.AsSpan(start + GridPointCount, MidpointCellCount).ToArray();
-        return new CogControlGridCell { Bounds = bounds, GridX = gridX, GridY = gridY, MidX = midX, MidY = midY };
+        var start = cellIndex * (GridPointCount + MidpointCellCount);
+        return new CogControlGridCell
+        {
+            Bounds = bounds,
+            GridX = batch.Xs.AsSpan(start, GridPointCount).ToArray(),
+            GridY = batch.Ys.AsSpan(start, GridPointCount).ToArray(),
+        };
     }
 
-    private static bool ExceedsThreshold(CogControlGridCell cell, CogControlGridRequest request)
+    private static (ReadOnlyMemory<double> Xs, ReadOnlyMemory<double> Ys) MidpointsOf((double[] Xs, double[] Ys) batch, int cellIndex)
     {
-        var thresholdX = ApproximationThresholdPixels * Math.Abs(request.SourcePixelSizeX);
-        var thresholdY = ApproximationThresholdPixels * Math.Abs(request.SourcePixelSizeY);
-        var idx = 0;
-        for (var cy = 0; cy < GridDimension - 1; cy++)
-        {
-            for (var cx = 0; cx < GridDimension - 1; cx++)
-            {
-                var i00 = (cy * GridDimension) + cx;
-                var i10 = i00 + 1;
-                var i01 = i00 + GridDimension;
-                var i11 = i01 + 1;
-                var interpX = 0.25 * (cell.GridX[i00] + cell.GridX[i10] + cell.GridX[i01] + cell.GridX[i11]);
-                var interpY = 0.25 * (cell.GridY[i00] + cell.GridY[i10] + cell.GridY[i01] + cell.GridY[i11]);
-                if (Math.Abs(interpX - cell.MidX[idx]) > thresholdX || Math.Abs(interpY - cell.MidY[idx]) > thresholdY)
-                {
-                    return true;
-                }
+        var start = (cellIndex * (GridPointCount + MidpointCellCount)) + GridPointCount;
+        return (batch.Xs.AsMemory(start, MidpointCellCount), batch.Ys.AsMemory(start, MidpointCellCount));
+    }
 
-                idx++;
+    private static bool ExceedsTolerance(
+        CogControlGridCell cell,
+        (ReadOnlyMemory<double> Xs, ReadOnlyMemory<double> Ys) midpoints,
+        (double X, double Y) tolerance)
+    {
+        var exactX = midpoints.Xs.Span;
+        var exactY = midpoints.Ys.Span;
+        for (var index = 0; index < MidpointCellCount; index++)
+        {
+            var i00 = ((index / (GridDimension - 1)) * GridDimension) + (index % (GridDimension - 1));
+            var i01 = i00 + GridDimension;
+            var interpolatedX = 0.25 * (cell.GridX[i00] + cell.GridX[i00 + 1] + cell.GridX[i01] + cell.GridX[i01 + 1]);
+            var interpolatedY = 0.25 * (cell.GridY[i00] + cell.GridY[i00 + 1] + cell.GridY[i01] + cell.GridY[i01 + 1]);
+            if (Math.Abs(interpolatedX - exactX[index]) > tolerance.X || Math.Abs(interpolatedY - exactY[index]) > tolerance.Y)
+            {
+                return true;
             }
         }
 
@@ -243,78 +315,6 @@ internal sealed class CogControlGridTransformer
     }
 
     private static string BuildCacheKey(CogControlGridRequest request)
-        => $"cog:warp-grid:{request.TileMatrixSetId}:{request.TileMatrix}:{request.TileRow}:{request.TileCol}:{request.OutputSize}:{request.BufferPixels}:{request.SourceSrid}:{request.SourcePixelSizeX:R}:{request.SourcePixelSizeY:R}";
-}
-
-internal sealed record CogControlBounds
-{
-    public required double MinX { get; init; }
-    public required double MinY { get; init; }
-    public required double MaxX { get; init; }
-    public required double MaxY { get; init; }
-
-    public bool Contains(double x, double y) => x >= MinX && x <= MaxX && y >= MinY && y <= MaxY;
-}
-
-internal sealed record CogControlGridCell
-{
-    public required CogControlBounds Bounds { get; init; }
-    public required double[] GridX { get; init; }
-    public required double[] GridY { get; init; }
-    public required double[] MidX { get; init; }
-    public required double[] MidY { get; init; }
-
-    public (double X, double Y) Interpolate(double x, double y)
-    {
-        const int max = 16;
-        var u = Math.Clamp((x - Bounds.MinX) / (Bounds.MaxX - Bounds.MinX), 0.0, 1.0) * max;
-        var v = Math.Clamp((Bounds.MaxY - y) / (Bounds.MaxY - Bounds.MinY), 0.0, 1.0) * max;
-        var x0 = Math.Min((int)Math.Floor(u), max - 1);
-        var y0 = Math.Min((int)Math.Floor(v), max - 1);
-        var fx = u - x0;
-        var fy = v - y0;
-        var i00 = (y0 * 17) + x0;
-        var i10 = i00 + 1;
-        var i01 = i00 + 17;
-        var i11 = i01 + 1;
-        var topX = GridX[i00] + ((GridX[i10] - GridX[i00]) * fx);
-        var botX = GridX[i01] + ((GridX[i11] - GridX[i01]) * fx);
-        var topY = GridY[i00] + ((GridY[i10] - GridY[i00]) * fx);
-        var botY = GridY[i01] + ((GridY[i11] - GridY[i01]) * fx);
-        return (topX + ((botX - topX) * fy), topY + ((botY - topY) * fy));
-    }
-}
-
-internal sealed record CogControlGrid
-{
-    public required CogControlBounds RootBounds { get; init; }
-    public required IReadOnlyList<CogControlGridCell> Cells { get; init; }
-
-    public (double X, double Y) Sample(double x, double y)
-    {
-        foreach (var cell in Cells)
-        {
-            if (cell.Bounds.Contains(x, y))
-            {
-                return cell.Interpolate(x, y);
-            }
-        }
-
-        return Cells[0].Interpolate(x, y);
-    }
-}
-
-internal sealed record CogControlGridRequest
-{
-    public required string TileMatrixSetId { get; init; }
-    public required int TileMatrix { get; init; }
-    public required int TileRow { get; init; }
-    public required int TileCol { get; init; }
-    public required int OutputSize { get; init; }
-    public int BufferPixels { get; init; }
-    public required TileBounds Bounds { get; init; }
-    public required int OutputSrid { get; init; }
-    public required int SourceSrid { get; init; }
-    public required double SourcePixelSizeX { get; init; }
-    public required double SourcePixelSizeY { get; init; }
+        => FormattableString.Invariant($"cog:warp-grid:{request.TileMatrixSetId}:{request.TileMatrix}:{request.TileRow}:{request.TileCol}:{request.OutputSize}:{request.BufferPixels}:{request.SourceSrid}:")
+            + FormattableString.Invariant($"{request.SourcePixelSizeX:R}:{request.SourcePixelSizeY:R}:{request.SourceExtent.XMin:R}:{request.SourceExtent.YMin:R}:{request.SourceExtent.XMax:R}:{request.SourceExtent.YMax:R}");
 }

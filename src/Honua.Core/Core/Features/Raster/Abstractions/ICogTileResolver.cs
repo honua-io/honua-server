@@ -1,11 +1,29 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Core.Features.Raster.Abstractions;
 
-public readonly record struct CogTileLookup(RasterResult? Result, bool EditionGateHit);
+public readonly record struct CogTileLookup(RasterResult? Result, bool EditionGateHit)
+{
+    public CogTileFailure? Failure { get; init; }
+
+    public RasterAdmissionDecision? AdmissionDenial { get; init; }
+
+    public bool IsRefused => Failure is not null || AdmissionDenial is not null;
+
+    // For callers that assemble many tiles, where a skipped tile would look like empty imagery.
+    public RasterResult? GetResultOrThrow()
+        => IsRefused ? throw new CogTileRefusedException(this) : Result;
+}
+
+public sealed class CogTileRefusedException(CogTileLookup lookup)
+    : Exception(lookup.Failure?.Message ?? lookup.AdmissionDenial?.Reason ?? "The COG tile was refused.")
+{
+    public CogTileLookup Lookup { get; } = lookup;
+}
 
 public interface ICogTileResolver
 {
@@ -18,10 +36,6 @@ public interface ICogTileResolver
         CancellationToken cancellationToken = default);
 
     Task<CogTileLookup> GetTileForLayerAsync(
-        int layerId,
-        int level,
-        int row,
-        int col,
-        RasterFormat format,
+        CogLayerTileRequest request,
         CancellationToken cancellationToken = default);
 }

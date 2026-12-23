@@ -408,6 +408,10 @@ internal sealed class ImageServerExportTilesHandler
         {
             throw;
         }
+        catch (CogTileRefusedException refused) when (CogTileRefusalHttpResults.TryCreate(context, refused.Lookup) is { } refusal)
+        {
+            return refusal;
+        }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
         // generic 500 rather than crash the host or leak internals to the client.

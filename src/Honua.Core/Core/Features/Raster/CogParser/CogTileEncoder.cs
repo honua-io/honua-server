@@ -60,14 +60,46 @@ public static class CogTileEncoder
             return null;
         }
 
+        return WriteRgba(samples, metadata, noData.Value);
+    }
+
+    // A warped tile already knows which pixels are valid, so its mask replaces the nodata comparison.
+    public static byte[]? DecodeToRgba8888(ReadOnlySpan<byte> samples, CogMetadata metadata, ReadOnlySpan<byte> validityMask)
+    {
+        if (!CanEncodeDisplaySamples(metadata) || !HasValidSampleLength(samples.Length, metadata)
+            || validityMask.Length != metadata.TileWidth * metadata.TileHeight)
+        {
+            return null;
+        }
+
+        var stride = metadata.BandCount * (metadata.BitsPerSample / 8);
+        var rgba = new byte[checked(validityMask.Length * 4)];
+        var context = new RgbaDecodeContext
+        {
+            Metadata = metadata,
+            Range = ResolveDisplayRange(samples, metadata, validityMask),
+        };
+        for (var i = 0; i < validityMask.Length; i++)
+        {
+            if (validityMask[i] != 0)
+            {
+                WriteRgbaPixel(samples.Slice(i * stride, stride), rgba.AsSpan(i * 4, 4), context);
+            }
+        }
+
+        return rgba;
+    }
+
+    private static byte[] WriteRgba(ReadOnlySpan<byte> samples, CogMetadata metadata, int? noData)
+    {
         var pixelCount = checked(metadata.TileWidth * metadata.TileHeight);
         var rgba = new byte[checked(pixelCount * 4)];
         var stride = metadata.BandCount * (metadata.BitsPerSample / 8);
         var context = new RgbaDecodeContext
         {
             Metadata = metadata,
-            NoData = noData.Value,
-            Range = ResolveDisplayRange(samples, metadata, noData.Value),
+            NoData = noData,
+            Range = ResolveDisplayRange(samples, metadata, noData),
         };
         for (var i = 0; i < pixelCount; i++)
         {
@@ -87,26 +119,49 @@ public static class CogTileEncoder
             return new DisplayRange(0, byte.MaxValue);
         }
 
-        var minimum = int.MaxValue;
-        var maximum = int.MinValue;
+        var range = DisplayRange.Empty;
         var stride = metadata.BandCount * 2;
         for (var offset = 0; offset < samples.Length; offset += stride)
         {
             var pixel = samples.Slice(offset, stride);
-            if (IsNoDataPixel(pixel, metadata, noData))
+            if (!IsNoDataPixel(pixel, metadata, noData))
             {
-                continue;
-            }
-
-            for (var band = 0; band < metadata.BandCount; band++)
-            {
-                var value = NormalizeSample(ReadUnsignedSample(pixel, band * 2, metadata), metadata);
-                minimum = Math.Min(minimum, value);
-                maximum = Math.Max(maximum, value);
+                range = ExtendRange(range, pixel, metadata);
             }
         }
 
-        return minimum > maximum ? new DisplayRange(0, 0) : new DisplayRange(minimum, maximum);
+        return range.OrZero();
+    }
+
+    private static DisplayRange ResolveDisplayRange(ReadOnlySpan<byte> samples, CogMetadata metadata, ReadOnlySpan<byte> validityMask)
+    {
+        if (metadata.BitsPerSample == 8)
+        {
+            return new DisplayRange(0, byte.MaxValue);
+        }
+
+        var range = DisplayRange.Empty;
+        var stride = metadata.BandCount * 2;
+        for (var i = 0; i < validityMask.Length; i++)
+        {
+            if (validityMask[i] != 0)
+            {
+                range = ExtendRange(range, samples.Slice(i * stride, stride), metadata);
+            }
+        }
+
+        return range.OrZero();
+    }
+
+    private static DisplayRange ExtendRange(DisplayRange range, ReadOnlySpan<byte> pixel, CogMetadata metadata)
+    {
+        for (var band = 0; band < metadata.BandCount; band++)
+        {
+            var value = NormalizeSample(ReadUnsignedSample(pixel, band * 2, metadata), metadata);
+            range = new DisplayRange(Math.Min(range.Minimum, value), Math.Max(range.Maximum, value));
+        }
+
+        return range;
     }
 
     private static bool IsNoDataPixel(ReadOnlySpan<byte> pixel, CogMetadata metadata, int? noData)
@@ -261,6 +316,10 @@ public static class CogTileEncoder
 
     private readonly record struct DisplayRange(int Minimum, int Maximum)
     {
+        public static DisplayRange Empty => new(int.MaxValue, int.MinValue);
+
+        public DisplayRange OrZero() => Minimum > Maximum ? new DisplayRange(0, 0) : this;
+
         public byte ToByte(int value)
         {
             if (Maximum <= Minimum)

@@ -303,6 +303,9 @@ usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
 | `TileOptions__TileExtent` / `TileOptions__TileBuffer` | `4096` / `256` | MVT tile extent and buffer. |
 | `TileMatrixSets__Catalog__<n>` | empty | Built-in catalogue tile matrix set ids to advertise, or `*` for all. See [Tile matrix sets](tile-matrix-sets.md). |
 | `TileMatrixSets__CustomJsonFiles__<n>` | empty | Paths to OGC TMS 2.0 JSON tile matrix set files. See [Tile matrix sets](tile-matrix-sets.md). |
+| `Raster__DynamicTiling__MaxSourceTilesPerOutputTile` | `16` | Most stored COG tiles one reprojected tile may read (1 to 64). A request over it means the file lacks an overview for that zoom. |
+| `Raster__DynamicTiling__MaxCompressedBytesPerOutputTile` | `33554432` (32 MiB) | Most bytes one reprojected tile may read from object storage (1 MiB to 1 GiB). |
+| `Raster__DynamicTiling__MaxDecodedBytesPerOutputTile` | `67108864` (64 MiB) | Most memory the decoded samples of one reprojected tile may use (1 MiB to 1 GiB). |
 | `Limits__Analytics__MaxInputFeatures` | `100000` | Max input features for spatial analytics queries. |
 | `Limits__Analytics__MaxInputBytes` | `536870912` | Max cumulative serialized geometry and attribute bytes a layer-sourced geoprocessing job streams from one layer before computing; exceeding it fails the job with a resource-limit message. |
 | `Limits__Elevation__MaxSampleCount` | `500` | Max samples per elevation profile request. |

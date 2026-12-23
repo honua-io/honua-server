@@ -66,9 +66,10 @@ public class CogEndpointTests : IAsyncLifetime
     }
 
     private const string UtmObjectKey = "utm-drone.tif";
+    private const string Int64UtmObjectKey = "utm-counts.tif";
     private const string RotatedObjectKey = "rotated.tif";
 
-    // Only the UTM and rotated objects can be read; every other object stays unscanned at registration.
+    // Only the UTM, int64 and rotated objects can be read; every other object stays unscanned at registration.
     private static ICloudRangeReader CreateRangeReaderWithUtmObject()
     {
         var reader = Substitute.For<ICloudRangeReader>();
@@ -77,6 +78,8 @@ public class CogEndpointTests : IAsyncLifetime
             .Returns(new CloudObjectMetadata { SizeBytes = 0 });
         reader.GetObjectMetadataAsync("test-bucket", UtmObjectKey, Arg.Any<CancellationToken>())
             .Returns(new CloudObjectMetadata { SizeBytes = 4096, ETag = "utm-etag" });
+        reader.GetObjectMetadataAsync("test-bucket", Int64UtmObjectKey, Arg.Any<CancellationToken>())
+            .Returns(new CloudObjectMetadata { SizeBytes = 4096, ETag = "utm-counts-etag" });
         reader.GetObjectMetadataAsync("test-bucket", RotatedObjectKey, Arg.Any<CancellationToken>())
             .Returns(new CloudObjectMetadata { SizeBytes = 4096, ETag = "rotated-etag" });
         return reader;
@@ -85,19 +88,22 @@ public class CogEndpointTests : IAsyncLifetime
     private static ICogMetadataReader CreateMetadataReaderWithUtmObject()
     {
         var metadataReader = Substitute.For<ICogMetadataReader>();
+        var utm = new CogMetadata(
+            Width: 512,
+            Height: 512,
+            BandCount: 3,
+            PixelType: "uint8",
+            Srid: 32610,
+            Compression: "DEFLATE",
+            TileWidth: 256,
+            TileHeight: 256,
+            OverviewLevels: [new CogOverviewLevel(0, 512, 512, 8, [64, 128, 192, 256], [64, 64, 64, 64])],
+            Extent: new RasterExtent { XMin = 500000, YMin = 4100000, XMax = 500512, YMax = 4100512, Srid = 32610 },
+            PhotometricInterpretation: 2);
         metadataReader.ReadMetadataAsync(Arg.Any<ICloudRangeReader>(), "test-bucket", UtmObjectKey, Arg.Any<CancellationToken>())
-            .Returns(new CogMetadata(
-                Width: 512,
-                Height: 512,
-                BandCount: 3,
-                PixelType: "uint8",
-                Srid: 32610,
-                Compression: "DEFLATE",
-                TileWidth: 256,
-                TileHeight: 256,
-                OverviewLevels: [new CogOverviewLevel(0, 512, 512, 8, [64, 128, 192, 256], [64, 64, 64, 64])],
-                Extent: new RasterExtent { XMin = 500000, YMin = 4100000, XMax = 500512, YMax = 4100512, Srid = 32610 },
-                PhotometricInterpretation: 2));
+            .Returns(utm);
+        metadataReader.ReadMetadataAsync(Arg.Any<ICloudRangeReader>(), "test-bucket", Int64UtmObjectKey, Arg.Any<CancellationToken>())
+            .Returns(utm with { PixelType = "int64", BitsPerSample = 64, BandCount = 1, PhotometricInterpretation = 1 });
         metadataReader.ReadMetadataAsync(Arg.Any<ICloudRangeReader>(), "test-bucket", RotatedObjectKey, Arg.Any<CancellationToken>())
             .Returns<CogMetadata>(_ => throw new InvalidDataException("COG ModelTransformation is rotated."));
         return metadataReader;
@@ -118,17 +124,28 @@ public class CogEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/cloud-rasters")]
-    public async Task RegisterCog_UtmSourceOnManagedOnlyInstall_Returns422WithoutGdalRemedy()
+    public async Task RegisterCog_UtmSourceOnManagedOnlyInstall_IsAccepted()
     {
         using var response = await RegisterObjectAsync(layerId: 1, UtmObjectKey);
 
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        (await ListStoredRegistrationsAsync(1)).Should().Contain(registration => registration.ObjectKey == UtmObjectKey);
+    }
+
+    // protects=a source neither tile path can serve is refused at registration; fails_when=int64 samples register;
+    // no_claim=which GDAL command converts the file.
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/cloud-rasters")]
+    public async Task RegisterCog_UnreprojectableSampleType_Returns422WithoutGdalPromotion()
+    {
+        using var response = await RegisterObjectAsync(layerId: 1, Int64UtmObjectKey);
+
         response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
         using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        problem.RootElement.GetProperty("code").GetString().Should().Be("COG_UNSUPPORTED_CRS");
-        problem.RootElement.GetProperty("detail").GetString().Should().Contain("EPSG:32610");
+        problem.RootElement.GetProperty("code").GetString().Should().Be("COG_UNSUPPORTED_SAMPLE_TYPE");
         problem.RootElement.TryGetProperty("promotion", out _).Should().BeFalse(
             "a managed-only install has no native worker to run the GDAL promotion");
-        (await ListStoredRegistrationsAsync(1)).Should().NotContain(registration => registration.ObjectKey == UtmObjectKey);
+        (await ListStoredRegistrationsAsync(1)).Should().NotContain(registration => registration.ObjectKey == Int64UtmObjectKey);
     }
 
     public async Task InitializeAsync()

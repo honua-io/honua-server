@@ -137,14 +137,15 @@ internal static class ImageServerExportTilesCogSupport
         {
             cancellationToken.ThrowIfCancellationRequested();
             var lookup = await spec.Resolver.GetTileForLayerAsync(
-                spec.LayerId, tile.Z, tile.Y, tile.X, spec.Format, cancellationToken).ConfigureAwait(false);
+                new CogLayerTileRequest { LayerId = spec.LayerId, Level = tile.Z, Row = tile.Y, Col = tile.X, Format = spec.Format },
+                cancellationToken).ConfigureAwait(false);
             if (lookup.EditionGateHit)
             {
                 throw new InvalidOperationException(
                     "COG Serving requires an active Pro entitlement. Install a license that includes 'raster.cloud-cog-serving'.");
             }
 
-            if (lookup.Result is { Data.Length: > 0 } cogTile)
+            if (lookup.GetResultOrThrow() is { Data.Length: > 0 } cogTile)
             {
                 yield return new TilePackageWriter.PackagedTile(tile.Z, tile.X, tile.Y, cogTile.Data);
             }
