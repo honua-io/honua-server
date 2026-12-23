@@ -204,6 +204,13 @@ class SeededDatabaseTests(unittest.TestCase):
                 self.assertEqual(4, len({tuple(vertex) for vertex in sample[name]}))
                 self.assertEqual(4, len(sample[name]))
 
+    def test_the_north_first_squares_are_listed_as_easting_and_northing(self):
+        samples = self.answer_key["layers"]["zones_north_first"]["samples"]
+        self.assertEqual([[2901000, 7100000], [2902000, 7100000], [2903000, 7100000]],
+                         [min(sample["epsg3851"]) for sample in samples])
+        for sample in samples:
+            self.assertEqual(4, len({tuple(vertex) for vertex in sample["epsg3851"]}))
+
     def test_an_empty_ordered_id_list_has_the_hash_of_empty_text(self):
         with self.connection.transaction(force_rollback=True), self.connection.cursor() as cursor:
             seed.run_script(cursor, "seed/expected.sql")
@@ -214,7 +221,8 @@ class SeededDatabaseTests(unittest.TestCase):
         self.assertEqual(seed.render(self.answer_key), seed.render(seed.seed(self.connection, SCENARIOS)))
 
     def test_bulk_rows_write_no_change_log_and_synchronized_rows_do(self):
-        self.assertEqual(0, self.fetch("SELECT count(*) FROM honua.feature_changes WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id = 72008"))
+        self.assertEqual(0, self.fetch("SELECT count(*) FROM honua.feature_changes "
+                                       "WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id IN (72008, 72009)"))
         for layer_id, row_count in ((72006, 100), (72007, 2500)):
             self.assertGreaterEqual(
                 self.fetch(f"SELECT count(*) FROM honua.feature_changes WHERE layer_id = {layer_id}"), row_count)

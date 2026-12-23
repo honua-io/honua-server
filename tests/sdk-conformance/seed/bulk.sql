@@ -7,7 +7,7 @@
 
 SET LOCAL honua.snapshot_load = 'on';
 
-DELETE FROM honua.features WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id = 72008;
+DELETE FROM honua.features WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id IN (72008, 72009);
 
 INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 SELECT
@@ -97,5 +97,14 @@ SELECT
         'observed_at', to_char(TIMESTAMP '2026-01-01' + n * INTERVAL '8 hours', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))
 FROM generate_series(1, 900) AS n
 CROSS JOIN LATERAL (SELECT (n * 71) % 900 AS place) AS cell;
+
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+SELECT
+    729000000 + n,
+    72009,
+    ST_MakeEnvelope(west, 7100000, west + 500, 7100500, 3851),
+    jsonb_build_object('name', 'zone ' || n)
+FROM generate_series(1, 3) AS n
+CROSS JOIN LATERAL (SELECT 2900000 + 1000 * n AS west) AS corner;
 
 SET LOCAL honua.snapshot_load TO DEFAULT;

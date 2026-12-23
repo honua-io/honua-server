@@ -17,6 +17,7 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
 from assertions import OPERATORS, ScenarioRun, applies, failures  # noqa: E402
+from cases import as_variant  # noqa: E402
 from test_scenarios import scenario_by_id  # noqa: E402
 
 ANSWER_KEY = {"layers": {
@@ -45,11 +46,13 @@ class OperatorCase:
 class AlternativeOutcomeTests(unittest.TestCase):
     """Each accepted outcome passes, and the same outcome with one wrong value does not."""
 
-    def assert_outcomes(self, scenario_id: str, expectation: OutcomeExpectation) -> None:
-        scenario = scenario_by_id(scenario_id)
+    def assert_outcomes(self, scenario: str | dict[str, Any], expectation: OutcomeExpectation) -> None:
+        """The scenario is an id, or a document with other assertions."""
+        if isinstance(scenario, str):
+            scenario = scenario_by_id(scenario)
         self.assertEqual([], failures(scenario, ScenarioRun(expectation.parameters, expectation.accepted, ANSWER_KEY)))
         for name, wrong in expectation.wrong_values:
-            with self.subTest(scenario=scenario_id, observation=name, wrong=wrong):
+            with self.subTest(scenario=scenario["id"], observation=name, wrong=wrong):
                 observed = {**expectation.accepted, name: wrong}
                 self.assertTrue(failures(scenario, ScenarioRun(expectation.parameters, observed, ANSWER_KEY)))
 
@@ -72,6 +75,24 @@ class AlternativeOutcomeTests(unittest.TestCase):
             {**complete, "rowCount": 1000, "distinctIdCount": 1000, "idsSha256": "first", "reportedPartial": True}, [
                 ("distinctIdCount", 1), ("rowCount", 0), ("idsSha256", "all"), ("errorKind", "other"),
                 ("reportedPartial", False), ("invalidRowCount", 999)]))
+
+    def test_a_collection_in_a_user_interface(self):
+        collection = as_variant(scenario_by_id("R01"), scenario_by_id("R01")["variants"][0])
+        complete = {"shownCount": 50250, "shownAmountSum": 900, "saysPartial": False, "rowCount": 50250,
+                    "distinctIdCount": 50250, "strayIdCount": 0}
+        window = {**complete, "saysPartial": True, "rowCount": 2000, "distinctIdCount": 2000}
+        totals_of_the_window = [("shownCount", 2000), ("shownAmountSum", 40)]
+        self.assert_outcomes(collection, OutcomeExpectation({}, complete, [
+            *totals_of_the_window, ("saysPartial", True), ("rowCount", 50249), ("distinctIdCount", 50249), ("strayIdCount", 1)]))
+        self.assert_outcomes(collection, OutcomeExpectation({}, window, [
+            *totals_of_the_window, ("saysPartial", False), ("rowCount", 0), ("distinctIdCount", 1999), ("strayIdCount", 1)]))
+        smallest_and_largest = ({"rowCount": rows, "distinctIdCount": rows} for rows in (1, 50249))
+        for held in smallest_and_largest:
+            self.assertEqual([], failures(collection, ScenarioRun({}, {**window, **held}, ANSWER_KEY)))
+        for rows, says_partial in ((0, True), (50249, False), (50250, True), (50251, True), (50251, False)):
+            with self.subTest(rows=rows, says_partial=says_partial):
+                held = {"rowCount": rows, "distinctIdCount": rows, "saysPartial": says_partial}
+                self.assertTrue(failures(collection, ScenarioRun({}, {**window, **held}, ANSWER_KEY)))
 
     def test_dashboard_totals(self):
         complete = {"saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250,
@@ -131,6 +152,15 @@ class AlternativeOutcomeTests(unittest.TestCase):
         refused = {**followed, "secondOriginRequestCount": 0, "refusedWithTypedError": True}
         self.assert_outcomes("R13", OutcomeExpectation(
             {}, refused, [("secondOriginRequestCount", 1), ("refusedWithTypedError", False)]))
+
+    def test_second_origin_when_the_client_asks_for_the_next_page_by_offset(self):
+        stayed = {"firstOriginCredentialCount": 3, "secondOriginRequestCount": 0, "refusedWithTypedError": False,
+                  "credentialCount": 0}
+        scenario = scenario_by_id("R13")
+        self.assert_outcomes(as_variant(scenario, scenario["variants"][0]), OutcomeExpectation({}, stayed, [
+            ("firstOriginCredentialCount", 2), ("firstOriginCredentialCount", 1000), ("secondOriginRequestCount", 1),
+            ("refusedWithTypedError", True), ("credentialCount", 1)]))
+        self.assertTrue(failures(scenario, ScenarioRun({}, stayed, ANSWER_KEY)))
 
     def test_writes_without_a_key(self):
         reported = {"newRowCount": 1, "requestCount": 1, "distinctKeyCount": 0, "outcome": "unknown"}
