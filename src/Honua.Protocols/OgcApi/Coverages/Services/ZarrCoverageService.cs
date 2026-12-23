@@ -632,7 +632,7 @@ internal sealed partial class ZarrCoverageService
     {
         var (metadata, array) = target;
         var axisName = segment.Split('(', 2)[0].Trim();
-        var axis = metadata.Srid > 0 ? ResolveSpatialAxis(metadata, axisName) : ZarrSpatialAxis.None;
+        var axis = metadata.Srid > 0 ? ResolveSpatialAxis(target, axisName) : ZarrSpatialAxis.None;
         if (axis == ZarrSpatialAxis.None)
         {
             return (null, null);

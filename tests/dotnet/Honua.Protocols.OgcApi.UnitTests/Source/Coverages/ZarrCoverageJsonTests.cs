@@ -118,19 +118,39 @@ public sealed class ZarrCoverageJsonTests
         Values(coverage).Should().Equal(24, 34);
     }
 
-    [UnitTest]
-    public async Task GetCoverageAsync_StoreWithATimeAxis_ReferencesItsSpatialAxesWithoutClaimingAGrid()
+    [UnitTheory]
+    [InlineData("time")]
+    [InlineData("t")]
+    public async Task GetCoverageAsync_StoreWithATimeAxis_ReferencesItsSpatialAxesWithoutClaimingAGrid(string timeAxis)
     {
         var reader = new InMemoryZarrRangeReader(
             ZarrFixtureBuilder.BuildGroupedWithTime(Root, timeSteps: 2, rows: 4, cols: 4, includeTemporalAttrs: true));
         var registration = await CreateRegistrationAsync(4326);
-        registration = registration with { Metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(reader, "bucket", Root) };
+        var metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(reader, "bucket", Root);
+        registration = registration with
+        {
+            Metadata = metadata with { Arrays = [metadata.Arrays[0] with { DimensionNames = [timeAxis, "y", "x"] }] },
+        };
 
         using var coverage = await ReadJsonAsync(await ExecuteAsync(registration, string.Empty, reader));
 
         var domain = coverage.RootElement.GetProperty("domain");
-        domain.TryGetProperty("domainType", out _).Should().BeFalse("the Grid type allows no axis named time");
+        domain.TryGetProperty("domainType", out _).Should().BeFalse("the time axis holds grid indices, not times");
         Strings(domain.GetProperty("referencing")[0].GetProperty("coordinates")).Should().Equal("x", "y");
+    }
+
+    [UnitTest]
+    public async Task GetCoverageAsync_UnrelatedArrayWithADimensionNamedX_StillAcceptsTheAdvertisedLabel()
+    {
+        var registration = await CreateRegistrationAsync(3857);
+        var metadata = registration.Metadata!;
+        var unrelated = metadata.Arrays[0] with { Name = "profile", DimensionNames = ["y", "x"] };
+        registration = registration with { Metadata = metadata with { Arrays = [metadata.Arrays[0], unrelated] } };
+
+        var context = await ExecuteAsync(registration, "?f=geotiff&subset=x(2:4),y(3:5)");
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Headers["Content-Bbox"].ToString().Should().Be("2,3,4,5");
     }
 
     [UnitTest]

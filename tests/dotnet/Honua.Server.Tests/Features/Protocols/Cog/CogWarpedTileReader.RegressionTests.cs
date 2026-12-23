@@ -130,13 +130,15 @@ public sealed partial class CogWarpedTileReaderTests
         block.Mask[50].Should().Be(255);
     }
 
-    [UnitTest]
-    public async Task ReadTileAsync_Float32WithNoDataTagRoundedToDecimal_MasksNoDataPixels()
+    [UnitTheory]
+    [InlineData("-9999.9", -9999.9f)]
+    [InlineData("-inf", float.NegativeInfinity)]
+    public async Task ReadTileAsync_Float32NoDataPixels_AreMasked(string noDataTag, float sample)
     {
         var tile = new byte[256 * 256 * 4];
         for (var i = 0; i < 256 * 256; i++)
         {
-            BinaryPrimitives.WriteSingleLittleEndian(tile.AsSpan(i * 4, 4), -9999.9f);
+            BinaryPrimitives.WriteSingleLittleEndian(tile.AsSpan(i * 4, 4), sample);
         }
 
         var baseReg = NewGeographicRegistration(tile);
@@ -146,7 +148,7 @@ public sealed partial class CogWarpedTileReaderTests
             {
                 PixelType = "float32",
                 BitsPerSample = 32,
-                NoData = "-9999.9",
+                NoData = noDataTag,
                 OverviewLevels = [new CogOverviewLevel(0, 256, 256, 0, [0], [tile.Length])],
             },
         };

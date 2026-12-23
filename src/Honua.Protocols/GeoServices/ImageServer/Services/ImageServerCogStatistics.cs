@@ -59,7 +59,7 @@ internal static class ImageServerCogStatistics
             return null;
         }
 
-        var topCog = scanned.FirstOrDefault(static registration => ImageServerCogExport.CanDraw(registration.Metadata!))?.Metadata;
+        var topCog = scanned.FirstOrDefault(ImageServerCogExport.CanDraw)?.Metadata;
         var bands = SelectBands(request.Bands, registrations);
         var selection = new CogSelection(registrations, bands);
         if (Refuse(context, request, selection) is { } refusal)

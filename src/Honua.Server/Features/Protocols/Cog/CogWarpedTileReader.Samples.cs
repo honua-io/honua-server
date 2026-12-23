@@ -289,7 +289,7 @@ internal sealed partial class CogWarpedTileReader
     {
         for (var i = 0; i < selectedBands.Length; i++)
         {
-            if (double.IsNaN(bands[selectedBands[i]][index]))
+            if (!double.IsFinite(bands[selectedBands[i]][index]))
             {
                 return true;
             }

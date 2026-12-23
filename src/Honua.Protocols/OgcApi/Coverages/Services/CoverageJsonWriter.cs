@@ -46,8 +46,8 @@ internal static class CoverageJsonWriter
         writer.WriteString("type", "Domain");
         var hasSpatialAxes = axes.Any(static axis => axis.Name == "x") && axes.Any(static axis => axis.Name == "y");
 
-        // The Grid domain type allows no axes beyond these four.
-        if (hasSpatialAxes && axes.All(static axis => axis.Name is "x" or "y" or "z" or "t"))
+        // A Grid may add only z and t, with referenced heights and times; other axes here are grid indices.
+        if (hasSpatialAxes && axes.Count == 2)
         {
             writer.WriteString("domainType", "Grid");
         }

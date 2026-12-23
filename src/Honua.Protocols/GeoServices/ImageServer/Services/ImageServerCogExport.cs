@@ -125,8 +125,10 @@ internal static class ImageServerCogExport
 
     internal static bool IsWebMercator(int? srid) => srid is null || SpatialReferenceExtensions.IsWebMercatorSrid(srid.Value);
 
-    internal static bool CanDraw(CogMetadata metadata)
-        => metadata.Srid == 3857 && (metadata.Compression == "JPEG" || CanDecodeRawSamples(metadata));
+    internal static bool CanDraw(CogRegistration registration)
+        => registration.Metadata is { Srid: 3857 } metadata
+            && (metadata.Compression == "JPEG" || CanDecodeRawSamples(metadata))
+            && CogCanvas.ServableZooms([registration]).Length > 0;
 
     internal static bool CanDecodeRawSamples(CogMetadata metadata)
         => metadata.Compression != "JPEG" && CogTileEncoder.CanEncodeDisplaySamples(metadata);

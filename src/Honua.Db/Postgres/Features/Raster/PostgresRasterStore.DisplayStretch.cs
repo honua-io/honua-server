@@ -34,8 +34,6 @@ internal sealed partial class PostgresRasterStore
         return BuildDefaultDisplayExpression(rasterExpr, stats);
     }
 
-    // An encoder reads samples of a deeper type on that type's scale, where a 16-bit 120 is nearly
-    // black, so samples already inside the 8-bit range still have to be stored as bytes.
     private static string BuildDefaultDisplayExpression(string rasterExpression, RasterStatistics[] stats)
     {
         if (stats.Length == 0)
@@ -43,14 +41,32 @@ internal sealed partial class PostgresRasterStore
             return rasterExpression;
         }
 
-        if (DefaultDisplayStretch.Resolve(stats) is { } bounds)
-        {
-            return BuildStretchedDisplayExpression(rasterExpression, bounds);
-        }
+        return DefaultDisplayStretch.Resolve(stats) is { } bounds
+            ? BuildStretchedDisplayExpression(rasterExpression, bounds)
+            : BuildByteDisplayExpression(rasterExpression, stats.Length);
+    }
 
-        var asBytes = BuildStretchedDisplayExpression("unstretched.rast", [.. stats.Select(static _ => StretchBounds.Byte)]);
-        return $"(WITH unstretched AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
-            + $"SELECT CASE WHEN ST_BandPixelType(rast, 1) = '8BUI' THEN rast ELSE {asBytes} END FROM unstretched)";
+    // A 16-bit PNG scales samples to 65535, so samples already inside the 8-bit range would be nearly
+    // black. The encoder narrows the other pixel types itself.
+    private static string BuildByteDisplayExpression(string rasterExpression, int colorBands)
+    {
+        var bands = string.Join(", ", Enumerable.Range(1, colorBands).Select(BuildByteBandExpression));
+        var bytes = $"ST_AddBand(NULL::raster, ARRAY[{bands}]::raster[])";
+        var withAlpha = colorBands == DefaultDisplayStretch.ColorBands
+            ? $"CASE WHEN ST_NumBands(u.rast) = 4 THEN ST_AddBand({bytes}, {BuildByteAlphaExpression("u.rast", 4)}) ELSE {bytes} END"
+            : bytes;
+        return $"(WITH u AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
+            + $"SELECT CASE WHEN ST_BandPixelType(u.rast, 1) = '16BUI' THEN {withAlpha} ELSE u.rast END FROM u)";
+    }
+
+    // A NoData value that does not fit a byte moves to 0, and valid black moves to 1 to stay opaque.
+    private static string BuildByteBandExpression(int band)
+    {
+        var bandText = band.ToString(CultureInfo.InvariantCulture);
+        var noData = $"ST_BandNoDataValue(u.rast, {bandText})";
+        return $"CASE WHEN {noData} > 255 "
+            + $"THEN ST_SetBandNoDataValue(ST_MapAlgebra(u.rast, {bandText}, '8BUI', 'GREATEST(1.0, LEAST(255.0, [rast.val]))', 0), 1, 0) "
+            + $"ELSE ST_SetBandNoDataValue(ST_MapAlgebra(u.rast, {bandText}, '8BUI', '[rast.val]', {noData}), 1, {noData}) END";
     }
 
     public async Task<RasterStatistics[]> GetDefaultDisplayStatisticsAsync(
