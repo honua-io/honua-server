@@ -75,10 +75,9 @@ class Http2ExchangeHandler(ExchangeHandler):
             self._give_up(exchange, call, error)
 
     def _give_up(self, exchange: Exchange, call: Call, error: Exception) -> None:
-        is_client_gone = self._http2.is_lost(self._stream)
-        is_client_the_cause = is_client_gone and not isinstance(error, ServerLost)
-        self.record_loss(exchange, "client-gone" if is_client_the_cause else "upstream-failed", call.status)
-        if not is_client_gone:
+        outcome = "upstream-failed" if isinstance(error, ServerLost) else "client-gone"
+        self.record_loss(exchange, outcome, call.status)
+        if not self._http2.is_lost(self._stream):
             self._http2.reset_stream(self._stream)
 
     def _send_response(self, exchange: Exchange, call: Call) -> None:
