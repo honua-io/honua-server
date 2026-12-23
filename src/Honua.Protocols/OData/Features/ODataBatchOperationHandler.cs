@@ -87,14 +87,16 @@ internal sealed partial class ODataBatchOperationHandler(
 
             // Process the batch
             var handler = new ODataBatchHandler(_batchDependencies, _batchDependencies.ETagService, _logger);
-            var response = await handler.ProcessBatchAsync(context, batchRequest, baseUrl, effectiveToken);
+            var execution = await handler.ProcessBatchWithResolvedRequestsAsync(context, batchRequest, baseUrl, effectiveToken);
+            var response = execution.Response;
+            var resolvedBatchRequest = new ODataBatchRequest { Requests = execution.ResolvedRequests };
 
             // Handle cache invalidation and event publishing for successful mutation responses.
             // These are best-effort post-commit side effects; failures (e.g. a cache or event-store outage) must
             // not turn a fully-committed batch into a 500 response for the client.
             try
             {
-                await InvalidateCacheForBatchAsync(context, batchRequest, response, CancellationToken.None);
+                await InvalidateCacheForBatchAsync(context, resolvedBatchRequest, response, CancellationToken.None);
             }
             // Intentional broad catch: best-effort post-commit cache invalidation; a
             // failure here must not turn an already-committed batch into a 500 for the client.
@@ -105,7 +107,7 @@ internal sealed partial class ODataBatchOperationHandler(
 
             try
             {
-                await PublishBatchFeatureEventsAsync(context, batchRequest, response, effectiveToken);
+                await PublishBatchFeatureEventsAsync(context, resolvedBatchRequest, response, effectiveToken);
             }
             // Intentional broad catch: best-effort post-commit event publish; a broker
             // failure here must not turn an already-committed batch into a 500 for the client.
