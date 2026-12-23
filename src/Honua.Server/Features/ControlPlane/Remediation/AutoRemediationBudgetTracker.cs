@@ -16,7 +16,7 @@ internal sealed class AutoRemediationBudgetTracker
     private readonly Queue<DateTimeOffset> _windowActions = new();
     private int _inFlightCount;
 
-    public BudgetReservationAttempt TryReserve(AutoRemediationBudgetRequest request)
+    public AutoRemediationBudgetReservation TryReserve(AutoRemediationBudgetRequest request)
     {
         lock (_gate)
         {
@@ -24,19 +24,15 @@ internal sealed class AutoRemediationBudgetTracker
             var denial = CheckUnlocked(request);
             if (denial is not null)
             {
-                return new BudgetReservationAttempt(denial, null);
+                return AutoRemediationBudgetReservation.Denied(denial);
             }
 
             _inFlightTargets.Add(request.TargetId);
             _inFlightSnapshots.Add(request.SnapshotKey);
             _inFlightCount++;
-            return new BudgetReservationAttempt(null, new AutoRemediationBudgetReservation(this, request));
+            return AutoRemediationBudgetReservation.Reserved(this, request);
         }
     }
-
-    internal readonly record struct BudgetReservationAttempt(
-        string? DenialReason,
-        AutoRemediationBudgetReservation? Reservation);
 
     private string? CheckUnlocked(AutoRemediationBudgetRequest request)
     {
@@ -162,22 +158,43 @@ internal sealed class AutoRemediationBudgetTracker
         public DateTimeOffset LastAttemptAt { get; set; }
     }
 
-    internal sealed class AutoRemediationBudgetReservation(
-        AutoRemediationBudgetTracker tracker,
-        AutoRemediationBudgetRequest request) : IDisposable
+    internal sealed class AutoRemediationBudgetReservation : IDisposable
     {
+        private readonly AutoRemediationBudgetTracker? _tracker;
+        private readonly AutoRemediationBudgetRequest? _request;
         private int _released;
+
+        private AutoRemediationBudgetReservation(
+            AutoRemediationBudgetTracker? tracker,
+            AutoRemediationBudgetRequest? request,
+            string? denialReason)
+        {
+            _tracker = tracker;
+            _request = request;
+            DenialReason = denialReason;
+            _released = tracker is null ? 1 : 0;
+        }
+
+        public string? DenialReason { get; }
+
+        public static AutoRemediationBudgetReservation Denied(string reason)
+            => new(tracker: null, request: null, denialReason: reason);
+
+        public static AutoRemediationBudgetReservation Reserved(
+            AutoRemediationBudgetTracker tracker,
+            AutoRemediationBudgetRequest request)
+            => new(tracker, request, denialReason: null);
 
         public int RecordSuccess()
         {
-            var attempt = tracker.RecordSuccess(request);
+            var attempt = _tracker!.RecordSuccess(_request!);
             Dispose();
             return attempt;
         }
 
         public int RecordFailure()
         {
-            var attempt = tracker.RecordFailure(request);
+            var attempt = _tracker!.RecordFailure(_request!);
             Dispose();
             return attempt;
         }
@@ -186,7 +203,7 @@ internal sealed class AutoRemediationBudgetTracker
         {
             if (Interlocked.Exchange(ref _released, 1) == 0)
             {
-                tracker.ReleaseReservation(request);
+                _tracker!.ReleaseReservation(_request!);
             }
         }
     }

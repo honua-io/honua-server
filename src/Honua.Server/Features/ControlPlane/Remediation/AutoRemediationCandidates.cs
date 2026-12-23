@@ -32,18 +32,15 @@ internal sealed class StuckJobRequeueRemediationCandidate(
         }
 
         var budgetRequest = BuildBudgetRequest(job!, options, now);
-        var attempt = Budget.TryReserve(budgetRequest);
-        using (attempt.Reservation)
+        using var reservation = Budget.TryReserve(budgetRequest);
+        if (reservation.DenialReason is not null)
         {
-            if (attempt.DenialReason is not null)
-            {
-                return AutoRemediationOutcome.Refused(targetId, attempt.DenialReason);
-            }
-
-            return await ExecuteRequeueAsync(
-                new RequeueAttempt(job!, budgetRequest.Now, attempt.Reservation!),
-                cancellationToken).ConfigureAwait(false);
+            return AutoRemediationOutcome.Refused(targetId, reservation.DenialReason);
         }
+
+        return await ExecuteRequeueAsync(
+            new RequeueAttempt(job!, budgetRequest.Now, reservation),
+            cancellationToken).ConfigureAwait(false);
     }
 
     private readonly record struct RequeueAttempt(
@@ -158,19 +155,16 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
 
         var observation = alertHealth.LastObservation!;
         var budgetRequest = BuildBudgetRequest(observation, options, now);
-        var attempt = Budget.TryReserve(budgetRequest);
-        using (attempt.Reservation)
+        using var reservation = Budget.TryReserve(budgetRequest);
+        if (reservation.DenialReason is not null)
         {
-            if (attempt.DenialReason is not null)
-            {
-                return AutoRemediationOutcome.Refused(TargetId, attempt.DenialReason);
-            }
-
-            var batchSize = (int)Math.Clamp(observation.Backlog.DeadLetteredCount, 1, Math.Clamp(options.AlertDrainMaxBatchSize, 1, 500));
-            return await ExecuteDrainAsync(
-                new DrainAttempt(batchSize, budgetRequest.Now, attempt.Reservation!),
-                cancellationToken).ConfigureAwait(false);
+            return AutoRemediationOutcome.Refused(TargetId, reservation.DenialReason);
         }
+
+        var batchSize = (int)Math.Clamp(observation.Backlog.DeadLetteredCount, 1, Math.Clamp(options.AlertDrainMaxBatchSize, 1, 500));
+        return await ExecuteDrainAsync(
+            new DrainAttempt(batchSize, budgetRequest.Now, reservation),
+            cancellationToken).ConfigureAwait(false);
     }
 
     private readonly record struct DrainAttempt(
