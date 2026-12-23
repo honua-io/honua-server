@@ -283,41 +283,14 @@ public static partial class MetadataV2GraphValidator
 
     private static void ValidateResourceSymbology3D(List<string> errors, MetadataV2Object resource)
     {
-        var symbology = resource.Symbology3D;
-        if (symbology is null)
+        if (resource.Symbology3D is null)
         {
             return;
         }
 
-        ValidateOpacity(errors, resource, symbology.DefaultOpacity, "symbology3D.defaultOpacity");
-
-        foreach (var rule in symbology.Rules)
+        foreach (var error in MetadataV2Symbology3DValidator.Validate(resource.Symbology3D, resource.SchemaFields))
         {
-            if (string.IsNullOrWhiteSpace(rule.Attribute))
-            {
-                errors.Add($"resource '{resource.Metadata.Id}' symbology3D rule attribute is required.");
-                continue;
-            }
-
-            EnsureFieldDeclared(errors, resource, rule.Attribute, "symbology3D.rules.attribute");
-            ValidateOpacity(errors, resource, rule.Opacity, "symbology3D.rules.opacity");
-        }
-    }
-
-    private static void ValidateOpacity(
-        List<string> errors,
-        MetadataV2Object resource,
-        double? opacity,
-        string slot)
-    {
-        if (opacity is null)
-        {
-            return;
-        }
-
-        if (double.IsNaN(opacity.Value) || opacity.Value < 0.0 || opacity.Value > 1.0)
-        {
-            errors.Add($"resource '{resource.Metadata.Id}' {slot} must be between 0 and 1.");
+            errors.Add($"resource '{resource.Metadata.Id}' {error}");
         }
     }
 

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -194,6 +195,145 @@ public sealed class FeatureServerGdbVersionFlowTests : IAsyncLifetime
         (await QueryCountAsync(added, gdbVersion: null)).Should().Be(0,
             "append with gdbVersion must not write the added row into DEFAULT");
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_TwoUpsertsOfOneNewKeyAtOnceInAVersion_AddItOnce()
+    {
+        var marker = "vrace_" + Guid.NewGuid().ToString("N")[..8];
+        var versionGuid = await CreateVersionAsync("admin." + marker);
+        var edits = JsonSerializer.Serialize(new[] { new { attributes = new Dictionary<string, object?> { ["name"] = marker } } });
+
+        await using (var heldInserts = await HeldTransaction.HoldInsertsAsync(_fixture, "honua.version_edits"))
+        {
+            var appends = Enumerable.Range(0, 2)
+                .Select(_ => PostFormAsync($"{LayerBase}/append",
+                    ("edits", edits), ("upsert", "true"), ("upsertMatchingField", "name"), ("gdbVersion", versionGuid), ("f", "json")))
+                .ToArray();
+            await heldInserts.ReleaseOnceBothWaitAsync();
+
+            foreach (var response in await Task.WhenAll(appends))
+            {
+                var body = await response.Content.ReadAsStringAsync();
+                using var document = JsonDocument.Parse(body);
+                document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
+                document.RootElement.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0, body);
+            }
+        }
+
+        (await QueryCountAsync(marker, versionGuid)).Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [InlineData(1)]
+    [InlineData(0)]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertWhileAnotherEditorChangesTheRowInAVersion_KeepsBothChanges(int earlierEdits)
+    {
+        var marker = "vboth_" + Guid.NewGuid().ToString("N")[..8];
+        var seed = await PostFormAsync($"{LayerBase}/applyEdits", ("adds", BuildDescribedAddsJson(marker)), ("f", "json"));
+        var objectId = await FirstAddObjectIdAsync(seed);
+        var versionGuid = await CreateVersionAsync("admin." + marker);
+        if (earlierEdits > 0)
+        {
+            await PostFormAsync($"{LayerBase}/applyEdits",
+                ("updates", BuildUpdateJson(objectId, marker)), ("gdbVersion", versionGuid), ("f", "json"));
+        }
+
+        await using (var otherEdit = await BeginDescribingInVersionAsync(objectId, versionGuid))
+        {
+            var append = PostFormAsync($"{LayerBase}/append",
+                ("edits", BuildUpsertJson(marker, marker + "_new")), ("upsert", "true"), ("upsertMatchingField", "name"),
+                ("gdbVersion", versionGuid), ("f", "json"));
+            await otherEdit.CommitOnceARequestWaitsAsync();
+            var body = await (await append).Content.ReadAsStringAsync();
+            using var document = JsonDocument.Parse(body);
+            document.RootElement.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0, body);
+        }
+
+        (await QueryCountAsync(marker + "_new", versionGuid)).Should().Be(1);
+        var stored = await _fixture.Client.GetStringAsync(
+            $"{LayerBase}/query?where=name%3D%27{marker}%27&outFields=*&outSR=4326&gdbVersion={Uri.EscapeDataString(versionGuid)}&f=json");
+        using var storedDocument = JsonDocument.Parse(stored);
+        var feature = storedDocument.RootElement.GetProperty("features").EnumerateArray().Single();
+        feature.GetProperty("attributes").GetProperty("description").GetString().Should().Be("theirs");
+        feature.GetProperty("geometry").GetProperty("x").GetDouble().Should().BeApproximately(-157.8, 1e-6);
+    }
+
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertWaitingForARow_DoesNotHoldTheLayerLockYet(int versions)
+    {
+        var marker = "vorder_" + Guid.NewGuid().ToString("N")[..8];
+        var objectId = await FirstAddObjectIdAsync(
+            await PostFormAsync($"{LayerBase}/applyEdits", ("adds", BuildAddsJson(marker)), ("f", "json")));
+        var version = versions > 0 ? await CreateVersionAsync("admin." + marker) : string.Empty;
+        var layerLock = await ReadLayerLockAsync(marker + "_probe");
+
+        await using (var otherUpsert = await HeldTransaction.BeginAsync(
+            _fixture, "SELECT 1 FROM features WHERE objectid = $1 FOR UPDATE", objectId))
+        {
+            var append = PostUpsertAsync(version, marker, marker + "_new");
+            await otherUpsert.WaitForARequestAsync();
+            await otherUpsert.ExecuteAsync("SELECT pg_advisory_xact_lock($1)", layerLock);
+            await otherUpsert.CommitOnceARequestWaitsAsync();
+            await AssertNothingFailedAsync(await append);
+        }
+
+        (await QueryCountAsync(marker + "_new", version)).Should().Be(1);
+    }
+
+    private async Task<long> ReadLayerLockAsync(string newName)
+    {
+        await using var heldInserts = await HeldTransaction.HoldInsertsAsync(_fixture, "features");
+        var append = PostUpsertAsync(string.Empty, newName);
+        var layerLock = await heldInserts.ReadAdvisoryLockOfTheWaiterAsync();
+        await heldInserts.CommitOnceARequestWaitsAsync();
+        await AssertNothingFailedAsync(await append);
+        return layerLock;
+    }
+
+    private Task<HttpResponseMessage> PostUpsertAsync(string gdbVersion, params string[] names)
+        => PostFormAsync($"{LayerBase}/append",
+            ("edits", BuildUpsertJson(names)), ("upsert", "true"), ("upsertMatchingField", "name"), ("gdbVersion", gdbVersion), ("f", "json"));
+
+    private static async Task AssertNothingFailedAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(body);
+        document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
+        document.RootElement.GetProperty("numFeaturesFailed").GetInt32().Should().Be(0, body);
+    }
+
+    private Task<HeldTransaction> BeginDescribingInVersionAsync(long objectId, string versionGuid)
+        => HeldTransaction.BeginAsync(
+            _fixture,
+            """
+            WITH version AS (SELECT version_id FROM honua.gdb_versions WHERE version_id = $2 FOR SHARE)
+            INSERT INTO honua.version_edits
+                (version_id, layer_id, objectid, operation, geometry, attributes, base_geometry, base_attributes)
+            SELECT version_id, layer_id, objectid, 2, geometry, attributes || '{"description":"theirs"}', geometry, attributes
+            FROM features, version
+            WHERE objectid = $1
+            ON CONFLICT (version_id, layer_id, objectid) DO UPDATE SET attributes = EXCLUDED.attributes
+            """,
+            objectId,
+            Guid.Parse(versionGuid));
+
+    private static string BuildDescribedAddsJson(string name)
+        => JsonSerializer.Serialize(new[] { new { attributes = new Dictionary<string, object?> { ["name"] = name, ["description"] = "before" } } });
+
+    private static string BuildUpsertJson(params string[] names)
+        => JsonSerializer.Serialize(names.Select(static name => new
+        {
+            attributes = new Dictionary<string, object?> { ["name"] = name },
+            geometry = new { x = -157.8, y = 21.3, spatialReference = new { wkid = 4326 } },
+        }));
 
     [IntegrationTest]
     [Operation(Operations.Query)]

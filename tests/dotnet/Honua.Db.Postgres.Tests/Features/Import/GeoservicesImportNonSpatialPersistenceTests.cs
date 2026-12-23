@@ -63,7 +63,7 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
                 new Honua.Core.Features.Infrastructure.ServiceRegistration.DictionaryPooledObjectPolicy());
             var reader = new PostgresStorageMappedFeatureReader(
                 new FixtureConnectionProvider(fixture), pool, resource, mapping,
-                connection: null, connectionEncryptionService: null);
+                connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null));
             var layerId = storage.StorageLayerId ?? throw new InvalidOperationException("Published table has no layer identity");
             var all = await reader.QueryAsync(layerId, new FeatureQuery { OrderBy = [OrderByClause.Asc("objectid")] });
             all.Items.Should().HaveCount(2);

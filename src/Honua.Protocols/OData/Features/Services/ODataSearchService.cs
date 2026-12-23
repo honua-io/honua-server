@@ -8,6 +8,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -43,7 +44,6 @@ internal sealed record ODataSearchDependencies(
 
 internal sealed partial class ODataSearchService
 {
-    private const string ODataProtocol = "OData";
     private const int MaxSearchTerms = 8;
     private const int MaxSearchTermLength = 128;
     private const int MaxSearchableStringFields = 16;
@@ -121,6 +121,7 @@ internal sealed partial class ODataSearchService
         }
 
         var resolvedLayer = await ResolveODataLayerAsync(new(layerId, context, count == true, true), cancellationToken).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resolvedLayer.Publication);
         var resource = context is not null
             ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resolvedLayer.Resource, cancellationToken).ConfigureAwait(false)
             : resolvedLayer.Resource;
@@ -290,6 +291,7 @@ internal sealed partial class ODataSearchService
         }
 
         var resolvedLayer = await ResolveODataLayerAsync(new(layerId, context), cancellationToken).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resolvedLayer.Publication);
         var resource = context is not null
             ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resolvedLayer.Resource, cancellationToken).ConfigureAwait(false)
             : resolvedLayer.Resource;
@@ -614,7 +616,7 @@ internal sealed partial class ODataSearchService
                 snapshot, snapshot.Graph.Publications, tenantId)
             .Where(p => snapshot.IsRoutable(p) &&
                         snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var svc) &&
-                        IsODataProtocolEnabled(svc))
+                        ODataProtocolConstants.IsEnabled(svc, p))
             .ToArray();
 
         var candidates = visiblePublications
@@ -644,12 +646,6 @@ internal sealed partial class ODataSearchService
             : publication.ServiceId;
     }
 
-    private static bool IsODataProtocolEnabled(MetadataV2Service service)
-    {
-        return service.Protocols.Any(protocol =>
-            string.Equals(protocol, ODataProtocol, StringComparison.OrdinalIgnoreCase));
-    }
-
     private sealed record AccessibleODataLayer(
         MetadataV2Layer Publication,
         MetadataV2Object Resource,
@@ -670,7 +666,10 @@ internal sealed partial class ODataSearchService
     private sealed record ResolvedRelatedResource(
         MetadataV2Object Resource,
         int PublicLayerId,
-        int StorageLayerId);
+        int StorageLayerId)
+    {
+        public required MetadataV2Layer Publication { get; init; }
+    }
 
     public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
         string expand,
@@ -770,7 +769,8 @@ internal sealed partial class ODataSearchService
                 relationship.OriginField,
                 relationship.DestinationField) with
             {
-                Limit = checked(remainingRows + 1)
+                Limit = checked(remainingRows + 1),
+                RelatedPublication = related.Publication
             };
             var relatedResult = await _relationshipStore.QueryRelatedAsync(
                 sourceStorageLayerId,

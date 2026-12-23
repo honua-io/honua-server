@@ -61,6 +61,13 @@ public interface ILayerPublishingService
         CancellationToken cancellationToken = default)
         => Task.FromResult<int?>(null);
 
+    // The name of a cataloged layer whatever service publishes it, or null when it does not exist.
+    Task<string?> FindLayerNameAsync(
+        string connectionString,
+        int layerId,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<string?>(null);
+
     Task<PublishedLayerSummary?> LinkExistingLayerToServiceAsync(
         string connectionString,
         int layerId,

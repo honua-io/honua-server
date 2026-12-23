@@ -858,7 +858,7 @@ internal sealed partial class Wcs20Handler
             .Where(entry => entry.Resource is not null &&
                 entry.Service is not null &&
                 snapshot.IsRoutable(entry.Publication) &&
-                IsCoverageProtocol(entry.Service) &&
+                IsCoverageProtocol(entry.Service, entry.Publication) &&
                 TenantScopeHelpers.IsPublicationVisible(context, entry.Publication, entry.Resource, entry.Service))
             .Select(entry => (Resource: entry.Resource!, Service: entry.Service!))
             .ToArray();
@@ -893,7 +893,7 @@ internal sealed partial class Wcs20Handler
             }
 
             if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) &&
-                IsCoverageProtocol(service) &&
+                IsCoverageProtocol(service, publication) &&
                 snapshot.IsRoutable(publication) &&
                 TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
@@ -939,9 +939,10 @@ internal sealed partial class Wcs20Handler
         return grantMatch ?? policyBearing ?? visible[0];
     }
 
-    private static bool IsCoverageProtocol(MetadataV2Service service)
-        => ServiceProtocols.IsProtocolEnabled(service, WcsProtocolName) ||
-           ServiceProtocols.IsProtocolEnabled(service, ServiceProtocols.ImageServer);
+    private static bool IsCoverageProtocol(MetadataV2Service service, MetadataV2Layer publication)
+        => !ServiceProtocols.IsDisabledOnLayer(publication, WcsProtocolName) &&
+           (ServiceProtocols.IsProtocolEnabled(service, WcsProtocolName) ||
+            ServiceProtocols.IsProtocolEnabled(service, publication, ServiceProtocols.ImageServer));
 
     private static MetadataV2Service? FindServiceForProtocol(
         MetadataV2GraphSnapshot snapshot,
@@ -1656,6 +1657,13 @@ internal sealed partial class Wcs20Handler
     private static ZarrAxis? FindAdditionalAxis(IReadOnlyList<ZarrAxis> axes, string axisLabel)
         => axes.FirstOrDefault(axis => string.Equals(axis.Name, axisLabel, StringComparison.OrdinalIgnoreCase));
 
+    internal static IReadOnlyList<ZarrAxis> SelectAdditionalDimensionAxes(IEnumerable<ZarrRegistration> registrations)
+    {
+        var withAxes = ZarrServableRegistrationResolver.OrderServable(registrations)
+            .FirstOrDefault(static registration => registration.Metadata is { Axes.Length: > 0 });
+        return withAxes?.Metadata is { Axes.Length: > 0 } metadata ? metadata.Axes : [];
+    }
+
     // Resolves the additional (non-spatial, non-temporal) dimension axes a coverage
     // offers from a registered multidimensional (Zarr) store for the layer. Returns an
     // empty list for plain 2D rasters or layers without a scanned Zarr registration.
@@ -1664,11 +1672,7 @@ internal sealed partial class Wcs20Handler
         try
         {
             var registrations = await _coverageBackend.ListZarrRegistrationsAsync(layerId, cancellationToken).ConfigureAwait(false);
-            var withAxes = registrations.FirstOrDefault(registration => registration.Metadata is { Axes.Length: > 0 });
-            if (withAxes?.Metadata is { Axes.Length: > 0 } metadata)
-            {
-                return metadata.Axes;
-            }
+            return SelectAdditionalDimensionAxes(registrations);
         }
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
         {

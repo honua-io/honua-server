@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Tiles.Services;
+using Honua.Core.Features.Validation.Abstractions;
 
 using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 
@@ -19,6 +20,23 @@ internal sealed partial class TileOperationExecutionCore
     private sealed record TileSource(ITileProvider Provider, int StorageLayerId)
     {
         public MetadataV2Object? Resource { get; init; }
+
+        public string? StorageBindingId { get; init; }
+
+        public MetadataV2Layer? Publication { get; init; }
+
+        // A published layer with its own filter is never served cached tiles, so tiles drawn for one are not stored.
+        public bool TilesAreCacheable => string.IsNullOrWhiteSpace(Publication?.PermanentFilter?.Expression);
+    }
+
+    // The tile cache holds one tile for every unfiltered published layer of a storage binding, so it is drawn for one of those.
+    private static MetadataV2Layer FindCachedPublication(MetadataV2GraphSnapshot snapshot, MetadataV2Layer target)
+    {
+        var bindingId = snapshot.ResolveStorageBinding(target)?.Metadata.Id;
+        return snapshot.Index.PublicationsByResource[target.ResourceId].FirstOrDefault(candidate =>
+            string.IsNullOrWhiteSpace(candidate.PermanentFilter?.Expression) &&
+            snapshot.IsRoutable(candidate) &&
+            snapshot.ResolveStorageBinding(candidate)?.Metadata.Id == bindingId) ?? target;
     }
 
     private static async Task<IReadOnlyDictionary<int, TileSource>> ResolveTileSourcesAsync(
@@ -79,13 +97,21 @@ internal sealed partial class TileOperationExecutionCore
                 ?? snapshot.ResolveStorageLayerId(resource)
                 ?? layerId;
             var resolution = await resolver.ResolveTileProviderAsync(
-                snapshot, owningService, resource, publication, storageLayerId, fallback, cancellationToken).ConfigureAwait(false);
+                new MetadataV2ServiceLayerTriple(owningService, publication, resource) { Snapshot = snapshot, StorageLayerId = storageLayerId },
+                namedLayer: candidates.Length == 1 ? publication : null,
+                fallback,
+                cancellationToken).ConfigureAwait(false);
             if (resolution.Provider is null)
             {
                 throw new TileOperationTargetException("The configured data provider does not support vector tile generation for this layer.");
             }
 
-            sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId) { Resource = resource });
+            sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId)
+            {
+                Resource = resource,
+                StorageBindingId = snapshot.ResolveStorageBinding(publication)?.Metadata.Id,
+                Publication = FindCachedPublication(snapshot, publication),
+            });
         }
 
         return sources;

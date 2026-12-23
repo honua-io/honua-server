@@ -19,6 +19,7 @@ using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -577,8 +578,8 @@ public sealed class ExecutionAdmissionMultiNodeTests
             ExecutorOptions,
             store,
             queue,
-            admissionEvaluator: admission.Evaluator,
-            admissionCoordinator: admission.Coordinator);
+            admissionEvaluator: admission.Evaluator, admissionCoordinator: admission.Coordinator,
+            workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
 
         var node = new Node(name, service, enqueued);
         _nodes.Add(node);

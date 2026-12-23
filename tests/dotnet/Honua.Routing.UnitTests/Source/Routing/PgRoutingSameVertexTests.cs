@@ -105,7 +105,7 @@ public sealed class PgRoutingSameVertexTests
     }
 
     [Fact]
-    public async Task SolveLocationAllocation_UsesReversedEdgesSql_AndGeographyVertexSnap()
+    public async Task SolveLocationAllocation_UsesOutboundEdgesSql_AndGeographyVertexSnap()
     {
         await using var session = new ScriptedRoutingSession();
         var provider = CreateProvider(session);
@@ -125,22 +125,142 @@ public sealed class PgRoutingSameVertexTests
             session.BoundParameters,
             p => p.TryGetValue("edges_sql", out var edgesSqlObj)
                  && edgesSqlObj is string edgesSql
-                 && edgesSql.Contains("reverse_cost", StringComparison.Ordinal)
-                 && edgesSql.IndexOf("reverse_cost", StringComparison.Ordinal) < edgesSql.IndexOf("AS cost", StringComparison.Ordinal));
+                 && edgesSql.Contains("AS cost", StringComparison.Ordinal)
+                 && edgesSql.Contains("AS reverse_cost", StringComparison.Ordinal)
+                 && edgesSql.IndexOf("reverse_cost", StringComparison.Ordinal) > edgesSql.IndexOf("AS cost", StringComparison.Ordinal));
     }
 
-    private static PgRoutingProvider CreateProvider(ScriptedRoutingSession session)
+    [Fact]
+    public async Task IsNetworkAvailableAsync_ReturnsFalseWhenTablesAreEmpty_AndTrueWhenPopulated()
+    {
+        await using var emptySession = new NetworkAvailabilitySession(NetworkTableState.Empty);
+        var emptyProvider = CreateProvider(emptySession);
+        Assert.False(await emptyProvider.IsNetworkAvailableAsync(CancellationToken.None));
+        Assert.Contains(emptySession.Sql, sql => sql.Contains("EXISTS (SELECT 1 FROM", StringComparison.Ordinal));
+
+        await using var readySession = new NetworkAvailabilitySession(NetworkTableState.Populated);
+        var readyProvider = CreateProvider(readySession);
+        Assert.True(await readyProvider.IsNetworkAvailableAsync(CancellationToken.None));
+
+        await using var missingSession = new NetworkAvailabilitySession(NetworkTableState.Missing);
+        var missingProvider = CreateProvider(missingSession);
+        Assert.False(await missingProvider.IsNetworkAvailableAsync(CancellationToken.None));
+        Assert.DoesNotContain(missingSession.Sql, sql => sql.Contains("EXISTS (SELECT 1 FROM public.ways)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SolveRoute_MergeEdgeGeometry_NormalizesMultiLineStringEdges()
+    {
+        await using var session = new ScriptedRoutingSession();
+        var provider = CreateProvider(session);
+
+        var result = await provider.SolveRouteAsync(
+            new RouteSolveRequest([new RoutePoint(0, 0), new RoutePoint(0.01, 0)]),
+            CancellationToken.None);
+
+        Assert.True(result.Solved);
+        var mergeSql = Assert.Single(session.Sql, sql => sql.Contains("WITH steps", StringComparison.Ordinal));
+        Assert.Contains("ST_LineMerge(o.raw_geom)", mergeSql, StringComparison.Ordinal);
+        Assert.Contains("ST_Dump(", mergeSql, StringComparison.Ordinal);
+        Assert.Contains("GeometryType(d.geom) = 'LINESTRING'", mergeSql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY ord, part_ord", mergeSql, StringComparison.Ordinal);
+        Assert.Contains("SELECT SUM(ST_Length(raw_geom::geography)) FROM oriented", mergeSql, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(4326, 2)]
+    [InlineData(3857, 0)]
+    public async Task ShadowTopologyBuilder_CreatesGeographyGistIndexesOnlyForGeographicNetworks(
+        int networkSrid,
+        int expectedIndexCount)
+    {
+        await using var session = new ShadowBuilderSqlSession(networkSrid);
+        var builder = new NetworkTopologyShadowTopologyBuilder(new SingleSessionFactory(session));
+
+        var result = await builder.BuildAsync("roads", 1, 1, CancellationToken.None);
+
+        Assert.Equal(2, result.EdgeCount);
+        Assert.Equal(
+            expectedIndexCount,
+            session.Sql.Count(sql => sql.Contains("USING GIST ((the_geom::geography))", StringComparison.Ordinal)));
+    }
+
+    private static PgRoutingProvider CreateProvider(IDatabaseSession session)
         => new(new SingleSessionFactory(session), NullLogger<PgRoutingProvider>.Instance);
 
-    private sealed class SingleSessionFactory(ScriptedRoutingSession session) : IDatabaseSessionFactory
+    private sealed class SingleSessionFactory(IDatabaseSession session) : IDatabaseSessionFactory
     {
         public Task<IDatabaseSession> OpenAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IDatabaseSession>(session);
+            => Task.FromResult(session);
 
         public Task<IDatabaseSession> OpenTransactionAsync(
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+    }
+
+    private sealed class ShadowBuilderSqlSession(int networkSrid) : ScriptedRoutingSqlSession
+    {
+        public override Task<IDatabaseSession> BeginTransactionAsync(
+            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<IDatabaseSession>(this);
+
+        public override Task<int> ExecuteAsync(string sql, object? parameters = null, CancellationToken cancellationToken = default)
+        {
+            Sql.Add(sql);
+            return Task.FromResult(0);
+        }
+
+        protected override List<object?[]> RowsFor(string sql, object? parameters)
+        {
+            if (sql.Contains("spatial_ref_sys", StringComparison.Ordinal))
+            {
+                return [[networkSrid == 4326]];
+            }
+
+            if (sql.Contains("FROM honua.network_topology_generations", StringComparison.Ordinal))
+            {
+                return [["public.ways", "public.ways_vertices_pgr"]];
+            }
+
+            if (sql.Contains("information_schema.columns", StringComparison.Ordinal))
+            {
+                return [["cost"], ["reverse_cost"]];
+            }
+
+            if (sql.Contains("SELECT COUNT(*)", StringComparison.Ordinal))
+            {
+                return [[2L, 3L, 0L]];
+            }
+
+            throw new InvalidOperationException("Unexpected shadow builder SQL: " + sql);
+        }
+    }
+
+    private enum NetworkTableState
+    {
+        Missing,
+        Empty,
+        Populated,
+    }
+
+    private sealed class NetworkAvailabilitySession(NetworkTableState state) : ScriptedRoutingSqlSession
+    {
+        protected override List<object?[]> RowsFor(string sql, object? parameters)
+        {
+            if (sql.Contains("to_regclass", StringComparison.Ordinal))
+            {
+                return [[state != NetworkTableState.Missing]];
+            }
+
+            if (sql.Contains("EXISTS (SELECT 1 FROM", StringComparison.Ordinal))
+            {
+                return [[state == NetworkTableState.Populated]];
+            }
+
+            throw new InvalidOperationException("Unexpected availability SQL: " + sql);
+        }
     }
 
     private sealed class ScriptedRoutingSession : ScriptedRoutingSqlSession

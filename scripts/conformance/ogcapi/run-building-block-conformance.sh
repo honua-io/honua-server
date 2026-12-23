@@ -20,6 +20,35 @@ SERVER_PORT="${HONUA_CONFORMANCE_SERVER_PORT:-$HONUA_CITE_FEATURES_SERVER_PORT}"
 BASE_URL="${HONUA_BASE_URL:-http://127.0.0.1:${SERVER_PORT}}"
 RESULTS_DIR="${HONUA_CONFORMANCE_RESULTS_DIR:-ogcapi-conformance-results}"
 COLLECTION_ID="${HONUA_CONFORMANCE_COLLECTION_ID:-}"
+VALIDATORS_CSV="${HONUA_CONFORMANCE_VALIDATORS:-cql2,mvt,maps,schemathesis}"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --validator)
+            VALIDATORS_CSV="$2"
+            shift 2
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            exit 2
+            ;;
+    esac
+done
+
+IFS=',' read -r -a SELECTED_VALIDATORS <<< "$VALIDATORS_CSV"
+if [[ "${#SELECTED_VALIDATORS[@]}" -eq 0 ]]; then
+    echo "HONUA_CONFORMANCE_VALIDATORS must list at least one validator" >&2
+    exit 2
+fi
+for validator in "${SELECTED_VALIDATORS[@]}"; do
+    case "$validator" in
+        cql2|mvt|maps|schemathesis) ;;
+        *)
+            echo "Unknown OGC API building-block validator: $validator" >&2
+            exit 2
+            ;;
+    esac
+done
 
 export COMPOSE_PROJECT_NAME
 export HONUA_CITE_FEATURES_SERVER_PORT="$SERVER_PORT"
@@ -237,15 +266,27 @@ run_validator() {
 }
 
 : > "$RESULTS_DIR/validator-status.tsv"
-run_validator cql2 \
-    python3 "$HERE/cql2_validator.py" \
-    --base-url "$BASE_URL" --collection "$COLLECTION_ID" --geom-field shape --category-field category
-run_validator mvt \
-    node "$HERE/mvt_validator.mjs" --base-url "$BASE_URL" --collection "$COLLECTION_ID"
-run_validator maps \
-    node "$HERE/maps_validator.mjs" --base-url "$BASE_URL" --collection "$COLLECTION_ID"
-run_validator schemathesis \
-    bash "$HERE/run-schemathesis.sh" --base-url "$BASE_URL" --max-examples "${SCHEMATHESIS_MAX_EXAMPLES:-15}"
+for validator in "${SELECTED_VALIDATORS[@]}"; do
+    case "$validator" in
+        cql2)
+            run_validator cql2 \
+                python3 "$HERE/cql2_validator.py" \
+                --base-url "$BASE_URL" --collection "$COLLECTION_ID" --geom-field shape --category-field category
+            ;;
+        mvt)
+            run_validator mvt \
+                node "$HERE/mvt_validator.mjs" --base-url "$BASE_URL" --collection "$COLLECTION_ID"
+            ;;
+        maps)
+            run_validator maps \
+                node "$HERE/maps_validator.mjs" --base-url "$BASE_URL" --collection "$COLLECTION_ID"
+            ;;
+        schemathesis)
+            run_validator schemathesis \
+                bash "$HERE/run-schemathesis.sh" --base-url "$BASE_URL" --max-examples "${SCHEMATHESIS_MAX_EXAMPLES:-15}"
+            ;;
+    esac
+done
 
 overall_status=0
 # Executable scripts disallow ANSI-C quoting under the merge-authority guard.
@@ -254,6 +295,12 @@ while IFS="$(printf '\t')" read -r name exit_code; do
         overall_status=1
     fi
 done < "$RESULTS_DIR/validator-status.tsv"
+
+if [[ "$VALIDATORS_CSV" == "cql2,mvt,maps,schemathesis" ]]; then
+    VALIDATOR_SCOPE_NOTE="The lane runs the complete existing validator set."
+else
+    VALIDATOR_SCOPE_NOTE="The lane ran the selected validator subset: \`${VALIDATORS_CSV}\`."
+fi
 
 cat > "$RESULTS_DIR/summary.md" <<EOF
 # OGC API building-block conformance
@@ -269,8 +316,8 @@ cat > "$RESULTS_DIR/summary.md" <<EOF
 | --- | ---: |
 $(sed -e 's/^/| `/; s/\t/` | /; s/$/ |/' "$RESULTS_DIR/validator-status.tsv")
 
-The lane runs the complete existing validator set. A validator failure is
-blocking; no validator is treated as optional or skipped.
+${VALIDATOR_SCOPE_NOTE} A validator failure is
+blocking; no selected validator is treated as optional or skipped.
 EOF
 
 if (( overall_status != 0 )); then

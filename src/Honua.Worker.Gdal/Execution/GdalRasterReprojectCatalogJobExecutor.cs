@@ -116,7 +116,8 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
             }
 
             var targetSrs = $"EPSG:{targetSrid.ToString(CultureInfo.InvariantCulture)}";
-            var gridDecision = EvaluateOutputGrid(sourceInput, targetSrs);
+            var gridCheck = CreateGridCheck(sourceInput, targetSrs);
+            var gridDecision = GdalOutputGridGuard.EvaluateReproject(gridCheck);
             if (!gridDecision.IsAdmitted && !gridDecision.RequiresProbe)
             {
                 Log.InvalidInputs(logger, job.OperationId, gridDecision.Error);
@@ -140,25 +141,27 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
                 "-t_srs", targetSrs,
                 "-r", resamplingFlag,
             };
+            var addedAlpha = GdalNoData.AppendWarpMaskArgs(args, inputProbe.RawJson);
             sourceInput.AddReadPin(args);
             args.Add(inputPath);
             args.Add(outputPath);
 
-            if (gridDecision.RequiresProbe)
-            {
-                var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
-                    runner,
-                    args,
-                    workspace,
-                    opts,
-                    minBytesPerPixel: 1L,
-                    "Invalid reproject inputs",
-                    cancellationToken).ConfigureAwait(false);
-                if (probeFailure is not null)
+            var probeFailure = await GdalOutputGridProbe.VerifyReprojectOutputGridAsync(
+                new()
                 {
-                    Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? gridDecision.Error);
-                    return probeFailure;
-                }
+                    Runner = runner,
+                    GridCheck = gridCheck,
+                    InitialDecision = gridDecision,
+                    AddedAlpha = addedAlpha,
+                    WarpArgs = args,
+                    Workspace = workspace,
+                    ErrorPrefix = "Invalid reproject inputs",
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (probeFailure is not null)
+            {
+                Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? gridDecision.Error);
+                return probeFailure;
             }
 
             await GdalCommandLog.LogCommandAsync(context, "gdalwarp", args, workspace, cancellationToken).ConfigureAwait(false);
@@ -218,15 +221,15 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
         }
     }
 
-    private GdalOutputGridGuard.GridAdmissionDecision EvaluateOutputGrid(
+    private GdalOutputGridGuard.ReprojectGridCheck CreateGridCheck(
         GdalRasterInput sourceInput,
         string targetSrs)
-        => GdalOutputGridGuard.EvaluateReproject(new GdalOutputGridGuard.ReprojectGridCheck
+        => new()
         {
             Source = sourceInput,
             TargetSrs = targetSrs,
             Options = options.CurrentValue,
-        });
+        };
 
     private static partial class Log
     {

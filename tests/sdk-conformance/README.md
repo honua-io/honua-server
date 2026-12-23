@@ -1,0 +1,134 @@
+# Cross-SDK conformance suite
+
+One scenario list and one seeded dataset that every Honua SDK runs against a live server. An SDK reports what it
+observed; the assertions compare those observations with an answer key that is computed in SQL and never through the
+Honua API.
+
+| File | Purpose |
+|---|---|
+| `scenarios.v1.json` | The scenarios: reads R01 to R17, UI U01 to U03, writes W01 to W10 |
+| `scenarios.schema.json` | The shape of that file |
+| `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
+| `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
+| `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
+| `test_*.py` | Checks on the list and the seed |
+
+The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier and stays separate.
+
+## Reading a scenario
+
+- `tier` says when it runs: `pr`, `nightly` or `candidate`. `tierOverrides` moves some combinations to another tier; its
+  `when` can name a parameter, or `transport` with a value from `appliesTo`.
+- `appliesTo` names the SDKs and transports. Run the scenario on every listed transport the SDK supports.
+- `requires` names what the environment must provide, for example `fault-proxy` or `offline-sync`.
+- `parameters` lists values. Run the scenario once for every combination.
+- `observations` are the values the runner reports, by name and type.
+- `assertions` compare an observation with `expected`: a `key` in `expected.json` (dotted path, list positions
+  counted from 0), a literal `value`, or another `observation` of the same run. An assertion with `when` applies only
+  to matching parameter values. `anyOf` passes when every check of at least one alternative passes; `when` belongs on the
+  assertion, not on a check inside `anyOf`.
+
+| Operator | Passes when |
+|---|---|
+| `equals` | The values are equal. Numbers compare by value, objects by member, lists by order |
+| `atLeast` | The observation is greater than or equal to the expected value |
+| `atMost` | The observation is less than or equal to the expected value |
+| `lessThan` | The observation is less than the expected value |
+| `within` | The absolute difference is at most `tolerance` |
+| `verticesWithin` | Both lists walk the same ring, each x and y within `tolerance`. Start point and direction do not count, the order along the ring does, and a ring is given without the closing vertex that repeats its first |
+| `backsOff` | There is one number for each position of `lower` and `upper`, and it lies between them. With random jitter a number may be smaller than an earlier one, but by no more than half, and the last is at least twice the first |
+
+Every operator fails on a missing observation, on one that is not of its declared type, and on a number that is
+infinite or not a number. A boolean is not a number.
+
+Every run reports every observation, and the assertions constrain each of them for every combination of parameter
+values and in every alternative. An alternative that accepts partial data or a gap still bounds the result: what is
+shown must equal what the recorded traffic delivered, and it cannot be empty.
+
+A count that has no single right value has a lower and an upper bound. The upper bound is a limit on runaway requests or
+events, with room for retries and for requests that read metadata.
+
+Hash formats, all SHA-256 over UTF-8 text in lower-case hexadecimal:
+
+- **Id hash:** the numbers in ascending numeric order as decimal text, joined with commas, without spaces.
+- **Replica row hash:** one entry per row in ascending id order, joined with commas. An entry is
+  `objectid|globalid|name|status|amount`, with `globalid` in lower case.
+
+Values that can exceed 2^53, and decimal sums, are strings in `expected.json`.
+
+## Versioning
+
+`version` is `major.minor.patch`.
+
+- A new scenario, or a new SDK or transport on an existing one, raises the minor version.
+- A changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
+  `scenarios.v2.json`.
+- A wording change that does not alter what a runner does raises the patch version.
+
+## Seeding
+
+The server owns the schema, so start it against an empty PostGIS database first and wait for `/healthz/ready`. Then:
+
+```bash
+python3 -m pip install -r tests/sdk-conformance/requirements.txt
+python3 tests/sdk-conformance/seed.py seed --dsn "host=localhost user=honua password=honua dbname=honua_test"
+```
+
+`seed` writes `artifacts/sdk-conformance/expected.json`, or the path given with `--expected-out`. It exits
+with status 1, writes no file and rolls the database back when a row count differs from the scenario list or a
+scenario refers to a key that is missing or empty in the answer key, or when the server edit changed nothing. It can
+run again at any time and gives the same bytes. A running server picks the service up without a restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
+does, so use a database that holds test data only. Every command refuses a database whose name does not contain the word
+`test`, or whose metadata has content that no test seed created. `--allow-any-database` skips both checks.
+
+| Layer | Id | Rows | Contents |
+|---|---:|---:|---|
+| `points_50k` | 72001 | 50,250 | Seven groups, nulls, booleans, times, 64-bit values above 2^53 |
+| `points_100k` | 72002 | 100,500 | One number per row |
+| `edge` | 72003 | 250 | Ids above 2^53, null geometry, parts and holes, decimals, JSON, null and empty text |
+| `zones_utm` | 72004 | 500 | Squares stored in EPSG:26904 |
+| `points_filtered` | 72005 | 600 | A permanent layer filter hides 400 more stored rows |
+| `editable` | 72006 | 100 | Edits and attachments |
+| `replica` | 72007 | 2,500 | Edits and offline sync, with `globalid` as the stable client id |
+
+The first five layers refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
+type; every seeded decimal has at most 11 significant digits and survives that type.
+
+`reset` restores the `editable` and `replica` rows, deletes attachment records and removes every replica registered on
+the service. Run it before each scenario that writes. It does not clear stored idempotency keys, so use new keys on
+every run. `server-edit` applies `faults/server_edit.sql`; `layers.replica.afterServerEdit` holds the rows it leaves.
+
+```bash
+python3 tests/sdk-conformance/seed.py reset --dsn "$DSN"
+python3 tests/sdk-conformance/seed.py server-edit --dsn "$DSN"
+```
+
+## Server settings
+
+| Environment variable | Value | Needed for |
+|---|---|---|
+| `Capabilities__Experimental__sync.offline__Enabled` | `true` | Offline sync: R02, W05 to W08 |
+| `Licensing__DevGrantEdition` | `Pro` | The offline sync entitlement `fieldops.offline-sync`. A Production host refuses this setting |
+| `ASPNETCORE_ENVIRONMENT` | `Development` | Accepting the edition grant, and the page cap of 2,000 rows that R02 goes above |
+| `HONUA_ADMIN_PASSWORD` | any test value | The API key for calls that need an identity |
+| `Public__BaseUrl` | the address clients use | Links in responses. For R14 it ends in `/gis` and a proxy removes that prefix |
+| `Limits__Query__MaxOffset` | `1000000` | R03 at 100 rows per page. The Development settings stop at 100,000 |
+| `FileStorage__Provider` | `Local` | Attachments: W09. The Development settings already choose it |
+| `Capabilities__Experimental__realtime.feature-streams__Enabled` | `true` | Live updates: W10 |
+
+Two details of offline sync:
+
+- The capability manifest reports `sync.offline` as available only to a caller that may edit and names a workspace:
+  `GET /api/v1/capabilities/manifest?workspaceId=sdk-conformance` with an `X-API-Key` header. An anonymous call, or one
+  without `workspaceId`, reports `available: false` with a reason code.
+- Creating a replica needs an authenticated caller, even though the service accepts anonymous reads and edits.
+
+## Tests
+
+```bash
+python3 -m pytest tests/sdk-conformance
+SDK_CONFORMANCE_DSN="$DSN" python3 -m pytest tests/sdk-conformance
+```
+
+The first form needs no database. The second also seeds the database twice, compares the answer keys and checks
+`reset`.

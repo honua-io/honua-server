@@ -766,6 +766,27 @@ public partial class SnowflakeFeatureQueryBuilderTests
     }
 
     [Fact]
+    public void BuildStatistics_PagedMultiColumnGroupByWithoutOrderBy_OrdersByAllGroupByColumns()
+    {
+        var query = new FeatureQuery
+        {
+            OutStatistics = ImmutableArray.Create(new StatisticDefinition
+            {
+                StatisticType = StatisticType.Count,
+                OnStatisticField = "OBJECTID",
+                OutStatisticFieldName = "N"
+            }),
+            GroupByFields = ImmutableArray.Create("CATEGORY", "AREA"),
+            Limit = 10
+        };
+
+        var result = SnowflakeFeatureQueryBuilder.BuildStatistics(BuildMapping(), query);
+
+        Assert.Contains("ORDER BY \"CATEGORY\", \"AREA\" LIMIT 10", result.Sql, StringComparison.Ordinal);
+        Assert.Empty(result.WhereParameters);
+    }
+
+    [Fact]
     public void BuildStatistics_UnknownOrderByField_Throws()
     {
         var query = new FeatureQuery

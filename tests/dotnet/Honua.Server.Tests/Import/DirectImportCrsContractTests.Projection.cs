@@ -47,4 +47,22 @@ public sealed partial class DirectImportCrsContractTests
             await cleanup.ExecuteNonQueryAsync();
         }
     }
+
+    [IntegrationTheory]
+    [InlineData(32615, -93.0, 44.97)]
+    [InlineData(26915, -93.0, 44.97)]
+    [InlineData(32616, -87.0, 41.88)]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task ImportFile_TransformToUtmZoneOutsideOriginDomain_Succeeds(int targetSrid, double lon, double lat)
+    {
+        var tableName = NewImportFields()["TableName"];
+        var result = await ImportCsvAsync(
+            tableName,
+            FormattableString.Invariant($"SRID=4326;POINT ({lon} {lat})"),
+            new AppendImportOptions(ImportLoadMode.Replace, targetSrid));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _importedTables.Add((result.Schema!, result.PhysicalTableName!));
+        result.StoredSrid.Should().Be(targetSrid);
+    }
 }

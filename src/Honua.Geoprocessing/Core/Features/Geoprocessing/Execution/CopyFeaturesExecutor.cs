@@ -58,10 +58,10 @@ internal sealed partial class CopyFeaturesExecutor(
                 IncludeZ = true,
                 IncludeM = true
             }, job.OperationId, options.CurrentValue.MaxArtifactBytes, cancellationToken).ConfigureAwait(false);
-            await context.PublishArtifactAsync(SinkResultArtifact.Build(HandledProcessId,
+            await context.RecordCommittedEffectAsync(SinkResultArtifact.Build(HandledProcessId,
                 ("sourceLayerId", sourceId), ("layerId", result.LayerId), ("featureCount", result.FeatureCount),
-                ("srid", result.Srid), ("operationId", job.OperationId)), cancellationToken).ConfigureAwait(false);
-            return JobExecutionResult.Succeeded();
+                ("srid", result.Srid), ("operationId", job.OperationId)), CancellationToken.None).ConfigureAwait(false);
+            return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
         }
         catch (DagSourceSelectionException ex)
         {

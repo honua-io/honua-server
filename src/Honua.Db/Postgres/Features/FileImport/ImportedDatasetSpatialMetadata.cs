@@ -210,11 +210,12 @@ internal static class ImportedDatasetSpatialMetadata
         }
     }
 
-    // Written in the transaction that commits a replace or create, so it is present exactly when that data is. The
+    // Written in the transaction that commits the job's data, so it is present exactly when that data is. The
     // most recent jobs are kept, so a job that stopped before recording its outcome is found after later imports.
     private const int CommittedJobsKept = 50;
 
-    internal static async Task RecordCommittingJobAsync(
+    // False when the target has no registry row to record the job in.
+    internal static async Task<bool> RecordCommittingJobAsync(
         ImportKeyScope scope, string jobId, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
@@ -225,7 +226,7 @@ internal static class ImportedDatasetSpatialMetadata
         AddTarget(command, scope.Target.Schema, scope.Target.Table, "geometry");
         command.Parameters.AddWithValue("job", jobId);
         command.Parameters.AddWithValue("kept", CommittedJobsKept);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
     internal static async Task<bool> JobCommittedAsync(

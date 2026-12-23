@@ -292,7 +292,7 @@ reset this stack's database and jobs.
 | --- | --- |
 | `401` on submission | The SDK's API key matches `HONUA_ADMIN_PASSWORD`. |
 | `403` | The identity has `Process.Execute` and any additional grants required by the selected process. |
-| Async submission refused or job stays queued | PostGIS is healthy and the matching managed/native worker is running. |
+| Async submission refused or job stays queued | PostGIS is healthy and the matching managed/native worker is running. A native operation is refused until the GDAL worker has announced itself, a few seconds after it starts. |
 | Native command unavailable | The heavy image was built and the chosen tag exists locally. |
 | Unknown process | Describe it on the running server; rebuild the catalog or use the plan process where required. |
 | A submitted job failed or stalled | Read `GET /api/v1/admin/jobs/{jobId}/diagnostics`; see [Diagnose a remote geoprocessing job](gp-job-diagnostics.md). |
