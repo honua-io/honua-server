@@ -629,7 +629,8 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        var narrowed = filter.Narrow(context, resource, query);
+        var visibleResource = await GeoServicesWithheldFields.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        var narrowed = filter.Narrow(context, visibleResource, query);
         if (narrowed.Error != null)
         {
             return (null, narrowed.Error);

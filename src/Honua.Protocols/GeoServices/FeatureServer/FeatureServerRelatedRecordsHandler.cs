@@ -15,6 +15,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 
@@ -208,7 +209,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
             SqlFragment? sqlFilter = null;
             if (!string.IsNullOrWhiteSpace(validatedParams.Where))
             {
-                var parseResult = _filterExpressionService.Parse(FilterLanguage.GeoServicesSql, validatedParams.Where);
+                var parseResult = GeoServicesWhereClause.Parse(_filterExpressionService, resolvedRelatedResource, validatedParams.Where);
                 if (!parseResult.IsSuccess)
                 {
                     return StandardErrorHelpers.CreateBadRequest(httpContext,
