@@ -19,11 +19,15 @@ internal sealed partial class PostgresDatabaseCompatibilityChecker : IDatabaseCo
 
     private readonly Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? _connectionFactory;
 
+    private readonly Func<NpgsqlConnection, CancellationToken, Task>? _verifyUpgradeSupported;
+
     public PostgresDatabaseCompatibilityChecker(ILogger<PostgresDatabaseCompatibilityChecker> logger,
-        Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? connectionFactory = null)
+        Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? connectionFactory = null,
+        Func<NpgsqlConnection, CancellationToken, Task>? verifyUpgradeSupported = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _connectionFactory = connectionFactory;
+        _verifyUpgradeSupported = verifyUpgradeSupported;
     }
 
     public async Task<DatabaseCompatibilityResult> CheckCompatibilityAsync(
@@ -48,6 +52,12 @@ internal sealed partial class PostgresDatabaseCompatibilityChecker : IDatabaseCo
             await using var connection = await CreateConnectionAsync(connectionString, cancellationToken)
                 .ConfigureAwait(false);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            // This precedes CREATE EXTENSION below: a refused database must stay unchanged.
+            if (_verifyUpgradeSupported is not null)
+            {
+                await _verifyUpgradeSupported(connection, cancellationToken).ConfigureAwait(false);
+            }
 
             // 1. Get engine version
             var engineVersion = await GetEngineVersionAsync(connection, cancellationToken).ConfigureAwait(false);
@@ -130,21 +140,32 @@ internal sealed partial class PostgresDatabaseCompatibilityChecker : IDatabaseCo
         // (permissions, unexpected catalog shape) stays Incompatible.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Name the cause class. Only incompatible-database is fatal; a
-            // connection that could not be borrowed, a refused endpoint, rejected credentials or any
-            // other availability failure degrades startup instead of reporting an incompatible database.
-            var causeClass = PostgresPreflightFailureClassifier.Classify(ex);
-            if (DatabasePreflightCauseClasses.IsDegradable(causeClass))
-            {
-                var failureClass = PostgresPreflightFailureClassifier.Describe(ex);
-                LogCompatibilityCheckUnavailable(_logger, causeClass, failureClass, ex);
-                return DatabaseCompatibilityResult.Unavailable(failureClass, ex, causeClass);
-            }
-
-            const string errorMessage = "Database compatibility check failed (incompatible-database).";
-            LogCompatibilityCheckFailed(_logger, ex.Message, ex);
-            return DatabaseCompatibilityResult.Incompatible(errorMessage, error: ex);
+            return ReportFailure(ex);
         }
+    }
+
+    private DatabaseCompatibilityResult ReportFailure(Exception ex)
+    {
+        if (ex is DatabaseUpgradeNotSupportedException)
+        {
+            LogCompatibilityCheckFailed(_logger, ex.Message, ex);
+            return DatabaseCompatibilityResult.Incompatible(ex.Message, error: ex);
+        }
+
+        // Name the cause class. Only incompatible-database is fatal; a
+        // connection that could not be borrowed, a refused endpoint, rejected credentials or any
+        // other availability failure degrades startup instead of reporting an incompatible database.
+        var causeClass = PostgresPreflightFailureClassifier.Classify(ex);
+        if (DatabasePreflightCauseClasses.IsDegradable(causeClass))
+        {
+            var failureClass = PostgresPreflightFailureClassifier.Describe(ex);
+            LogCompatibilityCheckUnavailable(_logger, causeClass, failureClass, ex);
+            return DatabaseCompatibilityResult.Unavailable(failureClass, ex, causeClass);
+        }
+
+        const string errorMessage = "Database compatibility check failed (incompatible-database).";
+        LogCompatibilityCheckFailed(_logger, ex.Message, ex);
+        return DatabaseCompatibilityResult.Incompatible(errorMessage, error: ex);
     }
 
     private async ValueTask<NpgsqlConnection> CreateConnectionAsync(
