@@ -110,25 +110,25 @@ internal static class FromUnixTimeBoundsGuard
                 return ApplyStatementsStep(switchSection.Statements, statement, query, ref bounds);
 
             case IfStatementSyntax ifStatement:
-                return ApplyBranchStep(
-                    ExtractIfBounds(child, ifStatement, query),
-                    (child == ifStatement.Statement || child == ifStatement.Else)
-                        && WritesToVariable(ifStatement.Condition, query.VariableName),
-                    ref bounds);
+                return ApplyBranchBounds(ExtractIfBounds(child, ifStatement, query), ref bounds)
+                    ?? ((child == ifStatement.Statement || child == ifStatement.Else)
+                        && WritesToVariable(ifStatement.Condition, query.VariableName)
+                        ? ParentStepOutcome.Invalidated
+                        : ParentStepOutcome.Continue);
 
             case ConditionalExpressionSyntax conditional:
-                return ApplyBranchStep(
-                    ExtractConditionalBounds(child, conditional, query),
-                    (child == conditional.WhenTrue || child == conditional.WhenFalse)
-                        && WritesToVariable(conditional.Condition, query.VariableName),
-                    ref bounds);
+                return ApplyBranchBounds(ExtractConditionalBounds(child, conditional, query), ref bounds)
+                    ?? ((child == conditional.WhenTrue || child == conditional.WhenFalse)
+                        && WritesToVariable(conditional.Condition, query.VariableName)
+                        ? ParentStepOutcome.Invalidated
+                        : ParentStepOutcome.Continue);
 
             case BinaryExpressionSyntax binary when child == binary.Right
                 && (binary.IsKind(SyntaxKind.LogicalAndExpression) || binary.IsKind(SyntaxKind.LogicalOrExpression)):
-                return ApplyBranchStep(
-                    ExtractLogicalChainBounds(child, binary, query),
-                    WritesToVariable(binary.Left, query.VariableName),
-                    ref bounds);
+                return ApplyBranchBounds(ExtractLogicalChainBounds(child, binary, query), ref bounds)
+                    ?? (WritesToVariable(binary.Left, query.VariableName)
+                        ? ParentStepOutcome.Invalidated
+                        : ParentStepOutcome.Continue);
 
             case SwitchExpressionArmSyntax arm when child == arm.Expression:
                 bounds |= ExtractSwitchArmBounds(arm, query);
@@ -160,18 +160,10 @@ internal static class FromUnixTimeBoundsGuard
         return invalidated ? ParentStepOutcome.Invalidated : ParentStepOutcome.Continue;
     }
 
-    private static ParentStepOutcome ApplyBranchStep(
-        BoundFlags branchBounds,
-        bool conditionWritesVariable,
-        ref BoundFlags bounds)
+    private static ParentStepOutcome? ApplyBranchBounds(BoundFlags branchBounds, ref BoundFlags bounds)
     {
         bounds |= branchBounds;
-        if (bounds == BoundFlags.Both)
-        {
-            return ParentStepOutcome.Guarded;
-        }
-
-        return conditionWritesVariable ? ParentStepOutcome.Invalidated : ParentStepOutcome.Continue;
+        return bounds == BoundFlags.Both ? ParentStepOutcome.Guarded : null;
     }
 
     private static bool ParentInvalidatesOuterGuard(SyntaxNode child, SyntaxNode parent, string variableName)
