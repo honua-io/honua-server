@@ -218,7 +218,7 @@ public sealed class TierTraitEnforcementTests
     }
 
     // Reflection-only fixture: it must not be discovered and executed as an xUnit test.
-#pragma warning disable xUnit1000
+#pragma warning disable xUnit1000, S2699
     private class SideEffectFactBase
     {
         [SideEffectFact]
@@ -238,7 +238,7 @@ public sealed class TierTraitEnforcementTests
         {
         }
     }
-#pragma warning restore xUnit1000
+#pragma warning restore xUnit1000, S2699
 
     [Trait("Tier", "Typo")]
     private sealed class UnsupportedTierFixture

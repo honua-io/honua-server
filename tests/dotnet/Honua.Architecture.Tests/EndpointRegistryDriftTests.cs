@@ -117,7 +117,7 @@ public sealed class EndpointRegistryDriftTests
             .Where(Directory.Exists)
             .ToArray();
         var literalRoutes = CollectLiteralRouteFragments(anchorRoots);
-        literalRoutes.Should().NotBeEmpty("source roots must contain literal route fragments");
+        literalRoutes.FullRoutes.Should().NotBeEmpty("source roots must contain literal route fragments");
 
         var registry = BuildRegistrySet();
         registry.Should().NotBeEmpty("EndpointRegistry must contain registered endpoints");
