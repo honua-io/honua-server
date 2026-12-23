@@ -27,7 +27,7 @@ using CoreGeometryStorageType = Honua.Core.Features.FeatureStore.Abstractions.Ge
 
 namespace Honua.Db.Postgres.Features.FeatureStore;
 
-internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvider, IFeatureReader, IDistinctFeatureReader, IBindableFeatureDataProvider, IBindableTileProvider, IRasterPointReader, IFeatureWriter, ITileProvider, IPooledTileProvider, IRelationshipStore, IGeoJsonFeatureStore, IGeobufFeatureStore, IFlatGeobufFeatureStore, IGmlFeatureStore, IKmlFeatureStore, IStreamingFeatureStore, IObjectIdStreamingReader, IPagedFeatureReader, IPagedGeoJsonFeatureStore, IPagedRawGeoJsonFeatureStore, IPagedRawGeoServicesFeatureStore, IPreChangeImageReader
+internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvider, IFeatureReader, IDistinctFeatureReader, ITopFeaturesCountReader, IBindableFeatureDataProvider, IBindableTileProvider, IRasterPointReader, IFeatureWriter, ITileProvider, IPooledTileProvider, IRelationshipStore, IGeoJsonFeatureStore, IGeobufFeatureStore, IFlatGeobufFeatureStore, IGmlFeatureStore, IKmlFeatureStore, IStreamingFeatureStore, IObjectIdStreamingReader, IPagedFeatureReader, IPagedGeoJsonFeatureStore, IPagedRawGeoJsonFeatureStore, IPagedRawGeoServicesFeatureStore, IPreChangeImageReader
 {
     private readonly IFeatureQueryBuilder _queryBuilder;
     private readonly IFeatureDataAccess _dataAccess;
@@ -568,6 +568,30 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
         return features.Length == 0
             ? QueryResult<Feature>.Empty()
             : QueryResult<Feature>.Create(features.Length, features, false);
+    }
+
+    public async Task<long> CountTopFeaturesAsync(
+        int layerId,
+        FeatureQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        var countQueryInput = query with
+        {
+            Limit = null,
+            Offset = null,
+            ExcludeGeometry = true,
+            OutFields = ImmutableArray<string>.Empty
+        };
+        countQueryInput = await ApplyPermanentFilterAsync(layerId, countQueryInput, cancellationToken).ConfigureAwait(false);
+        var geometryStorageType = await _cacheManager.GetGeometryStorageTypeAsync(cancellationToken).ConfigureAwait(false);
+        if (_queryBuilder is FeatureQueryBuilder postgresBuilder)
+        {
+            var topCountQuery = postgresBuilder.BuildTopFeaturesCountQuery(layerId, countQueryInput, geometryStorageType);
+            return await _dataAccess.ExecuteCountQueryAsync(topCountQuery, countQueryInput, layerId, cancellationToken).ConfigureAwait(false);
+        }
+
+        var result = await QueryTopFeaturesAsync(layerId, countQueryInput, cancellationToken).ConfigureAwait(false);
+        return result.Items.Length;
     }
 
     public async Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryDateBinsAsync(

@@ -39,24 +39,36 @@ internal sealed partial class FeatureQueryBuilder
     private static string BuildNullableBinNumericExpression(string fieldExpr)
         => $"NULLIF(({fieldExpr})::text, '')::numeric";
 
-    private static (double Start, double End, double IntervalSize, int NumBuckets) ValidateFixedIntervalBin(BinDefinition bin)
+    private readonly record struct FixedIntervalSpec
+    {
+        public required double Start { get; init; }
+        public double? End { get; init; }
+        public required double IntervalSize { get; init; }
+        public long? LastBucketIndex { get; init; }
+    }
+
+    private static FixedIntervalSpec ValidateFixedIntervalBin(BinDefinition bin)
     {
         var start = bin.IntervalStart ?? 0;
-        var end = bin.IntervalEnd ?? 0;
         var intervalSize = bin.IntervalSize ?? 1;
         if (!double.IsFinite(start))
         {
             throw new ArgumentOutOfRangeException(nameof(bin), start, "Interval start must be a finite number.");
         }
 
-        if (!double.IsFinite(end))
-        {
-            throw new ArgumentOutOfRangeException(nameof(bin), end, "Interval end must be a finite number.");
-        }
-
         if (!double.IsFinite(intervalSize) || intervalSize <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(bin), intervalSize, "Interval size must be a finite positive number.");
+        }
+
+        if (bin.IntervalEnd is not { } end)
+        {
+            return new FixedIntervalSpec { Start = start, IntervalSize = intervalSize };
+        }
+
+        if (!double.IsFinite(end))
+        {
+            throw new ArgumentOutOfRangeException(nameof(bin), end, "Interval end must be a finite number.");
         }
 
         if (end <= start)
@@ -70,7 +82,20 @@ internal sealed partial class FeatureQueryBuilder
             throw new ArgumentOutOfRangeException(nameof(bin), intervalSize, "Interval range produces too many buckets.");
         }
 
-        return (start, end, intervalSize, Math.Max(1, (int)rawBuckets));
+        return new FixedIntervalSpec { Start = start, End = end, IntervalSize = intervalSize, LastBucketIndex = Math.Max(0, (long)rawBuckets - 1) };
+    }
+
+    private static (string StartLiteral, string SizeLiteral, string BucketExpr) BuildFixedIntervalBucketExpression(
+        string numericExpr,
+        FixedIntervalSpec spec)
+    {
+        var startLiteral = spec.Start.ToString("R", CultureInfo.InvariantCulture);
+        var sizeLiteral = spec.IntervalSize.ToString("R", CultureInfo.InvariantCulture);
+        var rawBucketExpr = $"FLOOR(({numericExpr} - ({startLiteral})::numeric) / ({sizeLiteral})::numeric)::bigint";
+        var bucketExpr = spec.LastBucketIndex is { } maxBucket
+            ? $"LEAST({rawBucketExpr}, {maxBucket.ToString(CultureInfo.InvariantCulture)})"
+            : rawBucketExpr;
+        return (startLiteral, sizeLiteral, bucketExpr);
     }
 
     private CoreParameterizedQuery BuildFixedIntervalBinsQuery(
@@ -79,36 +104,32 @@ internal sealed partial class FeatureQueryBuilder
         BinDefinition bin,
         CoreGeometryStorageType geometryStorageType)
     {
-        var (start, end, intervalSize, numBuckets) = ValidateFixedIntervalBin(bin);
-
+        var spec = ValidateFixedIntervalBin(bin);
         var sql = _stringBuilderPool.Get();
         try
         {
             var paramIndex = 2;
             var parameters = new List<object>();
-            var fieldExpr = GetFieldExpression(bin.Field);
-            var numericExpr = BuildNullableBinNumericExpression(fieldExpr);
+            var numericExpr = BuildNullableBinNumericExpression(GetFieldExpression(bin.Field));
+            var (startLiteral, sizeLiteral, bucketExpr) = BuildFixedIntervalBucketExpression(numericExpr, spec);
 
-            sql.Append("SELECT ");
             sql.Append(CultureInfo.InvariantCulture,
-                $"({start} + (width_bucket({numericExpr}, {start}, {end}, {numBuckets}) - 1) * {intervalSize})::numeric AS \"lowerBoundary\"");
+                $"SELECT (({startLiteral})::numeric + ({bucketExpr}) * ({sizeLiteral})::numeric) AS \"lowerBoundary\"");
             sql.Append(CultureInfo.InvariantCulture,
-                $", ({start} + width_bucket({numericExpr}, {start}, {end}, {numBuckets}) * {intervalSize})::numeric AS \"upperBoundary\"");
-
+                $", (({startLiteral})::numeric + (({bucketExpr}) + 1) * ({sizeLiteral})::numeric) AS \"upperBoundary\"");
             AppendBinStatisticsColumns(sql, bin);
+            sql.Append(CultureInfo.InvariantCulture, $" FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
 
-            sql.Append(CultureInfo.InvariantCulture,
-                $" FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
+            if (spec.End is { } endValue)
+            {
+                sql.Append(CultureInfo.InvariantCulture,
+                    $" AND {numericExpr} >= ({startLiteral})::numeric AND {numericExpr} <= ({endValue.ToString("R", CultureInfo.InvariantCulture)})::numeric");
+            }
 
             AppendWhereClause(sql, query, ref paramIndex, parameters);
             AppendTemporalFilter(sql, query, ref paramIndex, parameters);
             AppendSpatialFilter(sql, query, geometryStorageType, ref paramIndex, parameters);
-
-            sql.Append(CultureInfo.InvariantCulture,
-                $" GROUP BY width_bucket({numericExpr}, {start}, {end}, {numBuckets})");
-            sql.Append(CultureInfo.InvariantCulture,
-                $" ORDER BY width_bucket({numericExpr}, {start}, {end}, {numBuckets})");
-
+            sql.Append(CultureInfo.InvariantCulture, $" GROUP BY {bucketExpr} ORDER BY {bucketExpr}");
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
         finally
