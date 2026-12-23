@@ -436,6 +436,115 @@ internal static partial class GPServerEndpoints
         }
     }
 
+    private readonly record struct SubmissionPlanResult(
+        AnalysisPlan? Plan,
+        string? CapabilityError,
+        int? InputSpatialReference,
+        string? FeatureSchema = null);
+
+    private static SubmissionPlanResult BuildSubmissionPlan(
+        ProcessDefinition definition,
+        string serviceId,
+        IReadOnlyDictionary<string, string> rawParameters,
+        int? maxCurveVertices = null)
+    {
+        var inputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var parameterPrefix = GPServerParameterNames.GetEncodingPrefix(definition);
+        foreach (var (key, value) in rawParameters)
+        {
+            if (IsProtocolControlParameter(key))
+            {
+                continue;
+            }
+
+            var canonicalName = GPServerParameterNames.Resolve(key, definition, parameterPrefix);
+            if (inputs.TryGetValue(canonicalName, out var previous) && !string.Equals(previous, value, StringComparison.Ordinal))
+            {
+                return new SubmissionPlanResult(null, "Conflicting values were supplied for a GPServer input parameter.", null);
+            }
+            inputs[canonicalName] = value;
+        }
+
+        // Additive GSR-compatible input translation: rewrite esriGeometry JSON
+        // and FeatureSets into the process-declared WKB or FeatureCollection shape.
+        // Collection parameters retain every feature and its attribute row.
+        var collectionParameters = definition.Parameters
+            .Where(parameter => parameter.AcceptsGeoJsonDataUri)
+            .Select(parameter => parameter.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var esriResult = GPServerEsriInputTranslation.Translate(
+            inputs,
+            collectionParameters,
+            includeDerivedSrid: definition.Parameters.Any(parameter => parameter.Name.Equals("srid", StringComparison.OrdinalIgnoreCase)),
+            maxCurveVertices: maxCurveVertices);
+        if (esriResult.CapabilityMessage is not null)
+        {
+            return new SubmissionPlanResult(Plan: null, esriResult.CapabilityMessage, esriResult.InputSpatialReference);
+        }
+
+        string? featureSchema = null;
+        string? mergeGeometryType = null;
+        var derivedSrid = esriResult.InputSpatialReference;
+        foreach (var (key, input) in esriResult.Inputs)
+        {
+            var canonical = input;
+            if (definition.ProcessId == "source.geojson" && key.Equals("inline", StringComparison.OrdinalIgnoreCase))
+            {
+                canonical = "data:application/geo+json;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(input));
+            }
+            if (!canonical.StartsWith("data:application/geo+json;base64,", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            try
+            {
+                var schema = GPServerEsriOutputTranslation.DescribeInput(canonical, inputs.GetValueOrDefault(key));
+                var geometryType = schema.TryGetProperty("geometryType", out var shape) ? shape.GetString() : null;
+                if (definition.ProcessId == "overlay.merge" && mergeGeometryType is not null &&
+                    geometryType is not null && mergeGeometryType != geometryType)
+                {
+                    return new SubmissionPlanResult(null,
+                        "GPServer Merge inputs must have compatible geometry types to produce an Esri FeatureSet.", derivedSrid);
+                }
+                mergeGeometryType ??= geometryType;
+                derivedSrid ??= 4326;
+                if (featureSchema is null || key.Equals("input", StringComparison.OrdinalIgnoreCase))
+                {
+                    featureSchema = schema.GetRawText();
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or FormatException or System.Text.Json.JsonException or Newtonsoft.Json.JsonException
+                or InvalidOperationException or KeyNotFoundException or GeoprocessingValidationException)
+            {
+                return new SubmissionPlanResult(null,
+                    "GPServer feature inputs must be valid homogeneous FeatureCollections with a supported geometry type.", derivedSrid);
+            }
+        }
+
+        var translatedInputs = GPServerParameterTranslation.TranslateInbound(esriResult.Inputs, definition);
+        var taskSlug = definition.ProcessId.Replace(".", "-", StringComparison.Ordinal);
+
+        var plan = new AnalysisPlan
+        {
+            PlanId = ProtocolPlanId.Create($"gpserver-{serviceId}-{taskSlug}", ResolveIdempotencyKey(rawParameters)),
+            IntentId = $"gpserver:{serviceId}:{definition.ProcessId}",
+            Steps =
+            [
+                new AnalysisPlanStep
+                {
+                    StepId = $"gp-task-{taskSlug}",
+                    Kind = AnalysisPlanStepKind.Geoprocess,
+                    ProcessId = definition.ProcessId,
+                    Inputs = translatedInputs
+                }
+            ],
+            Outputs = definition.OutputArtifactKinds
+        };
+
+        return new SubmissionPlanResult(plan, CapabilityError: null, derivedSrid,
+            RoutingProcessDefinitions.Handles(definition.ProcessId) ? null : featureSchema);
+    }
+
     private static ILogger ResolveLogger(HttpContext context)
         => context.RequestServices.GetRequiredService<ILoggerFactory>()
             .CreateLogger("Honua.Server.GPServerEndpoints");
