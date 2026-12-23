@@ -476,19 +476,24 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         }
         finally
         {
-            if (loadTableExists)
+            try
             {
-                await CleanUpAsync(() => DropTableAsync(connection, targetSchema, loadTableName, CancellationToken.None)).ConfigureAwait(false);
+                if (loadTableExists)
+                {
+                    await CleanUpAsync(() => DropTableAsync(connection, targetSchema, loadTableName, CancellationToken.None)).ConfigureAwait(false);
+                }
             }
-
-            if (targetLockRequested)
+            finally
             {
-                await CleanUpAsync(() => ReleaseTargetLockAsync(connection, targetSchema, tableName)).ConfigureAwait(false);
+                if (targetLockRequested)
+                {
+                    await CleanUpAsync(() => ReleaseTargetLockAsync(connection, targetSchema, tableName)).ConfigureAwait(false);
+                }
             }
         }
 
         // A lost connection has already ended the session and its lock, and the next run drops a leftover staging
-        // table, so a cleanup failure must not replace the original error.
+        // table, so that cleanup failure must not replace the original error. Any other cleanup failure is reported.
         async Task CleanUpAsync(Func<Task> cleanUp)
         {
             if (connection.State != ConnectionState.Open)
@@ -500,7 +505,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             {
                 await cleanUp().ConfigureAwait(false);
             }
-            catch (NpgsqlException ex)
+            catch (NpgsqlException ex) when (connection.State != ConnectionState.Open)
             {
                 Log.CleanupFailed(_logger, targetSchema, tableName, ex);
             }
