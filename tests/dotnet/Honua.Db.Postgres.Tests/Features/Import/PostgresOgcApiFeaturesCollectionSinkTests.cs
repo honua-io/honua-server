@@ -301,7 +301,7 @@ public sealed class PostgresOgcApiFeaturesCollectionSinkTests : IAsyncLifetime
 
         var otherCollection = () => sink.RecordScopeSignatureAsync(
             target with { CollectionId = "bridges", AcceptMovedSource = true }, "s=bbbb|f=|b=|d=", CancellationToken.None);
-        await otherCollection.Should().ThrowAsync<OgcApiFeaturesTargetSourceConflictException>();
+        await otherCollection.Should().ThrowAsync<OgcApiFeaturesTargetSourceConflictException>().WithMessage("*different collection*");
         await sink.RecordScopeSignatureAsync(target with { AcceptMovedSource = true }, "s=bbbb|f=|b=|d=", CancellationToken.None);
 
         var earlierAddress = () => sink.WriteFeaturesAsync(

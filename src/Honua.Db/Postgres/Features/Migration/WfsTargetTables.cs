@@ -27,27 +27,23 @@ internal sealed class WfsTargetTables(Uri serviceUri, IReadOnlyDictionary<string
         "token", "access_token", "apikey", "api_key", "key", "authkey", "sig", "signature",
     };
 
-    private readonly string _identifyingQuery = IdentifyingQuery(serviceUri);
-
-    public required bool AcceptMovedSource { get; init; }
+    public Uri? FormerServiceUri { get; init; }
 
     public string DefaultName(string featureType) => namesByFeatureType[featureType];
 
     public WfsTargetTable Resolve(string featureType, IReadOnlyList<ImportSourceScope> recorded)
     {
-        var sourceKey = OgcApiFeaturesSourceScope.ComputeSourceKey(serviceUri, featureType, _identifyingQuery);
+        var sourceKey = SourceKeyAt(serviceUri, featureType);
         var signature = OgcApiFeaturesSourceScope.Encode(sourceKey, FeatureTypeScope);
-        if (recorded.FirstOrDefault(scope => scope.Signature == signature) is { } own)
+        var own = recorded.FirstOrDefault(scope => scope.Signature == signature);
+        if (FindMovedTable(featureType, recorded) is { } moved && moved != own)
         {
-            return Target(own.Table);
+            return Target(moved.Table) with { Warning = DescribeMove(moved, own) };
         }
 
-        if (AcceptMovedSource && FindMovedTable(featureType, recorded) is { } moved)
+        if (own is not null)
         {
-            return Target(moved.Table) with
-            {
-                Warning = $"Table '{moved.Table}' holds this feature type from another service address; acceptMovedSource lets this import replace it.",
-            };
+            return Target(own.Table);
         }
 
         var name = DefaultName(featureType);
@@ -60,7 +56,7 @@ internal sealed class WfsTargetTables(Uri serviceUri, IReadOnlyDictionary<string
         return Target(separate) with
         {
             Warning = $"Table '{name}' holds a feature type from another source, so this one is imported into '{separate}'. If the same service "
-                + $"moved to a new address, delete '{separate}' and import again with acceptMovedSource=true and overwriteExisting=true.",
+                + "moved to a new address, import again with movedFromServiceUrl set to its earlier address and overwriteExisting=true.",
         };
 
         WfsTargetTable Target(string table) => new(table, new ImportSourceScope(table, featureType, signature))
@@ -69,32 +65,44 @@ internal sealed class WfsTargetTables(Uri serviceUri, IReadOnlyDictionary<string
         };
     }
 
-    public static async Task RequireUnchangedAsync(
+    public static async Task RequireNotTakenAsync(
         NpgsqlConnection connection, string schemaName, WfsTargetTable target, CancellationToken cancellationToken)
     {
         var recorded = await ImportSourceScopes.ReadAsync(connection, schemaName, cancellationToken).ConfigureAwait(false);
-        var signature = recorded.FirstOrDefault(scope => scope.Table == target.Table)?.Signature;
-        if (signature != target.RecordedSignature && signature != target.Source.Signature)
+        if (recorded.FirstOrDefault(scope => scope.Table == target.Table)?.Signature is { } signature
+            && signature != target.RecordedSignature
+            && signature != target.Source.Signature)
         {
-            throw new OgcApiFeaturesTargetSourceConflictException(schemaName, target.Table);
+            throw new WfsTargetTableTakenException(schemaName, target.Table);
         }
     }
 
-    // With several candidates nothing says which one moved, so none is taken over.
-    private static ImportSourceScope? FindMovedTable(string featureType, IReadOnlyList<ImportSourceScope> recorded)
+    private ImportSourceScope? FindMovedTable(string featureType, IReadOnlyList<ImportSourceScope> recorded)
     {
-        var candidates = recorded
-            .Where(scope => scope.Collection == featureType
-                && OgcApiFeaturesSourceScope.Parse(scope.Signature) is { SourceKey: not null, FilterScope: FeatureTypeScope })
-            .Take(2)
-            .ToArray();
-        return candidates.Length == 1 ? candidates[0] : null;
+        if (FormerServiceUri is null)
+        {
+            return null;
+        }
+
+        var signature = OgcApiFeaturesSourceScope.Encode(SourceKeyAt(FormerServiceUri, featureType), FeatureTypeScope);
+        return recorded.FirstOrDefault(scope => scope.Signature == signature);
     }
+
+    private static string DescribeMove(ImportSourceScope moved, ImportSourceScope? own)
+    {
+        var warning = $"Table '{moved.Table}' holds this feature type from the earlier service address; this import continues it.";
+        return own is null
+            ? warning
+            : $"{warning} Table '{own.Table}', filled from the new address before, is kept but no longer refreshed.";
+    }
+
+    private static string SourceKeyAt(Uri address, string featureType)
+        => OgcApiFeaturesSourceScope.ComputeSourceKey(address, featureType, IdentifyingQuery(address));
 
     // One address can serve several services told apart by a query parameter, such as a map file. Paging, format and
     // credential parameters change between runs of the same import, so they do not count.
-    private static string IdentifyingQuery(Uri serviceUri)
-        => string.Join('&', serviceUri.Query.TrimStart('?')
+    private static string IdentifyingQuery(Uri address)
+        => string.Join('&', address.Query.TrimStart('?')
             .Split('&', StringSplitOptions.RemoveEmptyEntries)
             .Select(static part => part.Split('=', 2))
             .Select(static pair => (Name: Uri.UnescapeDataString(pair[0]).ToLowerInvariant(), Value: pair.Length > 1 ? Uri.UnescapeDataString(pair[1]) : string.Empty))

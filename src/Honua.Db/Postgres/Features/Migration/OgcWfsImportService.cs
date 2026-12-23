@@ -159,7 +159,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var targetTables = new WfsTargetTables(serviceUri, WfsTargetTableNames.ByFeatureType(
             SelectResources(inventory, requestedFeatureTypes: null).Resources.Select(resource => resource.Name)))
         {
-            AcceptMovedSource = request.AcceptMovedSource
+            FormerServiceUri = string.IsNullOrWhiteSpace(request.MovedFromServiceUrl) ? null : new Uri(request.MovedFromServiceUrl, UriKind.Absolute)
         };
 
         foreach (var resource in selectedResources)
@@ -242,6 +242,11 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 {
                     targetFailure = ex.Message;
                     targetFailureCode = ImportTableOwnershipException.Code;
+                }
+                else if (ex is WfsTargetTableTakenException)
+                {
+                    targetFailure = ex.Message;
+                    targetFailureCode = WfsTargetTableTakenException.Code;
                 }
                 else if (ImportTargetDependencies.IsFailure(ex))
                 {
@@ -330,7 +335,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             // A cancelled request may still have been granted, so the release does not wait for confirmation.
             targetLockRequested = true;
             await AcquireTargetLockAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false);
-            await WfsTargetTables.RequireUnchangedAsync(connection, targetSchema, target, cancellationToken).ConfigureAwait(false);
+            await WfsTargetTables.RequireNotTakenAsync(connection, targetSchema, target, cancellationToken).ConfigureAwait(false);
             await DropTableAsync(connection, targetSchema, loadTableName, cancellationToken).ConfigureAwait(false);
             if (!request.OverwriteExisting &&
                 await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
@@ -1093,7 +1098,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
     private static string ToSafeFailureReason(Exception ex)
         => ex switch
         {
-            ImportTableOwnershipException or OgcApiFeaturesTargetSourceConflictException => ex.Message,
+            ImportTableOwnershipException or WfsTargetTableTakenException => ex.Message,
             PostgresException { SqlState: PostgresErrorCodes.DependentObjectsStillExist } => ImportTargetDependencies.Message,
             HttpRequestException => "WFS endpoint could not be reached or returned an unsupported response.",
             TaskCanceledException => "WFS request timed out.",

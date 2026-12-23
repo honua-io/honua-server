@@ -237,8 +237,8 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
                 geometry geometry,
                 imported_at timestamptz NOT NULL DEFAULT now()
             );
-            {{ImportSourceScopes.CreateSql(schemaName)}}
             CREATE INDEX IF NOT EXISTS {{geometryIndex}} ON {{schema}}.{{table}} USING GIST (geometry);
+            {{ImportSourceScopes.CreateSql(schemaName)}}
             """;
     }
 

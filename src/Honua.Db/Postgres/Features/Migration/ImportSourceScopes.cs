@@ -32,7 +32,7 @@ internal static class ImportSourceScopes
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    // A record whose table was dropped is left out, so it no longer reserves the name.
+    // A record whose table was dropped is left out, so it no longer reserves the name. The table filled last comes first.
     internal static async Task<IReadOnlyList<ImportSourceScope>> ReadAsync(
         NpgsqlConnection connection, string schemaName, CancellationToken cancellationToken)
     {
@@ -40,7 +40,7 @@ internal static class ImportSourceScopes
             SELECT table_name, collection_id, scope_signature
               FROM {QualifiedTable(schemaName)}
              WHERE to_regclass(format('%I.%I', @schema::text, table_name)) IS NOT NULL
-             ORDER BY table_name;
+             ORDER BY recorded_at DESC, table_name;
             """;
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("schema", schemaName);

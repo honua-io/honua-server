@@ -8653,7 +8653,7 @@
             }
           },
           "409": {
-            "description": "Importer ownership conflict. Choose a new target or explicitly adopt a verified legacy import.",
+            "description": "Importer ownership conflict. Choose a new target or explicitly adopt a verified legacy import. Also returned when another import filled the same table from a different source at the same time; run the import again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -42001,11 +42001,11 @@
             "nullable": true,
             "default": false
           },
-          "acceptMovedSource": {
-            "type": "boolean",
+          "movedFromServiceUrl": {
+            "type": "string",
+            "format": "uri",
             "nullable": true,
-            "default": false,
-            "description": "Set to true together with overwriteExisting when the same service has moved to a new address, so each feature type replaces the table that holds its earlier copy. Without it, a feature type from another address is imported into a table of its own and the result carries a warning."
+            "description": "The earlier address of this service, when it has moved. With overwriteExisting, each feature type then replaces the table filled from that address. The address is not contacted. Without it, a feature type whose table name is held by another address is imported into a table of its own and the result carries a warning."
           },
           "dryRun": {
             "type": "boolean",

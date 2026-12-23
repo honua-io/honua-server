@@ -56,7 +56,9 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink
         if (!MayReplaceScope(recorded, requested, target)
             && await HoldsRowsAsync(transaction, schemaName, target.Table).ConfigureAwait(false))
         {
-            throw new OgcApiFeaturesTargetSourceConflictException(schemaName, target.Table);
+            throw target.AcceptMovedSource
+                ? OgcApiFeaturesTargetSourceConflictException.ForAnotherCollection(schemaName, target.Table)
+                : new OgcApiFeaturesTargetSourceConflictException(schemaName, target.Table);
         }
 
         await ImportSourceScopes.RecordAsync(transaction, schemaName, requested).ConfigureAwait(false);

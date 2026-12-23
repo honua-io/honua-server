@@ -54,7 +54,7 @@ public sealed partial class OgcApiFeaturesImportService
             }
 
             context.Warnings.Add(
-                $"Target table '{targetName}' holds features imported from another address of this collection; acceptMovedSource lets this import continue it.");
+                $"Target table '{targetName}' holds features imported from another address; acceptMovedSource lets this import continue it when the collection is the same.");
         }
 
         return check with { DriftReason = RecordScopeDrift(context, (targetName, prior.FilterScope, filterScope)) };
@@ -74,7 +74,7 @@ public sealed partial class OgcApiFeaturesImportService
         }
     }
 
-    // Recorded with the first stored rows: an import that stores nothing must not reserve the table for its source.
+    // Recorded only once there are rows to store: an import that stores nothing must not reserve the table for its source.
     private async Task RecordScopeAsync(OgcApiFeaturesSinkTarget target, string signature, CancellationToken cancellationToken)
     {
         try

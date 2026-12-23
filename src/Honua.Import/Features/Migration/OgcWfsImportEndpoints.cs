@@ -103,6 +103,12 @@ internal static partial class OgcWfsImportEndpoints
             return;
         }
 
+        if (!IsAbsentOrHttpUrl(request.MovedFromServiceUrl))
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, "movedFromServiceUrl must be an absolute HTTP or HTTPS URL.", StatusCodes.Status400BadRequest);
+            return;
+        }
+
         var importService = context.RequestServices.GetRequiredService<IOgcWfsImportService>();
 
         OgcWfsImportResult result;
@@ -118,7 +124,7 @@ internal static partial class OgcWfsImportEndpoints
                     FeatureTypeNames = request.FeatureTypeNames,
                     TargetSchema = request.TargetSchema,
                     OverwriteExisting = request.OverwriteExisting ?? false,
-                    AcceptMovedSource = request.AcceptMovedSource ?? false,
+                    MovedFromServiceUrl = request.MovedFromServiceUrl,
                     DryRun = isDryRun,
                     ApplyMode = isApplyMode,
                     TargetSrid = request.TargetSrid,
@@ -156,9 +162,13 @@ internal static partial class OgcWfsImportEndpoints
         await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult).ExecuteAsync(context).ConfigureAwait(false);
     }
 
+    private static bool IsAbsentOrHttpUrl(string? url)
+        => string.IsNullOrWhiteSpace(url)
+            || (Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps));
+
     private static int? TryFailureStatusCode(OgcWfsImportResult result)
     {
-        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies)
+        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies or WfsTargetTableTakenException.Code)
         {
             return StatusCodes.Status409Conflict;
         }
@@ -201,7 +211,7 @@ internal sealed record OgcWfsImportApiRequest
 
     public bool? OverwriteExisting { get; init; }
 
-    public bool? AcceptMovedSource { get; init; }
+    public string? MovedFromServiceUrl { get; init; }
 
     public bool? DryRun { get; init; }
 

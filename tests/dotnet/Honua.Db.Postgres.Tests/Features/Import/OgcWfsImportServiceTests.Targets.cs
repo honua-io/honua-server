@@ -7,6 +7,7 @@ using System.Web;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Honua.Db.Postgres.Features.Migration;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -104,7 +105,7 @@ public sealed partial class OgcWfsImportServiceTests
     }
 
     [Fact]
-    public async Task ImportFeaturesAsync_ServiceMovedToANewAddress_ReplacesItsTableWhenAccepted()
+    public async Task ImportFeaturesAsync_ServiceMovedToANewAddress_ContinuesItsTable()
     {
         await using var schema = await CreateTemporarySchemaAsync("wfs_moved");
         var inventory = WithFeatureTypes("demo:roads");
@@ -112,17 +113,69 @@ public sealed partial class OgcWfsImportServiceTests
         var moved = RequestInto(schema.Name) with
         {
             ServiceUrl = "https://new.example/geoserver/wfs",
-            AcceptMovedSource = true,
+            MovedFromServiceUrl = "https://example.com/geoserver/wfs",
             OverwriteExisting = true,
         };
 
         var planned = await ImportAsync(inventory, NamedPoint("second"), moved with { DryRun = true });
         var second = await ImportAsync(inventory, NamedPoint("second"), moved);
-        var again = await ImportAsync(inventory, NamedPoint("third"), moved with { AcceptMovedSource = false });
+        var again = await ImportAsync(inventory, NamedPoint("third"), moved with { MovedFromServiceUrl = null });
 
         new[] { planned, second, again }.Should().AllSatisfy(
             result => TableOf(result, "demo:roads").Should().Be(TableOf(first, "demo:roads")));
         (await ReadCityRowsAsync(schema.Name, TableOf(first, "demo:roads"))).Should().ContainSingle().Which.Name.Should().Be("third");
+    }
+
+    [Fact]
+    public async Task ImportFeaturesAsync_MoveNamedAfterASeparateImport_ContinuesTheEarlierTable()
+    {
+        await using var schema = await CreateTemporarySchemaAsync("wfs_late");
+        var inventory = WithFeatureTypes("demo:roads");
+        var overwrite = RequestInto(schema.Name) with { OverwriteExisting = true };
+        var moved = overwrite with { ServiceUrl = "https://new.example/geoserver/wfs" };
+        var first = await ImportAsync(inventory, NamedPoint("first"), overwrite);
+        var separate = await ImportAsync(inventory, NamedPoint("separate"), moved);
+
+        var continued = await ImportAsync(inventory, NamedPoint("second"), moved with { MovedFromServiceUrl = overwrite.ServiceUrl });
+        var again = await ImportAsync(inventory, NamedPoint("third"), moved);
+
+        TableOf(separate, "demo:roads").Should().NotBe(TableOf(first, "demo:roads"));
+        TableOf(continued, "demo:roads").Should().Be(TableOf(first, "demo:roads"));
+        TableOf(again, "demo:roads").Should().Be(TableOf(first, "demo:roads"));
+        continued.FeatureTypes.Single().Warnings.Should().Contain(warning => warning.Contains(TableOf(separate, "demo:roads"), StringComparison.Ordinal));
+        (await ReadCityRowsAsync(schema.Name, TableOf(first, "demo:roads"))).Should().ContainSingle().Which.Name.Should().Be("third");
+        (await ReadCityRowsAsync(schema.Name, TableOf(separate, "demo:roads"))).Should().ContainSingle().Which.Name.Should().Be("separate");
+    }
+
+    [Fact]
+    public async Task ImportFeaturesAsync_MovedServiceGainsATypeAnotherServiceOwns_LeavesThatTableAlone()
+    {
+        await using var schema = await CreateTemporarySchemaAsync("wfs_unrelated");
+        var overwrite = RequestInto(schema.Name) with { OverwriteExisting = true };
+        await ImportAsync(WithFeatureTypes("demo:roads"), NamedPoint("roads"), overwrite);
+        var unrelated = await ImportAsync(WithFeatureTypes("demo:parcels"), NamedPoint("unrelated"),
+            overwrite with { ServiceUrl = "https://unrelated.example/wfs" });
+
+        var moved = await ImportAsync(WithFeatureTypes("demo:roads", "demo:parcels"), NamedPoint("moved"),
+            overwrite with { ServiceUrl = "https://new.example/geoserver/wfs", MovedFromServiceUrl = overwrite.ServiceUrl });
+
+        moved.Success.Should().BeTrue(moved.ErrorMessage);
+        TableOf(moved, "demo:parcels").Should().NotBe(TableOf(unrelated, "demo:parcels"));
+        (await ReadCityRowsAsync(schema.Name, TableOf(unrelated, "demo:parcels"))).Should().ContainSingle().Which.Name.Should().Be("unrelated");
+    }
+
+    [Fact]
+    public async Task RequireNotTakenAsync_AnotherSourceFilledTheTableMeanwhile_Throws()
+    {
+        await using var schema = await CreateTemporarySchemaAsync("wfs_taken");
+        var filled = await ImportAsync(WithFeatureTypes("demo:roads"), NamedPoint("first"), RequestInto(schema.Name));
+        var table = TableOf(filled, "demo:roads");
+        await using var connection = await fixture.GetConnectionAsync();
+        var target = new WfsTargetTable(table, new ImportSourceScope(table, "demo:roads", "s=other|wfs"));
+
+        var check = () => WfsTargetTables.RequireNotTakenAsync(connection, schema.Name, target, CancellationToken.None);
+
+        await check.Should().ThrowAsync<WfsTargetTableTakenException>().WithMessage("*Run this import again.");
     }
 
     [Fact]
