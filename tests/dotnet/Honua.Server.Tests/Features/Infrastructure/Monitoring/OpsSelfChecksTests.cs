@@ -549,7 +549,7 @@ public sealed class OpsSelfChecksTests
     public async Task AlertDeliveryHealth_EscalatesFromWarningToCriticalAndClearsOnRecovery()
     {
         var clock = new TestClock();
-        var tracker = new AlertDeliveryOutcomeTracker(windowSize: 3, unhealthyThreshold: 3);
+        var tracker = new AlertDeliveryOutcomeTracker(clock, windowSize: 3, unhealthyThreshold: 3);
         var source = new FakeSource { MonitorsAlertDeliveryHealth = true };
         using var checks = new OpsSelfChecks(clock, source);
 
@@ -599,10 +599,84 @@ public sealed class OpsSelfChecksTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task AlertDeliverySinks_ReadAccessLostWhileMisconfigured_KeepsTheFinding()
+    {
+        var clock = new TestClock();
+        var source = new FakeSource
+        {
+            MonitorsAlertDeliverySinks = true,
+            AlertDeliverySinks = [new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Misconfigured, "Configured SNS topic was not found.")],
+        };
+        using var checks = new OpsSelfChecks(clock, source);
+        var open = Assert.Single(await checks.EvaluateAsync());
+
+        source.AlertDeliverySinks = [new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Unauthorized, "SNS topic probe was denied.")];
+        clock.Advance(TimeSpan.FromMinutes(5));
+
+        Assert.Equal(open, Assert.Single(await checks.EvaluateAsync()));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void AlertDeliveryOutcomeTracker_RetryThatSucceeds_ClearsASingleFailedAttempt()
+    {
+        var clock = new TestClock();
+        var tracker = new AlertDeliveryOutcomeTracker(clock);
+
+        tracker.RecordFailure(AlertChannelType.AwsSns, clock.GetUtcNow(), "503");
+        Assert.Equal(AlertDeliverySinkHealthStatus.Degraded, StatusOf(tracker));
+        tracker.RecordSuccess(AlertChannelType.AwsSns, clock.GetUtcNow());
+
+        Assert.Equal(AlertDeliverySinkHealthStatus.Healthy, StatusOf(tracker));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void AlertDeliveryOutcomeTracker_RepeatedFailuresBetweenSuccesses_AreDegradedForAnHour()
+    {
+        var clock = new TestClock();
+        var tracker = new AlertDeliveryOutcomeTracker(clock);
+        tracker.RecordFailure(AlertChannelType.AwsSns, clock.GetUtcNow(), "503");
+        tracker.RecordSuccess(AlertChannelType.AwsSns, clock.GetUtcNow());
+        tracker.RecordFailure(AlertChannelType.AwsSns, clock.GetUtcNow(), "503");
+        tracker.RecordSuccess(AlertChannelType.AwsSns, clock.GetUtcNow());
+        Assert.Equal(AlertDeliverySinkHealthStatus.Degraded, StatusOf(tracker));
+
+        clock.Advance(AlertDeliveryOutcomeTracker.RecentOutcomeAge);
+
+        Assert.Equal(AlertDeliverySinkHealthStatus.Healthy, StatusOf(tracker));
+        Assert.Equal(0, tracker.GetSnapshot().RecentFailureCount);
+    }
+
+    [UnitTheory]
+    [InlineData(1, AlertDeliverySinkHealthStatus.Unknown)]
+    [InlineData(AlertDeliveryOutcomeTracker.DefaultUnhealthyConsecutiveFailures, AlertDeliverySinkHealthStatus.Unhealthy)]
+    [Operation(Operations.TestInfrastructure)]
+    public void AlertDeliveryOutcomeTracker_NoDeliveryAfterFailures_KeepsOnlyAPersistentFailure(
+        int failures, AlertDeliverySinkHealthStatus expected)
+    {
+        var clock = new TestClock();
+        var tracker = new AlertDeliveryOutcomeTracker(clock);
+        for (var attempt = 0; attempt < failures; attempt++)
+        {
+            tracker.RecordFailure(AlertChannelType.AwsSns, clock.GetUtcNow(), "503");
+        }
+
+        clock.Advance(TimeSpan.FromDays(1));
+
+        Assert.Equal(expected, StatusOf(tracker));
+    }
+
+    private static AlertDeliverySinkHealthStatus StatusOf(AlertDeliveryOutcomeTracker tracker)
+        => Assert.Single(tracker.GetSnapshot().Channels).Status;
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public void AlertDeliveryOutcomeTracker_BoundsWindowAndSanitizesErrorDetails()
     {
-        var tracker = new AlertDeliveryOutcomeTracker(windowSize: 2, unhealthyThreshold: 2);
-        var now = new DateTimeOffset(2026, 12, 23, 4, 0, 0, TimeSpan.Zero);
+        var clock = new TestClock();
+        var tracker = new AlertDeliveryOutcomeTracker(clock, windowSize: 2, unhealthyThreshold: 2);
+        var now = clock.GetUtcNow();
 
         tracker.RecordFailure(AlertChannelType.AwsSns, now, "secret-token-value https://internal.example.com");
         tracker.RecordSuccess(AlertChannelType.AwsSns, now.AddSeconds(1));

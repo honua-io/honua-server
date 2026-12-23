@@ -50,8 +50,8 @@ public sealed class OpsHeartbeatPublisherTests
         client.PutMetricDataAsync(Arg.Do<PutMetricDataRequest>(request => observed = request), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(new PutMetricDataResponse()));
 
-        var tracker = new AlertDeliveryOutcomeTracker(windowSize: 10, unhealthyThreshold: 3);
-        var now = new DateTimeOffset(2026, 12, 23, 4, 0, 0, TimeSpan.Zero);
+        var now = TimeProvider.System.GetUtcNow();
+        var tracker = new AlertDeliveryOutcomeTracker(TimeProvider.System, windowSize: 10, unhealthyThreshold: 3);
         tracker.RecordFailure(AlertChannelType.AwsSns, now, "timeout");
         tracker.RecordFailure(AlertChannelType.AwsSqs, now, "500");
         tracker.RecordFailure(AlertChannelType.AwsSqs, now.AddSeconds(1), "500");
@@ -179,6 +179,21 @@ public sealed class OpsHeartbeatPublisherTests
 
         observed.Should().NotBeNull();
         observed!.MetricData.Select(m => m.MetricName).Should().BeEquivalentTo(["Heartbeat", "ReadinessHealthy"]);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PublishAsync_ReadinessNotReported_SendsNeitherHeartbeatNorReadiness()
+    {
+        var client = Substitute.For<IAmazonCloudWatch>();
+        PutMetricDataRequest? observed = null;
+        client.PutMetricDataAsync(Arg.Do<PutMetricDataRequest>(request => observed = request), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new PutMetricDataResponse()));
+        using var publisher = new AwsOpsHeartbeatPublisher(client);
+
+        await publisher.PublishAsync("test-stack", new OpsHeartbeatHealthMetrics { MigrationFailed = true }, CancellationToken.None);
+
+        observed!.MetricData.Should().ContainSingle().Which.MetricName.Should().Be("MigrationFailed");
     }
 }
 #endif
