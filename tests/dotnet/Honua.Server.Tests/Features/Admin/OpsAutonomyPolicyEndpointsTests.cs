@@ -5,7 +5,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Honua.Core.Features.Observability.Abstractions;
-using Honua.Core.Features.Observability.Services;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Infrastructure;

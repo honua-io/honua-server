@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Honua.Core.Features.GeometryService.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -22,7 +23,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService;
 // Every GeometryServer operation answers each missing, empty and malformed parameter, and each failure of the
 // geometry engine, with the status and body recorded in GeometryServiceRequestContract.txt.
 [Protocol(TestProtocols.GeometryService)]
-public sealed class GeometryServiceRequestContractTests
+public sealed partial class GeometryServiceRequestContractTests
 {
     private const string Square = """{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]]}""";
     private const string OverlappingSquare = """{"rings":[[[5,5],[5,15],[15,15],[15,5],[5,5]]]}""";
@@ -92,7 +93,9 @@ public sealed class GeometryServiceRequestContractTests
             }
         }
 
-        answers.Should().Equal(await RecordedAnswersAsync());
+        var recorded = await RecordedAnswersAsync();
+        answers.Except(recorded).Should().BeEmpty("each answer must be one of the recorded ones");
+        answers.Should().Equal(recorded);
     }
 
     private static IEnumerable<(string Name, Dictionary<string, string> Parameters)> RequestsFor(GeometryOperation operation)
@@ -135,8 +138,11 @@ public sealed class GeometryServiceRequestContractTests
         var result = await operation.Handle(handler)(context, CancellationToken.None);
         await result.ExecuteAsync(context);
 
-        return $"{context.Response.StatusCode} {Encoding.UTF8.GetString(body.ToArray())}";
+        return $"{context.Response.StatusCode} {PerRequestDetails().Replace(Encoding.UTF8.GetString(body.ToArray()), "")}";
     }
+
+    [GeneratedRegex(",?\"(CorrelationId|Timestamp): [^\"]*\"")]
+    private static partial Regex PerRequestDetails();
 
     private static ICrsRegistry CrsRegistry()
     {

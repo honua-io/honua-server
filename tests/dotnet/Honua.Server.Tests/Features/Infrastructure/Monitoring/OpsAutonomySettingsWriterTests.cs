@@ -6,7 +6,6 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Db.Postgres.Features.Observability;
 using Honua.Server.Tests.Infrastructure;
 using Honua.Core.Features.Observability.Domain;
-using Honua.Core.Features.Observability.Services;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Infrastructure;
 using Honua.TestKit;

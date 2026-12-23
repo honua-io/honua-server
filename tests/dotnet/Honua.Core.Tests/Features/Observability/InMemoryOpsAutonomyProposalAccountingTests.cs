@@ -3,7 +3,6 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Observability.Domain;
-using Honua.Core.Features.Observability.Services;
 using Honua.TestKit.Infrastructure;
 
 namespace Honua.Core.Tests.Features.Observability;

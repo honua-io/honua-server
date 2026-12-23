@@ -268,11 +268,4 @@ public sealed class I3sAttributeBufferBuilderTests
             ValuesPerElement = 1,
         },
     };
-
-    private static I3sAttributeStorageInfo ObjectIdField() => new()
-    {
-        Key = "f_0",
-        Name = "OBJECTID",
-        AttributeValues = new I3sAttributeValues { ValueType = I3sAttributeBufferBuilder.Oid32ValueType, ValuesPerElement = 1 },
-    };
 }
