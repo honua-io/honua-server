@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.IO;
@@ -15,6 +16,8 @@ using Xunit.Sdk;
 namespace Honua.Worker.Gdal.Tests;
 
 [Trait("Category", "RasterExecutionProof")]
+[Protocol(ProtocolNames.Infrastructure)]
+[Operation(Operations.TestInfrastructure)]
 public sealed partial class RasterExecutionProofTests : IDisposable
 {
     private const double NoData = -9999;
@@ -606,7 +609,7 @@ public sealed partial class RasterExecutionProofTests : IDisposable
         var output = await ExecuteRaster(processId, ("source", source), (targetInput, "3857"));
 
         var band = output.GetProperty("bands")[0];
-        band.GetProperty("mask").EnumerateArray().Select(value => value.GetInt32()).Should().OnlyContain(value => value > 0, "every cell is valid");
+        band.GetProperty("mask").EnumerateArray().Select(value => value.GetInt32()).Should().OnlyContain(value => value == 255);
         band.GetProperty("values").EnumerateArray().Select(value => value.GetDouble())
             .Should().Equal(values);
     }

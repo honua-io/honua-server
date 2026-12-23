@@ -7,6 +7,7 @@ using Honua.Db.Postgres.Features.Geoprocessing;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NSubstitute;
@@ -14,6 +15,8 @@ using NSubstitute;
 namespace Honua.Db.Postgres.Tests.Features.Geoprocessing;
 
 [Collection("Database")]
+[Protocol(ProtocolNames.Infrastructure)]
+[Operation(Operations.TestInfrastructure)]
 public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private string _schema = "";
