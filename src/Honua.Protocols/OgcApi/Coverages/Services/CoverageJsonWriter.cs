@@ -44,8 +44,10 @@ internal static class CoverageJsonWriter
     {
         writer.WriteStartObject("domain");
         writer.WriteString("type", "Domain");
-        var isGrid = axes.Any(static axis => axis.Name == "x") && axes.Any(static axis => axis.Name == "y");
-        if (isGrid)
+        var hasSpatialAxes = axes.Any(static axis => axis.Name == "x") && axes.Any(static axis => axis.Name == "y");
+
+        // The Grid domain type allows no axes beyond these four.
+        if (hasSpatialAxes && axes.All(static axis => axis.Name is "x" or "y" or "z" or "t"))
         {
             writer.WriteString("domainType", "Grid");
         }
@@ -61,7 +63,7 @@ internal static class CoverageJsonWriter
         }
         writer.WriteEndObject();
 
-        if (isGrid && SpatialReferenceHelpers.TryParseCrsDefinition(crs, out var definition))
+        if (hasSpatialAxes && SpatialReferenceHelpers.TryParseCrsDefinition(crs, out var definition))
         {
             WriteReferencing(writer, definition);
         }

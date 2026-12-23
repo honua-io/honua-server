@@ -85,6 +85,7 @@ public sealed class ZarrCoverageJsonTests
     [InlineData("subset=lat(9.5:*),lon(*:1.5)", new double[] { 0, 1 })]
     [InlineData("subset=lat(10),lon(10)", new double[] { 9 })]
     [InlineData("subset=y(0),x(0)", new double[] { 90 })]
+    [InlineData("subset=lat(10:12),lon(-3:0)", new double[] { 0 })]
     public async Task GetCoverageAsync_PointOrOpenSpatialSubset_SelectsTheCellsItTouches(string subset, double[] expected)
     {
         using var coverage = await ReadCoverageJsonAsync(await CreateRegistrationAsync(4326), "?" + subset);
@@ -102,6 +103,59 @@ public sealed class ZarrCoverageJsonTests
     public async Task GetCoverageAsync_UnusableSpatialSubset_ReturnsBadRequest(string subset)
     {
         var context = await ExecuteAsync(await CreateRegistrationAsync(4326), "?" + subset);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
+    [UnitTest]
+    public async Task GetCoverageAsync_StoreWithAscendingLatitude_SelectsTheRowsOfTheSubset()
+    {
+        var registration = await CreateRegistrationAsync(4326);
+        registration = registration with { Metadata = registration.Metadata! with { YAxisAscending = true } };
+
+        using var coverage = await ReadCoverageJsonAsync(registration, "?subset=lat(2:4),lon(4)");
+
+        Values(coverage).Should().Equal(24, 34);
+    }
+
+    [UnitTest]
+    public async Task GetCoverageAsync_StoreWithATimeAxis_ReferencesItsSpatialAxesWithoutClaimingAGrid()
+    {
+        var reader = new InMemoryZarrRangeReader(
+            ZarrFixtureBuilder.BuildGroupedWithTime(Root, timeSteps: 2, rows: 4, cols: 4, includeTemporalAttrs: true));
+        var registration = await CreateRegistrationAsync(4326);
+        registration = registration with { Metadata = await new ZarrMetadataExtractor().ReadMetadataAsync(reader, "bucket", Root) };
+
+        using var coverage = await ReadJsonAsync(await ExecuteAsync(registration, string.Empty, reader));
+
+        var domain = coverage.RootElement.GetProperty("domain");
+        domain.TryGetProperty("domainType", out _).Should().BeFalse("the Grid type allows no axis named time");
+        Strings(domain.GetProperty("referencing")[0].GetProperty("coordinates")).Should().Equal("x", "y");
+    }
+
+    [UnitTest]
+    public async Task GetCoverageAsync_AnotherDimensionNamedX_KeepsTheStoreNames()
+    {
+        var registration = await CreateRegistrationAsync(4326);
+        var metadata = registration.Metadata!;
+        registration = registration with
+        {
+            Metadata = metadata with { SpatialYDimension = null, Arrays = [metadata.Arrays[0] with { DimensionNames = ["x", "lon"] }] },
+        };
+
+        using var coverage = await ReadCoverageJsonAsync(registration);
+
+        coverage.RootElement.GetProperty("domain").GetProperty("axes").EnumerateObject()
+            .Select(static axis => axis.Name).Should().Equal("x", "lon");
+    }
+
+    [UnitTest]
+    public async Task GetCoverageAsync_StoreWithoutVariables_ReturnsBadRequest()
+    {
+        var registration = await CreateRegistrationAsync(4326);
+        registration = registration with { Metadata = registration.Metadata! with { Arrays = [] } };
+
+        var context = await ExecuteAsync(registration, "?subset=lat(1:2)");
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
     }
@@ -154,7 +208,8 @@ public sealed class ZarrCoverageJsonTests
         return JsonDocument.Parse(body);
     }
 
-    private static async Task<HttpContext> ExecuteAsync(ZarrRegistration registration, string query)
+    private static async Task<HttpContext> ExecuteAsync(
+        ZarrRegistration registration, string query, InMemoryZarrRangeReader? reader = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
@@ -165,7 +220,7 @@ public sealed class ZarrCoverageJsonTests
         context.Response.Body = new MemoryStream();
 
         var service = new ZarrCoverageService(
-            Substitute.For<IZarrStore>(), new ZarrSubsetReader(), [CreateReader(registration.Metadata!.Srid)],
+            Substitute.For<IZarrStore>(), new ZarrSubsetReader(), [reader ?? CreateReader(registration.Metadata!.Srid)],
             NullLogger<ZarrCoverageService>.Instance);
         var result = await service.GetCoverageAsync(context, "1", registration, context.Request.Query["f"], CancellationToken.None);
         await result.ExecuteAsync(context);

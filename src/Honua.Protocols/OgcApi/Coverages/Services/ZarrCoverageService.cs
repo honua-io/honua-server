@@ -176,6 +176,11 @@ internal sealed partial class ZarrCoverageService
             return format.Error;
         }
 
+        if (metadata.Arrays.Length == 0)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "The Zarr store does not expose any variables.");
+        }
+
         if (format.Format == ZarrCoverageFormat.GeoTiff)
         {
             return await GetGeoTiffCoverageAsync(context, new ZarrCoverageTarget(collectionId, registration), cancellationToken)
@@ -244,14 +249,11 @@ internal sealed partial class ZarrCoverageService
         }
 
         var result = read.Result!;
-        var (axes, xAxis, yAxis) = BuildAxes(request.Metadata, request.Plan);
+        var (axes, crs) = BuildGridAxes(request.Metadata, request.Plan);
         byte[] payload;
         try
         {
-            payload = CoverageJsonWriter.Write(
-                result,
-                [.. axes.Select(axis => axis with { Name = axis.Name == xAxis ? "x" : axis.Name == yAxis ? "y" : axis.Name })],
-                ResolveContentCrs(request.Metadata.Srid));
+            payload = CoverageJsonWriter.Write(result, axes, crs);
         }
         catch (InvalidOperationException ex)
         {
@@ -652,9 +654,10 @@ internal sealed partial class ZarrCoverageService
             return (null, error);
         }
 
-        var (low, high) = (range.Low ?? min, range.High ?? max);
+        var (low, high) = (Math.Max(range.Low ?? min, min), Math.Min(range.High ?? max, max));
+        var isReversed = range.Low > range.High || low > high;
         var cells = new ZarrSpatialAxisCells(min, max, array.Shape[dimension], axis == ZarrSpatialAxis.X || metadata.YAxisAscending);
-        var (start, stop) = low < high ? cells.Overlapping(low, high) : low > high ? (0, 0) : cells.Containing(low);
+        var (start, stop) = isReversed ? (0, 0) : low < high ? cells.Overlapping(low, high) : cells.Containing(low);
         return stop > start
             ? (new ZarrCoverageDimensionSubset(array.DimensionNames[dimension], start, stop), null)
             : (null, $"Subset '{segment.Trim()}' must satisfy low <= high and intersect the coverage extent in storage-CRS coordinates.");
@@ -790,6 +793,19 @@ internal sealed partial class ZarrCoverageService
     private static bool TryParseIndex(string value, out int index)
         => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out index) && index >= 0;
 
+    // CoverageJSON calls the horizontal axes x and y. A store that uses those names for other
+    // dimensions keeps its own names, and then no axis pair can be tied to the CRS.
+    private static (IReadOnlyList<CoverageJsonAxis> Axes, string? Crs) BuildGridAxes(
+        ZarrStoreMetadata metadata,
+        ZarrCoverageSubsetPlan plan)
+    {
+        var (axes, xAxis, yAxis) = BuildAxes(metadata, plan);
+        return axes.Any(axis => (axis.Name == "x" && xAxis != "x") || (axis.Name == "y" && yAxis != "y"))
+            ? (axes, null)
+            : ([.. axes.Select(axis => axis with { Name = axis.Name == xAxis ? "x" : axis.Name == yAxis ? "y" : axis.Name })],
+                ResolveContentCrs(metadata.Srid));
+    }
+
     private static (List<CoverageJsonAxis> Axes, string? XAxis, string? YAxis) BuildAxes(
         ZarrStoreMetadata metadata,
         ZarrCoverageSubsetPlan plan)
@@ -807,8 +823,8 @@ internal sealed partial class ZarrCoverageService
             var name = array.DimensionNames[i];
             var count = request.Stop[i] - request.Start[i];
 
-            var isXAxis = IsXDimension(metadata, name);
-            var isYAxis = !isXAxis && IsYDimension(metadata, name);
+            var isXAxis = xAxis is null && IsXDimension(metadata, name);
+            var isYAxis = !isXAxis && yAxis is null && IsYDimension(metadata, name);
             xAxis = isXAxis ? name : xAxis;
             yAxis = isYAxis ? name : yAxis;
             if (georeferenced && isXAxis && array.Shape[i] > 0)

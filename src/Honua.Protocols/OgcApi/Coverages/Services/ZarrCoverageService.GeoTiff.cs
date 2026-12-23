@@ -212,19 +212,22 @@ internal sealed partial class ZarrCoverageService
     // Lon/Lat labels are CRS84 elsewhere in this API, so as aliases they address only EPSG:4326 stores.
     private static ZarrSpatialAxis ResolveSpatialAxis(ZarrStoreMetadata metadata, string axis)
     {
-        var lower = axis.ToLowerInvariant();
-        var geographic = metadata.Srid == 4326;
-        var isStoreDimension = metadata.Arrays.Any(array => array.DimensionNames.Contains(axis, StringComparer.OrdinalIgnoreCase));
-        if ((isStoreDimension && IsXDimension(metadata, axis)) ||
-            lower == "x" || (geographic && lower is "lon" or "long" or "longitude"))
+        if (metadata.Arrays.Any(array => array.DimensionNames.Contains(axis, StringComparer.OrdinalIgnoreCase)))
         {
-            return ZarrSpatialAxis.X;
+            return IsXDimension(metadata, axis) ? ZarrSpatialAxis.X
+                : IsYDimension(metadata, axis) ? ZarrSpatialAxis.Y
+                : ZarrSpatialAxis.None;
         }
 
-        return (isStoreDimension && IsYDimension(metadata, axis)) ||
-            lower == "y" || (geographic && lower is "lat" or "latitude")
-            ? ZarrSpatialAxis.Y
-            : ZarrSpatialAxis.None;
+        var geographic = metadata.Srid == 4326;
+        return axis.ToLowerInvariant() switch
+        {
+            "x" => ZarrSpatialAxis.X,
+            "y" => ZarrSpatialAxis.Y,
+            "lon" or "long" or "longitude" when geographic => ZarrSpatialAxis.X,
+            "lat" or "latitude" when geographic => ZarrSpatialAxis.Y,
+            _ => ZarrSpatialAxis.None,
+        };
     }
 
     private static (double Low, double High)? ParseCoordinateRange(string segment, int open)
