@@ -81,6 +81,7 @@ internal static class WktFormatReader
         private long _accumulatedBytes;
         private int _depth;
         private bool _sawParen;
+        private bool _isIncompletePrefix;
 
         public bool HasBufferedText => _buffer.Length > 0;
 
@@ -101,11 +102,18 @@ internal static class WktFormatReader
             }
 
             _depth += ParenDelta(line);
+
+            // A blank line leaves the record's prefix as it was.
+            if (!_sawParen && !string.IsNullOrWhiteSpace(line))
+            {
+                _isIncompletePrefix = IsIncompleteWktPrefix(_buffer);
+            }
+
             return true;
         }
 
         public bool ShouldFlush()
-            => _sawParen ? _depth <= 0 : !IsIncompleteWktPrefix(_buffer);
+            => _sawParen ? _depth <= 0 : !_isIncompletePrefix;
 
         public Feature? Flush(WKTReader wktReader, WKBReader wkbReader, WktGeometryDiagnostics? diagnostics)
         {
@@ -114,6 +122,7 @@ internal static class WktFormatReader
             _accumulatedBytes = 0;
             _depth = 0;
             _sawParen = false;
+            _isIncompletePrefix = false;
             return feature;
         }
     }

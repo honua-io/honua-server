@@ -41,6 +41,20 @@ public sealed class WktFormatReaderTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ReadStreamingAsync_BlankLinesAfterKeyword_AreReadInLinearMemory()
+    {
+        // Memory stays proportional to the file however many blank lines it holds.
+        var wkt = "POINT" + new string('\n', 100_000) + "(1 2)";
+        var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
+
+        var features = await ReadAllAsync(wkt);
+
+        features.Should().ContainSingle().Which.Geometry.Should().BeOfType<Point>().Which.X.Should().Be(1);
+        (GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore).Should().BeLessThan(1_000_000_000);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ReadStreamingAsync_MultiLineGeometry_ParsesSingleFeature()
     {
         // A single geometry pretty-printed across several lines must be accumulated
