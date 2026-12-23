@@ -4,6 +4,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -124,10 +125,10 @@ internal static class ScheduledTickEndpoints
             contentType: "application/json");
 
     private static bool TokenMatches(HttpRequest request, string expectedToken)
-        => Honua.Server.Features.CloudDemo.CloudDemoCredentials.TokenMatches(request, TokenHeader, expectedToken);
+        => HeaderTokenCredential.TokenMatches(request, TokenHeader, expectedToken);
 
     private static bool HasPresentedToken(HttpRequest request)
-        => Honua.Server.Features.CloudDemo.CloudDemoCredentials.HasPresentedToken(request, TokenHeader);
+        => HeaderTokenCredential.HasPresentedToken(request, TokenHeader);
 }
 
 internal sealed record ScheduledTickRequest(
