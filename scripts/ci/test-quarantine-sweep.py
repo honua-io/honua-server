@@ -49,7 +49,8 @@ class SweepTests(unittest.TestCase):
     def execute(self, artifacts, runs=None, previous=None):
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / 'cursor.json'
-            with patch.object(sweep, 'load_cursor', return_value=previous or cursor()), \
+            with patch.object(sweep, 'utc_now', return_value=sweep.timestamp('2026-11-16T00:00:00Z')), \
+                    patch.object(sweep, 'load_cursor', return_value=previous or cursor()), \
                     patch.object(sweep, 'source_runs', return_value=[run for run in (runs or {}).values()
                         if sweep.trusted(run, sweep.SOURCES) and run['status'] == 'completed'
                         and run['conclusion'] in {'success', 'failure'}
@@ -74,7 +75,8 @@ class SweepTests(unittest.TestCase):
         runs = {10: source(), 11: source(11)}
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / 'cursor.json'
-            with patch.object(sweep, 'load_cursor', return_value=cursor()), \
+            with patch.object(sweep, 'utc_now', return_value=sweep.timestamp('2026-11-16T00:00:00Z')), \
+                    patch.object(sweep, 'load_cursor', return_value=cursor()), \
                     patch.object(sweep, 'inventory', return_value=evidence), \
                     patch.object(sweep, 'source_runs', return_value=[source()]), \
                     patch.object(sweep, 'api', return_value=source()), \
@@ -117,42 +119,54 @@ class SweepTests(unittest.TestCase):
 
     def test_empty_runs_count_toward_budget_and_resume_equal_timestamp_backlog(self):
         runs = {i: source(i) for i in range(1, 1201)}
-        state, publish = self.execute([], runs)
-        self.assertEqual(25, len(state['run_versions']))
-        publish.assert_not_called()
-        state, _ = self.execute([], runs, state)
+        with patch.object(sweep, 'MAX_BATCH_RUNS', 25):
+            state, publish = self.execute([], runs)
+            self.assertEqual(25, len(state['run_versions']))
+            publish.assert_not_called()
+            state, _ = self.execute([], runs, state)
         self.assertEqual(50, len(state['run_versions']))
         self.assertLessEqual(sweep.timestamp(state['since']), sweep.timestamp(source()['updated_at']))
+
+    def test_default_batch_size_covers_peak_daily_volume_and_skips_expired_runs(self):
+        self.assertGreaterEqual(sweep.MAX_BATCH_RUNS, 100)
+        old = source(1)
+        old['updated_at'] = '2026-11-01T00:00:00Z'
+        fresh = source(2)
+        fresh['updated_at'] = '2026-11-15T00:00:00Z'
+        cutoff = sweep.timestamp('2026-11-09T00:00:00Z')
+        selected = sweep.publication_batch([old, fresh], {}, cutoff=cutoff)
+        self.assertEqual({2}, selected)
 
     def test_current_evidence_is_published_while_historical_backlog_advances(self):
         runs = {i: source(i) for i in range(1, 61)}
         for identity, run in runs.items():
             run['updated_at'] = f'2026-11-15T00:{identity - 1:02d}:00Z'
         evidence = [artifact(identity, identity) for identity in runs]
-        state, publish = self.execute(evidence, runs)
-        published = {call.args[0]['id'] for call in publish.call_args_list}
-        self.assertEqual(set(range(1, 6)) | set(range(41, 61)), published)
-        self.assertEqual(25, publish.call_count)
-        self.assertLessEqual(sweep.timestamp(state['since']), sweep.timestamp(runs[6]['updated_at']))
+        with patch.object(sweep, 'MAX_BATCH_RUNS', 25):
+            state, publish = self.execute(evidence, runs)
+            published = {call.args[0]['id'] for call in publish.call_args_list}
+            self.assertEqual(set(range(1, 6)) | set(range(41, 61)), published)
+            self.assertEqual(25, publish.call_count)
+            self.assertLessEqual(sweep.timestamp(state['since']), sweep.timestamp(runs[6]['updated_at']))
 
-        # New completions must not displace the oldest unpublished evidence forever.
-        for identity in range(61, 91):
-            runs[identity] = source(identity)
-            runs[identity]['updated_at'] = f'2026-11-15T01:{identity - 61:02d}:00Z'
-            evidence.append(artifact(identity, identity))
-        state, publish = self.execute(evidence, runs, state)
-        published = {call.args[0]['id'] for call in publish.call_args_list}
-        self.assertEqual(set(range(6, 11)) | set(range(71, 91)), published)
-        self.assertEqual(25, publish.call_count)
-        self.assertLessEqual(sweep.timestamp(state['since']), sweep.timestamp(runs[11]['updated_at']))
-
-        observed = set(range(1, 11)) | set(range(41, 61)) | set(range(71, 91))
-        for _ in range(3):
+            # New completions must not displace the oldest unpublished evidence forever.
+            for identity in range(61, 91):
+                runs[identity] = source(identity)
+                runs[identity]['updated_at'] = f'2026-11-15T01:{identity - 61:02d}:00Z'
+                evidence.append(artifact(identity, identity))
             state, publish = self.execute(evidence, runs, state)
-            batch = {call.args[0]['id'] for call in publish.call_args_list}
-            self.assertFalse(observed & batch)
-            self.assertLessEqual(len(batch), 25)
-            observed.update(batch)
+            published = {call.args[0]['id'] for call in publish.call_args_list}
+            self.assertEqual(set(range(6, 11)) | set(range(71, 91)), published)
+            self.assertEqual(25, publish.call_count)
+            self.assertLessEqual(sweep.timestamp(state['since']), sweep.timestamp(runs[11]['updated_at']))
+
+            observed = set(range(1, 11)) | set(range(41, 61)) | set(range(71, 91))
+            for _ in range(3):
+                state, publish = self.execute(evidence, runs, state)
+                batch = {call.args[0]['id'] for call in publish.call_args_list}
+                self.assertFalse(observed & batch)
+                self.assertLessEqual(len(batch), 25)
+                observed.update(batch)
         self.assertEqual(set(runs), observed)
 
     def test_rerun_started_after_discovery_never_consumes_new_attempt(self):
@@ -160,7 +174,8 @@ class SweepTests(unittest.TestCase):
         pending = dict(listed, status='in_progress', run_attempt=3)
         with tempfile.TemporaryDirectory() as directory:
             checkpoint = Path(directory) / 'cursor.json'
-            with patch.object(sweep, 'load_cursor', return_value=cursor()), \
+            with patch.object(sweep, 'utc_now', return_value=sweep.timestamp('2026-11-16T00:00:00Z')), \
+                    patch.object(sweep, 'load_cursor', return_value=cursor()), \
                     patch.object(sweep, 'source_runs', return_value=[listed]), \
                     patch.object(sweep, 'inventory', return_value=[artifact(3, attempt=3)]), \
                     patch.object(sweep, 'api', return_value=pending), \

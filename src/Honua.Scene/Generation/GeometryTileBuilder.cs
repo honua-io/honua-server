@@ -3,6 +3,9 @@
 
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -123,7 +126,7 @@ public static class GeometryTileBuilder
         byte[]? colorBytes = null;
         if (perFeatureSymbology is not null)
         {
-            colorBytes = new byte[vertexCount * 4];
+            colorBytes = new byte[checked(vertexCount * 4)];
             for (var v = 0; v < vertexCount; v++)
             {
                 var symbology = perFeatureSymbology[(int)featureIds[v]];
@@ -146,17 +149,17 @@ public static class GeometryTileBuilder
         // alignment slack, so the backing array is allocated once instead of
         // repeatedly doubling onto the LOH. Output bytes are unchanged (the
         // alignment math below is unaffected); this only reserves capacity.
-        var estimatedCapacity = positionBytes.Length + featureIdBytes.Length + (colorBytes?.Length ?? 0);
+        var estimatedCapacity = checked(positionBytes.Length + featureIdBytes.Length + (colorBytes?.Length ?? 0));
         foreach (var column in propertyTable.Columns)
         {
-            estimatedCapacity += column.Bytes.Length + (column.StringOffsetBytes?.Length ?? 0);
+            estimatedCapacity = checked(estimatedCapacity + column.Bytes.Length + (column.StringOffsetBytes?.Length ?? 0));
         }
 
         // Reserve worst-case alignment padding: positions/feature-ids/colors are
         // 4-aligned and each property column (plus its optional string-offset
         // view) can pad up to its component alignment; budget a fixed-8 pad per
         // appended view to stay an upper bound regardless of alignment.
-        estimatedCapacity += 8 * (3 + (propertyTable.Columns.Count * 2));
+        estimatedCapacity = checked(estimatedCapacity + (8 * (3 + (propertyTable.Columns.Count * 2))));
         var binaryWriter = new BinaryBufferBuilder(estimatedCapacity);
 
         var positionView = binaryWriter.Append(positionBytes);
@@ -210,9 +213,9 @@ public static class GeometryTileBuilder
         var paddedJson = PadJsonToFourBytes(jsonBytes);
 
         // 5. Assemble GLB.
-        var totalLength = GlbHeaderLength
+        var totalLength = checked(GlbHeaderLength
             + ChunkHeaderLength + paddedJson.Length
-            + ChunkHeaderLength + binaryPayload.Length;
+            + ChunkHeaderLength + binaryPayload.Length);
 
         var glb = new byte[totalLength];
         BinaryPrimitives.WriteUInt32LittleEndian(glb.AsSpan(0, 4), GlbMagic);
@@ -393,7 +396,7 @@ public static class GeometryTileBuilder
 
     private static byte[] AsByteSpan(List<float> values)
     {
-        var bytes = new byte[values.Count * 4];
+        var bytes = new byte[checked(values.Count * sizeof(float))];
         for (var i = 0; i < values.Count; i++)
         {
             BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4, 4), values[i]);
@@ -403,7 +406,7 @@ public static class GeometryTileBuilder
 
     private static byte[] FloatsToByteArray(float[] values)
     {
-        var bytes = new byte[values.Length * 4];
+        var bytes = new byte[checked(values.Length * sizeof(float))];
         for (var i = 0; i < values.Length; i++)
         {
             BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4, 4), values[i]);
@@ -722,6 +725,11 @@ public static class GeometryTileBuilder
             {
                 writer.WriteString("componentType", column.SchemaComponentType);
             }
+            if (column.NoDataJson is { } noData)
+            {
+                writer.WritePropertyName("noData");
+                writer.WriteRawValue(noData);
+            }
             writer.WriteEndObject();
         }
         writer.WriteEndObject();
@@ -767,7 +775,7 @@ public static class GeometryTileBuilder
             // accessor's component size (4 bytes for FLOAT/UINT32).
             // EXT_structural_metadata extends this for property-table values,
             // requiring alignment equal to the component byte length (8 for
-            // INT64/UINT64). Pad with zeros to keep alignment deterministic.
+            // INT64/UINT64/FLOAT64). Pad with zeros to keep alignment deterministic.
             var mask = alignment - 1;
             var pad = (alignment - (_length & mask)) & mask;
             // _buffer is zero-initialized so advancing past the pad bytes leaves
@@ -804,6 +812,20 @@ public sealed record SceneAttributeSchema
     public required string SchemaType { get; init; }
 
     public string SchemaComponentType { get; init; } = string.Empty;
+
+    public Symbology3DOperandKind OperandKind
+        => SchemaType == SceneMetadataColumn.StringSchemaType ? Symbology3DOperandKind.Text : Symbology3DOperandKind.Number;
+
+    public static IReadOnlyDictionary<string, Symbology3DOperandKind> OperandKinds(IReadOnlyList<SceneAttributeSchema>? schemas)
+    {
+        var kinds = new Dictionary<string, Symbology3DOperandKind>(StringComparer.OrdinalIgnoreCase);
+        foreach (var schema in schemas ?? [])
+        {
+            kinds.TryAdd(schema.FieldName, schema.OperandKind);
+        }
+
+        return kinds;
+    }
 }
 
 internal sealed class SceneMetadataTable
@@ -833,6 +855,8 @@ internal sealed class SceneMetadataTable
 
 internal sealed class SceneMetadataColumn
 {
+    internal const string StringSchemaType = "STRING";
+
     public required string PropertyId { get; init; }
     public required string SchemaType { get; init; }
     public required string SchemaComponentType { get; init; }
@@ -842,6 +866,8 @@ internal sealed class SceneMetadataColumn
 
     public int ByteAlignment { get; init; } = 4;
 
+    public string? NoDataJson { get; init; }
+
     public static SceneMetadataColumn Build(
         SceneAttributeSchema schema,
         IReadOnlyList<SceneFeature> features,
@@ -849,30 +875,13 @@ internal sealed class SceneMetadataColumn
     {
         return schema.SchemaType switch
         {
-            "SCALAR" when schema.SchemaComponentType == "FLOAT32" => BuildScalarFloat(schema, features),
+            "SCALAR" when schema.SchemaComponentType == "FLOAT32" => BuildScalarColumn(schema, ReadColumn(schema, features, ToFloat)),
+            "SCALAR" when schema.SchemaComponentType == "FLOAT64" => BuildScalarColumn(schema, ReadColumn(schema, features, ToDouble)),
             "SCALAR" when schema.SchemaComponentType == "INT32" => BuildScalarInt32(schema, features, warnings),
             "SCALAR" when schema.SchemaComponentType == "INT64" => BuildScalarInt64(schema, features, warnings),
-            "STRING" => BuildString(schema, features),
+            StringSchemaType => BuildString(schema, features),
             _ => throw new InvalidOperationException(
                 $"Unsupported attribute schema {schema.SchemaType}/{schema.SchemaComponentType}")
-        };
-    }
-
-    private static SceneMetadataColumn BuildScalarFloat(SceneAttributeSchema schema, IReadOnlyList<SceneFeature> features)
-    {
-        var bytes = new byte[features.Count * 4];
-        for (var i = 0; i < features.Count; i++)
-        {
-            features[i].Attributes.TryGetValue(schema.FieldName, out var value);
-            var f = ToFloat(value);
-            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4, 4), f);
-        }
-        return new SceneMetadataColumn
-        {
-            PropertyId = schema.PropertyId,
-            SchemaType = "SCALAR",
-            SchemaComponentType = "FLOAT32",
-            Bytes = bytes
         };
     }
 
@@ -881,14 +890,8 @@ internal sealed class SceneMetadataColumn
         IReadOnlyList<SceneFeature> features,
         IList<string>? warnings)
     {
-        var bytes = new byte[features.Count * 4];
         var clamped = 0;
-        for (var i = 0; i < features.Count; i++)
-        {
-            features[i].Attributes.TryGetValue(schema.FieldName, out var value);
-            var v = ToInt32(value, ref clamped);
-            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(i * 4, 4), v);
-        }
+        var column = BuildScalarColumn(schema, ReadColumn(schema, features, value => ToInt32(value, ref clamped)));
         if (clamped > 0 && warnings is not null)
         {
             warnings.Add(string.Format(
@@ -897,13 +900,7 @@ internal sealed class SceneMetadataColumn
                 schema.FieldName,
                 clamped));
         }
-        return new SceneMetadataColumn
-        {
-            PropertyId = schema.PropertyId,
-            SchemaType = "SCALAR",
-            SchemaComponentType = "INT32",
-            Bytes = bytes
-        };
+        return column;
     }
 
     private static SceneMetadataColumn BuildScalarInt64(
@@ -911,14 +908,8 @@ internal sealed class SceneMetadataColumn
         IReadOnlyList<SceneFeature> features,
         IList<string>? warnings)
     {
-        var bytes = new byte[features.Count * 8];
         var coerced = 0;
-        for (var i = 0; i < features.Count; i++)
-        {
-            features[i].Attributes.TryGetValue(schema.FieldName, out var value);
-            var v = ToInt64(value, ref coerced);
-            BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(i * 8, 8), v);
-        }
+        var column = BuildScalarColumn(schema, ReadColumn(schema, features, value => ToInt64(value, ref coerced)));
         if (coerced > 0 && warnings is not null)
         {
             warnings.Add(string.Format(
@@ -927,15 +918,60 @@ internal sealed class SceneMetadataColumn
                 schema.FieldName,
                 coerced));
         }
+        return column;
+    }
+
+    private static T?[] ReadColumn<T>(
+        SceneAttributeSchema schema,
+        IReadOnlyList<SceneFeature> features,
+        Func<object?, T?> convert)
+        where T : struct
+    {
+        var values = new T?[features.Count];
+        for (var i = 0; i < features.Count; i++)
+        {
+            features[i].Attributes.TryGetValue(schema.FieldName, out var value);
+            values[i] = convert(value);
+        }
+        return values;
+    }
+
+    // A property table has a cell for every feature, so a missing value is written as a number that no
+    // feature has, and the schema declares that number as noData.
+    private static SceneMetadataColumn BuildScalarColumn<T>(SceneAttributeSchema schema, T?[] values)
+        where T : unmanaged, INumber<T>, IMinMaxValue<T>
+    {
+        T? noData = Array.Exists(values, static value => value is null) ? FindUnusedValue(values) : null;
+        var cells = Array.ConvertAll(values, value => value ?? noData.GetValueOrDefault());
         return new SceneMetadataColumn
         {
             PropertyId = schema.PropertyId,
-            SchemaType = "SCALAR",
-            SchemaComponentType = "INT64",
-            Bytes = bytes,
-            ByteAlignment = 8
+            SchemaType = schema.SchemaType,
+            SchemaComponentType = schema.SchemaComponentType,
+            Bytes = MemoryMarshal.AsBytes(cells.AsSpan()).ToArray(),
+            ByteAlignment = Unsafe.SizeOf<T>(),
+            NoDataJson = noData is { } missing ? FormatNoData(missing) : null
         };
     }
+
+    private static T FindUnusedValue<T>(T?[] values)
+        where T : unmanaged, INumber<T>, IMinMaxValue<T>
+    {
+        var used = values.OfType<T>().ToHashSet();
+        var divisor = T.One;
+        while (used.Contains(T.MinValue / divisor))
+        {
+            divisor++;
+        }
+        return T.MinValue / divisor;
+    }
+
+    // JSON numbers are read as doubles, so a FLOAT32 value needs its widened digits to match the stored cell.
+    private static string FormatNoData<T>(T value)
+        where T : unmanaged, INumber<T>
+        => value is float single
+            ? ((double)single).ToString(CultureInfo.InvariantCulture)
+            : value.ToString(null, CultureInfo.InvariantCulture);
 
     private static SceneMetadataColumn BuildString(SceneAttributeSchema schema, IReadOnlyList<SceneFeature> features)
     {
@@ -958,7 +994,7 @@ internal sealed class SceneMetadataColumn
             // to a STRING column) it pins invariant formatting instead of the
             // thread culture's (e.g. "1234.5" not "1234,5").
             encoded[i] = Encoding.UTF8.GetBytes(FormatStringValue(raw));
-            total += encoded[i].Length;
+            total = checked(total + encoded[i].Length);
             offsets[i + 1] = (uint)total;
         }
 
@@ -983,7 +1019,7 @@ internal sealed class SceneMetadataColumn
             }
         }
 
-        var offsetBytes = new byte[offsets.Length * 4];
+        var offsetBytes = new byte[checked(offsets.Length * 4)];
         for (var i = 0; i < offsets.Length; i++)
         {
             BinaryPrimitives.WriteUInt32LittleEndian(offsetBytes.AsSpan(i * 4, 4), offsets[i]);
@@ -992,14 +1028,14 @@ internal sealed class SceneMetadataColumn
         return new SceneMetadataColumn
         {
             PropertyId = schema.PropertyId,
-            SchemaType = "STRING",
+            SchemaType = StringSchemaType,
             SchemaComponentType = string.Empty,
             Bytes = values,
             StringOffsetBytes = offsetBytes
         };
     }
 
-    private static string FormatStringValue(object? value) => value switch
+    internal static string FormatStringValue(object? value) => value switch
     {
         null => string.Empty,
         string s => s,
@@ -1007,24 +1043,30 @@ internal sealed class SceneMetadataColumn
         _ => value.ToString() ?? string.Empty
     };
 
-    private static float ToFloat(object? value) => value switch
+    private static float? ToFloat(object? value) => value switch
     {
-        null => 0f,
         float f => f,
-        double d => (float)d,
+        string s => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null,
+        _ => (float?)ToDouble(value)
+    };
+
+    private static double? ToDouble(object? value) => value switch
+    {
+        float f => f,
+        double d => d,
         int i => i,
         long l => l,
         short s => s,
-        decimal m => (float)m,
-        string s when float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) => v,
-        _ => 0f
+        decimal m => (double)m,
+        string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
+        _ => null
     };
 
-    private static int ToInt32(object? value, ref int clampedCount)
+    private static int? ToInt32(object? value, ref int clampedCount)
     {
         switch (value)
         {
-            case null: return 0;
+            case null: return null;
             case int i: return i;
             case long l:
                 if (l < int.MinValue || l > int.MaxValue)
@@ -1042,11 +1084,11 @@ internal sealed class SceneMetadataColumn
                 return ClampDecimalToInt32(m, ref clampedCount);
             case string s:
                 return ParseStringToInt32(s, ref clampedCount);
-            default: return 0;
+            default: return null;
         }
     }
 
-    private static int ParseStringToInt32(string s, ref int clampedCount)
+    private static int? ParseStringToInt32(string s, ref int clampedCount)
     {
         if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
         {
@@ -1075,14 +1117,14 @@ internal sealed class SceneMetadataColumn
         {
             return ClampFiniteFloatingToInt32(dbl, ref clampedCount);
         }
-        return 0;
+        return null;
     }
 
-    private static long ToInt64(object? value, ref int coercedCount)
+    private static long? ToInt64(object? value, ref int coercedCount)
     {
         switch (value)
         {
-            case null: return 0L;
+            case null: return null;
             case long l: return l;
             case int i: return i;
             case short s: return s;
@@ -1109,10 +1151,10 @@ internal sealed class SceneMetadataColumn
                     return parsed;
                 }
                 coercedCount++;
-                return 0L;
+                return null;
             default:
                 coercedCount++;
-                return 0L;
+                return null;
         }
     }
 

@@ -996,7 +996,6 @@ public sealed partial class SceneGrpcIntegrationTests : IAsyncLifetime, IClassFi
         // provider code.
         var request = new Proto.GetElevationRequest
         {
-            DatasetId = "missing-dataset",
             LayerId = 0,
             Point = new Proto.PointGeometry { X = 0, Y = 0 },
             SpatialReference = new Proto.SpatialReference { Wkid = 999999 },

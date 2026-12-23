@@ -63,6 +63,8 @@ internal static class JsonContextRegistration
         Honua.Server.Features.Admin.Models.LayerAuthoringJsonContext.Default,
         Honua.Server.Features.Admin.Models.DiscoveryMetadataJsonContext.Default,
         Honua.Server.Features.Admin.Models.LayerDisplaySpatialJsonContext.Default,
+        Honua.Server.Features.Admin.Models.LayerExtrusionJsonContext.Default,
+        Honua.Server.Features.Admin.Models.LayerStatusJsonContext.Default,
         Honua.Server.Features.Admin.Models.LayerValidationJsonContext.Default,
         Honua.Server.Features.Admin.Models.StyleSuggestionJsonContext.Default,
         Honua.Server.Features.Admin.Models.AlertAdminJsonContext.Default,
@@ -85,6 +87,7 @@ internal static class JsonContextRegistration
         Honua.Server.Features.Admin.EmbedGovernance.Models.EmbedGovernanceJsonContext.Default,
         Honua.Server.Features.Admin.Models.OAuthClientJsonContext.Default,
         Honua.Server.Features.Admin.Models.SceneDatasetJsonContext.Default,
+        Honua.Server.Features.Admin.Models.StagedUploadJsonContext.Default,
         Honua.Server.Features.Admin.Models.NetworkDatasetAdminJsonContext.Default,
         Honua.Server.Features.Admin.Routing.NetworkTopologyRebuildAdminJsonContext.Default,
         Honua.Server.Features.Admin.Models.SceneGenerationJsonContext.Default,
@@ -92,6 +95,7 @@ internal static class JsonContextRegistration
         Honua.Server.Features.Admin.Models.ScenePointCloudIngestJsonContext.Default,
 #if !HONUA_EXCLUDE_SCENE
         Honua.Protocols.Scene.Models.PublicSceneDiscoveryJsonContext.Default,
+        Honua.Protocols.Scene.GeoVolumes.GeoVolumesJsonContext.Default,
 #endif
         Honua.Server.Features.Admin.Models.RateLimitJsonContext.Default,
         Honua.Server.Features.Admin.Models.SettingsRevisionJsonContext.Default,

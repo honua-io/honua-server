@@ -16,6 +16,7 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(SceneJobStatusResponse[]))]
 [JsonSerializable(typeof(SceneAssetLifecycleResponse))]
 [JsonSerializable(typeof(SceneAssetLifecycleResponse[]))]
+[JsonSerializable(typeof(SceneUsageResponse))]
 internal sealed partial class SceneWorkflowJsonContext : JsonSerializerContext
 {
 }

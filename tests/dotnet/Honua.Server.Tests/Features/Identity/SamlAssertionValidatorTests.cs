@@ -325,6 +325,27 @@ public sealed class SamlAssertionValidatorTests
     }
 
     [UnitTest]
+    public void Validate_InclusiveNamespacesOutsideExcC14nNamespace_IsIgnored()
+    {
+        using var cert = SamlTestAssertions.CreateSigningCertificate();
+        var foreignSigned = OpenSamlShapedResponse.Create(cert, "user@example.com")
+            .Replace(
+                "<ec:InclusiveNamespaces xmlns:ec=\"http://www.w3.org/2001/10/xml-exc-c14n#\" PrefixList=\"xs\"/>",
+                "<other:InclusiveNamespaces xmlns:other=\"urn:example:not-exc-c14n\" PrefixList=\"xs\"/>",
+                StringComparison.Ordinal);
+        var foreignAssertion = System.Xml.Linq.XDocument.Parse(foreignSigned).Root!
+            .Descendants(System.Xml.Linq.XName.Get("Assertion", "urn:oasis:names:tc:SAML:2.0:assertion"))
+            .Single();
+
+        var verifyResult = SamlSignatureVerifier.Verify(foreignAssertion, cert);
+
+        // Because the foreign InclusiveNamespaces element is NOT in the xml-exc-c14n# namespace,
+        // it must not pull in xmlns:xs during assertion canonicalization (so digest must mismatch).
+        Assert.False(verifyResult.Verified);
+        Assert.Contains("digest mismatch", verifyResult.Reason!, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
     public void OptionsValidator_EnabledWithoutAssertionConsumer_Fails()
     {
         var result = new SamlAuthenticationOptionsValidator().Validate(

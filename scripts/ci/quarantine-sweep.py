@@ -32,7 +32,8 @@ INVENTORY_WORKERS = 8
 # New CI and PR Gate runs change a history's total mid-scan; restart a bounded number of times.
 INVENTORY_ATTEMPTS = 3
 PAGE_SIZE = 100
-MAX_BATCH_RUNS = 25
+MAX_BATCH_RUNS = 100
+ARTIFACT_RETENTION_DAYS = 7
 MAX_ZIP_BYTES = 256 * 1024 * 1024
 MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
 DOWNLOAD_ATTEMPTS = 3
@@ -326,8 +327,12 @@ def same_completed_attempt(run):
             and current['updated_at'] == run['updated_at'])
 
 
-def publication_batch(runs, versions):
-    pending = [run for run in runs if versions.get(str(run['id'])) != run['updated_at']]
+def publication_batch(runs, versions, *, cutoff=None):
+    pending = [
+        run for run in runs
+        if versions.get(str(run['id'])) != run['updated_at']
+        and (cutoff is None or timestamp(run['updated_at']) >= cutoff)
+    ]
     if len(pending) <= MAX_BATCH_RUNS:
         return {run['id'] for run in pending}
     # Keep historical reconciliation moving without delaying new evidence behind it.
@@ -339,8 +344,22 @@ def publication_batch(runs, versions):
     return {run['id'] for run in selected}
 
 
+def utc_now():
+    return datetime.now(timezone.utc)
+
+
+def record_expired_runs(runs, versions, retention_cutoff):
+    recorded = {}
+    for run in runs:
+        identity = str(run['id'])
+        if versions.get(identity) == run['updated_at'] or timestamp(run['updated_at']) < retention_cutoff:
+            recorded[identity] = run['updated_at']
+    return recorded
+
+
 def sweep(checkpoint):
-    started = datetime.now(timezone.utc) - timedelta(minutes=5)
+    started = utc_now() - timedelta(minutes=5)
+    retention_cutoff = started - timedelta(days=ARTIFACT_RETENTION_DAYS)
     cursor = load_cursor()
     validate_cursor(cursor)
     runs = source_runs(cursor['since'])
@@ -348,13 +367,12 @@ def sweep(checkpoint):
     retained = set()
     completed = 0
     versions = cursor.get('run_versions', {})
-    batch = publication_batch(runs, versions)
-    recorded = {}
+    batch = publication_batch(runs, versions, cutoff=retention_cutoff)
+    recorded = record_expired_runs(runs, versions, retention_cutoff)
     deferred = []
     for run in runs:
         identity = str(run['id'])
-        if versions.get(identity) == run['updated_at']:
-            recorded[identity] = run['updated_at']
+        if identity in recorded:
             continue
         if run['id'] not in batch:
             deferred.append(timestamp(run['updated_at']))

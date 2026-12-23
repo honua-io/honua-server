@@ -27,6 +27,12 @@ public interface ITemporaryFileService
         ClaimsPrincipal? principal = null,
         CancellationToken cancellationToken = default);
 
+    // Only a file stored for this caller: null for one stored without an owner, which GetTemporaryFileAsync serves to anyone.
+    Task<(byte[] data, string contentType)?> GetOwnedTemporaryFileAsync(
+        string fileId,
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default);
+
     Task CleanupExpiredFilesAsync(CancellationToken cancellationToken = default);
 }
 
@@ -182,10 +188,22 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
         }
     }
 
-    public async Task<(byte[] data, string contentType)?> GetTemporaryFileAsync(
+    public Task<(byte[] data, string contentType)?> GetTemporaryFileAsync(
         string fileId,
         ClaimsPrincipal? principal = null,
         CancellationToken cancellationToken = default)
+        => ReadAsync(fileId, ownerKey => TemporaryFilePrincipalKey.IsAuthorized(ownerKey, principal), cancellationToken);
+
+    public Task<(byte[] data, string contentType)?> GetOwnedTemporaryFileAsync(
+        string fileId,
+        ClaimsPrincipal principal,
+        CancellationToken cancellationToken = default)
+        => ReadAsync(fileId, ownerKey => TemporaryFilePrincipalKey.IsOwner(ownerKey, principal), cancellationToken);
+
+    private async Task<(byte[] data, string contentType)?> ReadAsync(
+        string fileId,
+        Func<string?, bool> mayRead,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -233,7 +251,7 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
                 return null;
             }
 
-            if (!IsPrincipalAuthorized(metadata, principal))
+            if (!mayRead(metadata.AuthorizedPrincipalKey))
             {
                 return null;
             }
@@ -442,9 +460,6 @@ internal sealed partial class FileSystemTemporaryFileService : ITemporaryFileSer
         };
     }
 
-    private static bool IsPrincipalAuthorized(TemporaryFileMetadata metadata, ClaimsPrincipal? principal)
-        => TemporaryFilePrincipalKey.IsAuthorized(metadata.AuthorizedPrincipalKey, principal);
-
     private static async Task WriteOwnerOnlyAsync(string path, byte[] data, CancellationToken cancellationToken)
     {
         // Exclusive, owner-only creation: the name is a fresh GUID, so an existing file or link
@@ -544,6 +559,9 @@ internal static class TemporaryFilePrincipalKey
         return principalKey is not null
             && string.Equals(principalKey, authorizedPrincipalKey, StringComparison.Ordinal);
     }
+
+    public static bool IsOwner(string? authorizedPrincipalKey, ClaimsPrincipal principal)
+        => !string.IsNullOrWhiteSpace(authorizedPrincipalKey) && IsAuthorized(authorizedPrincipalKey, principal);
 
     private static string? TryResolveAuthenticatedKey(ClaimsPrincipal principal)
         => OwnerIdentityScope.TryResolvePrincipalBindingKey(principal);

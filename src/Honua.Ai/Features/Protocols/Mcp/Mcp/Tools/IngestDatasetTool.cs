@@ -201,9 +201,10 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
         await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, this, cancellationToken)
             .ConfigureAwait(false);
         var argument = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpIngestDatasetArgument);
-        _ = ValidateArguments(argument);
+        var validated = ValidateArguments(argument);
         var loadMode = ResolveLoadMode(argument.LoadMode);
         await AuthorizeLoadModeAsync(httpContext, loadMode, cancellationToken).ConfigureAwait(false);
+        _ = EnsureAddressGeocodingAvailable(httpContext, validated);
         return await McpApprovedToolCall.ProposeAsync(
             httpContext,
             new McpToolCallProposal
@@ -318,21 +319,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
                 };
         }
 
-        // IGeocodeCoordinatorService is scoped, so it is resolved from the request
-        // scope; the closure below runs within this request's lifetime only.
-        var coordinator = httpContext.RequestServices.GetService<IGeocodeCoordinatorService>();
-        if (coordinator is null)
-        {
-            throw new GeoprocessingPreconditionFailedException(
-                "Address geocoding is not available on this server, so 'addressColumn' cannot be used. "
-                + "Provide coordinate columns (or a GeoJSON payload) instead.");
-        }
-
-        var entitlement = LicenseGate.CheckEntitlement(httpContext.RequestServices, GeocodeEntitlementKey);
-        if (!entitlement.IsActive)
-        {
-            throw new GeoprocessingPreconditionFailedException(AddressColumnNotEntitledMessage);
-        }
+        var coordinator = EnsureAddressGeocodingAvailable(httpContext, validated)!;
 
         var allowFailover = LicenseGate
             .CheckEntitlement(httpContext.RequestServices, GeocodeTool.FailoverEntitlementKey)
@@ -374,6 +361,34 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
                 }
             }
         };
+    }
+
+    private static IGeocodeCoordinatorService? EnsureAddressGeocodingAvailable(
+        HttpContext httpContext,
+        ValidatedIngestArguments validated)
+    {
+        if (validated.Format is not CsvFormat || validated.AddressColumn is null)
+        {
+            return null;
+        }
+
+        // IGeocodeCoordinatorService is scoped, so it is resolved from the request
+        // scope; callers use it within this request's lifetime only.
+        var coordinator = httpContext.RequestServices.GetService<IGeocodeCoordinatorService>();
+        if (coordinator is null)
+        {
+            throw new GeoprocessingPreconditionFailedException(
+                "Address geocoding is not available on this server, so 'addressColumn' cannot be used. "
+                + "Provide coordinate columns (or a GeoJSON payload) instead.");
+        }
+
+        var entitlement = LicenseGate.CheckEntitlement(httpContext.RequestServices, GeocodeEntitlementKey);
+        if (!entitlement.IsActive)
+        {
+            throw new GeoprocessingPreconditionFailedException(AddressColumnNotEntitledMessage);
+        }
+
+        return coordinator;
     }
 
     private static async Task<McpIngestDatasetOutput> ProjectAsync(

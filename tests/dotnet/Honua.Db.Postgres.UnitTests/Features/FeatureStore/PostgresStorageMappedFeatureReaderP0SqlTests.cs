@@ -146,5 +146,6 @@ public sealed class PostgresStorageMappedFeatureReaderP0SqlTests
                 AttributesColumn: attributesColumn,
                 StorageSrid: storageSrid),
             connection: null,
-            connectionEncryptionService: null);
+            connectionEncryptionService: null,
+            readSecurity: new(null, null, null, null));
 }

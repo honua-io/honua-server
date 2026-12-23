@@ -16,7 +16,7 @@ public sealed class AwsSecretsManagerLicenseContentResolverLiveTests
     private const string KeyIdEnv = "HONUA_LIVE_LICENSE_KEY_ID";
     private const string PublicKeyEnv = "HONUA_LIVE_LICENSE_PUBLIC_KEY";
 
-    [EmulatorTest(SecretArnEnv, KeyIdEnv, PublicKeyEnv)]
+    [CloudTest(SecretArnEnv, KeyIdEnv, PublicKeyEnv)]
     [Trait("Category", "Live")]
     public async Task ResolveAndValidate_LiveSecret_ActivatesPro()
     {

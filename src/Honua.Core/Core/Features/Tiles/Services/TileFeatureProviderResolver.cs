@@ -5,6 +5,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Validation.Abstractions;
 
 namespace Honua.Core.Features.Tiles.Services;
 
@@ -64,26 +65,33 @@ public sealed class TileFeatureProviderResolver(FeatureProviderQueryRouter? prov
             binding.StorageMapping.StorageSrid ?? fallbackStorageSrid);
     }
 
+    public Task<TileProviderResolution> ResolveTileProviderAsync(
+        MetadataV2ServiceLayerTriple layer,
+        ITileProvider fallbackProvider,
+        CancellationToken cancellationToken)
+        => ResolveTileProviderAsync(layer, namedLayer: layer.Publication, fallbackProvider, cancellationToken);
+
+    // The layer locates the storage; the named layer is null when the caller has only a storage layer id.
     public async Task<TileProviderResolution> ResolveTileProviderAsync(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
+        MetadataV2ServiceLayerTriple layer,
+        MetadataV2Layer? namedLayer,
         ITileProvider fallbackProvider,
         CancellationToken cancellationToken)
     {
-        if (!RequiresRouting(snapshot, publication))
+        var snapshot = layer.Snapshot
+            ?? throw new ArgumentException("The layer must carry the snapshot it was resolved from.", nameof(layer));
+        if (!RequiresRouting(snapshot, layer.Publication))
         {
             return new TileProviderResolution(fallbackProvider, null);
         }
 
-        var router = RequireRouter();
-        var binding = await router.ResolveBindingAsync(
+        var storageLayerId = layer.StorageLayerId
+            ?? throw new ArgumentException("The layer has no storage layer id.", nameof(layer));
+        var binding = await RequireRouter().ResolveBindingAsync(
             snapshot,
-            service,
-            resource,
-            publication,
+            layer.Service,
+            layer.Resource,
+            layer.Publication,
             storageLayerId,
             FeatureProviderReadOperation.Query,
             cancellationToken).ConfigureAwait(false);
@@ -91,7 +99,7 @@ public sealed class TileFeatureProviderResolver(FeatureProviderQueryRouter? prov
         if (binding.Provider is IBindableTileProvider bindableTileProvider)
         {
             return new TileProviderResolution(
-                bindableTileProvider.CreateTileProviderForBinding(binding),
+                bindableTileProvider.CreateTileProviderForBinding(binding with { NamedLayer = namedLayer }),
                 null);
         }
 

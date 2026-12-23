@@ -6,7 +6,6 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Honua.Geoprocessing.Cli.Release;
 using YamlDotNet.RepresentationModel;
@@ -129,6 +128,7 @@ public sealed record GpProjectManifest
             throw new InvalidDataException($"{FileName}: a dotnet project needs 'build', 'assemblyDir' and 'harnessDll'.");
         }
 
+        manifest.ValidateRelativePaths();
         return manifest;
     }
 
@@ -149,7 +149,7 @@ public sealed record GpProjectManifest
             throw new InvalidDataException($"{FileName}: at least one authoring.fixtures.inputs entry is required.");
         }
 
-        return new GpProjectManifest
+        var manifest = new GpProjectManifest
         {
             Name = Require(process?.Name, "process.name"),
             Language = language,
@@ -167,6 +167,35 @@ public sealed record GpProjectManifest
             FixtureInputs = local.Fixtures.Inputs,
             Expected = Require(local.Expected, "authoring.expected"),
         };
+        manifest.ValidateRelativePaths();
+        return manifest;
+    }
+
+    private void ValidateRelativePaths()
+    {
+        GpCustomProjectPaths.ValidateRelativeOrRootPath(Source, "source");
+        if (Build is not null)
+        {
+            GpCustomProjectPaths.ValidateStrictlyInsidePath(Build, "build");
+        }
+
+        if (AssemblyDir is not null)
+        {
+            GpCustomProjectPaths.ValidateRelativeOrRootPath(AssemblyDir, "assemblyDir");
+        }
+
+        if (HarnessDll is not null)
+        {
+            GpCustomProjectPaths.ValidateStrictlyInsidePath(HarnessDll, "harnessDll");
+        }
+
+        GpCustomProjectPaths.ValidateStrictlyInsidePath(FixtureParams, "fixtures.params");
+        foreach (var (name, inputPath) in FixtureInputs)
+        {
+            GpCustomProjectPaths.ValidateStrictlyInsidePath(inputPath, $"fixtures.inputs.{name}");
+        }
+
+        GpCustomProjectPaths.ValidateStrictlyInsidePath(Expected, "expected");
     }
 }
 
@@ -465,8 +494,8 @@ public static class GpCustomProjectTester
         // MSBuild identifies project instances and incremental outputs by their paths.
         // A shell build resolves its working directory (for example /var -> /private/var
         // on macOS), so use the same physical paths when launching a later devkit build.
-        var root = ResolvePhysicalDirectory(projectDirectory);
-        harnessRoot = ResolvePhysicalDirectory(harnessRoot);
+        var root = GpCustomProjectPaths.ResolvePhysicalDirectory(projectDirectory);
+        harnessRoot = GpCustomProjectPaths.ResolvePhysicalDirectory(harnessRoot);
         var manifest = GpProjectManifest.Load(Path.Join(root, GpProjectManifest.FileName));
         var verdict = GpProjectDiscovery.Assess(
             manifest,
@@ -482,9 +511,17 @@ public static class GpCustomProjectTester
         var runsDirectory = Path.Join(root, ".honua", "test-runs");
         Directory.CreateDirectory(runsDirectory);
 
-        var command = manifest.Language == GpProjectLanguage.Python
-            ? PythonCommand(manifest, root, harnessRoot, runsDirectory)
-            : await DotnetCommandAsync(manifest, root, harnessRoot, runsDirectory, cancellationToken).ConfigureAwait(false);
+        Command command;
+        try
+        {
+            command = manifest.Language == GpProjectLanguage.Python
+                ? PythonCommand(manifest, root, harnessRoot, runsDirectory)
+                : await DotnetCommandAsync(manifest, root, harnessRoot, runsDirectory, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            return new GpCustomProjectTestResult { Passed = false, Lines = [], Error = ex.Message };
+        }
         if (command.FileName is null)
         {
             return new GpCustomProjectTestResult { Passed = false, Lines = [], Error = command.Arguments[0] };
@@ -521,127 +558,61 @@ public static class GpCustomProjectTester
             };
         }
 
-        var artifactsDirectory = Path.Join(Path.GetDirectoryName(receiptPath)!, "artifacts");
-        var expectedDirectory = Path.Join(root, manifest.Expected);
-        Directory.CreateDirectory(expectedDirectory);
-        var goldenPath = Path.Join(expectedDirectory, "golden.json");
-        var lines = new List<string>();
+        var (artifactsDirectory, pathError) = TryResolveArtifactsDirectory(receiptPath, runsDirectory);
+        if (artifactsDirectory is null)
+        {
+            return new GpCustomProjectTestResult { Passed = false, ReceiptPath = receiptPath, Status = status, Lines = [], Error = pathError };
+        }
+
+        string expectedDirectory;
+        try
+        {
+            expectedDirectory = GpCustomProjectPaths.ResolveContainedPath(root, manifest.Expected, "expected");
+            Directory.CreateDirectory(expectedDirectory);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
+        {
+            return new GpCustomProjectTestResult { Passed = false, ReceiptPath = receiptPath, Status = status, Lines = [], Error = ex.Message };
+        }
 
         if (update)
         {
-            ReconcileExpectations(artifactsDirectory, expectedDirectory, lines);
+            var lines = new List<string>();
+            try
+            {
+                ReconcileExpectations(artifactsDirectory, expectedDirectory, lines);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or JsonException or InvalidOperationException)
+            {
+                return new GpCustomProjectTestResult { Passed = false, ReceiptPath = receiptPath, Status = status, Lines = lines, Error = ex.Message };
+            }
 
             return new GpCustomProjectTestResult { Passed = true, ReceiptPath = receiptPath, Status = status, Lines = lines };
         }
 
-        var passed = true;
-        var expectedFiles = Directory.EnumerateFiles(expectedDirectory).Select(Path.GetFileName)
-            .Where(static n => !string.Equals(n, "golden.json", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToList();
-        if (expectedFiles.Count == 0)
+        return GpCustomProjectExpectations.CompareAll(
+            (artifactsDirectory, expectedDirectory, manifest.Expected),
+            (receiptPath, status),
+            tolerance);
+    }
+
+    private static (string? ArtifactsDirectory, string? Error) TryResolveArtifactsDirectory(string receiptPath, string runsDirectory)
+    {
+        try
         {
-            return new GpCustomProjectTestResult
-            {
-                Passed = false,
-                ReceiptPath = receiptPath,
-                Status = status,
-                Lines = [],
-                Error = $"{manifest.Expected} holds no expected artifacts; run `test --update` once after reviewing the run's artifacts.",
-            };
+            var validated = GpCustomProjectPaths.ValidateReceiptPath(receiptPath, runsDirectory);
+            var artifactsDirectory = Path.Join(Path.GetDirectoryName(validated)!, "artifacts");
+            GpCustomProjectPaths.EnsurePhysicalUnderDirectory(runsDirectory, artifactsDirectory, "harness artifacts directory");
+            return (artifactsDirectory, null);
         }
-
-        foreach (var name in expectedFiles)
+        catch (Exception ex) when (ex is InvalidDataException or IOException)
         {
-            var producedPath = Path.Join(artifactsDirectory, name!);
-            if (!File.Exists(producedPath))
-            {
-                passed = false;
-                lines.Add($"FAIL  {name}: the run published no artifact with this name");
-                continue;
-            }
-
-            var difference = Compare(Path.Join(expectedDirectory, name!), producedPath, tolerance);
-            if (difference is null)
-            {
-                lines.Add($"PASS  {name}");
-            }
-            else
-            {
-                passed = false;
-                lines.Add($"FAIL  {name}: {difference}");
-            }
+            return (null, ex.Message);
         }
-
-        if (File.Exists(goldenPath))
-        {
-            try
-            {
-                using var golden = JsonDocument.Parse(File.ReadAllText(goldenPath));
-                var artifact = golden.RootElement.GetProperty("artifact").GetString()!;
-                var wanted = golden.RootElement.GetProperty("sha256").GetString()!;
-                var producedPath = Path.Join(artifactsDirectory, artifact);
-                if (File.Exists(producedPath))
-                {
-                    var actual = Hash(producedPath);
-                    if (string.Equals(actual, wanted, StringComparison.Ordinal))
-                    {
-                        lines.Add($"PASS  golden.json: {artifact} sha256 matches");
-                    }
-                    else
-                    {
-                        passed = false;
-                        lines.Add($"FAIL  golden.json: {artifact} bytes differ (sha256 {actual[..12]}… vs recorded {wanted[..12]}…); `test --update` after an intentional change");
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
-            {
-                passed = false;
-                lines.Add($"FAIL  golden.json: not a honua.gp-template-golden.v1 document ({ex.Message})");
-            }
-        }
-
-        foreach (var extra in Directory.EnumerateFiles(artifactsDirectory).Select(Path.GetFileName).Where(n => !expectedFiles.Contains(n, StringComparer.Ordinal)))
-        {
-            lines.Add($"NOTE  {extra}: published but not in {manifest.Expected} (add it with --update if intended)");
-        }
-
-        return new GpCustomProjectTestResult { Passed = passed, ReceiptPath = receiptPath, Status = status, Lines = lines };
     }
 
     internal static void ReconcileExpectations(string artifactsDirectory, string expectedDirectory, List<string> lines)
-    {
-        var producedFiles = Directory.EnumerateFiles(artifactsDirectory).ToArray();
-        var producedNames = producedFiles.Select(Path.GetFileName).ToHashSet(StringComparer.Ordinal);
-        foreach (var stale in Directory.EnumerateFiles(expectedDirectory)
-            .Where(path => Path.GetFileName(path) != "golden.json" && !producedNames.Contains(Path.GetFileName(path))))
-        {
-            File.Delete(stale);
-            lines.Add($"REMOVED  {Path.GetFileName(stale)}");
-        }
-
-        foreach (var produced in producedFiles)
-        {
-            File.Copy(produced, Path.Join(expectedDirectory, Path.GetFileName(produced)), overwrite: true);
-            lines.Add($"UPDATED  {Path.GetFileName(produced)}");
-        }
-
-        var goldenPath = Path.Join(expectedDirectory, "golden.json");
-        if (File.Exists(goldenPath) && JsonNode.Parse(File.ReadAllText(goldenPath)) is JsonObject golden &&
-            golden["artifact"]?.GetValue<string>() is { } goldenArtifact)
-        {
-            if (producedNames.Contains(goldenArtifact))
-            {
-                golden["sha256"] = Hash(Path.Join(artifactsDirectory, goldenArtifact));
-                File.WriteAllText(goldenPath, golden.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
-                lines.Add($"UPDATED  golden.json (sha256 of {goldenArtifact})");
-            }
-            else
-            {
-                File.Delete(goldenPath);
-                lines.Add($"REMOVED  golden.json ({goldenArtifact} is no longer produced)");
-            }
-        }
-    }
+        => GpCustomProjectExpectations.Reconcile(artifactsDirectory, expectedDirectory, lines);
 
     public static string? Compare(string expectedPath, string producedPath, double tolerance)
     {
@@ -740,7 +711,7 @@ public static class GpCustomProjectTester
         return text.Length > 60 ? text[..60] + "…" : text;
     }
 
-    private static string Hash(string path)
+    internal static string Hash(string path)
     {
         using var stream = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
@@ -756,12 +727,13 @@ public static class GpCustomProjectTester
             return new Command(null, ["python3 is not on PATH; install Python 3.11+ to run a Python project locally."], new Dictionary<string, string>());
         }
 
-        var arguments = new List<string> { "-m", "honua_customcode_harness.local", "--source", Path.Join(root, manifest.Source), "--entrypoint", manifest.Entrypoint, "--params", Path.Join(root, manifest.FixtureParams), "--output", runsDirectory };
-        foreach (var (name, file) in manifest.FixtureInputs)
+        var arguments = new List<string>
         {
-            arguments.Add("--input");
-            arguments.Add($"{name}={Path.Join(root, file)}");
-        }
+            "-m", "honua_customcode_harness.local",
+            "--source", GpCustomProjectPaths.ResolveContainedOrRootPath(root, manifest.Source, "source"),
+            "--entrypoint", manifest.Entrypoint,
+        };
+        AppendFixtureArguments(arguments, manifest, (root, runsDirectory));
 
         var harnessPackage = Path.Join(harnessRoot, "docker", "worker-customcode-python", "harness");
         var existing = Environment.GetEnvironmentVariable("PYTHONPATH");
@@ -771,44 +743,10 @@ public static class GpCustomProjectTester
         });
     }
 
-    private static string ResolvePhysicalDirectory(string directory)
-    {
-        var remainingLinks = 64;
-        return Resolve(directory);
-
-        string Resolve(string path)
-        {
-            var fullPath = Path.GetFullPath(path);
-            var current = Path.GetPathRoot(fullPath)!;
-            // Resolve each ancestor: resolving only the leaf misses symlinks such as /var.
-            foreach (var segment in fullPath[current.Length..].Split(
-                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-            {
-                current = Path.Join(current, segment);
-                var target = new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: false);
-                if (target is null)
-                {
-                    continue;
-                }
-
-                if (--remainingLinks < 0)
-                {
-                    throw new IOException("The authoring directory contains too many symbolic links or a link cycle.");
-                }
-
-                // An absolute link target can itself contain aliased ancestors. Restart
-                // from its root instead of reintroducing /var after resolving /private/var.
-                current = Resolve(target.FullName);
-            }
-
-            return current;
-        }
-    }
-
     private static async Task<Command> DotnetCommandAsync(GpProjectManifest manifest, string root, string harnessRoot, string runsDirectory, CancellationToken cancellationToken)
     {
         var dotnet = Which("dotnet") ?? "dotnet";
-        var buildProject = Path.Join(root, manifest.Build!);
+        var buildProject = GpCustomProjectPaths.ResolveContainedPath(root, manifest.Build!, "build");
         // No persistent MSBuild nodes or compiler server: they inherit the redirected pipes and
         // would keep the build's stdout open long after it finished.
         var environment = new Dictionary<string, string>
@@ -827,7 +765,7 @@ public static class GpCustomProjectTester
             return new Command(null, [$"dotnet build {manifest.Build} failed: {Tail(string.IsNullOrWhiteSpace(buildErr) ? buildOut : buildErr, 800)}"], environment);
         }
 
-        var harnessDll = Path.Join(root, manifest.HarnessDll!);
+        var harnessDll = GpCustomProjectPaths.ResolveContainedPath(root, manifest.HarnessDll!, "harnessDll");
         // Build the executable as a root project into the declared launch directory.
         // A transitive reference from a test project can copy the harness DLL while
         // producing an incomplete executable dependency manifest (observed on macOS).
@@ -846,14 +784,31 @@ public static class GpCustomProjectTester
             return new Command(null, [$"the build did not produce {manifest.HarnessDll}; the test project must reference the local harness."], environment);
         }
 
-        var arguments = new List<string> { harnessDll, "local", "--assembly-dir", Path.Join(root, manifest.AssemblyDir!), "--entrypoint", manifest.Entrypoint, "--params", Path.Join(root, manifest.FixtureParams), "--output", runsDirectory };
+        var arguments = new List<string>
+        {
+            harnessDll, "local",
+            "--assembly-dir", GpCustomProjectPaths.ResolveContainedOrRootPath(root, manifest.AssemblyDir!, "assemblyDir"),
+            "--entrypoint", manifest.Entrypoint,
+        };
+        AppendFixtureArguments(arguments, manifest, (root, runsDirectory));
+
+        return new Command(dotnet, arguments.ToArray(), environment);
+    }
+
+    private static void AppendFixtureArguments(
+        List<string> arguments,
+        GpProjectManifest manifest,
+        (string Root, string RunsDirectory) paths)
+    {
+        arguments.Add("--params");
+        arguments.Add(GpCustomProjectPaths.ResolveContainedPath(paths.Root, manifest.FixtureParams, "fixtures.params"));
+        arguments.Add("--output");
+        arguments.Add(paths.RunsDirectory);
         foreach (var (name, file) in manifest.FixtureInputs)
         {
             arguments.Add("--input");
-            arguments.Add($"{name}={Path.Join(root, file)}");
+            arguments.Add($"{name}={GpCustomProjectPaths.ResolveContainedPath(paths.Root, file, $"fixtures.inputs.{name}")}");
         }
-
-        return new Command(dotnet, arguments.ToArray(), environment);
     }
 
     private static async Task<(int Exit, string Stdout, string Stderr)> RunProcessAsync(string fileName, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)

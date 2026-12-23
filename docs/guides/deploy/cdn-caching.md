@@ -18,7 +18,7 @@ A response is public only when the route is a read of public content, the reques
 | Tile of a public layer | 60 s | 300 s | May be served stale for 60 s while it is refreshed, and for a day if the service is unreachable |
 | Tile of a public layer requested at its current generation | 60 s | 1 day | See [Generation-addressed tiles](#generation-addressed-tiles) |
 | Feature query on a public layer | 0 s (revalidates) | 30 s | May be served stale for 30 s while it is refreshed, and for a day if the service is unreachable |
-| Capabilities and metadata documents, TileJSON, layer styles (`/api/styles/{layerId}.json`), VectorTileServer style, sprites, glyphs and tilemap | 30 s | 60 s | OGC API Styles (`/ogc/styles/*`) are not shared |
+| Capabilities and metadata documents, TileJSON, layer styles (`/api/styles/{layerId}.json`) and their glyphs (`/api/styles/glyphs/*`), VectorTileServer style, sprites, glyphs and tilemap | 30 s | 60 s | OGC API Styles (`/ogc/styles/*`) are not shared |
 | Scene assets of a public scene | 60 s | 300 s | The scene's own cache setting replaces these values |
 | Anything requested with a credential, a secured layer, admin routes, edits | never | never | `private, no-store`. VectorTileServer sprites, glyphs and tilemap hold no layer data, so an anonymous request for them is shared for every service |
 | Errors | never | never | `private, no-store` |
@@ -32,7 +32,8 @@ A request counts as credentialed when it carries any of: the `Authorization`, `X
 | Change | What is invalidated | When |
 | --- | --- | --- |
 | A new release starts, or a release is rolled back | Everything | When the first task of that release starts |
-| A layer, service or scene is published, unpublished, enabled, disabled, secured or made public | Everything | Before the admin request returns |
+| A layer or service is published, unpublished, enabled, disabled, secured or made public | Everything | Before the admin request returns |
+| A scene is published, replaced, unpublished, secured or made public | With cache tags, that scene's assets, its SceneServer and the GeoServices directory; without them, everything | Before the admin request returns |
 | A style or a read policy changes | Everything | Before the admin request returns |
 | An operator invalidates the cache | Everything | Before the admin request returns |
 | Data is edited through Honua | That layer's tiles, the OGC API surfaces, and the GeoServices responses of its service | At once for the first edit, then at most once every 30 seconds across all tasks (5 seconds while an emergency setting is on) |

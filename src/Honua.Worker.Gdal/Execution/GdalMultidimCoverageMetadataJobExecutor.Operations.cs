@@ -39,6 +39,8 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
 
     private readonly record struct ConvertStageRequest
     {
+        public required string OperationId { get; init; }
+
         public required IJobExecutionContext Context { get; init; }
 
         public required CloudStorageProvider Provider { get; init; }
@@ -106,6 +108,10 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
             toolCancellation).ConfigureAwait(false);
         if (convertResult is not { Succeeded: true })
         {
+            var error = convertResult is null
+                ? "gdalmdimtranslate timed out"
+                : $"exit {convertResult.ExitCode}: {GdalErrorSanitizer.Sanitize(convertResult.StandardError, stage.Workspace)}";
+            Log.ZarrConvertFailed(logger, stage.OperationId, error);
             zarrRootPath = null;
         }
 
@@ -250,7 +256,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor
         ConvertRequest request,
         CancellationToken cancellationToken)
     {
-        var args = new List<string> { "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", request.VsiIn, request.VsiOut };
+        var args = new List<string> { "--overwrite", "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", request.VsiIn, request.VsiOut };
         try
         {
             await GdalCommandLog.LogCommandAsync(request.Context, "gdalmdimtranslate", args, request.Workspace, cancellationToken).ConfigureAwait(false);

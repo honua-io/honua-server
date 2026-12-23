@@ -364,9 +364,15 @@ internal static class ConsoleOpenDataMapper
         for (var i = 0; i < page.Distributions.Count; i++)
         {
             var d = page.Distributions[i];
-            var key = string.IsNullOrWhiteSpace(d.Format)
+            var baseKey = string.IsNullOrWhiteSpace(d.Format)
                 ? $"data-{i}"
                 : SanitizeAssetKey(d.Format!, i);
+            var key = baseKey;
+            for (var suffix = 2; assets.ContainsKey(key); suffix++)
+            {
+                key = $"{baseKey}-{suffix}";
+            }
+
             assets[key] = new StacProjectionAsset
             {
                 Href = d.AccessUrl,

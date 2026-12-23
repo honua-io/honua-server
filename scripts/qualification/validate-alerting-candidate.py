@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,6 +28,83 @@ REQUIRED_SCENARIOS = {
 }
 EXTERNAL_KINDS = {"hosted-api", "external-webhook", "process-restart", "multi-replica", "database-outage"}
 MAX_AGE_SECONDS = 6 * 60 * 60
+REQUIRED_TRX_COUNTERS = ("total", "executed", "passed", "failed")
+ZERO_TRX_COUNTERS = (
+    "failed",
+    "error",
+    "timeout",
+    "aborted",
+    "inconclusive",
+    "passedButRunAborted",
+    "notRunnable",
+    "notExecuted",
+    "disconnected",
+)
+
+
+def _local_tag(tag: str) -> str:
+    return tag.split("}", 1)[1] if "}" in tag else tag
+
+
+def _parse_counter_value(raw: str, name: str) -> int:
+    if not re.fullmatch(r"[0-9]+", raw):
+        fail(f"TRX Counters attribute '{name}' is not a non-negative integer")
+    return int(raw)
+
+
+def _required_counter(counters: ET.Element, name: str) -> int:
+    raw = counters.attrib.get(name)
+    if raw is None:
+        fail(f"TRX Counters is missing required attribute '{name}'")
+    return _parse_counter_value(raw, name)
+
+
+def _optional_counter(counters: ET.Element, name: str) -> int:
+    raw = counters.attrib.get(name)
+    return 0 if raw is None else _parse_counter_value(raw, name)
+
+
+def _validate_trx_counters(counters: ET.Element, selected_tests: int) -> int:
+    total = _required_counter(counters, "total")
+    executed = _required_counter(counters, "executed")
+    passed = _required_counter(counters, "passed")
+    _required_counter(counters, "failed")
+    if total <= 0:
+        fail("TRX reported zero total tests")
+    if executed != total or passed != total:
+        fail("TRX contains unexecuted or non-passing tests")
+    if any(_optional_counter(counters, name) != 0 for name in ZERO_TRX_COUNTERS):
+        fail("TRX Counters reported non-zero failure or skip counts")
+    if selected_tests != total:
+        fail("receipt selectedTests does not match TRX total count")
+    return total
+
+
+def _validate_trx_results(root: ET.Element, total: int) -> None:
+    results = [node for node in root.iter() if _local_tag(node.tag) == "UnitTestResult"]
+    if len(results) != total:
+        fail("TRX UnitTestResult count does not match Counters total")
+    non_passed = [
+        node.attrib.get("testName", "<unnamed>")
+        for node in results
+        if node.attrib.get("outcome") != "Passed"
+    ]
+    if non_passed:
+        fail(f"TRX contains non-passing UnitTestResult outcomes: {', '.join(non_passed)}")
+
+
+def validate_trx(trx: Path, selected_tests: int) -> None:
+    try:
+        root = ET.parse(trx).getroot()
+    except (OSError, ET.ParseError) as error:
+        raise ValueError(f"TRX XML is unreadable or malformed: {error}") from error
+    if _local_tag(root.tag) != "TestRun":
+        fail("TRX root element must be TestRun")
+    counters_nodes = [node for node in root.iter() if _local_tag(node.tag) == "Counters"]
+    if len(counters_nodes) != 1:
+        fail(f"TRX must contain exactly one Counters element (found {len(counters_nodes)})")
+    total = _validate_trx_counters(counters_nodes[0], selected_tests)
+    _validate_trx_results(root, total)
 
 
 def digest(path: Path) -> str:
@@ -57,6 +135,7 @@ def validate(receipt: dict, *, candidate_sha: str, artifact: Path, trx: Path,
         fail("receipt test result digest does not match the retained TRX")
     if not isinstance(test_run.get("selectedTests"), int) or test_run["selectedTests"] <= 0:
         fail("qualification selected zero tests")
+    validate_trx(trx, test_run["selectedTests"])
 
     try:
         created = datetime.fromisoformat(receipt["createdAt"].replace("Z", "+00:00"))

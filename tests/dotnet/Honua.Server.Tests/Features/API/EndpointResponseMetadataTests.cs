@@ -6,8 +6,10 @@ using FluentAssertions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Security;
 using Honua.Protocols.Ogc.Api.Processes;
 using Honua.TestKit;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.OutputCaching;
@@ -221,6 +223,117 @@ public sealed class EndpointResponseMetadataTests : IDisposable
         GetResponseMetadata("POST", path, StatusCodes.Status499ClientClosedRequest).Should().NotBeEmpty();
     }
 
+    [Fact]
+    [Trait("Category", "Architecture")]
+    public void ODataEndpoints_PreserveAuthAndDeclaredResponseMetadata()
+    {
+        using var _ = _factory.CreateClient();
+
+        foreach (var (method, path) in new[]
+                 {
+                     ("POST", "/odata/Features"),
+                     ("POST", "/odata/Layers({layerId})/Features"),
+                     ("PATCH", "/odata/Features(LayerId={layerId},ObjectId={objectId})"),
+                     ("PATCH", "/odata/Layers({layerId})/Features({objectId})"),
+                     ("PATCH", "/odata/Features({layerId},{objectId})"),
+                     ("PUT", "/odata/Features(LayerId={layerId},ObjectId={objectId})"),
+                     ("PUT", "/odata/Layers({layerId})/Features({objectId})"),
+                     ("PUT", "/odata/Features({layerId},{objectId})"),
+                     ("POST", "/odata/$batch")
+                 })
+        {
+            var endpoint = FindEndpoint(method, path);
+            endpoint.Metadata.GetMetadata<IAllowAnonymous>().Should().NotBeNull($"{method} {path} must keep AllowAnonymous");
+            endpoint.Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>().Should().NotBeNull(
+                $"{method} {path} must keep HandlerAuthorizedEndpointMetadata");
+        }
+
+        AssertProducesStatuses("GET", "/odata/$metadata", [403, 404, 406]);
+        AssertProducesStatuses("POST", "/odata/Features", [201, 400, 401, 403, 404, 409, 415]);
+        AssertProducesStatuses("PATCH", "/odata/Features(LayerId={layerId},ObjectId={objectId})", [200, 400, 401, 403, 404, 409, 412, 415, 423]);
+        AssertProducesStatuses("PUT", "/odata/Features(LayerId={layerId},ObjectId={objectId})", [200, 400, 401, 403, 404, 409, 412, 415, 423]);
+        AssertProducesStatuses("DELETE", "/odata/Features(LayerId={layerId},ObjectId={objectId})", [204, 401, 403, 404, 412, 423]);
+    }
+
+    [Fact]
+    [Trait("Category", "Architecture")]
+    public void OgcCoveragesEdrAndRecordsEndpoints_AdvertiseDeclaredErrorStatuses()
+    {
+        using var _ = _factory.CreateClient();
+
+        foreach (var path in new[]
+                 {
+                     "/ogc/coverages",
+                     "/ogc/coverages/conformance",
+                     "/ogc/coverages/api",
+                     "/ogc/coverages/openapi.json",
+                     "/ogc/coverages/collections",
+                     "/ogc/coverages/collections/{collectionId}",
+                     "/ogc/coverages/collections/{collectionId}/schema",
+                     "/ogc/coverages/collections/{collectionId}/coverage",
+                     "/edr",
+                     "/edr/conformance",
+                     "/edr/collections",
+                     "/edr/collections/{collectionId}",
+                     "/edr/collections/{collectionId}/position",
+                     "/edr/collections/{collectionId}/cube",
+                     "/ogc/records/collections/{collectionId}/items/{recordId}"
+                 })
+        {
+            AssertProducesStatuses("GET", path, [400, 406]);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Architecture")]
+    public void OgcTilesEndpoints_AdvertiseDeclaredResponseStatuses()
+    {
+        using var _ = _factory.CreateClient();
+
+        foreach (var path in new[]
+                 {
+                     "/ogc/tiles",
+                     "/ogc/tiles/conformance",
+                     "/ogc/tiles/openapi.json",
+                     "/ogc/tiles/tileMatrixSets",
+                     "/ogc/tiles/tileMatrixSets/{tileMatrixSetId}",
+                     "/ogc/tiles/collections",
+                     "/ogc/tiles/collections/{collectionId}",
+                     "/ogc/tiles/tiles",
+                     "/ogc/tiles/tiles/{tileMatrixSetId}",
+                     "/ogc/tiles/collections/{collectionId}/tiles",
+                     "/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}"
+                 })
+        {
+            AssertProducesStatuses("GET", path, [400, 406]);
+        }
+
+        foreach (var tilePath in new[]
+                 {
+                     "/ogc/tiles/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}",
+                     "/ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}"
+                 })
+        {
+            AssertProducesStatuses("GET", tilePath, [200, 204, 400, 401, 403, 404, 406]);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Architecture")]
+    public void StacEndpoints_AdvertiseDeclaredResponseStatuses()
+    {
+        using var _ = _factory.CreateClient();
+
+        AssertProducesStatuses("GET", "/stac/collections", [400, 404]);
+        AssertProducesStatuses("GET", "/stac/collections/{collectionId}", [400, 401, 403, 404, 409]);
+        AssertProducesStatuses("GET", "/stac/queryables", [400, 404]);
+        AssertProducesStatuses("GET", "/stac/collections/{collectionId}/queryables", [400, 401, 403, 404, 409]);
+        AssertProducesStatuses("GET", "/stac/collections/{collectionId}/items", [400, 401, 403, 404]);
+        AssertProducesStatuses("GET", "/stac/collections/{collectionId}/items/{itemId}", [401, 403, 404, 409]);
+        AssertProducesStatuses("GET", "/stac/search", [400, 403, 409]);
+        AssertProducesStatuses("POST", "/stac/search", [400, 403, 409]);
+    }
+
     public void Dispose()
     {
         _factory.Dispose();
@@ -231,24 +344,42 @@ public sealed class EndpointResponseMetadataTests : IDisposable
             .SelectMany(metadata => metadata.ContentTypes)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    private IProducesResponseTypeMetadata[] GetResponseMetadata(string method, string path, int statusCode)
+    private void AssertProducesStatuses(string method, string path, int[] expectedStatuses)
     {
-        var endpoint = _factory.Services
+        var advertised = FindEndpoint(method, path).Metadata
+            .OfType<IProducesResponseTypeMetadata>()
+            .Select(metadata => metadata.StatusCode)
+            .ToHashSet();
+
+        foreach (var status in expectedStatuses)
+        {
+            advertised.Should().Contain(status, $"{method} {path} must advertise HTTP {status}");
+        }
+    }
+
+    private IProducesResponseTypeMetadata[] GetResponseMetadata(string method, string path, int statusCode)
+        => FindEndpoint(method, path).Metadata
+            .OfType<IProducesResponseTypeMetadata>()
+            .Where(metadata => metadata.StatusCode == statusCode)
+            .ToArray();
+
+    private RouteEndpoint FindEndpoint(string method, string path)
+    {
+        var matches = _factory.Services
             .GetServices<EndpointDataSource>()
             .SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>()
-            .Single(endpoint =>
+            .Where(endpoint =>
             {
                 var httpMethods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods;
                 return httpMethods != null
                     && httpMethods.Contains(method, StringComparer.OrdinalIgnoreCase)
                     && string.Equals(NormalizePath(endpoint.RoutePattern.RawText ?? string.Empty), path, StringComparison.OrdinalIgnoreCase);
-            });
-
-        return endpoint.Metadata
-            .OfType<IProducesResponseTypeMetadata>()
-            .Where(metadata => metadata.StatusCode == statusCode)
+            })
             .ToArray();
+
+        matches.Should().ContainSingle($"expected unique endpoint {method} {path}");
+        return matches[0];
     }
 
     private static string NormalizePath(string path)
@@ -263,6 +394,7 @@ public sealed class EndpointResponseMetadataTests : IDisposable
             path = "/" + path;
         }
 
-        return RouteConstraintRegex.Replace(path, "{$1}");
+        var normalized = RouteConstraintRegex.Replace(path, "{$1}");
+        return normalized.Length > 1 ? normalized.TrimEnd('/') : normalized;
     }
 }

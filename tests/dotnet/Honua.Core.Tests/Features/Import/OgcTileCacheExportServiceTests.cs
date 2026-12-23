@@ -526,7 +526,11 @@ public sealed class OgcTileCacheExportServiceTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             RequestUris.Add(request.RequestUri!);
-            var payload = Encoding.UTF8.GetBytes($"tile:{request.RequestUri}");
+            byte[] pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+            var suffix = Encoding.UTF8.GetBytes($"tile:{request.RequestUri}");
+            var payload = new byte[pngSignature.Length + suffix.Length];
+            pngSignature.CopyTo(payload, 0);
+            suffix.CopyTo(payload, pngSignature.Length);
             return Task.FromResult<System.Net.Http.HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(payload)
@@ -535,6 +539,50 @@ public sealed class OgcTileCacheExportServiceTests
                 }
             });
         }
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("text/xml", "<ServiceExceptionReport/>")]
+    [InlineData("text/html", "<html>error</html>")]
+    [InlineData("image/png", "not-a-png-body")]
+    public async Task ExportAsync_Http200ErrorOrNonImageBody_RejectsAndCountsFailure(string contentType, string body)
+    {
+        var inventory = BuildWebMercatorQuadWmtsInventory();
+        var handler = new FixedResponseTileHandler(contentType, Encoding.UTF8.GetBytes(body));
+        using var httpClient = new HttpClient(handler);
+        var sink = new InMemoryTileCacheSink();
+        var service = new OgcTileCacheExportService(
+            new InMemoryScanner(inventory),
+            sink,
+            httpClient,
+            NullLogger<OgcTileCacheExportService>.Instance);
+
+        var result = await service.ExportAsync(new OgcTileCacheExportRequest
+        {
+            ServiceUrl = ServiceUrl,
+            ApplyMode = true,
+            AllowUnsafeLocalUrls = true,
+            MinZoom = 0,
+            MaxZoom = 0
+        });
+
+        result.TilesPersisted.Should().Be(0);
+        result.TilesFailed.Should().Be(1);
+        sink.Records.Should().BeEmpty();
+        result.TileSets.Single().Classification.Should().Be(MigrationFidelityAutomationStatuses.ManualReview);
+    }
+
+    private sealed class FixedResponseTileHandler(string mediaType, byte[] body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult<System.Net.Http.HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(body)
+                {
+                    Headers = { ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(mediaType) }
+                }
+            });
     }
 
     private sealed class FailingTileHandler : HttpMessageHandler

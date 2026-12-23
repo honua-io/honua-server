@@ -52,6 +52,28 @@ internal static class PlatformConvergenceKey
 
         var incarnationSuffix = servingIncarnation is null ? string.Empty : ":" + servingIncarnation;
         var key = $"converge:{version}:{targetId}{incarnationSuffix}";
-        return restoredDeployId is null ? key : $"{key}:after:{restoredDeployId}";
+        var baseKey = restoredDeployId is null ? key : $"{key}:after:{restoredDeployId}";
+        return await AdvancePastFailedAsync(workflows, baseKey, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<string> AdvancePastFailedAsync(
+        DeployWorkflowService workflows, string baseKey, CancellationToken cancellationToken)
+    {
+        const int maxFailedLookups = 32;
+        var candidate = baseKey;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (visited.Count < maxFailedLookups && visited.Add(candidate))
+        {
+            var prior = await workflows.GetAsync(DeployWorkflowService.CreateOperationId(candidate), cancellationToken)
+                .ConfigureAwait(false);
+            if (prior?.Kind != WorkflowOperationKind.Deploy || prior.Status != WorkflowOperationStatus.Failed)
+            {
+                return candidate;
+            }
+
+            candidate = $"{baseKey}:after:{prior.OperationId}";
+        }
+
+        return candidate;
     }
 }

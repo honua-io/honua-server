@@ -167,4 +167,41 @@ public sealed class FeatureDataAccessGeometryRequiredMappingTests
         result.ObjectId.Should().Be(42);
         result.IsCommitOutcomeUnknown.Should().BeTrue();
     }
+
+    [Theory]
+    [InlineData("08006", "ERROR")]
+    [InlineData("57P01", "ERROR")]
+    [InlineData("40003", "ERROR")]
+    [InlineData("23502", "FATAL")]
+    [InlineData("23502", "PANIC")]
+    public void CreateFailedOperationResult_UnknownOutcomePostgresException_RemainsUnknown(
+        string sqlState,
+        string severity)
+    {
+        var exception = new PostgresException(
+            messageText: "simulated server/connection failure",
+            severity: severity,
+            invariantSeverity: severity,
+            sqlState: sqlState,
+            detail: null,
+            hint: null,
+            position: 0,
+            internalPosition: 0,
+            internalQuery: null,
+            where: null,
+            schemaName: null,
+            tableName: null,
+            columnName: null,
+            dataTypeName: null,
+            constraintName: null,
+            file: null,
+            line: null,
+            routine: null);
+
+        var result = FeatureDataAccess.CreateFailedOperationResult(exception, "Update", objectId: 42);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ObjectId.Should().Be(42);
+        result.IsCommitOutcomeUnknown.Should().BeTrue();
+    }
 }
