@@ -85,7 +85,9 @@ internal static class ConsoleContentEndpoints
         [FromQuery(Name = "namespace")] string? @namespace = null,
         [FromQuery] string? cursor = null,
         [FromQuery] int limit = 25,
-        [FromQuery] string? q = null)
+        [FromQuery] string? q = null,
+        [FromQuery] string? tag = null,
+        [FromQuery] string? sort = null)
     {
         try
         {
@@ -98,9 +100,15 @@ internal static class ConsoleContentEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure($"Invalid visibility filter: {visibilityError}"));
             }
 
-            if (!ConsoleContentSelection.IsValidCursor(cursor))
+            if (!ConsoleContentSelection.TryParseSort(sort, out var parsedSort))
             {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Invalid cursor: pass the nextCursor value from the previous page."));
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(
+                    $"Invalid sort value '{sort}'. Allowed values: {ConsoleContentSelection.AllowedSortValues}."));
+            }
+
+            if (!ConsoleContentSelection.IsValidCursor(cursor, parsedSort))
+            {
+                return TypedResults.BadRequest(ApiResponse<object>.Failure("Invalid cursor: pass the nextCursor value from the previous page for the same sort order."));
             }
 
             var query = new ConsoleContentQuery
@@ -109,6 +117,8 @@ internal static class ConsoleContentEndpoints
                 Visibilities = visibilities,
                 OwnerId = string.IsNullOrWhiteSpace(owner) ? null : owner,
                 Namespace = string.IsNullOrWhiteSpace(@namespace) ? null : @namespace,
+                Tag = string.IsNullOrWhiteSpace(tag) ? null : tag,
+                Sort = parsedSort,
                 Cursor = cursor,
                 Limit = Math.Min(limit, MaxListLimit),
                 SearchTerm = string.IsNullOrWhiteSpace(q) ? null : q,
@@ -123,6 +133,7 @@ internal static class ConsoleContentEndpoints
                 Items = items,
                 Total = result.Total,
                 NextCursor = result.NextCursor,
+                TypeCounts = result.TypeCounts,
             }));
         }
         catch (OperationCanceledException)
@@ -151,9 +162,11 @@ internal static class ConsoleContentEndpoints
         HttpContext context,
         [FromQuery] string? q = null,
         [FromQuery] int limit = 25,
-        [FromQuery] string? cursor = null)
+        [FromQuery] string? cursor = null,
+        [FromQuery] string? tag = null,
+        [FromQuery] string? sort = null)
     {
-        return HandleList(store, evaluator, logger, context, itemType: null, visibility: null, owner: null, @namespace: null, cursor: cursor, limit: limit, q: q);
+        return HandleList(store, evaluator, logger, context, itemType: null, visibility: null, owner: null, @namespace: null, cursor: cursor, limit: limit, q: q, tag: tag, sort: sort);
     }
 
     private static async Task<Results<Ok<ApiResponse<ConsoleContentItem>>, NotFound<ApiResponse<object>>, ProblemHttpResult>> HandleGet(
