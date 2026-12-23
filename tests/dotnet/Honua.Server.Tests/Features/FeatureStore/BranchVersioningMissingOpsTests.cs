@@ -252,7 +252,7 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
         })).Should().ThrowAsync<NotSupportedException>();
     }
 
-    private async Task<(long BranchGen, long MaxChangeGen)> CaptureRestoreBaselineAsync(IVersionManager manager, Guid versionId)
+    private async Task<(long BranchGen, long MaxChangeGen)> CaptureRestoreBaselineAsync(PostgresVersionManager manager, Guid versionId)
     {
         var lookup = new VersionIdentityLookup(versionId.ToString(), "alice", VersionVisibilityScope.IncludePrivate);
         var beforeRestore = await manager.ResolveVisibleAsync(lookup, CancellationToken.None);
@@ -261,7 +261,7 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
     }
 
     private async Task VerifyRestoreAdvancedChangesAsync(
-        IVersionManager manager,
+        PostgresVersionManager manager,
         (Guid VersionId, long BranchGen, long MaxChangeGen) baseline,
         (long DeletedId, long DivergedId) objectIds)
     {
