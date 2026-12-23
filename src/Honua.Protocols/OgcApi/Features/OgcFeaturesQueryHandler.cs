@@ -122,7 +122,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return OgcCommonUtilities.CreateFormatError(context, formatError);
             }
 
-            if (!TryParseCursorParameter(request.Query, out var cursor, out var cursorError)) return StandardErrorHelpers.CreateBadRequest(context, cursorError ?? "Invalid cursor parameter.");
+            var cursorParse = ParseCursorParameter(request.Query);
+            if (!cursorParse.IsValid) return StandardErrorHelpers.CreateBadRequest(context, cursorParse.Error ?? "Invalid cursor parameter.");
+            var cursor = cursorParse.Cursor;
             var exposedFields = OgcExposedFieldMapping.For(callerResource, publication.FieldAliases);
             var queryAdapterResult = await _queryParameterAdapter.ConvertAsync(
                 new OgcFeaturesQueryParameters { Request = request, FieldAliases = publication.FieldAliases, Filter = filter, Limit = limit, Offset = offset, Cursor = cursor, Bbox = bbox, Datetime = datetime, Ids = ids, Properties = properties, Sortby = sortby, Crs = crs, F = f },
@@ -477,7 +479,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var lastObjectId = canUseKeysetCursor
                 ? ResolveLastObjectId(new ItemsLastObjectIdSource { RawPoints = pagedRawPointResult, RawGeoJson = pagedRawResult, PagedEncoded = pagedEncodedResult, PagedFeatures = pagedFeatureResult, Encoded = encodedResult, Features = featureResult, Gml = gmlResult })
                 : null;
-            var links = BuildResponseItemsLinks(context, new ItemsLinkTarget(request, collectionId, basePath, outputFormat),
+            var links = BuildResponseItemsLinks(context, new ItemsLinkTarget(request, collectionId, new ItemsLinkFormat(basePath, outputFormat)),
                 new ItemsPagingState { Limit = effectiveLimit, Offset = effectiveOffset, MaxOffset = _maxOffset, HasMoreResults = queryHasMoreResults, NextCursor = lastObjectId, AfterCursor = cursor });
 
             context.Response.Headers["Content-Crs"] = FormatContentCrs(outputCrsUri);
@@ -1391,29 +1393,17 @@ internal sealed partial class OgcFeaturesQueryHandler(
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(Publication);
             httpContext.Response.ContentType = _outputFormat;
             httpContext.Response.Headers["Content-Crs"] = FormatContentCrs(_crsUri);
-            SignalOffsetCap(httpContext.Response, new ItemsPagingState
-            {
-                Limit = _effectiveLimit,
-                Offset = _effectiveOffset,
-                MaxOffset = _maxOffset,
-                HasMoreResults = _numberMatched is long total && (long)_effectiveOffset + _effectiveLimit < total,
-                CursorContinuationAvailable = CanUseKeysetCursor && _effectiveLimit > 0,
-                AfterCursor = AfterCursor
-            });
-            // OGC-NumberMatched is a non-standard header; numberMatched is written
-            // into the FeatureCollection JSON body by StreamFeatureCollectionAsync,
-            // which is the spec-compliant location (OGC 17-069r4 §7.14.4).
+            SignalOffsetCap(httpContext.Response, CreatePreStreamPagingState());
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 httpContext.RequestAborted,
                 _requestCancellationToken);
-            var cancellationToken = linkedCts.Token;
-
             var stream = _streamingFeatureStore.StreamFeaturesAsync(
                 _storageLayerId,
                 _query,
-                cancellationToken);
+                linkedCts.Token);
 
+            var target = new ItemsLinkTarget(httpContext.Request, _collectionId, new ItemsLinkFormat(_streamBasePath, _outputFormat));
             await StreamFeatureCollectionAsync(
                 httpContext,
                 stream,
@@ -1424,21 +1414,31 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 _projectedProperties,
                 _outputFormat,
                 _effectiveLimit,
-                (hasMore, lastObjectId) => BuildItemsLinks(
-                    new ItemsLinkTarget(httpContext.Request, _collectionId, _streamBasePath, _outputFormat),
-                    new ItemsPagingState
-                    {
-                        Limit = _effectiveLimit,
-                        Offset = _effectiveOffset,
-                        MaxOffset = _maxOffset,
-                        HasMoreResults = hasMore,
-                        NextCursor = CanUseKeysetCursor ? lastObjectId : null,
-                        AfterCursor = AfterCursor
-                    }),
+                (hasMore, lastObjectId) => BuildItemsLinks(target, CreatePostStreamPagingState(hasMore, lastObjectId)),
                 _includeFeatureLinks,
                 _numberMatched,
-                cancellationToken);
+                linkedCts.Token);
         }
+
+        private ItemsPagingState CreatePreStreamPagingState() => new()
+        {
+            Limit = _effectiveLimit,
+            Offset = _effectiveOffset,
+            MaxOffset = _maxOffset,
+            HasMoreResults = _numberMatched is long total && (long)_effectiveOffset + _effectiveLimit < total,
+            CursorContinuationAvailable = CanUseKeysetCursor && _effectiveLimit > 0,
+            AfterCursor = AfterCursor
+        };
+
+        private ItemsPagingState CreatePostStreamPagingState(bool hasMore, long? lastObjectId) => new()
+        {
+            Limit = _effectiveLimit,
+            Offset = _effectiveOffset,
+            MaxOffset = _maxOffset,
+            HasMoreResults = hasMore,
+            NextCursor = CanUseKeysetCursor ? lastObjectId : null,
+            AfterCursor = AfterCursor
+        };
     }
 
     // Cursor-paging streaming result for GML responses.
@@ -1543,7 +1543,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             BuildGmlPagingLinks(
                 httpContext,
-                new ItemsLinkTarget(httpContext.Request, _collectionId, _streamBasePath, MediaTypes.Gml),
+                new ItemsLinkTarget(httpContext.Request, _collectionId, new ItemsLinkFormat(_streamBasePath, MediaTypes.Gml)),
                 new ItemsPagingState { Limit = _effectiveLimit, Offset = _effectiveOffset, MaxOffset = _maxOffset, HasMoreResults = hasMoreResults, NextCursor = CanUseKeysetCursor && buffered.Count > 0 ? buffered[^1].Id : null, AfterCursor = AfterCursor });
 
             await OgcResponseFormatter.StreamGmlFeatureCollectionAsync(

@@ -26,33 +26,34 @@ public static partial class GeoParquetFeatureWriter
             : "NUMERIC";
 
     private static IArrowType MapNumericArrowType(string sqlType)
-        => TryParseNumericPrecisionAndScale(sqlType, out var precision, out var scale)
-            && precision is >= 1 and <= 28
-            && scale >= 0
-            && scale <= precision
-            ? new Decimal128Type(precision, scale)
+        => ParseNumericPrecisionAndScale(sqlType) is { Precision: >= 1 and <= 28 } spec
+            && spec.Scale >= 0
+            && spec.Scale <= spec.Precision
+            ? new Decimal128Type(spec.Precision, spec.Scale)
             : new StringType();
 
-    private static bool TryParseNumericPrecisionAndScale(string sqlType, out int precision, out int scale)
+    private static (int Precision, int Scale)? ParseNumericPrecisionAndScale(string sqlType)
     {
-        precision = 0;
-        scale = 0;
         var open = sqlType.IndexOf('(');
         var close = sqlType.IndexOf(')');
         if (open < 0 || close <= open + 1)
         {
-            return false;
+            return null;
         }
 
         var args = sqlType.AsSpan(open + 1, close - open - 1).Trim();
         var comma = args.IndexOf(',');
         if (comma < 0)
         {
-            return int.TryParse(args, NumberStyles.Integer, CultureInfo.InvariantCulture, out precision);
+            return int.TryParse(args, NumberStyles.Integer, CultureInfo.InvariantCulture, out var wholePrecision)
+                ? (wholePrecision, 0)
+                : null;
         }
 
-        return int.TryParse(args[..comma].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out precision)
-            && int.TryParse(args[(comma + 1)..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out scale);
+        return int.TryParse(args[..comma].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var precision)
+            && int.TryParse(args[(comma + 1)..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var scale)
+            ? (precision, scale)
+            : null;
     }
 
     private static IArrowArray BuildNumericAttributeArray(
@@ -81,7 +82,7 @@ public static partial class GeoParquetFeatureWriter
             return;
         }
 
-        if (!TryConvertToDecimal(value, out var parsed))
+        if (ConvertToDecimal(value) is not { } parsed)
         {
             throw new InvalidOperationException(
                 $"GeoParquet export cannot encode value of type '{value.GetType().Name}' into a DECIMAL column without losing exactness.");
@@ -134,46 +135,25 @@ public static partial class GeoParquetFeatureWriter
         _ => value.ToString() ?? string.Empty
     };
 
-    private static bool TryConvertToDecimal(object value, out decimal result)
+    private static decimal? ConvertToDecimal(object value) => value switch
     {
-        switch (value)
-        {
-            case decimal m:
-                result = m;
-                return true;
-            case long l:
-                result = l;
-                return true;
-            case ulong ul:
-                result = ul;
-                return true;
-            case int i:
-                result = i;
-                return true;
-            case uint u:
-                result = u;
-                return true;
-            case short s:
-                result = s;
-                return true;
-            case ushort us:
-                result = us;
-                return true;
-            case sbyte sb:
-                result = sb;
-                return true;
-            case byte b:
-                result = b;
-                return true;
-            case string text:
-                return decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out result);
-            case JsonElement { ValueKind: JsonValueKind.String } element:
-                return decimal.TryParse(element.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
-            case JsonElement { ValueKind: JsonValueKind.Number } element:
-                return decimal.TryParse(element.GetRawText(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
-            default:
-                result = 0m;
-                return false;
-        }
-    }
+        decimal m => m,
+        long l => l,
+        ulong ul => ul,
+        int i => i,
+        uint u => u,
+        short s => s,
+        ushort us => us,
+        sbyte sb => sb,
+        byte b => b,
+        string text => ParseDecimalText(text),
+        JsonElement { ValueKind: JsonValueKind.String } element => ParseDecimalText(element.GetString()),
+        JsonElement { ValueKind: JsonValueKind.Number } element => ParseDecimalText(element.GetRawText()),
+        _ => null
+    };
+
+    private static decimal? ParseDecimalText(string? text)
+        => decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : null;
 }

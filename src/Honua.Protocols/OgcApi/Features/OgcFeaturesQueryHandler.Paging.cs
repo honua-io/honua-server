@@ -35,11 +35,17 @@ internal sealed partial class OgcFeaturesQueryHandler
                 && !NextCursor.HasValue && !CursorContinuationAvailable;
     }
 
+    private readonly record struct ItemsLinkFormat(string BasePath, string OutputFormat);
+
     private readonly record struct ItemsLinkTarget(
         HttpRequest Request,
         string CollectionId,
-        string BasePath,
-        string OutputFormat);
+        ItemsLinkFormat Format);
+
+    private readonly record struct CursorParseResult(long? Cursor, string? Error)
+    {
+        public bool IsValid => Error is null;
+    }
 
     private readonly record struct ItemsLastObjectIdSource
     {
@@ -58,23 +64,16 @@ internal sealed partial class OgcFeaturesQueryHandler
         => string.IsNullOrWhiteSpace(sortby)
             && resource.FindPrimaryIdField() is { Type: MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger };
 
-    private static bool TryParseCursorParameter(IQueryCollection query, out long? cursor, out string? error)
+    private static CursorParseResult ParseCursorParameter(IQueryCollection query)
     {
-        cursor = null;
-        error = null;
         if (!query.TryGetValue(CursorQueryParameter, out var raw))
         {
-            return true;
+            return new CursorParseResult(null, null);
         }
 
-        if (long.TryParse(raw.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
-        {
-            cursor = parsed;
-            return true;
-        }
-
-        error = "cursor must be a valid integer.";
-        return false;
+        return long.TryParse(raw.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+            ? new CursorParseResult(parsed, null)
+            : new CursorParseResult(null, "cursor must be a valid integer.");
     }
 
     private static long? ResolveLastObjectId(in ItemsLastObjectIdSource source)
@@ -105,38 +104,12 @@ internal sealed partial class OgcFeaturesQueryHandler
     {
         var links = OgcCommonUtilities.BuildFormatLinks(
             target.Request,
-            target.BasePath,
-            target.OutputFormat,
+            target.Format.BasePath,
+            target.Format.OutputFormat,
             OgcFeaturesUtilities.FeatureFormats,
             "Items").ToBuilder();
 
-        if (!paging.AfterCursor.HasValue && paging.Offset > 0)
-        {
-            var prevOffset = Math.Max(0, paging.Offset - paging.Limit);
-            links.Add(Link.Create(
-                href: BuildPagedUrl(target, new ItemsPageCursor(paging.Limit, prevOffset, null)),
-                rel: RelationTypes.Prev,
-                type: target.OutputFormat,
-                title: "Previous page"));
-        }
-
-        var nextOffset = (long)paging.Offset + paging.Limit;
-        if (paging.HasMoreResults && !paging.AfterCursor.HasValue && nextOffset <= paging.MaxOffset)
-        {
-            links.Add(Link.Create(
-                href: BuildPagedUrl(target, new ItemsPageCursor(paging.Limit, (int)nextOffset, null)),
-                rel: RelationTypes.Next,
-                type: target.OutputFormat,
-                title: "Next page"));
-        }
-        else if (paging.ContinuesWithCursor)
-        {
-            links.Add(Link.Create(
-                href: BuildPagedUrl(target, new ItemsPageCursor(paging.Limit, null, paging.NextCursor!.Value)),
-                rel: RelationTypes.Next,
-                type: target.OutputFormat,
-                title: "Next page"));
-        }
+        AddItemsPagingLinks(links, target, paging);
 
         var baseUrl = BaseUrlResolver.GetBaseUrl(target.Request);
         links.Add(Link.Create(
@@ -148,11 +121,65 @@ internal sealed partial class OgcFeaturesQueryHandler
         return links.ToImmutable();
     }
 
+    private static void AddItemsPagingLinks(
+        ImmutableArray<Link>.Builder links,
+        ItemsLinkTarget target,
+        ItemsPagingState paging)
+    {
+        if (!paging.AfterCursor.HasValue && paging.Offset > 0)
+        {
+            var prevOffset = Math.Max(0, paging.Offset - paging.Limit);
+            links.Add(Link.Create(
+                href: BuildPagedUrl(target, new ItemsPageCursor(paging.Limit, prevOffset, null)),
+                rel: RelationTypes.Prev,
+                type: target.Format.OutputFormat,
+                title: "Previous page"));
+        }
+
+        var nextOffset = (long)paging.Offset + paging.Limit;
+        if (paging.HasMoreResults && !paging.AfterCursor.HasValue && nextOffset <= paging.MaxOffset)
+        {
+            links.Add(Link.Create(
+                href: BuildPagedUrl(target, new ItemsPageCursor(paging.Limit, (int)nextOffset, null)),
+                rel: RelationTypes.Next,
+                type: target.Format.OutputFormat,
+                title: "Next page"));
+        }
+        else if (paging.ContinuesWithCursor)
+        {
+            links.Add(Link.Create(
+                href: BuildPagedUrl(target, new ItemsPageCursor(paging.Limit, null, paging.NextCursor!.Value)),
+                rel: RelationTypes.Next,
+                type: target.Format.OutputFormat,
+                title: "Next page"));
+        }
+    }
+
     private static string BuildPagedUrl(ItemsLinkTarget target, ItemsPageCursor paging)
     {
-        var query = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase);
+        var query = CopyNonPagingQueryParameters(target.Request.Query);
+        query["limit"] = paging.Limit.ToString(CultureInfo.InvariantCulture);
+        if (paging.Offset is { } offset)
+        {
+            query["offset"] = offset.ToString(CultureInfo.InvariantCulture);
+        }
+        else if (paging.Cursor is { } cursor)
+        {
+            query[CursorQueryParameter] = cursor.ToString(CultureInfo.InvariantCulture);
+        }
 
-        foreach (var (key, value) in target.Request.Query)
+        if (ResolveFormatQueryValue(target.Format.OutputFormat) is { } formatValue)
+        {
+            query["f"] = formatValue;
+        }
+
+        return QueryHelpers.AddQueryString(target.Format.BasePath, query);
+    }
+
+    private static Dictionary<string, StringValues> CopyNonPagingQueryParameters(IQueryCollection requestQuery)
+    {
+        var query = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in requestQuery)
         {
             if (string.Equals(key, "offset", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(key, CursorQueryParameter, StringComparison.OrdinalIgnoreCase) ||
@@ -168,33 +195,18 @@ internal sealed partial class OgcFeaturesQueryHandler
             }
         }
 
-        query["limit"] = paging.Limit.ToString(CultureInfo.InvariantCulture);
-        if (paging.Offset is { } offset)
-        {
-            query["offset"] = offset.ToString(CultureInfo.InvariantCulture);
-        }
-        else if (paging.Cursor is { } cursor)
-        {
-            query[CursorQueryParameter] = cursor.ToString(CultureInfo.InvariantCulture);
-        }
-
-        var formatValue = target.OutputFormat switch
-        {
-            var format when string.Equals(format, MediaTypes.Json, StringComparison.OrdinalIgnoreCase) => "json",
-            var format when string.Equals(format, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase) => "geojson",
-            var format when string.Equals(format, MediaTypes.Html, StringComparison.OrdinalIgnoreCase) => "html",
-            var format when string.Equals(format, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) => "gml",
-            var format when string.Equals(format, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase) => "csv",
-            _ => null
-        };
-
-        if (!string.IsNullOrWhiteSpace(formatValue))
-        {
-            query["f"] = formatValue;
-        }
-
-        return QueryHelpers.AddQueryString(target.BasePath, query);
+        return query;
     }
+
+    private static string? ResolveFormatQueryValue(string outputFormat) => outputFormat switch
+    {
+        var format when string.Equals(format, MediaTypes.Json, StringComparison.OrdinalIgnoreCase) => "json",
+        var format when string.Equals(format, MediaTypes.GeoJson, StringComparison.OrdinalIgnoreCase) => "geojson",
+        var format when string.Equals(format, MediaTypes.Html, StringComparison.OrdinalIgnoreCase) => "html",
+        var format when string.Equals(format, MediaTypes.Gml, StringComparison.OrdinalIgnoreCase) => "gml",
+        var format when string.Equals(format, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase) => "csv",
+        _ => null
+    };
 
     private static ImmutableArray<Link> BuildResponseItemsLinks(
         HttpContext httpContext,

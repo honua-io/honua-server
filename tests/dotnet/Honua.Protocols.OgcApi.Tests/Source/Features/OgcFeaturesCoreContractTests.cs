@@ -174,59 +174,79 @@ public sealed class OgcFeaturesCoreContractTests : IAsyncLifetime
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_StreamingGmlCursorAndSortedJsonCap_PreserveHeaderAndOmitNumberMatched()
     {
-        var insertedIds = new List<long>();
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        var insertedIds = await InsertStreamingTestRowsAsync(connection);
         try
         {
-            await using (var insert = connection.CreateCommand())
-            {
-                insert.CommandText = """
-                    INSERT INTO features (layer_id, geometry, attributes)
-                    SELECT 0, NULL, jsonb_build_object('name', 'stream-row-' || g)
-                    FROM generate_series(1, 205) AS g
-                    RETURNING objectid;
-                    """;
-                await using var reader = await insert.ExecuteReaderAsync();
-                while (await reader.ReadAsync())
-                {
-                    insertedIds.Add(reader.GetInt64(0));
-                }
-            }
-
-            using var gmlResponse = await _fixture.Client.GetAsync(
-                $"/ogc/features/collections/{TestLayerId}/items?f=gml&limit=201&cursor=1");
-            var gmlBody = await gmlResponse.Content.ReadAsStringAsync();
-            gmlResponse.StatusCode.Should().Be(HttpStatusCode.OK, gmlBody);
-            gmlBody.Should().NotContain("numberMatched=");
-            gmlResponse.Headers.TryGetValues("Link", out var gmlLinks).Should().BeTrue();
-            gmlLinks!.Should().Contain(link => link.Contains("rel=\"next\"") && link.Contains("cursor="));
-
-            using var jsonCursorResponse = await _fixture.Client.GetAsync(
-                $"/ogc/features/collections/{TestLayerId}/items?f=json&limit=201&offset=1");
-            jsonCursorResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-            jsonCursorResponse.Headers.Contains(OgcFeaturesQueryHandler.OffsetCapHeader).Should().BeFalse();
-            using var jsonCursorDoc = JsonDocument.Parse(await jsonCursorResponse.Content.ReadAsStringAsync());
-            jsonCursorDoc.RootElement.GetProperty("links").EnumerateArray()
-                .Any(link => link.GetProperty("rel").GetString() == "next"
-                    && link.GetProperty("href").GetString()!.Contains("cursor=", StringComparison.Ordinal))
-                .Should().BeTrue();
-
-            using var jsonResponse = await _fixture.Client.GetAsync(
-                $"/ogc/features/collections/{TestLayerId}/items?f=json&limit=201&offset=1&sortby=name");
-            jsonResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-            jsonResponse.Headers.TryGetValues(OgcFeaturesQueryHandler.OffsetCapHeader, out var values).Should().BeTrue();
-            values!.Single().Should().Contain("Limits:Query:MaxOffset=1");
+            await AssertStreamingGmlCursorResponseAsync();
+            await AssertStreamingJsonCursorAndSortedCapResponsesAsync();
         }
         finally
         {
-            if (insertedIds.Count > 0)
-            {
-                await using var delete = connection.CreateCommand();
-                delete.CommandText = "DELETE FROM features WHERE layer_id = 0 AND objectid = ANY(@ids);";
-                delete.Parameters.AddWithValue("ids", insertedIds.ToArray());
-                await delete.ExecuteNonQueryAsync();
-            }
+            await DeleteStreamingTestRowsAsync(connection, insertedIds);
         }
+    }
+
+    private static async Task<List<long>> InsertStreamingTestRowsAsync(Npgsql.NpgsqlConnection connection)
+    {
+        var insertedIds = new List<long>();
+        await using var insert = connection.CreateCommand();
+        insert.CommandText = """
+            INSERT INTO features (layer_id, geometry, attributes)
+            SELECT 0, NULL, jsonb_build_object('name', 'stream-row-' || g)
+            FROM generate_series(1, 205) AS g
+            RETURNING objectid;
+            """;
+        await using var reader = await insert.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            insertedIds.Add(reader.GetInt64(0));
+        }
+
+        return insertedIds;
+    }
+
+    private static async Task DeleteStreamingTestRowsAsync(Npgsql.NpgsqlConnection connection, List<long> insertedIds)
+    {
+        if (insertedIds.Count == 0)
+        {
+            return;
+        }
+
+        await using var delete = connection.CreateCommand();
+        delete.CommandText = "DELETE FROM features WHERE layer_id = 0 AND objectid = ANY(@ids);";
+        delete.Parameters.AddWithValue("ids", insertedIds.ToArray());
+        await delete.ExecuteNonQueryAsync();
+    }
+
+    private async Task AssertStreamingGmlCursorResponseAsync()
+    {
+        using var gmlResponse = await _fixture.Client.GetAsync(
+            $"/ogc/features/collections/{TestLayerId}/items?f=gml&limit=201&cursor=1");
+        var gmlBody = await gmlResponse.Content.ReadAsStringAsync();
+        gmlResponse.StatusCode.Should().Be(HttpStatusCode.OK, gmlBody);
+        gmlBody.Should().NotContain("numberMatched=");
+        gmlResponse.Headers.TryGetValues("Link", out var gmlLinks).Should().BeTrue();
+        gmlLinks!.Should().Contain(link => link.Contains("rel=\"next\"") && link.Contains("cursor="));
+    }
+
+    private async Task AssertStreamingJsonCursorAndSortedCapResponsesAsync()
+    {
+        using var jsonCursorResponse = await _fixture.Client.GetAsync(
+            $"/ogc/features/collections/{TestLayerId}/items?f=json&limit=201&offset=1");
+        jsonCursorResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        jsonCursorResponse.Headers.Contains(OgcFeaturesQueryHandler.OffsetCapHeader).Should().BeFalse();
+        using var jsonCursorDoc = JsonDocument.Parse(await jsonCursorResponse.Content.ReadAsStringAsync());
+        jsonCursorDoc.RootElement.GetProperty("links").EnumerateArray()
+            .Any(link => link.GetProperty("rel").GetString() == "next"
+                && link.GetProperty("href").GetString()!.Contains("cursor=", StringComparison.Ordinal))
+            .Should().BeTrue();
+
+        using var jsonResponse = await _fixture.Client.GetAsync(
+            $"/ogc/features/collections/{TestLayerId}/items?f=json&limit=201&offset=1&sortby=name");
+        jsonResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        jsonResponse.Headers.TryGetValues(OgcFeaturesQueryHandler.OffsetCapHeader, out var values).Should().BeTrue();
+        values!.Single().Should().Contain("Limits:Query:MaxOffset=1");
     }
 
     private async Task<string[]> GetReturnedFeatureIdsAsync(string requestUri)
