@@ -446,7 +446,7 @@ for(const failure of ['upload','package-size','deadline'])test(`requireRestore r
 test('the server test producer fails when a selected shard needs an output it could not publish',async()=>{
  const workflow=await readFile(path.resolve(import.meta.dirname,'../../workflows/pr-gate.yml'),'utf8');
  const producer=workflow.split('  server-test-producer:\n')[1].split('  pr-gate:\n')[0];
- assert.match(producer,/require-restore: \$\{\{ steps\.server-producer-plan\.outputs\.shards-consume-server-tests \}\}/);
+ assert.ok(producer.includes("require-restore: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && steps.server-producer-plan.outputs.shards-consume-server-tests == 'true' }}"));
 });
 
 test('pr-gate affected shards configure require-restore and setup budget',async()=>{

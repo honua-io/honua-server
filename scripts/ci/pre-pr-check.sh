@@ -1174,7 +1174,7 @@ else
         run_one_shard() {
             local shard_name="$1"
             local safe="${shard_name//[^A-Za-z0-9_]/_}"
-            local shard_json log_name filter max_cpu_count test_timeout_minutes csproj
+            local shard_json log_name filter max_cpu_count test_timeout_minutes csproj exclude_fast
             shard_json="$(resolved_shard_json "${shard_name}")"
             if [[ -z "${shard_json}" ]]; then
                 echo "unknown" > "${SHARD_STATUS_DIR}/${safe}.status"
