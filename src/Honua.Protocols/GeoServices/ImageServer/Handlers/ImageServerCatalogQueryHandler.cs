@@ -367,14 +367,14 @@ internal sealed class ImageServerCatalogQueryHandler
         // Precedence: explicit inSR, then the geometry's embedded spatialReference.
         var filterSrid = inSrid ?? envelope.Srid;
 
-        // Decide envelope-only vs exact. An envelope-shaped geometry (or an explicit
-        // envelope-intersects relationship) is a windowing request that reduces to the bbox test, so
-        // it stays envelope-only. Any other geometry with an explicit relationship carries the exact
-        // WKB so the provider applies ST_Intersects/ST_Contains/ST_Within/ST_Overlaps.
+        // Decide envelope-only vs exact. An explicit envelope-intersects request or an intersects
+        // check against an envelope-shaped geometry stays bbox-only; any other relationship
+        // converts the geometry to WKB so the provider applies the exact predicate.
         var relation = MapSpatialRelation(spatialRelRaw);
+        var useEnvelopeOnly = relation == RasterCatalogSpatialRelation.EnvelopeIntersects ||
+            (relation == RasterCatalogSpatialRelation.Intersects && IsEnvelopeShaped(normalizedGeometry));
         byte[]? exactGeometry = null;
-        if (relation != RasterCatalogSpatialRelation.EnvelopeIntersects &&
-            !IsEnvelopeShaped(normalizedGeometry))
+        if (!useEnvelopeOnly)
         {
             if (!TryConvertGeometryToWkb(normalizedGeometry, filterSrid, maxCurveVertices, out exactGeometry, out var wkbError))
             {

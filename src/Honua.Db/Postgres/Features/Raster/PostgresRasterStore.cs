@@ -397,8 +397,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
     private static string ExactSpatialPredicateSql(RasterCatalogSpatialRelation relation) => relation switch
     {
-        RasterCatalogSpatialRelation.Contains => "ST_Contains(rd.envelope, fs.geom)",
-        RasterCatalogSpatialRelation.Within => "ST_Within(rd.envelope, fs.geom)",
+        RasterCatalogSpatialRelation.Contains => "ST_Contains(fs.geom, rd.envelope)",
+        RasterCatalogSpatialRelation.Within => "ST_Within(fs.geom, rd.envelope)",
         RasterCatalogSpatialRelation.Overlaps => "ST_Overlaps(rd.envelope, fs.geom)",
         _ => "ST_Intersects(rd.envelope, fs.geom)",
     };
