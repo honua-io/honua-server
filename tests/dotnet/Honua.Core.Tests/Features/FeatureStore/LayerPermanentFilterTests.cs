@@ -251,7 +251,9 @@ public sealed class LayerPermanentFilterTests
         {
             Expression = "status = 'active'",
             Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
-        }) with { LayerIndex = 3 };
+        })
+        with
+        { LayerIndex = 3 };
         var stacCollection = CreateLayer("pub-stac-1", "res-1", filter: null) with
         {
             LayerIndex = 3,
@@ -292,7 +294,7 @@ public sealed class LayerPermanentFilterTests
         MetadataV2PermanentFilter active = new() { Expression = "status = 'active'" };
         MetadataV2PermanentFilter open = new() { Expression = "status = 'open'" };
         var resource = CreateResource("res-1", filter: null);
-        MetadataV2Layer Listed(string id, int index, MetadataV2PermanentFilter filter, bool inStac) => CreateLayer(id, "res-1", filter) with
+        static MetadataV2Layer Listed(string id, int index, MetadataV2PermanentFilter filter, bool inStac) => CreateLayer(id, "res-1", filter) with
         {
             LayerIndex = index,
             PublicationType = inStac ? MetadataV2LayerType.StacCollection : MetadataV2LayerType.OgcCollection,
