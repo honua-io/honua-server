@@ -11,10 +11,11 @@ namespace Honua.Server.Features.ControlPlane.Remediation;
 
 internal sealed class StuckJobRequeueRemediationCandidate(
     IJobQueue jobQueue,
-    AutoRemediationGuard guard)
+    AutoRemediationGuard guard,
+    AutoRemediationBudgetTracker? budget = null)
 {
     internal const string ActionName = "ops.remediate.stuck_job_requeue";
-    private readonly AutoRemediationBudgetTracker _budget = new();
+    private readonly AutoRemediationBudgetTracker _budget = budget ?? new AutoRemediationBudgetTracker();
 
     public async Task<AutoRemediationOutcome> TryRemediateAsync(
         ExecutionJobRecord? job,
@@ -125,11 +126,12 @@ internal sealed class StuckJobRequeueRemediationCandidate(
 internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
     IAlertDispatchHealth alertHealth,
     IAlertDispatchStore dispatchStore,
-    AutoRemediationGuard guard)
+    AutoRemediationGuard guard,
+    AutoRemediationBudgetTracker? budget = null)
 {
     internal const string ActionName = "ops.remediate.alert_dispatch_drain";
     private const string TargetId = "alert-dispatch-dead-letters";
-    private readonly AutoRemediationBudgetTracker _budget = new();
+    private readonly AutoRemediationBudgetTracker _budget = budget ?? new AutoRemediationBudgetTracker();
 
     public async Task<AutoRemediationOutcome> TryRemediateAsync(CancellationToken cancellationToken = default)
     {
