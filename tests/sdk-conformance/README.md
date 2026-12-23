@@ -139,9 +139,9 @@ Two details of offline sync:
 
 Point the SDK at the proxy. It forwards everything until a test arms a fault on the control port:
 
-```bash
-curl -X POST "$PROXY_CONTROL_URL/faults" \
-  -d '{"id": "lost", "kind": "drop-response", "times": 1, "match": {"method": "POST", "path": "/applyEdits$"}}'
+```python
+fault = {"id": "lost", "kind": "drop-response", "times": 1, "match": {"method": "POST", "path": "/applyEdits$"}}
+urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).encode())
 ```
 
 | Kind | What the client sees | Parameters |
