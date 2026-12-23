@@ -706,30 +706,39 @@ def maps_service() -> None:
     cell.primary_request_url = target + "/map"
 
     def open_map(label: str = "anonymous", collection: str = "2000") -> tuple[QgsRasterLayer, list[str]]:
+        import os
+
         from osgeo import gdal
         header_file = None
-        if label != "anonymous":
-            import tempfile
-
-            from rosterenv import (
-                EXPIRED_BEARER,
-                WRONG_API_KEY,
-                api_key_headers,
-                bearer_headers,
-            )
-            headers = {"api-key": api_key_headers(), "oidc-bearer": bearer_headers(),
-                       "wrong-api-key": WRONG_API_KEY, "expired-bearer": EXPIRED_BEARER}[label]
-            handle = tempfile.NamedTemporaryFile("w", delete=False, suffix=".headers")
-            handle.write("".join(f"{k}: {v}\n" for k, v in headers.items()))
-            handle.close()
-            header_file = handle.name
-        gdal.SetConfigOption("GDAL_HTTP_HEADER_FILE", header_file)
         try:
+            if label != "anonymous":
+                import tempfile
+
+                from rosterenv import (
+                    EXPIRED_BEARER,
+                    WRONG_API_KEY,
+                    api_key_headers,
+                    bearer_headers,
+                )
+                headers = {"api-key": api_key_headers(), "oidc-bearer": bearer_headers(),
+                           "wrong-api-key": WRONG_API_KEY, "expired-bearer": EXPIRED_BEARER}[label]
+                handle = tempfile.NamedTemporaryFile("w", delete=False, suffix=".headers")
+                header_file = handle.name
+                try:
+                    handle.write("".join(f"{k}: {v}\n" for k, v in headers.items()))
+                finally:
+                    handle.close()
+            gdal.SetConfigOption("GDAL_HTTP_HEADER_FILE", header_file)
             with qgiskit.recording() as recorder:
                 layer = QgsRasterLayer("OGCAPI:" + MAPS + f"/collections/{collection}", "map", "gdal")
             return layer, recorder.gdal_fetched
         finally:
             gdal.SetConfigOption("GDAL_HTTP_HEADER_FILE", None)
+            if header_file:
+                try:
+                    os.unlink(header_file)
+                except FileNotFoundError:
+                    pass
 
     with cell.check("positive", "open the collection map through QGIS's GDAL OGCAPI provider and render it") as c:
         layer, fetched = open_map()

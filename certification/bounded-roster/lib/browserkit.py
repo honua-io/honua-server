@@ -19,11 +19,19 @@ CHROMIUM_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ig
 _MAP_SCRIPT = """
 async ({style, center, zoom, headers, probes, terrain, timeout}) => {
   const errors = [];
+  const shouldAttachHeaders = (url) => {
+    if (!headers) return false;
+    try {
+      const parsed = new URL(url, location.href);
+      return parsed.origin === location.origin && !parsed.pathname.startsWith('/__roster/');
+    } catch {
+      return false;
+    }
+  };
   const map = new maplibregl.Map({
     container: 'map', style, center, zoom, fadeDuration: 0,
     canvasContextAttributes: {preserveDrawingBuffer: true}, preserveDrawingBuffer: true,
-    transformRequest: (url) => (headers && url.startsWith(location.origin) && !url.includes('/__roster/'))
-      ? {url, headers} : {url},
+    transformRequest: (url) => shouldAttachHeaders(url) ? {url, headers} : {url},
   });
   map.on('error', (event) => errors.push({
     status: event.error && event.error.status, message: String(event.error && event.error.message),
