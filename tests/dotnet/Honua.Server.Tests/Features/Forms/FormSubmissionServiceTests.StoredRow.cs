@@ -61,9 +61,12 @@ public sealed partial class FormSubmissionServiceTests
         using var requestServices = CreateRequestServices(new RecordingStoredRowHooks());
         var store = new FakeFormPackageStore(allowedOperations: [FormSubmissionOperations.Update]);
         var writer = new FakeFeatureWriter { Result = UpdateLostToConcurrentWrite };
-        var reader = ReaderHoldingTheStoredRow();
+        var reader = Substitute.For<IFeatureReader>();
         reader.QueryAsync(TargetLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(StoredRow("first-writer"), QueryResult<Feature>.Create(0, []));
+        // The row is there when each attempt starts and gone when the second one reads it for the edit gate.
+        var stored = Feature.Create(StoredFeatureId, null, ImmutableDictionary<string, object?>.Empty);
+        reader.GetAsync(TargetLayerId, StoredFeatureId, Arg.Any<CancellationToken>()).Returns(stored, stored, (Feature?)null);
         var service = CreateService(store, writer, new() { FeatureReader = reader });
         var submission = CreateSubmission("race-deleted", FormSubmissionOperations.Update, targetFeatureId: StoredFeatureId);
 
