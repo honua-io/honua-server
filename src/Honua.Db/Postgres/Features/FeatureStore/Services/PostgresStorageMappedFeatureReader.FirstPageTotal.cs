@@ -203,7 +203,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             if (session.TotalBasis is { } basis)
             {
                 await session.DisposeQueryAsync().ConfigureAwait(false);
-                await RememberTableTotalAsync(connection, (basis, session.MatchedTotal.GetValueOrDefault()), cancellationToken)
+                await RememberTableTotalAsync(
+                    connection, new CountedTable(basis, session.MatchedTotal.GetValueOrDefault()), cancellationToken)
                     .ConfigureAwait(false);
             }
 

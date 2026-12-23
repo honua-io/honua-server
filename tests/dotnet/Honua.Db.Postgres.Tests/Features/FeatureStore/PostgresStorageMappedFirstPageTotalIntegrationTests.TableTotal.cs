@@ -80,7 +80,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     {
         await SeedManyPointsAsync();
         var reader = CreateReader("points", Reads.OnePass);
-        await ReadUntilRememberedAsync("points", () => reader.CountAsync(1, new FeatureQuery()));
+        (await ReadUntilRememberedAsync("points", () => reader.CountAsync(1, new FeatureQuery()))).Should().NotBeNull();
         await PlantRememberedTotalAsync("points");
 
         await fixture.ExecuteAsync(change switch
@@ -137,9 +137,10 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await SeedManyPointsAsync();
         var reader = CreateReader("points", Reads.OnePass);
 
-        await PlantRememberedTotalAsync("points", backendOffset: 1);
+        var total = await ReadUnderThePlantedSnapshotAsync(
+            "points", () => reader.CountAsync(1, new FeatureQuery()), backendOffset: 1);
 
-        (await reader.CountAsync(1, new FeatureQuery())).Should().Be(ManyPoints);
+        total.Should().Be(ManyPoints);
     }
 
     [IntegrationTest]
@@ -147,39 +148,42 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     {
         await SeedManyPointsAsync();
         var reader = CreateReader("points", Reads.OnePass);
-        await PlantRememberedTotalAsync("points");
 
-        long total;
-        using (new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
+        var total = await ReadUnderThePlantedSnapshotAsync("points", async () =>
         {
-            total = await reader.CountAsync(1, new FeatureQuery());
-        }
+            using var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
+            return await reader.CountAsync(1, new FeatureQuery());
+        });
 
         total.Should().Be(ManyPoints);
     }
 
     [IntegrationTest]
-    public async Task TableTotalStatement_InATransactionThatWrote_CountsItsOwnRows()
+    public async Task CountAsync_WholeLargeTable_CanStillScanInParallel()
     {
         await SeedManyPointsAsync();
-        await ReadUntilRememberedAsync("points", () => CreateReader("points", Reads.OnePass).CountAsync(1, new FeatureQuery()));
+        await CreateReader("points", Reads.OnePass).CountAsync(1, new FeatureQuery());
         var statement = (await PreparedStatementsAsync()).Single(sql => IsSeparateCount(sql));
         await using var connection = await _source.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
-        await using (var insert = new NpgsqlCommand(
-            $"INSERT INTO {_schema}.points (id, name) VALUES (5000000, 'mine');", connection, transaction))
+        await using (var settings = new NpgsqlCommand(
+            "SET LOCAL parallel_setup_cost = 0; SET LOCAL parallel_tuple_cost = 0; SET LOCAL min_parallel_table_scan_size = 0;",
+            connection, transaction))
         {
-            await insert.ExecuteNonQueryAsync();
+            await settings.ExecuteNonQueryAsync();
         }
 
-        await PlantTotalAsync(QualifiedName("points"), connection, transaction);
-        await using var count = new NpgsqlCommand(statement, connection, transaction);
-        count.Parameters.AddWithValue(QualifiedName("points"));
-        await using var totals = await count.ExecuteReaderAsync();
-        (await totals.ReadAsync()).Should().BeTrue();
+        var plan = new List<string>();
+        await using (var explain = new NpgsqlCommand($"EXPLAIN {statement}", connection, transaction))
+        await using (var lines = await explain.ExecuteReaderAsync())
+        {
+            while (await lines.ReadAsync())
+            {
+                plan.Add(lines.GetString(0));
+            }
+        }
 
-        totals.GetInt64(0).Should().Be(ManyPoints + 1);
-        totals.IsDBNull(1).Should().BeTrue("a transaction that wrote cannot describe what it saw by its snapshot");
+        plan.Should().Contain(line => line.Contains("Gather", StringComparison.Ordinal));
     }
 
     [IntegrationTest]
@@ -187,9 +191,9 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     {
         await SeedManyPointsAsync();
         var reader = CreateReader("points", Reads.OnePass);
-        await PlantRememberedTotalAsync("points");
 
-        var filtered = await reader.CountAsync(1, new FeatureQuery { Where = "id <= 10" });
+        var filtered = await ReadUnderThePlantedSnapshotAsync(
+            "points", () => reader.CountAsync(1, new FeatureQuery { Where = "id <= 10" }));
 
         filtered.Should().Be(10);
     }
@@ -291,6 +295,33 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         command.Parameters.AddWithValue(backendOffset);
         command.Parameters.AddWithValue(PlantedTotal);
         await command.ExecuteNonQueryAsync();
+    }
+
+    // A read proves a guard only if the planted total was still current when it ran.
+    private async Task<long?> ReadUnderThePlantedSnapshotAsync(string table, Func<Task<long>> readTotal, int backendOffset = 0)
+    {
+        for (var attempt = 0; attempt < Attempts; attempt++)
+        {
+            await PlantRememberedTotalAsync(table, backendOffset);
+            var planted = await RememberedTotalAsync(table);
+            var total = await readTotal();
+            if (planted == await CurrentlyPlantableTotalAsync(backendOffset))
+            {
+                return total;
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<string?> CurrentlyPlantableTotalAsync(int backendOffset)
+    {
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT (pg_backend_pid() + $1)::text || ' ' || pg_current_snapshot()::text || ' ' || $2::text", connection);
+        command.Parameters.AddWithValue(backendOffset);
+        command.Parameters.AddWithValue(PlantedTotal);
+        return await command.ExecuteScalarAsync() as string;
     }
 
     private async Task<bool> ReadsPlantedTotalAsync(string table, Func<Task<long>> readTotal)

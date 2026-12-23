@@ -6,6 +6,7 @@ using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -24,8 +25,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // rows are stored elsewhere, such as the local shell of a distributed table, also stays below it.
     internal const int MinRememberedTableBytes = 256 * 1024;
 
+    private const string TableTotalSetting = "honua.table_total_";
+
+    // A session whose transaction has written sees rows its snapshot does not describe.
     private const string RememberTableTotalSql =
-        "SELECT pg_catalog.set_config(pg_catalog.concat('honua.table_total_', pg_catalog.to_regclass($1)::pg_catalog.oid), $2, false)";
+        $"SELECT pg_catalog.set_config(pg_catalog.concat('{TableTotalSetting}', $1::pg_catalog.oid), $2, false) " +
+        "WHERE pg_catalog.pg_current_xact_id_if_assigned() IS NULL";
 
     private static readonly TimeSpan CountedSnapshotLifetime = TimeSpan.FromMinutes(5);
 
@@ -33,6 +38,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // before saw the same snapshot, so a database that commits between requests never pays for the
     // command that stores it.
     private static readonly ConcurrentDictionary<string, CountedSnapshot> CountedSnapshots = new(StringComparer.Ordinal);
+
+    private readonly record struct CountedTable(string? Basis, long Total);
 
     private readonly record struct CountedSnapshot
     {
@@ -50,7 +57,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // The source and filter builders themselves decide, so nothing they add can be counted as the whole table.
     private bool CountsWholeTable(SqlBuilder sql, FeatureQuery query)
     {
-        if (!sql.ReusesTableTotal)
+        if (!sql.ReusesTableTotal || query.SpatialFilter is not null || !HasOnlySpatialPredicate(query))
         {
             return false;
         }
@@ -59,66 +66,75 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return BuildFeatureSource(query, probe) == _qualifiedTableName && BuildFilterConditions(probe, query) is [] or ["TRUE"];
     }
 
-    private string TableOid(SqlBuilder sql) =>
-        $"pg_catalog.to_regclass({sql.TableParameter(_qualifiedTableName)})::pg_catalog.oid";
+    // Bound with the counted relation when the statement is analysed, so both always name one table.
+    private string TableOid => $"'{_qualifiedTableName.Replace("'", "''", StringComparison.Ordinal)}'::pg_catalog.regclass::pg_catalog.oid";
 
     // Null unless this session counted the table under the snapshot of the running statement.
-    // A transaction that has written sees rows its snapshot does not describe.
-    private string RememberedTableTotalSql(SqlBuilder sql) => $"""
+    // Only functions that leave the scan free to run in parallel belong here.
+    private string RememberedTableTotalSql => $"""
         (SELECT CASE
             WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
              AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
-             AND pg_catalog.pg_current_xact_id_if_assigned() IS NULL
             THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
-         FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('honua.table_total_', {TableOid(sql)}), true) AS total) AS remembered)
+         FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('{TableTotalSetting}', {TableOid}), true) AS total) AS remembered)
         """;
 
     // PostgreSQL scans only when the session has no total for this snapshot.
     private void AppendTableTotal(SqlBuilder sql)
     {
         sql.Append(CultureInfo.InvariantCulture,
-            $"SELECT COALESCE({RememberedTableTotalSql(sql)}, (SELECT COUNT(*)::bigint FROM {_qualifiedTableName}))");
+            $"SELECT COALESCE({RememberedTableTotalSql}, (SELECT COUNT(*)::bigint FROM {_qualifiedTableName}))");
         sql.ReadsTableTotal = true;
     }
 
-    // Names the backend and snapshot of a fresh scan. Null when the total was remembered, and when
-    // the snapshot does not decide the rows: children or row security, storage with its own
-    // visibility rules, a standby (whose snapshot text omits running transactions) or a writing transaction.
+    // Names the table, backend and snapshot of a fresh scan. Null when the total was remembered, and
+    // when the snapshot does not decide the rows: children or row security, storage with its own
+    // visibility rules, or a standby (whose snapshot text omits running transactions).
     private void AppendTotalBasis(SqlBuilder sql)
     {
         sql.Append(CultureInfo.InvariantCulture, $"""
             , (SELECT CASE
                 WHEN EXISTS (
                         SELECT FROM pg_catalog.pg_class r JOIN pg_catalog.pg_am storage ON storage.oid = r.relam
-                        WHERE r.oid = {TableOid(sql)}
+                        WHERE r.oid = {TableOid}
                           AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
                           AND storage.amname = 'heap'
                           AND pg_catalog.pg_relation_size(r.oid::pg_catalog.regclass) >= {MinRememberedTableBytes})
                  AND NOT pg_catalog.pg_is_in_recovery()
-                 AND pg_catalog.pg_current_xact_id_if_assigned() IS NULL
-                 AND {RememberedTableTotalSql(sql)} IS NULL
-                THEN pg_catalog.concat(pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS {TotalBasisColumn}
+                 AND {RememberedTableTotalSql} IS NULL
+                THEN pg_catalog.concat({TableOid}, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS {TotalBasisColumn}
             """);
         sql.ProjectsTotalBasis = true;
     }
 
+    // The total is already known, so failing to remember it must not fail the read.
     private async Task RememberTableTotalAsync(
-        NpgsqlConnectionLease connection, (string? Basis, long Total) counted, CancellationToken cancellationToken)
+        NpgsqlConnectionLease connection, CountedTable counted, CancellationToken cancellationToken)
     {
-        if (counted.Basis is not { } basis || !SawSameSnapshotBefore(basis))
+        if (counted.Basis is not { } basis || basis.Split(' ', 2) is not [var table, var session] || !SawSameSnapshotBefore(session))
         {
             return;
         }
 
-        await using var command = new NpgsqlCommand(RememberTableTotalSql, connection.Connection);
-        command.Parameters.AddWithValue(_qualifiedTableName);
-        command.Parameters.AddWithValue(string.Create(CultureInfo.InvariantCulture, $"{basis} {counted.Total}"));
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var command = new NpgsqlCommand(RememberTableTotalSql, connection.Connection);
+            command.Parameters.AddWithValue(uint.Parse(table, CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue(string.Create(CultureInfo.InvariantCulture, $"{session} {counted.Total}"));
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (NpgsqlException error) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogTableTotalNotRemembered(_logger, error, _qualifiedTableName);
+        }
     }
 
-    private bool SawSameSnapshotBefore(string basis)
+    [LoggerMessage(Level = LogLevel.Debug, Message = "The total of {Table} was not remembered on its database session.")]
+    private static partial void LogTableTotalNotRemembered(ILogger logger, Exception error, string table);
+
+    private bool SawSameSnapshotBefore(string session)
     {
-        var snapshot = basis[(basis.IndexOf(' ', StringComparison.Ordinal) + 1)..];
+        var snapshot = session[(session.IndexOf(' ', StringComparison.Ordinal) + 1)..];
         var table = string.Create(CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}");
         var seen = CountedSnapshots.TryGetValue(table, out var counted) && counted.Snapshot == snapshot;
         CountedSnapshots[table] = new CountedSnapshot { Snapshot = snapshot, SeenAt = Environment.TickCount64 };
@@ -129,7 +145,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private async Task<long> ReadTableTotalAsync(
         NpgsqlConnectionLease connection, CachedPlanReadRequest request, CancellationToken cancellationToken)
     {
-        (string? Basis, long Total) counted;
+        CountedTable counted;
         await using (var owned = await ExecuteReaderWithPlanHealAsync(request, cancellationToken).ConfigureAwait(false))
         {
             var reader = owned.Reader;
@@ -138,7 +154,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 throw new InvalidOperationException("The table total returned no row.");
             }
 
-            counted = (reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt64(0));
+            counted = new CountedTable(reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetInt64(0));
         }
 
         await RememberTableTotalAsync(connection, counted, cancellationToken).ConfigureAwait(false);

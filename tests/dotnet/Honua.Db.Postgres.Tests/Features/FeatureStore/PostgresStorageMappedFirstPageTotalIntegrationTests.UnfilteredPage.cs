@@ -90,7 +90,6 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await using var connection = await _source.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, connection);
         command.Parameters.AddWithValue(limit);
-        command.Parameters.AddWithValue($"{_schema}.points");
         command.Parameters.AddWithValue(limit);
         using var plan = JsonDocument.Parse((string)(await command.ExecuteScalarAsync())!);
         var count = FindAggregates(plan.RootElement[0].GetProperty("Plan")).Single();

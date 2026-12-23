@@ -7,9 +7,9 @@ using Npgsql;
 namespace Honua.Db.Postgres.Features.Infrastructure;
 
 // Whether what a database session holds is still there when the pool next hands that session out.
-// That is so for the long-lived pooled sessions that also keep their prepared statements. It is not
-// for multiplexed, unpooled or reset-on-return sessions, nor in the role-defaults mode, which leaves
-// sessions free of state so that a connection proxy can share them.
+// That is so for the long-lived pooled sessions that also keep their prepared statements, and not
+// for multiplexed, unpooled or reset-on-return sessions. A source that prepares no statements, as
+// one behind a connection proxy does by default, is left free of session state as well.
 internal static class PooledSessionState
 {
     // Keyed by the data source's own string instance, so no copy of a credential outlives its pool.
