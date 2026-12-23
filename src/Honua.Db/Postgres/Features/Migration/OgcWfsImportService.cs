@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http.Headers;
@@ -25,6 +26,7 @@ using Honua.Core.Features.FileImport.Services;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.Db.Postgres.Features.Geometry;
+using Honua.Db.Postgres.Features.Geoprocessing;
 
 namespace Honua.Db.Postgres.Features.Migration;
 
@@ -154,6 +156,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var skipped = 0;
         string? targetFailure = null;
         string? targetFailureCode = null;
+        var tableNames = WfsTargetTableNames.ByFeatureType(
+            SelectResources(inventory, requestedFeatureTypes: null).Resources.Select(resource => resource.Name));
 
         foreach (var resource in selectedResources)
         {
@@ -172,8 +176,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 continue;
             }
 
-            var tableName = BuildTableName(resource.Name);
-            var srid = ResolveSrid(resource, request.TargetSrid);
+            var tableName = tableNames[resource.Name];
+            var srid = request.TargetSrid is > 0 ? request.TargetSrid.Value : ResolveSourceSrid(resource);
 
             if (request.DryRun)
             {
@@ -295,67 +299,48 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var classification = MigrationFidelityAutomationStatuses.Automated;
 
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        // An overwrite holds a session advisory lock. On Lambda it runs on an unpooled connection,
+        // The import holds a session advisory lock. On Lambda it runs on an unpooled connection,
         // so closing it ends the RDS Proxy-pinned session.
-        await using var session = request.OverwriteExisting
-            ? await _sessionLockConnections
-                .OpenAsync(lease, cancellationToken, hasCallerTransaction: lease.Transaction is not null)
-                .ConfigureAwait(false)
-            : new PostgresSessionLockConnections.SessionConnection(lease.Connection, owned: false);
+        await using var session = await _sessionLockConnections
+            .OpenAsync(lease, cancellationToken, hasCallerTransaction: lease.Transaction is not null)
+            .ConfigureAwait(false);
         var connection = session.Connection;
 
         await EnsureSchemaAsync(connection, targetSchema, cancellationToken).ConfigureAwait(false);
 
-        var targetExists = await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false);
-        if (!request.OverwriteExisting && targetExists)
-        {
-            perTypeWarnings.Add("Target table already exists; idempotent re-run skipped data copy. Use overwriteExisting=true to recreate.");
-            Log.IdempotentSkip(_logger, targetSchema, tableName);
-            return new OgcWfsImportedFeatureType
-            {
-                SourceName = resource.Name,
-                TargetSchema = targetSchema,
-                TargetTable = tableName,
-                GeometryType = resource.GeometryType,
-                Srid = srid,
-                FeaturesCopied = 0,
-                FeaturesFailed = 0,
-                Classification = classification,
-                Warnings = [.. perTypeWarnings]
-            };
-        }
-
         var fields = resource.Fields
             .Where(field => !IsGeometryField(field))
             .ToArray();
-        var loadTableName = request.OverwriteExisting
-            ? BuildStagingTableName(tableName)
-            : tableName;
-
-        var stagingPromoted = false;
-        var overwriteLockAcquired = false;
-        var tableIsPartial = false;
-
-        async Task RemovePartialTableAsync()
-        {
-            if (tableIsPartial)
-            {
-                await DropTableAsync(connection, targetSchema, loadTableName, CancellationToken.None).ConfigureAwait(false);
-                tableIsPartial = false;
-            }
-        }
+        // Rows are visible under the target name only once all of them are loaded, so a stopped server never leaves
+        // a partial target that a later run takes for a finished import.
+        var loadTableName = BuildStagingTableName(tableName);
+        var targetLockRequested = false;
+        var loadTableExists = false;
 
         try
         {
-            if (request.OverwriteExisting)
+            // A cancelled request may still have been granted, so the release does not wait for confirmation.
+            targetLockRequested = true;
+            await AcquireTargetLockAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false);
+            if (!request.OverwriteExisting &&
+                await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
             {
-                await AcquireOverwriteLockAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false);
-                overwriteLockAcquired = true;
-                await DropTableAsync(connection, targetSchema, loadTableName, cancellationToken).ConfigureAwait(false);
+                Log.IdempotentSkip(_logger, targetSchema, tableName);
+                return new OgcWfsImportedFeatureType
+                {
+                    SourceName = resource.Name,
+                    TargetSchema = targetSchema,
+                    TargetTable = tableName,
+                    GeometryType = resource.GeometryType,
+                    Srid = srid,
+                    Classification = classification,
+                    Warnings = ["Target table already exists; idempotent re-run skipped data copy. Use overwriteExisting=true to recreate."]
+                };
             }
 
+            await DropTableAsync(connection, targetSchema, loadTableName, cancellationToken).ConfigureAwait(false);
             await CreateTableAsync(connection, targetSchema, loadTableName, fields, resource.GeometryType, srid, cancellationToken).ConfigureAwait(false);
-            tableIsPartial = true;
+            loadTableExists = true;
 
             var inserted = 0;
             var failed = 0;
@@ -396,18 +381,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 {
                     perTypeWarnings.Add(ex.Message);
                     classification = MigrationFidelityAutomationStatuses.ManualReview;
-                    await RemovePartialTableAsync().ConfigureAwait(false);
                     break;
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    await RemovePartialTableAsync().ConfigureAwait(false);
-                    throw;
-                }
-                catch
-                {
-                    await RemovePartialTableAsync().ConfigureAwait(false);
-                    throw;
                 }
 
                 if (page.Features.Count == 0)
@@ -430,27 +404,16 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 }
                 previousFirstFeatureRaw = currentFirstFeatureRaw;
 
-                (int pageInserted, int pageFailed, bool pageMixed) insertedPage;
-                try
-                {
-                    insertedPage = await InsertFeaturesAsync(
-                            connection,
-                            targetSchema,
-                            loadTableName,
-                            fields,
-                            page.Features,
-                            resource.GeometryType,
-                            srid,
-                            cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch
-                {
-                    await RemovePartialTableAsync().ConfigureAwait(false);
-                    throw;
-                }
-
-                var (pageInserted, pageFailed, pageMixed) = insertedPage;
+                var (pageInserted, pageFailed, pageMixed) = await InsertFeaturesAsync(
+                        connection,
+                        targetSchema,
+                        loadTableName,
+                        fields,
+                        page.Features,
+                        resource.GeometryType,
+                        new WfsGeometryProjection(page.Srid ?? ResolveSourceSrid(resource), srid),
+                        cancellationToken)
+                    .ConfigureAwait(false);
 
                 inserted += pageInserted;
                 failed += pageFailed;
@@ -478,51 +441,24 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             {
                 perTypeWarnings.Add($"{failed} feature(s) failed to insert.");
                 classification = MigrationFidelityAutomationStatuses.ManualReview;
-                await RemovePartialTableAsync().ConfigureAwait(false);
             }
 
-            if (tableIsPartial && (!request.OverwriteExisting ||
-                string.Equals(classification, MigrationFidelityAutomationStatuses.Automated, StringComparison.Ordinal)))
+            if (classification == MigrationFidelityAutomationStatuses.Automated)
             {
-                try
+                await CreateSpatialIndexAsync(connection, targetSchema, loadTableName, cancellationToken).ConfigureAwait(false);
+                var promotion = new StagingPromotion
                 {
-                    await CreateSpatialIndexAsync(connection, targetSchema, loadTableName, cancellationToken).ConfigureAwait(false);
-                }
-                catch
-                {
-                    await RemovePartialTableAsync().ConfigureAwait(false);
-                    throw;
-                }
-            }
-
-            if (request.OverwriteExisting)
-            {
-                if (!string.Equals(classification, MigrationFidelityAutomationStatuses.Automated, StringComparison.Ordinal))
-                {
-                    await RemovePartialTableAsync().ConfigureAwait(false);
-                    inserted = 0;
-                }
-                else
-                {
-                    await PromoteStagingTableAsync(
-                        connection,
-                        targetSchema,
-                        loadTableName,
-                        tableName,
-                        cancellationToken).ConfigureAwait(false);
-                    stagingPromoted = true;
-                    tableIsPartial = false;
-                }
-            }
-
-            if (classification == MigrationFidelityAutomationStatuses.ManualReview)
-            {
-                await RemovePartialTableAsync().ConfigureAwait(false);
-                inserted = 0;
+                    Schema = targetSchema,
+                    StagingTable = loadTableName,
+                    TargetTable = tableName,
+                    ExistingTarget = request.OverwriteExisting ? ExistingTarget.Replace : ExistingTarget.Keep
+                };
+                await PromoteStagingTableAsync(connection, promotion, cancellationToken).ConfigureAwait(false);
+                loadTableExists = false;
             }
             else
             {
-                tableIsPartial = false;
+                inserted = 0;
             }
 
             return new OgcWfsImportedFeatureType
@@ -540,19 +476,33 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         }
         finally
         {
+            if (loadTableExists)
+            {
+                await CleanUpAsync(() => DropTableAsync(connection, targetSchema, loadTableName, CancellationToken.None)).ConfigureAwait(false);
+            }
+
+            if (targetLockRequested)
+            {
+                await CleanUpAsync(() => ReleaseTargetLockAsync(connection, targetSchema, tableName)).ConfigureAwait(false);
+            }
+        }
+
+        // A lost connection has already ended the session and its lock, and the next run drops a leftover staging
+        // table, so a cleanup failure must not replace the original error.
+        async Task CleanUpAsync(Func<Task> cleanUp)
+        {
+            if (connection.State != ConnectionState.Open)
+            {
+                return;
+            }
+
             try
             {
-                if (!stagingPromoted)
-                {
-                    await RemovePartialTableAsync().ConfigureAwait(false);
-                }
+                await cleanUp().ConfigureAwait(false);
             }
-            finally
+            catch (NpgsqlException ex)
             {
-                if (overwriteLockAcquired)
-                {
-                    await ReleaseOverwriteLockAsync(connection, targetSchema, tableName).ConfigureAwait(false);
-                }
+                Log.CleanupFailed(_logger, targetSchema, tableName, ex);
             }
         }
     }
@@ -620,7 +570,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             list.Add(feature.Clone());
         }
 
-        return new FeaturePage(list, numberMatched);
+        return new FeaturePage(list, numberMatched, ParseDeclaredSrid(root));
     }
 
     private async Task<(int inserted, int failed, bool mixedGeometry)> InsertFeaturesAsync(
@@ -630,30 +580,17 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         MigrationInventoryField[] fields,
         IReadOnlyList<JsonElement> features,
         string? declaredGeometryType,
-        int srid,
+        WfsGeometryProjection projection,
         CancellationToken cancellationToken)
     {
         var hasGeometry = !string.IsNullOrWhiteSpace(declaredGeometryType);
-        var columnNames = string.Join(", ", fields.Select(f => $"\"{SanitizeColumnName(f.Name)}\""));
         var columns = fields.Select(WfsFieldColumn.For).ToArray();
-        var parameterPlaceholders = string.Join(", ", columns.Select((column, i) => column.ParameterExpression($"p{i}")));
-
-        if (hasGeometry)
-        {
-            if (columnNames.Length > 0)
-            {
-                columnNames += ", ";
-                parameterPlaceholders += ", ";
-            }
-
-            columnNames += "geom";
-            parameterPlaceholders += $"{BuildGeometryInsertExpression(declaredGeometryType!, srid)}";
-        }
-
-        var insertSql = $"INSERT INTO {SqlIdentifier.QuoteIdentifier(targetSchema)}.{SqlIdentifier.QuoteIdentifier(tableName)} ({columnNames}) VALUES ({parameterPlaceholders})";
 
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = insertSql;
+        cmd.CommandText = BuildInsertSql(
+            $"{SqlIdentifier.QuoteIdentifier(targetSchema)}.{SqlIdentifier.QuoteIdentifier(tableName)}",
+            fields,
+            hasGeometry ? BuildGeometryInsertExpression(declaredGeometryType!, projection) : null);
 
         for (var i = 0; i < fields.Length; i++)
         {
@@ -797,7 +734,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         return stagingPrefix + tableName[..maxNameLength] + "_" + suffix;
     }
 
-    private static async Task AcquireOverwriteLockAsync(
+    private static async Task AcquireTargetLockAsync(
         NpgsqlConnection connection,
         string schemaName,
         string tableName,
@@ -809,7 +746,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task ReleaseOverwriteLockAsync(
+    private static async Task ReleaseTargetLockAsync(
         NpgsqlConnection connection,
         string schemaName,
         string tableName)
@@ -819,28 +756,28 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
     private static async Task PromoteStagingTableAsync(
         NpgsqlConnection connection,
-        string schemaName,
-        string stagingTableName,
-        string targetTableName,
+        StagingPromotion promotion,
         CancellationToken cancellationToken)
     {
+        var schema = SqlIdentifier.QuoteIdentifier(promotion.Schema);
+        var target = SqlIdentifier.QuoteIdentifier(promotion.TargetTable);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var targetExists = await ImportTableOwnership.AssertOwnedAsync(connection, schemaName, targetTableName, cancellationToken).ConfigureAwait(false);
-            await ImportTableOwnership.AssertExistingOwnedAsync(connection, schemaName, stagingTableName, cancellationToken).ConfigureAwait(false);
+            var targetExists = await ImportTableOwnership.AssertOwnedAsync(connection, promotion.Schema, promotion.TargetTable, cancellationToken).ConfigureAwait(false);
+            await ImportTableOwnership.AssertExistingOwnedAsync(connection, promotion.Schema, promotion.StagingTable, cancellationToken).ConfigureAwait(false);
             var familyScope = new GeometryFamilyViews.TableScope
             {
                 Connection = connection,
                 Transaction = transaction,
-                Schema = schemaName,
-                Table = targetTableName
+                Schema = promotion.Schema,
+                Table = promotion.TargetTable
             };
             await GeometryFamilyViews.ReplaceAsync(
                 familyScope,
-                (targetExists ? $"DROP TABLE {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(targetTableName)} RESTRICT; " : string.Empty) +
-                $"ALTER TABLE {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(stagingTableName)} RENAME TO {SqlIdentifier.QuoteIdentifier(targetTableName)}; " +
-                $"ALTER INDEX {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(stagingTableName))} RENAME TO {SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(targetTableName))}",
+                (targetExists && promotion.ExistingTarget == ExistingTarget.Replace ? $"DROP TABLE {schema}.{target} RESTRICT; " : string.Empty) +
+                $"ALTER TABLE {schema}.{SqlIdentifier.QuoteIdentifier(promotion.StagingTable)} RENAME TO {target}; " +
+                $"ALTER INDEX {schema}.{SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.StagingTable))} RENAME TO {SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.TargetTable))}",
                 cancellationToken).ConfigureAwait(false);
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -918,13 +855,19 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                type.Contains("curve");
     }
 
-    private static int ResolveSrid(MigrationInventoryResource resource, int? requested)
+    private static int? ParseDeclaredSrid(JsonElement featureCollection)
     {
-        if (requested is > 0)
+        if (!featureCollection.TryGetProperty("crs", out var crs) || crs.ValueKind == JsonValueKind.Null)
         {
-            return requested.Value;
+            return null;
         }
 
+        return GeoJsonPageReader.ParseCrsSrid(featureCollection)
+            ?? throw new FormatException("WFS GetFeature response declares a coordinate reference system that is not a recognised EPSG code, so its coordinates cannot be placed.");
+    }
+
+    private static int ResolveSourceSrid(MigrationInventoryResource resource)
+    {
         var resolved = resource.SpatialReferences
             .Select(sr => sr.Srid)
             .FirstOrDefault(srid => srid is > 0);
@@ -1087,16 +1030,29 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         return false;
     }
 
-    private static string BuildGeometryInsertExpression(string geometryType, int srid)
+    private static string BuildInsertSql(string qualifiedTable, MigrationInventoryField[] fields, string? geometryExpression)
     {
-        var setSrid = $"ST_SetSRID(ST_GeomFromGeoJSON(@geom), {srid})";
+        var columnNames = fields.Select(field => $"\"{SanitizeColumnName(field.Name)}\"");
+        var values = fields.Select((field, index) => WfsFieldColumn.For(field).ParameterExpression($"p{index}"));
+        if (geometryExpression is not null)
+        {
+            columnNames = columnNames.Append("geom");
+            values = values.Append(geometryExpression);
+        }
+
+        return $"INSERT INTO {qualifiedTable} ({string.Join(", ", columnNames)}) VALUES ({string.Join(", ", values)})";
+    }
+
+    private static string BuildGeometryInsertExpression(string geometryType, WfsGeometryProjection projection)
+    {
+        var projected = projection.ProjectSql("ST_GeomFromGeoJSON(@geom)");
         var declared = MapGeometryType(geometryType);
         return declared switch
         {
-            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(setSrid)}, 3))",
-            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(setSrid)}, 2))",
-            "MULTIPOINT" => $"ST_Multi({setSrid})",
-            _ => setSrid
+            "MULTIPOLYGON" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(projected)}, 3))",
+            "MULTILINESTRING" => $"ST_Multi(ST_CollectionExtract({GeometryRepairSql.RepairedWhenInvalid(projected)}, 2))",
+            "MULTIPOINT" => $"ST_Multi({projected})",
+            _ => projected
         };
     }
 
@@ -1176,7 +1132,24 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         };
     }
 
-    private sealed record FeaturePage(IReadOnlyList<JsonElement> Features, int? NumberMatched);
+    private sealed record FeaturePage(IReadOnlyList<JsonElement> Features, int? NumberMatched, int? Srid);
+
+    private enum ExistingTarget
+    {
+        Keep,
+        Replace,
+    }
+
+    private sealed record StagingPromotion
+    {
+        public required string Schema { get; init; }
+
+        public required string StagingTable { get; init; }
+
+        public required string TargetTable { get; init; }
+
+        public required ExistingTarget ExistingTarget { get; init; }
+    }
 
     private static partial class Log
     {
@@ -1209,5 +1182,9 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         [LoggerMessage(7907, LogLevel.Information,
             "WFS import skipped data copy for existing table {Schema}.{Table}")]
         public static partial void IdempotentSkip(ILogger logger, string schema, string table);
+
+        [LoggerMessage(7908, LogLevel.Warning,
+            "WFS import could not clean up after loading {Schema}.{Table}")]
+        public static partial void CleanupFailed(ILogger logger, string schema, string table, Exception exception);
     }
 }
