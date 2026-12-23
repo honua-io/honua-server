@@ -229,7 +229,7 @@ internal static partial class OgcClassicRasterSupport
     {
         var request = tile.Request;
         var cogResolver = context.RequestServices.GetService<ICogTileResolver>();
-        if (cogResolver is null || ResolveCogStorageLayer(request) is not { } lookupLayerId)
+        if (cogResolver is null || ResolveBoundCogLayerId(request.Snapshot, request.PublicationId) is not { } lookupLayerId)
         {
             return null;
         }
@@ -261,20 +261,6 @@ internal static partial class OgcClassicRasterSupport
 
         return lookup.Result is { Data.Length: > 0 }
             ? RasterTileRenderResult.Success(lookup.Result.Value.Data, 1)
-            : null;
-    }
-
-    private static int? ResolveCogStorageLayer(RasterTileRequest request)
-    {
-        if (request.Snapshot is not { } snapshot
-            || !snapshot.Index.PublicationsById.TryGetValue(request.PublicationId, out var publication)
-            || snapshot.ResolveStorageLayerId(publication) is not { } storageLayerId)
-        {
-            return null;
-        }
-
-        return CogPublicationBinding.Resolve(snapshot, storageLayerId)?.Metadata.Id == request.PublicationId
-            ? storageLayerId
             : null;
     }
 
