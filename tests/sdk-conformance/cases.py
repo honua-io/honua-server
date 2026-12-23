@@ -64,6 +64,18 @@ def can_occur(scenario: dict[str, Any], values: dict[str, Any]) -> bool:
     return not any(applies(exception, values) for exception in scenario.get("exceptions", []))
 
 
+def as_variant(scenario: dict[str, Any], variant: dict[str, Any]) -> dict[str, Any]:
+    return {**scenario, **{part: variant[part] for part in ("observations", "assertions") if part in variant}}
+
+
+def judged_for(scenario: dict[str, Any], entry: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+    """The scenario as it counts for these values: with what the first variant that applies replaces."""
+    pages_by_offset = values["transport"] in entry.get("pagesByOffset", [])
+    applicable = (variant for variant in scenario.get("variants", [])
+                  if applies(variant, values) and (pages_by_offset or "paging" not in variant))
+    return as_variant(scenario, next(applicable, {}))
+
+
 def cases_for(suite: Suite, sdk: str) -> Iterator[Case]:
     """What the scenario list asks for, can occur and the SDK supports."""
     supported = suite.sdks[sdk]["readPaths"]
@@ -72,7 +84,8 @@ def cases_for(suite: Suite, sdk: str) -> Iterator[Case]:
             continue
         for transport in filter(supported.__contains__, scenario["appliesTo"]["transports"]):
             yield from (
-                Case(scenario, transport, parameters) for parameters in parameter_combinations(scenario)
+                Case(judged_for(scenario, suite.sdks[sdk], {**parameters, "transport": transport}), transport, parameters)
+                for parameters in parameter_combinations(scenario)
                 if can_occur(scenario, {**parameters, "transport": transport})
                 and all(parameters.get(name) in (None, *supported[transport]) for name in READ_PATH_PARAMETERS))
 

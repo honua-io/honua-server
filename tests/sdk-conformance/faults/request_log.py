@@ -12,18 +12,24 @@ import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
+import socket
+import struct
 import threading
 import time
 from typing import Any, Callable
 from urllib.parse import unquote, unquote_plus, urlsplit
 import zlib
 
-HASHED_HEADERS = ("idempotency-key",)
+from grpc_messages import CONTENT_TYPE as GRPC_CONTENT_TYPE, idempotency_key, messages_in
+
+IDEMPOTENCY_KEY = "idempotency-key"
 REDACTED = "[redacted]"
 JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|(/))")
 TOKEN_SEPARATORS = re.compile(r"[\s,;]+")
+READ_SIZE = 65536
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
 
@@ -40,7 +46,10 @@ def base64_text(token: str) -> str:
 
 
 def body_text(headers: list[tuple[str, str]], body: bytes) -> str:
-    encoding = next((value.strip().lower() for name, value in headers if name.lower() == "content-encoding"), "")
+    values = {name.lower(): value.strip().lower() for name, value in headers}
+    encoding = values.get("content-encoding", "")
+    if values.get("content-type", "").startswith(GRPC_CONTENT_TYPE):
+        body = b"".join(messages_in(body)) or body
     try:
         if encoding == "gzip":
             body = gzip.decompress(body)
@@ -69,6 +78,12 @@ class ReceivedRequest:
     @property
     def text(self) -> str:
         return body_text(self.headers, self.body)
+
+    @property
+    def idempotency_key(self) -> bytes | None:
+        """The key in the message of a gRPC edit, or else in the header."""
+        in_header = next((value.encode("utf-8") for name, value in self.headers if name.lower() == IDEMPOTENCY_KEY), None)
+        return idempotency_key(self.path, self.body) or in_header
 
 
 class Credentials:
@@ -134,16 +149,14 @@ class RequestLog:
         self._file.flush()
 
     def request(self, request: ReceivedRequest) -> dict[str, Any]:
-        places = self.credentials.places(request)
+        places, key = self.credentials.places(request), request.idempotency_key
         entry = {
             "event": "request",
             "method": request.method,
             "path": REDACTED if "path" in places else request.path,
             "queryNames": self.credentials.query_names(request.query),
             "headerNames": self.credentials.header_names(request.headers),
-            "headerSha256": {
-                name.lower(): hashlib.sha256(value.encode("utf-8")).hexdigest()
-                for name, value in request.headers if name.lower() in HASHED_HEADERS},
+            "headerSha256": {} if key is None else {IDEMPOTENCY_KEY: hashlib.sha256(key).hexdigest()},
             "credentialIn": places,
         }
         with self._lock:
@@ -167,6 +180,16 @@ class RequestLog:
 
     def close(self) -> None:
         self._file.close()
+
+
+def reset_socket(connection: socket.socket) -> None:
+    """Abort the connection, so the client sees a loss and not an end. Also wake a thread that waits for data on it."""
+    connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    try:
+        connection.shutdown(socket.SHUT_RD)
+    except OSError:
+        pass
+    os.close(connection.detach())
 
 
 class QuietServer(ThreadingHTTPServer):

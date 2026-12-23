@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from itertools import chain
 import json
 from pathlib import Path
 import re
@@ -127,7 +128,7 @@ def server_edit(connection) -> None:
 
 def expected_keys(scenarios: dict[str, Any]) -> Iterator[tuple[str, str]]:
     for scenario in scenarios["scenarios"]:
-        for assertion in scenario["assertions"]:
+        for assertion in chain.from_iterable(part["assertions"] for part in (scenario, *scenario.get("variants", []))):
             for check in checks_in(assertion):
                 if "key" in check.get("expected", {}):
                     yield scenario["id"], check["expected"]["key"]
