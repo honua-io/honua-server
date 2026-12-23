@@ -122,16 +122,16 @@ public sealed class PublishedLayerTileTests : IAsyncLifetime
     [IntegrationTheory]
     [Protocol(TestProtocols.Admin)]
     [Endpoint("POST /api/v1/admin/tile-operations/jobs")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Archive_PrimaryLayerIsWithdrawn_DoesNotTakeTheOtherLayer(bool withdrawnIsListedFirst)
+    [InlineData("pub-layer-1")]
+    [InlineData("pub-layer-1" + PublishedLayerReadFixture.OtherLayerSuffix)]
+    public async Task Archive_PrimaryLayerIsWithdrawn_DoesNotTakeTheOtherLayer(string listedFirst)
     {
         _fixture.App.MutateV2Graph(graph =>
         {
             var layers = graph.Publications.Select(static layer => layer.ResourceId != "res-layer-1" || IsTheOther(layer)
                 ? layer
                 : layer with { IsPrimary = true, Status = layer.Status with { Lifecycle = MetadataV2LifecycleStatus.Retired } });
-            return graph with { Publications = [.. layers.OrderBy(layer => IsTheOther(layer) == withdrawnIsListedFirst)] };
+            return graph with { Publications = [.. layers.OrderByDescending(layer => layer.Metadata.Id == listedFirst)] };
         });
 
         var archived = await RunAsync("archive", service: null);
