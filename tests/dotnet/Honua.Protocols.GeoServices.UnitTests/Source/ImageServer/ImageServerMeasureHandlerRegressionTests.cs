@@ -240,32 +240,10 @@ public sealed class ImageServerMeasureHandlerRegressionTests
     [UnitTest]
     public async Task MeasureHandler_PartialRingReprojectionFailure_FallsBackAllRingsToPlanar()
     {
-        var transformService = Substitute.For<ICoordinateTransformService>();
-        transformService.TransformPointsAsync(
-                Arg.Any<double[]>(),
-                Arg.Any<double[]>(),
-                32618,
-                4326,
-                Arg.Any<CancellationToken>())
-            .Returns(
-                callInfo =>
-                {
-                    var xs = callInfo.ArgAt<double[]>(0);
-                    var ys = callInfo.ArgAt<double[]>(1);
-                    for (var i = 0; i < xs.Length; i++)
-                    {
-                        xs[i] = xs[i] / 1000d;
-                        ys[i] = ys[i] / 1000d;
-                    }
-
-                    return true;
-                },
-                _ => false);
-
         var handler = new ImageServerMeasureHandler(
             ImageServerProjectTestFixtures.CreateMeasureStore(srid: 32618),
             NullLogger<ImageServerMeasureHandler>.Instance,
-            transformService: transformService);
+            transformService: CreateFirstRingOnlyTransformService());
         var context = CreateMeasureContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
@@ -293,6 +271,32 @@ public sealed class ImageServerMeasureHandlerRegressionTests
             .Should().BeApproximately(9_600d, 1e-6);
         doc.RootElement.GetProperty("perimeter").GetProperty("value").GetDouble()
             .Should().BeApproximately(480d, 1e-6);
+    }
+
+    private static ICoordinateTransformService CreateFirstRingOnlyTransformService()
+    {
+        var transformService = Substitute.For<ICoordinateTransformService>();
+        transformService.TransformPointsAsync(
+                Arg.Any<double[]>(),
+                Arg.Any<double[]>(),
+                32618,
+                4326,
+                Arg.Any<CancellationToken>())
+            .Returns(
+                callInfo =>
+                {
+                    var xs = callInfo.ArgAt<double[]>(0);
+                    var ys = callInfo.ArgAt<double[]>(1);
+                    for (var i = 0; i < xs.Length; i++)
+                    {
+                        xs[i] = xs[i] / 1000d;
+                        ys[i] = ys[i] / 1000d;
+                    }
+
+                    return true;
+                },
+                _ => false);
+        return transformService;
     }
 
     private static DefaultHttpContext CreateMeasureContext()

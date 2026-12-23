@@ -193,15 +193,21 @@ internal sealed class ImageServerMeasureHandler
         }
 
         var geometryType = ImageServerRequestValues.GetString(values, "geometryType") ?? "esriGeometryPoint";
-        var fromInput = new MeasureGeometryInput(
-            ImageServerRequestValues.GetString(values, "fromGeometry"),
-            geometryType,
-            serviceSrid,
-            "fromGeometry");
-        if (!ImageServerMeasureGeometryParser.TryParseGeometry(fromInput, out fromGeometry, out error))
+        var fromInput = new MeasureGeometryInput
         {
+            Raw = ImageServerRequestValues.GetString(values, "fromGeometry"),
+            GeometryType = geometryType,
+            ServiceSrid = serviceSrid,
+            ParameterName = "fromGeometry",
+        };
+        var fromResult = ImageServerMeasureGeometryParser.ParseGeometry(fromInput);
+        if (!fromResult.IsValid)
+        {
+            error = fromResult.Error;
             return false;
         }
+
+        fromGeometry = fromResult.Geometry;
 
         var normalizedOperation = operation.ToLowerInvariant();
         var requiresToGeometry = normalizedOperation is "esrimensurationdistanceandangle" or
@@ -211,17 +217,21 @@ internal sealed class ImageServerMeasureHandler
             "esrimensurationheightfromtopandtopshadow";
         if (requiresToGeometry)
         {
-            var toInput = new MeasureGeometryInput(
-                ImageServerRequestValues.GetString(values, "toGeometry"),
-                geometryType,
-                serviceSrid,
-                "toGeometry");
-            if (!ImageServerMeasureGeometryParser.TryParseGeometry(toInput, out var parsedTo, out error))
+            var toInput = new MeasureGeometryInput
             {
+                Raw = ImageServerRequestValues.GetString(values, "toGeometry"),
+                GeometryType = geometryType,
+                ServiceSrid = serviceSrid,
+                ParameterName = "toGeometry",
+            };
+            var toResult = ImageServerMeasureGeometryParser.ParseGeometry(toInput);
+            if (!toResult.IsValid)
+            {
+                error = toResult.Error;
                 return false;
             }
 
-            toGeometry = parsedTo;
+            toGeometry = toResult.Geometry;
         }
 
         return TryValidateGeometryForOperation(normalizedOperation, fromGeometry.GeometryType, out error);
@@ -331,10 +341,8 @@ internal sealed class ImageServerMeasureHandler
             "Shadow-based height mensuration requires sun elevation/illumination metadata that is " +
             "not modeled for this raster.";
 
-        var metadata = await _rasterStore.GetSensorMetadataAsync([raster.Id], cancellationToken).ConfigureAwait(false);
-        var sensor = metadata.TryGetValue(raster.Id, out var meta) ? meta : raster.SensorMetadata;
-        if (sensor is not { } resolvedSensor ||
-            ImageServerSensorModel.TryReadSunGeometry(resolvedSensor) is not { } sun)
+        var sensorSun = await ResolveSunGeometryAsync(raster, cancellationToken).ConfigureAwait(false);
+        if (sensorSun is not { } resolved)
         {
             return StandardErrorHelpers.CreateNotImplemented(context, SunGeometryMissing);
         }
@@ -345,18 +353,33 @@ internal sealed class ImageServerMeasureHandler
         {
             return StandardErrorHelpers.CreateNotImplemented(context, distanceError);
         }
-        var heightMeters = ImageServerMensurationMath.ShadowHeightMeters(shadowLengthMeters, sun.SunElevationDegrees);
-        var (height, unit) = ConvertLinear(heightMeters, linearUnit);
 
+        var heightMeters = ImageServerMensurationMath.ShadowHeightMeters(shadowLengthMeters, resolved.Sun.SunElevationDegrees);
+        var (height, unit) = ConvertLinear(heightMeters, linearUnit);
         var response = new ImageServerMeasureResponse
         {
             Name = rasterName,
-            SensorName = resolvedSensor.SensorName ?? "Unknown",
+            SensorName = resolved.SensorName,
             Height = CreateValue(height, unit),
         };
 
         ImageServerLog.MeasureCompleted(_logger, layerId, operation, 0);
         return Results.Json(response, ImageServerJsonContext.Default.ImageServerMeasureResponse);
+    }
+
+    private async Task<(string SensorName, ImageServerSensorModel.SunGeometry Sun)?> ResolveSunGeometryAsync(
+        RasterInfo raster,
+        CancellationToken cancellationToken)
+    {
+        var metadata = await _rasterStore.GetSensorMetadataAsync([raster.Id], cancellationToken).ConfigureAwait(false);
+        var sensor = metadata.TryGetValue(raster.Id, out var meta) ? meta : raster.SensorMetadata;
+        if (sensor is not { } resolvedSensor ||
+            ImageServerSensorModel.TryReadSunGeometry(resolvedSensor) is not { } sun)
+        {
+            return null;
+        }
+
+        return (resolvedSensor.SensorName ?? "Unknown", sun);
     }
 
     private async ValueTask<ImageServerMeasureResponse> BuildAreaResponseAsync(
@@ -491,7 +514,7 @@ internal sealed class ImageServerMeasureHandler
         {
             var singleRing = ToPlanarPoints(sourceRings[0]);
             var (cx, cy) = ImageServerMensurationMath.SignedAreaCentroid(singleRing, unwrapLongitudes);
-            return new MeasurePoint(cx, cy, null, geometry.Srid);
+            return new MeasurePoint { X = cx, Y = cy, Srid = geometry.Srid };
         }
 
         var convertedRings = new (double X, double Y)[sourceRings.Count][];
@@ -501,7 +524,7 @@ internal sealed class ImageServerMeasureHandler
         }
 
         var (centroidX, centroidY) = ComputeWeightedPolygonCentroid(convertedRings, unwrapLongitudes);
-        return new MeasurePoint(centroidX, centroidY, null, geometry.Srid);
+        return new MeasurePoint { X = centroidX, Y = centroidY, Srid = geometry.Srid };
     }
 
     private static (double X, double Y) ComputeWeightedPolygonCentroid(

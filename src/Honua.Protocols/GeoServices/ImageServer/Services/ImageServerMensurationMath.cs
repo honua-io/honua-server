@@ -355,7 +355,7 @@ internal static class ImageServerMensurationMath
         signedArea /= 2d;
         if (Math.Abs(signedArea) < 1e-12)
         {
-            return VertexMean(ring, count);
+            return CoordinateMean(xs, ys, unwrapLongitudes);
         }
 
         var centroidX = cx / (6d * signedArea);
@@ -366,6 +366,20 @@ internal static class ImageServerMensurationMath
         }
 
         return (centroidX, centroidY);
+    }
+
+    private static (double X, double Y) CoordinateMean(double[] xs, double[] ys, bool wrapLongitude)
+    {
+        var x = 0d;
+        var y = 0d;
+        for (var i = 0; i < xs.Length; i++)
+        {
+            x += xs[i];
+            y += ys[i];
+        }
+
+        var meanX = x / xs.Length;
+        return (wrapLongitude ? Wgs84Vincenty.WrapLongitude(meanX) : meanX, y / ys.Length);
     }
 
     private static (double X, double Y) VertexMean(IReadOnlyList<(double X, double Y)> ring, int count)
