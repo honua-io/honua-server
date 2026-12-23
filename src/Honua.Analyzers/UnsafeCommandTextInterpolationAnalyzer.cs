@@ -397,7 +397,8 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            if (InspectLocalFlow(local, identifier, state, policy))
+            var target = new LocalFlowTarget(local, identifier, FindEnclosingFunctionBody(identifier));
+            if (InspectLocalFlow(target, state, policy))
             {
                 return;
             }
@@ -406,15 +407,27 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
         FlagIfUnsafeOperand(identifier, state, policy);
     }
 
+    private sealed class LocalFlowTarget
+    {
+        public LocalFlowTarget(ILocalSymbol local, IdentifierNameSyntax usage, SyntaxNode? scope)
+        {
+            Local = local;
+            Usage = usage;
+            Scope = scope;
+        }
+
+        public ILocalSymbol Local { get; }
+        public IdentifierNameSyntax Usage { get; }
+        public SyntaxNode? Scope { get; }
+    }
+
     private static bool InspectLocalFlow(
-        ILocalSymbol local,
-        IdentifierNameSyntax usage,
+        LocalFlowTarget target,
         SqlInspectionState state,
         OperandPolicy policy)
     {
-        var traced = InspectLocalInitializers(local, usage, state, policy);
-        var scope = FindEnclosingFunctionBody(usage);
-        if (scope is not null && InspectLocalAssignments(local, scope, state, policy))
+        var traced = InspectLocalInitializers(target, state, policy);
+        if (target.Scope is not null && InspectLocalAssignments(target, state, policy))
         {
             traced = true;
         }
@@ -423,15 +436,14 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
     }
 
     private static bool InspectLocalInitializers(
-        ILocalSymbol local,
-        IdentifierNameSyntax usage,
+        LocalFlowTarget target,
         SqlInspectionState state,
         OperandPolicy policy)
     {
         var traced = false;
-        foreach (var syntaxRef in local.DeclaringSyntaxReferences)
+        foreach (var syntaxRef in target.Local.DeclaringSyntaxReferences)
         {
-            if (syntaxRef.SyntaxTree != usage.SyntaxTree)
+            if (syntaxRef.SyntaxTree != target.Usage.SyntaxTree)
             {
                 continue;
             }
@@ -459,13 +471,12 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
     }
 
     private static bool InspectLocalAssignments(
-        ILocalSymbol local,
-        SyntaxNode scope,
+        LocalFlowTarget target,
         SqlInspectionState state,
         OperandPolicy policy)
     {
         var traced = false;
-        foreach (var assignment in scope
+        foreach (var assignment in target.Scope!
                      .DescendantNodes(RefusedLayerSyntaxHelpers.IsSameFunctionBody)
                      .OfType<AssignmentExpressionSyntax>())
         {
@@ -475,8 +486,8 @@ public sealed class UnsafeCommandTextInterpolationAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            var target = state.Context.SemanticModel.GetSymbolInfo(assignment.Left, state.Context.CancellationToken).Symbol;
-            if (!SymbolEqualityComparer.Default.Equals(target, local))
+            var assigned = state.Context.SemanticModel.GetSymbolInfo(assignment.Left, state.Context.CancellationToken).Symbol;
+            if (!SymbolEqualityComparer.Default.Equals(assigned, target.Local))
             {
                 continue;
             }

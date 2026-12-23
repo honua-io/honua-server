@@ -147,46 +147,46 @@ public sealed class RefusedLayerFieldMaskAnalyzerTests
         Assert.Empty(testPathDiagnostics.Where(d => d.Id == RefusedLayerInvariantAnalyzer.MissingFieldMaskDiagnosticId));
     }
 
+    private const string LambdaScopesSource = """
+        using System;
+        using System.Threading.Tasks;
+
+        public sealed class EndpointMapper
+        {
+            public async Task SiblingMaskDoesNotProtectLambda()
+            {
+                await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
+                Func<Task> route = async () => await AccessPolicyHelpers.EvaluateResourceAccessAsync();
+                await route();
+            }
+
+            public Task LambdaWithOwnMaskIsSafe()
+            {
+                Func<Task> route = async () =>
+                {
+                    await AccessPolicyHelpers.EvaluateResourceAccessAsync();
+                    await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
+                };
+                return route();
+            }
+
+            public Task NestedLambdaWithoutMaskIsFlagged()
+            {
+                Func<Task> outer = async () =>
+                {
+                    await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
+                    Func<Task> inner = async () => await AccessPolicyHelpers.IsResourceAccessibleAsync();
+                    await inner();
+                };
+                return outer();
+            }
+        }
+        """;
+
     [Fact]
     public async Task HN0006b_LambdaScopes_EvaluateTheirOwnBodies()
     {
-        const string source = """
-            using System;
-            using System.Threading.Tasks;
-
-            public sealed class EndpointMapper
-            {
-                public async Task SiblingMaskDoesNotProtectLambda()
-                {
-                    await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
-                    Func<Task> route = async () => await AccessPolicyHelpers.EvaluateResourceAccessAsync();
-                    await route();
-                }
-
-                public Task LambdaWithOwnMaskIsSafe()
-                {
-                    Func<Task> route = async () =>
-                    {
-                        await AccessPolicyHelpers.EvaluateResourceAccessAsync();
-                        await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
-                    };
-                    return route();
-                }
-
-                public Task NestedLambdaWithoutMaskIsFlagged()
-                {
-                    Func<Task> outer = async () =>
-                    {
-                        await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync();
-                        Func<Task> inner = async () => await AccessPolicyHelpers.IsResourceAccessibleAsync();
-                        await inner();
-                    };
-                    return outer();
-                }
-            }
-            """;
-
-        var hn0006b = await RunMissingFieldMaskDiagnosticsAsync(source);
+        var hn0006b = await RunMissingFieldMaskDiagnosticsAsync(LambdaScopesSource);
         Assert.Equal(2, hn0006b.Length);
         var messages = hn0006b.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains(messages, m => m.Contains("'SiblingMaskDoesNotProtectLambda'", StringComparison.Ordinal));
