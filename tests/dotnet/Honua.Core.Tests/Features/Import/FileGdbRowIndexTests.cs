@@ -155,6 +155,72 @@ public sealed class FileGdbRowIndexTests
         gdb.ReadingRowsOf(fileNumber).Should().Throw<InvalidDataException>().WithMessage("*table index*");
     }
 
+    [UnitTest]
+    public void ReadRows_MissingIndexForTableWithRows_ThrowsInvalidDataException()
+    {
+        using var gdb = GdbCopy.Open();
+        var fileNumber = gdb.PointLayer().FileNumber;
+        gdb.DeleteIndex(fileNumber);
+
+        gdb.ReadingRowsOf(fileNumber).Should().Throw<InvalidDataException>().WithMessage("*table index*");
+    }
+
+    [UnitTest]
+    public void ReadRows_ShortIndexForTableWithRows_ThrowsInvalidDataException()
+    {
+        using var gdb = GdbCopy.Open();
+        var fileNumber = gdb.PointLayer().FileNumber;
+        gdb.TruncateIndexToLength(fileNumber, 8);
+
+        gdb.ReadingRowsOf(fileNumber).Should().Throw<InvalidDataException>().WithMessage("*table index*");
+    }
+
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Discover_TableWithRowsAndUnusableIndex_ReportsTableAsUnreadable(bool deleteIndex)
+    {
+        using var gdb = GdbCopy.Open();
+        var before = FileGdbReader.Discover(gdb.Path);
+        var point = before.Layers.Single(layer => layer.Name == "point");
+        if (deleteIndex)
+        {
+            gdb.DeleteIndex(point.FileNumber);
+        }
+        else
+        {
+            gdb.TruncateIndexToLength(point.FileNumber, 8);
+        }
+
+        var after = FileGdbReader.Discover(gdb.Path);
+
+        after.Layers.Should().NotContain(layer => layer.Name == "point")
+            .And.Contain(layer => layer.Name == "multipoint");
+        after.UnreadableTables.Should().Contain("point");
+        after.Warnings.Should().ContainSingle().Which.Should().Contain("point");
+    }
+
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReadLayerStreamingAsync_TableWithRowsAndUnusableIndex_ThrowsInvalidDataException(bool deleteIndex)
+    {
+        using var gdb = GdbCopy.Open();
+        var layer = gdb.PointLayer();
+        if (deleteIndex)
+        {
+            gdb.DeleteIndex(layer.FileNumber);
+        }
+        else
+        {
+            gdb.TruncateIndexToLength(layer.FileNumber, 8);
+        }
+
+        var read = async () => await gdb.ReadObjectIdsAsync(layer);
+
+        await read.Should().ThrowAsync<InvalidDataException>().WithMessage("*table index*");
+    }
+
     private sealed class GdbCopy : IDisposable
     {
         private const int HeaderLength = 16;
@@ -246,6 +312,14 @@ public sealed class FileGdbRowIndexTests
         {
             var index = File.ReadAllBytes(IndexPath(fileNumber));
             File.WriteAllBytes(IndexPath(fileNumber), index[..(TrailerOffset(index) + trailerLength)]);
+        }
+
+        public void DeleteIndex(int fileNumber) => File.Delete(IndexPath(fileNumber));
+
+        public void TruncateIndexToLength(int fileNumber, int length)
+        {
+            var index = File.ReadAllBytes(IndexPath(fileNumber));
+            File.WriteAllBytes(IndexPath(fileNumber), index[..length]);
         }
 
         public void Dispose() => Directory.Delete(_root, recursive: true);

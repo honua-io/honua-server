@@ -134,6 +134,25 @@ internal sealed class GdbTableReader : IDisposable
         return null;
     }
 
+    internal void EnsureRowIndexPresent()
+    {
+        if (RowCount == 0)
+        {
+            return;
+        }
+
+        var indexPath = Path.ChangeExtension(_tablePath, ".gdbtablx");
+        if (!File.Exists(indexPath))
+        {
+            throw GdbRowIndex.Missing();
+        }
+
+        if (new FileInfo(indexPath).Length < GdbRowIndex.HeaderLength)
+        {
+            throw GdbRowIndex.EndsTooEarly();
+        }
+    }
+
     public IEnumerable<Dictionary<string, object?>> ReadRows(
         int? maxEntries = null,
         CancellationToken cancellationToken = default)
@@ -141,7 +160,12 @@ internal sealed class GdbTableReader : IDisposable
         var indexPath = Path.ChangeExtension(_tablePath, ".gdbtablx");
         if (!File.Exists(indexPath))
         {
-            yield break;
+            if (RowCount == 0)
+            {
+                yield break;
+            }
+
+            throw GdbRowIndex.Missing();
         }
 
         using var indexStream = new FileStream(indexPath, new FileStreamOptions
@@ -154,7 +178,12 @@ internal sealed class GdbTableReader : IDisposable
         });
         if (indexStream.Length < GdbRowIndex.HeaderLength)
         {
-            yield break;
+            if (RowCount == 0)
+            {
+                yield break;
+            }
+
+            throw GdbRowIndex.EndsTooEarly();
         }
 
         var index = GdbRowIndex.Read(indexStream, Version, maxEntries);
