@@ -156,7 +156,8 @@ internal static class ElevationEndpoints
                 "Query parameter 'line' is required and must contain a WKT LineString.");
         }
 
-        if (!TryParseLineString(line, limitsOptions.Value.Geometry.MaxVerticesPerGeometry, out var lineString, out var parseError))
+        var (lineString, parseError) = ParseLineString(line, limitsOptions.Value.Geometry.MaxVerticesPerGeometry);
+        if (lineString is null)
         {
             return StandardErrorHelpers.CreateUnprocessableEntity(
                 context,
@@ -275,58 +276,47 @@ internal static class ElevationEndpoints
         }
     }
 
-    private static bool TryParseLineString(string wkt, int maxVertices, out LineString lineString, out string error)
+    private static (LineString? LineString, string Error) ParseLineString(string wkt, int maxVertices)
     {
-        lineString = null!;
-        error = string.Empty;
-
         try
         {
             var reader = new WKTReader();
             var geometry = reader.Read(wkt);
             if (geometry is null)
             {
-                error = "WKT could not be parsed.";
-                return false;
+                return (null, "WKT could not be parsed.");
             }
 
             if (geometry is not LineString parsedLine)
             {
-                error = $"Geometry type '{geometry.GeometryType}' is not supported. Only LineString is allowed.";
-                return false;
+                return (null, $"Geometry type '{geometry.GeometryType}' is not supported. Only LineString is allowed.");
             }
 
             if (parsedLine.NumPoints < 2)
             {
-                error = "LineString must contain at least two coordinates.";
-                return false;
+                return (null, "LineString must contain at least two coordinates.");
             }
 
             if (maxVertices > 0 && parsedLine.NumPoints > maxVertices)
             {
-                error = $"LineString coordinate count ({parsedLine.NumPoints}) exceeds the configured maximum of {maxVertices}.";
-                return false;
+                return (null, $"LineString coordinate count ({parsedLine.NumPoints}) exceeds the configured maximum of {maxVertices}.");
             }
 
             if (parsedLine.Coordinates.Any(
                 coordinate => !IsFiniteCoordinate(coordinate.X) || !IsFiniteCoordinate(coordinate.Y)))
             {
-                error = "LineString coordinates must be finite numeric values.";
-                return false;
+                return (null, "LineString coordinates must be finite numeric values.");
             }
 
-            lineString = parsedLine;
-            return true;
+            return (parsedLine, string.Empty);
         }
         catch (ParseException ex)
         {
-            error = ex.Message;
-            return false;
+            return (null, ex.Message);
         }
         catch (ArgumentException ex)
         {
-            error = ex.Message;
-            return false;
+            return (null, ex.Message);
         }
     }
 

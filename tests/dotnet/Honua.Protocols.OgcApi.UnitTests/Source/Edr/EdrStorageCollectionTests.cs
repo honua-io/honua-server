@@ -407,6 +407,27 @@ public sealed class EdrStorageCollectionTests
     [UnitTest]
     public async Task GetCubeAsync_WhenHeavyWorkGateSaturated_Returns503WithoutSamplingRaster()
     {
+        var (services, handler, rasterStore, heldLease) = await CreateSaturatedEdrHarnessAsync();
+        using var _ = heldLease;
+
+        var cubeResult = await handler.GetCubeAsync(
+            Context(services, "/edr/collections/dem/cube", "?bbox=0,0,2,2&resolution-x=2"),
+            "dem",
+            CancellationToken.None);
+        (await StatusAsync(services, cubeResult)).Should().Be(StatusCodes.Status503ServiceUnavailable);
+
+        var positionResult = await handler.GetPositionAsync(
+            Context(services, "/edr/collections/dem/position", "?coords=MULTIPOINT(0%200,1%201)"),
+            "dem",
+            CancellationToken.None);
+        (await StatusAsync(services, positionResult)).Should().Be(StatusCodes.Status503ServiceUnavailable);
+
+        await rasterStore.DidNotReceiveWithAnyArgs().IdentifyAsync(default, default, default, default, default, default, default);
+    }
+
+    private static async Task<(IServiceProvider Services, EdrHandler Handler, IRasterStore RasterStore, IDisposable? Lease)>
+        CreateSaturatedEdrHarnessAsync()
+    {
         var rasterStore = Substitute.For<IRasterStore>();
         rasterStore.GetPrimaryRasterInfoAsync(SharedStorageId, Arg.Any<CancellationToken>())
             .Returns(new RasterInfo
@@ -434,8 +455,6 @@ public sealed class EdrStorageCollectionTests
             });
         var held = await gate.TryAcquireAsync(new Honua.Infrastructure.Rendering.HeavyWorkOperation("busy"), CancellationToken.None);
         held.IsAdmitted.Should().BeTrue();
-        using var heldLease = held.Lease;
-
         var services = new ServiceCollection()
             .AddSingleton<IMetadataV2GraphProvider>(graph)
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
@@ -447,20 +466,7 @@ public sealed class EdrStorageCollectionTests
             graph,
             rasterStore,
             Substitute.For<ICoordinateTransformService>()));
-
-        var cubeResult = await handler.GetCubeAsync(
-            Context(services, "/edr/collections/dem/cube", "?bbox=0,0,2,2&resolution-x=2"),
-            "dem",
-            CancellationToken.None);
-        (await StatusAsync(services, cubeResult)).Should().Be(StatusCodes.Status503ServiceUnavailable);
-
-        var positionResult = await handler.GetPositionAsync(
-            Context(services, "/edr/collections/dem/position", "?coords=MULTIPOINT(0%200,1%201)"),
-            "dem",
-            CancellationToken.None);
-        (await StatusAsync(services, positionResult)).Should().Be(StatusCodes.Status503ServiceUnavailable);
-
-        await rasterStore.DidNotReceiveWithAnyArgs().IdentifyAsync(default, default, default, default, default, default, default);
+        return (services, handler, rasterStore, held.Lease);
     }
 
     private static (IServiceProvider Services, EdrHandler Handler) BuildTestHandler()
