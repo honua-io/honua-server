@@ -233,6 +233,69 @@ public sealed class PostgresHonuaLayerSinkUpsertTests(PostgresFixture fixture) :
         Assert.Equal("3|P1|-|9|POINT(7 8)", await ReadParcelsAsync("parcel_id = 'P1'"));
     }
 
+    [Theory]
+    [InlineData(HonuaLayerLoadMode.Append, "Geometry", "POINT(7 8)")]
+    [InlineData(HonuaLayerLoadMode.Append, "GeometryZ", "POINT Z (7 8 9)")]
+    [InlineData(HonuaLayerLoadMode.Append, "GeometryM", "POINT M (7 8 0)")]
+    [InlineData(HonuaLayerLoadMode.Append, "GeometryZM", "POINT ZM (7 8 9 0)")]
+    [InlineData(HonuaLayerLoadMode.Upsert, "Geometry", "POINT(7 8)")]
+    [InlineData(HonuaLayerLoadMode.Upsert, "GeometryZM", "POINT ZM (7 8 9 0)")]
+    public async Task LoadAsync_ElevatedFeatureIntoAColumnOfAnotherDimension_StoresTheColumnsDimension(
+        HonuaLayerLoadMode loadMode, string columnType, string expected)
+    {
+        await ExecuteAsync($$"""
+            CREATE TABLE "{0}".target (id bigserial PRIMARY KEY, parcel_id text, geom geometry({{columnType}}, 4326));
+            INSERT INTO "{0}".target (parcel_id) VALUES ('P1');
+            """);
+
+        await LoadAsync(Request(loadMode, "elevated", "parcel_id"), ElevatedFeature("""{"parcel_id":"P1"}"""));
+
+        Assert.Equal(expected, await ScalarAsync("SELECT ST_AsText(geom) FROM \"{0}\".target WHERE geom IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task LoadAsync_BatchIdReusedForDifferentFeatures_ReportsAReplayAndWritesNothing()
+    {
+        await ExecuteAsync("""CREATE TABLE "{0}".target (id bigserial PRIMARY KEY, geom geometry(Point, 4326))""");
+
+        var first = await LoadAsync(Request(HonuaLayerLoadMode.Append, "nightly", "id"), Feature("{}"));
+        var second = await LoadAsync(Request(HonuaLayerLoadMode.Append, "nightly", "id"), Feature("{}"), Feature("{}"));
+
+        Assert.False(first.Replayed);
+        Assert.True(second.Replayed);
+        Assert.Equal(1, second.FeaturesWritten);
+        Assert.Equal("1", await ScalarAsync("SELECT count(*)::text FROM \"{0}\".target"));
+    }
+
+    [Theory]
+    [InlineData("GeometryZ", "POINT Z (7 8 0)")]
+    [InlineData("GeometryZM", "POINT ZM (7 8 0 0)")]
+    public async Task LoadAsync_FlatFeatureIntoAnElevatedColumn_StoresZeroElevation(string columnType, string expected)
+    {
+        await ExecuteAsync($$"""CREATE TABLE "{0}".target (id bigserial PRIMARY KEY, geom geometry({{columnType}}, 4326))""");
+
+        await LoadAsync(Request(HonuaLayerLoadMode.Append, "flat", "id"), Feature("{}"));
+
+        Assert.Equal(expected, await ScalarAsync("SELECT ST_AsText(geom) FROM \"{0}\".target"));
+    }
+
+    [Fact]
+    public async Task LoadAsync_ElevatedFeatureIntoAnUntypedColumn_KeepsItsElevation()
+    {
+        await ExecuteAsync("""CREATE TABLE "{0}".target (id bigserial PRIMARY KEY, geom geometry, CHECK (ST_SRID(geom) = 4326))""");
+
+        await LoadAsync(Request(HonuaLayerLoadMode.Append, "untyped", "id"), ElevatedFeature("{}"));
+
+        Assert.Equal("POINT Z (7 8 9)", await ScalarAsync("SELECT ST_AsText(geom) FROM \"{0}\".target"));
+    }
+
+    private static HonuaLayerSinkRow ElevatedFeature(string attributesJson)
+        => new(
+            new NetTopologySuite.IO.WKBWriter(NetTopologySuite.IO.ByteOrder.LittleEndian, handleSRID: false, emitZ: true)
+                .Write(new NetTopologySuite.Geometries.Point(7, 8, 9)),
+            4326,
+            attributesJson);
+
     private async Task WaitForBlockedLoadAsync()
     {
         await using var observer = await fixture.DataSource.OpenConnectionAsync();

@@ -245,7 +245,7 @@ internal sealed partial class PostgresHonuaLayerSink(
             return null;
         }
 
-        return new HonuaLayerSinkOutcome((long)result, schema, table, batchId);
+        return new HonuaLayerSinkOutcome((long)result, schema, table, batchId) { Replayed = true };
     }
 
     private static async Task InsertReceiptAsync(

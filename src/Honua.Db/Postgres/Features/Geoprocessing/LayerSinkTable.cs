@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Queries.Filters;
 using Npgsql;
 
@@ -14,6 +15,8 @@ internal sealed record LayerSinkColumn(string Name, string TypeName)
     public bool AssignedByDestination { get; init; }
 
     public bool ImportBookkeeping { get; init; }
+
+    public string? ForceDimensionFunction { get; init; }
 
     public bool IsGeometry => TypeName == "geometry";
 
@@ -55,11 +58,12 @@ internal sealed class LayerSinkTable
 
 internal static partial class LayerSinkTableReader
 {
-    private const string ColumnsSql = """
+    private const string ColumnsSql = $"""
         SELECT a.attname, t.typname,
                (a.attidentity <> '' OR a.attgenerated <> ''
                 OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false)) AS assigned,
-               COALESCE(col_description(a.attrelid, a.attnum) = 'honua:import-bookkeeping:v1', false) AS bookkeeping
+               COALESCE(col_description(a.attrelid, a.attnum) = 'honua:import-bookkeeping:v1', false) AS bookkeeping,
+               {GeometryColumnDimension.ForceFunctionSql} AS force_dimension
         FROM pg_attribute a
         JOIN pg_type t ON t.oid = a.atttypid
         LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -116,6 +120,7 @@ internal static partial class LayerSinkTableReader
             {
                 AssignedByDestination = reader.GetBoolean(2),
                 ImportBookkeeping = reader.GetBoolean(3),
+                ForceDimensionFunction = await reader.IsDBNullAsync(4, cancellationToken).ConfigureAwait(false) ? null : reader.GetString(4),
             });
         }
 

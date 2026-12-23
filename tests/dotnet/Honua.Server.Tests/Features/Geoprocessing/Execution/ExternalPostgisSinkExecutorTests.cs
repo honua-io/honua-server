@@ -303,6 +303,75 @@ public sealed class ExternalPostgisSinkExecutorTests : IAsyncLifetime
         Assert.Equal(42.5, reader.GetDouble(1), 1e-6);
     }
 
+    [IntegrationTheory]
+    [InlineData("Point", "POINT(1 2)")]
+    [InlineData("PointZ", "POINT Z (1 2 9)")]
+    [InlineData("PointM", "POINT M (1 2 0)")]
+    [InlineData("PointZM", "POINT ZM (1 2 9 0)")]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_ExistingTableOfAnotherDimension_StoresGeometryInTheColumnsDimension(
+        string columnType, string expected)
+    {
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using (var create = new NpgsqlCommand(
+            $"CREATE TABLE \"{_schemaName}\".typed_out (id bigserial PRIMARY KEY, geom geometry({columnType}, 4326), attributes jsonb NOT NULL)", connection))
+        {
+            await create.ExecuteNonQueryAsync();
+        }
+
+        var result = await RunSinkAsync(
+            FeatureCollectionArtifact.BuildDataUri(FeatureCollectionArtifact.WriteFeatureCollection(
+                [new Feature(new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new CoordinateZ(1, 2, 9)), new AttributesTable())],
+                "source.test")),
+            Substitute.For<IJobExecutionContext>(), ("table", "typed_out"));
+
+        Assert.True(result.Status == ExecutionJobStatus.Succeeded, result.ErrorMessage ?? "no error message");
+        await using var read = new NpgsqlCommand($"SELECT ST_AsText(geom) FROM \"{_schemaName}\".typed_out", connection);
+        Assert.Equal(expected, await read.ExecuteScalarAsync());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_BatchIdReusedForDifferentFeatures_ReportsThatNothingWasWritten()
+    {
+        var receipts = new List<System.Text.Json.JsonElement>();
+        var context = Substitute.For<IJobExecutionContext>();
+        context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(call =>
+            {
+                var receipt = call.Arg<string>();
+                using var json = System.Text.Json.JsonDocument.Parse(Convert.FromBase64String(receipt[(receipt.IndexOf(',') + 1)..]));
+                receipts.Add(json.RootElement.Clone());
+            });
+        (string, string)[] target = [("table", "nightly_out"), ("batchId", "nightly")];
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+
+        var first = await RunSinkAsync(
+            BuildInputUri(new Feature(factory.CreatePoint(new Coordinate(1, 2)), new AttributesTable())), context, target);
+        var second = await RunSinkAsync(
+            BuildInputUri(
+                new Feature(factory.CreatePoint(new Coordinate(3, 4)), new AttributesTable()),
+                new Feature(factory.CreatePoint(new Coordinate(5, 6)), new AttributesTable())),
+            context, target);
+
+        Assert.Empty(first.Warnings);
+        Assert.False(receipts[0].TryGetProperty("replayed", out _));
+        Assert.Contains("wrote nothing", Assert.Single(second.Warnings), StringComparison.Ordinal);
+        Assert.True(receipts[1].GetProperty("replayed").GetBoolean());
+        Assert.Equal(1, receipts[1].GetProperty("featuresWritten").GetInt64());
+    }
+
+    private Task<JobExecutionResult> RunSinkAsync(
+        string input, IJobExecutionContext context, params (string Name, string Value)[] target)
+    {
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync("external-target", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(_fixture.ConnectionString));
+        return new ExternalPostgisSinkExecutor(Options(), resolver).ExecuteAsync(
+            Record([("input", input), ("connectionName", "external-target"), ("schema", _schemaName), ("targetSrid", "4326"), .. target]),
+            context, CancellationToken.None);
+    }
+
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
     public async Task ExecuteAsync_ReplayedBatchIdWithoutIdempotencyColumn_DoesNotDuplicateRows()

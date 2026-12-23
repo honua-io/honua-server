@@ -123,6 +123,33 @@ public sealed partial class HonuaLayerSinkExecutorTests
         package.Summary.Description.Should().Contain("committed");
     }
 
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HonuaLayerSink_BatchAlreadyLoaded_ReportsThatNothingWasWritten(bool replays)
+    {
+        using var securityScope = BeginAdminSubmitterScope();
+        var receipts = new List<JsonElement>();
+        var context = GpGeometryAndLayerHardeningTests.CreateContext();
+        context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(call => receipts.Add(DecodeDescriptor(call.Arg<string>())));
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, new CapturingLayerSink { Replays = replays }, EmptyCatalogScopeFactory());
+
+        var result = await executor.ExecuteAsync(
+            GpGeometryAndLayerHardeningTests.CreateJob(
+                HonuaLayerSinkExecutor.HandledProcessId,
+                ("input", BuildInputUri(Feature(Point(1, 2), ("name", "a")))),
+                ("layer", "parcels"),
+                ("batchId", "nightly")),
+            context,
+            CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        result.Warnings.Any(warning => warning.Contains("wrote nothing", StringComparison.Ordinal)).Should().Be(replays);
+        receipts.Should().ContainSingle().Which.TryGetProperty("replayed", out _).Should().Be(replays);
+    }
+
     [UnitTest]
     public async Task HonuaLayerSink_LoadsRowsThroughCapability_AppendMode()
     {
@@ -594,6 +621,8 @@ public sealed partial class HonuaLayerSinkExecutorTests
 
         public IReadOnlyList<HonuaLayerSinkRow>? Rows { get; private set; }
 
+        public bool Replays { get; init; }
+
         public Task<HonuaLayerSinkOutcome> LoadAsync(
             HonuaLayerSinkRequest request,
             IReadOnlyList<HonuaLayerSinkRow> rows,
@@ -601,7 +630,7 @@ public sealed partial class HonuaLayerSinkExecutorTests
         {
             Request = request;
             Rows = rows;
-            return Task.FromResult(new HonuaLayerSinkOutcome(rows.Count, request.Schema, request.Table, request.BatchId));
+            return Task.FromResult(new HonuaLayerSinkOutcome(rows.Count, request.Schema, request.Table, request.BatchId) { Replayed = Replays });
         }
     }
 

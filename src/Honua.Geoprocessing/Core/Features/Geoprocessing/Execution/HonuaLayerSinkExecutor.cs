@@ -229,20 +229,35 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         await context.RecordCommittedEffectAsync(
             SinkResultArtifact.Build(
                 HandledProcessId,
-                ("schema", outcome.Schema),
-                ("layer", outcome.Table),
-                ("loadMode", loadMode.ToString()),
-                ("batchId", outcome.BatchId),
-                ("committed", true),
-                ("featuresWritten", outcome.FeaturesWritten),
-                ("featuresRejected", rejected)),
+                SinkBatchReplay.MarkReceipt(
+                    [
+                        ("schema", outcome.Schema),
+                        ("layer", outcome.Table),
+                        ("loadMode", loadMode.ToString()),
+                        ("batchId", outcome.BatchId),
+                        ("committed", true),
+                        ("featuresWritten", outcome.FeaturesWritten),
+                        ("featuresRejected", rejected),
+                    ],
+                    outcome.Replayed)),
             CancellationToken.None).ConfigureAwait(false);
 
         await context.ReportProgressAsync(90, "Refreshing published layers", CancellationToken.None).ConfigureAwait(false);
         var refreshed = await RefreshPublishedLayersAsync(job.OperationId, outcome).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
-        return JobExecutionResult.Succeeded(refreshed ? null : [PublishedLayersNotRefreshedWarning]) with
+        var warnings = new List<string>();
+        if (outcome.Replayed)
+        {
+            warnings.Add(SinkBatchReplay.Warning(outcome.BatchId));
+        }
+
+        if (!refreshed)
+        {
+            warnings.Add(PublishedLayersNotRefreshedWarning);
+        }
+
+        return JobExecutionResult.Succeeded(warnings) with
         {
             CompletedWithCommittedEffects = true,
         };

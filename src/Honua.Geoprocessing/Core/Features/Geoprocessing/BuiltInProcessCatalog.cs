@@ -1714,7 +1714,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("schema", "Schema", "Destination schema. Defaults to public. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "public"),
                 Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to geom. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "geom"),
                 Param("batchSize", "Batch Size", "Insert batch size. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
-                Param("batchId", "Batch Id", "Run batch id tagged on every row and recorded atomically in a transaction receipt so retries do not duplicate committed rows. Defaults to the operation id.", ProcessParameterValueType.Text),
+                Param("batchId", "Batch Id", "Run batch id tagged on every row and recorded atomically in a transaction receipt so retries do not duplicate committed rows. A batch id that is already loaded writes nothing: the result carries replayed=true and a warning. Defaults to the operation id.", ProcessParameterValueType.Text),
                 Param("idempotencyColumn", "Idempotency Column", "Optional destination column storing per-row idempotency keys (must be supplied with idempotencyConstraint and idempotencyKey).", ProcessParameterValueType.Text),
                 Param("idempotencyConstraint", "Idempotency Constraint", "Optional unique constraint name on idempotencyColumn used for conflict-safe inserts.", ProcessParameterValueType.Text),
                 Param("idempotencyKey", "Idempotency Key", "Optional logical write key prefix combined with each feature index when idempotencyColumn is supplied.", ProcessParameterValueType.Text),
@@ -1737,7 +1737,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("keyFields", "Key Fields", "Comma-separated attribute names identifying a row for upsert. Required when loadMode is upsert, where each key may appear on only one input feature.", ProcessParameterValueType.Text),
                 Param("schema", "Schema", "Destination schema. Defaults to public. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "public"),
                 Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to the destination's only geometry column, or geom for a new table. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text),
-                Param("batchId", "Batch Id", "Identifies this load so a retried load is not applied twice. Defaults to the operation id.", ProcessParameterValueType.Text),
+                Param("batchId", "Batch Id", "Identifies this load so a retried load is not applied twice. A batch id that is already loaded writes nothing: the result carries replayed=true and a warning. Defaults to the operation id.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
