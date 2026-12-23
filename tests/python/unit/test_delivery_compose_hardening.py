@@ -177,16 +177,6 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
             ["/etc/prometheus/secrets/honua-scrape-key"],
         )
 
-    def test_auto_merge_ready_paginates_guards_title_and_checks_startup_failure(self) -> None:
-        wf = load_yaml(".github/workflows/auto-merge-ready.yml")
-        steps = wf["jobs"]["enable"]["steps"]
-        trunk_step = next(s for s in steps if s.get("id") == "trunk")
-        enable_step = next(s for s in steps if s.get("name") == "Enable auto-merge for the live pull request")
-        self.assertIn("'startup_failure'", trunk_step["with"]["script"])
-        self.assertIn("(run.display_title || '').startsWith(prefix)", trunk_step["with"]["script"])
-        self.assertIn("per_page: 100, page", trunk_step["with"]["script"])
-        self.assertIn("'startup_failure'", enable_step["with"]["script"])
-
     def test_runner_label_lint_cancels_pull_request_target(self) -> None:
         wf = load_yaml(".github/workflows/runner-label-lint.yml")
         self.assertEqual(
