@@ -1120,6 +1120,17 @@ internal static partial class FeatureServerEndpoints
             acknowledgedServerGen = parsedServerGen;
         }
 
+        if (!TryParseSyncLayers(
+                values,
+                [.. replicaLayers.Select(static layer => layer.PublicLayerId)],
+                out var syncLayerGens,
+                out var syncLayersError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid syncLayers parameter",
+                [syncLayersError!]);
+        }
+
         // Defaults to true so a client that omits rollbackOnFailure gets atomic per-layer apply;
         // best-effort per-row apply is opt-in via explicit rollbackOnFailure=false.
         if (!TryParseBoolValue(values, "rollbackOnFailure", true, out var rollbackOnFailure, out var rollbackError))
@@ -1446,19 +1457,30 @@ internal static partial class FeatureServerEndpoints
             // because the cursor was then advanced to uploadServerGen (BH2-012), making them
             // undeliverable to this replica forever. The change tracker excludes this replica's own
             // committed edits before collapsing the remaining per-object history.
-            (var downloadSinceGen, downloadFullResync) = await ResolveCompactedDownloadStartAsync(changeTracker,
-                acknowledgedServerGen is { } acknowledged ? Math.Min(acknowledged, currentGen) : replica.LastSyncGeneration, cancellationToken);
+            var downloadSinceByLayer = ResolveSyncDownloadSinceByLayer(
+                [.. replicaLayers.Select(static layer => layer.PublicLayerId)],
+                syncLayerGens,
+                new SyncDownloadBounds(acknowledgedServerGen, replica.LastSyncGeneration, currentGen));
+            (_, downloadFullResync) = await ResolveCompactedDownloadStartAsync(changeTracker,
+                downloadSinceByLayer.Values.DefaultIfEmpty(currentGen).Min(), cancellationToken);
+            if (downloadFullResync)
+            {
+                foreach (var key in downloadSinceByLayer.Keys.ToArray())
+                {
+                    downloadSinceByLayer[key] = 0;
+                }
+            }
 
             // A backlog larger than Limits:Replica:MaxChangesPerLayer is delivered in consecutive
             // generation windows: the cursor advances to the generation this delivery reached and the
             // response sets exceededTransferLimit, so a busy replica always makes progress instead of
             // failing every download.
-            var (delivery, deltaError) = await AssembleReplicaDeliveryAsync(
+            var (extract, deltaError) = await DeliverExtractWindowAsync(
                 context,
                 downloadFullResync ? null : replicaId,
-                downloadSinceGen,
-                currentGen,
                 replicaLayers,
+                downloadSinceByLayer,
+                currentGen,
                 DeserializeReplicaScope(replica.ScopeDefinition),
                 ReplicaChangeSelection.All,
                 returnIdsOnly: false,
@@ -1468,12 +1490,17 @@ internal static partial class FeatureServerEndpoints
                 return deltaError;
             }
 
-            downloadEdits = delivery!.LegacyLayerChanges;
-            downloadThroughGen = delivery.ThroughGeneration;
-            downloadExceededTransferLimit = delivery.ExceededTransferLimit;
-            downloadLayerServerGens = BuildLayerServerGens(
-                replicaLayers.Select(static layer => layer.PublicLayerId),
-                delivery.ThroughGeneration);
+            downloadEdits = [.. extract!.Layers.Select(static layer => layer.Changes)];
+            downloadThroughGen = extract.ThroughByLayer.Values.DefaultIfEmpty(currentGen).Min();
+            downloadExceededTransferLimit = extract.ExceededTransferLimit;
+            downloadLayerServerGens = [.. extract.ThroughByLayer
+                .OrderBy(static entry => entry.Key)
+                .Select(static entry => new ReplicaInfoLayerServerGeneration
+                {
+                    Id = entry.Key,
+                    ServerGen = entry.Value,
+                    ServerSibGen = entry.Value
+                })];
         }
 
         var updated = replica with

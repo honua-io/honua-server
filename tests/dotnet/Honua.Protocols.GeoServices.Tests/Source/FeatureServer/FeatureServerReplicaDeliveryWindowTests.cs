@@ -266,6 +266,72 @@ public sealed class FeatureServerReplicaDeliveryWindowTests : IAsyncLifetime
         uploaded.GetProperty("serverGen").GetInt64().Should().Be(retriedWindow);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_PerLayerSyncLayersServerGenRetry_ReturnsTheSameChangesBothTimes()
+    {
+        const long firstObjectId = 7_450_000_000;
+        var created = await PostJsonAsync("createReplica", new
+        {
+            replicaName = "per-layer-retry",
+            layers = "0",
+            syncModel = "perLayer",
+            geometry = "{\"xmin\":-80.1,\"ymin\":-60.1,\"xmax\":-79.1,\"ymax\":-59.1}",
+            geometryType = "esriGeometryEnvelope",
+            inSR = "4326",
+            f = "json"
+        });
+        var replicaId = created.GetProperty("replicaID").GetString()!;
+        var layerGen = created.GetProperty("layerServerGens")[0].GetProperty("serverGen").GetInt64();
+        var exceeded = created.TryGetProperty("exceededTransferLimit", out var createdFlag) && createdFlag.GetBoolean();
+        while (exceeded)
+        {
+            var drained = await PostJsonAsync("synchronizeReplica", new
+            {
+                replicaID = replicaId,
+                syncDirection = "download",
+                syncLayers = JsonSerializer.Serialize(new[] { new { id = 0, serverGen = layerGen, syncDirection = "download" } }),
+                f = "json"
+            });
+            layerGen = drained.GetProperty("layerServerGens")[0].GetProperty("serverGen").GetInt64();
+            exceeded = drained.TryGetProperty("exceededTransferLimit", out var flag) && flag.GetBoolean();
+        }
+
+        await InsertFeaturesAsync(firstObjectId, count: 2, longitude: -80.0, latitude: -60.0);
+        await InsertFeaturesAsync(firstObjectId + 10, count: 1, longitude: -80.0, latitude: -60.0);
+        await ExecuteSqlAsync(
+            "UPDATE features SET attributes = jsonb_set(attributes, '{name}', '\"updated-per-layer\"') WHERE layer_id = 0 AND objectid = @first",
+            firstObjectId);
+        await ExecuteSqlAsync(
+            "DELETE FROM features WHERE layer_id = 0 AND objectid = @first + 10",
+            firstObjectId);
+
+        var syncLayers = JsonSerializer.Serialize(new[] { new { id = 0, serverGen = layerGen, syncDirection = "download" } });
+        var first = await PostJsonAsync("synchronizeReplica", new
+        {
+            replicaID = replicaId,
+            syncDirection = "download",
+            syncLayers,
+            f = "json"
+        });
+        var second = await PostJsonAsync("synchronizeReplica", new
+        {
+            replicaID = replicaId,
+            syncDirection = "download",
+            syncLayers,
+            f = "json"
+        });
+
+        var firstEdit = first.GetProperty("edits")[0];
+        var secondEdit = second.GetProperty("edits")[0];
+        firstEdit.GetProperty("adds").GetInt32().Should().Be(2);
+        secondEdit.GetProperty("adds").GetInt32().Should().Be(firstEdit.GetProperty("adds").GetInt32());
+        secondEdit.GetProperty("updates").GetInt32().Should().Be(firstEdit.GetProperty("updates").GetInt32());
+        secondEdit.GetProperty("deletes").GetInt32().Should().Be(firstEdit.GetProperty("deletes").GetInt32());
+    }
+
     private Task<JsonElement> CreateReplicaAsync(string replicaName, string geometry)
         => PostJsonAsync("createReplica", new
         {
