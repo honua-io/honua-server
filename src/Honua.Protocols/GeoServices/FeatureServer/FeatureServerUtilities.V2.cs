@@ -842,25 +842,6 @@ internal static partial class FeatureServerEndpoints
            (value.Equals("destination", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("esriRelRoleDestination", StringComparison.OrdinalIgnoreCase));
 
-    internal static int StableStringHash(string value)
-    {
-        // FNV-1a 32-bit hash, then clamped to a non-negative int so the GSR client doesn't
-        // refuse a "negative" relationship id.
-        if (string.IsNullOrEmpty(value))
-        {
-            return 0;
-        }
-        const uint offsetBasis = 2166136261u;
-        const uint prime = 16777619u;
-        var hash = offsetBasis;
-        foreach (var ch in value)
-        {
-            hash ^= ch;
-            hash *= prime;
-        }
-        return (int)(hash & 0x7FFFFFFFu);
-    }
-
     private static string? MapGeometryTypeV2(MetadataV2GeometryType geometryType)
         => QueryFormatter.MapGeometryType(geometryType);
 

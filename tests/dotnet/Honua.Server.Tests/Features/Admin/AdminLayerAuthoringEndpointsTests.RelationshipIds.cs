@@ -166,6 +166,79 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
         second.Be200Ok();
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/protocols")]
+    public async Task PutProtocols_EnablingFeatureServerOnServiceWithSharedId_IsRefusedWith400()
+    {
+        using var client = _fixture.CreateAdminClient();
+        await StoreSharedRelationshipIdAsync(client);
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        SetRelationshipBatchGraph(graph with
+        {
+            Services = [.. graph.Services.Select(service => service with { Protocols = [ServiceProtocols.Wfs20] })],
+        });
+
+        using var content = new StringContent(
+            """{"enabledProtocols":["Wfs20","FeatureServer"]}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+        using var response = await client.PutAsync("/api/v1/admin/services/test/protocols", content);
+
+        response.Be400BadRequest();
+        (await response.Content.ReadAsStringAsync()).Should().Contain("GeoServices relationship id").And.Contain("is free");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/protocols")]
+    public async Task PutProtocols_AddingUnrelatedProtocolWhenFeatureServerAlreadyHasSharedId_IsAllowed()
+    {
+        using var client = _fixture.CreateAdminClient();
+        await StoreSharedRelationshipIdAsync(client);
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        SetRelationshipBatchGraph(graph with
+        {
+            Services = [.. graph.Services.Select(service =>
+                string.Equals(service.Metadata.Name, "test", StringComparison.OrdinalIgnoreCase)
+                    ? service with { Protocols = [ServiceProtocols.FeatureServer] }
+                    : service)],
+        });
+
+        using var content = new StringContent(
+            """{"enabledProtocols":["FeatureServer","Wms"]}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+        using var response = await client.PutAsync("/api/v1/admin/services/test/protocols", content);
+
+        response.Be200Ok();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/protocols")]
+    public async Task PutLayerProtocols_EnablingFeatureServerOnLayerWithSharedId_IsRefusedWith400()
+    {
+        using var client = _fixture.CreateAdminClient();
+        await StoreSharedRelationshipIdAsync(client);
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        SetRelationshipBatchGraph(graph with
+        {
+            Publications = [.. graph.Publications.Select(publication => publication.LayerIndex == 1
+                ? publication with { DisabledProtocols = [ServiceProtocols.FeatureServer] }
+                : publication)],
+        });
+
+        using var content = new StringContent(
+            """{"disabledProtocols":[]}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+        using var response = await client.PutAsync("/api/v1/admin/services/test/layers/1/protocols", content);
+
+        response.Be400BadRequest();
+        (await response.Content.ReadAsStringAsync()).Should().Contain("GeoServices relationship id").And.Contain("is free");
+    }
+
     // Layers 0 and 1 both hold relationship id 0, as a graph saved before the ids were checked can.
     private async Task StoreSharedRelationshipIdAsync(HttpClient client)
     {

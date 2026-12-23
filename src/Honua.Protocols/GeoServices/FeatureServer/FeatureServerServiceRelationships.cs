@@ -134,7 +134,7 @@ internal static partial class FeatureServerEndpoints
 
     // The id every GeoServices surface reports for a relationship: the configured one, or a stable hash of its string id.
     internal static int EffectiveRelationshipId(MetadataV2Relationship relationship)
-        => relationship.GeoServicesRelationshipId ?? StableStringHash(relationship.Id);
+        => GeoServicesRelationshipId.Effective(relationship);
 
     internal sealed record ServiceRelationships(ServiceRelationshipInfo[] Classes, IReadOnlyList<RelationshipIdClash> Clashes);
 

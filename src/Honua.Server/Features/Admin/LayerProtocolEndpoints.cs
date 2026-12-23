@@ -9,6 +9,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Honua.Server.Features.Admin;
 
@@ -135,6 +136,22 @@ internal static class LayerProtocolEndpoints
         return new ProtocolNormalizationResult(result.ToArray(), null);
     }
 
+#if !HONUA_EXCLUDE_GEOSERVICES
+    private static IResult? ValidateProtocolClash(
+        HttpContext context,
+        (MetadataV2GraphSnapshot Current, MetadataV2Graph Updated) graphs,
+        ResolvedTarget target)
+    {
+        var candidate = new MetadataV2GraphSnapshot(graphs.Updated, graphs.Current.Etag, graphs.Current.LoadedAt);
+        if (ServiceRelationshipIdRule.DescribeIntroducedProtocolClash(graphs.Current, candidate, target.ServiceIds) is { } clash)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, clash);
+        }
+
+        return null;
+    }
+#endif
+
     private static async Task<(MetadataV2GraphSnapshot? Saved, ResolvedTarget? Target, IResult? Error)> SaveOverrideAsync(
         HttpContext context,
         IMetadataV2GraphStore graphStore,
@@ -150,6 +167,12 @@ internal static class LayerProtocolEndpoints
             }
 
             var updated = ApplyDisabledProtocols(snapshot.Graph, target!, change.Disabled);
+#if !HONUA_EXCLUDE_GEOSERVICES
+            if (ValidateProtocolClash(context, (snapshot, updated), target!) is { } clashError)
+            {
+                return (null, null, clashError);
+            }
+#endif
             try
             {
                 var saved = await graphStore.SaveAsync(updated, snapshot.Etag, context.RequestAborted)
@@ -163,13 +186,16 @@ internal static class LayerProtocolEndpoints
             }
             catch (MetadataV2GraphConcurrencyException)
             {
-                return (null, null, TypedResults.Problem(
-                    title: "Metadata conflict",
-                    detail: "Layer metadata changed concurrently. Reload and retry.",
-                    statusCode: StatusCodes.Status409Conflict));
+                return (null, null, MetadataConflictResult());
             }
         }
     }
+
+    private static ProblemHttpResult MetadataConflictResult()
+        => TypedResults.Problem(
+            title: "Metadata conflict",
+            detail: "Layer metadata changed concurrently. Reload and retry.",
+            statusCode: StatusCodes.Status409Conflict);
 
     private static MetadataV2Graph ApplyDisabledProtocols(
         MetadataV2Graph graph,
