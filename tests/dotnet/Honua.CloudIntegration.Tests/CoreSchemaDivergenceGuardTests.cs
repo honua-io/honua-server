@@ -68,12 +68,13 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
                 DatabaseSchemaFloorFailureKind.SchemaExistsWithoutJournal
             },
             {
-                """
+                $$"""
                 CREATE SCHEMA honua;
                 CREATE TABLE public.schema_versions (scriptname text NOT NULL);
                 CREATE TABLE honua.raster_data (raster text NOT NULL);
                 INSERT INTO public.schema_versions (scriptname)
-                VALUES ('Honua.Server.Migrations.055_SetRasterDataExternalStorage.sql');
+                VALUES ('Honua.Server.Migrations.055_SetRasterDataExternalStorage.sql'),
+                    ('{{ServerCoreSchemaMigrations.Manifest.UpgradeFloor!.Migration}}');
                 """,
                 (int)DatabaseSchemaRequirement.RasterExternalStorage,
                 (int)StoreOperation.RasterImportWrite,

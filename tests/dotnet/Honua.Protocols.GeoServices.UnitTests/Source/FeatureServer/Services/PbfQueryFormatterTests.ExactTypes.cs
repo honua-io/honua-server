@@ -57,4 +57,24 @@ public sealed partial class PbfQueryFormatterTests
         GetFirstVarintField(GetFirstLengthDelimitedField(outputFeature, 1, 0), 4).Should().Be(2, "zigzag-encoded sint 1");
         GetFirstVarintField(GetFirstLengthDelimitedField(outputFeature, 1, 1), 4).Should().Be(0);
     }
+
+    [UnitTest]
+    public void FormatAsPbf_NegativeWholeDecimalInInt64Range_EncodesInt64()
+    {
+        var resource = CreateLayer([
+            new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.BigInteger }
+        ], MetadataV2GeometryType.Point);
+        var feature = Feature.Create(1, null, new Dictionary<string, object?>
+        {
+            ["total"] = -9_007_199_254_740_993m
+        }.ToImmutableDictionary());
+
+        var (payload, _) = _sut.FormatAsPbf(QueryResult<Feature>.Create(1, [feature]), resource,
+            false, null, false, false, null, null, ["total"]);
+
+        var result = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(payload, 2), 1);
+        var outputFeature = GetFirstLengthDelimitedField(result, 15);
+        GetFirstVarintField(GetFirstLengthDelimitedField(outputFeature, 1, 0), 6)
+            .Should().Be(unchecked((ulong)-9_007_199_254_740_993L));
+    }
 }

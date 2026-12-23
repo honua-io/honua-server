@@ -175,6 +175,11 @@ internal sealed class GeoServicesQueryParameterAdapter(
             return true;
         }
 
+        if (queryParams.ObjectIds is { Length: 0 })
+        {
+            return true;
+        }
+
         return !useObjectIdsFastPath && queryParams.ObjectIds is { Length: > 0 };
     }
 

@@ -1422,6 +1422,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
             SourceColumn = field.SourceColumn,
             Editable = field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography),
             Length = field.MaxLength,
+            Precision = field.Precision,
+            Scale = field.Scale,
+            SqlType = field.SqlType,
             // Carry the captured GSR coded-value/range domain into the canonical
             // graph so it survives the compat-compile snapshot and is served via the
             // FeatureServer field domain and queryDomains surfaces.

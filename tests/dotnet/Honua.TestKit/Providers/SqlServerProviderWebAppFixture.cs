@@ -32,6 +32,8 @@ public sealed class SqlServerProviderWebAppFixture : IAsyncLifetime
 
     public TestMetadataV2GraphProvider GraphProvider { get; private set; } = null!;
 
+    public string SecureConnectionString { get; private set; } = string.Empty;
+
     public async Task InitializeAsync()
     {
         try
@@ -174,7 +176,8 @@ public sealed class SqlServerProviderWebAppFixture : IAsyncLifetime
             Encrypt = true,
             TrustServerCertificate = false
         };
-        await using var connection = new SqlConnection(secured.ConnectionString);
+        SecureConnectionString = secured.ConnectionString;
+        await using var connection = new SqlConnection(SecureConnectionString);
         await connection.OpenAsync().ConfigureAwait(false);
 
         await ExecuteAsync(connection, $"""

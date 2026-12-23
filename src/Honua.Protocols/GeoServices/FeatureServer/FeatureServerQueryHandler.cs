@@ -1633,13 +1633,13 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         var useObjectIdsFastPath = ShouldUseInternalObjectIdsFastPath(resource);
-        if (!useObjectIdsFastPath &&
-            validatedParams.ObjectIds is { Length: > 0 } objectIds &&
-            TryCreateObjectIdsExpression(resource, objectIds, out var objectIdsExpression))
+        if (validatedParams.ObjectIds is { Length: 0 })
         {
-            filterExpression = filterExpression is null
-                ? objectIdsExpression
-                : new BinaryExpression(filterExpression, BinaryOperator.And, objectIdsExpression);
+            filterExpression = BuildEmptyObjectIdsFilter(filterExpression);
+        }
+        else if (!useObjectIdsFastPath && validatedParams.ObjectIds is { Length: > 0 } objectIds)
+        {
+            filterExpression = ApplyExplicitObjectIdsFilter(resource, objectIds, filterExpression);
         }
 
         if (RefuseHiddenWhereField(context, resource, callerWhere) is { } hiddenFieldRefusal)
@@ -1950,7 +1950,7 @@ internal sealed partial class FeatureServerQueryHandler(
     // Grouped statistics default to the full transfer limit rather than the feature page default,
     // because clients read an unpaged statistics response as the complete set of groups.
     internal static int StatisticsPageSize(int? requestedRecordCount, QueryLimits queryLimits) =>
-        requestedRecordCount is > 0 and < int.MaxValue
+        requestedRecordCount is >= 0 and < int.MaxValue
             ? Math.Min(requestedRecordCount.Value, queryLimits.MaxRecordCount)
             : queryLimits.MaxRecordCount;
 
@@ -2255,7 +2255,7 @@ internal sealed partial class FeatureServerQueryHandler(
     {
         ArgumentNullException.ThrowIfNull(queryParams);
 
-        if (queryParams.ObjectIds is { Length: > 0 } ||
+        if (queryParams.ObjectIds is not null ||
             !string.IsNullOrWhiteSpace(queryParams.Geometry) ||
             !string.IsNullOrWhiteSpace(queryParams.Time))
         {
@@ -2788,6 +2788,7 @@ internal sealed partial class FeatureServerQueryHandler(
             });
         }
 
+        var stringSumFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var statistic in statistics)
         {
             var source = SourceField(statistic.OnStatisticField);
@@ -2796,6 +2797,8 @@ internal sealed partial class FeatureServerQueryHandler(
                 StatisticType.Count => rows.Any(row => row.TryGetValue(statistic.OutStatisticFieldName, out var value)
                     && value != null && Convert.ToDecimal(value, CultureInfo.InvariantCulture) > int.MaxValue)
                     ? MetadataV2FieldType.BigInteger : MetadataV2FieldType.Integer,
+                StatisticType.Sum when source.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger =>
+                    ResolveIntegralSumFieldType(rows, statistic.OutStatisticFieldName, stringSumFields),
                 StatisticType.Sum or StatisticType.Avg or StatisticType.Stddev or StatisticType.Var => MetadataV2FieldType.Double,
                 _ => source.Type
             };
@@ -2822,7 +2825,7 @@ internal sealed partial class FeatureServerQueryHandler(
         var features = rows.Select(row =>
         {
             var attributes = row.Where(pair => fieldIndices.ContainsKey(pair.Key))
-                .ToDictionary(pair => pair.Key, pair => GeoServicesAttributeValue(pair.Value), StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(pair => pair.Key, pair => ResolveStatisticsAttributeValue(pair, stringSumFields), StringComparer.OrdinalIgnoreCase);
             GeoServicesFieldConventions.CoerceDateAttributes(attributes, dateFields);
             return new GeoServicesFeature { Attributes = attributes, IncludeGeometry = false };
         }).ToArray();

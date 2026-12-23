@@ -22,6 +22,7 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
     private readonly TimeSpan _checkBudget;
     private readonly SemaphoreSlim _admissionGate = new(1, 1);
     private int _outcome = StreamRunning;
+    private int _refreshDenied;
     private LiveStreamSecurityRegistry? _registry;
 
     // A null scheme admits an anonymous stream, whose grants are re-read without reauthentication.
@@ -79,40 +80,84 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
     internal Task RefreshAuthorizationAsync(CancellationToken cancellationToken) =>
         RefreshAdmissionAsync(static _ => Task.FromResult(true), cancellationToken);
 
+    private enum AdmissionVerdict
+    {
+        Stopped,
+        Authorized,
+        Denied,
+    }
+
     private async Task RefreshAdmissionAsync(Func<CancellationToken, Task<bool>> pendingPolicy, CancellationToken cancellationToken)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, MonitorStop.Token);
         deadline.CancelAfter(_checkBudget);
-        bool authorized;
+        var verdict = await EvaluateAdmissionAsync(pendingPolicy, deadline.Token, cancellationToken).ConfigureAwait(false);
+        // Reauthentication reports a cancelled check as a failure; a stopped caller is still no verdict.
+        if (verdict == AdmissionVerdict.Denied && !IsCallerStopped(cancellationToken))
+        {
+            await EndAuthorizationAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task<AdmissionVerdict> EvaluateAdmissionAsync(
+        Func<CancellationToken, Task<bool>> pendingPolicy,
+        CancellationToken deadlineToken,
+        CancellationToken callerToken)
+    {
+        var verdict = AdmissionVerdict.Denied;
         var entered = false;
         try
         {
-            await _admissionGate.WaitAsync(deadline.Token).ConfigureAwait(false);
+            await WaitForAdmissionGateAsync(deadlineToken).ConfigureAwait(false);
             entered = true;
-            authorized = await IsStillAuthorizedAsync(pendingPolicy, deadline.Token).ConfigureAwait(false);
+            if (Volatile.Read(ref _refreshDenied) != 0 || Ended)
+            {
+                verdict = AdmissionVerdict.Stopped;
+                return verdict;
+            }
+            var ok = await IsStillAuthorizedAsync(pendingPolicy, deadlineToken).ConfigureAwait(false);
+            verdict = ok ? AdmissionVerdict.Authorized : AdmissionVerdict.Denied;
+            return verdict;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || MonitorStop.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsCallerStopped(callerToken))
         {
-            // A stopped caller or a finished stream is no verdict; only the check's own deadline denies.
-            return;
+            verdict = AdmissionVerdict.Stopped;
+            return verdict;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            authorized = false;
+            return AdmissionVerdict.Denied;
         }
         finally
         {
+            RecordDenialIfActive(verdict, callerToken);
             if (entered)
             {
                 _admissionGate.Release();
             }
         }
+    }
 
-        // Reauthentication reports a cancelled check as a failure; a stopped caller is still no verdict.
-        if (!authorized && !MonitorStop.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+    private void RecordDenialIfActive(AdmissionVerdict verdict, CancellationToken callerToken)
+    {
+        if (verdict == AdmissionVerdict.Denied && !IsCallerStopped(callerToken))
         {
-            await EndAuthorizationAsync().ConfigureAwait(false);
+            Volatile.Write(ref _refreshDenied, 1);
         }
+    }
+
+    private bool IsCallerStopped(CancellationToken cancellationToken)
+        => MonitorStop.IsCancellationRequested || cancellationToken.IsCancellationRequested;
+
+    private async Task WaitForAdmissionGateAsync(CancellationToken cancellationToken)
+    {
+        if (_admissionGate.Wait(0, cancellationToken))
+        {
+            return;
+        }
+
+        Policies.OnRefreshQueued?.Invoke();
+        await _admissionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> IsStillAuthorizedAsync(Func<CancellationToken, Task<bool>> pendingPolicy, CancellationToken cancellationToken)

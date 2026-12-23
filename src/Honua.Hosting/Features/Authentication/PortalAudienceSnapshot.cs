@@ -24,12 +24,48 @@ internal static class PortalAudienceSnapshot
 
     private sealed class Holder
     {
+        private readonly object _gate = new();
         private IReadOnlySet<string>? _serviceIds;
+        private long _version;
 
         internal IReadOnlySet<string>? ServiceIds
         {
-            get => Volatile.Read(ref _serviceIds);
-            set => Volatile.Write(ref _serviceIds, value);
+            get
+            {
+                lock (_gate)
+                {
+                    return _serviceIds;
+                }
+            }
+        }
+
+        internal long Clear()
+        {
+            lock (_gate)
+            {
+                _serviceIds = null;
+                return ++_version;
+            }
+        }
+
+        internal void Set(IReadOnlySet<string> serviceIds)
+        {
+            lock (_gate)
+            {
+                _version++;
+                _serviceIds = serviceIds;
+            }
+        }
+
+        internal void SetIfCurrent(long version, IReadOnlySet<string> serviceIds)
+        {
+            lock (_gate)
+            {
+                if (_version == version)
+                {
+                    _serviceIds = serviceIds;
+                }
+            }
         }
     }
 
@@ -38,7 +74,13 @@ internal static class PortalAudienceSnapshot
     {
         if (context.Items[Key] is not Holder)
         {
-            context.Items[Key] = new Holder { ServiceIds = context.Items[Key] as IReadOnlySet<string> };
+            var holder = new Holder();
+            if (context.Items[Key] is IReadOnlySet<string> existing)
+            {
+                holder.Set(existing);
+            }
+
+            context.Items[Key] = holder;
         }
     }
 
@@ -46,11 +88,13 @@ internal static class PortalAudienceSnapshot
     {
         if (context.Items[Key] is Holder holder)
         {
-            holder.ServiceIds = serviceIds;
+            holder.Set(serviceIds);
         }
         else
         {
-            context.Items[Key] = new Holder { ServiceIds = serviceIds };
+            var created = new Holder();
+            created.Set(serviceIds);
+            context.Items[Key] = created;
         }
     }
 
@@ -62,15 +106,23 @@ internal static class PortalAudienceSnapshot
             return;
         }
 
-        // Clear the previous grant before querying so a failed refresh cannot retain it.
-        Clear(context);
+        // Clear the previous grant before querying so a failed refresh cannot retain it,
+        // and guard the write with the holder version so a late older read cannot restore it.
+        var version = Clear(context);
         if (context.User.Identity?.IsAuthenticated == true
             && context.User.FindFirstValue(ClaimTypes.NameIdentifier) is { Length: > 0 } username
             && PortalResourceReadAuthorizer.TryGetTrustedTenant(context, out _))
         {
             var scope = TenantReadScope.For(context.RequestServices.GetService<ITenantContext>());
             var serviceIds = await provider.GetServiceIdsAsync(username, scope, cancellationToken).ConfigureAwait(false);
-            Set(context, serviceIds);
+            if (version is { } expected && context.Items[Key] is Holder holder)
+            {
+                holder.SetIfCurrent(expected, serviceIds);
+            }
+            else
+            {
+                Set(context, serviceIds);
+            }
         }
     }
 
@@ -79,11 +131,6 @@ internal static class PortalAudienceSnapshot
             && value is Holder { ServiceIds: { } serviceIds }
             && serviceIds.Contains(serviceId);
 
-    private static void Clear(HttpContext context)
-    {
-        if (context.Items[Key] is Holder holder)
-        {
-            holder.ServiceIds = null;
-        }
-    }
+    private static long? Clear(HttpContext context)
+        => context.Items[Key] is Holder holder ? holder.Clear() : null;
 }

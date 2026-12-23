@@ -103,7 +103,7 @@ def processes() -> None:
         expect("geometry.buffer" in listed, f"geometry.buffer not listed ({len(listed)} processes)")
         description = client.process("geometry.buffer")
         expect({"wkb", "srid", "distance"} <= set(description["inputs"]), description["inputs"].keys())
-        result = client.execute("geometry.buffer", inputs={"wkb": point, "srid": 4326, "distance": 0.01})
+        result = client.execute("geometry.buffer", inputs={"wkb": point, "srid": 4326, "distance": 0.01, "unit": "degrees"})
         feature = result["outputFeatureLayer"]["value"]
         ring = feature["geometry"]["coordinates"][0]
         radii = [((x + 122.40) ** 2 + (y - 37.78) ** 2) ** 0.5 for x, y in ring]

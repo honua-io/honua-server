@@ -2,7 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Server.Hosting;
+using Honua.Server.Hosting.MigrateOnly;
+using Honua.Server.Startup;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -27,18 +30,64 @@ public sealed class SchemaFloorRefusalExitTests
         "HONUA_DB_DEGRADED_START"
     ];
 
+    private const string OlderJournalScript = "Honua.Server.Migrations.091_RenormalizeGeocodeReferenceSearchText.sql";
+
+    private static readonly string[] UpgradableJournal =
+        [OlderJournalScript, ServerCoreSchemaMigrations.Manifest.UpgradeFloor!.Migration];
+
+    [IntegrationTheory]
+    [InlineData("Production", "false")]
+    [InlineData("Production", "true")]
+    [InlineData("Development", "true")]
+    [Operation(Operations.ContractTesting)]
+    public async Task Startup_DatabaseOlderThanTheUpgradeFloor_RefusesTheUpgradeBeforeCheckingItsKeys(
+        string environment, string skipMigrations)
+    {
+        await using var container = CreateDatabaseContainer();
+        await container.StartAsync();
+        var connectionString = container.GetConnectionString();
+        await SeedUnmatchedRasterBaselineAsync(connectionString, [OlderJournalScript]);
+        var start = RefusedBootRun.ProductionServer(connectionString, InheritedKeysToRemove);
+        RefusedBootRun.ConfigureManagedKeys(start);
+        start.Environment["ASPNETCORE_ENVIRONMENT"] = environment;
+        start.Environment["HONUA_SKIP_MIGRATIONS"] = skipMigrations;
+        start.Environment["HONUA_ADMIN_PASSWORD"] = "SchemaFloor-Refusal-1a";
+
+        var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
+
+        run.Exited.Should().BeTrue("a refused boot must exit instead of serving. Output tail: {0}", run.Tail);
+        run.ExitCode.Should().Be(GatedBootShutdown.RefusalExitCode, run.Tail);
+        run.Output.Should().Contain(DatabaseUpgradeNotSupportedException.ErrorCode);
+        run.Output.Should().NotContain("Managed-key startup validation", "an older database holds keys this release cannot read");
+        run.Output.Should().NotContain("Now listening on:", "a refused boot must never start serving");
+        await AssertJournalUnchangedAsync(connectionString, [OlderJournalScript]);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ContractTesting)]
+    public async Task MigrateOnly_DatabaseOlderThanTheUpgradeFloor_ReportsAnIncompatibleDatabase()
+    {
+        await using var container = CreateDatabaseContainer();
+        await container.StartAsync();
+        var connectionString = container.GetConnectionString();
+        await SeedUnmatchedRasterBaselineAsync(connectionString, [OlderJournalScript]);
+        var start = RefusedBootRun.ProductionServer(connectionString, InheritedKeysToRemove);
+        RefusedBootRun.ConfigureManagedKeys(start);
+        start.Environment["HONUA_MIGRATE_ONLY"] = "true";
+
+        var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
+
+        run.ExitCode.Should().Be(MigrateOnlyOutcome.DatabaseIncompatible.ExitCode, run.Tail);
+        run.Output.Should().Contain("database-incompatible").And.Contain(DatabaseUpgradeNotSupportedException.ErrorCode);
+        run.Output.Should().NotContain("PostGIS preflight failed", "the extension is not what is wrong");
+        await AssertJournalUnchangedAsync(connectionString, [OlderJournalScript]);
+    }
+
     [IntegrationTest]
     [Operation(Operations.ContractTesting)]
     public async Task SkipMigrations_UnmatchedRasterBaseline_ExitsWithRefusalInsteadOfAborting()
     {
-        await using var container = new PostgreSqlBuilder()
-            .WithImage(PostgisImage)
-            .WithDatabase("honua_schema_floor")
-            .WithUsername("postgres")
-            .WithPassword("schema_floor_password")
-            .WithLabel("honua.test.owner", "honua-server")
-            .WithLabel("honua.test.run_id", Environment.GetEnvironmentVariable(TestRunIdEnv) ?? "manual")
-            .Build();
+        await using var container = CreateDatabaseContainer();
         await container.StartAsync();
 
         var connectionString = new NpgsqlConnectionStringBuilder(container.GetConnectionString())
@@ -46,7 +95,7 @@ public sealed class SchemaFloorRefusalExitTests
             Timeout = 60,
             CommandTimeout = 120
         }.ConnectionString;
-        await SeedUnmatchedRasterBaselineAsync(connectionString);
+        await SeedUnmatchedRasterBaselineAsync(connectionString, UpgradableJournal);
 
         await using var kms = await TestAwsKmsContainer.StartForHostAsync();
         var start = RefusedBootRun.ProductionServer(connectionString, InheritedKeysToRemove);
@@ -59,8 +108,18 @@ public sealed class SchemaFloorRefusalExitTests
 
         var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
         AssertRefused(run);
-        await AssertJournalUnchangedAsync(connectionString);
+        await AssertJournalUnchangedAsync(connectionString, UpgradableJournal);
     }
+
+    private static PostgreSqlContainer CreateDatabaseContainer()
+        => new PostgreSqlBuilder()
+            .WithImage(PostgisImage)
+            .WithDatabase("honua_schema_floor")
+            .WithUsername("postgres")
+            .WithPassword("schema_floor_password")
+            .WithLabel("honua.test.owner", "honua-server")
+            .WithLabel("honua.test.run_id", Environment.GetEnvironmentVariable(TestRunIdEnv) ?? "manual")
+            .Build();
 
     private static void AssertRefused(RefusedBootRun run)
     {
@@ -78,7 +137,7 @@ public sealed class SchemaFloorRefusalExitTests
         run.Output.Should().NotContain("Now listening on:", "a refused boot must never start serving");
     }
 
-    private static async Task SeedUnmatchedRasterBaselineAsync(string connectionString)
+    private static async Task SeedUnmatchedRasterBaselineAsync(string connectionString, string[] journal)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
@@ -94,14 +153,15 @@ public sealed class SchemaFloorRefusalExitTests
                 CONSTRAINT schemaversions_pk PRIMARY KEY (schemaversionsid)
             );
             INSERT INTO public.schema_versions (scriptname, applied)
-            VALUES ('Honua.Server.Migrations.091_RenormalizeGeocodeReferenceSearchText.sql', NOW());
+            SELECT unnest(@journal), NOW();
             """,
             connection);
+        command.Parameters.AddWithValue("journal", journal);
         command.CommandTimeout = 120;
         await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task AssertJournalUnchangedAsync(string connectionString)
+    private static async Task AssertJournalUnchangedAsync(string connectionString, string[] journal)
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
@@ -115,7 +175,6 @@ public sealed class SchemaFloorRefusalExitTests
             scripts.Add(reader.GetString(0));
         }
 
-        scripts.Should().Equal(["Honua.Server.Migrations.091_RenormalizeGeocodeReferenceSearchText.sql"],
-            because: "an unmatched raster baseline must not be journaled as adopted");
+        scripts.Should().Equal(journal, because: "a refused boot must leave the migration journal unchanged");
     }
 }
