@@ -208,15 +208,25 @@ public class OpaqueCirclePainterTests
     }
 
     [UnitTheory]
-    [InlineData(8191, 16, true)]
-    [InlineData(8192, 16, false)]
-    [InlineData(16, 8192, false)]
-    public void TryDraw_ImageThatSkiaDrawsInTiles_LeavesCanvasToSkia(int width, int height, bool painted)
+    [InlineData(8191, 16)]
+    [InlineData(16, 8191)]
+    public void TryDraw_LargestImageThatSkiaDrawsWhole_PaintsCircles(int width, int height)
+    {
+        SKPoint[] points = [new(8, 8), new(8, 7)];
+        using var surfaces = new SurfacePair(new SKSizeI(width, height), SKColors.Transparent);
+
+        surfaces.AssertSameAfterDrawing(points, new ResolvedCircleStyle { Radius = 3, FillColor = Color }).Should().Be(1);
+    }
+
+    [UnitTheory]
+    [InlineData(8192, 16)]
+    [InlineData(16, 8192)]
+    public void TryDraw_ImageThatSkiaDrawsInTiles_LeavesCanvasToSkia(int width, int height)
     {
         using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
-        var style = new ResolvedCircleStyle { Radius = 3, FillColor = Color };
 
-        OpaqueCirclePainter.TryDraw(surface.Canvas, [new SKPoint(8, 8)], style).HasValue.Should().Be(painted);
+        OpaqueCirclePainter.TryDraw(surface.Canvas, [new SKPoint(8, 8)], new ResolvedCircleStyle { Radius = 3, FillColor = Color })
+            .Should().BeNull();
     }
 
     private sealed class SurfacePair : IDisposable

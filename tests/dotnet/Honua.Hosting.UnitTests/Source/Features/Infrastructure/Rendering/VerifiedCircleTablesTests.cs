@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
@@ -17,7 +18,7 @@ public class VerifiedCircleTablesTests
     [UnitTest]
     public void TryDraw_VerificationThrows_LeavesEveryMapToSkiaAndWarnsOnce()
     {
-        var logger = new RecordingLogger();
+        var logger = CreateLogger();
         var attempts = 0;
         var tables = new VerifiedCircleTables(_ =>
         {
@@ -32,30 +33,29 @@ public class VerifiedCircleTablesTests
         AssertLeftToSkia(tables);
 
         attempts.Should().Be(1);
-        logger.Entries.Should().ContainSingle().Which.Should().Match<(LogLevel Level, int Id, Exception? Exception)>(
-            entry => entry.Level == LogLevel.Warning && entry.Id == 3478 && entry.Exception is InvalidOperationException);
+        Entries(logger).Should().Equal((LogLevel.Warning, 3478, typeof(InvalidOperationException)));
     }
 
     [UnitTest]
     public void TryDraw_PixelsDiffer_LeavesEveryMapToSkiaAndWarnsOnce()
     {
-        var logger = new RecordingLogger();
+        var logger = CreateLogger();
         var tables = new VerifiedCircleTables(static _ => false) { Logger = logger };
 
         AssertLeftToSkia(tables);
         AssertLeftToSkia(tables);
 
-        logger.Entries.Should().Equal((LogLevel.Warning, 3477, null));
+        Entries(logger).Should().Equal((LogLevel.Warning, 3477, null));
     }
 
     [UnitTest]
     public void ForRadius_OneRadiusFails_KeepsTheOthers()
     {
-        var logger = new RecordingLogger();
+        var logger = CreateLogger();
         var tables = new VerifiedCircleTables(static table => table.Radius != 2) { Logger = logger };
 
         Enumerable.Range(1, 4).Select(radius => tables.ForRadius(radius)?.Radius).Should().Equal(1, null, 3, 4);
-        logger.Entries.Should().ContainSingle();
+        Entries(logger).Should().ContainSingle();
     }
 
     [UnitTheory]
@@ -94,16 +94,16 @@ public class VerifiedCircleTablesTests
         OpaqueCirclePainter.TryDraw(surface.Canvas, Points, (tables, style)).Should().BeNull();
     }
 
-    private sealed class RecordingLogger : ILogger
+    private static ILogger CreateLogger()
     {
-        internal List<(LogLevel Level, int Id, Exception? Exception)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            Entries.Add((logLevel, eventId.Id, exception));
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        return logger;
     }
+
+    private static IEnumerable<(LogLevel Level, int Id, Type? Exception)> Entries(ILogger logger) =>
+        from call in logger.ReceivedCalls()
+        where call.GetMethodInfo().Name == nameof(ILogger.Log)
+        let arguments = call.GetArguments()
+        select ((LogLevel)arguments[0]!, ((EventId)arguments[1]!).Id, arguments[3]?.GetType());
 }

@@ -111,7 +111,7 @@ internal readonly ref struct OpaqueCirclePainter
         var radius = _table.Radius;
         if (!(center.X - radius >= 0 && center.X + radius <= _size.Width &&
               center.Y - radius >= 0 && center.Y + radius <= _size.Height) ||
-            !TryToUnits(center.X, out var x) || !TryToUnits(center.Y, out var y))
+            ToUnits(center.X) is not { } x || ToUnits(center.Y) is not { } y)
         {
             return false;
         }
@@ -126,14 +126,17 @@ internal readonly ref struct OpaqueCirclePainter
         return true;
     }
 
-    // Skia truncates both extremes separately. Rounding in single precision can move one of them.
-    private bool TryToUnits(float center, out int units)
+    // Skia truncates both extremes separately. Rounding in single precision can move one of them,
+    // and then the table does not describe the circle.
+    private int? ToUnits(float center)
     {
         const float scale = CircleCoverageTable.UnitsPerPixel;
         var radius = _table.Radius;
-        units = (int)(center * scale);
+        var units = (int)(center * scale);
         return units - (int)((center - radius) * scale) == radius * CircleCoverageTable.UnitsPerPixel &&
-            (int)((center + radius) * scale) - units == radius * CircleCoverageTable.UnitsPerPixel;
+            (int)((center + radius) * scale) - units == radius * CircleCoverageTable.UnitsPerPixel
+                ? units
+                : null;
     }
 
     private void PaintRows(int left, (int CenterX, int Top) units)
