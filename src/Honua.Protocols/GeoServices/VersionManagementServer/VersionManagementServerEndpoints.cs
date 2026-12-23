@@ -905,7 +905,8 @@ public static partial class VersionManagementServerEndpoints
         try
         {
             using var layerScope = LayerDefinitionFilterScope.PushEach(resolutionLayers!.Publications);
-            var result = await versionManager.ResolveConflictsAsync(versionId, resolutions!, cancellationToken)
+            var result = await versionManager.ResolveConflictsAsync(
+                    versionId, [.. resolutions!.Select(static requested => requested.Resolution)], cancellationToken)
                 .ConfigureAwait(false);
             var response = new ResolveConflictsResponse
             {
@@ -1130,15 +1131,19 @@ public static partial class VersionManagementServerEndpoints
         ContextToken call)
     {
         var layers = await ResolveAuthorizedLayerMapAsync(service, AuthorizationOperation.Query, call).ConfigureAwait(false);
-        var conflicts = new Dictionary<(int LayerId, long ObjectId), VersionReconcileConflict>();
-        foreach (var layer in layers.ByPublicId.Values.OrderBy(static layer => layer.HasFilter).DistinctBy(static layer => layer.View))
+        var conflicts = new Dictionary<(int LayerId, long ObjectId), ShownConflict>();
+        foreach (var sameRows in layers.ByPublicId.Values.OrderBy(static layer => layer.HasFilter).GroupBy(static layer => layer.View))
         {
+            var layer = sameRows.First();
             using var layerScope = LayerDefinitionFilterScope.Push(layer.Publication);
             foreach (var conflict in await versionManager.GetPendingConflictsAsync(
                          versionId, [layer.StorageLayerId], call.CancellationToken).ConfigureAwait(false))
             {
                 var row = (conflict.LayerId, conflict.ObjectId);
-                conflicts[row] = conflicts.TryGetValue(row, out var shown) ? WithImagesOf(shown, conflict) : conflict;
+                var shownBy = sameRows.Select(static same => same.PublicLayerId);
+                conflicts[row] = conflicts.TryGetValue(row, out var shown)
+                    ? new ShownConflict(WithImagesOf(shown.Conflict, conflict), [.. shown.ServiceLayerIds, .. shownBy])
+                    : new ShownConflict(conflict, [.. shownBy]);
             }
         }
 
@@ -1173,13 +1178,13 @@ public static partial class VersionManagementServerEndpoints
     }
 
     private static async Task<VersionConflictInfo[]> RedactConflictsAsync(
-        IReadOnlyList<VersionReconcileConflict> conflicts,
+        IReadOnlyList<ShownConflict> conflicts,
         VmsLayerMap layers,
         ContextToken call)
     {
         var withheldByLayer = new Dictionary<int, IReadOnlySet<string>>();
         var projected = new List<VersionConflictInfo>(conflicts.Count);
-        foreach (var conflict in conflicts)
+        foreach (var (conflict, serviceLayerIds) in conflicts)
         {
             if (!withheldByLayer.TryGetValue(conflict.LayerId, out var withheld))
             {
@@ -1189,12 +1194,13 @@ public static partial class VersionManagementServerEndpoints
                 withheldByLayer[conflict.LayerId] = withheld;
             }
 
-            var info = ToConflictInfo(conflict);
+            var info = ToConflictInfo(conflict, serviceLayerIds);
             if (withheld.Count > 0)
             {
                 info = new VersionConflictInfo
                 {
                     LayerId = info.LayerId,
+                    ServiceLayerIds = info.ServiceLayerIds,
                     ObjectId = info.ObjectId,
                     ConflictType = info.ConflictType,
                     BaseAttributes = StripWithheldJsonFields(info.BaseAttributes, withheld),
@@ -1218,18 +1224,30 @@ public static partial class VersionManagementServerEndpoints
     private static async Task<(VmsLayerMap? Layers, IResult? Error)> RequireAuthorizedConflictLayersAsync(
         string serviceId,
         HttpContext context,
-        IReadOnlyList<VersionConflictResolution> resolutions,
+        IReadOnlyList<RequestedResolution> resolutions,
         CancellationToken cancellationToken)
     {
         var call = new ContextToken(context, cancellationToken);
         var layers = await FindServiceAsync(serviceId, call).ConfigureAwait(false) is { } service
             ? await ResolveAuthorizedLayerMapAsync(service, AuthorizationOperation.Update, call).ConfigureAwait(false)
             : new VmsLayerMap([], []);
-        var datasets = resolutions.Select(static resolution => resolution.LayerId).ToHashSet();
-        return datasets.All(layers.ByStorageId.ContainsKey)
-            ? (layers.ThroughLayers(layers.ByPublicId.Where(layer => datasets.Contains(layer.Value.StorageLayerId))
-                .Select(static layer => layer.Key)), null)
-            : (null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage));
+        if (!resolutions.All(layers.Has))
+        {
+            return (null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage));
+        }
+
+        try
+        {
+            return layers.ThroughLayersOf(resolutions) is { } resolvedThrough
+                ? (resolvedThrough, null)
+                : (null, StandardErrorHelpers.CreateBadRequest(
+                    context, "Layers with different filters over one dataset cannot be resolved together. Send one request for each layer."));
+        }
+        catch (PublishedLayerNotNamedException ex)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(
+                context, ex.Message, ["Give each conflict a serviceLayerId: one of the serviceLayerIds that inspectConflicts lists for it."]));
+        }
     }
 
     private static string? StripWithheldJsonFields(string? json, IReadOnlySet<string> withheld)
@@ -1434,9 +1452,10 @@ public static partial class VersionManagementServerEndpoints
 
     private static VersionInfosEntry ToVersionInfosEntry(GdbVersion version) => ToVersionInfosEntry(ToVersionInfo(version));
 
-    private static VersionConflictInfo ToConflictInfo(VersionReconcileConflict conflict) => new()
+    private static VersionConflictInfo ToConflictInfo(VersionReconcileConflict conflict, int[] serviceLayerIds) => new()
     {
         LayerId = conflict.LayerId,
+        ServiceLayerIds = [.. serviceLayerIds.Order()],
         ObjectId = conflict.ObjectId,
         ConflictType = ConflictTypeToString(conflict.ConflictType),
         BaseAttributes = conflict.BaseAttributesJson,
@@ -1515,7 +1534,7 @@ public static partial class VersionManagementServerEndpoints
         return string.Equals(raw?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static (IReadOnlyList<VersionConflictResolution>? Resolutions, IResult? Error) ParseResolutions(
+    private static (IReadOnlyList<RequestedResolution>? Resolutions, IResult? Error) ParseResolutions(
         HttpContext context,
         IReadOnlyDictionary<string, StringValues> values)
     {
@@ -1525,7 +1544,7 @@ public static partial class VersionManagementServerEndpoints
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
                 context, "conflicts parameter is required.",
-                ["Provide a JSON array of { layerId, objectId, choice } resolution objects."]));
+                ["Provide a JSON array of { layerId, objectId, choice } resolution objects. serviceLayerId is optional."]));
         }
 
         try
@@ -1536,7 +1555,7 @@ public static partial class VersionManagementServerEndpoints
                 return (null, StandardErrorHelpers.CreateBadRequest(context, "conflicts must be a JSON array."));
             }
 
-            var resolutions = new List<VersionConflictResolution>();
+            var resolutions = new List<RequestedResolution>();
             foreach (var element in document.RootElement.EnumerateArray())
             {
                 if (element.ValueKind != System.Text.Json.JsonValueKind.Object ||
@@ -1568,7 +1587,19 @@ public static partial class VersionManagementServerEndpoints
                         context, "conflicts contains an invalid layerId/objectId."));
                 }
 
-                resolutions.Add(new VersionConflictResolution(layerId, objectId, choice));
+                int? serviceLayerId = null;
+                if (element.TryGetProperty("serviceLayerId", out var serviceLayerProp))
+                {
+                    if (serviceLayerProp.ValueKind != System.Text.Json.JsonValueKind.Number ||
+                        !serviceLayerProp.TryGetInt32(out var number))
+                    {
+                        return (null, StandardErrorHelpers.CreateBadRequest(context, "conflicts contains an invalid serviceLayerId."));
+                    }
+
+                    serviceLayerId = number;
+                }
+
+                resolutions.Add(new RequestedResolution(new VersionConflictResolution(layerId, objectId, choice), serviceLayerId));
             }
 
             return (resolutions, null);

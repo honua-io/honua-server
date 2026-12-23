@@ -25,6 +25,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -94,6 +95,29 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
         }
     }
 
+    [IntegrationTheory]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    [InlineData(FilteredLayer)]
+    [InlineData(DatasetNumber)]
+    public async Task SubmitEnrichment_CallerMayReadOnlyTheFilteredLayer_JobReadsThatLayer(string source)
+    {
+        fixture.RestrictUnfilteredLayerTo(OwnerRole);
+        try
+        {
+            var job = await SubmitEnrichmentAsync(source);
+            var throughTheOtherLayer = () => SubmitEnrichmentAsync(UnfilteredLayer);
+
+            var layer = fixture.App.GetCurrentV2GraphSnapshot().Graph.Publications
+                .Single(static layer => layer.LayerIndex == PublishedLayerScopeMatrixFixture.FilteredIndex);
+            job.Audit.SubmitterSecurityContext!.InputLayers.Should().Equal(new JobInputLayer(0, layer.Metadata.Id));
+            await throughTheOtherLayer.Should().ThrowAsync<GeoprocessingAuthorizationException>();
+        }
+        finally
+        {
+            fixture.RestrictUnfilteredLayerTo(null);
+        }
+    }
+
     [IntegrationTest]
     [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
     public async Task SubmitJob_DifferentLayersOfOneDataset_AreDifferentRequests()
@@ -144,6 +168,32 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
         result.Status.Should().NotBe(ExecutionJobStatus.Succeeded);
     }
 
+    // Enrichment decides access from the request that is being answered.
+    private async Task<ExecutionJobRecord> SubmitEnrichmentAsync(string source)
+    {
+        await using var scope = fixture.App.GetService<IServiceScopeFactory>().CreateAsyncScope();
+        var request = new HttpContextAccessor
+        {
+            HttpContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider, User = Submitter("analyst") },
+        };
+        try
+        {
+            return await SubmitAsync(
+                "analyst",
+                "enrichment.enrich",
+                new Dictionary<string, string> { ["layerId"] = source, ["datasetId"] = "none" });
+        }
+        finally
+        {
+            request.HttpContext = null;
+        }
+    }
+
+    private static ClaimsPrincipal Submitter(string role)
+        => new(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Name, "submitter"), new Claim(ClaimTypes.NameIdentifier, "submitter"), new Claim(ClaimTypes.Role, role)],
+            "Test"));
+
     private Task<ExecutionJobRecord> SubmitAsync(string layer, string role)
         => SubmitAsync(role, SourceProcess, new Dictionary<string, string> { ["layerId"] = layer, ["targetSrid"] = "3857" });
 
@@ -170,9 +220,6 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
             layerAccessAuthorizer: fixture.App.GetService<ILayerAccessAuthorizer>(),
             serviceScopeFactory: fixture.App.GetService<IServiceScopeFactory>(),
             workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
-        var principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.Name, "submitter"), new Claim(ClaimTypes.NameIdentifier, "submitter"), new Claim(ClaimTypes.Role, role)],
-            "Test"));
         return await service.SubmitJobAsync(
             new AnalysisPlan
             {
@@ -190,7 +237,7 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
                 ],
             },
             null,
-            principal);
+            Submitter(role));
     }
 
     private async Task<string[]> RunAsync(ExecutionJobRecord job)

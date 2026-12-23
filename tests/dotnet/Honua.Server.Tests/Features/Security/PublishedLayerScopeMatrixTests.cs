@@ -604,6 +604,8 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
                     "/stac/collections/0/queryables",
                     "/stac/collections/0/items",
                     "/tiles/0/0/0/0.mvt",
+                    $"/ogc/features/collections/{datasetName}",
+                    $"/ogc/features/collections/{datasetName}/queryables",
                     $"/ogc/features/collections/{datasetName}/items",
                     $"/ogc/tiles/collections/{datasetName}/tiles/WebMercatorQuad/0/0/0",
                 })

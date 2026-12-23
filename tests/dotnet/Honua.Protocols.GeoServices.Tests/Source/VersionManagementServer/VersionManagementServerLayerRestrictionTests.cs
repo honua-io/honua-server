@@ -113,8 +113,36 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
         restored.Should().Contain("one request for each layer");
         ErrorCodeOf(differences).Should().Be(400, differences);
         ErrorCodeOf(resolved).Should().Be(400, resolved);
+        resolved.Should().Contain("serviceLayerId", "the answer has to say how a layer is named");
         oneLayer.Should().Contain(ShownName).And.NotContain(HiddenName);
         inspected.Should().Contain(ShownName).And.Contain(HiddenName, "each row is shown by one of the layers");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/inspectConflicts")]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
+    public async Task ResolveConflicts_TwoFilteredLayersOfADataset_EachConflictIsResolvedThroughALayerThatShowsIt()
+    {
+        PublishAsTwoFilteredLayers();
+        using var inspected = JsonDocument.Parse(await InspectAsync());
+        var layersOf = inspected.RootElement.GetProperty("conflicts").EnumerateArray().ToDictionary(
+            static conflict => conflict.GetProperty("objectId").GetInt64(),
+            static conflict => conflict.GetProperty("serviceLayerIds").EnumerateArray().Select(static id => id.GetInt32()).ToArray());
+
+        var throughTheOtherLayer = await ResolveAsync(Resolution(_shownId, SecondLayer));
+        var throughBoth = await ResolveAsync(Resolution(_shownId, 0), Resolution(_hiddenId, SecondLayer));
+        var unknownLayer = await ResolveAsync(Resolution(_shownId, 4711));
+        var first = await ResolveAsync(Resolution(_shownId, 0));
+        var second = await ResolveAsync(Resolution(_hiddenId, SecondLayer));
+
+        layersOf[_shownId].Should().Equal(0);
+        layersOf[_hiddenId].Should().Equal(SecondLayer);
+        ErrorCodeOf(throughTheOtherLayer).Should().Be(403, throughTheOtherLayer);
+        ErrorCodeOf(throughBoth).Should().Be(400, throughBoth);
+        throughBoth.Should().Contain("one request for each layer");
+        ErrorCodeOf(unknownLayer).Should().Be(403, unknownLayer);
+        RemainingOf(first).Should().Be(1, first);
+        RemainingOf(second).Should().Be(0, second);
     }
 
     private void PublishAsTwoFilteredLayers()
@@ -140,6 +168,20 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
                 ],
             };
         });
+    }
+
+    private Task<string> ResolveAsync(params string[] resolutions)
+        => PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", $"[{string.Join(',', resolutions)}]"), ("f", "json"));
+
+    private static string Resolution(long objectId, int serviceLayerId)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $$"""{"layerId":0,"serviceLayerId":{{serviceLayerId}},"objectId":{{objectId}},"choice":"version"}""");
+
+    private static int RemainingOf(string body)
+    {
+        using var json = JsonDocument.Parse(body);
+        return json.RootElement.TryGetProperty("remaining", out var remaining) ? remaining.GetInt32() : -1;
     }
 
     private static int ErrorCodeOf(string body)

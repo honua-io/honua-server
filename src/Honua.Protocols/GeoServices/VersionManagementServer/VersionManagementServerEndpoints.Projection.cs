@@ -51,6 +51,32 @@ public static partial class VersionManagementServerEndpoints
             };
         }
 
+        public bool Has(RequestedResolution requested)
+            => requested.ServiceLayerId is { } serviceLayerId
+                ? ByPublicId.GetValueOrDefault(serviceLayerId)?.StorageLayerId == requested.Resolution.LayerId
+                : ByStorageId.ContainsKey(requested.Resolution.LayerId);
+
+        // Null when two resolutions of one dataset name layers that show different rows.
+        public VmsLayerMap? ThroughLayersOf(IReadOnlyList<RequestedResolution> resolutions)
+        {
+            var unnamed = resolutions
+                .Where(static requested => requested.ServiceLayerId is null)
+                .Select(static requested => requested.Resolution.LayerId)
+                .ToHashSet();
+            var chosen = resolutions
+                .Select(static requested => requested.ServiceLayerId)
+                .OfType<int>()
+                .Select(serviceLayerId => ByPublicId[serviceLayerId])
+                .Concat(ThroughLayers(ByPublicId.Values
+                    .Where(entry => unnamed.Contains(entry.StorageLayerId))
+                    .Select(static entry => entry.PublicLayerId)).ByStorageId.Values)
+                .GroupBy(static entry => entry.StorageLayerId)
+                .ToArray();
+            return chosen.Any(static layers => layers.DistinctBy(static entry => entry.View).Skip(1).Any())
+                ? null
+                : this with { ByStorageId = chosen.ToDictionary(static layers => layers.Key, static layers => layers.First()) };
+        }
+
         private static VmsLayerEntry OnlyLayer(IGrouping<int, VmsLayerEntry> layers)
             => layers.FirstOrDefault(static entry => !entry.HasFilter)
                 ?? (layers.DistinctBy(static entry => entry.View).Skip(1).Any()

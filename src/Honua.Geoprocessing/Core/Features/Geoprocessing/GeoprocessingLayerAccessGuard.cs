@@ -124,7 +124,7 @@ internal sealed class GeoprocessingLayerAccessGuard
 
         if (hasSourceLayer)
         {
-            await EnsureLayerReadableAsync(context, principal, sourceLayerId, cancellationToken)
+            await EnsureSourceReadableAsync(context, principal, sourceLayerId, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -167,6 +167,21 @@ internal sealed class GeoprocessingLayerAccessGuard
     }
 
     private readonly record struct AuthorizedEnrichmentLayers(int? DatasetLayerId, int? SourceLayerId);
+
+    // JobInputLayerBinder decides which layer the source is read through, and only takes one the caller may read. This gate
+    // asks whether there is one, because the storage number in the plan leads to the primary layer alone.
+    private async Task EnsureSourceReadableAsync(
+        HttpContext context,
+        ClaimsPrincipal principal,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        var throughAnyLayer = await LayerValidationHelpers.EvaluateAnyLayerReadAccessAsync(context, layerId, cancellationToken).ConfigureAwait(false);
+        if (throughAnyLayer.NotFound || !throughAnyLayer.Decision.IsAllowed)
+        {
+            await EnsureLayerReadableAsync(context, principal, layerId, cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     private async Task EnsureLayerReadableAsync(
         HttpContext context,
