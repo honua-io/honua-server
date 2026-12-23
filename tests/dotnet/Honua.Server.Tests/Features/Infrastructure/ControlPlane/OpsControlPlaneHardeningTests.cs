@@ -200,48 +200,35 @@ public sealed class OpsControlPlaneHardeningTests
             (_, _) => Task.FromResult(new[] { IPAddress.Parse("fe80::1") }),
             CancellationToken.None);
         ipv6LinkLocal.IsValid.Should().BeFalse();
+    }
 
-        var ipv6MetadataLiteral = await DeployProbeUrlPolicy.ValidateAsync(
-            "http://[fd00:ec2::254]/latest/meta-data/",
+    [UnitTheory]
+    [InlineData("http://[fd00:ec2::254]/latest/meta-data/", "10.0.12.45")]
+    [InlineData("http://[fd00:0ec2:0:0:0:0:0:0254]/latest/meta-data/", "10.0.12.45")]
+    [InlineData("https://rebind-v6.internal/healthz", "fd00:ec2::254")]
+    [InlineData("http://[fd00:ec2::23]/v1/credentials", "10.0.12.45")]
+    [InlineData("http://[fd20:ce::254]/computeMetadata/v1/", "10.0.12.45")]
+    public async Task DeployProbeUrlPolicy_UnconditionallyBlocksIpv6MetadataAddresses(
+        string url,
+        string resolvedAddress)
+    {
+        var result = await DeployProbeUrlPolicy.ValidateAsync(
+            url,
             allowPrivateNetworks: true,
-            (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.12.45") }),
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse(resolvedAddress) }),
             CancellationToken.None);
-        ipv6MetadataLiteral.IsValid.Should().BeFalse();
+        result.IsValid.Should().BeFalse();
+    }
 
-        var ipv6MetadataExpanded = await DeployProbeUrlPolicy.ValidateAsync(
-            "http://[fd00:0ec2:0:0:0:0:0:0254]/latest/meta-data/",
-            allowPrivateNetworks: true,
-            (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.12.45") }),
-            CancellationToken.None);
-        ipv6MetadataExpanded.IsValid.Should().BeFalse();
-
-        var ipv6MetadataResolved = await DeployProbeUrlPolicy.ValidateAsync(
-            "https://rebind-v6.internal/healthz",
-            allowPrivateNetworks: true,
-            (_, _) => Task.FromResult(new[] { IPAddress.Parse("fd00:ec2::254") }),
-            CancellationToken.None);
-        ipv6MetadataResolved.IsValid.Should().BeFalse();
-
-        var ipv6PodIdentityLiteral = await DeployProbeUrlPolicy.ValidateAsync(
-            "http://[fd00:ec2::23]/v1/credentials",
-            allowPrivateNetworks: true,
-            (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.12.45") }),
-            CancellationToken.None);
-        ipv6PodIdentityLiteral.IsValid.Should().BeFalse();
-
-        var ipv6AltMetadataLiteral = await DeployProbeUrlPolicy.ValidateAsync(
-            "http://[fd20:ce::254]/computeMetadata/v1/",
-            allowPrivateNetworks: true,
-            (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.12.45") }),
-            CancellationToken.None);
-        ipv6AltMetadataLiteral.IsValid.Should().BeFalse();
-
-        var ipv6PrivateAllowed = await DeployProbeUrlPolicy.ValidateAsync(
+    [UnitTest]
+    public async Task DeployProbeUrlPolicy_AllowsPrivateNonMetadataIpv6WhenEnabled()
+    {
+        var result = await DeployProbeUrlPolicy.ValidateAsync(
             "http://[fd00:1234::10]/healthz/ready",
             allowPrivateNetworks: true,
             (_, _) => Task.FromResult(new[] { IPAddress.Parse("fd00:1234::10") }),
             CancellationToken.None);
-        ipv6PrivateAllowed.IsValid.Should().BeTrue();
+        result.IsValid.Should().BeTrue();
     }
 
     [UnitTest]

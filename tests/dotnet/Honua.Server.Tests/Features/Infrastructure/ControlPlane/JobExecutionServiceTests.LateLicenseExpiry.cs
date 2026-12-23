@@ -70,6 +70,25 @@ public sealed partial class JobExecutionServiceTests
     public async Task ProcessJob_LicenseExpiresDuringPostCommitCleanup_ScrubsLateSuccessBeforeCallbacks(string expiryPoint)
     {
         using var expiry = new CancellationTokenSource();
+        var (store, durable, current) = CreateInMemoryImportStore();
+        var queue = CreateExpiryQueue(durable.OperationId, expiry, expiryPoint);
+        var logStore = CreateExpiryLogStore(durable.OperationId, expiry, expiryPoint);
+        var callback = new ExpiryTerminalCallback(expiry, expiryPoint);
+        var policy = Substitute.For<ILicenseOperationPolicy>();
+        policy.OperationCancellation.Returns(expiry.Token);
+
+        using var service = new JobExecutionService(queue, store, [CreateSuccessfulRecoveryExecutor()],
+            new ExecutionJobCancellationTokens(), [callback], logStore, NullLogger<JobExecutionService>.Instance, policy);
+
+        await InvokeProcessJobAsync(service, durable.OperationId, durable.ClaimedBy!);
+
+        AssertLateExpiryOutcome(current());
+        Assert.False(callback.SawSucceeded);
+        Assert.True(callback.SawFailed);
+    }
+
+    private static (IExecutionJobStore Store, ExecutionJobRecord Job, Func<ExecutionJobRecord> Current) CreateInMemoryImportStore()
+    {
         var provisioning = CreateProvisioningJob();
         var durable = provisioning with
         {
@@ -84,11 +103,15 @@ public sealed partial class JobExecutionServiceTests
                 durable = call.Arg<ExecutionJobRecord>();
                 return true;
             });
+        return (store, durable, () => durable);
+    }
 
+    private static IJobQueue CreateExpiryQueue(string operationId, CancellationTokenSource expiry, string expiryPoint)
+    {
         var queue = Substitute.For<IJobQueue>();
         if (expiryPoint == "queue")
         {
-            queue.RemoveAsync(durable.OperationId, Arg.Any<CancellationToken>())
+            queue.RemoveAsync(operationId, Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {
                     expiry.Cancel();
@@ -98,7 +121,7 @@ public sealed partial class JobExecutionServiceTests
         }
         else if (expiryPoint == "queue-swallows")
         {
-            queue.RemoveAsync(durable.OperationId, Arg.Any<CancellationToken>())
+            queue.RemoveAsync(operationId, Arg.Any<CancellationToken>())
                 .Returns(_ =>
                 {
                     expiry.Cancel();
@@ -106,10 +129,15 @@ public sealed partial class JobExecutionServiceTests
                 });
         }
 
+        return queue;
+    }
+
+    private static IExecutionLogStore CreateExpiryLogStore(string operationId, CancellationTokenSource expiry, string expiryPoint)
+    {
         var logStore = Substitute.For<IExecutionLogStore>();
         if (expiryPoint == "log-retention")
         {
-            logStore.SetRetentionAsync(durable.OperationId, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            logStore.SetRetentionAsync(operationId, Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {
                     expiry.Cancel();
@@ -118,19 +146,7 @@ public sealed partial class JobExecutionServiceTests
                 });
         }
 
-        var callback = new ExpiryTerminalCallback(expiry, expiryPoint);
-
-        var policy = Substitute.For<ILicenseOperationPolicy>();
-        policy.OperationCancellation.Returns(expiry.Token);
-        var executor = CreateSuccessfulRecoveryExecutor();
-        using var service = new JobExecutionService(queue, store, [executor],
-            new ExecutionJobCancellationTokens(), [callback], logStore, NullLogger<JobExecutionService>.Instance, policy);
-
-        await InvokeProcessJobAsync(service, durable.OperationId, durable.ClaimedBy!);
-
-        AssertLateExpiryOutcome((await store.GetAsync(durable.OperationId))!);
-        Assert.False(callback.SawSucceeded);
-        Assert.True(callback.SawFailed);
+        return logStore;
     }
 
     [UnitTest]
