@@ -152,7 +152,7 @@ public sealed class CogReprojectionScaleTests(ITestOutputHelper output)
                 "scale-resource",
                 layerIndex: 1,
                 storageBindingId: "scale-binding",
-                publicationType: MetadataV2LayerType.EsriImageLayer)
+                publicationType: ReprojectedCogFixtures.ImageLayerType)
             .BuildProvider();
         return new WebAppFixture().WithTestLicense(HonuaEdition.Pro).ConfigureServices(services =>
         {

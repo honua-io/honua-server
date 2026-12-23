@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 
@@ -25,6 +26,9 @@ internal static class ReprojectedCogFixtures
     public const double OriginNorthing = 5_560_480.0;
     public const double PixelSize = 10.0;
     public const int SourceSize = 2048;
+
+    public static readonly MetadataV2LayerType ImageLayerType = Enum.GetValues<MetadataV2LayerType>()
+        .Single(static type => ServiceProtocols.IsPreferredPublicationType(ServiceProtocols.ImageServer, type));
 
     private static readonly JsonSerializerOptions ManifestOptions = new(JsonSerializerDefaults.Web);
 

@@ -242,7 +242,7 @@ public sealed partial class CogReprojectedHttpTests : IAsyncLifetime
                     $"reprojected-resource-{layerId}",
                     layerIndex: layerId,
                     storageBindingId: $"reprojected-binding-{layerId}",
-                    publicationType: MetadataV2LayerType.EsriImageLayer);
+                    publicationType: ReprojectedCogFixtures.ImageLayerType);
         }
 
         var graph = builder.BuildProvider();
