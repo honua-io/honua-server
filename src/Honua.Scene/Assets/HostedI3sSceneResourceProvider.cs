@@ -117,7 +117,7 @@ internal sealed partial class HostedI3sSceneResourceProvider(
     private static partial class Log
     {
         // Every request for such a scene comes here, and the response already carries the reason.
-        [LoggerMessage(EventId = 8466, Level = LogLevel.Debug, Message = "Scene {SceneId} cannot be served as I3S: {Reason}")]
+        [LoggerMessage(EventId = 8468, Level = LogLevel.Debug, Message = "Scene {SceneId} cannot be served as I3S: {Reason}")]
         public static partial void Refused(ILogger logger, string sceneId, string reason);
 
         [LoggerMessage(EventId = 8467, Level = LogLevel.Warning, Message = "The files of scene {SceneId} could not be read for I3S.")]
