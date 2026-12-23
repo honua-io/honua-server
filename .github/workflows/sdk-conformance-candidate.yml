@@ -57,6 +57,9 @@ jobs:
           SERVER_IMAGE: ${{ steps.conformance.outputs.server-image }}
           SOURCE_SHA: ${{ inputs.source_sha }}
 
+      - name: Install the libraries of the checks
+        run: python3 -m pip install -r tests/sdk-conformance/requirements.txt
+
       - name: Check the running environment over HTTP
         run: python3 -m unittest discover -s tests/sdk-conformance -p live_environment.py -v
         env:

@@ -6,6 +6,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Services;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.Core.Tests.Features.Raster;
 

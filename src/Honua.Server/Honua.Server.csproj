@@ -247,6 +247,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <Content Update="ogc-edr-openapi.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
     <Content Update="ogc-processes-openapi.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
@@ -273,6 +277,7 @@
     <Content Remove="ogc-tiles-openapi.json" />
     <Content Remove="ogc-maps-openapi.json" />
     <Content Remove="ogc-coverages-openapi.json" />
+    <Content Remove="ogc-edr-openapi.json" />
     <Content Remove="ogc-processes-openapi.json" />
     <Content Remove="ogc-styles-openapi.json" />
   </ItemGroup>

@@ -223,6 +223,14 @@ MANDATORY_VERDICT_CLASSES = MANDATORY_ETS_CLASSES - {SUITE_PRECONDITIONS_CLASS}
 MANDATORY_VERDICT_METHODS = frozenset(
     key for key in METHOD_SCENARIO_FACETS if key[0] in MANDATORY_VERDICT_CLASSES
 )
+# Honua offers position queries, so a skip here means the suite queried no collection.
+EXECUTED_QUERY_METHODS = frozenset(
+    {
+        (QUERY_COLLECTIONS_CLASS, "validateNoQueryParameters"),
+        (QUERY_COLLECTIONS_CLASS, "validateCoordsQueryParameters"),
+        (QUERY_COLLECTIONS_CLASS, "validatePositionQueryUsingParameters"),
+    }
+)
 REQUIRED_CONFIGURATION_METHODS = frozenset(
     {
         (SUITE_PRECONDITIONS_CLASS, "verifyTestSubject"),

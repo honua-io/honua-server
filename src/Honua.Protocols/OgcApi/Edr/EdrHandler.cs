@@ -98,9 +98,32 @@ internal sealed partial class EdrHandler
         var basePath = $"{baseUrl}/edr";
         var links = ImmutableArray.Create(
             Link.Create(basePath, RelationTypes.Self, MediaTypes.Json, "EDR landing page"),
+            Link.Create($"{basePath}/openapi.json", RelationTypes.ServiceDesc, MediaTypes.OpenApi, "API definition"),
             Link.Create($"{basePath}/conformance", RelationTypes.Conformance, MediaTypes.Json, "Conformance"),
             Link.Create($"{basePath}/collections", RelationTypes.Data, MediaTypes.Json, "EDR collections"));
         return Results.Json(new EdrLandingPage { Links = links }, EdrJsonContext.Default.EdrLandingPage);
+    }
+
+    public static Task<IResult> GetOpenApiSpecAsync(HttpContext context, IWebHostEnvironment environment)
+    {
+        const string fallbackSpec = """
+        {
+          "openapi": "3.0.3",
+          "info": {
+            "title": "Honua OGC API Environmental Data Retrieval",
+            "version": "1.0.0"
+          },
+          "paths": {}
+        }
+        """;
+
+        return OgcCoreMetadataUtilities.GetOpenApiSpecAsync(
+            context,
+            context.Request.Query["f"],
+            environment,
+            MetadataQueryParameters,
+            "ogc-edr-openapi.json",
+            fallbackSpec);
     }
 
     public static IResult GetConformance(HttpContext context)
@@ -111,6 +134,7 @@ internal sealed partial class EdrHandler
         }
 
         var conformsTo = ImmutableArray.Create(
+            "http://www.opengis.net/spec/ogcapi-edr-1/1.0/conf/core",
             "http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/core",
             "http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/position",
             "http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/cube",

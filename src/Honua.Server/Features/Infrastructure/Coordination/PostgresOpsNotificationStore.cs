@@ -317,19 +317,40 @@ internal sealed class PostgresOpsNotificationStore(
             return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false) == 1;
         }, StatementRepeat.NotAfterSend, cancellationToken);
 
+    public Task<IReadOnlyList<string>> ListMissingFindingsAsync(IReadOnlyList<string> activeSubjects, DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+        => database.ExecuteAsync<IReadOnlyList<string>>(async (connection, _, token) =>
+        {
+            await using var command = new NpgsqlCommand(
+                $"SELECT subject_id FROM {_schedules} WHERE {MissingFindingPredicate}", connection);
+            AddMissingFindingParameters(command, activeSubjects, now);
+            var missing = new List<string>();
+            await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+            while (await reader.ReadAsync(token).ConfigureAwait(false))
+            {
+                missing.Add(reader.GetString(0));
+            }
+            return missing;
+        }, StatementRepeat.SafeToRepeat, cancellationToken);
+
     public Task CloseMissingFindingsAsync(IReadOnlyList<string> activeSubjects, DateTimeOffset now,
         CancellationToken cancellationToken = default)
         => database.ExecuteAsync(async (connection, _, token) =>
         {
-            await using var command = new NpgsqlCommand($"""
-                UPDATE {_schedules} SET closed_at = @now, revision = revision + 1
-                WHERE source = 'finding' AND closed_at IS NULL AND NOT (subject_id = ANY(@active))
-                    AND last_seen_at <= @seen_before
-                """, connection);
+            await using var command = new NpgsqlCommand(
+                $"UPDATE {_schedules} SET closed_at = @now, revision = revision + 1 WHERE {MissingFindingPredicate}", connection);
             command.Parameters.AddWithValue("now", now);
-            command.Parameters.AddWithValue("seen_before", now - FindingAbsenceGrace);
-            command.Parameters.Add(new NpgsqlParameter("active", NpgsqlDbType.Array | NpgsqlDbType.Text)
-            { Value = activeSubjects.ToArray() });
+            AddMissingFindingParameters(command, activeSubjects, now);
             return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
         }, StatementRepeat.SafeToRepeat, cancellationToken);
+
+    private const string MissingFindingPredicate =
+        "source = 'finding' AND closed_at IS NULL AND NOT (subject_id = ANY(@active)) AND last_seen_at <= @seen_before";
+
+    private static void AddMissingFindingParameters(NpgsqlCommand command, IReadOnlyList<string> activeSubjects, DateTimeOffset now)
+    {
+        command.Parameters.AddWithValue("seen_before", now - FindingAbsenceGrace);
+        command.Parameters.Add(new NpgsqlParameter("active", NpgsqlDbType.Array | NpgsqlDbType.Text)
+        { Value = activeSubjects.ToArray() });
+    }
 }

@@ -6,7 +6,7 @@ using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 
-namespace Honua.Core.Features.Observability.Services;
+namespace Honua.TestKit.Infrastructure;
 
 public sealed class InMemoryOpsAutonomyPolicyStore : IOpsAutonomyPolicyStore
 {

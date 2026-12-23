@@ -95,6 +95,11 @@ class Request:
     def query(self) -> str:
         return self.received.query
 
+    @property
+    def target(self) -> str:
+        """What the server is asked for: the path and the query."""
+        return self.path + (f"?{self.query}" if self.query else "")
+
     def matches(self, rule: dict[str, str]) -> bool:
         """Whether every pattern of the rule is found. The method is compared as a whole."""
         texts = {

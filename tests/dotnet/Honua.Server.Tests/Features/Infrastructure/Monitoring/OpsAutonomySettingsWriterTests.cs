@@ -6,7 +6,6 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Db.Postgres.Features.Observability;
 using Honua.Server.Tests.Infrastructure;
 using Honua.Core.Features.Observability.Domain;
-using Honua.Core.Features.Observability.Services;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -15,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using InMemoryOpsAutonomyPolicyStore = Honua.TestKit.Infrastructure.InMemoryOpsAutonomyPolicyStore;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 

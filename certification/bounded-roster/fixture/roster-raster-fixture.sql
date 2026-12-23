@@ -84,6 +84,10 @@ DECLARE
     snapshot jsonb;
     access jsonb;
 BEGIN
+    -- The candidate republishes edited-layer extents in the background, moving each current
+    -- revision. Holding the current rows keeps the revision read below the one that is served.
+    PERFORM 1 FROM honua.metadata_v2_current FOR UPDATE;
+
     FOR target IN
         SELECT s.environment, s.revision, s.document
         FROM honua.metadata_v2_snapshots s
@@ -154,6 +158,10 @@ BEGIN
         UPDATE honua.metadata_v2_current
            SET etag = '"' || md5(snapshot::text) || '"', activated_at = NOW()
          WHERE environment = target.environment AND revision = target.revision;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'the roster publications were written to revision % of %, which is no longer current',
+                target.revision, target.environment;
+        END IF;
     END LOOP;
 END
 $roster$;

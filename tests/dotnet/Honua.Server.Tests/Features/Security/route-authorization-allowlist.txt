@@ -55,6 +55,7 @@ anonymous GET /api/v{version:apiVersion}/streaming/jobs
 anonymous GET /api/v{version:apiVersion}/streaming/layers
 anonymous GET /arcgis
 anonymous GET /arcgisuris.xml
+anonymous GET /edr/openapi.json
 anonymous GET /healthz/deep
 anonymous GET /rest
 anonymous GET /rest/admin/{folderName}/{serviceName}.{serviceType}

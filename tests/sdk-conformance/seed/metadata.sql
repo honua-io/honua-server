@@ -22,7 +22,7 @@ LANGUAGE sql IMMUTABLE AS $$
             FROM jsonb_array_elements(graph -> 'resources') WITH ORDINALITY AS item(resource, position)),
         'publications', (
             SELECT jsonb_agg(publication || CASE
-                WHEN publication ->> 'storageBindingId' ~ '^storage-layer-7200[1-58]$'
+                WHEN publication ->> 'storageBindingId' ~ '^storage-layer-7200[1-589]$'
                     AND publication ->> 'serviceId' = 'svc-sdk-conformance-feature'
                     THEN '{"capabilities": ["Query", "Extract"]}'::jsonb
                 ELSE '{}'::jsonb
