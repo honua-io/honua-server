@@ -282,16 +282,16 @@ public sealed class PrintWebMapLayerTests
             })],
             Publications =
             [
-                .. layers.Select(layer => Publication(layer, "pub", MetadataV2LayerType.EsriFeatureLayer)),
-                .. layers.Where(layer => layer.InStac).Select(layer => Publication(layer, "pub-stac", MetadataV2LayerType.StacCollection))
+                .. layers.Select(layer => Publication(layer, "pub", ServiceProtocols.FeatureServer)),
+                .. layers.Where(layer => layer.InStac).Select(layer => Publication(layer, "pub-stac", ServiceProtocols.Stac))
             ]
         }, "print-web-map-layers", DateTimeOffset.UnixEpoch);
     }
 
-    private static MetadataV2Layer Publication(PrintLayer layer, string idPrefix, MetadataV2LayerType type) => new()
+    private static MetadataV2Layer Publication(PrintLayer layer, string idPrefix, string publishedFor) => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = $"{idPrefix}-{layer.LayerIndex}", Name = $"{idPrefix}-{layer.LayerIndex}" },
-        PublicationType = type,
+        PublicationType = Enum.GetValues<MetadataV2LayerType>().Single(type => ServiceProtocols.IsPreferredPublicationType(publishedFor, type)),
         ServiceId = ServiceId,
         ResourceId = $"res-{layer.LayerIndex}",
         StorageBindingId = $"binding-{layer.LayerIndex}",

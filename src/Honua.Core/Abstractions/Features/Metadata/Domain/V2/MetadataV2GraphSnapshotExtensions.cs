@@ -175,7 +175,7 @@ public static class MetadataV2GraphSnapshotExtensions
             .GroupBy(static publication => publication.LayerIndex)
             .Select(sameLayer => sameLayer
                 .OrderByDescending(publication => ServiceProtocols.IsPreferredPublicationType(request.Protocol, publication.PublicationType))
-                .ThenByDescending(static publication => publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer)
+                .ThenByDescending(static publication => ServiceProtocols.IsPreferredPublicationType(ServiceProtocols.FeatureServer, publication.PublicationType))
                 .ThenBy(static publication => publication.Metadata.Id, StringComparer.Ordinal)
                 .First());
     }

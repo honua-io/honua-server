@@ -22,31 +22,31 @@ public sealed class LayersServedThroughTests
     public void LayersServedThrough_LayerPublishedAsSeveralTypes_ReturnsOnePublicationPreferringTheProtocolsOwn(
         string protocol, string expectedId)
         => ServedIds(protocol,
-            Layer("stac", MetadataV2LayerType.StacCollection),
-            Layer("map", MetadataV2LayerType.EsriMapLayer),
-            Layer("feature", MetadataV2LayerType.EsriFeatureLayer)).Should().Equal(expectedId);
+            Layer("stac", ServiceProtocols.Stac),
+            Layer("map", ServiceProtocols.MapServer),
+            Layer("feature", ServiceProtocols.FeatureServer)).Should().Equal(expectedId);
 
     [Fact]
     public void LayersServedThrough_LayerPublishedOnlyAsAnotherType_IsStillServed()
-        => ServedIds(ServiceProtocols.MapServer, Layer("stac", MetadataV2LayerType.StacCollection)).Should().Equal("stac");
+        => ServedIds(ServiceProtocols.MapServer, Layer("stac", ServiceProtocols.Stac)).Should().Equal("stac");
 
     [Fact]
     public void LayersServedThrough_PreferredPublicationHiddenOrWithdrawn_ServesTheRemainingOne()
     {
-        var otherTenant = Layer("map", MetadataV2LayerType.EsriMapLayer);
+        var otherTenant = Layer("map", ServiceProtocols.MapServer);
         otherTenant = otherTenant with { Metadata = otherTenant.Metadata with { Tenant = "another-tenant" } };
-        var withdrawn = Layer("feature", MetadataV2LayerType.EsriFeatureLayer) with { DisabledProtocols = [ServiceProtocols.MapServer] };
+        var withdrawn = Layer("feature", ServiceProtocols.FeatureServer) with { DisabledProtocols = [ServiceProtocols.MapServer] };
 
-        ServedIds(ServiceProtocols.MapServer, otherTenant, withdrawn, Layer("stac", MetadataV2LayerType.StacCollection))
+        ServedIds(ServiceProtocols.MapServer, otherTenant, withdrawn, Layer("stac", ServiceProtocols.Stac))
             .Should().Equal("stac");
     }
 
     [Fact]
     public void LayersServedThrough_SeveralLayers_KeepsTheirPublishedOrder()
         => ServedIds(ServiceProtocols.MapServer,
-            Layer("b-stac", MetadataV2LayerType.StacCollection, layerIndex: 1),
-            Layer("a", MetadataV2LayerType.EsriFeatureLayer),
-            Layer("b", MetadataV2LayerType.EsriFeatureLayer, layerIndex: 1)).Should().Equal("b", "a");
+            Layer("b-stac", ServiceProtocols.Stac, layerIndex: 1),
+            Layer("a", ServiceProtocols.FeatureServer),
+            Layer("b", ServiceProtocols.FeatureServer, layerIndex: 1)).Should().Equal("b", "a");
 
     private static IEnumerable<string> ServedIds(string protocol, params MetadataV2Layer[] publications)
     {
@@ -60,10 +60,10 @@ public sealed class LayersServedThroughTests
         return snapshot.LayersServedThrough(Service, (protocol, null)).Select(static layer => layer.Metadata.Id);
     }
 
-    private static MetadataV2Layer Layer(string id, MetadataV2LayerType type, int layerIndex = 0) => new()
+    private static MetadataV2Layer Layer(string id, string publishedFor, int layerIndex = 0) => new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = id, Name = id },
-        PublicationType = type,
+        PublicationType = Enum.GetValues<MetadataV2LayerType>().Single(type => ServiceProtocols.IsPreferredPublicationType(publishedFor, type)),
         ServiceId = Service.Metadata.Id,
         ResourceId = "dataset",
         LayerIndex = layerIndex
