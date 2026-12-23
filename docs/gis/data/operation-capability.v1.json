@@ -7,13 +7,12 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 576,
+    "operationCount": 569,
     "unresolvedCount": 0,
-    "capabilityCount": 26,
+    "capabilityCount": 25,
     "perSpec": {
       "admin-api": 498,
       "ogc-api-coverages": 8,
-      "ogc-api-edr": 7,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
       "ogc-api-processes": 10,
@@ -42,7 +41,6 @@
       "scene.pointcloud-ingest": 1,
       "serve.3d-tiles-scene": 8,
       "serve.ogc-api-coverages": 8,
-      "serve.ogc-api-edr": 7,
       "serve.ogc-api-features": 19,
       "serve.ogc-api-maps": 10,
       "serve.ogc-api-tiles": 13,
@@ -5109,76 +5107,6 @@
       "family": "OGC API Coverages",
       "maturity": "preview",
       "catalogEntryId": "get-ogc-coverages-openapi-json"
-    },
-    {
-      "spec": "ogc-api-edr",
-      "method": "GET",
-      "path": "/edr",
-      "operationId": "getEdrLandingPage",
-      "capability": "serve.ogc-api-edr",
-      "family": "OGC API - EDR 1.1",
-      "maturity": "preview",
-      "catalogEntryId": "get-edr"
-    },
-    {
-      "spec": "ogc-api-edr",
-      "method": "GET",
-      "path": "/edr/collections",
-      "operationId": "getEdrCollections",
-      "capability": "serve.ogc-api-edr",
-      "family": "OGC API - EDR 1.1",
-      "maturity": "preview",
-      "catalogEntryId": "get-edr-collections"
-    },
-    {
-      "spec": "ogc-api-edr",
-      "method": "GET",
-      "path": "/edr/collections/{collectionId}",
-      "operationId": "getEdrCollection",
-      "capability": "serve.ogc-api-edr",
-      "family": "OGC API - EDR 1.1",
-      "maturity": "preview",
-      "catalogEntryId": "get-edr-collections-collectionid"
-    },
-    {
-      "spec": "ogc-api-edr",
-      "method": "GET",
-      "path": "/edr/collections/{collectionId}/cube",
-      "operationId": "getEdrCube",
-      "capability": "serve.ogc-api-edr",
-      "family": "OGC API - EDR 1.1",
-      "maturity": "preview",
-      "catalogEntryId": "get-edr-collections-collectionid-cube"
-    },
-    {
-      "spec": "ogc-api-edr",
-      "method": "GET",
-      "path": "/edr/collections/{collectionId}/position",
-      "operationId": "getEdrPosition",
-      "capability": "serve.ogc-api-edr",
-      "family": "OGC API - EDR 1.1",
-      "maturity": "preview",
-      "catalogEntryId": "get-edr-collections-collectionid-position"
-    },
-    {
-      "spec": "ogc-api-edr",
-      "method": "GET",
-      "path": "/edr/conformance",
-      "operationId": "getEdrConformance",
-      "capability": "serve.ogc-api-edr",
-      "family": "OGC API - EDR 1.1",
-      "maturity": "preview",
-      "catalogEntryId": "get-edr-conformance"
-    },
-    {
-      "spec": "ogc-api-edr",
-      "method": "GET",
-      "path": "/edr/openapi.json",
-      "operationId": "getEdrOpenApi",
-      "capability": "serve.ogc-api-edr",
-      "family": "OGC API - EDR 1.1",
-      "maturity": "preview",
-      "catalogEntryId": "get-edr-openapi-json"
     },
     {
       "spec": "ogc-api-features",

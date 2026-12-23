@@ -12,7 +12,6 @@ on:
       - 'src/Honua.Server/ogc-maps-openapi.json'
       - 'src/Honua.Server/ogc-processes-openapi.json'
       - 'src/Honua.Server/ogc-coverages-openapi.json'
-      - 'src/Honua.Server/ogc-edr-openapi.json'
       - 'docs/developer/api-specs/admin-api.json'
       - 'docs/developer/api-specs/admin-api.undocumented.json'
       - 'docs/developer/api-specs/studio-api.json'
