@@ -16,7 +16,7 @@ Operators can add more in the `TileMatrixSets` configuration section, in three w
 
 Every added grid is advertised next to the two built-ins in the OGC API - Tiles tile matrix set list,
 the tileset lists for datasets and collections, and WMTS capabilities. With nothing configured, those
-documents are unchanged.
+documents are unchanged. ImageServer WMTS is the exception: it has [its own list](#imageserver-wmts).
 
 ## Choosing catalogue grids
 
@@ -80,6 +80,33 @@ Startup validation applies the same rules as for grids typed in configuration: a
 from the `crs`, positive tile sizes, at least one level, scale denominators that decrease as the level
 increases, and a cell size consistent with each scale denominator. All levels must share one point of
 origin and one tile size.
+
+## ImageServer WMTS
+
+The WMTS endpoint of an image service (`/rest/services/{id}/ImageServer/WMTS`) serves only
+`WebMercatorQuad` until a grid is also named in `GeoServices:ImageServer:TileMatrixSets:Enabled`:
+
+```json
+{
+  "TileMatrixSets": {
+    "Catalog": ["NZTM2000Quad"]
+  },
+  "GeoServices": {
+    "ImageServer": {
+      "TileMatrixSets": {
+        "Enabled": ["NZTM2000Quad", "WorldCRS84Quad"]
+      }
+    }
+  }
+}
+```
+
+As environment variables: `GeoServices__ImageServer__TileMatrixSets__Enabled__0=NZTM2000Quad`.
+
+A catalogue or custom grid needs both settings; `WorldCRS84Quad` is built in and needs only this one.
+List grids by id: `*` has no meaning here. An id that is not registered is ignored without an error,
+so check the service's WMTS capabilities after a change. Enable a grid only once every running server
+has it registered, or a server still starting up can refuse a tile another one advertised.
 
 ## Rejected definitions
 
