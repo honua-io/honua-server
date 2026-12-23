@@ -317,15 +317,15 @@ jobs:
             args=(--id "$id" --repo "$repo" --workflow "$(basename "$wf")" --ref "$dispatch_ref"
               --expected-image "$image" --image-input "$input")
             [ -n "$input" ] && args+=(--input "${input}=${image}")
-            ./scripts/release/dispatch-and-wait.sh "${args[@]}" >> artifacts/release/integration-evidence.ndjson || true
+            ./scripts/release/dispatch-and-wait.sh "${args[@]}" >> artifacts/release/integration-evidence.ndjson
           done
-          echo "Collected integration evidence:"; cat artifacts/release/integration-evidence.ndjson || true
+          echo "Collected integration evidence:"; cat artifacts/release/integration-evidence.ndjson
       - name: Upload integration evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: integration-evidence
           path: artifacts/release/integration-evidence.ndjson
-          if-no-files-found: warn
+          if-no-files-found: error
 
   sdk-cut:
     name: SDK cut (dry-run) & compat evidence
@@ -359,26 +359,31 @@ jobs:
             pending="$(jq -r '.refactorPending // false' <<<"$entry")"
             # Always exercise the package build in dry-run (no publish).
             if [ -n "$pub" ]; then
-              ./scripts/release/dispatch-and-wait.sh --id "${id}-publish" --repo "$repo" \
-                --workflow "$pub" --ref trunk --input dry_run=true > /dev/null || true
+              pub_result="$(./scripts/release/dispatch-and-wait.sh --id "${id}-publish" --repo "$repo" \
+                --workflow "$pub" --ref trunk --input dry_run=true)"
+              echo "SDK dry-run publish ${id}: ${pub_result}"
+              jq -e '.conclusion == "success"' <<<"$pub_result" >/dev/null || {
+                echo "::error::SDK dry-run publish ${id} did not succeed: ${pub_result}"
+                exit 1
+              }
             fi
             # Compat evidence pinned to the RC image, when the suite supports it.
             if [ -n "$compat" ] && [ "$pending" != "true" ]; then
               args=(--id "$id" --repo "$repo" --workflow "$compat" --ref trunk
                 --expected-image "$image" --image-input "$input")
               [ -n "$input" ] && args+=(--input "${input}=${image}")
-              ./scripts/release/dispatch-and-wait.sh "${args[@]}" >> artifacts/release/sdk-evidence.ndjson || true
+              ./scripts/release/dispatch-and-wait.sh "${args[@]}" >> artifacts/release/sdk-evidence.ndjson
             else
               echo "[skip] $id compat ($compat, refactorPending=$pending) — reported as not-yet-gated"
             fi
           done
-          echo "Collected SDK evidence:"; cat artifacts/release/sdk-evidence.ndjson || true
+          echo "Collected SDK evidence:"; cat artifacts/release/sdk-evidence.ndjson
       - name: Upload SDK evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdk-evidence
           path: artifacts/release/sdk-evidence.ndjson
-          if-no-files-found: warn
+          if-no-files-found: error
 
   realtime-preview-qualification:
     name: Realtime Preview exact-candidate gate
@@ -425,7 +430,7 @@ jobs:
     needs: [release-context, rc-image, integration, sdk-cut, realtime-preview-qualification, ogc-conformance]
     # Off-trunk runs deliberately stop at the unambiguous test image/evidence channel.
     # No candidate manifest is produced for the downstream release validator to accept.
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always() && needs.release-context.outputs.candidate == 'true' && needs.rc-image.result == 'success' && needs.realtime-preview-qualification.result == 'success' && (github.event.inputs.channel != 'rc' || needs.ogc-conformance.result == 'success') }}
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always() && needs.release-context.outputs.candidate == 'true' && needs.rc-image.result == 'success' && needs.realtime-preview-qualification.result == 'success' && (github.event.inputs.channel != 'rc' || needs.ogc-conformance.result == 'success') && ((github.event.inputs.run_integration == 'false' && needs.integration.result == 'skipped') || needs.integration.result == 'success') && ((github.event.inputs.run_sdk == 'false' && needs.sdk-cut.result == 'skipped') || needs.sdk-cut.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -441,13 +446,13 @@ jobs:
           path: .honua-release
           persist-credentials: false
       - name: Download integration evidence
+        if: ${{ needs.integration.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: integration-evidence, path: artifacts/release/downloads }
-        continue-on-error: true
       - name: Download SDK evidence
+        if: ${{ needs.sdk-cut.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: sdk-evidence, path: artifacts/release/downloads }
-        continue-on-error: true
       - name: Assemble evidence -> manifest -> scoreboard bundle
         id: validate
         env:
