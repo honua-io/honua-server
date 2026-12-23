@@ -86,7 +86,7 @@ committed changes, not wall-clock time. Sequence gaps are legal. Commit canonica
 feature/task state, version, change-log entry, receipt and durable outbox intent
 atomically. All supported writers feed that same authoritative state and feed;
 fieldcollection must not become a parallel feature database. Configuration
-revisions in ADR-0086 are a
+revisions in [ADR-0086](0086-one-generation-for-configuration-and-caches.md) are a
 different namespace and never substitute for data cursors.
 
 Apply a received page, tombstones and its checkpoint in one local transaction

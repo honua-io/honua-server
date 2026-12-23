@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -316,7 +317,7 @@ public sealed class CogTileRenderSpecTests
             GraphProvider = Substitute.For<IMetadataV2GraphProvider>(),
             LayerAccessAuthorizer = Substitute.For<ILayerAccessAuthorizer>(),
             ProblemWriter = new CogUnsupportedProblemWriter(
-                new NativeGeoprocessingWorkers(Substitute.For<IExecutionJobDefinitionRegistry>())),
+                new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(Substitute.For<IExecutionJobDefinitionRegistry>()))),
         });
         var context = new DefaultHttpContext();
         context.Request.QueryString = new QueryString(queryString);

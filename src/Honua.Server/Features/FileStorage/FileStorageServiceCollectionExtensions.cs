@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -57,6 +58,7 @@ public static class FileStorageServiceCollectionExtensions
         {
             case CloudStorageProvider.Local:
                 services.AddSingleton<ICloudFileStorage, LocalFileStorage>();
+                AddLocalStagedContent(services);
                 break;
 
             case CloudStorageProvider.AwsS3:
@@ -64,6 +66,7 @@ public static class FileStorageServiceCollectionExtensions
                 throw CreateUnavailableProviderException("AWS S3", "HonuaIncludeAws");
 #else
                 services.AddSingleton<ICloudFileStorage, AwsS3FileStorage>();
+                services.AddSingleton<IStagedContentStore, AwsS3StagedContentStore>();
                 break;
 #endif
 
@@ -88,6 +91,13 @@ public static class FileStorageServiceCollectionExtensions
                 .ShouldHostInProcessTimers(configuration));
 
         return services;
+    }
+
+    private static void AddLocalStagedContent(IServiceCollection services)
+    {
+        services.AddSingleton<LocalStagedContentStore>();
+        services.AddSingleton<IStagedContentStore>(provider => provider.GetRequiredService<LocalStagedContentStore>());
+        services.AddSingleton<IStagedContentInventory>(provider => provider.GetRequiredService<LocalStagedContentStore>());
     }
 
     private static void RegisterFileStorageCleanup(
@@ -142,6 +152,7 @@ public static class FileStorageServiceCollectionExtensions
         {
             case CloudStorageProvider.Local:
                 services.AddSingleton<ICloudFileStorage, LocalFileStorage>();
+                AddLocalStagedContent(services);
                 break;
 
             case CloudStorageProvider.AwsS3:
@@ -149,6 +160,7 @@ public static class FileStorageServiceCollectionExtensions
                 throw CreateUnavailableProviderException("AWS S3", "HonuaIncludeAws");
 #else
                 services.AddSingleton<ICloudFileStorage, AwsS3FileStorage>();
+                services.AddSingleton<IStagedContentStore, AwsS3StagedContentStore>();
                 break;
 #endif
 

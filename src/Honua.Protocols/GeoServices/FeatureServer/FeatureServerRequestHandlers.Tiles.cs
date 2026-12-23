@@ -170,7 +170,8 @@ internal static partial class FeatureServerEndpoints
                 x,
                 y,
                 z,
-                await VectorTileQuery.ForLayerAsync(context, resource, query).ConfigureAwait(false),
+                await VectorTileQuery.ForLayerAsync(
+                    context, TileLayerSource.For(snapshot, publication, resource), query).ConfigureAwait(false),
                 tileOptions,
                 tileLimits,
                 cancellationToken,

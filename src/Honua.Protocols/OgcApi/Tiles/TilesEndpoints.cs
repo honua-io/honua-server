@@ -759,7 +759,7 @@ internal static partial class TilesEndpoints
                 zoomLevel,
                 await VectorTileQuery.ForLayerAsync(
                     context,
-                    layer.Resource,
+                    TileLayerSource.For(layer.Snapshot, layer.Publication, layer.Resource),
                     CreateVectorTileQuery(
                         layer.SpatialReferenceSrid,
                         isGeographic,

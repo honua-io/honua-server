@@ -13,6 +13,7 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
     internal const string RdsRefusedPhase = "rds-refused";
     internal const string ReleaseCellAction = "release-cell";
     private const string FencingRestoreKey = "fencing-restore";
+    internal static readonly TimeSpan OwnerRetention = TimeSpan.FromDays(365);
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
     private static readonly Action<ILogger, string, Exception?> FailedOwnerReleased = LoggerMessage.Define<string>(
         LogLevel.Information, new EventId(9583, "FailedRestoreOwnerReleased"),
@@ -51,7 +52,7 @@ internal sealed class RestoreDeployAdmission : IAsyncDisposable
                     // Completion can race another lease holder. Clear only a durably terminal owner,
                     // under the same lease, and fail closed if the versioned write loses a race.
                     if (!await store.TrySetAsync(owner with { CurrentPhase = null, UpdatedAt = DateTimeOffset.UtcNow },
-                            TimeSpan.FromDays(365), admission.Token).ConfigureAwait(false))
+                            OwnerRetention, admission.Token).ConfigureAwait(false))
                         throw new ResourceConflictException("Restore owner cleanup must be retried.");
                     if (restore?.Status == WorkflowOperationStatus.Failed)
                         LogFailedOwnerReleased(logger, restore.OperationId);

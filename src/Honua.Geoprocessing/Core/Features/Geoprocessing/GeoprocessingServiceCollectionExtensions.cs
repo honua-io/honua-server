@@ -130,6 +130,7 @@ internal static class GeoprocessingServiceCollectionExtensions
         services.AddHttpContextAccessor();
         services.TryAddSingleton<GeoprocessingLayerAccessGuard>();
         services.TryAddSingleton<GeoprocessApprovalServices>();
+        services.TryAddSingleton<RuntimeProfileAvailability>();
         services.TryAddSingleton<GeoprocessingJobDispatcher>();
         services.TryAddSingleton<CustomCodeJobSubmissionGate>();
         services.TryAddSingleton<ICustomCodeArtifactIngestor, CustomCodeArtifactIngestor>();

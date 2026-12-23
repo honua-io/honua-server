@@ -1,11 +1,11 @@
 name: Release Bundle (Compatibility Train)
 
-# Foundation-first release-train orchestrator (honua-devops#41 follow-on).
+# Foundation-first release-train orchestrator.
 #
 # Builds ONE PostGIS-only JIT release-candidate image, runs the integration/conformance
 # and GSR-SDK evidence against that exact image digest, cuts every SDK against
 # the same candidate (dry-run by default), then assembles the release-train
-# manifest and runs the honua-devops validator to emit the release-train
+# manifest and runs honua-release's validator to emit the release-train
 # scoreboard. Actual package/image publication is a separate, gated promote.
 #
 # Evidence-first: with promote=false (default) nothing is published — the run
@@ -433,12 +433,13 @@ jobs:
     steps:
       - name: Checkout honua-server
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Checkout honua-devops (validator)
+      - name: Checkout honua-release (validator)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: honua-io/honua-devops
-          path: .honua-devops
-          token: ${{ secrets.RELEASE_BUNDLE_TOKEN || secrets.GITHUB_TOKEN }}
+          repository: honua-io/honua-release
+          ref: fc208ae91ff61a2f161532f0c615df791c048543
+          path: .honua-release
+          persist-credentials: false
       - name: Download integration evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: integration-evidence, path: artifacts/release/downloads }
@@ -484,20 +485,11 @@ jobs:
             --image-digest "${IMAGE_DIGEST}" \
             --observed-at "$observed" \
             --output "artifacts/release/${RELEASE_ID}.json"
-          chmod +x .honua-devops/scripts/compat-train-release-validation.sh
-          COMPAT_TRAIN_MODE=advisory \
-          COMPAT_TRAIN_BUNDLE_OUTPUT="artifacts/release/release-validation-bundle.json" \
-            .honua-devops/scripts/compat-train-release-validation.sh \
-            "artifacts/release/${RELEASE_ID}.json" || true
-          verdict="$(jq -r '.verdict' artifacts/release/release-validation-bundle.json)"
-          echo "verdict=${verdict}" >> "$GITHUB_OUTPUT"
-          {
-            echo "## Release-train scoreboard — ${RELEASE_ID}"
-            echo "Verdict: **${verdict}**"
-            echo '```'
-            jq -r '.followUps[] | "- " + (.url // "(no issue yet)") + " — " + .reason' artifacts/release/release-validation-bundle.json
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "## Release-train scoreboard — ${RELEASE_ID}" >> "$GITHUB_STEP_SUMMARY"
+          python3 .honua-release/tools/release_train_validation.py \
+            --manifest "artifacts/release/${RELEASE_ID}.json" \
+            --out artifacts/release/release-validation-bundle.json | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "verdict=$(jq -er '.verdict' artifacts/release/release-validation-bundle.json)" >> "$GITHUB_OUTPUT"
       - name: Upload release evidence bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

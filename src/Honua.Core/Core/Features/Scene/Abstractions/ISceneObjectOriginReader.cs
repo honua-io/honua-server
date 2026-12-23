@@ -7,6 +7,8 @@ namespace Honua.Core.Features.Scene.Abstractions;
 
 public interface ISceneObjectOriginReader
 {
+    bool IsObjectStoreAuthoritative(SceneDataset scene);
+
     Task<SceneObjectAssetMetadata?> GetMetadataAsync(
         SceneDataset scene,
         string relativeAssetPath,
@@ -14,7 +16,7 @@ public interface ISceneObjectOriginReader
 
     Task<SceneObjectAssetReadResult> OpenReadAsync(
         SceneDataset scene,
-        string relativeAssetPath,
+        SceneObjectAssetMetadata metadata,
         SceneByteRange? range = null,
         CancellationToken cancellationToken = default);
 }

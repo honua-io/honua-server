@@ -20,7 +20,7 @@ namespace Honua.ControlPlane;
 internal sealed partial class DeployWorkflowService
 {
     private const string RollbackSubmissionPendingPhase = "Rollback request accepted; submitting to deploy backend.";
-    private const string RollbackSubmissionRetryablePhase = "Rollback provider submission was not confirmed; retry is allowed.";
+    internal const string RollbackSubmissionRetryablePhase = "Rollback provider submission was not confirmed; retry is allowed.";
     private const string MaxStalenessParameterKey = "telemetry.max_staleness_seconds";
     private const string ErrorCountParameterKey = "telemetry.error_count.query";
 
@@ -382,7 +382,7 @@ internal sealed partial class DeployWorkflowService
         CancellationToken cancellationToken = default)
         => CreateWithBackupAsync(targetId, desiredRevision, currentRevision, requestedBy, reason,
             idempotencyKey, correlationId, priority, submitImmediately, parameterOverrides, principal,
-            preMigrationBackupId: null, restoreOwnerId: null, approvedBy: null, cancellationToken);
+            preMigrationBackupId: null, restoreOwnerId: null, approval: null, cancellationToken);
 
     internal async Task<WorkflowOperationRecord?> CreateWithBackupAsync(
         string targetId,
@@ -398,7 +398,7 @@ internal sealed partial class DeployWorkflowService
         ClaimsPrincipal? principal,
         string? preMigrationBackupId,
         string? restoreOwnerId,
-        string? approvedBy,
+        DeployApproval? approval,
         CancellationToken cancellationToken)
     {
         EnsureDurableStoreConfigured();
@@ -456,7 +456,8 @@ internal sealed partial class DeployWorkflowService
                 RequestedBy = requestedBy,
                 RequestedByActorId = Honua.Infrastructure.Security.CanonicalSecurityActor.Resolve(principal) is { IsDurablyRevalidatable: true } actor
                     ? actor.ActorId : null,
-                ApprovedBy = planningResult.Target.TargetKind == DeployTargetKind.LocalCompose ? approvedBy : null,
+                ApprovedBy = planningResult.Target.TargetKind == DeployTargetKind.LocalCompose ? approval?.ApprovedBy : null,
+                ProposalId = approval?.ProposalId,
                 // The tenant binding is captured from the validated identity here,
                 // so the protection window sealed at activation can bind recovery to the same pair.
                 TenantId = Honua.Server.Features.Admin.PlatformDeployAuthority.ResolveTenantId(principal, _tenantOptions?.Value),
@@ -517,8 +518,16 @@ internal sealed partial class DeployWorkflowService
 
             if (backend != null)
             {
+                var submitted = operation;
                 try
                 {
+                    if (await PrepareSubmissionAsync(operation, backend, cancellationToken).ConfigureAwait(false) is not { } prepared)
+                    {
+                        return await _workflowStore.GetAsync(operation.OperationId, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    operation = prepared;
+                    submitted = prepared;
                     var submission = await backend.StartAsync(operation, cancellationToken).ConfigureAwait(false);
                     operation = operation with
                     {
@@ -527,9 +536,9 @@ internal sealed partial class DeployWorkflowService
                         ProviderOperationId = submission.ProviderOperationId,
                         CurrentPhase = submission.Message ?? "Submitted to deploy backend",
                         ErrorMessage = submission.Detail,
-                        Deploy = operation.Deploy with
+                        Deploy = operation.Deploy! with
                         {
-                            CurrentRevision = submission.ObservedRevision ?? operation.Deploy.CurrentRevision,
+                            CurrentRevision = PriorRevision(operation, submission),
                             TrafficExposedAt = StampTrafficExposure(operation.Deploy.TrafficExposedAt, submission.Status)
                         }
                     };
@@ -559,7 +568,7 @@ internal sealed partial class DeployWorkflowService
                     };
                 }
 
-                await _workflowStore.SetAsync(operation, cancellationToken: cancellationToken).ConfigureAwait(false);
+                return await SaveSubmissionAsync(submitted, operation, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -596,7 +605,7 @@ internal sealed partial class DeployWorkflowService
             throw new ResourceConflictException("Only deploy workflow operations can be submitted.");
         }
 
-        await using var submissionLease = operation.Deploy.TargetKind == DeployTargetKind.LocalCompose
+        await using var submissionLease = RequiresSubmissionLease(operation)
             ? await RestoreDeployAdmission.AcquireWorkflowAsync(_workflowStore!, operationId, cancellationToken).ConfigureAwait(false)
             : null;
         if (submissionLease is not null)
@@ -665,7 +674,8 @@ internal sealed partial class DeployWorkflowService
 
         var audit = MergeSubmissionAudit(operation.Audit, requestedBy, reason) with
         {
-            DeployHumanApproval = manualApproval ?? operation.Audit.DeployHumanApproval
+            DeployHumanApproval = manualApproval ?? operation.Audit.DeployHumanApproval,
+            ProposalId = approvedProposal?.ProposalId ?? operation.Audit.ProposalId,
         };
         if (approvedProposal is not null || operation.Deploy.RequiresApproval || operation.Status == WorkflowOperationStatus.AwaitingApproval)
             audit = audit with { ApprovedBy = requestedBy };
@@ -692,7 +702,7 @@ internal sealed partial class DeployWorkflowService
             UpdatedAt = DateTimeOffset.UtcNow,
             CurrentPhase = backend is ICheckpointedDeployBackend checkpointed && checkpointed.RequiresCheckpoint(operation)
                 ? ICheckpointedDeployBackend.PendingPhase
-                : "Submitting to deploy backend.",
+                : SubmittingPhase,
             Audit = audit
         };
 
@@ -711,6 +721,12 @@ internal sealed partial class DeployWorkflowService
 
         try
         {
+            if (await PrepareSubmissionAsync(preliminary, backend, cancellationToken).ConfigureAwait(false) is not { } prepared)
+            {
+                return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+            }
+
+            preliminary = prepared;
             var backendSubmission = await backend.StartAsync(preliminary, cancellationToken).ConfigureAwait(false);
             var updated = preliminary with
             {
@@ -721,19 +737,17 @@ internal sealed partial class DeployWorkflowService
                 ErrorMessage = backendSubmission.Detail,
                 Deploy = operation.Deploy with
                 {
-                    CurrentRevision = backendSubmission.ObservedRevision ?? operation.Deploy.CurrentRevision,
+                    CurrentRevision = PriorRevision(preliminary, backendSubmission),
                     TrafficExposedAt = StampTrafficExposure(operation.Deploy.TrafficExposedAt, backendSubmission.Status)
                 }
             };
 
-            await _workflowStore.SetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return updated;
+            return await SaveSubmissionAsync(preliminary, updated, cancellationToken).ConfigureAwait(false);
         }
         catch (DeployAdmissionBlockedException ex)
         {
             var refused = AdmissionRefused(preliminary with { Status = operation.Status }, ex);
-            await _workflowStore.SetAsync(refused, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return refused;
+            return await SaveSubmissionAsync(preliminary, refused, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -754,8 +768,7 @@ internal sealed partial class DeployWorkflowService
                 ErrorMessage = $"Backend submission failed ({ex.GetType().Name})."
             };
 
-            await _workflowStore.SetAsync(failed, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return failed;
+            return await SaveSubmissionAsync(preliminary, failed, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -850,11 +863,9 @@ internal sealed partial class DeployWorkflowService
                     "Checkpoint preparation and activation must finish before manual cutover.");
             }
 
-            var readiness = await backend.ObserveAsync(operation, cancellationToken).ConfigureAwait(false);
-            if (readiness.Status != WorkflowOperationStatus.Submitted || !readiness.PromotionRecommended)
+            if (await DescribeCutoverBlockerAsync(operation, backend, cancellationToken).ConfigureAwait(false) is { } blocker)
             {
-                return new DeployPromotionResult(DeployPromotionOutcome.PreconditionFailed, operation,
-                    "The checkpointed candidate must be healthy before manual cutover.");
+                return new DeployPromotionResult(DeployPromotionOutcome.PreconditionFailed, operation, blocker);
             }
 
             var authorized = operation with
@@ -873,6 +884,7 @@ internal sealed partial class DeployWorkflowService
             return new DeployPromotionResult(DeployPromotionOutcome.Promoted, saved, null);
         }
 
+        var phaseBeforePromotion = operation.CurrentPhase;
         var pending = operation with
         {
             UpdatedAt = DateTimeOffset.UtcNow,
@@ -889,14 +901,9 @@ internal sealed partial class DeployWorkflowService
         {
             observation = await backend.PromoteAsync(operation, cancellationToken).ConfigureAwait(false);
         }
-        catch (DeployAdmissionBlockedException ex)
+        catch (Exception ex) when (ex is DeployAdmissionBlockedException or DeployProviderTransientException)
         {
-            var cleared = operation with
-            {
-                UpdatedAt = DateTimeOffset.UtcNow,
-                CurrentPhase = "Manual promotion blocked by deployment admission policy.",
-                Deploy = operation.Deploy with { ManualPromotionPending = false }
-            };
+            var cleared = WithRefusedPromotion(operation, phaseBeforePromotion, ex);
             await _workflowStore.TrySetAsync(cleared, cancellationToken: cancellationToken).ConfigureAwait(false);
             var latest = await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false) ?? cleared;
             return new DeployPromotionResult(DeployPromotionOutcome.PreconditionFailed, latest, ex.Message);
@@ -1068,7 +1075,7 @@ internal sealed partial class DeployWorkflowService
                 Status = WorkflowOperationStatus.RolledBack,
                 UpdatedAt = DateTimeOffset.UtcNow,
                 CompletedAt = DateTimeOffset.UtcNow,
-                CurrentPhase = "Rolled back before provider submission.",
+                CurrentPhase = WithdrawnBeforeSubmissionPhase,
                 Audit = operation.Audit with
                 {
                     RequestedBy = requestedBy ?? operation.Audit.RequestedBy,
@@ -1112,6 +1119,7 @@ internal sealed partial class DeployWorkflowService
                     CompletedAt = null,
                     CurrentPhase = RollbackSubmissionPendingPhase,
                     ErrorMessage = null,
+                    Deploy = DeployWorkflowReconciler.WithoutRollbackAttempts(operation.Deploy),
                     Audit = operation.Audit with
                     {
                         RequestedBy = requestedBy ?? operation.Audit.RequestedBy,
@@ -1134,37 +1142,22 @@ internal sealed partial class DeployWorkflowService
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    await MarkRollbackSubmissionRetryableAsync(rollbackClaim, ex).ConfigureAwait(false);
+                    await MarkRollbackSubmissionRetryableAsync(
+                            rollbackClaim,
+                            $"Rollback provider submission was not confirmed ({ex.GetType().Name}).")
+                        .ConfigureAwait(false);
                     throw;
                 }
-                // An out-of-band rollback (manual, or coordinated-release-driven via
-                // CoordinatedContainerStepExecutor) bypasses the reconciler's own rollback signaling, so
-                // it must keep Deploy.Protection's phase consistent with reality itself — otherwise a
-                // record promoted into an observation window would show "observing" forever even after
-                // recovery settled or failed.
-                var rollbackDeploySpec = observation.Status == WorkflowOperationStatus.RolledBack
-                    ? DeployWorkflowReconciler.WithoutProtection(rollbackClaim.Deploy!)
-                    : DeployWorkflowReconciler.WithProtectionPhase(
-                        rollbackClaim.Deploy!,
-                        observation.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired
-                            ? DeployProtectionPhase.Unavailable
-                            : DeployProtectionPhase.Recovering,
-                        "rollback-requested-out-of-band");
-
-                updated = rollbackClaim with
+                if (!IsRollbackConfirmed(observation))
                 {
-                    Status = observation.Status,
-                    UpdatedAt = DateTimeOffset.UtcNow,
-                    CompletedAt = observation.Status is WorkflowOperationStatus.RolledBack
-                        or WorkflowOperationStatus.Failed
-                        or WorkflowOperationStatus.ManualInterventionRequired
-                        ? DateTimeOffset.UtcNow
-                        : null,
-                    ProviderOperationId = observation.ProviderOperationId ?? operation.ProviderOperationId,
-                    CurrentPhase = observation.Message ?? "Rollback requested",
-                    ErrorMessage = observation.Status == WorkflowOperationStatus.Failed ? observation.Message : null,
-                    Deploy = rollbackDeploySpec
-                };
+                    await MarkRollbackSubmissionRetryableAsync(
+                            rollbackClaim,
+                            observation.Message ?? $"Rollback backend returned unexpected status '{observation.Status}'.")
+                        .ConfigureAwait(false);
+                    return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+                }
+
+                updated = BuildConfirmedRollbackRecord(rollbackClaim, observation, operation.ProviderOperationId);
 
                 if (!await _workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
                 {
@@ -1183,9 +1176,55 @@ internal sealed partial class DeployWorkflowService
         return await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
     }
 
+    private static bool IsRollbackConfirmed(DeployObservation observation)
+        => !observation.IsTransientFailure &&
+            observation.Status is WorkflowOperationStatus.RollbackRequested
+                or WorkflowOperationStatus.RolledBack
+                or WorkflowOperationStatus.Failed
+                or WorkflowOperationStatus.ManualInterventionRequired;
+
+    // The recorded attempt makes the reconciler re-drive the provider rollback on its bounded budget.
+    private static DeployOperationSpec PendingRollbackRetry(DeployOperationSpec deploy)
+        => DeployWorkflowReconciler.WithProtectionPhase(
+            DeployWorkflowReconciler.WithRollbackAttempts(deploy, 1),
+            DeployProtectionPhase.Recovering,
+            "rollback-retry-pending");
+
+    private static WorkflowOperationRecord BuildConfirmedRollbackRecord(
+        WorkflowOperationRecord rollbackClaim,
+        DeployObservation observation,
+        string? priorProviderOperationId)
+    {
+        // An out-of-band rollback bypasses the reconciler's own rollback signaling, so it keeps
+        // Deploy.Protection consistent with the settled or pending rollback outcome.
+        var rollbackDeploySpec = observation.Status == WorkflowOperationStatus.RolledBack
+            ? DeployWorkflowReconciler.WithoutProtection(rollbackClaim.Deploy!)
+            : DeployWorkflowReconciler.WithProtectionPhase(
+                rollbackClaim.Deploy!,
+                observation.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired
+                    ? DeployProtectionPhase.Unavailable
+                    : DeployProtectionPhase.Recovering,
+                "rollback-requested-out-of-band");
+
+        return rollbackClaim with
+        {
+            Status = observation.Status,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            CompletedAt = observation.Status is WorkflowOperationStatus.RolledBack
+                or WorkflowOperationStatus.Failed
+                or WorkflowOperationStatus.ManualInterventionRequired
+                ? DateTimeOffset.UtcNow
+                : null,
+            ProviderOperationId = observation.ProviderOperationId ?? priorProviderOperationId,
+            CurrentPhase = observation.Message ?? "Rollback requested",
+            ErrorMessage = observation.Status == WorkflowOperationStatus.Failed ? observation.Message : null,
+            Deploy = rollbackDeploySpec
+        };
+    }
+
     private async Task MarkRollbackSubmissionRetryableAsync(
         WorkflowOperationRecord rollbackClaim,
-        Exception submissionException)
+        string reason)
     {
         var workflowStore = _workflowStore;
         if (workflowStore == null)
@@ -1201,7 +1240,8 @@ internal sealed partial class DeployWorkflowService
             {
                 UpdatedAt = DateTimeOffset.UtcNow,
                 CurrentPhase = RollbackSubmissionRetryablePhase,
-                ErrorMessage = $"Rollback provider submission was not confirmed ({submissionException.GetType().Name})."
+                ErrorMessage = reason,
+                Deploy = PendingRollbackRetry(current.Deploy!)
             };
 
             if (await workflowStore.TrySetAsync(retryable, cancellationToken: CancellationToken.None).ConfigureAwait(false))
@@ -1311,7 +1351,7 @@ internal sealed partial class DeployWorkflowService
 
         if (submitImmediately && plan.IsReadyToSubmit)
         {
-            return "Submitting to deploy backend.";
+            return SubmittingPhase;
         }
 
         if (plan.BlockingReasons.Count > 0)

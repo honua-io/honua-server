@@ -33,6 +33,7 @@ public class MultidimensionalCoverageEndpointTests : IAsyncLifetime
     private readonly RecordingJobQueue _jobQueue = new();
     private readonly InMemoryZarrStore _zarrStore = new();
     private readonly WebAppFixture _fixture;
+    private readonly StubJobWorkerPresence _workers = new(RuntimeProfiles.Native);
     private HttpClient _client = null!;
 
     public MultidimensionalCoverageEndpointTests()
@@ -47,6 +48,8 @@ public class MultidimensionalCoverageEndpointTests : IAsyncLifetime
                 services.AddSingleton<IExecutionJobStore>(_jobStore);
                 services.AddSingleton<IJobQueue>(_jobQueue);
                 services.AddSingleton<IZarrStore>(_zarrStore);
+                services.RemoveAll<IJobWorkerPresence>();
+                services.AddSingleton<IJobWorkerPresence>(_workers);
             });
     }
 
@@ -316,6 +319,20 @@ public class MultidimensionalCoverageEndpointTests : IAsyncLifetime
         {
             await _client.DeleteAsync($"{Route}/{id}");
         }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/multidim-coverages/{id}/refresh")]
+    public async Task Refresh_WithoutANativeWorker_IsRefusedWithoutQueueingAScan()
+    {
+        var id = await RegisterAsync("refresh-no-worker", "ghrsst/refresh-no-worker.nc4");
+        _workers.StopAll();
+
+        var response = await _client.PostAsync($"{Route}/{id}/refresh", null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("native GDAL worker");
+        _jobQueue.Enqueued.Should().BeEmpty();
     }
 
     [IntegrationTest]

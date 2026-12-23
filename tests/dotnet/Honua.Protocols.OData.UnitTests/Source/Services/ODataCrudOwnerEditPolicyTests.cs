@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -161,6 +162,83 @@ public sealed partial class ODataCrudOwnerEditPolicyTests
         openReader.QueryCount.Should().Be(0);
         openWriter.LastBatch.Creates[0].Attributes.ContainsKey("owner").Should().BeFalse();
     }
+
+    private enum SubtypeUpdateMode
+    {
+        Partial,
+        MaskedPartial,
+        Replace
+    }
+
+    [UnitTest]
+    public async Task Update_OmittedSubtypeField_UsesTheStoredSubtypeDomain()
+    {
+        var (updated, applyCount) = await RunSubtypeDomainUpdateAsync(SubtypeUpdateMode.Partial);
+        updated.IsSuccess.Should().BeTrue();
+        applyCount.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task Update_OmittedMaskedSubtypeField_KeepsTheFieldsOwnDomain()
+    {
+        var (updated, applyCount) = await RunSubtypeDomainUpdateAsync(SubtypeUpdateMode.MaskedPartial);
+        updated.IsSuccess.Should().BeFalse();
+        updated.ErrorMessage.Should().Contain("name").And.NotContain("Subtype");
+        applyCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task Update_ReplacingRowWithOmittedSubtypeField_RejectsSubtypeOnlyValue()
+    {
+        var (updated, applyCount) = await RunSubtypeDomainUpdateAsync(SubtypeUpdateMode.Replace);
+        updated.IsSuccess.Should().BeFalse();
+        applyCount.Should().Be(0);
+    }
+
+    private static async Task<(ODataCrudResult<Dictionary<string, object?>> Result, int ApplyCount)> RunSubtypeDomainUpdateAsync(
+        SubtypeUpdateMode mode)
+    {
+        var stored = Feature.Create(42, null, ImmutableDictionary<string, object?>.Empty.Add("name", "before").Add("kind", 2L));
+        if (mode == SubtypeUpdateMode.MaskedPartial)
+        {
+            stored = stored with { Attributes = stored.Attributes.Remove("kind"), EditValidationAttributes = stored.Attributes };
+        }
+
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(default, default, default).ReturnsForAnyArgs((Feature?)stored);
+        reader.QueryAsync(default, default, default).ReturnsForAnyArgs(QueryResult<Feature>.Create(1, [stored]));
+        var writer = new CapturingWriter();
+        var service = CreateService(reader, writer, Principal("alice", admin: false));
+        var updated = await service.UpdateFeatureAsync(new ODataUpdateRequest(
+            RouteLayerId, 42, Payload("Y"), "https://example.test", null, null, StorageLayerId, mode == SubtypeUpdateMode.Replace, SubtypedResource(), reader), CancellationToken.None);
+        return (updated, writer.ApplyCount);
+    }
+
+    private static MetadataV2Object SubtypedResource()
+        => Resource(null) with
+        {
+            SchemaFields =
+            [
+                new() { Name = "name", Type = MetadataV2FieldType.String, Editable = true, Domain = Honua.TestKit.MetadataV2FieldDomainFixtures.CodedValue("X") },
+                new() { Name = "kind", Type = MetadataV2FieldType.Integer, Editable = true }
+            ],
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "kind",
+                Subtypes =
+                [
+                    new MetadataV2Subtype
+                    {
+                        Code = JsonElement.Parse("2"),
+                        Name = "Service",
+                        FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                        {
+                            ["name"] = new() { Domain = Honua.TestKit.MetadataV2FieldDomainFixtures.CodedValue("Y") }
+                        }
+                    }
+                ]
+            }
+        };
 
     private static ParsedFeaturePayload Payload(string name)
         => new() { Attributes = new Dictionary<string, object?> { ["name"] = name } };
