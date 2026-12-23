@@ -95,6 +95,7 @@ public sealed partial class LayerPublishingIntegrationTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.Update)]
     [Endpoint("POST /api/v1/admin/metadata/layers/{storageLayerId}/sync-schema")]
     public async Task SyncSchema_AddsAColumnDifferingOnlyByCaseFromAPublishedOne_RefusesIt()
     {
