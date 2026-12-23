@@ -5,9 +5,13 @@ using System.Collections.Concurrent;
 
 namespace Honua.Infrastructure.Monitoring;
 
-internal sealed record LayerSourceDriftCheck(bool Conclusive, LayerSourceDriftEntry? Drift)
+internal sealed record LayerSourceDriftCheck(LayerSourceDriftEntry? Drift)
 {
-    public static LayerSourceDriftCheck Inconclusive { get; } = new(false, null);
+    public static LayerSourceDriftCheck NoDrift { get; } = new(Drift: null);
+
+    public static LayerSourceDriftCheck Inconclusive { get; } = NoDrift with { Conclusive = false };
+
+    public bool Conclusive { get; init; } = true;
 }
 
 // Keeps the last result for every storage layer, so a scan that stops early continues with the remaining layers on the next pass.

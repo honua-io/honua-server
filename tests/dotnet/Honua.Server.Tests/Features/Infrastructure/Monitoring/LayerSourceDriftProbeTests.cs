@@ -26,6 +26,8 @@ public sealed class LayerSourceDriftProbeTests
 {
     private const string ServiceId = "service.parcels";
 
+    private static readonly MetadataV2Status Active = new() { Lifecycle = MetadataV2LifecycleStatus.Active };
+
     private readonly ITableDiscoveryService _discovery = Substitute.For<ITableDiscoveryService>();
     private readonly ISecureConnectionResolver _connections = Substitute.For<ISecureConnectionResolver>();
     private readonly ManualTimerClock _clock = new();
@@ -185,49 +187,51 @@ public sealed class LayerSourceDriftProbeTests
         return new LayerValidationSourceDriftProbe(graph, validation, new LayerSourceDriftSweep(_clock));
     }
 
-    private static MetadataV2Graph BuildGraph(LayerSource[] layers)
+    private static MetadataV2Graph BuildGraph(LayerSource[] layers) => new()
     {
-        var active = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active };
-        return new MetadataV2Graph
+        Resources = layers.Select(Resource).ToArray(),
+        StorageBindings = layers.Select(StorageBinding).ToArray(),
+        Services = [new() { Metadata = new() { Id = ServiceId, Name = "Parcels" }, Status = Active, Route = "/parcels" }],
+        Publications = layers.Select(Publication).ToArray(),
+    };
+
+    private static MetadataV2Object Resource(LayerSource layer) => new()
+    {
+        Metadata = new() { Id = ResourceId(layer), Name = TableName(layer.LayerId) },
+        Type = MetadataV2ObjectType.Table,
+        Status = Active,
+        StorageBindingIds = [BindingId(layer)],
+        SchemaFields = [new() { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }],
+    };
+
+    private static MetadataV2StorageBinding StorageBinding(LayerSource layer) => new()
+    {
+        Metadata = new() { Id = BindingId(layer), Name = BindingId(layer) },
+        ResourceId = ResourceId(layer),
+        ConnectionId = layer.ConnectionId?.ToString("D"),
+        Status = Active,
+        StorageType = MetadataV2StorageType.RelationalTable,
+        Locator = $"public.{TableName(layer.LayerId)}",
+        StorageLayerId = layer.LayerId,
+        Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
         {
-            Resources = layers.Select(layer => new MetadataV2Object
-            {
-                Metadata = new() { Id = ResourceId(layer), Name = TableName(layer.LayerId) },
-                Type = MetadataV2ObjectType.Table,
-                Status = active,
-                StorageBindingIds = [BindingId(layer)],
-                SchemaFields = [new() { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] }],
-            }).ToArray(),
-            StorageBindings = layers.Select(layer => new MetadataV2StorageBinding
-            {
-                Metadata = new() { Id = BindingId(layer), Name = BindingId(layer) },
-                ResourceId = ResourceId(layer),
-                ConnectionId = layer.ConnectionId?.ToString("D"),
-                Status = active,
-                StorageType = MetadataV2StorageType.RelationalTable,
-                Locator = $"public.{TableName(layer.LayerId)}",
-                StorageLayerId = layer.LayerId,
-                Options = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
-                {
-                    ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("id"),
-                    ["storageSrid"] = JsonSerializer.SerializeToElement(4326),
-                    ["sourceBacked"] = JsonSerializer.SerializeToElement("true"),
-                },
-            }).ToArray(),
-            Services = [new() { Metadata = new() { Id = ServiceId, Name = "Parcels" }, Status = active, Route = "/parcels" }],
-            Publications = layers.Select(layer => new MetadataV2Layer
-            {
-                Metadata = new() { Id = $"publication.{layer.LayerId}", Name = TableName(layer.LayerId) },
-                ServiceId = ServiceId,
-                ResourceId = ResourceId(layer),
-                StorageBindingId = BindingId(layer),
-                Status = active,
-                Identifier = new() { Value = layer.LayerId.ToString(CultureInfo.InvariantCulture), IsNumeric = true },
-                PublicationType = MetadataV2LayerType.EsriFeatureLayer,
-                IsPrimary = true,
-            }).ToArray(),
-        };
-    }
+            ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("id"),
+            ["storageSrid"] = JsonSerializer.SerializeToElement(4326),
+            ["sourceBacked"] = JsonSerializer.SerializeToElement("true"),
+        },
+    };
+
+    private static MetadataV2Layer Publication(LayerSource layer) => new()
+    {
+        Metadata = new() { Id = $"publication.{layer.LayerId}", Name = TableName(layer.LayerId) },
+        ServiceId = ServiceId,
+        ResourceId = ResourceId(layer),
+        StorageBindingId = BindingId(layer),
+        Status = Active,
+        Identifier = new() { Value = layer.LayerId.ToString(CultureInfo.InvariantCulture), IsNumeric = true },
+        PublicationType = MetadataV2LayerType.EsriFeatureLayer,
+        IsPrimary = true,
+    };
 
     private static TableInfo SourceTable() => new()
     {

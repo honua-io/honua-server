@@ -121,7 +121,7 @@ internal sealed class LayerValidationSourceDriftProbe(
                 .ConfigureAwait(false);
             if (!validation.IsValid || validation.Resource is null)
             {
-                return new LayerSourceDriftCheck(true, null);
+                return LayerSourceDriftCheck.NoDrift;
             }
 
             if (HasError(validation.Resource, LayerValidationService.ConnectionCheckCode))
@@ -135,7 +135,7 @@ internal sealed class LayerValidationSourceDriftProbe(
                 return LayerSourceDriftCheck.Inconclusive;
             }
 
-            return new LayerSourceDriftCheck(true, ToDriftEntry(validation.Resource));
+            return new LayerSourceDriftCheck(ToDriftEntry(validation.Resource));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

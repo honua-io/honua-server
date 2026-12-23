@@ -34,7 +34,7 @@ internal sealed class OpsNotificationReminderRunner(
                 .ConfigureAwait(false);
         }
         var actionableSubjects = actionable.Keys.ToArray();
-        await CloseResolvedFindingsAsync(evaluation, actionableSubjects, now, cancellationToken).ConfigureAwait(false);
+        await CloseResolvedFindingsAsync(evaluation, actionableSubjects, cancellationToken).ConfigureAwait(false);
         await schedules.ObserveAwaitingAsync(100, cancellationToken).ConfigureAwait(false);
         var due = await schedules.ListDueForDispatchAsync(new(now, 100, actionableSubjects), cancellationToken)
             .ConfigureAwait(false);
@@ -46,13 +46,14 @@ internal sealed class OpsNotificationReminderRunner(
 
     // The aggregate posture includes unconfigured sources, so inspect the individual sources instead.
     private async Task CloseResolvedFindingsAsync(OpsFindingsEvaluation evaluation,
-        string[] actionableSubjects, DateTimeOffset now, CancellationToken cancellationToken)
+        string[] actionableSubjects, CancellationToken cancellationToken)
     {
         if (!evaluation.IndividualSources.Any())
         {
             return;
         }
 
+        var now = clock.GetUtcNow();
         var missing = await schedules.ListMissingFindingsAsync(actionableSubjects, now, cancellationToken).ConfigureAwait(false);
         var unconfirmed = missing.Where(findingId => !OpsFindingAbsence.IsConfirmed(findingId, evaluation, now));
         await schedules.CloseMissingFindingsAsync([.. actionableSubjects, .. unconfirmed], now, cancellationToken)

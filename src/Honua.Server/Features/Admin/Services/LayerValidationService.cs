@@ -138,14 +138,14 @@ internal sealed class LayerValidationService(
         StorageValidationMapping storageMapping,
         CancellationToken cancellationToken)
     {
-        LayerValidationCheck Failure(string code, string message) => Error(code, message, storageMapping.ConnectionId, null);
+        LayerValidationCheck ConnectionError(string message) => Error(ConnectionCheckCode, message, storageMapping.ConnectionId, null);
 
         var (connectionString, resolveError) = await ResolveExternalConnectionStringAsync(
                 storageMapping.ConnectionId!, cancellationToken)
             .ConfigureAwait(false);
         if (resolveError is not null)
         {
-            return (null, Failure(ConnectionCheckCode, resolveError));
+            return (null, ConnectionError(resolveError));
         }
 
         NpgsqlConnection externalConnection;
@@ -155,7 +155,7 @@ internal sealed class LayerValidationService(
         }
         catch (ArgumentException)
         {
-            return (null, Failure(ConnectionCheckCode, "Mapped external storage connection is not a supported PostgreSQL connection."));
+            return (null, ConnectionError("Mapped external storage connection is not a supported PostgreSQL connection."));
         }
 
         await using (externalConnection)
@@ -166,17 +166,26 @@ internal sealed class LayerValidationService(
             }
             catch (Exception ex) when (IsExternalDatabaseFailure(ex))
             {
-                return (null, Failure(ConnectionCheckCode, "Mapped external storage connection could not be opened."));
+                return (null, ConnectionError("Mapped external storage connection could not be opened."));
             }
 
-            try
-            {
-                return (await FindStorageTableAsync(externalConnection, storageMapping, cancellationToken).ConfigureAwait(false), null);
-            }
-            catch (Exception ex) when (IsExternalDatabaseFailure(ex))
-            {
-                return (null, Failure(TableDiscoveryCheckCode, "Tables on the mapped external storage connection could not be read."));
-            }
+            return await ReadExternalTableAsync(externalConnection, storageMapping, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<(TableInfo? Table, LayerValidationCheck? Error)> ReadExternalTableAsync(
+        NpgsqlConnection openConnection,
+        StorageValidationMapping storageMapping,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await FindStorageTableAsync(openConnection, storageMapping, cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (Exception ex) when (IsExternalDatabaseFailure(ex))
+        {
+            return (null, Error(TableDiscoveryCheckCode,
+                "Tables on the mapped external storage connection could not be read.", storageMapping.ConnectionId, null));
         }
     }
 
