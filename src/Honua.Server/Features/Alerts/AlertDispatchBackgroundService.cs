@@ -204,6 +204,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             }
 
             _metrics.RecordDeliveryFailed(item.ChannelType, deadLettered: true, latencyMs: 0);
+            services.DeliveryHealth?.RecordFailure(item.ChannelType, now, "No delivery sink registered.");
             return;
         }
 
@@ -219,6 +220,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             }
 
             _metrics.RecordDeliveryFailed(item.ChannelType, deadLettered: true, latencyMs: 0);
+            services.DeliveryHealth?.RecordFailure(item.ChannelType, now, "No delivery sink registered.");
             return;
         }
 
@@ -275,6 +277,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
 
             await services.CircuitBreaker.RecordSuccessAsync(item.ChannelType, admission, cancellationToken).ConfigureAwait(false);
             _metrics.RecordDeliverySucceeded(item.ChannelType, elapsedMs);
+            services.DeliveryHealth?.RecordSuccess(item.ChannelType, now);
             LogDelivered(_logger, item.DispatchId, item.ChannelType);
             return;
         }
@@ -293,6 +296,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         }
 
         _metrics.RecordDeliveryFailed(item.ChannelType, exhausted, elapsedMs);
+        services.DeliveryHealth?.RecordFailure(item.ChannelType, now, result.Error);
         LogFailed(_logger, item.DispatchId, item.ChannelType, exhausted, result.Error ?? "Delivery failed.");
     }
 
@@ -387,6 +391,8 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         public IAlertLifecycleStore LifecycleStore { get; } = provider.GetRequiredService<IAlertLifecycleStore>();
 
         public IAlertEditionPolicy? EditionPolicy { get; } = provider.GetService<IAlertEditionPolicy>();
+
+        public IAlertDeliveryHealthTracker? DeliveryHealth { get; } = provider.GetService<IAlertDeliveryHealthTracker>();
 
         public AlertChannelCircuitBreaker CircuitBreaker { get; } = provider.GetRequiredService<AlertChannelCircuitBreaker>();
 
