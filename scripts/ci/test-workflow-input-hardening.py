@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -56,12 +57,84 @@ def parse_github_output(text: str) -> dict[str, str]:
             while idx < len(lines) and lines[idx] != delim:
                 body.append(lines[idx])
                 idx += 1
+            if idx >= len(lines):
+                raise AssertionError(f"Unterminated heredoc for {key!r}")
             values[key] = "\n".join(body)
         elif "=" in line:
             key, val = line.split("=", 1)
             values[key] = val
         idx += 1
     return values
+
+
+def _write_rc_release_stubs(tmp_path: Path, digest: str, source_sha: str) -> tuple[Path, Path]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    lock_dir = tmp_path / "lock"
+    lock_dir.mkdir()
+    calls_log = tmp_path / "calls.log"
+    write_executable(
+        bin_dir / "gh",
+        f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "gh $*" >> "{calls_log}"
+if [ "$1" = "api" ]; then
+  printf '%s\\n' '{{"prerelease":true,"author":{{"login":"github-actions[bot]"}},"body":"digest {digest}"}}'
+elif [ "$1" = "release" ] && [ "$2" = "download" ]; then
+  printf 'components:\\n  honua-server:\\n    sha: {source_sha}\\n    digest: {digest}\\n' > "{lock_dir}/platform-manifest.yaml"
+elif [ "$1" = "attestation" ] && [ "$2" = "verify" ]; then
+  [ "${{FAIL_ATTEST_TARGET:-}}" = "manifest" ] && [[ "$3" == *platform-manifest.yaml ]] && exit 1
+  [ "${{FAIL_ATTEST_TARGET:-}}" = "image" ] && [[ "$3" == oci://* ]] && exit 1
+  exit 0
+else
+  exit 99
+fi
+""",
+    )
+    write_executable(
+        bin_dir / "yq",
+        f'#!/usr/bin/env bash\nif [[ "$*" == *".sha"* ]]; then printf "%s\\n" "${{FAKE_SOURCE_SHA:-{source_sha}}}"; else printf "%s\\n" "{digest}"; fi\n',
+    )
+    return bin_dir, calls_log
+
+
+def _assert_rc_attestations(calls: str, digest: str, source_sha: str) -> None:
+    self_repo = "honua-io/honua-server"
+    expected_regex = (
+        "^https://github\\.com/honua-io/honua-server/\\.github/workflows/"
+        f"nightly-container-build\\.yml@refs/(heads/trunk|tags/nightly-candidate-{source_sha[:7]})$"
+    )
+    if (
+        "attestation verify lock/platform-manifest.yaml --repo honua-io/honua-release "
+        "--signer-workflow honua-io/honua-release/.github/workflows/release-train.yml "
+        "--source-ref refs/heads/trunk --predicate-type https://slsa.dev/provenance/v1"
+    ) not in calls:
+        raise AssertionError(f"Missing manifest attestation check in:\n{calls}")
+    if (
+        f"attestation verify oci://ghcr.io/{self_repo}@{digest} --repo {self_repo} "
+        f"--cert-identity-regex {expected_regex} --source-digest {source_sha} "
+        "--predicate-type https://slsa.dev/provenance/v1"
+    ) not in calls:
+        raise AssertionError(f"Missing image attestation check in:\n{calls}")
+    prefix = f"https://github.com/{self_repo}/.github/workflows"
+    if not re.search(expected_regex, f"{prefix}/nightly-container-build.yml@refs/heads/trunk"):
+        raise AssertionError("Regex should match trunk nightly build")
+    if not re.search(expected_regex, f"{prefix}/nightly-container-build.yml@refs/tags/nightly-candidate-{source_sha[:7]}"):
+        raise AssertionError("Regex should match candidate tag nightly build")
+    if re.search(expected_regex, f"{prefix}/nightly-container-build.yml@refs/tags/nightly-candidate-0000000"):
+        raise AssertionError("Regex should reject mismatched candidate tag")
+    if re.search(expected_regex, f"{prefix}/other.yml@refs/heads/trunk"):
+        raise AssertionError("Regex should reject other workflows")
+
+
+def _run_bash(script: str, env_overrides: dict[str, str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script],
+        cwd=cwd,
+        env={**os.environ, **env_overrides},
+        capture_output=True,
+        text=True,
+    )
 
 
 class WorkflowInputHardeningTests(unittest.TestCase):
@@ -95,23 +168,11 @@ class WorkflowInputHardeningTests(unittest.TestCase):
             ]
             for override in bad_cases:
                 output.unlink(missing_ok=True)
-                res = subprocess.run(
-                    ["bash", "-c", script],
-                    cwd=ROOT,
-                    env={**base_env, **override},
-                    capture_output=True,
-                    text=True,
-                )
+                res = _run_bash(script, {**base_env, **override}, cwd=ROOT)
                 self.assertNotEqual(res.returncode, 0, msg=f"Should reject {override}")
                 self.assertFalse(output.exists(), msg=f"Should not write output for {override}")
 
-            res = subprocess.run(
-                ["bash", "-c", script],
-                cwd=ROOT,
-                env=base_env,
-                capture_output=True,
-                text=True,
-            )
+            res = _run_bash(script, base_env, cwd=ROOT)
             self.assertEqual(res.returncode, 0, res.stderr)
             parsed = parse_github_output(output.read_text(encoding="utf-8"))
             self.assertEqual(parsed["window"], "explicit: WFS 1")
@@ -130,76 +191,24 @@ class WorkflowInputHardeningTests(unittest.TestCase):
         guard = script.split("docker pull", 1)[0]
 
         for valid in ("rc", "ga"):
-            res = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", guard],
-                env={**os.environ, "RELEASE_STAGE": valid},
-                capture_output=True,
-                text=True,
-            )
+            res = _run_bash(guard, {"RELEASE_STAGE": valid})
             self.assertEqual(res.returncode, 0, res.stderr)
 
         for invalid in ("", "beta", "rc; true", "ga$(id)"):
-            res = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", guard],
-                env={**os.environ, "RELEASE_STAGE": invalid},
-                capture_output=True,
-                text=True,
-            )
+            res = _run_bash(guard, {"RELEASE_STAGE": invalid})
             self.assertNotEqual(res.returncode, 0, msg=f"Should reject {invalid!r}")
 
     def test_rc_channel_tag_verifies_manifest_and_image_attestations(self) -> None:
-        wf = load_workflow("rc-channel-tag.yml")
-        move = wf["jobs"]["move"]
+        move = load_workflow("rc-channel-tag.yml")["jobs"]["move"]
         self.assertEqual(move["permissions"].get("attestations"), "read")
-        step = find_step_by_id("rc-channel-tag.yml", "move", "image")
-        script = step["run"]
-
+        script = find_step_by_id("rc-channel-tag.yml", "move", "image")["run"]
         digest = "sha256:" + ("a" * 64)
         source_sha = "b" * 40
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            bin_dir = tmp_path / "bin"
-            bin_dir.mkdir()
-            lock_dir = tmp_path / "lock"
-            lock_dir.mkdir()
-            calls_log = tmp_path / "calls.log"
+            bin_dir, calls_log = _write_rc_release_stubs(tmp_path, digest, source_sha)
             output = tmp_path / "output"
-
-            write_executable(
-                bin_dir / "gh",
-                f"""#!/usr/bin/env bash
-set -euo pipefail
-echo "gh $*" >> "{calls_log}"
-if [ "$1" = "api" ]; then
-  printf '%s\\n' '{{"prerelease":true,"author":{{"login":"github-actions[bot]"}},"body":"digest {digest}"}}'
-elif [ "$1" = "release" ] && [ "$2" = "download" ]; then
-  printf 'components:\\n  honua-server:\\n    sha: {source_sha}\\n    digest: {digest}\\n' > "{lock_dir}/platform-manifest.yaml"
-elif [ "$1" = "attestation" ] && [ "$2" = "verify" ]; then
-  if [ "${{FAIL_ATTEST_TARGET:-}}" = "manifest" ] && [[ "$3" == *platform-manifest.yaml ]]; then
-    exit 1
-  fi
-  if [ "${{FAIL_ATTEST_TARGET:-}}" = "image" ] && [[ "$3" == oci://* ]]; then
-    exit 1
-  fi
-  exit 0
-else
-  exit 99
-fi
-""",
-            )
-            write_executable(
-                bin_dir / "yq",
-                f"""#!/usr/bin/env bash
-if [[ "$*" == *".sha"* ]]; then
-  printf '%s\\n' "${{FAKE_SOURCE_SHA:-{source_sha}}}"
-else
-  printf '%s\\n' "{digest}"
-fi
-""",
-            )
-
             base_env = {
-                **os.environ,
                 "PATH": f"{bin_dir}:{os.environ['PATH']}",
                 "LABEL": "2026.1-rc.3",
                 "SOURCE": "rc-release",
@@ -208,75 +217,21 @@ fi
                 "GITHUB_REPOSITORY": "honua-io/honua-server",
                 "GITHUB_OUTPUT": str(output),
             }
-
-            for fail_target in ("manifest", "image"):
+            for overrides, label in (
+                ({"FAIL_ATTEST_TARGET": "manifest"}, "manifest attestation failure"),
+                ({"FAIL_ATTEST_TARGET": "image"}, "image attestation failure"),
+                ({"FAKE_SOURCE_SHA": "not-a-sha"}, "malformed manifest server sha"),
+            ):
                 output.unlink(missing_ok=True)
-                res = subprocess.run(
-                    ["bash", "-c", script],
-                    cwd=tmp_path,
-                    env={**base_env, "FAIL_ATTEST_TARGET": fail_target},
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertNotEqual(res.returncode, 0, msg=f"Should fail when {fail_target} attestation fails")
+                res = _run_bash(script, {**base_env, **overrides}, cwd=tmp_path)
+                self.assertNotEqual(res.returncode, 0, msg=f"Should fail on {label}")
                 self.assertFalse(output.exists())
 
-            output.unlink(missing_ok=True)
-            res = subprocess.run(
-                ["bash", "-c", script],
-                cwd=tmp_path,
-                env={**base_env, "FAKE_SOURCE_SHA": "not-a-sha"},
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(res.returncode, 0, msg="Should fail when manifest server sha is malformed")
-            self.assertFalse(output.exists())
-
             calls_log.unlink(missing_ok=True)
-            res = subprocess.run(
-                ["bash", "-c", script],
-                cwd=tmp_path,
-                env=base_env,
-                capture_output=True,
-                text=True,
-            )
+            res = _run_bash(script, base_env, cwd=tmp_path)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(output.read_text(encoding="utf-8").strip(), f"digest={digest}")
-            calls = calls_log.read_text(encoding="utf-8")
-            self.assertIn(
-                "attestation verify lock/platform-manifest.yaml --repo honua-io/honua-release "
-                "--signer-workflow honua-io/honua-release/.github/workflows/release-train.yml "
-                "--source-ref refs/heads/trunk --predicate-type https://slsa.dev/provenance/v1",
-                calls,
-            )
-            expected_regex = (
-                "^https://github\\.com/honua-io/honua-server/\\.github/workflows/"
-                f"nightly-container-build\\.yml@refs/(heads/trunk|tags/nightly-candidate-{source_sha[:7]})$"
-            )
-            self.assertIn(
-                f"attestation verify oci://ghcr.io/honua-io/honua-server@{digest} --repo honua-io/honua-server "
-                f"--cert-identity-regex {expected_regex} "
-                f"--source-digest {source_sha} "
-                "--predicate-type https://slsa.dev/provenance/v1",
-                calls,
-            )
-            import re
-            self.assertRegex(
-                "https://github.com/honua-io/honua-server/.github/workflows/nightly-container-build.yml@refs/heads/trunk",
-                expected_regex,
-            )
-            self.assertRegex(
-                f"https://github.com/honua-io/honua-server/.github/workflows/nightly-container-build.yml@refs/tags/nightly-candidate-{source_sha[:7]}",
-                expected_regex,
-            )
-            self.assertNotRegex(
-                "https://github.com/honua-io/honua-server/.github/workflows/nightly-container-build.yml@refs/tags/nightly-candidate-0000000",
-                expected_regex,
-            )
-            self.assertNotRegex(
-                "https://github.com/honua-io/honua-server/.github/workflows/other.yml@refs/heads/trunk",
-                expected_regex,
-            )
+            _assert_rc_attestations(calls_log.read_text(encoding="utf-8"), digest, source_sha)
 
     def test_cite_common_replaces_raw_command_with_allowlisted_modes(self) -> None:
         common = load_workflow("cite-conformance-common.yml")
@@ -296,97 +251,38 @@ fi
                 msg=f"Unexpected validation-command reference in {wf_path.name}",
             )
 
-        res = subprocess.run(
-            ["bash", "-c", step["run"]],
-            env={
-                **os.environ,
-                "VALIDATION_MODE": "unexpected-mode",
-                "RESULTS_DIR": "results",
-                "EXPECTED_IMAGE": "",
-                "EXPECTED_SOURCE": "",
-            },
-            capture_output=True,
-            text=True,
-        )
+        res = _run_bash(step["run"], {
+            "VALIDATION_MODE": "unexpected-mode",
+            "RESULTS_DIR": "results",
+            "EXPECTED_IMAGE": "",
+            "EXPECTED_SOURCE": "",
+        })
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("Unsupported validation-mode", res.stderr)
 
     def test_capacity_soak_validates_lock_ref_before_gh_api(self) -> None:
-        step = find_step_by_id("capacity-soak-candidate.yml", "soak", "lock")
-        guard = step["run"].split('release_sha="$(', 1)[0]
-
+        guard = find_step_by_id("capacity-soak-candidate.yml", "soak", "lock")["run"].split('release_sha="$(', 1)[0]
         for valid in ("trunk", "0123456789abcdef0123456789abcdef01234567"):
-            res = subprocess.run(
-                ["bash", "-c", guard],
-                env={**os.environ, "LOCK_REF": valid},
-                capture_output=True,
-                text=True,
-            )
+            res = _run_bash(guard, {"LOCK_REF": valid})
             self.assertEqual(res.returncode, 0, res.stderr)
-
         for invalid in ("", "main", "../tags/v1", "trunk?per_page=1", "trunk#frag", "A" * 40):
-            res = subprocess.run(
-                ["bash", "-c", guard],
-                env={**os.environ, "LOCK_REF": invalid},
-                capture_output=True,
-                text=True,
-            )
+            res = _run_bash(guard, {"LOCK_REF": invalid})
             self.assertNotEqual(res.returncode, 0, msg=f"Should reject lock_ref={invalid!r}")
 
     def test_sdk_server_compatibility_moves_inputs_to_env_and_validates(self) -> None:
         step = find_step_by_id("sdk-server-compatibility.yml", "load-matrix", "matrix")
         self.assertNotIn("${{", step["run"])
-        self.assertEqual(
-            step["env"]["SERVER_CURRENT_REF"],
-            "${{ github.event_name == 'workflow_dispatch' && inputs.server_current_ref || '' }}",
-        )
-        self.assertEqual(
-            step["env"]["CURRENT_ONLY"],
-            "${{ github.event_name == 'workflow_dispatch' && inputs.current_only || false }}",
-        )
-        guard = step["run"].split("matrix=\"$(", 1)[0]
-
-        valid_refs = ("", "HEAD", "trunk", "release/v2026.1", "0123456789abcdef0123456789abcdef01234567")
-        for ref in valid_refs:
-            res = subprocess.run(
-                ["bash", "-c", guard],
-                env={
-                    **os.environ,
-                    "SDK_COMPATIBILITY_MANIFEST": "manifest.json",
-                    "SERVER_CURRENT_REF": ref,
-                    "CURRENT_ONLY": "true",
-                },
-                capture_output=True,
-                text=True,
-            )
+        self.assertEqual(step["env"]["SERVER_CURRENT_REF"], "${{ github.event_name == 'workflow_dispatch' && inputs.server_current_ref || '' }}")
+        self.assertEqual(step["env"]["CURRENT_ONLY"], "${{ github.event_name == 'workflow_dispatch' && inputs.current_only || false }}")
+        guard = step["run"].split('matrix="$(', 1)[0]
+        base = {"SDK_COMPATIBILITY_MANIFEST": "manifest.json"}
+        for ref in ("", "HEAD", "trunk", "release/v2026.1", "0123456789abcdef0123456789abcdef01234567"):
+            res = _run_bash(guard, {**base, "SERVER_CURRENT_REF": ref, "CURRENT_ONLY": "true"})
             self.assertEqual(res.returncode, 0, f"Should accept {ref!r}: {res.stderr}")
-
-        invalid_refs = ("-flag", "a..b", "a//b", "refs/heads/x.lock", "refs/heads/", "HEAD@{1}", "trunk;id", "trunk$(id)")
-        for ref in invalid_refs:
-            res = subprocess.run(
-                ["bash", "-c", guard],
-                env={
-                    **os.environ,
-                    "SDK_COMPATIBILITY_MANIFEST": "manifest.json",
-                    "SERVER_CURRENT_REF": ref,
-                    "CURRENT_ONLY": "false",
-                },
-                capture_output=True,
-                text=True,
-            )
+        for ref in ("-flag", "a..b", "a//b", "refs/heads/x.lock", "refs/heads/", "HEAD@{1}", "trunk;id", "trunk$(id)"):
+            res = _run_bash(guard, {**base, "SERVER_CURRENT_REF": ref, "CURRENT_ONLY": "false"})
             self.assertNotEqual(res.returncode, 0, msg=f"Should reject ref={ref!r}")
-
-        res = subprocess.run(
-            ["bash", "-c", guard],
-            env={
-                **os.environ,
-                "SDK_COMPATIBILITY_MANIFEST": "manifest.json",
-                "SERVER_CURRENT_REF": "trunk",
-                "CURRENT_ONLY": "yes",
-            },
-            capture_output=True,
-            text=True,
-        )
+        res = _run_bash(guard, {**base, "SERVER_CURRENT_REF": "trunk", "CURRENT_ONLY": "yes"})
         self.assertNotEqual(res.returncode, 0)
 
     def test_load_soak_nightly_moves_inputs_to_env_and_validates(self) -> None:
@@ -395,36 +291,16 @@ fi
         self.assertEqual(step["env"]["PROFILE"], "${{ github.event.inputs.profile || 'nightly' }}")
         self.assertEqual(step["env"]["DURATION"], "${{ github.event.inputs.duration || '' }}")
         guard = step["run"].split("export HONUA_PROCESS_PID", 1)[0]
-
         for profile in ("quick", "nightly", "soak"):
             for duration in ("", "30m", "1800", "10s", "2h", "1d", "00:30:00", "05:00"):
-                res = subprocess.run(
-                    ["bash", "-c", guard],
-                    env={**os.environ, "PROFILE": profile, "DURATION": duration},
-                    capture_output=True,
-                    text=True,
-                )
+                res = _run_bash(guard, {"PROFILE": profile, "DURATION": duration})
                 self.assertEqual(res.returncode, 0, f"Should accept {profile}/{duration}: {res.stderr}")
-
         for profile, duration in (
-            ("invalid", ""),
-            ("nightly", "0"),
-            ("nightly", "0s"),
-            ("nightly", "00:00"),
-            ("nightly", "00:00:00"),
-            ("nightly", "99:99"),
-            ("nightly", "01:65"),
-            ("nightly", "30m; id"),
-            ("nightly", "$(id)"),
-            ("nightly", "-1m"),
-            ("nightly", "1:2:3:4"),
+            ("invalid", ""), ("nightly", "0"), ("nightly", "0s"), ("nightly", "00:00"),
+            ("nightly", "00:00:00"), ("nightly", "99:99"), ("nightly", "01:65"),
+            ("nightly", "30m; id"), ("nightly", "$(id)"), ("nightly", "-1m"), ("nightly", "1:2:3:4"),
         ):
-            res = subprocess.run(
-                ["bash", "-c", guard],
-                env={**os.environ, "PROFILE": profile, "DURATION": duration},
-                capture_output=True,
-                text=True,
-            )
+            res = _run_bash(guard, {"PROFILE": profile, "DURATION": duration})
             self.assertNotEqual(res.returncode, 0, msg=f"Should reject {profile!r}/{duration!r}")
 
 
