@@ -12,6 +12,7 @@ using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
