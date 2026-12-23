@@ -17,9 +17,9 @@ public sealed partial class PublishedContentProjectionTests
     [Endpoint("GET /api/v1/console/content/search")]
     public async Task ListContent_TagFilterAndSearch_MatchesTagsCaseInsensitively()
     {
-        await SeedCatalogItemAsync("map-alpha", ConsoleContentItemType.Map, "Alpha Map", ["Flood", "Coastal"]);
-        await SeedCatalogItemAsync("dash-beta", ConsoleContentItemType.Dashboard, "Beta Board", ["Transit"]);
-        await SeedCatalogItemAsync("rpt-gamma", ConsoleContentItemType.Report, "Gamma Report", ["flooding"]);
+        await SeedCatalogItemAsync(new("map-alpha", ConsoleContentItemType.Map, "Alpha Map", ["Flood", "Coastal"]));
+        await SeedCatalogItemAsync(new("dash-beta", ConsoleContentItemType.Dashboard, "Beta Board", ["Transit"]));
+        await SeedCatalogItemAsync(new("rpt-gamma", ConsoleContentItemType.Report, "Gamma Report", ["flooding"]));
 
         using var exact = await ReadContentAsync("?tag=flood");
         var exactIds = ReadIds(exact);
@@ -34,11 +34,11 @@ public sealed partial class PublishedContentProjectionTests
     public async Task ListContent_SortAndCursor_OrdersDeterministicallyAndRejectsMismatchedCursor()
     {
         // CreateAsync stamps UpdatedAt from TimeProvider.System, so separate creations establish oldest -> newest order.
-        await SeedCatalogItemAsync("item-b", ConsoleContentItemType.Map, "Bravo", ["sort-test"]);
+        await SeedCatalogItemAsync(new("item-b", ConsoleContentItemType.Map, "Bravo", ["sort-test"]));
         await Task.Delay(15);
-        await SeedCatalogItemAsync("item-c", ConsoleContentItemType.Map, "Bravo", ["sort-test"]);
+        await SeedCatalogItemAsync(new("item-c", ConsoleContentItemType.Map, "Bravo", ["sort-test"]));
         await Task.Delay(15);
-        await SeedCatalogItemAsync("item-a", ConsoleContentItemType.Map, "Alpha", ["sort-test"]);
+        await SeedCatalogItemAsync(new("item-a", ConsoleContentItemType.Map, "Alpha", ["sort-test"]));
 
         using var titleAsc = await ReadContentAsync("?tag=sort-test&sort=title:asc");
         Assert.Equal(["item-a", "item-b", "item-c"], ReadIds(titleAsc));
@@ -71,10 +71,10 @@ public sealed partial class PublishedContentProjectionTests
     [Endpoint("GET /api/v1/console/content")]
     public async Task ListContent_TypeCounts_ReflectCurrentFilterAcrossItemTypes()
     {
-        await SeedCatalogItemAsync("cnt-map-1", ConsoleContentItemType.Map, "Map One", ["counts-tag"]);
-        await SeedCatalogItemAsync("cnt-map-2", ConsoleContentItemType.Map, "Map Two", ["counts-tag"]);
-        await SeedCatalogItemAsync("cnt-dash-1", ConsoleContentItemType.Dashboard, "Dash One", ["counts-tag"]);
-        await SeedCatalogItemAsync("cnt-other", ConsoleContentItemType.Report, "Other Report", ["unrelated"]);
+        await SeedCatalogItemAsync(new("cnt-map-1", ConsoleContentItemType.Map, "Map One", ["counts-tag"]));
+        await SeedCatalogItemAsync(new("cnt-map-2", ConsoleContentItemType.Map, "Map Two", ["counts-tag"]));
+        await SeedCatalogItemAsync(new("cnt-dash-1", ConsoleContentItemType.Dashboard, "Dash One", ["counts-tag"]));
+        await SeedCatalogItemAsync(new("cnt-other", ConsoleContentItemType.Report, "Other Report", ["unrelated"]));
 
         using var filtered = await ReadContentAsync("?tag=counts-tag&itemType=map");
         Assert.Equal(2, filtered.RootElement.GetProperty("total").GetInt32());
@@ -84,20 +84,18 @@ public sealed partial class PublishedContentProjectionTests
         Assert.False(counts.TryGetProperty("report", out _));
     }
 
-    private async Task SeedCatalogItemAsync(
-        string id,
-        ConsoleContentItemType itemType,
-        string title,
-        string[] tags)
+    private sealed record SeedItem(string Id, ConsoleContentItemType ItemType, string Title, string[] Tags);
+
+    private async Task SeedCatalogItemAsync(SeedItem item)
     {
         var store = _fixture.Services.GetRequiredService<Honua.Server.Features.Console.Services.IAuthoredConsoleContent>();
         await store.CreateAsync(new ConsoleContentItem
         {
-            Id = id,
-            Name = id,
-            Title = title,
-            ItemType = itemType,
-            Tags = tags,
+            Id = item.Id,
+            Name = item.Id,
+            Title = item.Title,
+            ItemType = item.ItemType,
+            Tags = item.Tags,
             Visibility = ConsoleVisibility.Organization,
             OwnerId = "owner-1",
         });

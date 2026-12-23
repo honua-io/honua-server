@@ -16,6 +16,7 @@ using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
@@ -27,20 +28,29 @@ public sealed class McpOperatorReadServiceTests
     [UnitTest]
     public async Task ListImportsAsync_ReturnsOnlyFileImportsVisibleToTenant()
     {
-        var jobStore = new StubExecutionJobStore(
-        [
-            ImportJob("imp-a", "tenant-a", ExecutionJobStatus.Failed, "Missing CRS"),
-            ImportJob("imp-b", "tenant-b", ExecutionJobStatus.Succeeded, null),
-        ]);
-        var service = BuildService(services =>
+        var jobs = new[]
         {
-            services.AddSingleton<IExecutionJobStore>(jobStore);
-            services.AddSingleton<ITenantContext>(new FixedTenantContext("tenant-a"));
+            ImportJob(new("imp-a", "tenant-a", ExecutionJobStatus.Failed, "Missing CRS")),
+            ImportJob(new("imp-b", "tenant-b", ExecutionJobStatus.Succeeded)),
+        };
+        ExecutionJobQuery? lastQuery = null;
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                lastQuery = call.Arg<ExecutionJobQuery>();
+                return new ExecutionJobPage { Items = jobs.Where(j => !lastQuery.Kind.HasValue || j.Spec.Kind == lastQuery.Kind).ToArray() };
+            });
+
+        var service = BuildAuthorizedService(services =>
+        {
+            services.AddSingleton(jobStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
         });
 
         var result = await service.ListImportsAsync(AdminPrincipal, new McpListImportsArgument(), CancellationToken.None);
 
-        jobStore.LastQuery!.Kind.Should().Be(ExecutionJobKind.FileImport);
+        lastQuery!.Kind.Should().Be(ExecutionJobKind.FileImport);
         result.GetProperty("importCount").GetInt32().Should().Be(1);
         var item = result.GetProperty("imports")[0];
         item.GetProperty("jobId").GetString().Should().Be("imp-a");
@@ -50,28 +60,11 @@ public sealed class McpOperatorReadServiceTests
     [UnitTest]
     public async Task GetImportReportAsync_PagesRejectedRowsAndHidesForeignTenant()
     {
-        var reportStore = new StubImportReportStore(
-            new ImportReport
-            {
-                ReportId = "imp-a",
-                TenantId = "tenant-a",
-                Dataset = new ImportReportDataset { Table = "parcels" },
-                SourceName = "parcels.geojson",
-                SourceKind = "upload",
-                LoadMode = "append",
-                Outcome = ImportReportOutcomes.SucceededWithIssues,
-                StartedAt = DateTimeOffset.UtcNow,
-                RowsStored = 10,
-                RowsRejected = 2,
-            },
-            [
-                new ImportReportRow { Entry = 1, SourceRow = 4, Category = "geometry", Action = ImportRowActions.Rejected, Reason = "Invalid polygon" },
-                new ImportReportRow { Entry = 2, SourceRow = 9, Category = "schema", Action = ImportRowActions.Rejected, Reason = "Bad integer" },
-            ]);
-        var service = BuildService(services =>
+        var reportStore = BuildSampleReportStore();
+        var service = BuildAuthorizedService(services =>
         {
             services.AddSingleton<IImportReportStore>(reportStore);
-            services.AddSingleton<ITenantContext>(new FixedTenantContext("tenant-a"));
+            services.AddSingleton(TenantContextFor("tenant-a"));
         });
 
         var page1 = await service.GetImportReportAsync(
@@ -83,10 +76,10 @@ public sealed class McpOperatorReadServiceTests
         page1.GetProperty("nextOffset").GetInt32().Should().Be(1);
         page1.GetProperty("rows")[0].GetProperty("reason").GetString().Should().Be("Invalid polygon");
 
-        var foreignService = BuildService(services =>
+        var foreignService = BuildAuthorizedService(services =>
         {
             services.AddSingleton<IImportReportStore>(reportStore);
-            services.AddSingleton<ITenantContext>(new FixedTenantContext("tenant-b"));
+            services.AddSingleton(TenantContextFor("tenant-b"));
         });
         var act = () => foreignService.GetImportReportAsync(
             AdminPrincipal,
@@ -98,16 +91,24 @@ public sealed class McpOperatorReadServiceTests
     [UnitTest]
     public async Task ListProposalsAsync_FiltersToTenantAndAwaitingStatus()
     {
-        var proposalStore = new StubProposalStore(
-        [
+        var proposals = new[]
+        {
             Proposal("p-a", "tenant-a", OperationProposalStatus.AwaitingApproval),
             Proposal("p-b", "tenant-b", OperationProposalStatus.AwaitingApproval),
             Proposal("p-c", "tenant-a", OperationProposalStatus.Succeeded),
-        ]);
-        var service = BuildService(services =>
+        };
+        var proposalStore = Substitute.For<IOperationProposalStore>();
+        proposalStore.ListActiveAsync(Arg.Any<OperationClass?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var kind = call.Arg<OperationClass?>();
+                return proposals.Where(p => !kind.HasValue || p.Kind == kind).ToArray();
+            });
+
+        var service = BuildAuthorizedService(services =>
         {
-            services.AddSingleton<IOperationProposalStore>(proposalStore);
-            services.AddSingleton<ITenantContext>(new FixedTenantContext("tenant-a"));
+            services.AddSingleton(proposalStore);
+            services.AddSingleton(TenantContextFor("tenant-a"));
         });
 
         var result = await service.ListProposalsAsync(
@@ -122,34 +123,67 @@ public sealed class McpOperatorReadServiceTests
     [UnitTest]
     public async Task ListImportsAsync_DeniesUnauthorizedCaller()
     {
-        var service = BuildService(allowAuth: false, _ => { });
+        var service = BuildUnauthorizedService(_ => { });
 
         var act = () => service.ListImportsAsync(AdminPrincipal, new McpListImportsArgument(), CancellationToken.None);
 
         await act.Should().ThrowAsync<GeoprocessingAuthorizationException>();
     }
 
-    private static McpOperatorReadService BuildService(Action<IServiceCollection> configure)
-        => BuildService(allowAuth: true, configure);
+    private sealed record ImportJobFixture(string Id, string TenantId, ExecutionJobStatus Status, string? Error = null);
 
-    private static McpOperatorReadService BuildService(bool allowAuth, Action<IServiceCollection> configure)
+    private static McpOperatorReadService BuildAuthorizedService(Action<IServiceCollection> configure)
     {
         var services = new ServiceCollection();
         configure(services);
-        return new McpOperatorReadService(new FixedAuthorizationService(allowAuth), services.BuildServiceProvider());
+        return new McpOperatorReadService(new AllowAllAuthorizationService(), services.BuildServiceProvider());
     }
 
-    private static ExecutionJobRecord ImportJob(string id, string tenantId, ExecutionJobStatus status, string? error) => new()
+    private static McpOperatorReadService BuildUnauthorizedService(Action<IServiceCollection> configure)
     {
-        OperationId = id,
-        Status = status,
+        var services = new ServiceCollection();
+        configure(services);
+        return new McpOperatorReadService(new DenyAllAuthorizationService(), services.BuildServiceProvider());
+    }
+
+    private static ITenantContext TenantContextFor(string tenantId)
+    {
+        var context = Substitute.For<ITenantContext>();
+        context.TenantId.Returns(tenantId);
+        context.Source.Returns(TenantContextSource.Claim);
+        return context;
+    }
+
+    private static StubImportReportStore BuildSampleReportStore() => new(
+        new ImportReport
+        {
+            ReportId = "imp-a",
+            TenantId = "tenant-a",
+            Dataset = new ImportReportDataset { Table = "parcels" },
+            SourceName = "parcels.geojson",
+            SourceKind = "upload",
+            LoadMode = "append",
+            Outcome = ImportReportOutcomes.SucceededWithIssues,
+            StartedAt = DateTimeOffset.UtcNow,
+            RowsStored = 10,
+            RowsRejected = 2,
+        },
+        [
+            new ImportReportRow { Entry = 1, SourceRow = 4, Category = "geometry", Action = ImportRowActions.Rejected, Reason = "Invalid polygon" },
+            new ImportReportRow { Entry = 2, SourceRow = 9, Category = "schema", Action = ImportRowActions.Rejected, Reason = "Bad integer" },
+        ]);
+
+    private static ExecutionJobRecord ImportJob(ImportJobFixture fixture) => new()
+    {
+        OperationId = fixture.Id,
+        Status = fixture.Status,
         CreatedAt = DateTimeOffset.UtcNow,
         UpdatedAt = DateTimeOffset.UtcNow,
-        ErrorMessage = error,
+        ErrorMessage = fixture.Error,
         Audit = new OperationAuditInfo
         {
             RequestedBy = "operator",
-            SubmitterSecurityContext = new JobSecurityContext("operator", tenantId, [], "role"),
+            SubmitterSecurityContext = new JobSecurityContext("operator", fixture.TenantId, [], "role"),
         },
         Spec = new ExecutionJobSpec
         {
@@ -172,46 +206,22 @@ public sealed class McpOperatorReadServiceTests
         UpdatedAt = DateTimeOffset.UtcNow,
     };
 
-    private sealed class FixedAuthorizationService(bool allow) : IAuthorizationService
+    private sealed class AllowAllAuthorizationService : IAuthorizationService
     {
         public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements)
-            => Task.FromResult(allow ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+            => Task.FromResult(AuthorizationResult.Success());
 
         public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName)
-            => Task.FromResult(allow ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+            => Task.FromResult(AuthorizationResult.Success());
     }
 
-    private sealed class FixedTenantContext(string tenantId) : ITenantContext
+    private sealed class DenyAllAuthorizationService : IAuthorizationService
     {
-        public string? TenantId => tenantId;
-        public TenantContextSource Source => TenantContextSource.Claim;
-        public bool RequireTenantId(out string resolvedTenantId, out string? reason)
-        {
-            resolvedTenantId = tenantId;
-            reason = null;
-            return true;
-        }
-    }
+        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, IEnumerable<IAuthorizationRequirement> requirements)
+            => Task.FromResult(AuthorizationResult.Failed());
 
-    private sealed class StubExecutionJobStore(IReadOnlyList<ExecutionJobRecord> jobs) : IExecutionJobStore
-    {
-        public ExecutionJobQuery? LastQuery { get; private set; }
-
-        public Task<ExecutionJobPage> QueryAsync(ExecutionJobQuery query, CancellationToken cancellationToken = default)
-        {
-            LastQuery = query;
-            var filtered = jobs.Where(j => !query.Kind.HasValue || j.Spec.Kind == query.Kind).ToArray();
-            return Task.FromResult(new ExecutionJobPage { Items = filtered });
-        }
-
-        public Task<bool> TryCreateAsync(ExecutionJobRecord job, TimeSpan? ttl = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<ExecutionJobRecord?> GetAsync(string operationId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task SetAsync(ExecutionJobRecord job, TimeSpan? ttl = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> TrySetAsync(ExecutionJobRecord job, TimeSpan? ttl = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<IReadOnlyList<ExecutionJobRecord>> ListActiveAsync(ExecutionJobKind? kind = null, int? limit = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> TryAcquireLeaseAsync(string operationId, string ownerId, TimeSpan leaseDuration, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> RenewLeaseAsync(string operationId, string ownerId, TimeSpan leaseDuration, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task ReleaseLeaseAsync(string operationId, string ownerId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName)
+            => Task.FromResult(AuthorizationResult.Failed());
     }
 
     private sealed class StubImportReportStore(ImportReport report, IReadOnlyList<ImportReportRow> rows) : IImportReportStore
@@ -232,17 +242,5 @@ public sealed class McpOperatorReadServiceTests
         public IAsyncEnumerable<ImportRejectedRow> ReadRejectedRowsAsync(string id, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<ImportReport>> ListNeedingAttentionAsync(ImportReportScope s, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> AcknowledgeAsync(ImportReportAcknowledgement a, CancellationToken ct) => throw new NotSupportedException();
-    }
-
-    private sealed class StubProposalStore(IReadOnlyList<OperationProposal> proposals) : IOperationProposalStore
-    {
-        public Task<IReadOnlyList<OperationProposal>> ListActiveAsync(OperationClass? kind = null, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<OperationProposal>>(proposals.Where(p => !kind.HasValue || p.Kind == kind).ToArray());
-        public Task<bool> TryCreateAsync(OperationProposal proposal, TimeSpan? ttl = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<OperationProposal?> GetAsync(string proposalId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> TrySetAsync(OperationProposal proposal, TimeSpan? ttl = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> TryAcquireLeaseAsync(string operationId, string ownerId, TimeSpan leaseDuration, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<bool> RenewLeaseAsync(string operationId, string ownerId, TimeSpan leaseDuration, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task ReleaseLeaseAsync(string operationId, string ownerId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 }

@@ -37,48 +37,18 @@ internal static class ConsoleContentSelection
         };
     }
 
-    public static bool TryParseSort(string? raw, out ConsoleContentSort sort)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            sort = ConsoleContentSort.IdAsc;
-            return true;
-        }
-
-        switch (raw.Trim().ToLowerInvariant())
-        {
-            case "id":
-            case "id:asc":
-            case "id_asc":
-                sort = ConsoleContentSort.IdAsc;
-                return true;
-            case "modified":
-            case "modified:desc":
-            case "modified_desc":
-            case "-modified":
-                sort = ConsoleContentSort.ModifiedDesc;
-                return true;
-            case "modified:asc":
-            case "modified_asc":
-            case "+modified":
-                sort = ConsoleContentSort.ModifiedAsc;
-                return true;
-            case "title":
-            case "title:asc":
-            case "title_asc":
-            case "+title":
-                sort = ConsoleContentSort.TitleAsc;
-                return true;
-            case "title:desc":
-            case "title_desc":
-            case "-title":
-                sort = ConsoleContentSort.TitleDesc;
-                return true;
-            default:
-                sort = default;
-                return false;
-        }
-    }
+    public static ConsoleContentSort? ParseSort(string? raw)
+        => string.IsNullOrWhiteSpace(raw)
+            ? ConsoleContentSort.IdAsc
+            : raw.Trim().ToLowerInvariant() switch
+            {
+                "id" or "id:asc" or "id_asc" => ConsoleContentSort.IdAsc,
+                "modified" or "modified:desc" or "modified_desc" or "-modified" => ConsoleContentSort.ModifiedDesc,
+                "modified:asc" or "modified_asc" or "+modified" => ConsoleContentSort.ModifiedAsc,
+                "title" or "title:asc" or "title_asc" or "+title" => ConsoleContentSort.TitleAsc,
+                "title:desc" or "title_desc" or "-title" => ConsoleContentSort.TitleDesc,
+                _ => null,
+            };
 
     public static bool IsValidCursor(string? cursor) => IsValidCursor(cursor, ConsoleContentSort.IdAsc);
 
@@ -204,7 +174,7 @@ internal static class ConsoleContentSelection
         {
             var parts = decoded[CursorPrefix.Length..].Split(':');
             return parts.Length == 2
-                && TryParseSortToken(parts[0], out var sort)
+                && ParseSortToken(parts[0]) is { } sort
                 && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var index)
                 ? (sort, index)
                 : null;
@@ -232,28 +202,13 @@ internal static class ConsoleContentSelection
         _ => "id-asc",
     };
 
-    private static bool TryParseSortToken(string token, out ConsoleContentSort sort)
+    private static ConsoleContentSort? ParseSortToken(string token) => token switch
     {
-        switch (token)
-        {
-            case "id-asc":
-                sort = ConsoleContentSort.IdAsc;
-                return true;
-            case "mod-desc":
-                sort = ConsoleContentSort.ModifiedDesc;
-                return true;
-            case "mod-asc":
-                sort = ConsoleContentSort.ModifiedAsc;
-                return true;
-            case "title-asc":
-                sort = ConsoleContentSort.TitleAsc;
-                return true;
-            case "title-desc":
-                sort = ConsoleContentSort.TitleDesc;
-                return true;
-            default:
-                sort = default;
-                return false;
-        }
-    }
+        "id-asc" => ConsoleContentSort.IdAsc,
+        "mod-desc" => ConsoleContentSort.ModifiedDesc,
+        "mod-asc" => ConsoleContentSort.ModifiedAsc,
+        "title-asc" => ConsoleContentSort.TitleAsc,
+        "title-desc" => ConsoleContentSort.TitleDesc,
+        _ => null,
+    };
 }

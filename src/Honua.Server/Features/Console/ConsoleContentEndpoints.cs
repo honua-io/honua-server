@@ -74,60 +74,87 @@ internal static class ConsoleContentEndpoints
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
     }
 
+    private sealed class ConsoleContentListRequest
+    {
+        [FromServices]
+        public required ProjectedConsoleContentStore Store { get; init; }
+
+        [FromServices]
+        public required IConsoleActionEvaluator Evaluator { get; init; }
+
+        [FromServices]
+        public required ILogger<ConsoleContentEndpointsLog> Logger { get; init; }
+
+        public required HttpContext Context { get; init; }
+
+        [FromQuery]
+        public string? ItemType { get; init; }
+
+        [FromQuery]
+        public string? Visibility { get; init; }
+
+        [FromQuery]
+        public string? Owner { get; init; }
+
+        [FromQuery(Name = "namespace")]
+        public string? Namespace { get; init; }
+
+        [FromQuery]
+        public string? Cursor { get; init; }
+
+        [FromQuery]
+        public int? Limit { get; init; }
+
+        [FromQuery]
+        public string? Q { get; init; }
+
+        [FromQuery]
+        public string? Tag { get; init; }
+
+        [FromQuery]
+        public string? Sort { get; init; }
+    }
+
+    private sealed class ConsoleContentSearchRequest
+    {
+        [FromServices]
+        public required ProjectedConsoleContentStore Store { get; init; }
+
+        [FromServices]
+        public required IConsoleActionEvaluator Evaluator { get; init; }
+
+        [FromServices]
+        public required ILogger<ConsoleContentEndpointsLog> Logger { get; init; }
+
+        public required HttpContext Context { get; init; }
+
+        [FromQuery]
+        public string? Q { get; init; }
+
+        [FromQuery]
+        public int? Limit { get; init; }
+
+        [FromQuery]
+        public string? Cursor { get; init; }
+
+        [FromQuery]
+        public string? Tag { get; init; }
+
+        [FromQuery]
+        public string? Sort { get; init; }
+    }
+
     private static async Task<Results<Ok<ApiResponse<ConsoleContentListResponse>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>> HandleList(
-        [FromServices] ProjectedConsoleContentStore store,
-        [FromServices] IConsoleActionEvaluator evaluator,
-        [FromServices] ILogger<ConsoleContentEndpointsLog> logger,
-        HttpContext context,
-        [FromQuery] string? itemType = null,
-        [FromQuery] string? visibility = null,
-        [FromQuery] string? owner = null,
-        [FromQuery(Name = "namespace")] string? @namespace = null,
-        [FromQuery] string? cursor = null,
-        [FromQuery] int limit = 25,
-        [FromQuery] string? q = null,
-        [FromQuery] string? tag = null,
-        [FromQuery] string? sort = null)
+        [AsParameters] ConsoleContentListRequest request)
     {
         try
         {
-            if (!TryParseItemTypeList(itemType, out var itemTypes, out var itemTypeError))
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure($"Invalid itemType filter: {itemTypeError}"));
-            }
-            if (!TryParseVisibilityList(visibility, out var visibilities, out var visibilityError))
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure($"Invalid visibility filter: {visibilityError}"));
-            }
-
-            if (!ConsoleContentSelection.TryParseSort(sort, out var parsedSort))
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                    $"Invalid sort value '{sort}'. Allowed values: {ConsoleContentSelection.AllowedSortValues}."));
-            }
-
-            if (!ConsoleContentSelection.IsValidCursor(cursor, parsedSort))
-            {
-                return TypedResults.BadRequest(ApiResponse<object>.Failure("Invalid cursor: pass the nextCursor value from the previous page for the same sort order."));
-            }
-
-            var query = new ConsoleContentQuery
-            {
-                ItemTypes = itemTypes,
-                Visibilities = visibilities,
-                OwnerId = string.IsNullOrWhiteSpace(owner) ? null : owner,
-                Namespace = string.IsNullOrWhiteSpace(@namespace) ? null : @namespace,
-                Tag = string.IsNullOrWhiteSpace(tag) ? null : tag,
-                Sort = parsedSort,
-                Cursor = cursor,
-                Limit = Math.Min(limit, MaxListLimit),
-                SearchTerm = string.IsNullOrWhiteSpace(q) ? null : q,
-            };
-
-            var result = await store.ListAsync(query, context.RequestAborted).ConfigureAwait(false);
-            var items = await ConsoleContentMapper.WithComputedActionsAsync(result.Items, evaluator, context.User, context.RequestAborted).ConfigureAwait(false);
-
-            ConsoleEndpointsLog.ContentItemsListed(logger, items.Count, result.Total);
+            var (query, validationError) = BuildListQuery(request);
+            if (query is null)
+                return TypedResults.BadRequest(ApiResponse<object>.Failure(validationError!));
+            var result = await request.Store.ListAsync(query, request.Context.RequestAborted).ConfigureAwait(false);
+            var items = await ConsoleContentMapper.WithComputedActionsAsync(result.Items, request.Evaluator, request.Context.User, request.Context.RequestAborted).ConfigureAwait(false);
+            ConsoleEndpointsLog.ContentItemsListed(request.Logger, items.Count, result.Total);
             return TypedResults.Ok(ApiResponse<ConsoleContentListResponse>.CreateSuccess(new ConsoleContentListResponse
             {
                 Items = items,
@@ -138,16 +165,12 @@ internal static class ConsoleContentEndpoints
         }
         catch (OperationCanceledException)
         {
-            // Request cancellation is a client-driven outcome (timeout / disconnect),
-            // not a server failure. Let the host turn it into a cancelled response
-            // instead of masking it as a 500.
             throw;
         }
-        // Intentional catch-all request-handling boundary: logs and returns a generic
-        // 500 problem response for the content list endpoint.
+        // Intentional catch-all request-handling boundary: logs and returns a generic 500 problem.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            ConsoleEndpointsLog.EndpointFailed(logger, "content.list", ex);
+            ConsoleEndpointsLog.EndpointFailed(request.Logger, "content.list", ex);
             return TypedResults.Problem(
                 title: "Console content listing failed",
                 detail: "An internal error occurred while listing Console content items.",
@@ -155,19 +178,53 @@ internal static class ConsoleContentEndpoints
         }
     }
 
-    private static Task<Results<Ok<ApiResponse<ConsoleContentListResponse>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>> HandleSearch(
-        [FromServices] ProjectedConsoleContentStore store,
-        [FromServices] IConsoleActionEvaluator evaluator,
-        [FromServices] ILogger<ConsoleContentEndpointsLog> logger,
-        HttpContext context,
-        [FromQuery] string? q = null,
-        [FromQuery] int limit = 25,
-        [FromQuery] string? cursor = null,
-        [FromQuery] string? tag = null,
-        [FromQuery] string? sort = null)
+    private static (ConsoleContentQuery? Query, string? Error) BuildListQuery(ConsoleContentListRequest request)
     {
-        return HandleList(store, evaluator, logger, context, itemType: null, visibility: null, owner: null, @namespace: null, cursor: cursor, limit: limit, q: q, tag: tag, sort: sort);
+        if (!TryParseItemTypeList(request.ItemType, out var itemTypes, out var itemTypeError))
+        {
+            return (null, $"Invalid itemType filter: {itemTypeError}");
+        }
+        if (!TryParseVisibilityList(request.Visibility, out var visibilities, out var visibilityError))
+        {
+            return (null, $"Invalid visibility filter: {visibilityError}");
+        }
+        if (ConsoleContentSelection.ParseSort(request.Sort) is not { } parsedSort)
+        {
+            return (null, $"Invalid sort value '{request.Sort}'. Allowed values: {ConsoleContentSelection.AllowedSortValues}.");
+        }
+        if (!ConsoleContentSelection.IsValidCursor(request.Cursor, parsedSort))
+        {
+            return (null, "Invalid cursor: pass the nextCursor value from the previous page for the same sort order.");
+        }
+
+        return (new ConsoleContentQuery
+        {
+            ItemTypes = itemTypes,
+            Visibilities = visibilities,
+            OwnerId = string.IsNullOrWhiteSpace(request.Owner) ? null : request.Owner,
+            Namespace = string.IsNullOrWhiteSpace(request.Namespace) ? null : request.Namespace,
+            Tag = string.IsNullOrWhiteSpace(request.Tag) ? null : request.Tag,
+            Sort = parsedSort,
+            Cursor = request.Cursor,
+            Limit = Math.Min(request.Limit ?? 25, MaxListLimit),
+            SearchTerm = string.IsNullOrWhiteSpace(request.Q) ? null : request.Q,
+        }, null);
     }
+
+    private static Task<Results<Ok<ApiResponse<ConsoleContentListResponse>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>> HandleSearch(
+        [AsParameters] ConsoleContentSearchRequest request)
+        => HandleList(new ConsoleContentListRequest
+        {
+            Store = request.Store,
+            Evaluator = request.Evaluator,
+            Logger = request.Logger,
+            Context = request.Context,
+            Cursor = request.Cursor,
+            Limit = request.Limit,
+            Q = request.Q,
+            Tag = request.Tag,
+            Sort = request.Sort,
+        });
 
     private static async Task<Results<Ok<ApiResponse<ConsoleContentItem>>, NotFound<ApiResponse<object>>, ProblemHttpResult>> HandleGet(
         string id,
