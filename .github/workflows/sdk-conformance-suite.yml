@@ -56,6 +56,9 @@ jobs:
       - name: Check the scenario list against its schema
         run: python3 -m unittest discover -s tests/sdk-conformance -p 'test_scenario*.py' -v
 
+      - name: Install the libraries of the fault proxy and its tests
+        run: python3 -m pip install -r tests/sdk-conformance/requirements.txt
+
       - name: Test the fault proxy and the second origin
         run: python3 -m unittest discover -s tests/sdk-conformance -p 'test_fault*.py' -v
 
@@ -153,6 +156,9 @@ jobs:
       - name: Start the environment
         id: conformance
         uses: ./suite/.github/actions/sdk-conformance
+
+      - name: Install the libraries of the checks
+        run: python3 -m pip install -r suite/tests/sdk-conformance/requirements.txt
 
       - name: Check the running environment over HTTP
         run: python3 -m unittest discover -s suite/tests/sdk-conformance -p live_environment.py -v

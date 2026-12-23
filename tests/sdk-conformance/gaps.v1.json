@@ -3,214 +3,287 @@
   "gaps": [
     {
       "sdk": "dotnet",
-      "scenario": "R03",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
+      "scenario": "R01",
+      "transport": "ogc-features",
+      "parameters": {"readPath": "table"},
+      "observations": ["rowCount", "distinctIdCount", "idsSha256"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11960",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
     },
     {
       "sdk": "dotnet",
-      "scenario": "R05",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
+      "scenario": "R04",
+      "transport": "ogc-features",
+      "observations": ["amountSum", "filteredAmountSum", "groups"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-dotnet/issues/834",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
     },
     {
       "sdk": "dotnet",
-      "scenario": "R11",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
+      "scenario": "R04",
+      "transport": "odata",
+      "observations": ["amountSum", "groups"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11961",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
     },
     {
       "sdk": "dotnet",
-      "scenario": "R13",
+      "scenario": "R04",
       "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
+      "observations": ["amountSum", "filteredAmountSum", "groups"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11962",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
     },
     {
       "sdk": "dotnet",
-      "scenario": "R14",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "dotnet",
-      "scenario": "W02",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "dotnet",
-      "scenario": "W03",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "python",
-      "scenario": "R03",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "python",
-      "scenario": "R05",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "python",
-      "scenario": "R11",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "python",
-      "scenario": "R13",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "python",
-      "scenario": "R14",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "python",
-      "scenario": "W02",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "python",
-      "scenario": "W03",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "mobile",
-      "scenario": "R03",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "mobile",
-      "scenario": "R05",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "mobile",
-      "scenario": "R11",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "mobile",
-      "scenario": "R13",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "mobile",
-      "scenario": "R14",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "mobile",
-      "scenario": "W02",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "mobile",
-      "scenario": "W03",
-      "transport": "grpc",
-      "cause": "harness",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11876",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "js",
       "scenario": "R08",
-      "transport": "geoservices-rest",
+      "transport": "odata",
+      "parameters": {"srid": 4326},
+      "observations": ["resultSrid", "sample0Vertices", "sample1Vertices", "sample2Vertices"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11954",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "dotnet",
+      "scenario": "R08",
+      "transport": "odata",
       "parameters": {"srid": 3857},
+      "observations": ["resultSrid", "sample0Vertices", "sample1Vertices", "sample2Vertices"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11954",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "dotnet",
+      "scenario": "R10",
+      "transport": "ogc-features",
+      "observations": ["polygonCount", "polygonIdsSha256", "idListCount", "idListIdsSha256"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11955",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "dotnet",
+      "scenario": "R10",
+      "transport": "grpc",
+      "observations": ["idListCount", "idListIdsSha256"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11930",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "dotnet",
+      "scenario": "R12",
+      "transport": "geoservices-rest",
+      "observations": ["missingLayerTypedError"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-dotnet/issues/834",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "dotnet",
+      "scenario": "R12",
+      "transport": "odata",
+      "observations": ["missingLayerTypedError"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-dotnet/issues/834",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "dotnet",
+      "scenario": "R12",
+      "transport": "grpc",
+      "observations": ["missingLayerTypedError"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-dotnet/issues/834",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "dotnet",
+      "scenario": "W01",
+      "transport": "grpc",
+      "observations": ["outcomeCount", "succeededCount", "failedId", "updatedStatus", "addedAmount", "addedDetails", "deletedRowCount"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11963",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "dotnet",
+      "scenario": "W07",
+      "transport": "replica-sync",
+      "observations": ["backgroundRunCount", "serverEditedCount", "appliedEditCount"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-dotnet/issues/834",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "R04",
+      "transport": "odata",
+      "observations": ["amountSum", "groups"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11961",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "R04",
+      "transport": "grpc",
+      "observations": ["amountSum", "filteredAmountSum", "groups"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11962",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "R08",
+      "transport": "odata",
+      "parameters": {"srid": 4326},
+      "observations": ["resultSrid", "sample0Vertices", "sample1Vertices", "sample2Vertices"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11954",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "R08",
+      "transport": "odata",
+      "parameters": {"srid": 3857},
+      "observations": ["resultSrid", "sample0Vertices", "sample1Vertices", "sample2Vertices"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11954",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "R08",
+      "transport": "ogc-features",
+      "parameters": {"srid": 3851},
       "observations": ["sample0Vertices", "sample1Vertices", "sample2Vertices"],
       "cause": "server",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11929",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
+      "ticket": "https://github.com/honua-io/honua-server/issues/11945",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "R10",
+      "transport": "ogc-features",
+      "observations": ["polygonCount", "polygonIdsSha256", "idListCount", "idListIdsSha256"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11955",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "R10",
+      "transport": "grpc",
+      "observations": ["idListCount", "idListIdsSha256"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11930",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "R12",
+      "transport": "grpc",
+      "observations": ["layers"],
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-python/issues/618",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "W01",
+      "transport": "grpc",
+      "observations": ["outcomeCount", "succeededCount", "failedId", "updatedStatus", "addedAmount", "addedDetails", "deletedRowCount"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11963",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "W03",
+      "transport": "geoservices-rest",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-python/issues/618",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "W03",
+      "transport": "grpc",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-python/issues/618",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "W04",
+      "transport": "geoservices-rest",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-python/issues/618",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "python",
+      "scenario": "W04",
+      "transport": "grpc",
+      "cause": "sdk",
+      "ticket": "https://github.com/honua-io/honua-sdk-python/issues/618",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
     },
     {
       "sdk": "js",
       "scenario": "R08",
-      "transport": "geoservices-rest",
-      "parameters": {"srid": 26904},
-      "observations": ["sample0Vertices", "sample1Vertices", "sample2Vertices"],
+      "transport": "odata",
+      "parameters": {"srid": 4326},
+      "observations": ["resultSrid", "sample0Vertices", "sample1Vertices", "sample2Vertices"],
       "cause": "server",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11929",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
+      "ticket": "https://github.com/honua-io/honua-server/issues/11954",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R08",
+      "transport": "odata",
+      "parameters": {"srid": 3857},
+      "observations": ["resultSrid", "sample0Vertices", "sample1Vertices", "sample2Vertices"],
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11954",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
     },
     {
       "sdk": "js",
@@ -244,53 +317,13 @@
     },
     {
       "sdk": "js",
-      "scenario": "R09",
-      "transport": "odata",
-      "observations": ["viewIdsSha256"],
-      "cause": "sdk",
-      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3131",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "js",
-      "scenario": "R09",
-      "transport": "grpc",
-      "observations": ["viewIdsSha256"],
-      "cause": "sdk",
-      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3131",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "js",
       "scenario": "R10",
-      "transport": "odata",
+      "transport": "ogc-features",
       "observations": ["polygonCount", "polygonIdsSha256"],
-      "cause": "sdk",
-      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3131",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "js",
-      "scenario": "R10",
-      "transport": "grpc",
-      "observations": ["polygonCount", "polygonIdsSha256"],
-      "cause": "sdk",
-      "ticket": "https://github.com/honua-io/honua-sdk-js/issues/3131",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
-    },
-    {
-      "sdk": "js",
-      "scenario": "R10",
-      "transport": "grpc",
-      "observations": ["idListCount", "idListIdsSha256"],
       "cause": "server",
-      "ticket": "https://github.com/honua-io/honua-server/issues/11930",
-      "added": "2026-12-22",
-      "expires": "2027-01-21"
+      "ticket": "https://github.com/honua-io/honua-server/issues/11955",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
     },
     {
       "sdk": "js",

@@ -13,11 +13,20 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+CI_DIR = str(Path(__file__).resolve().parent)
+if CI_DIR not in sys.path:
+    sys.path.insert(0, CI_DIR)
+
+from feature_response_samples import (  # noqa: E402
+    GEOSERVICES_ERROR,
+    MAP_IMAGE,
+    QUERY_GEOJSON,
+    VECTOR_TILE,
+    feature_query_sample,
+)
+
 
 def _load_module():
-    ci_dir = str(Path(__file__).resolve().parent)
-    if ci_dir not in sys.path:
-        sys.path.insert(0, ci_dir)
     path = Path(__file__).with_name("run-aot-soak.py")
     spec = importlib.util.spec_from_file_location("run_aot_soak", path)
     assert spec is not None and spec.loader is not None
@@ -27,14 +36,29 @@ def _load_module():
     return module
 
 
-PNG_SAMPLE = b"\x89PNG\r\n\x1a\n" + (b"\x00" * 64)
-
-
 @dataclass
 class FakeSoakState:
     """Fault switches for the local soak test HTTP server."""
 
     return_500: bool = False
+    error_body_marker: str | None = None
+    truncated_marker: str | None = None
+
+
+def _served_answer(path: str) -> tuple[str, bytes]:
+    if "/FeatureServer/" in path:
+        return feature_query_sample(path)
+    if "/MapServer/export" in path:
+        return MAP_IMAGE
+    if "/items" in path:
+        return QUERY_GEOJSON
+    if "/tiles/" in path:
+        return VECTOR_TILE
+    if path == "/healthz/ready":
+        return "text/plain", b"Ready"
+    if path == "/odata":
+        return "application/json", b'{"value":[{"name":"Layers"}]}'
+    return "application/json", b'{"collections":[{"id":"1000"}]}'
 
 
 def _make_handler(state: FakeSoakState):
@@ -46,13 +70,20 @@ def _make_handler(state: FakeSoakState):
             if state.return_500 and self.path == "/odata":
                 self._reply(500, "application/json", b'{"error":"boom"}')
                 return
-            if "/MapServer/export" in self.path:
-                self._reply(200, "image/png", PNG_SAMPLE)
+            if state.error_body_marker and state.error_body_marker in self.path:
+                self._reply(200, *GEOSERVICES_ERROR)
                 return
-            if self.path == "/healthz/ready":
-                self._reply(200, "text/plain", b"Ready")
+            if state.truncated_marker and state.truncated_marker in self.path:
+                self._reply_truncated()
                 return
-            self._reply(200, "application/json", b'{"ok":true}')
+            self._reply(200, *_served_answer(self.path))
+
+        def _reply_truncated(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b'{"features":[')
 
         def _reply(self, status: int, ctype: str, body: bytes) -> None:
             self.send_response(status)
@@ -118,6 +149,35 @@ class RunAotSoakTests(unittest.TestCase):
         self.assertFalse(data["gates"]["error_rate_ok"])
         self.assertGreater(data["summary"]["error_count"], 0)
 
+    def _run_failing_soak(self, state: FakeSoakState) -> dict[str, object]:
+        base_url = self._start_server(state)
+        with tempfile.TemporaryDirectory() as tmp:
+            scorecard_path = Path(tmp) / "soak-fail.json"
+            code = self.mod.main([
+                "--base-url", base_url, "--duration", "0.25", "--concurrency", "4",
+                "--scorecard", str(scorecard_path),
+            ])
+            self.assertEqual(code, 1)
+            return json.loads(scorecard_path.read_text(encoding="utf-8"))["summary"]
+
+    def test_geoservices_error_body_with_http_200_fails_the_soak(self) -> None:
+        for route, marker in (
+            ("featureserver_json", "f=json"),
+            ("featureserver_pbf", "f=pbf"),
+            ("mapserver_export", "/MapServer/export"),
+        ):
+            with self.subTest(route=route):
+                summary = self._run_failing_soak(FakeSoakState(error_body_marker=marker))
+                stats = summary["per_route"][route]
+                self.assertGreater(summary["error_count"], 0)
+                self.assertEqual(stats["errors"], stats["requests"])
+                self.assertTrue(stats["first_error"])
+                self.assertEqual(summary["error_count"], stats["errors"])
+
+    def test_connection_dropped_mid_body_is_an_error_sample(self) -> None:
+        summary = self._run_failing_soak(FakeSoakState(truncated_marker="f=json"))
+        self.assertGreater(summary["per_route"]["featureserver_json"]["errors"], 0)
+
     def test_rss_drift_leak_is_detected_and_fails_gate(self) -> None:
         samples = [
             self.mod.RssSample(120.0, 100.0),
@@ -156,7 +216,7 @@ class RunAotSoakTests(unittest.TestCase):
         cfg = self.mod.SoakConfig(
             base_url=base_url,
             container_name="honua-aot",
-            duration=0.3,
+            duration=1.0,
             concurrency=2,
             sample_interval=0.05,
             max_rss_drift_pct=5.0,
@@ -166,6 +226,18 @@ class RunAotSoakTests(unittest.TestCase):
         self.assertTrue(scorecard["summary"]["passed"])
         self.assertTrue(scorecard["gates"]["rss_drift_ok"])
         self.assertGreaterEqual(scorecard["summary"]["rss"]["sample_count"], 2)
+
+    def test_rss_sampling_that_stops_early_fails_drift_gate(self) -> None:
+        cfg = self.mod.SoakConfig(base_url="http://127.0.0.1:8080", container_name="aot")
+        for elapsed_samples in ((600.0,), (130.0, 150.0, 200.0)):
+            with self.subTest(elapsed_samples=elapsed_samples):
+                outcome = self.mod.SoakOutcome(
+                    samples=[self.mod.RequestSample("health_ready", 200, 1.0, True)],
+                    rss_samples=[self.mod.RssSample(elapsed, 100.0) for elapsed in elapsed_samples],
+                    restart_count=0,
+                    elapsed_s=610.0,
+                )
+                self.assertFalse(self.mod.build_scorecard(cfg, outcome)["gates"]["rss_drift_ok"])
 
     def test_container_restart_fails_zero_restarts_gate(self) -> None:
         cfg = self.mod.SoakConfig(base_url="http://127.0.0.1:8080", container_name="aot")

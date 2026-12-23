@@ -13,11 +13,13 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from assertions import OBSERVATION_TYPES, OPERATORS, ScenarioRun, checks_in, failures, parameter_combinations  # noqa: E402
-from cases import can_occur  # noqa: E402
-from json_schema import schema_errors  # noqa: E402
+from cases import SDKS, Combination, can_occur, cases_for  # noqa: E402
+from check_results import repository_suite  # noqa: E402
+from json_schema import canonical, schema_errors  # noqa: E402
 from test_scenarios import SCENARIOS, scenario_by_id  # noqa: E402
 
 LARGEST_EXPORTED_FILE = 1000
+SUITE = repository_suite()
 
 
 class ObservationTypeTests(unittest.TestCase):
@@ -164,6 +166,25 @@ class SchemaKeywordTests(unittest.TestCase):
     def test_an_unsupported_keyword_is_an_error(self):
         with self.assertRaisesRegex(ValueError, "unsupported schema keyword maxLength"):
             list(schema_errors("a", {"maxLength": 1}))
+
+
+class VariantTests(unittest.TestCase):
+    """Which combinations the SDKs are judged on in another way."""
+
+    def judged_otherwise(self, scenario_id):
+        scenario = scenario_by_id(scenario_id)
+        return {(sdk, case.key) for sdk in SDKS for case in cases_for(SUITE, sdk)
+                if case.scenario["id"] == scenario_id and case.scenario != scenario}
+
+    def test_a_changed_next_link_is_judged_by_how_the_sdk_reads_the_next_page(self):
+        next_link = {"scenario": "R13", "transport": "odata", "parameters": {"route": "next-link"}}
+        self.assertEqual(self.judged_otherwise("R13"), {("python", Combination.of(next_link))})
+
+    def test_only_a_collection_in_a_user_interface_may_hold_a_part_of_the_layer(self):
+        self.assertEqual({(sdk, key.transport) for sdk, key in self.judged_otherwise("R01")},
+                         {("js", transport) for transport in ("geoservices-rest", "ogc-features", "odata", "grpc")})
+        self.assertEqual({key.parameters for _, key in self.judged_otherwise("R01")},
+                         {canonical({"readPath": "dashboard-source"})})
 
 
 if __name__ == "__main__":

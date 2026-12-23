@@ -5,22 +5,26 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import struct
+import sys
 import tempfile
 import threading
 import unittest
-import zlib
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+CI_DIR = str(Path(__file__).resolve().parent)
+if CI_DIR not in sys.path:
+    sys.path.insert(0, CI_DIR)
+
+from feature_response_samples import (  # noqa: E402
+    GEOSERVICES_ERROR,
+    MAP_IMAGE,
+    feature_query_sample,
+    single_feature_collection,
+)
 
 def _load_module():
-    import sys
-
-    ci_dir = str(Path(__file__).resolve().parent)
-    if ci_dir not in sys.path:
-        sys.path.insert(0, ci_dir)
     path = Path(__file__).with_name("verify-aot-runtime-parity.py")
     spec = importlib.util.spec_from_file_location("verify_aot_runtime_parity", path)
     assert spec is not None and spec.loader is not None
@@ -30,26 +34,12 @@ def _load_module():
     return module
 
 
-def _make_valid_png() -> bytes:
-    sig = b"\x89PNG\r\n\x1a\n"
-    ihdr_data = struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 0)
-    raw_scanlines = b"\x00" + (b"\x10\x20\x30" * 2)
-    idat_data = zlib.compress(raw_scanlines * 2)
-    return (
-        sig
-        + _png_chunk(b"IHDR", ihdr_data)
-        + _png_chunk(b"IDAT", idat_data)
-        + _png_chunk(b"IEND", b"")
-    )
-
-
-def _png_chunk(kind: bytes, payload: bytes) -> bytes:
-    crc = zlib.crc32(kind + payload) & 0xFFFFFFFF
-    return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", crc)
-
-
-VALID_PNG = _make_valid_png()
-VALID_PARQUET = b"PAR1" + (b"\x00" * 16) + b"PAR1"
+ODATA_ENTITY = json.dumps({
+    "ObjectId": 1,
+    "Geometry": {"type": "Point", "coordinates": [-122.4194, 37.7749]},
+    **json.loads(single_feature_collection()[1])["features"][0]["properties"],
+}).encode()
+VALID_PARQUET = b"PAR1" + (b"\x00" * 16) + (8).to_bytes(4, "little") + b"PAR1"
 
 
 @dataclass
@@ -60,6 +50,9 @@ class FakeServerState:
     fail_odata_500: bool = False
     leak_reflection_in_error: bool = False
     mcp_sse_response: bool = False
+    error_body_marker: str | None = None
+    callback_error_code: int = 400
+    error_in_conditional_body: bool = False
 
 
 def _make_handler(state: FakeServerState):
@@ -91,45 +84,52 @@ def _make_handler(state: FakeServerState):
     return Handler
 
 
+def _conditional_answer(state: FakeServerState, served: tuple[str, bytes]) -> tuple[str, bytes]:
+    return GEOSERVICES_ERROR if state.error_in_conditional_body else served
+
+
 def _route_conditional(
-    path: str, if_none_match: str | None
+    path: str, state: FakeServerState, if_none_match: str | None
 ) -> tuple[int, str, bytes, str | None] | None:
     if path.startswith("/ogc/features/collections/1000/items"):
         etag = 'W/"ogc-1000-v1"'
         if if_none_match == etag:
             return 304, "application/geo+json", b"", etag
-        return 200, "application/geo+json", b'{"type":"FeatureCollection","features":[]}', etag
+        return 200, *_conditional_answer(state, single_feature_collection()), etag
     if path == "/odata/Layers(1000)/Features(1)":
         etag = '"odata-1000-1"'
         if if_none_match == etag:
             return 304, "application/json", b"", etag
-        return 200, "application/json", b'{"ObjectId":1}', etag
+        return 200, *_conditional_answer(state, ("application/json", ODATA_ENTITY)), etag
     return None
 
 
 def _route_get(
     path: str, state: FakeServerState, if_none_match: str | None = None
 ) -> tuple[int, str, bytes, str | None]:
-    conditional = _route_conditional(path, if_none_match)
+    conditional = _route_conditional(path, state, if_none_match)
     if conditional is not None:
         return conditional
     static_ok = {
         "/healthz/live": ("text/plain", b"Healthy"),
         "/healthz/ready": ("text/plain", b"Ready"),
-        "/openapi.json": ("application/json", b'{"ok":true}'),
-        "/ogc/features/conformance": ("application/json", b'{"ok":true}'),
-        "/ogc/features/collections": ("application/json", b'{"ok":true}'),
-        "/ogc/tiles/tileMatrixSets": ("application/json", b'{"ok":true}'),
-        "/ogc/maps": ("application/json", b'{"ok":true}'),
-        "/ogc/coverages": ("application/json", b'{"ok":true}'),
+        "/openapi.json": ("application/json", b'{"openapi":"3.0.3","paths":{"/":{}}}'),
+        "/ogc/features/conformance": ("application/json", b'{"conformsTo":["core"]}'),
+        "/ogc/features/collections": ("application/json", b'{"collections":[{"id":"1000"}]}'),
+        "/ogc/tiles/tileMatrixSets": ("application/json", b'{"tileMatrixSets":[{"id":"WebMercatorQuad"}]}'),
+        "/ogc/maps": ("application/json", b'{"links":[{"rel":"self"}]}'),
+        "/ogc/coverages": ("application/json", b'{"links":[{"rel":"self"}]}'),
     }
+    if state.error_body_marker and state.error_body_marker in path:
+        return 200, *GEOSERVICES_ERROR, None
     if path in static_ok:
         ctype, body = static_ok[path]
         return 200, ctype, body, None
     if path == "/odata":
-        return (500, "application/json", b'{"error":"internal"}', None) if state.fail_odata_500 else (200, "application/json", b'{"value":[]}', None)
+        return (500, "application/json", b'{"error":"internal"}', None) if state.fail_odata_500 else (200, "application/json", b'{"value":[{"name":"Layers"}]}', None)
     if path == "/sharing/rest/oauth2/callback":
-        return 200, "application/json", b'{"error":{"code":400,"message":"missing code"}}', None
+        body = json.dumps({"error": {"code": state.callback_error_code, "message": "missing code"}}).encode()
+        return 200, "application/json", body, None
     if path == "/stac/search?bbox=invalid":
         return 400, "application/json", b'{"title":"Bad Request","status":400}', None
     status, ctype, body = _route_get_extended(path, state)
@@ -140,12 +140,12 @@ def _route_get_extended(path: str, state: FakeServerState) -> tuple[int, str, by
     if "/FeatureServer/" in path:
         return _route_featureserver(path)
     if "/MapServer/export" in path:
-        body = b"NOT_A_PNG_PAYLOAD" if state.corrupt_png else VALID_PNG
+        body = b"NOT_A_PNG_PAYLOAD" if state.corrupt_png else MAP_IMAGE[1]
         return 200, "image/png", body
     if "/WMS?" in path and "REQUEST=GetMap" in path:
-        return 200, "image/png", VALID_PNG
+        return 200, *MAP_IMAGE
     if "/WMS?" in path or "/WMTS?" in path or "/wcs?" in path or path.startswith("/wfs?"):
-        return 200, "application/xml", b"<Capabilities/>"
+        return 200, "application/xml", b'<wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0"/>'
     if path == "/api/v1/admin/connections":
         return 401, "application/json", b'{"title":"Unauthorized","status":401}'
     if "nonexistent-aot-probe-collection" in path:
@@ -159,9 +159,7 @@ def _route_get_extended(path: str, state: FakeServerState) -> tuple[int, str, by
 def _route_featureserver(path: str) -> tuple[int, str, bytes]:
     if "f=parquet" in path:
         return 200, "application/vnd.apache.parquet", VALID_PARQUET
-    if "f=pbf" in path:
-        return 200, "application/x-protobuf", b"\x08\x01\x12\x04test"
-    return 200, "application/json", b'{"type":"FeatureCollection","features":[]}'
+    return 200, *feature_query_sample(path)
 
 
 @dataclass(frozen=True)
@@ -187,7 +185,7 @@ def _route_post(req: PostRequest, state: FakeServerState) -> tuple[int, str, byt
             return 415, "application/json", b'{"title":"Unsupported Media Type","status":415}'
         if req.body.startswith(b"{invalid"):
             return 400, "application/json", b'{"title":"Bad Request","status":400}'
-        return 200, "application/json", b'{"type":"FeatureCollection","features":[]}'
+        return 200, *single_feature_collection()
     return 404, "application/json", b'{"error":"not found"}'
 
 
@@ -195,6 +193,16 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.mod = _load_module()
+
+    def setUp(self) -> None:
+        log_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(log_directory.cleanup)
+        self.log_path = Path(log_directory.name) / "container.log"
+        self.log_path.write_text('{"@mt":"Application started"}\n', encoding="utf-8")
+
+    def _run_suite(self, state: FakeServerState) -> dict[str, object]:
+        cfg = self.mod.ParityConfig(base_url=self._start_server(state), log_file=self.log_path)
+        return self.mod.run_parity_suite(cfg)
 
     def _start_server(self, state: FakeServerState) -> str:
         server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(state))
@@ -210,7 +218,7 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             scorecard_path = Path(tmp) / "parity.json"
             code = self.mod.main(
-                ["--base-url", base_url, "--scorecard", str(scorecard_path)]
+                ["--base-url", base_url, "--log-file", str(self.log_path), "--scorecard", str(scorecard_path)]
             )
             self.assertEqual(code, 0)
             data = json.loads(scorecard_path.read_text(encoding="utf-8"))
@@ -239,9 +247,7 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
         self.assertEqual(scorecard["summary"]["reflection_error_count"], 2)
 
     def test_invalid_png_magic_fails_mapserver_probe(self) -> None:
-        base_url = self._start_server(FakeServerState(corrupt_png=True))
-        cfg = self.mod.ParityConfig(base_url=base_url)
-        scorecard = self.mod.run_parity_suite(cfg)
+        scorecard = self._run_suite(FakeServerState(corrupt_png=True))
         self.assertFalse(scorecard["summary"]["passed"])
         failed = [p for p in scorecard["probes"] if not p["passed"]]
         self.assertEqual([p["name"] for p in failed], ["mapserver_png_export"])
@@ -249,25 +255,79 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
 
     def test_http_500_fails_parity_gate(self) -> None:
         base_url = self._start_server(FakeServerState(fail_odata_500=True))
-        code = self.mod.main(["--base-url", base_url])
+        code = self.mod.main(["--base-url", base_url, "--log-file", str(self.log_path)])
         self.assertEqual(code, 1)
 
     def test_reflection_leak_in_error_body_is_caught(self) -> None:
-        base_url = self._start_server(FakeServerState(leak_reflection_in_error=True))
-        cfg = self.mod.ParityConfig(base_url=base_url)
-        scorecard = self.mod.run_parity_suite(cfg)
+        scorecard = self._run_suite(FakeServerState(leak_reflection_in_error=True))
         self.assertFalse(scorecard["summary"]["passed"])
         self.assertFalse(scorecard["gates"]["zero_reflection_errors"])
         self.assertGreaterEqual(scorecard["summary"]["reflection_error_count"], 1)
 
     def test_mcp_sse_event_framed_response_passes_parity(self) -> None:
-        base_url = self._start_server(FakeServerState(mcp_sse_response=True))
-        cfg = self.mod.ParityConfig(base_url=base_url)
-        scorecard = self.mod.run_parity_suite(cfg)
+        scorecard = self._run_suite(FakeServerState(mcp_sse_response=True))
         self.assertTrue(scorecard["summary"]["passed"])
         mcp_probe = next(p for p in scorecard["probes"] if p["name"] == "mcp_tools_list")
         self.assertTrue(mcp_probe["passed"])
         self.assertIn("1 tools", mcp_probe["detail"])
+
+    def test_error_body_with_http_200_fails_only_the_affected_probe(self) -> None:
+        for marker, probe_name in (
+            ("f=json", "featureserver_json"),
+            ("f=geojson", "featureserver_geojson"),
+            ("f=pbf", "featureserver_pbf"),
+            ("f=parquet", "featureserver_parquet"),
+            ("/MapServer/export", "mapserver_png_export"),
+            ("/ogc/maps", "ogc_api_maps"),
+        ):
+            with self.subTest(probe=probe_name):
+                scorecard = self._run_suite(FakeServerState(error_body_marker=marker))
+                self.assertFalse(scorecard["summary"]["passed"])
+                self.assertEqual([p["name"] for p in scorecard["probes"] if not p["passed"]], [probe_name])
+
+    def test_oauth_callback_must_refuse_the_request_as_malformed(self) -> None:
+        for code in (404, 500):
+            with self.subTest(code=code):
+                scorecard = self._run_suite(FakeServerState(callback_error_code=code))
+                self.assertEqual([p["name"] for p in scorecard["probes"] if not p["passed"]], ["oidc_oauth_callback"])
+
+    def test_error_body_with_an_etag_fails_the_conditional_probes(self) -> None:
+        scorecard = self._run_suite(FakeServerState(error_in_conditional_body=True))
+        self.assertEqual(
+            [p["name"] for p in scorecard["probes"] if not p["passed"]], ["ogc_weak_etag_304", "odata_conditional"])
+
+    def test_service_exception_report_is_not_a_capabilities_document(self) -> None:
+        report = b'<ServiceExceptionReport xmlns="http://www.opengis.net/ogc"/>'
+        self.assertFalse(self.mod.validate_reply(
+            self.mod.ProbeSpec("wms_130", "ogc_classic", "GET", "/", 200, "capabilities_document"),
+            self.mod.HttpReply(200, {"content-type": "text/xml"}, report, 1.0),
+        )[0])
+
+    def test_unhandled_exception_in_log_is_counted_apart_from_reflection_errors(self) -> None:
+        for line in (
+            '{"@mt":"Unhandled exception in {RequestPath} [CorrelationId: {CorrelationId}]: {ErrorMessage}",'
+            '"@l":"Error","@x":"System.InvalidOperationException: boom"}',
+            "Unhandled exception. System.InvalidOperationException: boom",
+            '{"@mt":"Connection id: An unhandled exception was thrown by the application.","@l":"Error"}',
+            '{"@mt":"Database unavailable for {RequestPath} [CorrelationId: {CorrelationId}]","@l":"Warning"}',
+            '{"@mt":"Host terminated","@l":"Fatal"}',
+            "Process terminated. Assertion failed.",
+            '{"@mt":"BackgroundService failed","@l":"Error","@x":"System.InvalidOperationException: boom"}',
+        ):
+            with self.subTest(line=line):
+                self.log_path.write_text(f'{{"@mt":"Application started"}}\n{line}\n{line}\n', encoding="utf-8")
+                scorecard = self._run_suite(FakeServerState())
+                self.assertEqual(scorecard["summary"]["unhandled_exceptions"], 2)
+                self.assertEqual(scorecard["summary"]["reflection_error_count"], 0)
+                self.assertFalse(scorecard["gates"]["zero_unhandled_exceptions"])
+                self.assertFalse(scorecard["summary"]["passed"])
+
+    def test_unreadable_log_fails_instead_of_counting_zero_exceptions(self) -> None:
+        for prepare in (lambda: self.log_path.write_text("", encoding="utf-8"), self.log_path.unlink):
+            prepare()
+            scorecard = self._run_suite(FakeServerState())
+            self.assertIsNone(scorecard["summary"]["unhandled_exceptions"])
+            self.assertFalse(scorecard["summary"]["passed"])
 
     def test_scan_reflection_errors_detects_all_required_patterns(self) -> None:
         sample = (
