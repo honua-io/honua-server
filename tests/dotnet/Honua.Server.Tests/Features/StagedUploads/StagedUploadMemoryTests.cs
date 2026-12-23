@@ -70,7 +70,7 @@ public sealed class StagedUploadMemoryTests : IAsyncLifetime
         var peak = LiveBytes();
         while (!request.IsCompleted)
         {
-            await Task.WhenAny(request, Task.Delay(TimeSpan.FromMilliseconds(5)));
+            await Task.Delay(TimeSpan.FromMilliseconds(5));
             peak = Math.Max(peak, LiveBytes());
         }
 
