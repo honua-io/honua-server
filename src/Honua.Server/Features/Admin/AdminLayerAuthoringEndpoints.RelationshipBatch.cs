@@ -128,13 +128,14 @@ internal static partial class AdminLayerAuthoringEndpoints
             "Metadata changed during relationship authoring. Retry against the current catalog."));
     }
 
+    // A layer that is not served stays editable, because a relationship id that the service already uses keeps it from being enabled.
     private static (MetadataV2Object? Resource, string? Error) ResolveRelationshipResource(
         int storageLayerId, MetadataV2GraphSnapshot snapshot, HttpContext context)
     {
-        var target = snapshot.ResolveStorageResource(storageLayerId);
-        return target.Resource?.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table
-            && ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, target.Resource)
-            ? (target.Resource, null)
-            : (null, $"Layer {storageLayerId} must resolve to exactly one routable storage-backed resource.");
+        var resource = AdminLayerConfigurationTargets.Resolve(snapshot, storageLayerId).Resource
+            ?? AdminLayerConfigurationTargets.ResolveServedOrNot(snapshot, storageLayerId).Resource;
+        return resource is not null && ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, resource)
+            ? (resource, null)
+            : (null, $"Layer {storageLayerId} must resolve to exactly one storage-backed resource.");
     }
 }

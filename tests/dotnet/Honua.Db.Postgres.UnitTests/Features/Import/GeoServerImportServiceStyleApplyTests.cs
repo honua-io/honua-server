@@ -186,11 +186,7 @@ public sealed class GeoServerImportServiceStyleApplyTests
         result.Success.Should().BeTrue();
 
         // Filter strips workspaces, so the in-scope style set is empty AND the
-        // catalog writer is never invoked for cross-workspace styles. The
-        // explicit guard inside ApplyStyleCatalogStepAsync defends against the
-        // case where a style somehow survives filtering (e.g. a global style
-        // included in a layer reference); the test asserts the contract by
-        // confirming no out-of-scope styles reached the writer.
+        // catalog writer is never invoked for cross-workspace styles.
         catalogWriter.StyleRequests
             .Should().NotContain(r => r.WorkspaceName == "ops");
     }

@@ -9,13 +9,16 @@ namespace Honua.Server.Features.Admin;
 
 internal sealed class RelationshipIdServingRule : ILayerServingRule
 {
-    // The relationships of a disabled layer cannot be edited, so the repair is on the layers that are enabled.
     public string? DescribeRefusal(MetadataV2GraphSnapshot current, MetadataV2GraphSnapshot candidate)
     {
-        var serviceIds = candidate.Graph.Services.Select(static service => service.Metadata.Id).ToHashSet(StringComparer.Ordinal);
-        return ServiceRelationshipIdRule.DescribeIntroducedProtocolClash(current, candidate, serviceIds) is { } clash
-            ? $"{clash} Change it on a layer that is enabled."
-            : null;
+        var servedBefore = current.Graph.Publications.Where(current.IsRoutable)
+            .Select(static publication => publication.Metadata.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        var servicesWithNewLayers = candidate.Graph.Publications
+            .Where(publication => !servedBefore.Contains(publication.Metadata.Id) && candidate.IsRoutable(publication))
+            .Select(static publication => publication.ServiceId)
+            .ToHashSet(StringComparer.Ordinal);
+        return ServiceRelationshipIdRule.DescribeIntroducedProtocolClash(current, candidate, servicesWithNewLayers);
     }
 }
 #endif

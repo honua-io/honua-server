@@ -36,7 +36,7 @@ public sealed partial class LayerPublishingIntegrationTests
         }));
         var route = $"/api/v1/admin/connections/{_connectionId}/{path.Replace("{layerId}", $"{_layerId}", StringComparison.Ordinal)}?serviceName={_serviceName}";
 
-        await StoreSelfRelationshipsAsync(0, 0);
+        await StoreSelfRelationshipsWithIdZeroAsync();
         using (var refused = await EnableAsync(route))
         {
             var body = await refused.Content.ReadAsStringAsync();
@@ -44,7 +44,15 @@ public sealed partial class LayerPublishingIntegrationTests
             body.Should().Contain("GeoServices relationship id 0").And.Contain("1 is free");
         }
 
-        await StoreSelfRelationshipsAsync(0, 1);
+        using (var repaired = await _client.PutAsync(
+            $"/api/v1/admin/metadata/layers/{_layerId}/relationships",
+            JsonContent.Create(
+                new LayerRelationshipUpdateRequest { Relationships = [SelfRelationshipUpdate("name", 0), SelfRelationshipUpdate("population", 1)] },
+                options: _jsonOptions)))
+        {
+            repaired.StatusCode.Should().Be(HttpStatusCode.OK, await repaired.Content.ReadAsStringAsync());
+        }
+
         using var enabled = await EnableAsync(route);
         enabled.StatusCode.Should().Be(HttpStatusCode.OK, await enabled.Content.ReadAsStringAsync());
     }
@@ -52,7 +60,7 @@ public sealed partial class LayerPublishingIntegrationTests
     private Task<HttpResponseMessage> EnableAsync(string route)
         => _client.PutAsync(route, JsonContent.Create(new LayerEnabledRequest { Enabled = true }, options: _jsonOptions));
 
-    private Task StoreSelfRelationshipsAsync(int nameRelationshipId, int populationRelationshipId)
+    private Task StoreSelfRelationshipsWithIdZeroAsync()
     {
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
         var resourceId = graph.StorageBindings.Single(binding => binding.StorageLayerId == _layerId).ResourceId;
@@ -62,22 +70,30 @@ public sealed partial class LayerPublishingIntegrationTests
             Resources = [.. graph.Resources.Select(resource => resource.Metadata.Id == resourceId
                 ? resource with
                 {
-                    Relationships =
-                    [
-                        SelfRelationship(resourceId, "name", nameRelationshipId),
-                        SelfRelationship(resourceId, "population", populationRelationshipId)
-                    ]
+                    Relationships = [SelfRelationship(resourceId, "name"), SelfRelationship(resourceId, "population")]
                 }
                 : resource)]
         });
     }
 
-    private static MetadataV2Relationship SelfRelationship(string resourceId, string field, int geoServicesId) => new()
+    private static MetadataV2Relationship SelfRelationship(string resourceId, string field) => new()
     {
         Id = $"same-{field}",
         Name = $"Same {field}",
         RelatedResourceId = resourceId,
         Role = "origin",
+        OriginField = field,
+        DestinationField = field,
+        GeoServicesRelationshipId = 0
+    };
+
+    private LayerRelationshipUpdateItem SelfRelationshipUpdate(string field, int geoServicesId) => new()
+    {
+        Id = $"same-{field}",
+        Name = $"Same {field}",
+        RelatedStorageLayerId = _layerId,
+        Role = "origin",
+        Cardinality = "one-to-many",
         OriginField = field,
         DestinationField = field,
         GeoServicesRelationshipId = geoServicesId

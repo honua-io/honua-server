@@ -125,11 +125,11 @@ Run `POST /api/v1/admin/connections/primary-db/layers` with `{"schema":"public",
 
 The lifecycle applies in every service that publishes the layer, except a service where the layer was disabled on its own: that service stays disabled when the layer goes from `draft` back to `active`. Retiring a layer disables it in every service, so setting a retired layer to `active` enables it in all of them. Enabling a layer in one service, or linking it into another, makes it `active` there whatever its lifecycle was.
 
-Relationship ids are shared by all layers of a service. Enabling or linking a layer, or setting it to `active`, is refused with `400` when one of its relationships uses an id that a different relationship in the service already has. The message names a free id.
+Relationship ids are shared by all layers of a service. Enabling a layer, or setting it to `active`, is refused with `400` when one of its relationships uses an id that a different relationship in the service already has. The message names a free id. Change the id with the relationships route of either layer; that route also works while a layer is not served. An import that cannot link an existing layer for this reason marks its step `manual-review` and gives the same message.
 
 `state` (`unknown`, `ready`, `pending`, `degraded` or `failed`) describes the layer and does not change whether it is served. Enabling or disabling the layer resets it to `ready`.
 
-While a layer is not served, its other layer configuration routes answer `404`; the status route still works. It answers `409`, and changes nothing, when more than one resource is bound to the same storage layer, served or not. An agent's change needs a person's approval.
+While a layer is not served, its layer configuration routes answer `404`, except the status and relationships routes. The status route answers `409`, and changes nothing, when more than one resource is bound to the same storage layer, served or not. An agent's change needs a person's approval.
 
 ### Delete a layer or a service
 

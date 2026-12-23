@@ -503,6 +503,13 @@ internal sealed partial class GeoServerImportService
                 $"Catalog layer {linkedLayer.StorageLayerId} already exists for target table {publishRequest.Schema}.{publishRequest.Table} and is linked to target service {linkedLayer.ServiceName}.",
                 linkedLayer.StorageLayerId);
         }
+        catch (LayerPublishingException refused) when (refused.ErrorKind == LayerPublishingErrorKind.Validation)
+        {
+            return CreateExecutionStepResult(
+                step,
+                "manual-review",
+                $"Catalog layer {existingLayerId} already exists, but it could not be linked to the target service: {refused.Message}");
+        }
         catch (LayerPublishingException)
         {
             return CreateExecutionStepResult(

@@ -263,7 +263,7 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
 
         var other = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesById[$"res-layer-{otherLayer}"].Relationships
             .Should().ContainSingle().Subject;
-        other.Id.Should().Be($"side-{otherLayer}");
+        other.Id.Should().Be($"side-{otherLayer}-7");
         other.Name.Should().Be($"From layer {otherLayer}");
         other.GeoServicesRelationshipId.Should().Be(7);
         other.OriginField.Should().Be("objectid");
@@ -272,16 +272,40 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
         await AssertServiceListsRelationshipsAsync(client, 1);
     }
 
-    private static LayerRelationshipUpdateItem PairedRelationship(int layer, string cardinality, string ownField = "objectid") => new()
+    [IntegrationTest]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/relationships")]
+    public async Task PutRelationships_EditingOneOfTwoPairsOnTheSameKeys_LeavesTheOtherPairAlone()
     {
-        Id = $"side-{layer}",
+        PrepareRelationshipBatchGraph();
+        using var client = _fixture.CreateAdminClient();
+        foreach (var layer in new[] { 0, 1 })
+        {
+            using var stored = await PutRelationshipAsync(client, layer,
+                PairedRelationship(layer, "one-to-many"), PairedRelationship(layer, "one-to-many", geoServicesId: 8));
+            stored.Be200Ok();
+        }
+
+        using var edited = await PutRelationshipAsync(client, 0,
+            PairedRelationship(0, "one-to-many", ownField: "category"), PairedRelationship(0, "one-to-many", geoServicesId: 8));
+
+        edited.Be200Ok();
+        _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesById["res-layer-1"].Relationships
+            .Select(relationship => (relationship.GeoServicesRelationshipId, relationship.DestinationField))
+            .Should().Equal((7, "category"), (8, "objectid"));
+    }
+
+    private static LayerRelationshipUpdateItem PairedRelationship(
+        int layer, string cardinality, string ownField = "objectid", int geoServicesId = 7) => new()
+    {
+        Id = $"side-{layer}-{geoServicesId}",
         Name = $"From layer {layer}",
         RelatedStorageLayerId = 1 - layer,
         OriginField = ownField,
         DestinationField = "objectid",
         Role = layer == 0 ? "origin" : "destination",
         Cardinality = cardinality,
-        GeoServicesRelationshipId = 7,
+        GeoServicesRelationshipId = geoServicesId,
     };
 
     // Layers 0 and 1 both hold relationship id 0, as a graph saved before the ids were checked can.
