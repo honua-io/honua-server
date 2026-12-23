@@ -71,19 +71,19 @@ internal static class ProximityNearSupport
     // a degree of longitude shrinks with latitude, so planar degrees rank neighbours wrongly.
     public sealed class NearSearch
     {
-        private readonly bool _isGeographic;
+        private readonly DistanceMetric _metric;
         private readonly NearGroundIndex? _index;
 
-        private NearSearch(bool isGeographic, NearSearchConfig config, NearGroundIndex? index)
+        private NearSearch(DistanceMetric metric, NearSearchConfig config, NearGroundIndex? index)
         {
-            _isGeographic = isGeographic;
+            _metric = metric;
             SearchRadius = config.SearchRadius;
             _index = index;
         }
 
         public double SearchRadius { get; }
 
-        public bool IsOnGround => _isGeographic;
+        public bool IsOnGround => _metric == DistanceMetric.Geographic;
 
         public static async ValueTask<NearSearch> CreateAsync(
             NearSearchRequest request,
@@ -92,10 +92,18 @@ internal static class ProximityNearSupport
             var idField = request.Inputs.GetOrDefault("nearIdField", string.Empty);
             var nearIds = ResolveIds(request.NearLayer, string.IsNullOrWhiteSpace(idField) ? null : idField);
             var config = new NearSearchConfig(nearIds, ReadSearchRadius(request.Inputs));
-            var isGeographic = await IsGeographicAsync(request.NearLayer, request.MeasurementFrame, cancellationToken)
-                .ConfigureAwait(false);
+            var metric = await IsGeographicAsync(request.NearLayer, request.MeasurementFrame, cancellationToken)
+                .ConfigureAwait(false)
+                ? DistanceMetric.Geographic
+                : DistanceMetric.Planar;
             var index = BuildIndex(request.NearLayer, nearIds, cancellationToken);
-            return new NearSearch(isGeographic, config, index);
+            return new NearSearch(metric, config, index);
+        }
+
+        private enum DistanceMetric
+        {
+            Planar,
+            Geographic,
         }
 
         public NearResult FindNearest(

@@ -170,7 +170,7 @@ public sealed class GpExportBundleCommandTests : IDisposable
         using var handler = new DelegateHttpMessageHandler(_ =>
             new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new CountingHttpContent(
+                Content = CreateCountingContent(
                     contentLength: GpDiagnosticBundleDocument.MaxDocumentBytes + 1L,
                     onRead: _ => bodyRead = true,
                     totalBytes: 1024),
@@ -199,7 +199,7 @@ public sealed class GpExportBundleCommandTests : IDisposable
         using var handler = new DelegateHttpMessageHandler(_ =>
             new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new CountingHttpContent(
+                Content = CreateCountingContent(
                     contentLength: null,
                     onRead: count => bytesPulled += count,
                     totalBytes: limit + (10L * 1024 * 1024)),
@@ -227,7 +227,7 @@ public sealed class GpExportBundleCommandTests : IDisposable
         using var handler = new DelegateHttpMessageHandler(_ =>
             new HttpResponseMessage(HttpStatusCode.InternalServerError)
             {
-                Content = new CountingHttpContent(
+                Content = CreateCountingContent(
                     contentLength: null,
                     onRead: count => bytesPulled += count,
                     totalBytes: 2L * 1024 * 1024),
@@ -277,7 +277,7 @@ public sealed class GpExportBundleCommandTests : IDisposable
         using var handler = new DelegateHttpMessageHandler(_ =>
             new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StallingHttpContent(),
+                Content = new StreamContent(new StallingStream()),
             });
 
         HttpClient Factory(GpExportBundleOptions options) => new(handler)
@@ -295,19 +295,15 @@ public sealed class GpExportBundleCommandTests : IDisposable
         File.Exists(output).Should().BeFalse();
     }
 
-    private sealed class StallingHttpContent : HttpContent
+    private static StreamContent CreateCountingContent(long? contentLength, Action<int> onRead, long totalBytes)
     {
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
-            => Task.Delay(Timeout.InfiniteTimeSpan);
-
-        protected override Task<Stream> CreateContentReadStreamAsync()
-            => Task.FromResult<Stream>(new StallingStream());
-
-        protected override bool TryComputeLength(out long length)
+        var content = new StreamContent(new CountingStream(totalBytes, onRead));
+        if (contentLength.HasValue)
         {
-            length = 0;
-            return false;
+            content.Headers.ContentLength = contentLength.Value;
         }
+
+        return content;
     }
 
     private sealed class StallingStream : Stream
@@ -352,39 +348,6 @@ public sealed class GpExportBundleCommandTests : IDisposable
             HttpRequestMessage request,
             CancellationToken cancellationToken)
             => Task.FromResult(respond(request));
-    }
-
-    private sealed class CountingHttpContent(long? contentLength, Action<int> onRead, long totalBytes) : HttpContent
-    {
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
-        {
-            var chunk = new byte[8192];
-            long written = 0;
-            while (written < totalBytes)
-            {
-                var toWrite = (int)Math.Min(chunk.Length, totalBytes - written);
-                onRead(toWrite);
-                stream.Write(chunk, 0, toWrite);
-                written += toWrite;
-            }
-
-            return Task.CompletedTask;
-        }
-
-        protected override Task<Stream> CreateContentReadStreamAsync()
-            => Task.FromResult<Stream>(new CountingStream(totalBytes, onRead));
-
-        protected override bool TryComputeLength(out long length)
-        {
-            if (contentLength.HasValue)
-            {
-                length = contentLength.Value;
-                return true;
-            }
-
-            length = 0;
-            return false;
-        }
     }
 
     private sealed class CountingStream(long totalBytes, Action<int> onRead) : Stream

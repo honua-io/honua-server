@@ -44,38 +44,9 @@ internal static partial class GpReproduceCommand
             return 1;
         }
 
-        byte[] bundleBytes;
-        try
+        var bundleBytes = await ReadBundleBytesAsync(request.BundlePath, error, cancellationToken).ConfigureAwait(false);
+        if (bundleBytes is null)
         {
-            await using var stream = new FileStream(
-                request.BundlePath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                bufferSize: 81920,
-                useAsync: true);
-            if (stream.CanSeek && stream.Length > GpDiagnosticBundleDocument.MaxDocumentBytes)
-            {
-                error.WriteLine(
-                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentBytes}-byte size limit.");
-                return 1;
-            }
-
-            var (bytes, truncated) = await GpDiagnosticBundleDocument
-                .ReadBoundedAsync(stream, GpDiagnosticBundleDocument.MaxDocumentBytes, cancellationToken)
-                .ConfigureAwait(false);
-            if (truncated)
-            {
-                error.WriteLine(
-                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentBytes}-byte size limit.");
-                return 1;
-            }
-
-            bundleBytes = bytes;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            error.WriteLine("error   : could not read the bundle: " + ex.Message);
             return 1;
         }
 
@@ -636,6 +607,46 @@ internal static partial class GpReproduceCommand
         }
 
         return false;
+    }
+
+    private static async Task<byte[]?> ReadBundleBytesAsync(
+        string bundlePath,
+        TextWriter error,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var stream = new FileStream(
+                bundlePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 81920,
+                useAsync: true);
+            if (stream.CanSeek && stream.Length > GpDiagnosticBundleDocument.MaxDocumentBytes)
+            {
+                error.WriteLine(
+                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentBytes}-byte size limit.");
+                return null;
+            }
+
+            var (bytes, truncated) = await GpDiagnosticBundleDocument
+                .ReadBoundedAsync(stream, GpDiagnosticBundleDocument.MaxDocumentBytes, cancellationToken)
+                .ConfigureAwait(false);
+            if (truncated)
+            {
+                error.WriteLine(
+                    $"error   : Diagnostic bundle exceeds the {GpDiagnosticBundleDocument.MaxDocumentBytes}-byte size limit.");
+                return null;
+            }
+
+            return bytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine("error   : could not read the bundle: " + ex.Message);
+            return null;
+        }
     }
 
     private static bool ContainsCredential(byte[] bytes)
