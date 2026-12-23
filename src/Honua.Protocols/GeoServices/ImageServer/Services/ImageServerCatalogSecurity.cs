@@ -253,6 +253,11 @@ internal static class ImageServerCatalogSecurity
             throw MaskedFieldReference();
         }
 
+        if ((query.ReturnIdsOnly || query.ObjectIds is { Count: > 0 }) && IsMasked(maskedFields, "OBJECTID"))
+        {
+            throw MaskedFieldReference();
+        }
+
         ThrowIfWhereNamesMaskedCatalogField(query.Where, maskedFields);
     }
 

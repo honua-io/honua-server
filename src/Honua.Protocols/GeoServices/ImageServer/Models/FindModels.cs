@@ -14,7 +14,7 @@ public sealed class ImageServerFindResponse
 public sealed class ImageServerFindImage
 {
     [JsonPropertyName("id")]
-    public long Id { get; init; }
+    public long? Id { get; init; }
 
     [JsonPropertyName("uri")]
     public string? Uri { get; init; }
