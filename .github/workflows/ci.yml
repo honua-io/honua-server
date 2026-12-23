@@ -1120,14 +1120,9 @@ jobs:
     # execute the full matrix. The matrix is built dynamically
     # by `targeted-shards` from .github/ci-shards.json — unselected shards
     # never instantiate a runner job, so per-shard `if:` gating is no longer
-    # needed. The PR shard step composes its filter with `&Tier!=Slow` so
-    # [EmulatorTest]/[ScaleTest]/[ExternalServiceTest]/[CloudTest] methods
-    # in a shard's namespace stay in nightly-slow-tier.yml, and `&Tier!=Fast`
-    # so Fast tests run only once in dotnet-foundation-tests. Per #2943 that
-    # foundation "Run .NET Tests (Protocol Fast Tier)" step now covers all 8
-    # protocol-split projects (not just Honua.Server.Tests), so this
-    # exclusion is safe for every shard's csproj, not only the legacy
-    # Honua.Server.Tests.csproj default.
+    # needed. run-server-test-shard.sh leaves out `Tier=Slow`, which the nightly
+    # workflows run, and `Tier=Fast`, which a foundation family runs for every
+    # mixed project.
     # Runs whatever shard-runner-split planned, so a failed or skipped split
     # leaves the whole selection here.
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.targeted-shards.result == 'success' && needs.build.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && needs.targeted-shards.outputs.schedule_shards != 'false' }}

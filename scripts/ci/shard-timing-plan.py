@@ -56,14 +56,16 @@ def fingerprint(config):
     return hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def effective_filter(shard, catalog):
-    """Mirror run-server-test-shard.sh's default tier policy by project role."""
+def effective_filter(shard, catalog, *, pull_request=False):
+    """Mirror the tier policy of run-server-test-shard.sh in full CI or, with pull_request, before a merge."""
     roles = [catalog.get('projects', {}).get(project, {}).get('role')
              for project in shard_projects(shard)]
     result = '(' + shard['filter'] + ')&Tier!=Slow'
     # Unit/component projects own their Fast cases; unknown roles retain the
     # conservative legacy exclusion rather than accepting broader timing data.
-    if any(role not in ('unit', 'component') for role in roles):
+    # Before a merge only Honua.Server.Tests has its Fast tests in another job.
+    fast_runs_elsewhere = any(role not in ('unit', 'component') for role in roles)
+    if fast_runs_elsewhere and (not pull_request or shard_projects(shard) == [MONOLITH]):
         result = '(' + result + ')&Tier!=Fast'
     return result
 
@@ -75,14 +77,14 @@ def matches_projects(record, shard):
     return record.get('project', projects[0]) == projects[0]
 
 
-def observations(config, directory, *, now=None, max_age_days=30, catalog=None):
+def observations(config, directory, *, now=None, max_age_days=30, catalog=None, pull_request=False):
     """Deduplicate copies and reject incomplete, old or differently filtered runs."""
     parser = filter_parser()
     now = now or datetime.now(timezone.utc)
     known = {s['shard_name']: s for s in config['shards']}
     if catalog is None:
         catalog = json.loads((ROOT / '.github/test-projects.json').read_text())
-    expected = {name: canonical_filter(effective_filter(shard, catalog), parser)
+    expected = {name: canonical_filter(effective_filter(shard, catalog, pull_request=pull_request), parser)
                 for name, shard in known.items()}
     result, seen = defaultdict(list), set()
     if not directory.is_dir():
@@ -276,7 +278,7 @@ def main(argv=None):
     if args.minimum_runs < 3:
         parser.error('At least three independent runs are required')
     config = json.loads(args.config.read_text())
-    samples = observations(config, args.timings_dir)
+    samples = observations(config, args.timings_dir, pull_request=args.operation == 'order')
     if args.operation == 'order':
         names = [line.strip() for line in sys.stdin if line.strip()]
         print('\n'.join(order_names(names, config, samples)))

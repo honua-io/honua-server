@@ -100,7 +100,7 @@ default mapping. The mapping is documented in
 
 | Event           | Workflow                              | What runs                                                                                             |
 |-----------------|---------------------------------------|-------------------------------------------------------------------------------------------------------|
-| Pull Request    | `ci.yml`                              | Build + format + Architecture tests + Tier=Fast of `Honua.Server.Tests` and the isolated unit projects + targeted shards composed as `(matrix.filter)&Tier!=Slow`, which run the Fast tests of the other projects. `Honua.Server.Tests` shards also exclude Fast. |
+| Pull Request    | `pr-gate.yml`                         | Build + format + Architecture tests + Tier=Fast of `Honua.Server.Tests` and the isolated unit projects + targeted shards composed as `(matrix.filter)&Tier!=Slow`, which run the Fast tests of the other projects. `Honua.Server.Tests` shards also exclude Fast. |
 | Merge to trunk  | `trunk-sanity.yml`                    | Restore and build only. Heavy integration coverage comes from PR gates plus scheduled/manual full integration runs. |
 | Full integration | `ci.yml` (schedule / workflow_dispatch / PR label `ci/full`) | Full configured `server-tests` matrix, full-CI interop/certification lanes, and the expanded Postgres compat matrix. The `&Tier!=Slow&Tier!=Fast` exclusion still applies — Slow remains nightly-only and Fast remains in the foundation lane. |
 | Nightly (slow)  | `nightly-slow-tier.yml`               | `Tier=Slow&Category=Emulator` (LocalStack S3 + Azurite + Postgres). Scale/Cloud/External slow subfamilies need additional fixtures and are tracked as separate workflows. |
@@ -460,11 +460,10 @@ remove it from the coverage ledger.
   cross-repo contract stays in one place.
 - `dotnet test --filter "Tier=Fast"` and
   `dotnet test --filter "Tier=Integration"` consume the trait directly.
-  The PR `server-tests` step composes its filter as
-  `(matrix.filter)&Tier!=Slow&Tier!=Fast` so Slow-tagged tests in a shard's
+  Every shard adds `Tier!=Slow` to its filter so Slow-tagged tests in its
   namespace (e.g. `[EmulatorTest]` methods inside
-  `Honua.Server.Tests.Import.*`) do not run on PRs and Fast tests do not
-  rerun after the foundation lane. `Tier!=Slow` is preferred over
+  `Honua.Server.Tests.Import.*`) do not run on PRs, and adds `Tier!=Fast`
+  where another job runs its Fast tests. `Tier!=Slow` is preferred over
   `Tier=Integration` because a
   significant fraction of Server.Tests methods are still plain `[Fact]`
   without a Tier trait — those are kept in the PR lane.

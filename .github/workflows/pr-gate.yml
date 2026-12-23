@@ -532,7 +532,7 @@ jobs:
           projects-file: artifacts/pr-gate/server-projects.json
           enabled: ${{ vars.HONUA_MANAGED_TEST_ARTIFACTS != 'false' && 'true' || 'false' }}
           # The shards refuse to rebuild a missing output, and rerunning them never repeats a green producer.
-          require-restore: ${{ steps.server-producer-plan.outputs.shards-consume-server-tests }}
+          require-restore: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && steps.server-producer-plan.outputs.shards-consume-server-tests == 'true' }}
 
       - name: Revalidate exact-head review before success
         if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt > 1

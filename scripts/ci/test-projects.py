@@ -179,7 +179,10 @@ def artifact_projects(root):
 
 
 def workflow_test_projects(root):
-    """Projects a workflow or action runs, as a dotnet test argument or through a project variable."""
+    """Projects a workflow or action runs, as a dotnet test argument or through a project variable.
+
+    A run with a narrow filter counts too, so this finds projects without any lane, not tests without one.
+    """
     runs_project = re.compile(r'(?:dotnet test|\w*(?:CSPROJ|PROJECT)\w*:)\s+["\']?(tests/dotnet/[\w./-]+\.csproj)')
     sources = [*(root / '.github/workflows').glob('*.yml'), *(root / '.github/actions').glob('*/action.yml')]
     return {project for source in sources for line in source.read_text().splitlines()

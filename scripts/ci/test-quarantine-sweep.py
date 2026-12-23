@@ -134,11 +134,13 @@ class SweepTests(unittest.TestCase):
                     patch.object(sweep, 'inventory', side_effect=lambda path, key:
                         [item for item in evidence if item['workflow_run']['id'] == int(path.split('/')[2])]), \
                     patch.object(sweep, 'api', side_effect=lambda path: runs[int(path.split('/')[2])]), \
-                    patch.object(sweep, 'publish_run', side_effect=slow_publish) as publish:
+                    patch.object(sweep, 'publish_run', side_effect=slow_publish) as publish, \
+                    redirect_stdout(io.StringIO()) as output:
                 sweep.sweep(checkpoint)
             state = json.loads(checkpoint.read_text())
         self.assertEqual([10, 11], [call.args[0]['id'] for call in publish.call_args_list])
         self.assertEqual([1, 2], state['artifact_ids'])
+        self.assertIn('::warning::The publication budget ran out; 1 source run(s)', output.getvalue())
         _, publish = self.execute(evidence, runs, state)
         self.assertEqual([12], [call.args[0]['id'] for call in publish.call_args_list])
 

@@ -359,7 +359,6 @@ def record_expired_runs(runs, versions, retention_cutoff):
 
 
 def sweep(checkpoint):
-    publication_deadline = utc_now() + PUBLICATION_BUDGET
     started = utc_now() - timedelta(minutes=5)
     retention_cutoff = started - timedelta(days=ARTIFACT_RETENTION_DAYS)
     cursor = load_cursor()
@@ -372,11 +371,15 @@ def sweep(checkpoint):
     batch = publication_batch(runs, versions, cutoff=retention_cutoff)
     recorded = record_expired_runs(runs, versions, retention_cutoff)
     deferred = []
+    left_for_lack_of_time = 0
+    publication_deadline = utc_now() + PUBLICATION_BUDGET
     for run in runs:
         identity = str(run['id'])
         if identity in recorded:
             continue
-        if run['id'] not in batch or utc_now() >= publication_deadline:
+        out_of_time = run['id'] in batch and utc_now() >= publication_deadline
+        if run['id'] not in batch or out_of_time:
+            left_for_lack_of_time += out_of_time
             deferred.append(timestamp(run['updated_at']))
             continue
         artifacts = inventory(f'actions/runs/{run["id"]}/artifacts', 'artifacts')
@@ -395,6 +398,8 @@ def sweep(checkpoint):
     cursor['since'] = max(timestamp(cursor['since']), boundary).isoformat()
     cursor['artifact_ids'] = sorted(seen & retained)
     cursor['run_versions'] = recorded
+    if left_for_lack_of_time:
+        print(f'::warning::The publication budget ran out; {left_for_lack_of_time} source run(s) wait for the next sweep')
     checkpoint.write_text(json.dumps(cursor, sort_keys=True) + '\n')
     print(f'Published {completed} source run(s); checkpoint records {len(cursor["artifact_ids"])} retained artifacts')
 

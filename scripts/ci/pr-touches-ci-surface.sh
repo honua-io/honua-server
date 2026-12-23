@@ -6,8 +6,8 @@
 # `ci-router-validation` job runs `scripts/ci/validate-ci-router.sh` and
 # `scripts/ci/validate-single-merge-authority.sh` only when this answers true;
 # ci.yml's trunk-only `ci-router-validation` job already runs them
-# unconditionally after merge, so a false positive here costs a few offline
-# seconds, never a wrong skip. Any doubt therefore answers true.
+# unconditionally after merge, so a false positive here costs a few minutes
+# of one parallel job, never a wrong skip. Any doubt therefore answers true.
 #
 # USAGE
 #   pr-touches-ci-surface.sh [--github-output]            pull_request merge ref (CI)
