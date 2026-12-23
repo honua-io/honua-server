@@ -243,6 +243,23 @@ public sealed class ImageServerCogStatisticsTests
         ImageServerCogStatistics.IsReadable(jpeg).Should().BeFalse();
     }
 
+    // protects=statistics are never computed from zero samples; fails_when=a Web Mercator file off the tile grid, whose
+    // stored tiles cannot be read, is described as a layer without values; no_claim=statistics of reprojected files.
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputeStatisticsHistograms_CogOffTheTileGrid_AnswersNotFoundInsteadOfEmptyStatistics()
+    {
+        var registration = Registration();
+        var metadata = registration.Metadata!;
+        var shifted = metadata with { Extent = metadata.Extent with { XMin = metadata.Extent.XMin + 100, XMax = metadata.Extent.XMax + 100 } };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(new[] { registration with { Id = 9, Metadata = shifted } });
+        var context = CreateContext();
+
+        var result = await StatisticsHandler().ComputeAsync(context, 1, new Dictionary<string, StringValues>(), CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status404NotFound);
+    }
+
     [UnitTest]
     public void CacheKey_PartitionsByTenantSchemaBucketAndObjectKey()
     {

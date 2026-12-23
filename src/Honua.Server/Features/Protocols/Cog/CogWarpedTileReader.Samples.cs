@@ -187,7 +187,7 @@ internal sealed partial class CogWarpedTileReader
             return null;
         }
 
-        var noData = prepared.Request.NoDataOverride ?? ParseNoData(prepared.Metadata.NoData);
+        var noData = ResolveNoData(prepared);
         var (resampledBands, mask) = ResampleSelectedBands(
             (prepared.Request.Resampling, selectedBands, noData),
             assembled,
@@ -355,6 +355,12 @@ internal sealed partial class CogWarpedTileReader
         (_, 64) => RasterSampleType.Floating64,
         _ => RasterSampleType.Unsigned8,
     };
+
+    // Float32 samples hold the nearest float32 to a declared nodata value such as -9999.9.
+    private static double? ResolveNoData(PreparedWarpRead prepared)
+        => (prepared.Request.NoDataOverride ?? ParseNoData(prepared.Metadata.NoData)) is { } declared
+            ? MapSampleType(prepared.Metadata) == RasterSampleType.Floating32 ? (float)declared : declared
+            : null;
 
     private static double? ParseNoData(string? raw)
         => double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;

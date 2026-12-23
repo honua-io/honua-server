@@ -31,6 +31,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
     private readonly NativeGeoprocessingWorkers? _nativeWorkers;
     private readonly ICogWarpedReader? _warpedReader;
     private readonly ITileMatrixSetRegistry? _tileMatrixSets;
+    private readonly ICogFootprintTransformer? _footprints;
 
     public CogTileResolver(
         IEnumerable<ICloudRangeReader> rangeReaders,
@@ -59,6 +60,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         _nativeWorkers = dependencies.NativeWorkers;
         _warpedReader = dependencies.WarpedReader;
         _tileMatrixSets = dependencies.TileMatrixSets;
+        _footprints = dependencies.Footprints;
         _cache = dependencies.Cache;
         _logger = dependencies.Logger;
     }
@@ -81,7 +83,8 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             IsForComposition = true,
         };
         var outcome = await ResolveWithWarmCacheAsync(reader, request, cancellationToken).ConfigureAwait(false);
-        return new CogTileLookup(outcome.Tile, false) { Failure = outcome.Failure, AdmissionDenial = outcome.AdmissionDenial }.GetResultOrThrow();
+        return new CogTileLookup(outcome.Tile, false) { Failure = outcome.Failure, AdmissionDenial = outcome.AdmissionDenial, ReadFailed = outcome.ReadFailed }
+            .GetResultOrThrow();
     }
 
     public async Task<CogStandaloneTileOutcome> ResolveStandaloneTileAsync(

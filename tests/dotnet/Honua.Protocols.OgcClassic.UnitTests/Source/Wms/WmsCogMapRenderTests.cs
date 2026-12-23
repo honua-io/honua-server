@@ -196,6 +196,20 @@ public sealed class WmsCogMapRenderTests
         (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("could not be read");
     }
 
+    // protects=damaged imagery is reported; fails_when=a file whose tiles cannot be read makes a successful blank map;
+    // no_claim=maps where some imagery could be read.
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_UnreadableTiles_ReturnsServiceUnavailable()
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default)
+            .ThrowsAsyncForAnyArgs(new CogTileRefusedException(new CogTileLookup(null, false) { ReadFailed = true }));
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [Registration(1)]);
+
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("could not be read");
+    }
+
     // 700 x 700 pixels do not divide the tile grid, whatever the projection.
     private static CogRegistration ReprojectedRegistration(int srid)
     {

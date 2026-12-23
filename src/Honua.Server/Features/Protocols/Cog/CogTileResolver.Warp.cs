@@ -42,12 +42,28 @@ internal sealed partial class CogTileResolver
         var support = CogSupportMatrix.EvaluateForWarpedServe(serve.Pinned.Metadata, outputFormat);
         if (!support.IsSupported)
         {
-            return DescribeWarpedRefusal(serve, support);
+            return await IsOutsideFootprintAsync(serve, cancellationToken).ConfigureAwait(false)
+                ? LogTileNotFound(serve)
+                : DescribeWarpedRefusal(serve, support);
         }
 
         return ResolveOutputTile(serve) is { } output
             ? await ReadWarpedTileAsync(serve, (output.TileSize, output.Extent, outputFormat), cancellationToken).ConfigureAwait(false)
             : LogTileNotFound(serve);
+    }
+
+    private async ValueTask<bool> IsOutsideFootprintAsync(PinnedServeRequest serve, CancellationToken cancellationToken)
+    {
+        var metadata = serve.Pinned.Metadata;
+        if (_footprints is null || ResolveOutputTile(serve) is not { Extent: { Srid: { } outputSrid } tile })
+        {
+            return false;
+        }
+
+        var footprint = await _footprints
+            .TransformFootprintAsync(metadata.Extent with { Srid = metadata.Srid }, outputSrid, cancellationToken)
+            .ConfigureAwait(false);
+        return footprint is { } covered && !Overlaps(covered, tile);
     }
 
     private async ValueTask<CogStandaloneTileOutcome> ReadWarpedTileAsync(

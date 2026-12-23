@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
@@ -82,7 +83,8 @@ internal static class ImageServerCogStatistics
 
     // The tile decoder serves chunky EPSG:3857 COGs with lossless samples on the grid, as identify reads them.
     internal static bool IsReadable(CogRegistration registration)
-        => registration.Metadata is { Srid: 3857, Compression: not "JPEG", PlanarConfiguration: 1 } metadata
+        => registration.Metadata is { Compression: not "JPEG", PlanarConfiguration: 1 } metadata
+           && CogSupportMatrix.IsOnWebMercatorGrid(metadata)
            && metadata.BitsPerSample is 8 or 16 or 32 or 64
            && ImageServerCogExport.CogCanvas.ServableZooms([registration]).Length > 0;
 

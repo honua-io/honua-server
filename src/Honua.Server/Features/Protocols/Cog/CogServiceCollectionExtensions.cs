@@ -105,7 +105,8 @@ internal static class CogServiceCollectionExtensions
             AdmissionPolicy = sp.GetService<IRasterAdmissionPolicy>(),
             NativeWorkers = sp.GetRequiredService<NativeGeoprocessingWorkers>(),
             WarpedReader = sp.GetRequiredService<ICogWarpedReader>(),
-            TileMatrixSets = sp.GetRequiredService<ITileMatrixSetRegistry>()
+            TileMatrixSets = sp.GetRequiredService<ITileMatrixSetRegistry>(),
+            Footprints = sp.GetRequiredService<ICogFootprintTransformer>()
         }));
         services.AddScoped<ICogTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
         services.AddScoped(sp => new CogTileEndpointService(new CogTileEndpointDependencies

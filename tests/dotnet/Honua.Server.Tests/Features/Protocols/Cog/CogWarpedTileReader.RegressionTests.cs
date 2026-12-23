@@ -213,6 +213,35 @@ public sealed partial class CogWarpedTileReaderTests
         block.Bands[0][0].Should().Be(-1234);
     }
 
+    // protects=float32 nodata is transparent whatever its decimal text; fails_when=it is compared at a precision the
+    // samples do not have; no_claim=nodata that differs per band.
+    [UnitTest]
+    public async Task ReadTileAsync_Float32NoDataWithoutExactBinaryForm_MasksTheNoDataSamples()
+    {
+        var tile = new byte[256 * 256 * 4];
+        for (var i = 0; i < 256 * 256; i++)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(tile.AsSpan(i * 4, 4), i % 256 < 128 ? -9999.9f : 2.5f);
+        }
+
+        var baseReg = NewGeographicRegistration(tile);
+        var registration = baseReg with
+        {
+            Metadata = baseReg.Metadata! with
+            {
+                PixelType = "float32",
+                BitsPerSample = 32,
+                NoData = "-9999.9",
+                OverviewLevels = [new CogOverviewLevel(0, 256, 256, 0, [0], [tile.Length])],
+            },
+        };
+
+        var block = await ReadBlockAsync(NewReader(tile), registration, NewTileRequest(0, RasterResampling.Nearest));
+
+        var row = 128 * 256;
+        (block!.Mask[row + 10], block.Mask[row + 200]).Should().Be(((byte)0, (byte)255));
+    }
+
     [UnitTest]
     public async Task ReadTileAsync_NearestSampleOnTileBoundary_FetchesNextTileColumn()
     {

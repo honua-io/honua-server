@@ -151,7 +151,7 @@ internal static partial class OgcClassicRasterSupport
                 target.Tiles[read] = new CogTilePixels(found.Data, format == RasterFormat.Raw ? read.StoredLayout : null);
             }
         }
-        catch (CogTileRefusedException refused)
+        catch (CogTileRefusedException refused) when (refused.Lookup.IsRefused)
         {
             target.RecordRefusal(read, refused);
         }

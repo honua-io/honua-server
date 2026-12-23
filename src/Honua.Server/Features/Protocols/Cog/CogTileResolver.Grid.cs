@@ -68,6 +68,8 @@ internal sealed record CogTileResolverDependencies
     public ICogWarpedReader? WarpedReader { get; init; }
 
     public ITileMatrixSetRegistry? TileMatrixSets { get; init; }
+
+    public ICogFootprintTransformer? Footprints { get; init; }
 }
 
 internal sealed partial class CogTileResolver
@@ -94,11 +96,11 @@ internal sealed partial class CogTileResolver
             return false;
         }
 
-        return extent.XMax <= tileBounds.XMin
-            || extent.XMin >= tileBounds.XMax
-            || extent.YMax <= tileBounds.YMin
-            || extent.YMin >= tileBounds.YMax;
+        return !Overlaps(extent, ToExtent(tileBounds, 3857));
     }
+
+    private static bool Overlaps(RasterExtent first, RasterExtent second)
+        => first.XMin < second.XMax && second.XMin < first.XMax && first.YMin < second.YMax && second.YMin < first.YMax;
 
     private static CogOverviewLevel? FindBestOverviewLevel(CogMetadata metadata, int requestedLevel)
     {

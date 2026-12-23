@@ -142,11 +142,34 @@ public sealed class CogReprojectedLayerTests : IDisposable
         });
         var resolver = await CreateResolverAsync(ReprojectedCogFixtures.RgbUint16);
 
-        var lookup = await resolver.GetTileForLayerAsync(TileOverSource(12));
+        var tile = TileOverSource(12);
+        var lookup = await resolver.GetTileForLayerAsync(tile);
+        var single = async () => await resolver.GetTileAsync(
+            (await _store.ListByLayerAsync(1))[0], tile.Level, tile.Row, tile.Col, RasterFormat.PNG);
 
         lookup.Result.Should().BeNull();
         lookup.ReadFailed.Should().BeTrue();
         lookup.Invoking(static found => found.GetResultOrThrow()).Should().Throw<CogTileRefusedException>();
+        (await single.Should().ThrowAsync<CogTileRefusedException>()).Which.Lookup.ReadFailed.Should().BeTrue();
+    }
+
+    // protects=a file that cannot be drawn matters only where it lies; fails_when=its refusal answers tiles that no file
+    // covers; no_claim=tiles just outside the file, within the padding of its projected outline.
+    [UnitTest]
+    public async Task GetTileForLayerAsync_UnsupportedFileElsewhere_ReportsAMissingTile()
+    {
+        var (registration, _) = await ReprojectedCogFixtures.OpenAsync(ReprojectedCogFixtures.RgbUint16);
+        _metadataReader = Substitute.For<ICogMetadataReader>();
+        _metadataReader.ReadMetadataAsync(null!, null!, null!, default)
+            .ReturnsForAnyArgs(registration.Metadata! with { PixelType = "int64", BitsPerSample = 64 });
+        var resolver = await CreateResolverAsync(ReprojectedCogFixtures.RgbUint16);
+        var covered = TileOverSource(12);
+
+        var onFile = await resolver.GetTileForLayerAsync(covered);
+        var elsewhere = await resolver.GetTileForLayerAsync(covered with { Col = covered.Col + 40 });
+
+        onFile.Failure!.Reason.Should().Be(CogTileFailureReason.UnsupportedSampleType);
+        elsewhere.Should().Be(new CogTileLookup(null, false));
     }
 
     // protects=ground outside a file stays transparent when its tiles are drawn into a map; fails_when=a reprojected tile
@@ -267,6 +290,7 @@ public sealed class CogReprojectedLayerTests : IDisposable
         _store.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([.. registrations]);
         var ranges = new RoutingRangeReader(readers);
         var registry = new TileMatrixSetRegistry(Options.Create(_matrixSets));
+        var transformer = new CogControlGridTransformer(new Utm33TransformService(), _grids.Entries);
         return new CogTileResolver(new CogTileResolverDependencies
         {
             RangeReaders = [ranges],
@@ -275,10 +299,11 @@ public sealed class CogReprojectedLayerTests : IDisposable
             Cache = _metadata,
             Logger = NullLogger<CogTileResolver>.Instance,
             TileMatrixSets = registry,
+            Footprints = transformer,
             WarpedReader = new CogWarpedTileReader(
                 [ranges],
                 registry,
-                new CogControlGridTransformer(new Utm33TransformService(), _grids.Entries),
+                transformer,
                 Options.Create(new RasterDynamicTilingOptions { MaxSourceTilesPerOutputTile = 8 })),
         });
     }
