@@ -829,6 +829,46 @@ public sealed partial class ExecutionJobReconcilerTests
         progress.ErrorMessage.Should().BeNull();
     }
 
+    [UnitTest]
+    public async Task ReconcileExecutionJob_RetryableFailureWithCommittedEffects_PreservesCommittedEffectReferences()
+    {
+        const string committedReceipt = "data:application/json;base64,eyJjb21taXR0ZWQiOnRydWV9";
+        var backend = Substitute.For<IBatchComputeBackend>();
+        backend.BackendName.Returns(KubernetesJobBatchComputeBackend.BackendId);
+        backend.TargetKind.Returns(BatchComputeTargetKind.KubernetesJob);
+        backend.GetCapabilitiesAsync(Arg.Any<CancellationToken>())
+            .Returns(new BatchComputeBackendCapabilities { SupportsRetry = true });
+        backend.ObserveAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+            .Returns(new BatchComputeObservation
+            {
+                Status = ExecutionJobStatus.Failed,
+                IsRetryable = true,
+                ProviderOperationId = "provider-failed",
+                Message = "Pod terminated after commit"
+            });
+        var job = CreateJobRecord(
+            operationId: "job-remote-retry-committed",
+            status: ExecutionJobStatus.Running,
+            backend: KubernetesJobBatchComputeBackend.BackendId,
+            targetKind: BatchComputeTargetKind.KubernetesJob) with
+        {
+            AttemptCount = 1,
+            ProviderOperationId = "provider-failed",
+            ArtifactReferences = [committedReceipt, "https://example.test/uncommitted.geojson"],
+            CommittedEffectReferences = [committedReceipt],
+            RetryPolicy = new JobRetryPolicy { MaxAttempts = 3, Strategy = BackoffStrategy.Fixed, BaseDelay = TimeSpan.FromSeconds(5), MaxDelay = TimeSpan.FromSeconds(5) }
+        };
+        var jobStore = new InMemoryExecutionJobStore(job);
+        var sut = new ExecutionJobReconciler(jobStore, [backend], new InMemoryProgressStore(), NullLogger<ExecutionJobReconciler>.Instance);
+
+        await sut.ReconcileExecutionJobAsync(job.OperationId);
+
+        var stored = (await jobStore.GetAsync(job.OperationId))!;
+        stored.Status.Should().Be(ExecutionJobStatus.Queued);
+        stored.ArtifactReferences.Should().Contain(committedReceipt);
+        stored.ArtifactReferences.Should().NotContain("https://example.test/uncommitted.geojson");
+    }
+
     [Fact]
     public async Task ReconcileExecutionJob_QueuedRemoteRetryBeforeNextRetryAt_WaitsWithoutBackendCall()
     {
