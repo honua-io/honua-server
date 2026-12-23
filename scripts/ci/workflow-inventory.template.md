@@ -547,7 +547,7 @@ which is why both the run count and exact observed span are recorded.
 | `mcp-client-contract.yml` | MCP Client Contract | path-filtered ready `pull_request` / `push`, daily `schedule` (11:40 UTC) | Exercises every MCP view through pinned published SDK and Inspector clients against the server, checking both content channels and documented inputs. Draft conversion cancels admission; draft PRs skip the contract job. |
 | `flaky-detection.yml` | Flaky Test Detection | daily `schedule` (05:00 UTC), `workflow_dispatch` | Bounded, **incremental** flake hunt (ADR-0037). Each run takes a rotating window of `.github/ci-shards.json` shards (default 6), re-runs each shard's own filter under its own inner budget via `scripts/ci/run-server-test-shard.sh` (default 2 iterations), and reports per-shard flake candidates through `scripts/ci/summarize-flaky-detection.py`. The whole shard set is covered every `ceil(shards / shard_count)` days. Test commands run in dedicated process groups; cancellation cleans up the group and snapshotted descendants, including those that leave the group, with a bounded half-second escalation. Group escalation reaches children forked after the snapshot. Signal handlers are installed before child creation and record cancellation for cleanup outside the active child wait, checked every 0.1 seconds; this also preserves cancellation during startup without reentering the subprocess wait lock. Reports only; it never gates. Also runs the validated issue-backed quarantine in a separate non-gating matrix, without retries or exclusions. |
 | `flake-quarantine.yml` | Publish Flaky Test Quarantine | completed `workflow_run` [CI, PR Gate] | Trusted same-repository publisher: validates raw first/retry TRX and candidate hashes; requires unambiguous identities within selected failed methods (including passing siblings) and all retry rows, files one bot issue per project/method, and maintains at most 25 active issue-backed exclusions expiring within 14 days. Reads one shard artifact per shard: the highest `-attempt-<n>` (unsuffixed names count as attempt 0). A coalescing publisher sweeps the CI and PR Gate run histories and reads artifacts per completed trusted source run, avoiding the repository-wide artifact listing. An overlap watermark preserves old-run reruns and deferred batches; each sweep inspects at most 100 source runs (including empty ones) within the 7-day artifact retention window, reserving twenty percent of slots for the oldest pending runs and the remainder for the newest pending runs so historical migration cannot starve current evidence, rechecks completion/attempt identity after artifact listing, and checkpoints completed run versions so equal-timestamp backlogs advance, with six-hourly scheduled recovery. Never checks out triggering code or executes downloaded artifacts. |
-| `nightly-slow-tier.yml` | Nightly Slow Tier (Emulator) | daily `schedule` (04:00 UTC), `workflow_dispatch` | `--filter "Tier=Slow&Category=Emulator"` on `Honua.Server.Tests` — `[EmulatorTest]` only. LocalStack + Azurite come from `EmulatorFixture` (Testcontainers); Postgres from a service container. Asserts `HONUA_TEST_DB_URL` before dispatch and asserts `--min-passed 1` via `assert-trx-executed.py`. |
+| `nightly-slow-tier.yml` | Nightly Slow Tier (Emulator) | daily `schedule` (04:00 UTC), `workflow_dispatch` | `--filter "Tier=Slow&Category=Emulator"` on `Honua.Server.Tests` — `[EmulatorTest]` only. LocalStack + Azurite come from `EmulatorFixture` (Testcontainers); Postgres from a service container. Asserts `HONUA_TEST_DB_URL` before dispatch and asserts `--min-passed 1 --max-skipped 0` via `assert-trx-executed.py`. |
 | `scale-nightly.yml` | Nightly Scale Tests | daily `schedule` (04:30 UTC), `workflow_dispatch` | Runs all 9 `[ScaleTest]` (`Tier=Slow&Category=Scale`) tests across `scale-postgres` (`PostgresRasterStoreCatalogQueryTests`), `scale-realtime` (`TwoHostFeatureScaleTests` smoke profile), `scale-staged-uploads` (`StagedUploadMemoryTests`, a multi-gigabyte upload in bounded memory), and `scale-multi-instance` (`*ScaleOutTests` + `FeatureServerReplicaScaleTests` against `docker/scale-test/compose.yml` scaled to 3 Honua instances with a seeded Sync-enabled service and recompiled metadata-v2 compat snapshot). Each job enforces `--min-passed` via `assert-trx-executed.py`. |
 | `load-soak-nightly.yml` | Load/Soak Diagnostics | daily `schedule` (11:30 UTC), `workflow_dispatch` | Nightly load/soak diagnostics against trunk source with per-run credentials. Reports regressions between candidates; release qualification stays with `capacity-soak-candidate.yml` (#5314). |
 | `capacity-soak-candidate.yml` | capacity-soak-candidate | `workflow_dispatch`, `workflow_call` | Runs at the manifest candidate source and image, collects complete raw observations, and attests a bounded evidence ZIP. The release checker independently recomputes all eight signals and binds the exact producer attestation. See docs/internal/operations/capacity-soak-runbook.md. |
@@ -2722,28 +2722,6 @@ one runner before and after. On scheduled full run 45038465540 the shard spent
 Every case remains in the same selected PR shard and twice-daily full trunk runs.
 Shard filters, workflow files, required check names and the required aggregate's
 `needs` contract are unchanged.
-
-### MCP LLM smoke credential admission
-
-The advisory full-CI `MCP LLM Smoke Tests` job checks the configured Bedrock role
-before checkout, server setup or SDK builds. Without
-`HONUA_BEDROCK_SMOKE_ROLE_ARN`, PostgreSQL is not started and the job reports an
-explicit skip in its log and summary. With a role, the existing authenticated
-server, SDK smoke command, OIDC credentials and transcript upload remain active.
-The job retains its certification dependency and advisory status.
-
-Run 45159280398/job 137667996720 spent 572 seconds in MCP setup and 22 seconds
-starting PostgreSQL before discovering the smoke script was absent. The previous
-ten-minute cap cancelled post-action cleanup. The 33-minute job limit now gives
-MCP setup 14 minutes, the smoke command six minutes with ten seconds to exit
-before forced termination, and transcript upload two minutes. The smoke step has
-a seven-minute runner limit. The configured-role path reserves four minutes
-outside its step limits for runner and service startup and post-job cleanup.
-With a role and an SDK ref that lacks the smoke script, the job reports the skip
-after checking the SDK manifest. It skips the Python, Honua Server and SDK build
-setup, role assumption and transcript upload. Certification mode still uses the
-SDK certification script. A hosted after-change duration still requires a
-qualifying run.
 
 ### Watchdog startup reconciliation retry
 

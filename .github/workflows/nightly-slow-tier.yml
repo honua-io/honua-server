@@ -112,7 +112,8 @@ jobs:
           python3 scripts/ci/assert-trx-executed.py \
             --label "Nightly Slow Tier (Emulator)" \
             --trx artifacts/test-results/slow-tier-Honua.Server.Tests.trx \
-            --min-passed 1
+            --min-passed 1 \
+            --max-skipped 0
 
       - name: Upload slow-tier results
         if: ${{ always() }}
