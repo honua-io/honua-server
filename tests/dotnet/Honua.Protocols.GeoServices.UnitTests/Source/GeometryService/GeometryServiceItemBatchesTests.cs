@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Protocols.GeoServices.GeometryService.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -50,19 +51,11 @@ public sealed class GeometryServiceItemBatchesTests
 
     [UnitTest]
     [Operation(Operations.Length)]
-    public async Task CancelledBatch_IsNotRepeated()
-    {
-        var runs = 0;
+    public Task CancelledBatch_IsNotRepeated() => FailedBatchIsNotRepeatedAsync(new OperationCanceledException());
 
-        var act = () => GeometryServiceItemBatches.RunAsync<int>(10, static _ => [], _ =>
-        {
-            runs++;
-            throw new OperationCanceledException();
-        });
-
-        await act.Should().ThrowAsync<OperationCanceledException>();
-        runs.Should().Be(1);
-    }
+    [UnitTest]
+    [Operation(Operations.Length)]
+    public Task BatchWithoutADatabase_IsNotRepeated() => FailedBatchIsNotRepeatedAsync(new ServiceUnavailableException());
 
     [UnitTest]
     [Operation(Operations.Length)]
@@ -84,6 +77,21 @@ public sealed class GeometryServiceItemBatchesTests
         var act = () => GeometryServiceItemBatches.RunAsync(2, static _ => [], static _ => Task.FromResult(Array.Empty<int>()));
 
         await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    private static async Task FailedBatchIsNotRepeatedAsync<TException>(TException failure)
+        where TException : Exception
+    {
+        var runs = 0;
+
+        var act = () => GeometryServiceItemBatches.RunAsync<int>(10, static _ => [], _ =>
+        {
+            runs++;
+            throw failure;
+        });
+
+        (await act.Should().ThrowAsync<TException>()).Which.Should().BeSameAs(failure);
+        runs.Should().Be(1);
     }
 
     private Task<int[]> AnswerSizesAsync(IReadOnlyList<byte[]> batch)

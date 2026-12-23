@@ -45,16 +45,18 @@ public sealed class PostgresGeometryPerItemOperationsTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(4326)]
-    [InlineData(2227)]
-    public async Task AreaManyAsync_ReturnsEachSingleResultInInputOrder(int srid)
+    [InlineData(4326, 111_319.4908 * 110_574.3886)]
+    [InlineData(2227, 0.3048006 * 0.3048006)]
+    public async Task AreaManyAsync_ReturnsSquareMetersInInputOrder(int srid, double squareMetersPerSquareUnit)
     {
         var areas = await _service.AreaManyAsync(_squares, srid);
 
-        areas.Should().HaveCount(_squares.Length).And.BeInAscendingOrder();
+        areas.Should().HaveCount(_squares.Length);
         for (var i = 0; i < _squares.Length; i++)
         {
-            areas[i].Should().Be(await _service.AreaAsync(_squares[i], srid));
+            var side = (i + 1) * 0.01;
+            var expected = side * side * squareMetersPerSquareUnit;
+            areas[i].Should().BeApproximately(expected, expected * 1e-3);
         }
     }
 
