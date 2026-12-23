@@ -2975,7 +2975,7 @@ public sealed partial class Wfs20EndpointsTests
             .GetProperty("geometry")
             .GetProperty("coordinates");
 
-        // Check the stored vertex order independently of GeoJSON output normalization.
+        // Check the stored vertex order as well as the one GeoJSON returns.
         var featureId = long.Parse(rid.AsSpan("test.Test_Layer.".Length), System.Globalization.CultureInfo.InvariantCulture);
         var stored = await fixture.GetService<IFeatureReader>().GetAsync(WebAppFixture.TestLayerId, featureId);
         stored.Should().NotBeNull();
@@ -2987,18 +2987,15 @@ public sealed partial class Wfs20EndpointsTests
         storedLine.GetCoordinateN(1).X.Should().BeApproximately(-122.2, 1e-9);
         storedLine.GetCoordinateN(1).Y.Should().BeApproximately(37.2, 1e-9);
 
-        // PostGIS ST_ForcePolygonCCW in the GeoJSON projection can reverse a line.
-        // Require both correct XY pairs without coupling the stride regression to that order.
         coordinates.GetArrayLength().Should().Be(2,
             "a 3D GML posList with 2 vertices must produce a 2-point LineString, not 3");
         var returnedVertices = coordinates.EnumerateArray()
             .Select(coordinate => (X: coordinate[0].GetDouble(), Y: coordinate[1].GetDouble()))
-            .OrderBy(coordinate => coordinate.X)
             .ToArray();
-        returnedVertices[0].X.Should().BeApproximately(-122.2, 1e-9, queryContent);
-        returnedVertices[0].Y.Should().BeApproximately(37.2, 1e-9, queryContent);
-        returnedVertices[1].X.Should().BeApproximately(-122.1, 1e-9, queryContent);
-        returnedVertices[1].Y.Should().BeApproximately(37.1, 1e-9, queryContent);
+        returnedVertices[0].X.Should().BeApproximately(-122.1, 1e-9, queryContent);
+        returnedVertices[0].Y.Should().BeApproximately(37.1, 1e-9, queryContent);
+        returnedVertices[1].X.Should().BeApproximately(-122.2, 1e-9, queryContent);
+        returnedVertices[1].Y.Should().BeApproximately(37.2, 1e-9, queryContent);
     }
 
     private static string?[] ReadGeoJsonFeatureNames(string responseBody)
