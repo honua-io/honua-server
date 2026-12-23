@@ -7,6 +7,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 
 namespace Honua.Server.Tests;
 
@@ -14,8 +15,7 @@ namespace Honua.Server.Tests;
 [Collection("Database.CoreEndpoints")]
 public sealed class ApiExplorerEndpointTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new WebAppFixture()
-        .ConfigureWebHost(builder => builder.UseSetting("HONUA_SERVE_API_DOCS", "true"));
+    private readonly WebAppFixture _fixture = CreateFixture(edrEnabled: false);
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
     public Task DisposeAsync() => _fixture.DisposeAsync();
@@ -44,9 +44,7 @@ public sealed class ApiExplorerEndpointTests : IAsyncLifetime
     [Endpoint("GET /docs")]
     public async Task Docs_WhenEdrIsEnabled_ListsEdrApiDefinition()
     {
-        var fixture = new WebAppFixture().ConfigureWebHost(builder => builder
-            .UseSetting("HONUA_SERVE_API_DOCS", "true")
-            .UseSetting("Capabilities:Experimental:serve.ogc-api-edr:Enabled", "true"));
+        var fixture = CreateFixture(edrEnabled: true);
         try
         {
             await fixture.InitializeAsync();
@@ -57,4 +55,15 @@ public sealed class ApiExplorerEndpointTests : IAsyncLifetime
             await fixture.DisposeAsync();
         }
     }
+
+    // appsettings.Test.json enables every Preview capability; production enables none.
+    private static WebAppFixture CreateFixture(bool edrEnabled) => new WebAppFixture()
+        .ConfigureWebHost(builder => builder
+            .UseSetting("HONUA_SERVE_API_DOCS", "true")
+            .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["Capabilities:Experimental:Enabled"] = "false",
+                    ["Capabilities:Experimental:serve.ogc-api-edr:Enabled"] = edrEnabled.ToString(),
+                })));
 }
