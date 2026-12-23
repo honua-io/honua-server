@@ -324,8 +324,8 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             with self.subTest(job=name, selected=selected, fork=fork, draft=draft, planned=planned):
                 self.assertEqual(self.evaluate_routing(probe, context), expected)
         self.assertEqual(self.jobs["format"]["needs"], "runner-select")
-        self.assertEqual(self.jobs["fast-tests"]["needs"], "runner-select")
-        self.assertEqual(self.jobs["fast-server-tests"]["needs"], ["runner-select", "server-test-producer"])
+        self.assertEqual(self.jobs["fast-tests"]["needs"], ["runner-select", "flake-quarantine"])
+        self.assertEqual(self.jobs["fast-server-tests"]["needs"], ["runner-select", "server-test-producer", "flake-quarantine"])
         self.assertEqual(self.jobs["format"]["if"], DRAFT_FORMAT_ADMISSION)
         self.assertNotIn("if", self.jobs["fast-tests"])
 
@@ -466,9 +466,9 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         self.assertEqual(self.jobs["pr-gate"]["outputs"]["heavy_ready"],
                          "${{ needs.runner-select.outputs.heavy_ready }}")
         self.assertEqual(self.jobs["affected-shard"]["needs"],
-                         ["affected-shards-select", "server-test-producer", "runner-select"])
+                         ["affected-shards-select", "server-test-producer", "runner-select", "flake-quarantine"])
         self.assertEqual(self.jobs["affected-shard-held"]["needs"],
-                         ["affected-shards-select", "pr-gate", "server-test-producer"])
+                         ["affected-shards-select", "pr-gate", "server-test-producer", "flake-quarantine"])
         self.assertEqual(
             self.jobs["affected-shard-held"]["runs-on"],
             "${{ needs.pr-gate.outputs.heavy_ready == 'true' && " + HEAVY_SHARD_RUNNER + " || 'ubuntu-latest' }}",

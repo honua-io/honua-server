@@ -214,50 +214,19 @@ class WorkflowOidcCacheProvenanceTests(unittest.TestCase):
         self.assertIn("steps.trusted-base.outcome == 'success'", select_if)
         self.assertIn("head.repo.full_name == github.repository", select_if)
 
-    def test_alerting_candidate_accepts_only_successful_same_repository_runs(self) -> None:
-        job = load_workflow("alerting-enabled-candidate.yml")["jobs"]["postgres-webhook-e2e"]
-        script = step_by_name(job, "Verify evidence run identity")["run"]
-        repository = "example/server"
-        candidate = "a" * 40
-        accepted = {
-            "repository": {"full_name": repository},
-            "head_repository": {"full_name": repository},
-            "head_sha": candidate,
-            "conclusion": "success",
-            "event": "workflow_dispatch",
-        }
-        cases = [
-            ("dispatched run", "42", accepted, True),
-            ("run id is not a number", "42/jobs", accepted, False),
-            ("fork", "42", {**accepted, "head_repository": {"full_name": "fork/server"}}, False),
-            ("other commit", "42", {**accepted, "head_sha": "b" * 40}, False),
-            ("failed run", "42", {**accepted, "conclusion": "failure"}, False),
-            ("pull request", "42", {**accepted, "event": "pull_request"}, False),
-            ("pull request target", "42", {**accepted, "event": "pull_request_target"}, False),
-        ]
-        for name, run_id, run, expected in cases:
-            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
-                output = Path(directory) / "output"
-                result = subprocess.run(
-                    ["bash", "-c", 'gh() { printf "%s" "$RUN_JSON"; }\n' + script],
-                    env={
-                        "PATH": os.environ["PATH"],
-                        "GITHUB_OUTPUT": str(output),
-                        "GITHUB_REPOSITORY": repository,
-                        "EVIDENCE_RUN_ID": run_id,
-                        "CANDIDATE_SHA": candidate,
-                        "RUN_JSON": json.dumps(run),
-                    },
-                    capture_output=True,
-                    check=False,
-                )
-                self.assertEqual(result.returncode == 0, expected, result.stderr)
-                self.assertEqual(output.exists(), expected)
-
-    def test_alerting_candidate_downloads_from_the_verified_run(self) -> None:
-        job = load_workflow("alerting-enabled-candidate.yml")["jobs"]["postgres-webhook-e2e"]
-        download = step_by_name(job, "Download exact-candidate hosted evidence")
-        self.assertEqual((download.get("with") or {}).get("run-id"), "${{ steps.evidence_run.outputs.run_id }}")
+    def test_alerting_candidate_runs_e2e_directly_without_cross_run_download(self) -> None:
+        workflow = load_workflow("alerting-enabled-candidate.yml")
+        job = workflow["jobs"]["postgres-webhook-e2e"]
+        uses = [str(step.get("uses") or "") for step in job["steps"]]
+        self.assertFalse(any(item.startswith("actions/download-artifact@") for item in uses))
+        triggers = workflow.get("on") or workflow.get(True)
+        self.assertNotIn("evidence_run_id", (triggers["workflow_dispatch"].get("inputs") or {}))
+        run_step = step_by_name(job, "Run enabled Postgres webhook E2E tests")
+        self.assertIn("AlertWebhookDeliveryE2eTests", str(run_step.get("run") or ""))
+        verify_step = step_by_name(job, "Verify every selected test executed and passed")
+        self.assertIn("validate_trx", str(verify_step.get("run") or ""))
+        setup_dotnet = step_by_name(job, "Setup .NET")
+        self.assertEqual((setup_dotnet.get("with") or {}).get("nuget-cache-read-only"), True)
 
 
 if __name__ == "__main__":

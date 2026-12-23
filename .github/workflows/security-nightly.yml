@@ -832,17 +832,26 @@ jobs:
         with:
           pattern: release-image-security-*
           path: release-sarif
-        continue-on-error: true
       - name: Merge per-platform release SARIF documents
         run: |
           set -euo pipefail
           mkdir -p release-sarif
+          merged_count=0
           for arch in amd64 arm64; do
+            out="release-image-${arch}.sarif"
             python3 scripts/security/merge_sarif.py \
               --input-dir release-sarif \
               --pattern "release-image-*-${arch}-*.sarif" \
-              --output "release-image-${arch}.sarif"
+              --output "$out" \
+              --allow-empty
+            if [[ -s "$out" ]]; then
+              merged_count=$((merged_count + 1))
+            fi
           done
+          if [[ "$merged_count" -eq 0 ]]; then
+            echo "No release image SARIF documents were merged for expected targets." >&2
+            exit 1
+          fi
       - name: Upload amd64 release image SARIF to GitHub Code Scanning
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always() && hashFiles('release-image-amd64.sarif') != ''
