@@ -65,6 +65,30 @@ public sealed class PostgresJobClaimContentionTests(DatabaseFixtureAdapter datab
         (await harness.Queue.TryClaimAsync("worker-late")).Should().BeNull();
     }
 
+    [IntegrationTest]
+    public async Task TryClaimAsync_JobNeedsNewerContract_StaysQueuedAndDoesNotBlockSupportedJobs()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var newer = CreateQueuedJob($"newer-{Guid.NewGuid():N}");
+        newer = newer with
+        {
+            Spec = newer.Spec with { ContractVersion = ExecutionWorkerLaunch.MaxSupportedContractVersion + 1 }
+        };
+        var supported = CreateQueuedJob($"supported-{Guid.NewGuid():N}");
+        foreach (var job in new[] { newer, supported })
+        {
+            (await harness.JobStore.TryCreateAsync(job)).Should().BeTrue();
+            await harness.Queue.EnqueueAsync(job.OperationId);
+        }
+
+        (await harness.Queue.TryClaimAsync("worker-1")).Should().Be(supported.OperationId);
+        (await harness.Queue.TryClaimAsync("worker-2")).Should().BeNull();
+
+        var stored = await harness.JobStore.GetAsync(newer.OperationId);
+        stored!.Status.Should().Be(ExecutionJobStatus.Queued);
+        stored.AttemptCount.Should().Be(0);
+    }
+
     // The same invariant at queue scale: many workers draining a contested queue must
     // partition it, never duplicate it. This is the case that catches a claim that is
     // atomic for one row but loses its guarantee when workers skip each other's locked rows.

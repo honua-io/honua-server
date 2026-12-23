@@ -52,6 +52,14 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
             """;
     }
 
+    // A job from a newer release stays queued for a worker of that release. Any other value is claimed, so that a job
+    // nobody can read is still failed.
+    private static readonly string _supportedContractVersion = $$"""
+        CASE WHEN record -> 'spec' ->> 'contractVersion' ~ '^[0-9]{1,9}$'
+             THEN (record -> 'spec' ->> 'contractVersion')::integer <= {{ExecutionWorkerLaunch.MaxSupportedContractVersion}}
+             ELSE true END
+        """;
+
     // One statement selects, locks and advances the job, so two workers cannot both take it and
     // a claim cannot be left half applied. Equality on one runtime profile reads the claimable
     // index in claim order for that profile only.
@@ -62,6 +70,7 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
                 WHERE status = '{nameof(ExecutionJobStatus.Queued)}' AND queue_visible_at <= now()
                   AND {runtimeProfilePredicate}
                   AND (@kinds::text[] IS NULL OR kind = ANY (@kinds))
+                  AND {_supportedContractVersion}
                 ORDER BY queue_priority, queue_visible_at, operation_id
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED)
