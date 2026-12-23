@@ -2789,6 +2789,7 @@ internal sealed partial class FeatureServerQueryHandler(
             });
         }
 
+        var stringSumFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var statistic in statistics)
         {
             var source = SourceField(statistic.OnStatisticField);
@@ -2797,6 +2798,8 @@ internal sealed partial class FeatureServerQueryHandler(
                 StatisticType.Count => rows.Any(row => row.TryGetValue(statistic.OutStatisticFieldName, out var value)
                     && value != null && Convert.ToDecimal(value, CultureInfo.InvariantCulture) > int.MaxValue)
                     ? MetadataV2FieldType.BigInteger : MetadataV2FieldType.Integer,
+                StatisticType.Sum when source.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger =>
+                    ResolveIntegralSumFieldType(rows, statistic.OutStatisticFieldName, stringSumFields),
                 StatisticType.Sum or StatisticType.Avg or StatisticType.Stddev or StatisticType.Var => MetadataV2FieldType.Double,
                 _ => source.Type
             };
@@ -2823,7 +2826,12 @@ internal sealed partial class FeatureServerQueryHandler(
         var features = rows.Select(row =>
         {
             var attributes = row.Where(pair => fieldIndices.ContainsKey(pair.Key))
-                .ToDictionary(pair => pair.Key, pair => GeoServicesAttributeValue(pair.Value), StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(
+                    pair => pair.Key,
+                    pair => stringSumFields.Contains(pair.Key) && pair.Value is not null
+                        ? Convert.ToString(pair.Value, CultureInfo.InvariantCulture)
+                        : GeoServicesAttributeValue(pair.Value),
+                    StringComparer.OrdinalIgnoreCase);
             GeoServicesFieldConventions.CoerceDateAttributes(attributes, dateFields);
             return new GeoServicesFeature { Attributes = attributes, IncludeGeometry = false };
         }).ToArray();
@@ -2846,6 +2854,47 @@ internal sealed partial class FeatureServerQueryHandler(
                 fields.Add(field);
             }
         }
+    }
+
+    private const decimal MaxExactDoubleInteger = 9_007_199_254_740_992m;
+
+    private static MetadataV2FieldType ResolveIntegralSumFieldType(
+        IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
+        string fieldName,
+        HashSet<string> stringSumFields)
+    {
+        var exceedsSafeDouble = false;
+        var exceedsInt64 = false;
+        foreach (var row in rows)
+        {
+            if (!row.TryGetValue(fieldName, out var value) || value is null)
+            {
+                continue;
+            }
+
+            var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+            if (number != decimal.Truncate(number))
+            {
+                return MetadataV2FieldType.Double;
+            }
+
+            if (number is < long.MinValue or > long.MaxValue)
+            {
+                exceedsInt64 = true;
+            }
+            else if (Math.Abs(number) > MaxExactDoubleInteger)
+            {
+                exceedsSafeDouble = true;
+            }
+        }
+
+        if (exceedsInt64)
+        {
+            stringSumFields.Add(fieldName);
+            return MetadataV2FieldType.String;
+        }
+
+        return exceedsSafeDouble ? MetadataV2FieldType.BigInteger : MetadataV2FieldType.Double;
     }
 
     // Statistics rows and ordinary feature rows share one GSR projection. The

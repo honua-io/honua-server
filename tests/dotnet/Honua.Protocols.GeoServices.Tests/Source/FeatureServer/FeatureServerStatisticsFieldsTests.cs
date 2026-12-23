@@ -50,6 +50,26 @@ public sealed class FeatureServerStatisticsFieldsTests(FeatureServerStatisticsFi
         payload.GetProperty("features")[0].TryGetProperty("geometry", out _).Should().BeFalse();
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    public async Task Statistics_BigIntegerSumAboveDoublePrecision_MatchesExactSqlSum()
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var sqlCommand = connection.CreateCommand();
+        sqlCommand.CommandText = "SELECT SUM((attributes->>'big_amount')::bigint) FROM features WHERE layer_id = 0;";
+        var expectedSum = Convert.ToInt64(await sqlCommand.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+
+        const string statistics = """[{"statisticType":"sum","onStatisticField":"big_amount","outStatisticFieldName":"big_total"}]""";
+        using var result = await QueryAsync(serviceQuery: false, statistics, "1=1");
+        var payload = Payload(result, serviceQuery: false);
+
+        AssertFields(payload, ("big_total", "esriFieldTypeBigInteger"));
+        var raw = payload.GetProperty("features")[0].GetProperty("attributes").GetProperty("big_total");
+        raw.GetInt64().Should().Be(expectedSum);
+        raw.GetRawText().Should().Be("9007199254740993");
+    }
+
     [IntegrationTheory]
     [InlineData(false, false)]
     [InlineData(true, false)]
@@ -329,6 +349,28 @@ public sealed class FeatureServerStatisticsResponseTests
         response.Fields.Should().ContainSingle().Which.Type.Should().Be("esriFieldTypeBigInteger");
         response.Features.Should().ContainSingle().Which.Attributes["n"].Should().Be(count);
     }
+
+    [UnitTest]
+    public void Statistics_BigIntegerSumAboveDoublePrecision_UsesBigIntegerOrStringWithoutRounding()
+    {
+        var resource = new MetadataV2Object
+        {
+            SchemaFields = [new MetadataV2Field { Name = "amount", Type = MetadataV2FieldType.BigInteger }]
+        };
+        const long beyondSafeDouble = 9_007_199_254_740_993L;
+        var int64Response = FeatureServerQueryHandler.BuildStatisticsResponse(resource,
+            [new StatisticDefinition { StatisticType = StatisticType.Sum, OnStatisticField = "amount", OutStatisticFieldName = "total" }],
+            null, [new Dictionary<string, object?> { ["total"] = beyondSafeDouble }], false);
+        int64Response.Fields.Should().ContainSingle().Which.Type.Should().Be("esriFieldTypeBigInteger");
+        int64Response.Features.Should().ContainSingle().Which.Attributes["total"].Should().Be(beyondSafeDouble);
+
+        const decimal beyondInt64 = 18_446_744_073_709_551_614m;
+        var wideResponse = FeatureServerQueryHandler.BuildStatisticsResponse(resource,
+            [new StatisticDefinition { StatisticType = StatisticType.Sum, OnStatisticField = "amount", OutStatisticFieldName = "total" }],
+            null, [new Dictionary<string, object?> { ["total"] = beyondInt64 }], false);
+        wideResponse.Fields.Should().ContainSingle().Which.Type.Should().Be("esriFieldTypeString");
+        wideResponse.Features.Should().ContainSingle().Which.Attributes["total"].Should().Be("18446744073709551614");
+    }
 }
 
 public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
@@ -355,12 +397,21 @@ public sealed class FeatureServerStatisticsFieldsFixture : IAsyncLifetime
             Hidden = true,
             Nullable = true
         });
+        App.UpdateV2ResourceSchemaField(0, new MetadataV2Field
+        {
+            Name = "big_amount",
+            Type = MetadataV2FieldType.BigInteger,
+            Nullable = true
+        });
         await App.InsertFeatureAsync(0, "statistics-null-input");
         await using var connection = await App.Postgres.GetConnectionAsync(App.CurrentSchema!);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO features (layer_id, geometry, attributes)
-            VALUES (0, NULL, '{"name":"statistics-date-input","timestamp":"2024-01-02T03:04:05Z"}');
+            VALUES
+              (0, NULL, '{"name":"statistics-date-input","timestamp":"2024-01-02T03:04:05Z"}'),
+              (0, NULL, '{"name":"statistics-big-sum-1","big_amount":9007199254740992}'),
+              (0, NULL, '{"name":"statistics-big-sum-2","big_amount":1}');
             """;
         await command.ExecuteNonQueryAsync();
     }
