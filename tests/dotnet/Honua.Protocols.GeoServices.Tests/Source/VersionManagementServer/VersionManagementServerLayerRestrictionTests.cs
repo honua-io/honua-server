@@ -145,6 +145,38 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
         RemainingOf(second).Should().Be(0, second);
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/restoreRows")]
+    public async Task VersionWrites_LayerDoesNotAllowUpdates_AreRefused()
+    {
+        ChangeServiceLayers(static layer => layer with { Capabilities = ["Query"] });
+
+        var resolved = await ResolveAsync(Resolution(_shownId, 0));
+        var restored = await PostAsync(
+            $"versions/{_version}/restoreRows", ("rows", $"[{{\"layerId\":0,\"objectId\":{_shownId}}}]"), ("f", "json"));
+
+        ErrorCodeOf(resolved).Should().Be(403, resolved);
+        ErrorCodeOf(restored).Should().Be(403, restored);
+        (await InspectAsync()).Should().Contain(ShownName);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
+    public async Task ResolveConflicts_OnlyTheFilteredLayerAllowsUpdates_GoesThroughThatLayer()
+    {
+        PublishAsTwoFilteredLayers();
+        ChangeServiceLayers(static layer => layer.LayerIndex == 0
+            ? layer with { PermanentFilter = null, Capabilities = ["Query"] }
+            : layer);
+
+        var outsideTheFilter = await PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_shownId)), ("f", "json"));
+        var insideTheFilter = await PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_hiddenId)), ("f", "json"));
+
+        ErrorCodeOf(outsideTheFilter).Should().Be(403, outsideTheFilter);
+        RemainingOf(insideTheFilter).Should().Be(0, insideTheFilter);
+    }
+
     private void PublishAsTwoFilteredLayers()
     {
         var service = _fixture.GetCurrentV2GraphSnapshot().Index.ServicesByName[ServiceId].Metadata.Id;
