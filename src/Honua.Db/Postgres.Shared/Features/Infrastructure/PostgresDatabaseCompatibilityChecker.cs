@@ -133,11 +133,6 @@ internal sealed partial class PostgresDatabaseCompatibilityChecker : IDatabaseCo
         {
             throw;
         }
-        catch (DatabaseUpgradeNotSupportedException ex)
-        {
-            LogCompatibilityCheckFailed(_logger, ex.Message, ex);
-            return DatabaseCompatibilityResult.Incompatible(ex.Message, error: ex);
-        }
         // Intentionally generic: this is a startup compatibility probe; any failure must be reported
         // to the caller as a result rather than crashing startup. A transient availability failure
         // (connection-slot exhaustion, timeout, socket failure) says nothing about the PostGIS install
@@ -145,21 +140,32 @@ internal sealed partial class PostgresDatabaseCompatibilityChecker : IDatabaseCo
         // (permissions, unexpected catalog shape) stays Incompatible.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Name the cause class. Only incompatible-database is fatal; a
-            // connection that could not be borrowed, a refused endpoint, rejected credentials or any
-            // other availability failure degrades startup instead of reporting an incompatible database.
-            var causeClass = PostgresPreflightFailureClassifier.Classify(ex);
-            if (DatabasePreflightCauseClasses.IsDegradable(causeClass))
-            {
-                var failureClass = PostgresPreflightFailureClassifier.Describe(ex);
-                LogCompatibilityCheckUnavailable(_logger, causeClass, failureClass, ex);
-                return DatabaseCompatibilityResult.Unavailable(failureClass, ex, causeClass);
-            }
-
-            const string errorMessage = "Database compatibility check failed (incompatible-database).";
-            LogCompatibilityCheckFailed(_logger, ex.Message, ex);
-            return DatabaseCompatibilityResult.Incompatible(errorMessage, error: ex);
+            return ReportFailure(ex);
         }
+    }
+
+    private DatabaseCompatibilityResult ReportFailure(Exception ex)
+    {
+        if (ex is DatabaseUpgradeNotSupportedException)
+        {
+            LogCompatibilityCheckFailed(_logger, ex.Message, ex);
+            return DatabaseCompatibilityResult.Incompatible(ex.Message, error: ex);
+        }
+
+        // Name the cause class. Only incompatible-database is fatal; a
+        // connection that could not be borrowed, a refused endpoint, rejected credentials or any
+        // other availability failure degrades startup instead of reporting an incompatible database.
+        var causeClass = PostgresPreflightFailureClassifier.Classify(ex);
+        if (DatabasePreflightCauseClasses.IsDegradable(causeClass))
+        {
+            var failureClass = PostgresPreflightFailureClassifier.Describe(ex);
+            LogCompatibilityCheckUnavailable(_logger, causeClass, failureClass, ex);
+            return DatabaseCompatibilityResult.Unavailable(failureClass, ex, causeClass);
+        }
+
+        const string errorMessage = "Database compatibility check failed (incompatible-database).";
+        LogCompatibilityCheckFailed(_logger, ex.Message, ex);
+        return DatabaseCompatibilityResult.Incompatible(errorMessage, error: ex);
     }
 
     private async ValueTask<NpgsqlConnection> CreateConnectionAsync(

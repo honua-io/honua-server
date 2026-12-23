@@ -66,11 +66,28 @@ public sealed partial class DatabaseMigrationTests
     }
 
     [IntegrationTheory]
-    [InlineData(new string[0], true)]
-    [InlineData(new[] { "Honua.Postgres.Migrations.001_CreateRasterTables.sql" }, true)]
-    [InlineData(new[] { "Honua.Server.Migrations.001_CreateHonuaSchema.sql" }, false)]
+    [InlineData]
+    [InlineData("Honua.Postgres.Migrations.001_CreateRasterTables.sql")]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Preflight_ReportsAnUnsupportedUpgradeOnlyForAnOlderHonuaDatabase(string[] journal, bool isCompatible)
+    public async Task Preflight_DatabaseWithoutApplicationMigrations_IsCompatible(params string[] journal)
+    {
+        var result = await CheckDatabaseWithJournalAsync(journal);
+
+        result.IsCompatible.Should().BeTrue(result.ErrorMessage);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Preflight_OlderHonuaDatabase_ReportsAnUnsupportedUpgrade()
+    {
+        var result = await CheckDatabaseWithJournalAsync("Honua.Server.Migrations.001_CreateHonuaSchema.sql");
+
+        result.IsCompatible.Should().BeFalse();
+        result.IsTransientFailure.Should().BeFalse();
+        result.Error.Should().BeOfType<DatabaseUpgradeNotSupportedException>();
+    }
+
+    private async Task<DatabaseCompatibilityResult> CheckDatabaseWithJournalAsync(params string[] journal)
     {
         await using var connection = new Npgsql.NpgsqlConnection(_connectionString);
         await connection.OpenAsync();
@@ -84,11 +101,7 @@ public sealed partial class DatabaseMigrationTests
         var checker = new PostgresDatabaseCompatibilityChecker(
             NullLogger<PostgresDatabaseCompatibilityChecker>.Instance, verifyUpgradeSupported: UpgradeFloor.VerifyAsync);
 
-        var result = await checker.CheckCompatibilityAsync(_connectionString);
-
-        result.IsCompatible.Should().Be(isCompatible, result.ErrorMessage);
-        result.IsTransientFailure.Should().BeFalse();
-        (result.Error is DatabaseUpgradeNotSupportedException).Should().Be(!isCompatible);
+        return await checker.CheckCompatibilityAsync(_connectionString);
     }
 
     // The certified installation applies reviewed contract migrations without an approval, so only the
