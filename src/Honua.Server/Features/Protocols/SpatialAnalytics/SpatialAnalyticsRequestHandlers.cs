@@ -10,6 +10,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
@@ -17,7 +18,6 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.SpatialAnalytics.Abstractions;
 using Honua.Core.Features.SpatialAnalytics.Domain;
 using Honua.Core.Features.Validation.Abstractions;
-using Honua.Core.Serialization;
 using Honua.Protocols.GeoServices;
 using Honua.Infrastructure.Analytics;
 using Honua.Infrastructure.Authentication;
@@ -120,83 +120,14 @@ internal static partial class SpatialAnalyticsRequestHandlers
         return true;
     }
 
-    private static bool TryParseOutStatisticsJson(
+    internal static bool TryParseOutStatisticsJson(
         string json, out ImmutableArray<StatisticDefinition> outStats, out string? error)
-    {
-        outStats = ImmutableArray<StatisticDefinition>.Empty;
-        error = null;
-
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-
-            if (root.ValueKind != JsonValueKind.Array)
-            {
-                error = "outStatistics must be a JSON array.";
-                return false;
-            }
-
-            var builder = ImmutableArray.CreateBuilder<StatisticDefinition>();
-            foreach (var element in root.EnumerateArray())
-            {
-                if (element.ValueKind != JsonValueKind.Object)
-                {
-                    error = "Each outStatistics entry must be a JSON object.";
-                    return false;
-                }
-
-                // Fields must be JSON strings — JsonElement.GetString() throws
-                // InvalidOperationException for numeric/boolean/object tokens,
-                // so syntactically valid JSON with the wrong value kind would
-                // otherwise surface as a 500 instead of a 400.
-                var statTypeProp = JsonElementHelpers.ReadStringProperty(element, "statisticType");
-                var onFieldProp = JsonElementHelpers.ReadStringProperty(element, "onStatisticField");
-                var outFieldProp = JsonElementHelpers.ReadStringProperty(element, "outStatisticFieldName");
-                var (statisticType, onField, outFieldName) = (statTypeProp.Value, onFieldProp.Value, outFieldProp.Value);
-                if (!statTypeProp.IsValid || !onFieldProp.IsValid || !outFieldProp.IsValid)
-                {
-                    error = "Each outStatistics entry requires statisticType, onStatisticField, and outStatisticFieldName.";
-                    return false;
-                }
-
-                if (string.IsNullOrWhiteSpace(statisticType) ||
-                    string.IsNullOrWhiteSpace(onField) ||
-                    string.IsNullOrWhiteSpace(outFieldName))
-                {
-                    error = "Each outStatistics entry requires statisticType, onStatisticField, and outStatisticFieldName.";
-                    return false;
-                }
-
-                if (!IsValidAnalyticsFieldName(onField!) || !IsValidAnalyticsFieldName(outFieldName!))
-                {
-                    error = "Each outStatistics field name must be a valid identifier.";
-                    return false;
-                }
-
-                if (StatisticTypeParser.TryParse(statisticType) is not { } parsedType)
-                {
-                    error = $"Unsupported statisticType: {LogValueRedactor.SanitizeForLog(statisticType, 64)}.";
-                    return false;
-                }
-
-                builder.Add(new StatisticDefinition
-                {
-                    StatisticType = parsedType,
-                    OnStatisticField = onField,
-                    OutStatisticFieldName = outFieldName
-                });
-            }
-
-            outStats = builder.ToImmutable();
-            return true;
-        }
-        catch (JsonException)
-        {
-            error = "outStatistics is not valid JSON.";
-            return false;
-        }
-    }
+        => OutStatisticsJsonParser.TryParse(
+            json,
+            out outStats,
+            out error,
+            validateOnStatisticField: IsValidAnalyticsFieldName,
+            validateOutStatisticFieldName: IsValidAnalyticsFieldName);
 
     private static string? GetValueString(IReadOnlyDictionary<string, StringValues> values, string key)
         => values.TryGetValue(key, out var raw) ? raw.ToString() : null;
