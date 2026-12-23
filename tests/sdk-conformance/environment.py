@@ -67,6 +67,12 @@ def candidate_reference(candidate: str) -> str:
     return reference
 
 
+def server_image(tier: str, candidate: str) -> str:
+    if tier == "candidate" and not candidate:
+        raise StartError("the tier candidate needs the digest of a candidate server image")
+    return candidate_reference(candidate) if candidate else locked_images()["serverImage"]
+
+
 def server_settings(public_url: str, api_key: str, database_host: str) -> dict[str, str]:
     return {
         "ConnectionStrings__DefaultConnection": (
@@ -225,7 +231,7 @@ class ConformanceEnvironment:
         return path
 
     def start(self, tier: str, candidate_image: str, server_port: int) -> None:
-        image = candidate_reference(candidate_image) if candidate_image else locked_images()["serverImage"]
+        image = server_image(tier, candidate_image)
         addresses = Addresses(server_port)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(f"::add-mask::{self.api_key}")

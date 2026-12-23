@@ -19,7 +19,7 @@ sys.path.insert(0, str(SUITE_DIR))
 
 import environment  # noqa: E402
 from environment import (  # noqa: E402
-    Addresses, ConformanceEnvironment, StartError, candidate_reference, locked_images)
+    Addresses, ConformanceEnvironment, StartError, candidate_reference, locked_images, server_image)
 
 DIGEST = "sha256:" + "a" * 64
 VERIFY_ACTION = SUITE_DIR.parents[1] / ".github/actions/sdk-conformance/verify/action.yml"
@@ -46,6 +46,13 @@ class EnvironmentTests(unittest.TestCase):
         for candidate in ("ghcr.io/honua-io/honua-server:latest", DIGEST[:-1], DIGEST + "\n", f"--privileged@{DIGEST}"):
             with self.subTest(candidate=candidate), self.assertRaises(StartError):
                 candidate_reference(candidate)
+
+    def test_the_tier_candidate_never_falls_back_to_the_locked_image(self):
+        with self.assertRaisesRegex(StartError, "needs the digest of a candidate"):
+            server_image("candidate", "")
+        for tier in ("pr", "nightly", "candidate"):
+            self.assertEqual(server_image(tier, DIGEST), candidate_reference(DIGEST))
+        self.assertEqual([server_image(tier, "") for tier in ("pr", "nightly")], [locked_images()["serverImage"]] * 2)
 
     def test_the_lock_names_both_images_and_the_origin_of_the_server_image(self):
         self.assertEqual(set(locked_images()), {"serverImage", "serverBuildDate", "serverSourceCommit", "databaseImage"})

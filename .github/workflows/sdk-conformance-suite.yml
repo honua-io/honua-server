@@ -65,6 +65,12 @@ jobs:
       - name: Test the environment script
         run: python3 -m unittest discover -s tests/sdk-conformance -p test_environment.py -v
 
+      - name: Test the pin drift check
+        run: python3 -m unittest discover -s tests/sdk-conformance -p test_pin_drift.py -v
+
+      - name: Test the nightly gate
+        run: python3 -m unittest discover -s tests/sdk-conformance -p test_nightly_gate.py -v
+
   seed:
     name: Seed and answer key
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}

@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from itertools import accumulate
 from typing import Any, Iterator, NamedTuple
 
 from assertions import applies, parameter_combinations
@@ -78,3 +80,17 @@ def cases_for(suite: Suite, sdk: str) -> Iterator[Case]:
 def is_required(case: Case, tier: str) -> bool:
     """A later tier also runs everything the earlier ones do."""
     return TIERS.index(case.tier) <= TIERS.index(tier)
+
+
+def required_counts(suite: Suite, sdk: str) -> dict[str, int]:
+    """How many combinations the SDK runs at each tier, those of the earlier tiers included."""
+    added = Counter(case.tier for case in cases_for(suite, sdk))
+    return dict(zip(TIERS, accumulate(added[tier] for tier in TIERS)))
+
+
+def count_problems(suite: Suite) -> Iterator[str]:
+    """Where a change to the scenario list altered what an SDK has to run and nobody confirmed it in sdks.v1.json."""
+    for sdk, support in suite.sdks.items():
+        counts = required_counts(suite, sdk)
+        if support["requiredCases"] != counts:
+            yield f"sdks.v1.json requires {support['requiredCases']} cases of {sdk}, but the scenario list gives {counts}"

@@ -17,8 +17,9 @@ import unittest
 SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
-from cases import READ_PATH_PARAMETERS, SDKS, Suite, cases_for, is_required  # noqa: E402
-from check_results import Exam, gap_list_problems, not_provided, read  # noqa: E402
+from cases import (  # noqa: E402
+    READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
+from check_results import Exam, gap_list_problems, not_provided, repository_suite  # noqa: E402
 
 TODAY = date(2030, 3, 15)
 ANSWER_KEY = {"layers": {"points": {"count": 7}}}
@@ -39,11 +40,20 @@ SUPPORT = {
     "js": {"readPaths": {"rest": [], "odata": []}, "http2Transports": []},
     "python": {"readPaths": {"rest": [], "odata": []}, "http2Transports": ["odata"]},
 }
-SUITE = Suite(SCENARIOS, SUPPORT, [])
+
+
+def suite_of(scenarios, support=SUPPORT, gaps=()):
+    """A suite whose required counts agree with its scenario list."""
+    uncounted = Suite(scenarios, support, list(gaps))
+    counted = {sdk: {**entry, "requiredCases": required_counts(uncounted, sdk)} for sdk, entry in support.items()}
+    return uncounted._replace(sdks=counted)
+
+
+SUITE = suite_of(SCENARIOS)
 
 
 def passing_run(tier="pr"):
-    return {"sdk": "js", "suiteVersion": "1.0.0", "results": [
+    return {"sdk": "js", "suiteVersion": "1.0.0", "packageVersion": "1.2.3", "results": [
         {"scenario": case.scenario["id"], "transport": case.transport, "parameters": case.parameters,
          "status": "passed", "observations": {"rowCount": 7}, "durationSeconds": 0.5}
         for case in cases_for(SUITE, "js") if is_required(case, tier)]}
@@ -127,6 +137,22 @@ class CheckResultsTests(unittest.TestCase):
         self.assert_one_problem(check({**passing_run(), "sdk": "python"}), "are for python")
         self.assert_one_problem(check({**passing_run(), "suiteVersion": "0.9.0"}), "suite version 0.9.0")
 
+    def test_a_candidate_run_names_the_published_package(self):
+        for tier in ("pr", "nightly", "candidate"):
+            run = passing_run(tier)
+            del run["packageVersion"]
+            if tier == "candidate":
+                self.assert_one_problem(check(run, tier=tier), "published package version")
+            else:
+                self.assertEqual(check(run, tier=tier), [])
+
+    def test_a_required_count_that_disagrees_with_the_scenario_list_fails(self):
+        self.assertEqual(SUITE.sdks["js"]["requiredCases"], {"pr": 4, "nightly": 5, "candidate": 6})
+        shorter = copy.deepcopy(SCENARIOS)
+        del shorter["scenarios"][1]
+        problems = Exam(SUITE._replace(scenarios=shorter), "js", "pr", ANSWER_KEY, TODAY).problems_in(self.without("W01"))
+        self.assert_one_problem(problems, "requires {'pr': 4", "the scenario list gives {'pr': 3")
+
     def test_a_current_gap_covers_a_missing_skipped_or_failed_scenario(self):
         for run in (self.without("W01"), self.with_result(status="skipped"), self.with_result(observations={"rowCount": 0})):
             self.assertEqual(check(run, [gap()]), [])
@@ -175,21 +201,21 @@ class CheckResultsTests(unittest.TestCase):
         result = {"scenario": "R01", "transport": "rest", "parameters": {"size": True}, "status": "passed",
                   "observations": {"rowCount": 7}, "durationSeconds": 0}
         run = {"sdk": "python", "suiteVersion": "1.0.0", "results": [result]}
-        problems = Exam(Suite(scenarios, SUPPORT, []), "python", "pr", ANSWER_KEY, TODAY).problems_in(run)
+        problems = Exam(suite_of(scenarios), "python", "pr", ANSWER_KEY, TODAY).problems_in(run)
         self.assertIn("does not apply to python", problems[0])
 
     def test_only_what_the_sdk_supports_applies(self):
         scenarios = copy.deepcopy(SCENARIOS)
         scenarios["scenarios"][0]["parameters"] = {"path": ["read", "download"], "source": ["live", "file"], "size": [5]}
         support = {"js": {"readPaths": {"rest": ["read", "live"], "odata": ["download"]}, "http2Transports": []}}
-        applied = [(case.transport, case.parameters) for case in cases_for(Suite(scenarios, support, []), "js")
+        applied = [(case.transport, case.parameters) for case in cases_for(suite_of(scenarios, support), "js")
                    if case.scenario["id"] == "R01"]
         self.assertEqual(applied, [("rest", {"path": "read", "source": "live", "size": 5})])
 
     def test_an_excepted_combination_applies_to_no_sdk(self):
         scenarios = copy.deepcopy(SCENARIOS)
         scenarios["scenarios"][0]["exceptions"] = [{"when": {"transport": "odata", "size": 5}, "reason": "no pages"}]
-        suite = Suite(scenarios, SUPPORT, [])
+        suite = suite_of(scenarios)
         for sdk in ("js", "python"):
             self.assertEqual(
                 [(case.transport, case.parameters["size"]) for case in cases_for(suite, sdk) if case.scenario["id"] == "R01"],
@@ -204,7 +230,7 @@ class CheckResultsTests(unittest.TestCase):
             if result["scenario"] == "R01" and result["transport"] == "rest"]}
 
         def check_python(*gaps):
-            suite = Suite(scenarios, SUPPORT, list(gaps))
+            suite = suite_of(scenarios, gaps=gaps)
             return Exam(suite, "python", "pr", ANSWER_KEY, TODAY).problems_in(run)
 
         self.assert_one_problem(check_python(), "R01 on odata with size=5 has no result", "does not provide fault-proxy")
@@ -216,13 +242,14 @@ class CheckResultsTests(unittest.TestCase):
 class RepositoryFilesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.scenarios = read(SUITE_DIR / "scenarios.v1.json")
-        cls.suite = Suite(
-            cls.scenarios, read(SUITE_DIR / "sdks.v1.json", "sdks.schema.json")["sdks"],
-            read(SUITE_DIR / "gaps.v1.json", "gaps.schema.json")["gaps"])
+        cls.suite = repository_suite()
+        cls.scenarios = cls.suite.scenarios
 
     def test_the_gap_list_is_valid(self):
         self.assertEqual(list(gap_list_problems(self.suite, datetime.now(timezone.utc).date())), [])
+
+    def test_the_required_counts_agree_with_the_scenario_list(self):
+        self.assertEqual(list(count_problems(self.suite)), [])
 
     def test_every_harness_limit_is_a_listed_gap(self):
         limits = {(sdk, case.scenario["id"], case.transport) for sdk in SDKS

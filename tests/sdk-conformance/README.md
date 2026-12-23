@@ -14,6 +14,7 @@ Honua API.
 | `faults/proxy.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
 | `faults/second_origin.py` | A second origin that records what it receives |
 | `cases.py` | The combinations each SDK runs at each tier |
+| `nightly_gate.py`, `pin_drift.py` | Watch the nightly runs and the pins of the SDK repositories |
 | `check_results.py` | Decides whether an SDK's results are complete and green |
 | `results.schema.json` | The results file that every SDK runner writes |
 | `sdks.v1.json`, `sdks.schema.json` | The transports each SDK supports, and its read paths on each |
@@ -68,6 +69,40 @@ Hash formats, all SHA-256 over UTF-8 text in lower-case hexadecimal:
   `objectid|globalid|name|status|amount`, with `globalid` in lower case.
 
 Values that can exceed 2^53, and decimal sums, are strings in `expected.json`.
+
+## Tiers
+
+| Tier | When it runs | Scenarios | Server image | SDK |
+|---|---|---|---|---|
+| `pr` | Every pull request of an SDK repository | All but the slowest and those that need a live stream | `server.lock.json` | The commit |
+| `nightly` | Every night on the default branch | All that apply | `server.lock.json` | The commit |
+| `candidate` | On a release candidate | All that apply | The candidate digest, which is required | The published package |
+
+A nightly failure has to stop the next pull request. The required job of an SDK repository therefore has this step, and
+the permission `actions: read`:
+
+```yaml
+- uses: honua-io/honua-server/.github/actions/sdk-conformance/nightly-gate@<commit>
+  with:
+    workflow: conformance-nightly.yml
+```
+
+It fails when the last nightly run on the default branch is red, older than three days or missing. To repair a red
+nightly run, dispatch the nightly workflow on the branch of the pull request: a success on its head commit opens the gate.
+Add the step only after the nightly workflow has succeeded once.
+
+For a candidate, the SDK repository installs its published package, passes `tier: candidate` and the digest as
+`server-image`, and writes `packageVersion` in the results file. In this repository the workflow
+`sdk-conformance-candidate.yml` checks the environment itself on that digest.
+
+## Drift
+
+`sdks.v1.json` holds `requiredCases`, the number of combinations each SDK runs at each tier. The checker and the tests
+compare it with the scenario list, so a change that adds or drops combinations has to state the new numbers.
+
+Every Monday `sdk-conformance-drift.yml` reads the commit that each SDK repository pins. It fails, and so files an issue,
+when a pin lacks a change to the suite that landed more than 14 days ago, is not a full commit id of the default branch,
+or is missing.
 
 ## Versioning
 

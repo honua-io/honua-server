@@ -21,7 +21,7 @@ import sys
 from typing import Any, Iterator
 
 from assertions import ScenarioRun, failures
-from cases import SDKS, TIERS, Case, Combination, Suite, cases_for, is_required, label
+from cases import SDKS, TIERS, Case, Combination, Suite, cases_for, count_problems, is_required, label
 from json_schema import load_json, schema_errors
 
 SUITE_DIR = Path(__file__).resolve().parent
@@ -102,7 +102,7 @@ class Exam:
     today: date
 
     def problems_in(self, run: dict[str, Any]) -> list[str]:
-        list_problems = list(gap_list_problems(self.suite, self.today))
+        list_problems = [*count_problems(self.suite), *gap_list_problems(self.suite, self.today)]
         if list_problems:
             return list_problems
         cases = {case.key: case for case in cases_for(self.suite, self.sdk)}
@@ -125,6 +125,8 @@ class Exam:
             yield f"the results are for {run['sdk']}, not {self.sdk}"
         if run["suiteVersion"] != version:
             yield f"the results are for suite version {run['suiteVersion']}, not {version}"
+        if self.tier == "candidate" and "packageVersion" not in run:
+            yield "the results do not name the published package version that ran"
 
     def _misplaced_results(self, run: dict[str, Any], cases: dict[Combination, Case]) -> Iterator[str]:
         reported = Counter(map(Combination.of, run["results"]))
@@ -168,6 +170,13 @@ def read(path: Path, schema_name: str | None = None) -> Any:
     return document
 
 
+def repository_suite(gaps_path: Path = SUITE_DIR / "gaps.v1.json") -> Suite:
+    return Suite(
+        read(SUITE_DIR / "scenarios.v1.json", "scenarios.schema.json"),
+        read(SUITE_DIR / "sdks.v1.json", "sdks.schema.json")["sdks"],
+        read(gaps_path, "gaps.schema.json")["gaps"])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("results", type=Path, help="the file the SDK's runner wrote")
@@ -177,12 +186,8 @@ def main() -> int:
     parser.add_argument("--gaps", type=Path, default=SUITE_DIR / "gaps.v1.json")
     options = parser.parse_args()
     try:
-        suite = Suite(
-            read(SUITE_DIR / "scenarios.v1.json", "scenarios.schema.json"),
-            read(SUITE_DIR / "sdks.v1.json", "sdks.schema.json")["sdks"],
-            read(options.gaps, "gaps.schema.json")["gaps"])
         today = datetime.now(timezone.utc).date()
-        exam = Exam(suite, options.sdk, options.tier, read(options.expected), today)
+        exam = Exam(repository_suite(options.gaps), options.sdk, options.tier, read(options.expected), today)
         problems = exam.problems_in(read(options.results, "results.schema.json"))
     except (InvalidInput, LookupError) as error:
         print(f"The results cannot be checked: {error}", file=sys.stderr)
