@@ -21,9 +21,10 @@ MAX_CANDIDATE_TESTS = 1000
 MAX_CANDIDATE_FILES = 1000
 MAX_CANDIDATE_BYTES = 64 * 1024
 MAX_EVIDENCE_BYTES = 64 * 1024 * 1024
-API_READ_ATTEMPTS = 3
+API_READ_ATTEMPTS = 6
 API_TIMEOUT_SECONDS = 60
 API_RETRY_BACKOFF_SECONDS = 10
+API_MAX_RETRY_BACKOFF_SECONDS = 60
 MAX_DIAGNOSTIC_CHARS = 500
 TOKEN_PATTERN = re.compile(r'\b(gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+)')
 
@@ -57,7 +58,8 @@ def api(endpoint, payload=None):
                 return json.loads(result.stdout)
             failure = f'exit {result.returncode}: {sanitized(result.stderr)}'
         if attempt < attempts:
-            time.sleep(API_RETRY_BACKOFF_SECONDS * attempt)
+            delay = min(API_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)), API_MAX_RETRY_BACKOFF_SECONDS)
+            time.sleep(delay)
     raise GitHubApiError(f'gh api {endpoint} failed after {attempts} attempt(s): {failure}')
 
 
@@ -199,11 +201,23 @@ def publish(directory, changed_files=None):
         api(endpoint, payload)
 
 
+def write_empty_quarantine(output, error):
+    message = f'GitHub API unavailable for flaky-test quarantine; running with empty quarantine (every failure counts): {error}'
+    print(f'::warning title=Flaky-test quarantine unavailable::{message}', file=sys.stderr)
+    summary_path = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary_path:
+        with Path(summary_path).open('a', encoding='utf-8') as summary:
+            summary.write(f'### Flaky-test quarantine unavailable\n\n{message}\n')
+    output.write_text(json.dumps(dict(schema=SCHEMA, entries=[], unavailable=True)) + '\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='mode', required=True)
     snapshot = sub.add_parser('snapshot')
     snapshot.add_argument('--output', required=True, type=Path)
+    snapshot.add_argument('--allow-unavailable', action='store_true',
+                          help='Write an empty quarantine snapshot and warn if GitHub stays unavailable.')
     publication = sub.add_parser('publish')
     publication.add_argument('--results', required=True, type=Path)
     options = parser.parse_args()
@@ -213,6 +227,9 @@ def main():
         else:
             publish(options.results)
     except GitHubApiError as error:
+        if options.mode == 'snapshot' and options.allow_unavailable:
+            write_empty_quarantine(options.output, error)
+            return
         print(f'::error title=GitHub API unavailable for flaky-test quarantine::{error}', file=sys.stderr)
         sys.exit(1)
 

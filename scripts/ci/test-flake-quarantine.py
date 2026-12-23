@@ -604,6 +604,58 @@ class GitHubApiTests(unittest.TestCase):
                 patch.object(publisher.time, 'sleep'):
             self.assertEqual([], publisher.api(self.ENDPOINT))
 
+    def test_read_retries_tolerate_a_multi_minute_outage(self):
+        failure = subprocess.CompletedProcess([], 1, '', 'No server is currently available to service your request')
+        sleeps = []
+        with patch.object(publisher.subprocess, 'run', return_value=failure), \
+                patch.object(publisher.time, 'sleep', side_effect=sleeps.append):
+            with self.assertRaises(publisher.GitHubApiError):
+                publisher.api(self.ENDPOINT)
+        self.assertGreaterEqual(sum(sleeps), 180)
+
+    def test_snapshot_allow_unavailable_falls_back_to_empty_quarantine_and_warns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / 'quarantine.json'
+            summary = Path(directory) / 'summary.md'
+            err = io.StringIO()
+            with patch.object(publisher, 'current_entries', side_effect=publisher.GitHubApiError('HTTP 503')), \
+                    patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}), \
+                    patch.object(sys, 'argv', ['quarantine-issues.py', 'snapshot', '--allow-unavailable', '--output', str(out)]), \
+                    patch.object(sys, 'stderr', err):
+                publisher.main()
+            data = json.loads(out.read_text())
+            self.assertEqual(q.SCHEMA, data['schema'])
+            self.assertEqual([], data['entries'])
+            self.assertTrue(data.get('unavailable'))
+            self.assertIn('empty quarantine', err.getvalue().lower())
+            self.assertIn('empty quarantine', summary.read_text().lower())
+
+    def test_workflows_load_quarantine_once_per_run_and_pass_it_to_shards(self):
+        import yaml
+        workflows_dir = Path(__file__).resolve().parents[2] / '.github/workflows'
+        ci = yaml.load((workflows_dir / 'ci.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+        self.assertIn('quarantine-issues.py snapshot --allow-unavailable',
+                      '\n'.join(s.get('run', '') for s in ci['jobs']['changes']['steps']))
+        self.assertIn('quarantine_json', ci['jobs']['changes']['outputs'])
+        for job_name in ('dotnet-foundation-family-tests', 'server-tests', 'worker-gdal-tests', 'postgres-compat'):
+            runs = '\n'.join(s.get('run', '') for s in ci['jobs'][job_name]['steps'])
+            self.assertNotIn('quarantine-issues.py', runs, job_name)
+
+        pr_gate = yaml.load((workflows_dir / 'pr-gate.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+        loader = pr_gate['jobs']['flake-quarantine']
+        self.assertEqual({'contents': 'read', 'issues': 'read'}, loader['permissions'])
+        self.assertIn('quarantine-issues.py snapshot --allow-unavailable',
+                      '\n'.join(s.get('run', '') for s in loader['steps']))
+        self.assertIn('quarantine_json', loader['outputs'])
+        self.assertNotIn('quarantine-issues.py',
+                         '\n'.join(s.get('run', '') for s in pr_gate['jobs']['runner-select']['steps']))
+        for job_name in ('fast-tests', 'fast-server-tests', 'affected-shard', 'affected-shard-held', 'postgres-compat'):
+            job = pr_gate['jobs'][job_name]
+            needs = job['needs'] if isinstance(job['needs'], list) else [job['needs']]
+            self.assertIn('flake-quarantine', needs, job_name)
+            runs = '\n'.join(s.get('run', '') for s in job['steps'])
+            self.assertNotIn('quarantine-issues.py', runs, job_name)
+
 
 class QuarantineWorkflowScheduleTests(unittest.TestCase):
     def test_schedule_runs_every_six_hours(self):

@@ -199,9 +199,40 @@ jobs:
           analyzer-partition: ${{ matrix.analyzer-partition }}
           analyzer-test-partition: ${{ matrix.analyzer-test-partition || 'all' }}
 
+  flake-quarantine:
+    name: PR Gate / Flaky-test quarantine
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      quarantine_json: ${{ steps.quarantine.outputs.quarantine_json }}
+    steps:
+      - *job-temp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/quarantine-issues.py
+            scripts/ci/flake_quarantine.py
+            scripts/ci/quarantine_pr_guard.py
+            .github/test-projects.json
+          sparse-checkout-cone-mode: false
+      - name: Load validated flaky-test quarantine
+        id: quarantine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUARANTINE_OUT: ${{ runner.temp }}/honua-flake-quarantine.json
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/quarantine-issues.py snapshot --allow-unavailable --output "${QUARANTINE_OUT}"
+          python3 -c 'import sys; print("quarantine_json=" + open(sys.argv[1]).read().strip())' "${QUARANTINE_OUT}" >> "${GITHUB_OUTPUT}"
+
   fast-tests:
     name: PR Gate / Fast and architecture (${{ matrix.test-group }})
-    needs: runner-select
+    needs: [runner-select, flake-quarantine]
     # Hosted unless runner-select planned this group onto idle heavy runners
     # (start_heavy); forks always stay hosted.
     runs-on: ${{ contains(needs.runner-select.outputs.start_heavy, format(',{0},', matrix.test-group)) && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
@@ -273,10 +304,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
 
@@ -305,7 +342,7 @@ jobs:
     name: PR Gate / Fast and architecture (${{ matrix.test-group }})
     # Start after the parallel producer so a ready Server.Tests build is restored
     # instead of compiled again. Architecture and unit-fast stay on fast-tests.
-    needs: [runner-select, server-test-producer]
+    needs: [runner-select, server-test-producer, flake-quarantine]
     runs-on: ${{ contains(needs.runner-select.outputs.start_heavy, format(',{0},', matrix.test-group)) && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
@@ -356,10 +393,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Plan server test restore
@@ -973,7 +1016,7 @@ jobs:
     # Server.Tests shards restore the parallel producer. They do not read
     # pr-gate outputs, so they start when that producer finishes instead of
     # waiting for Build and tests (median 2.4 min later on 15-17 Nov).
-    needs: [affected-shards-select, server-test-producer, runner-select]
+    needs: [affected-shards-select, server-test-producer, runner-select, flake-quarantine]
     # Entries the selector marked `heavy` (shards short enough that the slower
     # pool cannot set this lane's wall clock; .github/ci-shards.json
     # pr_heavy_placement) run on the build host's honua-heavy runners when
@@ -1029,10 +1072,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Start freeing disk space
@@ -1152,7 +1201,7 @@ jobs:
       && github.event_name == 'pull_request'
       && needs.affected-shards-select.outputs.skip != 'true'
       && needs.affected-shards-select.outputs.matrix_other != '[]'
-    needs: [affected-shards-select, pr-gate, server-test-producer]
+    needs: [affected-shards-select, pr-gate, server-test-producer, flake-quarantine]
     # Entries the selector marked `heavy` (shards short enough that the slower
     # pool cannot set this lane's wall clock; .github/ci-shards.json
     # pr_heavy_placement) run on the build host's honua-heavy runners when
@@ -1207,10 +1256,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Start freeing disk space
@@ -1516,7 +1571,7 @@ jobs:
       github.event_name == 'pull_request'
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.postgres_compat == 'true'
-    needs: [affected-shards-select]
+    needs: [affected-shards-select, flake-quarantine]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -1565,10 +1620,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Run Postgres compatibility tests
