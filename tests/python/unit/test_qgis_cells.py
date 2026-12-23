@@ -119,14 +119,16 @@ def _fake_harness_modules(gdal_state: dict) -> dict[str, types.ModuleType]:
 
 
 def _load_qgis_cells(modules: dict[str, types.ModuleType]):
-    lane_dir = str(Path(__file__).resolve().parents[3] / "certification" / "bounded-roster" / "lanes" / "qgis")
+    roster_dir = Path(__file__).resolve().parents[3] / "certification" / "bounded-roster"
+    import_dirs = [str(roster_dir / "lanes" / "qgis"), str(roster_dir / "lib")]
     with mock.patch.dict(sys.modules, modules):
         sys.modules.pop("qgis_cells", None)
-        sys.path.insert(0, lane_dir)
+        sys.path[:0] = import_dirs
         try:
             mod = importlib.import_module("qgis_cells")
         finally:
-            sys.path.remove(lane_dir)
+            for directory in import_dirs:
+                sys.path.remove(directory)
         mod._cell = lambda *_args: _FakeCell()
         return mod
 

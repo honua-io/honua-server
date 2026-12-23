@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 
 import browserkit
 from cellkit import Cell, expect
+from fixturelayers import MAP_LAYER, MAP_PROTECTED_LAYER
 from rosterenv import BASE_URL, EXPIRED_BEARER, WRONG_API_KEY, api_key_headers, bearer_headers
 
 ALPHA = [-122.4194, 37.7749]          # browser_compat point pt-alpha
@@ -86,13 +87,8 @@ def _auth_check(cell: Cell, session, style_for, fragment: str, raster: bool, at:
                              for response in outcome["responses"] if fragment in response["url"]})
             outcomes[label] = (drawn, served)
         for label in DENIED:
-            # Refused either with 401/403, or -- on the WMS KVP alias, for a token the
-            # shared formatter rejects -- with an OGC XML exception instead of an image
-            # (documented PA-069/PA-074 behaviour). Never with map content.
-            refused = [pair for pair in outcomes[label][1]
-                       if pair[0] in (401, 403) or (pair[0] == 200 and "xml" in pair[1])]
-            expect(outcomes[label][0] == 0 and refused and all(
-                pair in refused for pair in outcomes[label][1] if pair[0] == 200), f"{label}: {outcomes[label]}")
+            drawn, served = outcomes[label]
+            expect(drawn == 0 and {status for status, _ in served} == {401}, f"{label}: {outcomes[label]}")
         for label in ADMITTED:
             expect(outcomes[label][0] > 0 and any(pair[0] == 200 for pair in outcomes[label][1]), f"{label}: {outcomes[label]}")
         c.detail = f"(drawn at pt-alpha, statuses) {outcomes}"
@@ -144,9 +140,6 @@ def _media_check(cell: Cell, session, style, fragment: str, expected: str) -> No
 # WMS / WMTS
 # ---------------------------------------------------------------------------
 
-# WMS and WMTS layer names are <service>:<layer>: layer 2000 and its protected mirror 2010.
-MAP_LAYER = "browser_compat:Browser_Points"
-MAP_PROTECTED_LAYER = "cert_auth_raster:Authenticated_Browser_Points"
 WMTS_LAYER_PATH = f"/WMTS/{quote(MAP_LAYER, safe='')}/"
 WMTS_PROTECTED_LAYER_PATH = f"/WMTS/{quote(MAP_PROTECTED_LAYER, safe='')}/"
 
@@ -187,8 +180,8 @@ def _wms_checks(cell: Cell, session, feature_info: bool) -> None:
     _media_check(cell, session, _raster_style(_wms_tiles()), "REQUEST=GetMap", "image/png")
 
 
-def _wmts_template(session, service: str = "browser_compat", headers: dict | None = None) -> str:
-    capabilities = session.fetch(BASE_URL + WMTS_BASE.format(service=service) + "?SERVICE=WMTS&REQUEST=GetCapabilities", headers)
+def _wmts_template(session) -> str:
+    capabilities = session.fetch(BASE_URL + WMTS_BASE.format(service="browser_compat") + "?SERVICE=WMTS&REQUEST=GetCapabilities")
     expect(capabilities["status"] == 200, f"GetCapabilities {capabilities['status']}")
     templates = re.findall(r'resourceType="tile" template="([^"]+)"', capabilities["body"])
     template = next((value for value in templates if WMTS_LAYER_PATH in value), None)

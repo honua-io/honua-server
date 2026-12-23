@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 import qgiskit
 from cellkit import Cell, expect
+from fixturelayers import MAP_LAYER, MAP_PROTECTED_LAYER, WFS_PROTECTED_TYPE, WFS_TYPE
 from qgis.core import (
     Qgis,
     QgsFeature,
@@ -24,12 +25,6 @@ from rosterenv import url
 CLIENT_DETAIL = f"QGIS {Qgis.version()} (PyQGIS, qgis/qgis:3.44.13)"
 OAPIF = url("/ogc/features")
 WFS = url("/wfs")
-# WFS type names are <service>:<layer>: layer 0 and its protected mirror 2011.
-WFS_TYPE = "test_service:Test_Layer"
-WFS_PROTECTED_TYPE = "cert_auth_vector:Authenticated_Test_Layer"
-# WMS and WMTS layer names are <service>:<layer>: layer 2000 and its protected mirror 2010.
-MAP_LAYER = "browser_compat:Browser_Points"
-MAP_PROTECTED_LAYER = "cert_auth_raster:Authenticated_Browser_Points"
 WMS = url("/rest/services/browser_compat/MapServer/WMS")
 WMS_PROTECTED = url("/rest/services/cert_auth_raster/MapServer/WMS")
 WMTS = url("/rest/services/browser_compat/MapServer/WMTS")
@@ -396,7 +391,9 @@ def wfs_operation() -> None:
     with cell.check("auth", "the protected type loads only with a valid credential (one QGIS process per credential)") as c:
         outcomes = {label: qgiskit.in_fresh_process("qgis_cells", "wfs_auth_probe", label)
                     for label in DENIED + ADMITTED}
-        expect(all(outcomes[label][0] == "invalid" for label in DENIED), outcomes)
+        # Capabilities without a credential are served, but omit the protected type.
+        expect(outcomes["anonymous"] == ["invalid", [200]], outcomes)
+        expect(all(outcomes[label] == ["invalid", [401]] for label in UNAUTHENTICATED_CREDENTIALS), outcomes)
         expect(all(outcomes[label][0] == 10 for label in ADMITTED), outcomes)
         c.detail = f"(features, statuses) {outcomes}"
     with cell.check("crs-axis", "EPSG:4326 WFS 2.0 axis order decodes to lon/lat geometry") as c:
@@ -514,7 +511,7 @@ def wms_operation() -> None:
                 layer = _wms(label, layers=MAP_PROTECTED_LAYER, base=WMS_PROTECTED)
                 painted = qgiskit.render(layer, BROWSER_EXTENT_4326, "EPSG:4326")[0] if layer.isValid() else "invalid"
             outcomes[label] = (painted, sorted({item.status for item in recorder.exchanges}))
-        expect(all(outcomes[label][0] in ("invalid", 0) for label in DENIED), outcomes)
+        expect(all(outcomes[label] == ("invalid", [401]) for label in DENIED), outcomes)
         expect(all(isinstance(outcomes[label][0], int) and outcomes[label][0] > 0 for label in ADMITTED), outcomes)
         c.detail = f"(painted, statuses) {outcomes}"
     with cell.check("crs-axis", "EPSG:4326 (lat/lon BBOX) and CRS:84 renders of the same area agree") as c:
@@ -581,7 +578,7 @@ def wmts_operation() -> None:
                     "wmts-auth", "wms")
                 painted = qgiskit.render(layer, BROWSER_EXTENT_3857, "EPSG:3857")[0] if layer.isValid() else "invalid"
             outcomes[label] = (painted, sorted({item.status for item in recorder.exchanges}))
-        expect(all(outcomes[label][0] in ("invalid", 0) for label in DENIED), outcomes)
+        expect(all(outcomes[label] == ("invalid", [401]) for label in DENIED), outcomes)
         expect(all(isinstance(outcomes[label][0], int) and outcomes[label][0] > 0 for label in ADMITTED), outcomes)
         c.detail = f"(painted, statuses) {outcomes}"
     with cell.check("crs-axis", "WebMercatorQuad tiles georeference the fixture where EPSG:3857 places it") as c:

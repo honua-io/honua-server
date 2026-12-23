@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gdalkit
 from cellkit import Cell, expect
+from fixturelayers import WFS_PROTECTED_TYPE, WFS_TYPE
 from osgeo import gdal, ogr, osr
 from rosterenv import (
     EXPIRED_BEARER,
@@ -21,9 +22,6 @@ from rosterenv import (
 CLIENT_DETAIL = gdal.VersionInfo("--version")
 OAPIF = url("/ogc/features")
 WFS = url("/wfs?SERVICE=WFS&VERSION=2.0.0")
-# WFS type names are <service>:<layer>: layer 0 and its protected mirror 2011.
-WFS_TYPE = "test_service:Test_Layer"
-WFS_PROTECTED_TYPE = "cert_auth_vector:Authenticated_Test_Layer"
 WCS_PUBLIC = url("/ogc/wcs/svc-browser-compat-image")
 WCS_PROTECTED = url("/ogc/wcs/svc-cert-auth-raster-image")
 
