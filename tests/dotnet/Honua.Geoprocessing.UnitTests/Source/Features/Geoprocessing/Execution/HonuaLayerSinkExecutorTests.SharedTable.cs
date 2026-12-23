@@ -8,6 +8,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Geoprocessing.Execution;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
@@ -92,7 +93,7 @@ public sealed partial class HonuaLayerSinkExecutorTests
     private static IServiceScopeFactory SharedTableScopeFactoryGrantingAllLayers()
         => SharedTableScopeFactory(new HashSet<string>(StringComparer.Ordinal) { "svc-a", "svc-b" });
 
-    private static IServiceScopeFactory SharedTableScopeFactory(IReadOnlySet<string> grantedServices)
+    private static IServiceScopeFactory SharedTableScopeFactory(HashSet<string> grantedServices)
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddService("svc-a", "svc-a", protocols: [ServiceProtocols.FeatureServer, ServiceProtocols.OgcFeatures])
