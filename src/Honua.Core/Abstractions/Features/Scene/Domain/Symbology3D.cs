@@ -183,7 +183,7 @@ public static class Symbology3DResolver
         ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(attributes);
 
-        var raw = LookupAttribute(attributes, rule.Attribute);
+        var raw = attributes.FindAttribute(rule.Attribute);
         if (operandKind == Symbology3DOperandKind.Text)
         {
             return MatchesText(rule, raw);
@@ -229,24 +229,6 @@ public static class Symbology3DResolver
         var equal = string.Equals(leftText, rule.Value, StringComparison.Ordinal)
             || (string.IsNullOrEmpty(leftText) && string.IsNullOrEmpty(rule.Value));
         return rule.Comparison == Symbology3DComparison.Equals ? equal : !equal;
-    }
-
-    private static object? LookupAttribute(IReadOnlyDictionary<string, object?> attributes, string name)
-    {
-        if (attributes.TryGetValue(name, out var value))
-        {
-            return value;
-        }
-
-        // Feature attribute bags are typically ordinal-keyed; fall back to a
-        // case-insensitive scan so authoring-side casing does not silently
-        // drop a rule.
-        foreach (var pair in attributes.Where(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)))
-        {
-            return pair.Value;
-        }
-
-        return null;
     }
 
     private static double ClampOpacity(double value)

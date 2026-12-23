@@ -61,6 +61,18 @@ public sealed class SceneOutputProjectionTests
     }
 
     [UnitTest]
+    public void TileBytes_WithSymbology_MatchesEveryBufferTheBuilderEmits()
+    {
+        SceneFeature[] features = [Feature(SceneGeometryKind.Polygon, ringPoints: 6), Feature(SceneGeometryKind.Polygon, ringPoints: 4)];
+
+        var glb = GeometryTileBuilder.BuildGlb(
+            features, [], extrusion: null, perFeatureSymbology: [ResolvedSymbology.Default, ResolvedSymbology.Default]);
+
+        SceneOutputProjection.TileBytes(features, new SceneTileLayout(Extrusion: null, [], new Symbology3D()))
+            .Should().Be(BufferViewBytes(glb));
+    }
+
+    [UnitTest]
     public void VertexCount_ExtrudedRing_IsTwelvePerVertexLessTwelve()
     {
         SceneOutputProjection.VertexCount(

@@ -257,6 +257,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 };
                 output = output with { StyleReference = await WriteStyleSidecarAsync(output, cancellationToken).ConfigureAwait(false) };
                 var tileCount = await WriteTilesAsync(output, cancellationToken).ConfigureAwait(false);
+                await WarnWhenI3sCannotServeAsync(output, sceneId, cancellationToken).ConfigureAwait(false);
 
                 // Replicate the fully-staged tileset tree to the shared object
                 // store BEFORE registering so the recorded storage prefix always
@@ -514,6 +515,18 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     $"('{expectedKind.Value}' and '{feature.Geometry.Kind}'); v1 requires a single kind per layer.");
             }
 
+            var located = WithoutEmptyCoordinates(feature);
+            if (!ReferenceEquals(located, feature))
+            {
+                collected.FeaturesWithEmptyCoordinates++;
+            }
+
+            if (located is null)
+            {
+                continue;
+            }
+
+            feature = located;
             if (WillProduceVertices(feature))
             {
                 nonDegenerateCount++;
@@ -531,7 +544,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             collected.Add(feature);
         }
 
-        if (collected.Features.Count == 0)
+        if (collected.Features.Count == 0 && collected.FeaturesWithEmptyCoordinates == 0)
         {
             throw new ValidationException(
                 $"{SceneGenerationErrorCodes.OptionsInvalid}: Layer {source.StorageLayerId} contains no features to generate.");
@@ -550,8 +563,34 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         }
 
         collected.WarnAboutHoles();
+        collected.WarnAboutEmptyCoordinates();
         return collected;
     }
+
+    // An empty point arrives as a vertex without finite coordinates. It has no place in a tile, and neither do
+    // a line or polygon with such a vertex, while the other points of a multipoint keep theirs. Null when
+    // nothing is left.
+    private static SceneFeature? WithoutEmptyCoordinates(SceneFeature feature)
+    {
+        var geometry = feature.Geometry;
+        if (geometry.Vertices.All(IsFinite) && geometry.Vertices.Count > 0)
+        {
+            return feature;
+        }
+
+        if (geometry.Kind != SceneGeometryKind.Point)
+        {
+            return null;
+        }
+
+        SceneVertex[] located = [.. geometry.Vertices.Where(IsFinite)];
+        return located.Length == 0 ? null : feature with { Geometry = geometry with { Vertices = located } };
+    }
+
+    private static bool IsFinite(SceneVertex vertex)
+        => double.IsFinite(vertex.Longitude)
+            && double.IsFinite(vertex.Latitude)
+            && (vertex.Height is not { } height || double.IsFinite(height));
 
     private static bool WillProduceVertices(SceneFeature feature)
     {
@@ -1058,6 +1097,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         public double MinHeight { get; set; } = double.PositiveInfinity;
         public double MaxHeight { get; set; } = double.NegativeInfinity;
         public bool SawAnyHeight { get; set; }
+        public int FeaturesWithEmptyCoordinates { get; set; }
         public double[] Bounds => [MinLon, MinLat, MaxLon, MaxLat];
 
         public void Add(SceneFeature feature)
@@ -1100,6 +1140,17 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     "{0} feature(s) have a non-finite extrusion height or one beyond {1:N0} m; the default height, or zero for a base height, was used instead.",
                     unusable,
                     MetadataV2ExtrusionValidator.MaxAbsoluteHeightMeters));
+            }
+        }
+
+        public void WarnAboutEmptyCoordinates()
+        {
+            if (FeaturesWithEmptyCoordinates > 0)
+            {
+                Warnings.Add(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} feature(s) have empty or non-finite coordinates; those coordinates were left out, and so was a feature with no other coordinates.",
+                    FeaturesWithEmptyCoordinates));
             }
         }
 

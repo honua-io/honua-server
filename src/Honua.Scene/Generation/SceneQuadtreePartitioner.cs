@@ -72,19 +72,7 @@ public static class SceneQuadtreePartitioner
 
         if (leafThresholdReached || depthLimitReached)
         {
-            // Leaf: carries every member feature in ascending original order.
-            var leafFeatures = MaterializeFeatures(features, memberIndices);
-            var leafWest = west;
-            var leafSouth = south;
-            var leafEast = east;
-            var leafNorth = north;
-            ExpandBoundsToFeatures(leafFeatures, ref leafWest, ref leafSouth, ref leafEast, ref leafNorth);
-            return new SceneTileNode(
-                leafWest, leafSouth, leafEast, leafNorth,
-                geometricError: LeafGeometricError(depth, geometricError),
-                depth,
-                leafFeatures,
-                children: Array.Empty<SceneTileNode>());
+            return BuildLeaf(features, memberIndices, west, south, east, north, depth, geometricError);
         }
 
         // Interior node: split into four lon/lat quadrants about the envelope
@@ -114,9 +102,10 @@ public static class SceneQuadtreePartitioner
             }
         }
 
-        // If the split fails to separate features (all centroids coincide, or
-        // every feature falls into one quadrant past the depth budget), emit a
-        // leaf rather than recursing forever.
+        // One quadrant holding everything means the bounds are far wider than the
+        // members, as when one distant feature stretched them. Split the members'
+        // own envelope instead, at the same depth. Bounds that already are that
+        // envelope cannot separate the members, so they stay one leaf.
         var nonEmptyQuadrants =
             (sw.Count > 0 ? 1 : 0) +
             (se.Count > 0 ? 1 : 0) +
@@ -124,18 +113,17 @@ public static class SceneQuadtreePartitioner
             (ne.Count > 0 ? 1 : 0);
         if (nonEmptyQuadrants <= 1)
         {
-            var leafFeatures = MaterializeFeatures(features, memberIndices);
-            var leafWest = west;
-            var leafSouth = south;
-            var leafEast = east;
-            var leafNorth = north;
-            ExpandBoundsToFeatures(leafFeatures, ref leafWest, ref leafSouth, ref leafEast, ref leafNorth);
-            return new SceneTileNode(
-                leafWest, leafSouth, leafEast, leafNorth,
-                geometricError: LeafGeometricError(depth, geometricError),
-                depth,
-                leafFeatures,
-                children: Array.Empty<SceneTileNode>());
+            var envelope = CentroidEnvelope(centroids, memberIndices);
+            return envelope.Equals((west, south, east, north))
+                ? BuildLeaf(features, memberIndices, west, south, east, north, depth, geometricError)
+                : BuildNode(
+                    features,
+                    centroids,
+                    memberIndices,
+                    envelope.West, envelope.South, envelope.East, envelope.North,
+                    depth,
+                    geometricError,
+                    options);
         }
 
         var childError = geometricError * 0.5;
@@ -166,6 +154,45 @@ public static class SceneQuadtreePartitioner
             depth,
             sample,
             children);
+    }
+
+    // A leaf carries every member feature in ascending original order.
+    private static SceneTileNode BuildLeaf(
+        IReadOnlyList<SceneFeature> features,
+        int[] memberIndices,
+        double west,
+        double south,
+        double east,
+        double north,
+        int depth,
+        double geometricError)
+    {
+        var leafFeatures = MaterializeFeatures(features, memberIndices);
+        ExpandBoundsToFeatures(leafFeatures, ref west, ref south, ref east, ref north);
+        return new SceneTileNode(
+            west, south, east, north,
+            geometricError: LeafGeometricError(depth, geometricError),
+            depth,
+            leafFeatures,
+            children: Array.Empty<SceneTileNode>());
+    }
+
+    private static (double West, double South, double East, double North) CentroidEnvelope(
+        (double Lon, double Lat)[] centroids,
+        int[] memberIndices)
+    {
+        var (west, south) = centroids[memberIndices[0]];
+        var (east, north) = (west, south);
+        foreach (var index in memberIndices)
+        {
+            var (lon, lat) = centroids[index];
+            west = Math.Min(west, lon);
+            south = Math.Min(south, lat);
+            east = Math.Max(east, lon);
+            north = Math.Max(north, lat);
+        }
+
+        return (west, south, east, north);
     }
 
     private static void ExpandBoundsToFeatures(

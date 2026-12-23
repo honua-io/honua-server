@@ -175,6 +175,39 @@ public sealed class SceneQuadtreePartitionerTests
     }
 
     [UnitTest]
+    public void Partition_DenseClusterWithOneDistantFeature_StillBoundsEveryLeaf()
+    {
+        const int clusterSize = 400;
+        List<SceneFeature> features =
+        [
+            .. Enumerable.Range(0, clusterSize).Select(i => MakePoint(i, -122.4 + (i % 20 * 1e-6), 37.7 + (i / 20 * 1e-6))),
+            MakePoint(clusterSize, 10.0, 60.0)
+        ];
+        var options = new SceneLodOptions { MaxFeaturesPerTile = 50, MaxDepth = 6, InteriorSampleCount = 0 };
+
+        var tree = SceneQuadtreePartitioner.Partition(features, [-122.4, 37.7, 10.0, 60.0], 1000.0, options);
+
+        AssertLeavesHoldAtMost(tree.Root, options.MaxFeaturesPerTile);
+        var ids = new List<long>();
+        CollectLeafFeatureIds(tree.Root, ids);
+        ids.Order().Should().Equal(Enumerable.Range(0, clusterSize + 1).Select(static id => (long)id));
+        tree.MaxDepthReached.Should().BeLessThanOrEqualTo(options.MaxDepth);
+    }
+
+    private static void AssertLeavesHoldAtMost(SceneTileNode node, int maxFeatures)
+    {
+        if (node.IsLeaf)
+        {
+            node.Features.Count.Should().BeLessThanOrEqualTo(maxFeatures);
+        }
+
+        foreach (var child in node.Children)
+        {
+            AssertLeavesHoldAtMost(child, maxFeatures);
+        }
+    }
+
+    [UnitTest]
     public void Partition_RootIsLeaf_RootKeepsPositiveGeometricError()
     {
         // When the whole dataset fits one leaf, the root tile is also a leaf. It

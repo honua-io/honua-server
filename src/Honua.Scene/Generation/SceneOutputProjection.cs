@@ -24,7 +24,6 @@ public static class SceneOutputProjection
 
     private const int PositionBytesPerVertex = 3 * sizeof(float);
     private const int FeatureIdBytesPerVertex = sizeof(float);
-    private const int ColorBytesPerVertex = 4;
     private const int StringOffsetBytes = sizeof(uint);
     private const int EmptyStringColumnPadBytes = 1;
     private const int FlatTriangleFanOffset = 2;
@@ -130,5 +129,5 @@ public static class SceneOutputProjection
         => count < VerticesPerTriangle ? 0 : ((long)ExtrudedVerticesPerRingVertex * count) - ExtrudedVerticesPerRingVertex;
 
     private static int BytesPerVertex(SceneTileLayout layout)
-        => PositionBytesPerVertex + FeatureIdBytesPerVertex + (layout.Symbology is null ? 0 : ColorBytesPerVertex);
+        => PositionBytesPerVertex + FeatureIdBytesPerVertex + (layout.Symbology is null ? 0 : GeometryTileBuilder.VertexColorBytes);
 }
