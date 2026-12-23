@@ -6,7 +6,7 @@ Checks that ``docs/gis/data/client-certification-fixture-expansion.v2.json``:
 - carries a matching content-addressed ``specRevision`` digest,
 - covers all five tranche-2 scenario families (crs-axis, limits,
   range-conditional-http, auth-denial, recovery),
-- maps every case to a real capability key and exact maturity from
+- maps every case to a real capability key and its exact maturity levels from
   ``docs/gis/data/capability-matrix.v1.json`` without promoting maturity,
 - explicitly declares applicable and governed not-applicable protocols, and
 - keeps deferred capabilities non-promotable by fixture presence alone.
@@ -152,10 +152,11 @@ def _verify_case_capability(case: dict, capabilities: dict[str, dict]) -> list[s
     if cap_row is None:
         problems.append(f"cases[{case_id}]: unknown capability key {cap_key!r}")
     else:
-        if case.get("owningCapabilityMaturity") != cap_row["maturity"]:
+        levels = sorted(cap_row["maturity"])
+        if case.get("owningCapabilityMaturity") != levels:
             problems.append(
                 f"cases[{case_id}]: owningCapabilityMaturity drift for {cap_key}: "
-                f"spec={case.get('owningCapabilityMaturity')} matrix={cap_row['maturity']}"
+                f"spec={case.get('owningCapabilityMaturity')} matrix={levels}"
             )
         if case.get("owningCapabilityStatus") != cap_row["status"]:
             problems.append(

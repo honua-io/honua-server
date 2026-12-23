@@ -163,6 +163,8 @@ class ScriptsPythonTestRatchetTests(unittest.TestCase):
                 "scripts/qualification/test_new_unwired.py",
                 "scripts/docker/test_helper.sh",
                 "docker/client-compat/docker-compose.yml",
+                "docs/gis/data/capability-matrix.v1.json",
+                "docs/gis/data/client-certification-fixture-expansion.v2.json",
             ]
         ) + "\n"
         for line in paths.splitlines():

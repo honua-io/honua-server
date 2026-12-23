@@ -19,24 +19,21 @@ class HygieneCancellationTests(unittest.TestCase):
         cls.verdict = next(step for step in cls.job['steps']
                            if step.get('name') == 'Require all hygiene checks')
 
-    def test_cancelled_workflow_or_dependency_does_not_run_aggregate(self):
-        expression = self.job['if'].removeprefix('${{').removesuffix('}}').strip()
-        expression = expression.replace('!cancelled()', 'not workflow_cancelled').replace(
-            "!contains(needs.*.result, 'cancelled')", "'cancelled' not in results").replace('&&', 'and')
-        for results in itertools.product(['success', 'failure', 'skipped', 'cancelled'], repeat=len(self.job['needs'])):
-            for workflow_cancelled in [False, True]:
-                with self.subTest(results=results, workflow_cancelled=workflow_cancelled):
-                    admitted = eval(expression, {'__builtins__': {}}, dict(
-                        results=results, workflow_cancelled=workflow_cancelled))
-                    self.assertEqual(admitted, not workflow_cancelled and 'cancelled' not in results)
+    def test_only_a_cancelled_workflow_leaves_the_aggregate_out(self):
+        # A job that reaches its timeout reports cancelled, and GitHub counts a skipped required job as passed.
+        self.assertEqual(self.job['if'], '${{ !cancelled() }}')
+
+    def verdict_passes(self, results):
+        return subprocess.run(['bash', '-e', '-c', self.verdict['run']],
+                              env={**os.environ, **results}).returncode == 0
 
     def test_active_verdict_requires_all_successes(self):
         variables = list(self.verdict['env'])
-        for values in itertools.product(['success', 'failure', 'skipped', ''], repeat=len(variables)):
-            with self.subTest(results=values):
-                result = subprocess.run(['bash', '-e', '-c', self.verdict['run']],
-                    env=dict(os.environ, **dict(zip(variables, values))))
-                self.assertEqual(result.returncode == 0, all(v == 'success' for v in values))
+        all_green = dict.fromkeys(variables, 'success')
+        self.assertTrue(self.verdict_passes(all_green))
+        for variable, result in itertools.product(variables, ['failure', 'skipped', 'cancelled', '']):
+            with self.subTest(variable=variable, result=result):
+                self.assertFalse(self.verdict_passes({**all_green, variable: result}))
 
     def test_label_changes_rerun_bundle_policy(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/repo-hygiene.yml').read_text())
