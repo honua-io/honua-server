@@ -52,6 +52,7 @@ class StartError(RuntimeError):
 
 
 def locked_images() -> dict[str, str]:
+    """The two images, and when and from which commit the server image was built."""
     return json.loads(LOCK_PATH.read_text(encoding="utf-8"))
 
 

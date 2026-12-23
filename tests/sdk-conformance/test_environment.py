@@ -25,8 +25,8 @@ class EnvironmentTests(unittest.TestCase):
             with self.subTest(candidate=candidate), self.assertRaises(StartError):
                 candidate_reference(candidate)
 
-    def test_the_lock_names_both_images(self):
-        self.assertEqual(set(locked_images()), {"serverImage", "databaseImage"})
+    def test_the_lock_names_both_images_and_the_origin_of_the_server_image(self):
+        self.assertEqual(set(locked_images()), {"serverImage", "serverBuildDate", "serverSourceCommit", "databaseImage"})
 
 
 if __name__ == "__main__":

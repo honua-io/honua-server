@@ -1,4 +1,6 @@
 {
-  "serverImage": "ghcr.io/honua-io/honua-server@sha256:78e3088d64d832d3e2752c87d80bfcad201b414f4525989ca5d9a242cd5fee8a",
+  "serverImage": "ghcr.io/honua-io/honua-server@sha256:002e15843d60699821751e6d4e48d347411fe1dd67c1291f475ed4129c3a51b5",
+  "serverBuildDate": "2026-12-22",
+  "serverSourceCommit": "5a61f72d380912bdefb907a3a8ec205a59e2f464",
   "databaseImage": "mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5"
 }
