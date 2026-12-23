@@ -17,6 +17,10 @@ public sealed class RoutingConfigurationValidator : IValidateOptions<RoutingConf
         {
             errors.Add("Routing:Provider is required.");
         }
+        else if (string.Equals(options.Provider, "mock", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("Routing:Provider 'mock' has been removed. Configure 'pgrouting', 'unavailable', or 'none'.");
+        }
 
         if (options.MaxStops <= 1)
         {

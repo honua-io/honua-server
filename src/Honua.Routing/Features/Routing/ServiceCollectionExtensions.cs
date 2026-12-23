@@ -61,11 +61,7 @@ public static class ServiceCollectionExtensions
         // authoritative selector; the bound RoutingConfiguration.Provider mirrors it.
         var providerName = configuration[ProviderConfigurationKey];
 
-        if (string.Equals(providerName, MockRoutingProvider.ProviderName, StringComparison.OrdinalIgnoreCase))
-        {
-            services.AddScoped<IRoutingProvider, MockRoutingProvider>();
-        }
-        else if (string.Equals(providerName, UnavailableRoutingProvider.ProviderName, StringComparison.OrdinalIgnoreCase)
+        if (string.Equals(providerName, UnavailableRoutingProvider.ProviderName, StringComparison.OrdinalIgnoreCase)
             || string.Equals(providerName, "none", StringComparison.OrdinalIgnoreCase))
         {
             services.AddScoped<IRoutingProvider, UnavailableRoutingProvider>();
