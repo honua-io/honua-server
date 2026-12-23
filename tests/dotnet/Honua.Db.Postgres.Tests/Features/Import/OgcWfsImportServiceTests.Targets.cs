@@ -113,7 +113,7 @@ public sealed partial class OgcWfsImportServiceTests
         var moved = RequestInto(schema.Name) with
         {
             ServiceUrl = "https://new.example/services/wfs",
-            MovedFromServiceUrl = "https://example.com/services/wfs",
+            MovedFromServiceUrl = DefaultServiceUrl,
             OverwriteExisting = true,
         };
 
