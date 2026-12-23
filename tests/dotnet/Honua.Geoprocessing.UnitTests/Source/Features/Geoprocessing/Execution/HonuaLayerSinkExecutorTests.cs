@@ -147,7 +147,9 @@ public sealed partial class HonuaLayerSinkExecutorTests
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
         result.Warnings.Any(warning => warning.Contains("wrote nothing", StringComparison.Ordinal)).Should().Be(replays);
-        receipts.Should().ContainSingle().Which.TryGetProperty("replayed", out _).Should().Be(replays);
+        var receipt = receipts.Should().ContainSingle().Subject;
+        receipt.TryGetProperty("replayed", out _).Should().Be(replays);
+        receipt.TryGetProperty("featuresRejected", out _).Should().Be(!replays);
     }
 
     [UnitTest]

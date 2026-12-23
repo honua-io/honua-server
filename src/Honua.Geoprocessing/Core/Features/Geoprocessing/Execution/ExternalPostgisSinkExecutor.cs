@@ -249,15 +249,13 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
 
         // The transaction has committed. Cancellation may stop later work, but must
         // not suppress this destination receipt or misreport the committed load.
+        var receipt = ReceiptMembers(schema, table, batchId, written, rejected, endpointFingerprint, committed: true);
         await context.RecordCommittedEffectAsync(
-            SinkResultArtifact.Build(
-                HandledProcessId,
-                SinkBatchReplay.MarkReceipt(
-                    ReceiptMembers(schema, table, batchId, written, rejected, endpointFingerprint, committed: true), replayed)),
+            SinkResultArtifact.Build(HandledProcessId, replayed ? SinkBatchReplay.MarkReceipt(receipt) : receipt),
             CancellationToken.None).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
-        return JobExecutionResult.Succeeded(replayed ? [SinkBatchReplay.Warning(batchId)] : null) with
+        return JobExecutionResult.Succeeded(SinkBatchReplay.Warnings(replayed, batchId)) with
         {
             CompletedWithCommittedEffects = true,
         };

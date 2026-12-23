@@ -157,7 +157,7 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
 
                 if (streamingByteEstimate > maxBytes)
                 {
-                    return JobExecutionResult.Failed(
+                    return LayerComputationBudget.Refusal(
                         $"{_processId} artifact size exceeds configured MaxArtifactBytes={maxBytes} during streaming.");
                 }
 
@@ -199,7 +199,7 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
                 && request.OutputSrid is { } outputSrid ? [("srid", outputSrid)] : null);
         if (payload.Length > maxBytes)
         {
-            return JobExecutionResult.Failed(
+            return LayerComputationBudget.Refusal(
                 $"{_processId} artifact size {payload.Length} bytes exceeds configured MaxArtifactBytes={maxBytes}.");
         }
 

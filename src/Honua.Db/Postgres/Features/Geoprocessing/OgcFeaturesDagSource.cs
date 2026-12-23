@@ -99,7 +99,7 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
         var next = new Uri(current, nextLink);
         if (Uri.Compare(current, next, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) != 0)
         {
-            throw new InvalidOperationException(
+            throw new DagSourceIncompleteReadException(
                 $"source.ogc-features stopped paging: the next link is on a different origin ({Origin(next)}) than the page that returned it ({Origin(current)}). Set serviceUrl to the origin the service links to.");
         }
 

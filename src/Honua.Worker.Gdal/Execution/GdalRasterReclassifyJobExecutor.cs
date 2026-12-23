@@ -315,7 +315,7 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
 
         if (sourceNoData is { } srcNd && !double.IsFinite(srcNd) && literal is not null)
         {
-            request.Args[1] = GdalNoData.WrapNonFiniteSourceMask(request.Args[1], 'A', srcNd, literal);
+            request.Args[1] = GdalNoData.WrapNonFiniteSourceMask(request.Args[1], new('A', srcNd, literal));
         }
 
         if (literal is not null)

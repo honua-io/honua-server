@@ -313,6 +313,7 @@ public sealed class RemoteSourceExecutorTests
 
         status.Should().Be(ExecutionJobStatus.Failed,
             "the streaming byte-estimate guard must fire before the full feature list is serialized");
+        _lastResult!.IsRetryable.Should().BeFalse("the layer is as large on every attempt");
     }
 
     // -------------------------------------------------------------------------

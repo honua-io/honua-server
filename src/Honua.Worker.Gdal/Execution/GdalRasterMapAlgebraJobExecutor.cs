@@ -179,7 +179,8 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             {
                 if (sourceNoData[i] is { } inputNoData)
                 {
-                    definedCalc = GdalNoData.WrapNonFiniteSourceMask(definedCalc, (char)('A' + i), inputNoData, noDataCalcLiteral!);
+                    definedCalc = GdalNoData.WrapNonFiniteSourceMask(
+                        definedCalc, new((char)('A' + i), inputNoData, noDataCalcLiteral!));
                 }
             }
 

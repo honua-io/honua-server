@@ -341,20 +341,22 @@ internal static class GdalNoData
         return new CalcFallbackNoDataResult(raw, null);
     }
 
+    internal readonly record struct CalcSourceMask(char BandLetter, double SourceNoData, string OutputNoDataLiteral);
+
     // gdal_calc.py masks source nodata with `==`, which never matches NaN and lets an expression turn the hole into data.
     // The sentinel is an array of its own type because a bare literal would take the narrower type of the calculation and round.
-    internal static string WrapNonFiniteSourceMask(string calc, char bandLetter, double sourceNoData, string outputNoDataLiteral)
+    internal static string WrapNonFiniteSourceMask(string calc, CalcSourceMask mask)
     {
-        if (double.IsFinite(sourceNoData))
+        if (double.IsFinite(mask.SourceNoData))
         {
             return calc;
         }
 
-        var maskPredicate = double.IsNaN(sourceNoData)
+        var maskPredicate = double.IsNaN(mask.SourceNoData)
             ? "isnan"
-            : double.IsPositiveInfinity(sourceNoData)
+            : double.IsPositiveInfinity(mask.SourceNoData)
                 ? "isposinf"
                 : "isneginf";
-        return $"where({maskPredicate}({bandLetter}),full({bandLetter}.shape,{outputNoDataLiteral}),{calc})";
+        return $"where({maskPredicate}({mask.BandLetter}),full({mask.BandLetter}.shape,{mask.OutputNoDataLiteral}),{calc})";
     }
 }

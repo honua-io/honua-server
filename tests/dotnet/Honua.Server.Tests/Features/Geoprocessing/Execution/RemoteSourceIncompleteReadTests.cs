@@ -67,6 +67,17 @@ public sealed class RemoteSourceIncompleteReadTests
     }
 
     [UnitTest]
+    public async Task RemoteSource_NextPageOnAnotherOrigin_IsTerminalAndSaysHowToFixIt()
+    {
+        var result = await ReadAsync(
+            "source.ogc-features", OgcPage.Replace("https://8.8.8.8/next", "http://8.8.8.8/next", StringComparison.Ordinal), ("collectionId", "0"));
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.ErrorMessage.Should().Contain("Set serviceUrl to the origin the service links to");
+        result.IsRetryable.Should().BeFalse("the service links to the same origin on every attempt");
+    }
+
+    [UnitTest]
     public async Task RemoteSource_ServiceUnavailable_StaysRetryable()
     {
         var result = await ReadAsync("source.wfs", page: null, ("typeName", "0"));

@@ -55,8 +55,9 @@ internal sealed class ExportStore
     private string OperationKey(string operationId)
         => $"{_exportKey}/operations/{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(operationId)))}.json";
 
-    // A create-only marker fences overlapping attempts before any artifact upload. It also
-    // survives a lost job receipt; retries recover its version instead of recapturing data.
+    // One marker per operation fences overlapping attempts before any artifact upload. It also
+    // survives a lost job receipt: a retry recovers its version instead of recapturing data, and
+    // takes the marker over only when that attempt stopped before it stored a version.
     public async Task<ExportPointer?> BeginOperationAsync(string operationId, ExportVersionRun run, CancellationToken cancellationToken)
     {
         var operationKey = OperationKey(operationId);

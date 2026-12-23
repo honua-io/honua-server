@@ -278,6 +278,19 @@ public sealed class SourceExecutorTests
         error.Should().Contain("line 2").And.Contain("quote");
     }
 
+    [UnitTest]
+    public async Task CsvSource_ByteOrderMarkBeforeAQuotedHeader_KeepsColumnsAligned()
+    {
+        var (status, uri) = await RunAsync(
+            new CsvSourceExecutor(Options()), CsvSourceExecutor.HandledProcessId,
+            ("inline", "\uFEFF\"name, full\",\"lon\",\"lat\"\n\"a, b\",\"1\",\"2\"\n"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded);
+        var feature = ReadFeatures(uri!).Should().ContainSingle().Which;
+        feature.Attributes.GetOptionalValue("name, full").Should().Be("a, b");
+        feature.Geometry.Should().BeOfType<Point>().Which.X.Should().Be(1);
+    }
+
     [UnitTheory]
     [InlineData("name,note\na,5\" pipe\nb,two\n", "5\" pipe")]
     [InlineData("name,note\na,\"one, two\"\nb,two\n", "one, two")]
