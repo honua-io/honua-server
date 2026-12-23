@@ -69,7 +69,7 @@
     {
       "profileId": "3d.i3s-scene.unlicensed",
       "domain": "3d",
-      "scenario": "Community edition deployment with serve.i3s-scene experimental flag enabled but lacking Enterprise entitlement.",
+      "scenario": "Community edition deployment with the I3S scene experimental flag enabled; the scene routes refuse the request because the edition lacks the entitlement.",
       "definition": {
         "capabilityKey": "serve.i3s-scene",
         "manifestId": "serve.i3s-scene",
@@ -194,9 +194,9 @@
       }
     },
     {
-      "profileId": "warehouse.redshift.unlicensed",
+      "profileId": "warehouse.redshift.experimental-disabled",
       "domain": "warehouse",
-      "scenario": "Community edition deployment requesting Enterprise-entitled Amazon Redshift provider after opting in.",
+      "scenario": "Default host profile with the Amazon Redshift experimental feature gate left off.",
       "definition": {
         "capabilityKey": "provider.redshift",
         "manifestId": "provider.redshift",
@@ -205,28 +205,7 @@
       },
       "availability": {
         "state": "unavailable",
-        "reasonCode": "license-required",
-        "dependency": null
-      },
-      "maturity": "Experimental",
-      "certification": {
-        "required": true,
-        "evidenceStatus": "missing"
-      }
-    },
-    {
-      "profileId": "warehouse.redshift.not-registered",
-      "domain": "warehouse",
-      "scenario": "Host compiled without additional data stores so the Amazon Redshift provider is absent from runtime registration.",
-      "definition": {
-        "capabilityKey": "provider.redshift",
-        "manifestId": "provider.redshift",
-        "kind": "Feature",
-        "category": "provider"
-      },
-      "availability": {
-        "state": "unavailable",
-        "reasonCode": "capability-not-registered",
+        "reasonCode": "experimental-disabled",
         "dependency": null
       },
       "maturity": "Experimental",
