@@ -163,23 +163,44 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
 
     [IntegrationTest]
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
-    public async Task ResolveConflicts_OnlyTheFilteredLayerAllowsUpdates_GoesThroughThatLayer()
+    public async Task ResolveConflicts_PrimaryLayerDoesNotAllowUpdates_NumberIsRefused()
     {
-        PublishAsTwoFilteredLayers();
+        PublishAsTwoFilteredLayers(firstIsPrimary: true);
         ChangeServiceLayers(static layer => layer.LayerIndex == 0
             ? layer with { PermanentFilter = null, Capabilities = ["Query"] }
             : layer);
 
-        var throughTheOtherLayer = await ResolveAsync(Resolution(_hiddenId, 0));
-        var outsideTheFilter = await PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_shownId)), ("f", "json"));
-        var insideTheFilter = await PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_hiddenId)), ("f", "json"));
+        var byNumber = await PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_hiddenId)), ("f", "json"));
+        var throughThePrimaryLayer = await ResolveAsync(Resolution(_hiddenId, 0));
+        var stillInConflict = await InspectAsync();
+        var throughTheOtherLayer = await ResolveAsync(Resolution(_hiddenId, SecondLayer));
 
-        ErrorCodeOf(throughTheOtherLayer).Should().Be(403, throughTheOtherLayer);
-        ErrorCodeOf(outsideTheFilter).Should().Be(403, outsideTheFilter);
-        RemainingOf(insideTheFilter).Should().Be(1, insideTheFilter);
+        ErrorCodeOf(byNumber).Should().Be(403, byNumber);
+        ErrorCodeOf(throughThePrimaryLayer).Should().Be(403, throughThePrimaryLayer);
+        stillInConflict.Should().Contain(ShownName).And.Contain(HiddenName);
+        RemainingOf(throughTheOtherLayer).Should().Be(1, throughTheOtherLayer);
+        (await InspectAsync()).Should().Contain(ShownName).And.NotContain(HiddenName);
     }
 
-    private void PublishAsTwoFilteredLayers()
+    [IntegrationTest]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
+    public async Task ResolveConflicts_AnotherLayerHasNoFilter_NumberMeansThePrimaryLayer()
+    {
+        PublishAsTwoFilteredLayers(firstIsPrimary: true);
+        ChangeServiceLayers(static layer => layer.LayerIndex == SecondLayer ? layer with { PermanentFilter = null } : layer);
+
+        var hiddenByThePrimaryLayer = await PostAsync(
+            $"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_hiddenId)), ("f", "json"));
+        var shownByThePrimaryLayer = await PostAsync(
+            $"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_shownId)), ("f", "json"));
+        var throughTheOtherLayer = await ResolveAsync(Resolution(_hiddenId, SecondLayer));
+
+        ErrorCodeOf(hiddenByThePrimaryLayer).Should().Be(403, hiddenByThePrimaryLayer);
+        RemainingOf(shownByThePrimaryLayer).Should().Be(1, shownByThePrimaryLayer);
+        RemainingOf(throughTheOtherLayer).Should().Be(0, throughTheOtherLayer);
+    }
+
+    private void PublishAsTwoFilteredLayers(bool firstIsPrimary = false)
     {
         var service = _fixture.GetCurrentV2GraphSnapshot().Index.ServicesByName[ServiceId].Metadata.Id;
         _fixture.MutateV2Graph(graph =>
@@ -190,7 +211,11 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
                 Publications =
                 [
                     .. graph.Publications.Where(layer => layer != published),
-                    published with { PermanentFilter = new MetadataV2PermanentFilter { Expression = $"name LIKE '{ShownName}%'" } },
+                    published with
+                    {
+                        IsPrimary = firstIsPrimary,
+                        PermanentFilter = new MetadataV2PermanentFilter { Expression = $"name LIKE '{ShownName}%'" },
+                    },
                     published with
                     {
                         Metadata = published.Metadata with { Id = published.Metadata.Id + "-second" },

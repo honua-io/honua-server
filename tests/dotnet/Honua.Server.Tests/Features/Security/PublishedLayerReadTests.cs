@@ -247,6 +247,44 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
                     $"&objectIds={fixture.PublishedId}&relationshipId=1&outFields=name&returnGeometry=false&resultRecordCount=7"))
                 .Should().Contain(PublishedLayerReadFixture.PublishedChild));
 
+    [IntegrationTheory]
+    [Protocol(TestProtocols.FeatureServer, TestProtocols.MapServer)]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryRelatedRecords")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/{layerId}/queryRelatedRecords")]
+    [InlineData("FeatureServer")]
+    [InlineData("MapServer")]
+    public async Task QueryRelatedRecords_PrimaryIsNotTheLowestNumber_ReadsTheAdvertisedLayer(string serviceType)
+        => await WithRelatedLayersAsync(
+            static layers =>
+            {
+                var primary = layers.First(static layer => layer.ServiceId == "svc-test-feature");
+                return layers.Except([primary]).Append(primary with { LayerIndex = 90, ServiceLocalId = "90", IsPrimary = true })
+                    .Append(primary with
+                    {
+                        Metadata = primary.Metadata with { Id = "pub-lowest-number" },
+                        IsPrimary = false,
+                        PermanentFilter = new MetadataV2PermanentFilter { Expression = "name = 'no such row'" },
+                    });
+            },
+            async () =>
+            {
+                var service = $"/rest/services/{WebAppFixture.TestServiceId}/{serviceType}";
+                var origin = await fixture.GetJsonAsync($"{service}/0?f=json");
+                var advertised = origin.GetProperty("relationships")[0].GetProperty("relatedTableId").GetInt32();
+                var listed = await fixture.GetJsonAsync(
+                    $"{service}/{advertised}/query?f=json&where=related_id={fixture.PublishedId}&outFields=name&returnGeometry=false");
+                var related = await fixture.GetJsonAsync(
+                    $"{service}/0/queryRelatedRecords?f=json&objectIds={fixture.PublishedId}&relationshipId=1" +
+                    "&outFields=name&returnGeometry=false&resultRecordCount=8");
+
+                NamesOf(related.GetProperty("relatedRecordGroups")[0].GetProperty("relatedRecords"))
+                    .Should().NotBeEmpty().And.BeEquivalentTo(NamesOf(listed.GetProperty("features")));
+            });
+
+    private static string?[] NamesOf(JsonElement rows)
+        => [.. rows.EnumerateArray().Select(static row => row.GetProperty("attributes").GetProperty("name").GetString())];
+
     private async Task WithRelatedLayersAsync(
         Func<IReadOnlyList<MetadataV2Layer>, IEnumerable<MetadataV2Layer>> change,
         Func<Task> assert)

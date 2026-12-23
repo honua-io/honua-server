@@ -51,31 +51,32 @@ public static partial class VersionManagementServerEndpoints
             };
         }
 
+        // The layer that each storage number means, whatever the caller may do with it. Null when the number alone names none.
+        public IReadOnlyDictionary<int, VmsLayerEntry?> ByNumber { get; init; } = new Dictionary<int, VmsLayerEntry?>();
+
         public bool Has(RequestedResolution requested)
-            => requested.ServiceLayerId is { } serviceLayerId
-                ? ByPublicId.GetValueOrDefault(serviceLayerId)?.StorageLayerId == requested.Resolution.LayerId
-                : ByStorageId.ContainsKey(requested.Resolution.LayerId);
+        {
+            var number = requested.Resolution.LayerId;
+            return requested.ServiceLayerId is { } serviceLayerId
+                ? ByPublicId.GetValueOrDefault(serviceLayerId)?.StorageLayerId == number
+                : ByStorageId.ContainsKey(number)
+                    && (ByNumber.GetValueOrDefault(number) is not { } meant || ByPublicId.GetValueOrDefault(meant.PublicLayerId)?.View == meant.View);
+        }
 
         // Null when two resolutions of one dataset name layers that show different rows.
         public VmsLayerMap? ThroughLayersOf(IReadOnlyList<RequestedResolution> resolutions)
         {
-            var unnamed = resolutions
-                .Where(static requested => requested.ServiceLayerId is null)
-                .Select(static requested => requested.Resolution.LayerId)
-                .ToHashSet();
-            var chosen = resolutions
-                .Select(static requested => requested.ServiceLayerId)
-                .OfType<int>()
-                .Select(serviceLayerId => ByPublicId[serviceLayerId])
-                .Concat(ThroughLayers(ByPublicId.Values
-                    .Where(entry => unnamed.Contains(entry.StorageLayerId))
-                    .Select(static entry => entry.PublicLayerId)).ByStorageId.Values)
-                .GroupBy(static entry => entry.StorageLayerId)
-                .ToArray();
+            var chosen = resolutions.Select(LayerOf).GroupBy(static entry => entry.StorageLayerId).ToArray();
             return chosen.Any(static layers => layers.DistinctBy(static entry => entry.View).Skip(1).Any())
                 ? null
                 : this with { ByStorageId = chosen.ToDictionary(static layers => layers.Key, static layers => layers.First()) };
         }
+
+        private VmsLayerEntry LayerOf(RequestedResolution requested)
+            => requested.ServiceLayerId is { } serviceLayerId
+                ? ByPublicId[serviceLayerId]
+                : ByNumber.GetValueOrDefault(requested.Resolution.LayerId)
+                    ?? throw new PublishedLayerNotNamedException(ByStorageId[requested.Resolution.LayerId].Resource.Metadata.Id);
 
         private static VmsLayerEntry OnlyLayer(IGrouping<int, VmsLayerEntry> layers)
             => layers.FirstOrDefault(static entry => !entry.HasFilter)
@@ -99,6 +100,7 @@ public static partial class VersionManagementServerEndpoints
 
         var snapshot = await graphProvider.GetCurrentAsync(call.CancellationToken).ConfigureAwait(false);
         var entries = CollectServiceLayerEntries(service, snapshot, call.Context);
+        var byNumber = LayersMeantByNumber(snapshot, service, entries);
         if (operation == AuthorizationOperation.Update)
         {
             entries.RemoveAll(entry => MetadataV2EditCapabilities
@@ -118,7 +120,23 @@ public static partial class VersionManagementServerEndpoints
             byStorage.TryAdd(entry.StorageLayerId, entry);
         }
 
-        return new VmsLayerMap(byPublic, byStorage);
+        return new VmsLayerMap(byPublic, byStorage) { ByNumber = byNumber };
+    }
+
+    private static Dictionary<int, VmsLayerEntry?> LayersMeantByNumber(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service service,
+        IEnumerable<VmsLayerEntry> entries)
+    {
+        var meant = SharedLayerName.SharedBy(snapshot, snapshot.PublicationsForService(service.Metadata.Id));
+        return entries.GroupBy(static entry => entry.StorageLayerId).ToDictionary(
+            static layers => layers.Key,
+            layers => layers
+                .Where(entry => meant.Means(entry.Publication))
+                .OrderByDescending(static entry => entry.Publication.IsPrimary)
+                .ThenBy(static entry => entry.Publication.PublicationType == MetadataV2LayerType.StacCollection)
+                .ThenBy(static entry => entry.PublicLayerId)
+                .FirstOrDefault());
     }
 
     private static List<VmsLayerEntry> CollectServiceLayerEntries(
