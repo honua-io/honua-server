@@ -44,7 +44,8 @@ internal sealed class SceneIngestSource
         var file = SceneIngestRequestHelpers.FindUpload(form);
         if (reference is not null)
         {
-            return file is null
+            // A browser form sends an empty part for a file input that was left blank.
+            return file is null or { Length: 0 }
                 ? await HoldAsync(context, reference, input.Limit).ConfigureAwait(false)
                 : (null, BadRequest(context, $"Send either a 'file' field or a '{StagedReferenceField}' field, not both."));
         }
@@ -102,7 +103,15 @@ internal sealed class SceneIngestSource
     private static async Task<byte[]> ReadExactlyAsync(Stream content, long sizeBytes, CancellationToken cancellationToken)
     {
         var bytes = new byte[sizeBytes];
-        await content.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await content.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException)
+        {
+            throw new StagedUploadException(StagedUploadFailure.StorageUnavailable, "The staged upload could not be read to its end.");
+        }
+
         return bytes;
     }
 

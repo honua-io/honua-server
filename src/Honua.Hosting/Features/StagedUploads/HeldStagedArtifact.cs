@@ -13,8 +13,7 @@ namespace Honua.Infrastructure.StagedUploads;
 // the lease ends by itself and the artifact returns to its normal retention.
 internal sealed partial class HeldStagedArtifact : IAsyncDisposable
 {
-    private const int RenewalsPerLease = 3;
-    private static readonly TimeSpan _releaseTimeout = TimeSpan.FromSeconds(10);
+    private const int RenewalsPerLease = 5;
 
     private readonly StagedArtifactClaim _claim;
     private readonly StagedArtifactLeaseContext _context;
@@ -66,23 +65,9 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
 
         await _released.CancelAsync().ConfigureAwait(false);
         await _renewal.ConfigureAwait(false);
-        await ReleaseAsync().ConfigureAwait(false);
+        await _context.ReleaseAsync(_claim).ConfigureAwait(false);
         _released.Dispose();
         _lost.Dispose();
-    }
-
-    private async Task ReleaseAsync()
-    {
-        try
-        {
-            using var timeout = new CancellationTokenSource(_releaseTimeout);
-            await UseLeasesAsync(leases => leases.ReleaseAsync(_claim, timeout.Token)).ConfigureAwait(false);
-        }
-        // The job's outcome is already decided, and an unreleased lease ends by itself.
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            Log.ReleaseFailed(_context.Logger, _claim.HolderId, exception.GetType().Name);
-        }
     }
 
     private async Task RenewUntilReleasedAsync(CancellationToken released)
@@ -95,7 +80,7 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
             while (await timer.WaitForNextTickAsync(released).ConfigureAwait(false))
             {
                 var attemptedAt = Stopwatch.GetTimestamp();
-                switch (await TryRenewAsync(interval, released).ConfigureAwait(false))
+                switch (await TryRenewAsync(interval / 2, released).ConfigureAwait(false))
                 {
                     case RenewalResult.Renewed:
                         renewedAt = attemptedAt;
@@ -122,24 +107,23 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
         attempt.CancelAfter(timeout);
         try
         {
-            await UseLeasesAsync(leases => leases.RenewAsync(_claim, _context.Duration, attempt.Token)).ConfigureAwait(false);
+            await _context.UseAsync(leases => leases.RenewAsync(_claim, _context.Duration, attempt.Token)).ConfigureAwait(false);
             return RenewalResult.Renewed;
         }
         catch (StagedUploadException exception) when (exception.Failure is StagedUploadFailure.LeaseNotHeld or StagedUploadFailure.NotFound)
         {
             return RenewalResult.Lost;
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException && !released.IsCancellationRequested)
+        // Disposal awaits this loop, so no failure may escape it and replace the outcome of the job.
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Log.RenewalFailed(_context.Logger, _claim.HolderId, exception.GetType().Name);
+            if (!released.IsCancellationRequested)
+            {
+                Log.RenewalFailed(_context.Logger, _claim.HolderId, exception.GetType().Name);
+            }
+
             return RenewalResult.Failed;
         }
-    }
-
-    private async Task UseLeasesAsync(Func<IStagedArtifactLeases, Task> use)
-    {
-        await using var scope = _context.Scopes.CreateAsyncScope();
-        await use(scope.ServiceProvider.GetRequiredService<IStagedArtifactLeases>()).ConfigureAwait(false);
     }
 
     private enum RenewalResult { Renewed, Failed, Lost }
@@ -153,9 +137,5 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
         [LoggerMessage(EventId = 8562, Level = LogLevel.Error,
             Message = "The staged upload lease of {HolderId} is lost; its work is stopped.")]
         public static partial void LeaseLost(ILogger logger, string holderId);
-
-        [LoggerMessage(EventId = 8563, Level = LogLevel.Warning,
-            Message = "The staged upload lease of {HolderId} could not be released ({ErrorType}); it ends by itself.")]
-        public static partial void ReleaseFailed(ILogger logger, string holderId, string errorType);
     }
 }

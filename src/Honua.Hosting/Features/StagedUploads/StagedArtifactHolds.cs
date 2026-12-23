@@ -25,11 +25,19 @@ internal sealed class StagedArtifactHolds(
     {
         ArgumentNullException.ThrowIfNull(claim);
         var duration = options.Value.MaxLeaseDuration < _leaseDuration ? options.Value.MaxLeaseDuration : _leaseDuration;
-        await using var scope = scopes.CreateAsyncScope();
-        var artifact = await scope.ServiceProvider.GetRequiredService<IStagedArtifactLeases>()
-            .ClaimAsync(claim, duration, cancellationToken).ConfigureAwait(false);
-        return new HeldStagedArtifact(artifact, claim, new StagedArtifactLeaseContext(scopes, duration, logger));
+        var context = new StagedArtifactLeaseContext(scopes, duration, logger);
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var artifact = await scope.ServiceProvider.GetRequiredService<IStagedArtifactLeases>()
+                .ClaimAsync(claim, duration, cancellationToken).ConfigureAwait(false);
+            return new HeldStagedArtifact(artifact, claim, context);
+        }
+        // A refused claim holds nothing. Any other failure, such as a cancelled request, may follow a committed claim.
+        catch (Exception exception) when (exception is not StagedUploadException)
+        {
+            await context.ReleaseAsync(claim).ConfigureAwait(false);
+            throw;
+        }
     }
 }
-
-internal sealed record StagedArtifactLeaseContext(IServiceScopeFactory Scopes, TimeSpan Duration, ILogger Logger);

@@ -51,12 +51,12 @@ public sealed class HeldStagedArtifactTests
     public async Task RunAsync_RenewalKeepsFailing_StopsTheWorkBeforeTheLeaseEnds()
     {
         _leases.RenewalFailure = new TimeoutException("database unavailable");
-        await using var held = await _leases.NewHolds(TimeSpan.FromSeconds(3)).HoldAsync(RecordingArtifactLeases.Claim, default);
+        await using var held = await _leases.NewHolds(TimeSpan.FromSeconds(5)).HoldAsync(RecordingArtifactLeases.Claim, default);
         var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
 
         await ShouldLoseTheLeaseAsync(() => held.RunAsync(WaitForeverAsync, default));
 
-        System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).Should().BeLessThan(TimeSpan.FromSeconds(3));
+        System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).Should().BeLessThan(TimeSpan.FromSeconds(5));
         _leases.Calls.Count(call => call == "renew").Should().BeGreaterThan(1, "one failed renewal is tried again");
     }
 
@@ -70,6 +70,41 @@ public sealed class HeldStagedArtifactTests
         await caller.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => work.WaitAsync(_patience));
+    }
+
+    [UnitTest]
+    public async Task DisposeAsync_WhileARenewalFails_StillReleases()
+    {
+        _leases.FailRenewalsWhenCancelled = true;
+        var held = await _leases.NewHolds(_shortLease).HoldAsync(RecordingArtifactLeases.Claim, default);
+        while (!_leases.Calls.Contains("renew"))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(5)).WaitAsync(_patience);
+        }
+
+        await held.DisposeAsync();
+
+        _leases.Calls.Last().Should().Be("release job-1");
+    }
+
+    [UnitTest]
+    public async Task HoldAsync_ClaimFailsAfterItMayHaveCommitted_Releases()
+    {
+        _leases.ClaimFailure = new OperationCanceledException();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(_leases.HoldAsync);
+
+        _leases.Calls.Should().Equal("claim job-1", "release job-1");
+    }
+
+    [UnitTest]
+    public async Task HoldAsync_ClaimRefused_ReleasesNothing()
+    {
+        _leases.ClaimFailure = new StagedUploadException(StagedUploadFailure.NotFound, "unknown");
+
+        await Assert.ThrowsAsync<StagedUploadException>(_leases.HoldAsync);
+
+        _leases.Calls.Should().Equal("claim job-1");
     }
 
     private static async Task<bool> WaitForeverAsync(CancellationToken cancellationToken)

@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Infrastructure.Scene;
 using Honua.Server.Features.Admin.Scene;
 using Honua.Server.Tests.Features.Infrastructure.Scene;
@@ -98,15 +99,16 @@ public sealed class SceneJobStagedSourceTests : IDisposable
     public async Task Submit_CancelledWhileQueued_ReleasesTheUploadWithoutRunning()
     {
         var occupied = await _admission.AdmitAsync(new SceneJobSource(SceneSourceKind.Archive, 0), default);
-        _coordinator.Submit(occupied, _submission, async (_, token) =>
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Ignores cancellation, so its slot stays taken while the queued job is cancelled.
+        _coordinator.Submit(occupied, _submission, async (_, _) =>
         {
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            started.SetResult();
+            await finish.Task;
             return Published();
         });
-        while (_coordinator.ListJobs(status: "running").Count == 0)
-        {
-            await Task.Delay(10);
-        }
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         var hasRun = false;
         var job = await SubmitHoldingAsync((_, _) =>
@@ -119,6 +121,32 @@ public sealed class SceneJobStagedSourceTests : IDisposable
 
         hasRun.Should().BeFalse();
         _coordinator.GetJob(job.JobId)!.Status.Should().Be("cancelled");
+        finish.SetResult();
+    }
+
+    [UnitTest]
+    public async Task RunAsync_LeaseTakenAwayWhileTheSceneIsBuilt_StopsTheBuildAndCloses()
+    {
+        _leases.RenewalFailure = new StagedUploadException(StagedUploadFailure.LeaseNotHeld, "gone");
+        var budget = await AdmitHoldingAsync();
+
+        await ShouldLoseTheLeaseAsync(() => budget.RunAsync(
+            new SceneJobSource(SceneSourceKind.Archive, 3), (_, token) => WaitForeverAsync(token), default));
+
+        await _leases.Released;
+        _ledger.Closures.Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public async Task PrepareAsync_LeaseTakenAwayWhileTheSourceIsRead_StopsReading()
+    {
+        _leases.RenewalFailure = new StagedUploadException(StagedUploadFailure.LeaseNotHeld, "gone");
+        var budget = await AdmitHoldingAsync();
+
+        await ShouldLoseTheLeaseAsync(() => budget.PrepareAsync(WaitForeverAsync, default));
+
+        await budget.ReleaseUnstartedAsync(SceneJobOutcome.Failed);
+        await _leases.Released;
     }
 
     [UnitTest]
@@ -133,6 +161,24 @@ public sealed class SceneJobStagedSourceTests : IDisposable
         _ledger.Reservations.Select(reservation => (reservation.SourceBytes, reservation.SourceReference)).Should().Equal(
             (0, null), (3, RecordingArtifactLeases.Claim.Reference));
     }
+
+    private async Task<SceneJobBudget> AdmitHoldingAsync()
+    {
+        var budget = new SceneJobBudget(_admission);
+        await budget.AdmitAsync(new SceneJobSource(SceneSourceKind.Archive, 0), default);
+        budget.Admitted.HoldSource(await _leases.NewHolds(TimeSpan.FromMilliseconds(300)).HoldAsync(RecordingArtifactLeases.Claim, default));
+        return budget;
+    }
+
+    private static async Task<bool> WaitForeverAsync(CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        return true;
+    }
+
+    private static async Task ShouldLoseTheLeaseAsync(Func<Task> work)
+        => (await Assert.ThrowsAsync<StagedUploadException>(() => work().WaitAsync(TimeSpan.FromSeconds(10)))).Failure
+            .Should().Be(StagedUploadFailure.LeaseNotHeld);
 
     private async Task<SceneJobSnapshot> SubmitHoldingAsync(Func<IServiceProvider, CancellationToken, Task<SceneJobExecutionResult>> work)
     {

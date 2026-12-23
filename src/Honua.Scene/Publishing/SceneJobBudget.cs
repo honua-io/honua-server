@@ -31,7 +31,7 @@ internal sealed class SceneJobBudget(SceneJobAdmissionControl control)
         deadline.CancelAfter(lease.PreparationTimeLeft);
         try
         {
-            return await prepare(deadline.Token).ConfigureAwait(false);
+            return await lease.RunHoldingSourceAsync(prepare, deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {

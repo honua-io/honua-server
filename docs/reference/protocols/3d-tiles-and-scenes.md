@@ -188,7 +188,7 @@ The registered tileset serves through the standard [hosted serving](#hosted-3d-t
 
 Send a large or interruptible file in a [resumable upload session](../admin-api/imports-and-jobs.md#resumable-upload-sessions) first, then pass the `reference` it returns as the `stagedReference` form field in place of `file`. Every import and ingest route above accepts it, with the same upload limits; the file name given to the session is used where the format depends on it.
 
-Only the caller who uploaded the file can use its reference; to any other administrator it does not exist (`404`, `upload.not_found`). An expired upload returns `410` (`upload.expired`). The job holds the upload until it succeeds, fails or is cancelled, so an upload that expires while its job waits or runs is kept until the job ends. The job stores only the reference, which its status shows as `sourceReference`. The same upload can be used again until it expires.
+Only the caller who uploaded the file can use its reference; to any other administrator it does not exist (`404`, `upload.not_found`). An expired upload returns `410` (`upload.expired`). The job holds the upload until it succeeds, fails or is cancelled, so an upload that expires while its job waits or runs is kept until the job ends. The scene job stores only the reference, which its status shows as `sourceReference`; a compressed or projected point cloud is still passed by content to the worker that converts it. The same upload can be used again until it expires.
 
 ### Experimental asynchronous scene jobs
 

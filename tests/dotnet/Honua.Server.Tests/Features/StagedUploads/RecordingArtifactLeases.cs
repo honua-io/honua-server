@@ -22,6 +22,11 @@ internal sealed class RecordingArtifactLeases(byte[] content) : IStagedArtifactL
 
     public Exception? RenewalFailure { get; set; }
 
+    public Exception? ClaimFailure { get; set; }
+
+    // A database call interrupted by cancellation can fail with its own error instead of a cancellation.
+    public bool FailRenewalsWhenCancelled { get; set; }
+
     public IReadOnlyCollection<string> Calls => _calls;
 
     public Task Released => _released.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -40,6 +45,11 @@ internal sealed class RecordingArtifactLeases(byte[] content) : IStagedArtifactL
     public Task<StagedArtifact> ClaimAsync(StagedArtifactClaim claim, TimeSpan duration, CancellationToken cancellationToken = default)
     {
         _calls.Enqueue($"claim {claim.HolderId}");
+        if (ClaimFailure is not null)
+        {
+            return Task.FromException<StagedArtifact>(ClaimFailure);
+        }
+
         var reference = new StagedArtifactReference
         {
             Reference = claim.Reference,
@@ -53,10 +63,19 @@ internal sealed class RecordingArtifactLeases(byte[] content) : IStagedArtifactL
         return Task.FromResult(new StagedArtifact(reference, "upload.bin"));
     }
 
-    public Task RenewAsync(StagedArtifactClaim claim, TimeSpan duration, CancellationToken cancellationToken = default)
+    public async Task RenewAsync(StagedArtifactClaim claim, TimeSpan duration, CancellationToken cancellationToken = default)
     {
         _calls.Enqueue("renew");
-        return RenewalFailure is null ? Task.CompletedTask : Task.FromException(RenewalFailure);
+        if (FailRenewalsWhenCancelled)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ContinueWith(_ => { }, CancellationToken.None);
+            throw new TimeoutException("connection closed");
+        }
+
+        if (RenewalFailure is not null)
+        {
+            throw RenewalFailure;
+        }
     }
 
     public Task ReleaseAsync(StagedArtifactClaim claim, CancellationToken cancellationToken = default)

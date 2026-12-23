@@ -3,10 +3,12 @@
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Db.Postgres.Features.StagedUploads;
 using Honua.Infrastructure.Authentication;
@@ -39,6 +41,7 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
     private static readonly (string, string)[] _placement = [("longitude", "-157.8581"), ("latitude", "21.3069")];
 
     private readonly DirectoryInfo _output = Directory.CreateTempSubdirectory("honua-scene-staged-");
+    private readonly PointCloudConverter _converter = new();
     private readonly WebAppFixture _fixture;
     private HttpClient _client = null!;
     private UploadSessionClient _uploads = null!;
@@ -47,13 +50,14 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
         .UseSeed("tests/seed/server.yaml")
         .UsePrivateDatabase()
         .WithTestLicense(HonuaEdition.Enterprise)
+        .ReplaceService<IPointCloudDecompressorFactory>(_converter)
         .ConfigureWebHost(builder =>
         {
             builder.UseSetting("HONUA_DEV_AUTH", "false");
             builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
             builder.UseSetting("SceneGeneration:OutputRoot", _output.FullName);
             builder.UseSetting("SceneGeneration:EnableExperimentalAsyncJobs", "true");
-            builder.UseSetting("SceneGeneration:Budgets:MaxSourceBytes", MaxSourceBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            builder.UseSetting("SceneGeneration:Budgets:MaxAdmittedBytes", MaxSourceBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.UseSetting("SceneGeneration:Budgets:MaxRunningJobs", "1");
         });
 
@@ -148,6 +152,49 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/pointcloud")]
+    [Endpoint("GET /api/v1/admin/scenes/jobs/{jobId}")]
+    public async Task IngestPointCloud_QueuedProjectedUpload_IsConvertedWhenItsJobRuns()
+    {
+        _converter.Converted = PointCloudSceneFixtures.ColoredGridGeographic();
+        var reference = await StageAsync("projected"u8.ToArray(), "cloud.las");
+        var release = await OccupyTheOnlySlotAsync();
+        var jobId = await SubmitProjectedAsync(reference);
+        _converter.Received.Should().BeNull("a queued job has not read its upload");
+
+        release.SetResult();
+
+        (await WaitForJobAsync(jobId)).Status.Should().Be("succeeded");
+        _converter.Received.Should().Equal("projected"u8.ToArray());
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/pointcloud")]
+    [Endpoint("GET /api/v1/admin/scenes/jobs/{jobId}")]
+    public async Task IngestPointCloud_QueuedUploadThatCannotBeConverted_FailsWithTheReasonAndReleasesTheUpload()
+    {
+        var reference = await StageAsync("projected"u8.ToArray(), "cloud.las");
+        var jobId = await SubmitProjectedAsync(reference);
+
+        var job = await WaitForJobAsync(jobId);
+
+        (job.Status, job.ErrorCode).Should().Be(("failed", "PCLOUD_DECOMPRESS"));
+        await WaitUntilAsync(async () => (await LeaseHoldersAsync()).Count == 0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/model")]
+    public async Task IngestModel_ReferenceWithABlankFileInput_Publishes()
+    {
+        using var form = BuildForm(await StageAsync(_model, "tower.obj"), _placement);
+        form.Add(new ByteArrayContent([]), "file", "blank");
+
+        using var response = await IngestAsync(_client, "model", form);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /api/v1/admin/scenes/ingest/model")]
     public async Task IngestModel_UploadOfAnotherAdministrator_IsNotFound()
     {
@@ -227,6 +274,13 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
         return form;
     }
 
+    private async Task<string> SubmitProjectedAsync(string reference)
+    {
+        using var accepted = await IngestAsync("pointcloud", reference, ("async", "true"), ("sourceEpsg", "EPSG:32610"));
+        accepted.StatusCode.Should().Be(HttpStatusCode.Accepted, await accepted.Content.ReadAsStringAsync());
+        return (await accepted.Content.ReadFromJsonAsync<SceneJobAcceptedResponse>())!.JobId;
+    }
+
     private async Task<TaskCompletionSource> OccupyTheOnlySlotAsync()
     {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -292,5 +346,22 @@ public sealed class SceneStagedSourceEndpointTests : IAsyncLifetime
         }
 
         return rows;
+    }
+
+    private sealed class PointCloudConverter : IPointCloudDecompressorFactory, IPointCloudDecompressor
+    {
+        public byte[]? Converted { get; set; }
+
+        public byte[]? Received { get; private set; }
+
+        public IPointCloudDecompressor Create(ClaimsPrincipal principal) => this;
+
+        public Task<byte[]> DecompressAsync(byte[] source, string? sourceSrs, CancellationToken cancellationToken)
+        {
+            Received = source;
+            return Converted is { } converted
+                ? Task.FromResult(converted)
+                : Task.FromException<byte[]>(new PointCloudDecompressionException("unreadable"));
+        }
     }
 }
