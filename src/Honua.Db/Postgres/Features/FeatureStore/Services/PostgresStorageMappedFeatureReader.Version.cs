@@ -4,6 +4,7 @@
 using System.Security.Cryptography;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -115,7 +116,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IBranchVersio
         // Without Database:Schema the writer also uses unqualified "features".
         // Compare relation identities rather than names so either form cannot
         // borrow managed branch deltas from an external same-named table.
-        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await _connectionProvider.OpenLookupConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT COALESCE(to_regclass(@bound)::oid = to_regclass(@managed)::oid, false)";
         var bound = command.CreateParameter();

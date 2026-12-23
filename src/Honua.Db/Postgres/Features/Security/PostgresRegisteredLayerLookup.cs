@@ -37,7 +37,7 @@ internal sealed class PostgresRegisteredLayerLookup
         Func<NpgsqlDataReader, CancellationToken, Task<T>> read,
         CancellationToken cancellationToken)
     {
-        await using var connection = await _provider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await _provider.OpenLookupNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var batch = new NpgsqlBatch(connection.Connection) { EnableErrorBarriers = false };
         if (commands.Policies is { } masks)
         {

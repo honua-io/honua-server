@@ -22,7 +22,8 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     private static readonly TimeSpan AcquisitionTimeoutWindow = TimeSpan.FromSeconds(60);
 
     private readonly object _sync = new();
-    private readonly LinkedList<QueuedWaiter> _waiters = new();
+    private readonly LinkedList<QueuedWaiter> _arrivals = new();
+    private readonly LinkedList<QueuedWaiter> _returners = new();
     private readonly Queue<long> _acquisitionTimeouts = new();
     private readonly long _acquisitionTimeoutWindowTicks;
     private readonly TimeProvider _timeProvider;
@@ -77,7 +78,10 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
 
     public int AcquisitionTimeoutSeconds => (int)Math.Max(1, Math.Ceiling(_acquisitionTimeout.TotalSeconds));
 
-    public async Task<bool> WaitAsync(CancellationToken cancellationToken)
+    public Task<bool> WaitAsync(CancellationToken cancellationToken)
+        => WaitAsync(GateQueuePosition.Back, cancellationToken);
+
+    public async Task<bool> WaitAsync(GateQueuePosition position, CancellationToken cancellationToken)
     {
         LinkedListNode<QueuedWaiter> waiter;
 
@@ -86,7 +90,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
             ObjectDisposedException.ThrowIf(_disposed, this);
             RestoreExpiredTuneLocked();
 
-            if (_waiters.Count == 0 && _inFlight < _targetLimit)
+            if (QueuedWaiterCountLocked == 0 && _inFlight < _targetLimit)
             {
                 // An immediate admission waited zero: averaging it in lets the queue-wait EWMA
                 // fall once queueing stops, instead of holding the last burst's wait forever.
@@ -95,7 +99,8 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
                 return true;
             }
 
-            waiter = _waiters.AddLast(new QueuedWaiter(
+            var queue = position == GateQueuePosition.AheadOfArrivals ? _returners : _arrivals;
+            waiter = queue.AddLast(new QueuedWaiter(
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
                 _timeProvider.GetTimestamp()));
         }
@@ -205,7 +210,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
             return new DatabaseAdmissionPressure(
                 _inFlight,
                 _targetLimit,
-                _waiters.Count,
+                QueuedWaiterCountLocked,
                 _queueWaitEwmaMs,
                 CountAcquisitionTimeoutsInWindowLocked());
         }
@@ -229,16 +234,18 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     private bool TryCancelWaiterLocked(LinkedListNode<QueuedWaiter> waiter, CancellationToken cancellationToken)
     {
         // Removing the node under this lock gives one path exclusive ownership of completion.
-        if (waiter.List is null)
+        if (waiter.List is not { } queue)
         {
             return false;
         }
 
         // Adaptive decisions use the queue depth before the next release drains it.
-        _waiters.Remove(waiter);
+        queue.Remove(waiter);
         waiter.Value.Completion.SetCanceled(cancellationToken);
         return true;
     }
+
+    private int QueuedWaiterCountLocked => _returners.Count + _arrivals.Count;
 
     private long CountAcquisitionTimeoutsInWindowLocked()
     {
@@ -263,7 +270,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
                 _maxLimit,
                 _inFlight,
                 Math.Max(0, _targetLimit - _inFlight),
-                _waiters.Count,
+                QueuedWaiterCountLocked,
                 _targetDurationMs,
                 _durationEwmaMs,
                 _queueWaitEwmaMs,
@@ -283,8 +290,9 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
             }
 
             _disposed = true;
-            waiters = _waiters.ToArray();
-            _waiters.Clear();
+            waiters = [.. _returners, .. _arrivals];
+            _returners.Clear();
+            _arrivals.Clear();
         }
 
         foreach (var waiter in waiters)
@@ -343,7 +351,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         var highWatermark = _targetDurationMs * 1.25;
         var queuePressureWatermark = _targetDurationMs * 0.5;
         var severeHighWatermark = _targetDurationMs * 3.0;
-        var queuedWaiters = _waiters.Count;
+        var queuedWaiters = QueuedWaiterCountLocked;
         var queuePressureDominates = queuedWaiters >= _targetLimit || _queueWaitEwmaMs > queuePressureWatermark;
         var databaseLeaseIsSevere = _durationEwmaMs > severeHighWatermark;
         if (_durationEwmaMs > highWatermark &&
@@ -412,10 +420,10 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
 
     private void DrainWaitersLocked()
     {
-        while (_inFlight < _targetLimit && _waiters.First is { } node)
+        while (_inFlight < _targetLimit && (_returners.First ?? _arrivals.First) is { } node)
         {
             var waiter = node.Value;
-            _waiters.RemoveFirst();
+            node.List!.Remove(node);
             var elapsedTicks = Math.Max(0, _timeProvider.GetTimestamp() - waiter.EnqueuedAtTimestamp);
             RecordQueueWaitLocked(elapsedTicks * 1000d / _timestampFrequency);
             _inFlight++;
@@ -453,6 +461,12 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
 
         return (long)(timestampFrequency * (milliseconds / 1000d));
     }
+}
+
+internal enum GateQueuePosition
+{
+    Back,
+    AheadOfArrivals,
 }
 
 internal readonly record struct QueuedWaiter(

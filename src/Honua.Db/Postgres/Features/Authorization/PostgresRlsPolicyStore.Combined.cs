@@ -123,7 +123,7 @@ internal sealed partial class PostgresRlsPolicyStore
             ? null
             : PostgresPolicyStoreHelpers.NormalizeRoles(query.Roles).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var predicate = PostgresPolicyStoreHelpers.LayerPredicate(query.Scopes);
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await _connectionProvider.OpenLookupNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var batch = new NpgsqlBatch(connection.Connection) { EnableErrorBarriers = false };
         batch.BatchCommands.Add(CreatePolicyCommand(
             $"""
