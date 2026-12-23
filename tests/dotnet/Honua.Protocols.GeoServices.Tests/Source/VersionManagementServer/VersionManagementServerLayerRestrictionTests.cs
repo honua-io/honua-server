@@ -165,9 +165,9 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
     public async Task ResolveConflicts_PrimaryLayerDoesNotAllowUpdates_NumberIsRefused()
     {
-        PublishAsTwoFilteredLayers(firstIsPrimary: true);
+        PublishAsTwoFilteredLayers();
         ChangeServiceLayers(static layer => layer.LayerIndex == 0
-            ? layer with { PermanentFilter = null, Capabilities = ["Query"] }
+            ? layer with { IsPrimary = true, PermanentFilter = null, Capabilities = ["Query"] }
             : layer);
 
         var byNumber = await PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_hiddenId)), ("f", "json"));
@@ -186,8 +186,10 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
     [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/resolveConflicts")]
     public async Task ResolveConflicts_AnotherLayerHasNoFilter_NumberMeansThePrimaryLayer()
     {
-        PublishAsTwoFilteredLayers(firstIsPrimary: true);
-        ChangeServiceLayers(static layer => layer.LayerIndex == SecondLayer ? layer with { PermanentFilter = null } : layer);
+        PublishAsTwoFilteredLayers();
+        ChangeServiceLayers(static layer => layer.LayerIndex == SecondLayer
+            ? layer with { PermanentFilter = null }
+            : layer with { IsPrimary = true });
 
         var hiddenByThePrimaryLayer = await PostAsync(
             $"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_hiddenId)), ("f", "json"));
@@ -200,7 +202,7 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
         RemainingOf(throughTheOtherLayer).Should().Be(0, throughTheOtherLayer);
     }
 
-    private void PublishAsTwoFilteredLayers(bool firstIsPrimary = false)
+    private void PublishAsTwoFilteredLayers()
     {
         var service = _fixture.GetCurrentV2GraphSnapshot().Index.ServicesByName[ServiceId].Metadata.Id;
         _fixture.MutateV2Graph(graph =>
@@ -213,7 +215,7 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
                     .. graph.Publications.Where(layer => layer != published),
                     published with
                     {
-                        IsPrimary = firstIsPrimary,
+                        IsPrimary = false,
                         PermanentFilter = new MetadataV2PermanentFilter { Expression = $"name LIKE '{ShownName}%'" },
                     },
                     published with
