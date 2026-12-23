@@ -367,7 +367,7 @@ internal sealed class ImageServerMeasureHandler
         return Results.Json(response, ImageServerJsonContext.Default.ImageServerMeasureResponse);
     }
 
-    private async Task<(string SensorName, ImageServerSensorModel.SunGeometry Sun)?> ResolveSunGeometryAsync(
+    private async Task<(string SensorName, SunGeometry Sun)?> ResolveSunGeometryAsync(
         RasterInfo raster,
         CancellationToken cancellationToken)
     {
