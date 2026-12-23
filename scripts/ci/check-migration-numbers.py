@@ -122,14 +122,13 @@ def run_order(key):
     return number, DIRECTORIES.index(directory)
 
 
-def out_of_order(additions, landed, head):
+def out_of_order(additions, landed, next_number, head):
     """New installations run migrations by number, upgraded ones run what they lack last. Both orders must agree."""
     if not additions:
         return []
     failures = []
     newest_landed = max(landed, key=run_order, default=None)
     if newest_landed is not None:
-        next_number = max(number for _, number in landed.keys() | additions.keys()) + 1
         failures = [f"{', '.join(paths)}: must sort after {', '.join(landed[newest_landed])}, which is already on trunk; "
                     f"next free number: {next_number:03d}. Renumber the new migration, its claim and its hash pin."
                     for key, paths in additions.items() if run_order(key) < run_order(newest_landed)]
@@ -144,10 +143,12 @@ def check(base, head, trunk):
     ancestor = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
     additions = numbered(git_paths("diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", ancestor, head, "--", *DIRECTORIES))
     existing = numbered(git_paths("ls-tree", "-r", "--name-only", "-z", trunk, "--", *DIRECTORIES))
-    order_failures = out_of_order(additions, existing, head)
-    for key, paths in reserved_numbers(trunk).items():
+    reserved = reserved_numbers(trunk)
+    next_number = max((number for _, number in existing.keys() | reserved.keys() | additions.keys()), default=0) + 1
+    failures = out_of_order(additions, existing, next_number, head)
+    for key, paths in reserved.items():
         existing.setdefault(key, []).extend(paths)
-    failures = order_failures + unreleased_contract_steps(sorted(path for paths in additions.values() for path in paths), head, trunk)
+    failures += unreleased_contract_steps(sorted(path for paths in additions.values() for path in paths), head, trunk)
     exempted = widened_baseline(head, trunk)
     if exempted:
         failures.append(f"{EXPAND_CONTRACT_BASELINE} is frozen; it cannot exempt: " + ", ".join(exempted))
@@ -171,7 +172,6 @@ def check(base, head, trunk):
             if not claim_names_these_paths(trunk, path, expected)
         ]
         if collisions or len(paths) > 1:
-            next_number = max(value for _, value in existing.keys() | additions.keys()) + 1
             failures.append(
                 f"{', '.join(paths)}: migration number {number:03d} is already used by "
                 f"{', '.join(collisions or paths)}; next free number: {next_number:03d}. "

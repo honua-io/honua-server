@@ -208,6 +208,14 @@ class MigrationNumberTests(unittest.TestCase):
                 self.assertIn("003_Late.sql: must sort after src/Honua.Server/Migrations/005_Landed.sql", result.stdout)
                 self.assertIn("next free number: 006", result.stdout)
 
+    def test_suggested_number_skips_reserved_ones(self):
+        self.add(SERVER, "005_Landed.sql")
+        self.write(f"eng/schema/migration-numbers/{SERVER}/006.txt", f"{SERVER}/006_Reserved.sql\n")
+        self.land_on_trunk()
+        self.add(SERVER, "003_Late.sql")
+        self.commit()
+        self.assertIn("next free number: 007", self.check().stdout)
+
     def test_new_migration_must_become_the_newest(self):
         self.add(SERVER, "002_New.sql")
         self.set_newest(f"{SERVER}/001_Initial.sql")
