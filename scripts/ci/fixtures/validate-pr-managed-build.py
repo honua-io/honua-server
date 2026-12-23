@@ -30,7 +30,8 @@ class PrManagedBuildTests(unittest.TestCase):
                                    FAST_RESULT='success', FAST_SERVER_RESULT='success', FORMAT_RESULT='success',
                                    CI_ROUTER_RESULT='success', AFFECTED_SHARDS_RESULT='success',
                                    PROTOCOL_CLIENT_RESULT='success', SERVING_SMOKE_RESULT='skipped',
-                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped')
+                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped',
+                                   PROTOCOL_PROFILES_RESULT='skipped')
                 actual = subprocess.run(['bash', '-e', '-c', guard['run']], env=environment,
                                         capture_output=True)
                 self.assertEqual(actual.returncode == 0, result == 'success')
@@ -50,7 +51,7 @@ class PrManagedBuildTests(unittest.TestCase):
         self.assertTrue(jobs['affected-shard']['strategy']['fail-fast'])
         self.assertFalse(jobs['fast-tests']['strategy']['fail-fast'])
         self.assertFalse(jobs['fast-server-tests']['strategy']['fail-fast'])
-        self.assertEqual(jobs['fast-server-tests']['needs'], ['runner-select', 'server-test-producer'])
+        self.assertEqual(jobs['fast-server-tests']['needs'], ['runner-select', 'server-test-producer', 'flake-quarantine'])
         self.assertEqual(jobs['fast-tests']['strategy']['matrix']['test-group'], ['architecture', 'unit-fast'])
         self.assertEqual(jobs['fast-server-tests']['strategy']['matrix']['test-group'], ['server-fast', 'server-governance'])
         producer = job('server-test-producer')
@@ -82,7 +83,7 @@ class PrManagedBuildTests(unittest.TestCase):
 
     def test_required_results_fail_closed(self):
         required = job('required')
-        self.assertIn('needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke]', required)
+        self.assertIn('needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles]', required)
         self.assertIn("steps.server-restore.outputs.restored == 'true' && 'test' || 'all'", job('fast-server-tests'))
         self.assertIn('if: always()', required)
         import yaml
@@ -96,7 +97,7 @@ class PrManagedBuildTests(unittest.TestCase):
             self.assertIn(key+': ${{ needs.'+dependency+'.result }}', required)
         success = {key: 'success' for key in keys}
         success.update(GITHUB_EVENT_NAME='pull_request', PROTOCOL_CLIENT_RESULT='success', SERVING_SMOKE_RESULT='skipped',
-                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped')
+                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped', PROTOCOL_PROFILES_RESULT='skipped')
         self.assertEqual(subprocess.run(['bash','-e','-c',script], env=dict(os.environ,**success),capture_output=True).returncode, 0)
         for proof in ('PROTOCOL_CLIENT_RESULT', 'SERVING_SMOKE_RESULT'):
             for result in ['failure', 'cancelled', '']:
@@ -113,7 +114,7 @@ class PrManagedBuildTests(unittest.TestCase):
 
     def test_fast_architecture_remains_independent_and_required(self):
         fast = job('fast-tests')
-        self.assertIn('    needs: runner-select\n', fast)
+        self.assertIn('    needs: [runner-select, flake-quarantine]\n', fast)
         self.assertIn('phase: all', fast)
         self.assertIn('build-scope: test-roots', fast)
         self.assertIn("run-analyzers: 'false'", fast)
@@ -278,11 +279,11 @@ class PrManagedBuildTests(unittest.TestCase):
             self.assertIn('--no-restore',command)
         early = job('affected-shard')
         held = job('affected-shard-held')
-        self.assertIn('needs: [affected-shards-select, server-test-producer, runner-select]', early)
+        self.assertIn('needs: [affected-shards-select, server-test-producer, runner-select, flake-quarantine]', early)
         self.assertNotIn('needs.pr-gate.outputs', early)
         self.assertIn('needs.server-test-producer.outputs.producer-attempt', early)
         self.assertIn('needs.server-test-producer.outputs.managed-sdk-version', early)
-        self.assertIn('needs: [affected-shards-select, pr-gate, server-test-producer]', held)
+        self.assertIn('needs: [affected-shards-select, pr-gate, server-test-producer, flake-quarantine]', held)
         self.assertIn('needs.pr-gate.outputs.producer-attempt', held)
         self.assertIn('needs.server-test-producer.outputs.producer-attempt', held)
 
