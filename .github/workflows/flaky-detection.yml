@@ -99,7 +99,11 @@ jobs:
           reject_multiline() {
             local name="$1"
             local value="$2"
-            if [[ "${value}" == *$'\n'* || "${value}" == *$'\r'* ]]; then
+            local nl cr
+            nl="$(printf '\n.')"
+            nl="${nl%.}"
+            cr="$(printf '\r')"
+            if [[ "${value}" == *"${nl}"* || "${value}" == *"${cr}"* ]]; then
               echo "::error::${name} must not contain newline characters." >&2
               exit 1
             fi
