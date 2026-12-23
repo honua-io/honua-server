@@ -285,7 +285,10 @@ public sealed class ImageServerCogStatisticsTests
         var registration = Registration();
         var metadata = registration.Metadata! with
         {
-            BandCount = 1, PixelType = $"uint{bits}", BitsPerSample = bits, PhotometricInterpretation = photometric,
+            BandCount = 1,
+            PixelType = $"uint{bits}",
+            BitsPerSample = bits,
+            PhotometricInterpretation = photometric,
         };
         var stride = bits / 8;
         var samples = new byte[TileSize * TileSize * stride];
