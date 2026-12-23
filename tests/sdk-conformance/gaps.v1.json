@@ -265,6 +265,42 @@
     },
     {
       "sdk": "js",
+      "scenario": "R01",
+      "transport": "ogc-features",
+      "parameters": {"readPath": "dashboard-source"},
+      "observations": ["shownAmountSum"],
+      "onlyUnanswered": true,
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/12034",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R01",
+      "transport": "odata",
+      "parameters": {"readPath": "dashboard-source"},
+      "observations": ["shownAmountSum"],
+      "onlyUnanswered": true,
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/12034",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "js",
+      "scenario": "R01",
+      "transport": "grpc",
+      "parameters": {"readPath": "dashboard-source"},
+      "observations": ["shownAmountSum"],
+      "onlyUnanswered": true,
+      "cause": "server",
+      "ticket": "https://github.com/honua-io/honua-server/issues/11962",
+      "added": "2026-12-23",
+      "expires": "2027-01-22"
+    },
+    {
+      "sdk": "js",
       "scenario": "R08",
       "transport": "odata",
       "parameters": {"srid": 4326},

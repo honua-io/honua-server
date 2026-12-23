@@ -24,6 +24,10 @@
             "uniqueItems": true,
             "items": { "type": "string", "minLength": 1 }
           },
+          "onlyUnanswered": {
+            "description": "The gap counts only for a run that reports a failure with a message and leaves out the observations named here. A value that is wrong is never excused.",
+            "const": true
+          },
           "cause": {
             "description": "What has to change: the SDK or the server.",
             "enum": ["sdk", "server"]
