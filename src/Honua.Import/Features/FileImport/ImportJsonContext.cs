@@ -10,6 +10,7 @@ using Honua.Infrastructure.Models;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
@@ -193,30 +194,11 @@ namespace Honua.Import.FileImport;
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(Dictionary<string, object?>))]
 [JsonSerializable(typeof(IReadOnlyList<string>))]
-[JsonSerializable(typeof(object))]
-// Nested GeoJSON and GeoParquet attributes reach the preview response as JsonElement values.
-[JsonSerializable(typeof(JsonElement))]
-[JsonSerializable(typeof(string))]
-[JsonSerializable(typeof(sbyte))]
-[JsonSerializable(typeof(short))]
-[JsonSerializable(typeof(int))]
-[JsonSerializable(typeof(long))]
-[JsonSerializable(typeof(byte))]
-[JsonSerializable(typeof(ushort))]
-[JsonSerializable(typeof(uint))]
-[JsonSerializable(typeof(ulong))]
-[JsonSerializable(typeof(double))]
-[JsonSerializable(typeof(float))]
-[JsonSerializable(typeof(decimal))]
-[JsonSerializable(typeof(bool))]
-[JsonSerializable(typeof(DateTimeOffset))]
-[JsonSerializable(typeof(DateTime))]
-[JsonSerializable(typeof(string[]))]
-[JsonSerializable(typeof(double[]))]
+// Register the canonical attribute bag types plus bool[] and TimeSpan so GeoJSON and GeoParquet
+// preview responses serialize typed arrays, Guid, and nested JsonElement values under AOT.
+[JsonSerializable(typeof(AotFeatureAttributeTypes))]
+[JsonSerializable(typeof(bool[]))]
 [JsonSerializable(typeof(TimeSpan))]
-[JsonSerializable(typeof(byte[]))]
-[JsonSerializable(typeof(TimeOnly))]
-[JsonSerializable(typeof(DateOnly))]
 internal sealed partial class ImportJsonContext : JsonSerializerContext
 {
 }
