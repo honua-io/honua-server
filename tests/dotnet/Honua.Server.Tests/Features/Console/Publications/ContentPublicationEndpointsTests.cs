@@ -277,7 +277,7 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
         docV1Response.Headers.ETag?.Tag.Should().Be($"\"{currentEtag}\"");
         using var docV1 = JsonDocument.Parse(await docV1Response.Content.ReadAsStringAsync());
         docV1.RootElement.GetProperty("contentPayload").GetString().Should().Be(payloadV1);
-        docV1.RootElement.GetProperty("contentHash").GetString().Should().Be(Honua.Core.Features.Publishing.Content.ContentPublicationCrypto.Sha256Hex(payloadV1));
+        docV1.RootElement.GetProperty("contentHash").GetString().Should().Be(ContentPublicationCrypto.Sha256Hex(payloadV1));
         docV1.RootElement.GetProperty("etag").GetString().Should().Be(currentEtag);
         docV1.RootElement.GetProperty("generation").GetInt64().Should().Be(republished.Route.Generation);
         docV1.RootElement.GetProperty("versionId").GetString().Should().Be(v1Id);
