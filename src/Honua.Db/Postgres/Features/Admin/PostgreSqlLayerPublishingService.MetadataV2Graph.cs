@@ -493,14 +493,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var existing = graph.Publications
             .Where(publication => string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal)
-                && publication.PublicationType != MetadataV2LayerType.StacCollection
                 && publication.IsRoutable(resource))
             .OrderBy(static publication => publication.Metadata.CreatedAt ?? DateTimeOffset.MaxValue)
             .ThenBy(static publication => publication.Metadata.Id, StringComparer.Ordinal)
             .ToArray();
         var number = SharedLayerName.SharedBy(
             new MetadataV2GraphSnapshot(graph, "\"link-primary\"", DateTimeOffset.UtcNow), existing);
-        var primary = Array.Find(existing, number.Means);
+        var primary = Array.Find(
+            existing, layer => layer.PublicationType != MetadataV2LayerType.StacCollection && number.Means(layer));
         return primary is null
             ? (graph, existing.Length == 0)
             : (graph with

@@ -107,6 +107,23 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
+    public void BuildLinkedLayerMetadataV2Graph_CatalogEntryShowsOtherRowsThanTheOnlyLayer_NoLayerBecomesPrimary()
+    {
+        var graph = CreateLinkPrimaryGraph(MetadataV2LayerType.EsriFeatureLayer);
+        var layer = graph.Publications.Single() with { IsPrimary = false };
+        var entry = layer with
+        {
+            Metadata = layer.Metadata with { Id = "pub-stac-alpha-101" },
+            PublicationType = MetadataV2LayerType.StacCollection,
+            PermanentFilter = new MetadataV2PermanentFilter { Expression = "zone = 'R1'" },
+        };
+
+        var updated = LinkIntoService(graph with { Publications = [layer, entry] }, "beta");
+
+        updated.Publications.Should().HaveCount(3).And.OnlyContain(static candidate => !candidate.IsPrimary);
+    }
+
+    [UnitTest]
     public void BuildLinkedLayerMetadataV2Graph_ExistingLayerNamesNoStorage_KeepsItsFilterAndPrimaryRole()
     {
         var filter = new MetadataV2PermanentFilter { Expression = "zone = 'R1'", Language = "geoservices-sql" };
