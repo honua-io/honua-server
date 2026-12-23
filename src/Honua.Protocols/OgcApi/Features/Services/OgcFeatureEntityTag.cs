@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
 
 namespace Honua.Protocols.Ogc.Api.Features.Services;
@@ -23,10 +24,10 @@ internal static class OgcFeatureEntityTag
     public static string Compute(
         Feature feature,
         IETagService etagService,
-        IReadOnlySet<string>? hiddenFields = null)
+        MetadataV2Object? resource = null)
     {
         ArgumentNullException.ThrowIfNull(etagService);
-        return FeatureVersionToken.Compute(feature, hiddenFields);
+        return resource is null ? FeatureVersionToken.Compute(feature) : FeatureVersionToken.Compute(feature, resource);
     }
 
     public static string ComputeRepresentation(byte[] payload, string entityETag, IETagService etagService)
@@ -102,7 +103,7 @@ internal static class OgcFeatureEntityTag
     public readonly record struct PreconditionInput
     {
         public required Feature Existing { get; init; }
-        public IReadOnlySet<string>? HiddenFields { get; init; }
+        public MetadataV2Object? Resource { get; init; }
         public string? IfMatch { get; init; }
         public string? IfNoneMatch { get; init; }
     }
@@ -120,7 +121,7 @@ internal static class OgcFeatureEntityTag
             return null;
         }
 
-        var etag = Compute(input.Existing, etagService, input.HiddenFields);
+        var etag = Compute(input.Existing, etagService, input.Resource);
         if (!string.IsNullOrWhiteSpace(input.IfMatch) &&
             !MatchesEntityOrRepresentation(input.IfMatch, etag, etagService))
         {
