@@ -93,6 +93,23 @@ public sealed partial class ExactTypesPublishIntegrationTests(PostgresFixture fi
         (await ReadFieldTypesAsync(published.StorageLayerId)).Should().Contain("signed", "TimestampOffset");
     }
 
+    [IntegrationTest]
+    public async Task SourceRelationColumns_NumericColumn_PreservesDeclaredPrecisionAndScale()
+    {
+        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var command = SourceRelationColumns.CreateCommand(connection, new SourceRelationName(_schema, "ledger"), transaction: null);
+        var columns = await SourceRelationColumns.ReadAsync(command, CancellationToken.None);
+
+        var amount = columns.Single(column => column.Name == "amount");
+        amount.DataType.Should().Be("numeric");
+        amount.NumericPrecision.Should().Be(20);
+        amount.NumericScale.Should().Be(4);
+
+        var id = columns.Single(column => column.Name == "id");
+        id.NumericPrecision.Should().BeNull();
+        id.NumericScale.Should().BeNull();
+    }
+
     private LayerPublishRequest ExactRequest(MetadataV2ObjectTemporal? temporal = null) => new()
     {
         Schema = _schema,

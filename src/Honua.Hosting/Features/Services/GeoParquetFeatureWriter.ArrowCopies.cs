@@ -48,6 +48,7 @@ public static partial class GeoParquetFeatureWriter
         Int32Array a => ClonePrimitive(a, new Int32Array.Builder()),
         Int16Array a => ClonePrimitive(a, new Int16Array.Builder()),
         DoubleArray a => ClonePrimitive(a, new DoubleArray.Builder()),
+        Decimal128Array a => CloneDecimal128(a),
         FloatArray a => ClonePrimitive(a, new FloatArray.Builder()),
         BooleanArray a => CloneBoolean(a),
         StringArray a => CloneString(a),
@@ -66,6 +67,24 @@ public static partial class GeoParquetFeatureWriter
         where TArray : IArrowArray
         where TBuilder : PrimitiveArrayBuilder<T, TArray, TBuilder>
     {
+        for (var i = 0; i < source.Length; i++)
+        {
+            if (source.GetValue(i) is { } value)
+            {
+                builder.Append(value);
+            }
+            else
+            {
+                builder.AppendNull();
+            }
+        }
+
+        return builder.Build();
+    }
+
+    private static Decimal128Array CloneDecimal128(Decimal128Array source)
+    {
+        var builder = new Decimal128Array.Builder((Decimal128Type)source.Data.DataType);
         for (var i = 0; i < source.Length; i++)
         {
             if (source.GetValue(i) is { } value)
@@ -218,6 +237,7 @@ public static partial class GeoParquetFeatureWriter
     private static IArrowArray BuildNullArray(IArrowType dataType, int length) => dataType switch
     {
         DoubleType => FillNulls(new DoubleArray.Builder(), length),
+        Decimal128Type decimalType => FillNulls(new Decimal128Array.Builder(decimalType), length),
         FloatType => FillNulls(new FloatArray.Builder(), length),
         Int32Type => FillNulls(new Int32Array.Builder(), length),
         Int64Type => FillNulls(new Int64Array.Builder(), length),
@@ -235,6 +255,16 @@ public static partial class GeoParquetFeatureWriter
         where T : struct, IEquatable<T>
         where TArray : IArrowArray
         where TBuilder : PrimitiveArrayBuilder<T, TArray, TBuilder>
+    {
+        for (var i = 0; i < length; i++)
+        {
+            builder.AppendNull();
+        }
+
+        return builder.Build();
+    }
+
+    private static Decimal128Array FillNulls(Decimal128Array.Builder builder, int length)
     {
         for (var i = 0; i < length; i++)
         {

@@ -18,6 +18,8 @@ public sealed record AuditExportDispatcherOptions
 // A residency violation is never retried; the batch is dead-lettered and the violation is not thrown.
 public sealed partial class AuditExportDispatcher
 {
+    private const string DeliveryFailed = "Audit sink delivery failed.";
+
     private readonly AuditExportDispatcherOptions _options;
     private readonly InMemoryAuditDeadLetterStore _deadLetterStore;
     private readonly ILogger<AuditExportDispatcher> _logger;
@@ -46,6 +48,23 @@ public sealed partial class AuditExportDispatcher
         IReadOnlyList<AuditEvent> events,
         CancellationToken ct)
     {
+        var result = await SendAsync(sink, events, ct).ConfigureAwait(false);
+        if (!result.Succeeded)
+        {
+            var error = result.Error ?? DeliveryFailed;
+            LogDeadLettered(sink.SinkType, events.Count, error);
+            await _deadLetterStore.StoreAsync(events, sink.SinkType, error, ct).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    // For events kept elsewhere: applies residency and retries, and leaves a failed batch to the caller.
+    public async Task<AuditSinkResult> SendAsync(
+        IAuditSink sink,
+        IReadOnlyList<AuditEvent> events,
+        CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(sink);
         ArgumentNullException.ThrowIfNull(events);
 
@@ -60,7 +79,6 @@ public sealed partial class AuditExportDispatcher
             var residencyError =
                 $"Sink region '{sink.Region ?? "(none)"}' violates the configured data-residency allow-list.";
             LogResidencyViolation(sink.SinkType, sink.Region ?? "(none)", events.Count);
-            await _deadLetterStore.StoreAsync(events, sink.SinkType, residencyError, ct).ConfigureAwait(false);
             return AuditSinkResult.PermanentFailure(residencyError);
         }
 
@@ -81,9 +99,9 @@ public sealed partial class AuditExportDispatcher
             {
                 // Sink contract is non-throwing; defensively treat an escaped
                 // exception (including internal sink timeouts) as a transient
-                // failure so it follows the retry and dead-letter path.
+                // failure so it follows the retry path.
                 LogSinkThrew(sink.SinkType, ex);
-                result = AuditSinkResult.TransientFailure("Audit sink delivery failed.");
+                result = AuditSinkResult.TransientFailure(DeliveryFailed);
             }
 
             if (result.Succeeded)
@@ -96,13 +114,13 @@ public sealed partial class AuditExportDispatcher
                 return result;
             }
 
-            // 3a. Permanent failure -> dead-letter without further retries.
+            // 3a. Permanent failure: no further retries.
             if (!result.Retryable)
             {
                 break;
             }
 
-            // 3b. Retryable but retries exhausted -> dead-letter.
+            // 3b. Retryable, but the retries are exhausted.
             if (attempt >= _options.MaxRetries)
             {
                 break;
@@ -114,10 +132,7 @@ public sealed partial class AuditExportDispatcher
             await DelayAsync(delay, ct).ConfigureAwait(false);
         }
 
-        var finalError = result.Error ?? "Audit sink delivery failed.";
-        LogDeadLettered(sink.SinkType, events.Count, finalError);
-        await _deadLetterStore.StoreAsync(events, sink.SinkType, finalError, ct).ConfigureAwait(false);
-        return result.Retryable ? AuditSinkResult.PermanentFailure(finalError) : result;
+        return result.Retryable ? AuditSinkResult.PermanentFailure(result.Error ?? DeliveryFailed) : result;
     }
 
     private TimeSpan ComputeDelay(int attempt)
@@ -155,7 +170,7 @@ public sealed partial class AuditExportDispatcher
     [LoggerMessage(
         EventId = 4,
         Level = LogLevel.Error,
-        Message = "Audit export to sink {SinkType} blocked by data residency (region {Region}); dead-lettered {EventCount} event(s).")]
+        Message = "Audit export to sink {SinkType} blocked by data residency (region {Region}); {EventCount} event(s) not sent.")]
     partial void LogResidencyViolation(string sinkType, string region, int eventCount);
 
     [LoggerMessage(

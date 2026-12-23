@@ -1670,4 +1670,41 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         doc.RootElement.TryGetProperty("features", out var features).Should().BeTrue(content);
         features.ValueKind.Should().Be(JsonValueKind.Array);
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
+    public async Task Query_EmptyObjectIds_ReturnsNoFeatures()
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?f=json&objectIds=");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.GetProperty("features").GetArrayLength().Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
+    public async Task Query_ResultRecordCountZero_ReturnsEmptyPageWithExceededTransferLimit()
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?f=json&where=1%3D1&resultRecordCount=0");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var doc = JsonDocument.Parse(content);
+        doc.RootElement.GetProperty("features").GetArrayLength().Should().Be(0);
+        doc.RootElement.GetProperty("exceededTransferLimit").GetBoolean().Should().BeTrue();
+
+        var emptyResponse = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?f=json&where=1%3D0&resultRecordCount=0");
+        var emptyContent = await emptyResponse.Content.ReadAsStringAsync();
+        emptyResponse.StatusCode.Should().Be(HttpStatusCode.OK, emptyContent);
+        using var emptyDoc = JsonDocument.Parse(emptyContent);
+        emptyDoc.RootElement.GetProperty("features").GetArrayLength().Should().Be(0);
+        emptyDoc.RootElement.GetProperty("exceededTransferLimit").GetBoolean().Should().BeFalse();
+    }
 }

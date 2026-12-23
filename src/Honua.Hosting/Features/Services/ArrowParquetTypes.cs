@@ -35,6 +35,8 @@ internal static class ArrowParquetTypes
                 (a, i) => ((FloatArray)a).GetValue(i), values => Build(new FloatArray.Builder(), values)),
             DoubleType => new ValueColumn<double>(new DataField(name, typeof(double), nullable),
                 (a, i) => ((DoubleArray)a).GetValue(i), values => Build(new DoubleArray.Builder(), values)),
+            Decimal128Type { Precision: >= 1 and <= 28 } decimalType when decimalType.Scale >= 0 && decimalType.Scale <= decimalType.Precision =>
+                CreateDecimalLeaf(field, decimalType),
             BooleanType => new ValueColumn<bool>(new DataField(name, typeof(bool), nullable),
                 (a, i) => ((BooleanArray)a).GetValue(i), BuildBoolean),
             Date32Type => new ValueColumn<DateOnly>(new DataField(name, typeof(DateOnly), nullable),
@@ -44,13 +46,7 @@ internal static class ArrowParquetTypes
                 new TimeSpanDataField(name, TimeSpanFormat.MicroSeconds, nullable) { IsAdjustedToUTC = false },
                 (a, i) => ((Time64Array)a).GetValue(i) is { } micros ? TimeSpan.FromTicks(micros * TimeSpan.TicksPerMicrosecond) : null,
                 values => BuildTime64(time, values)),
-            TimestampType { Unit: TimeUnit.Microsecond } timestamp => new ValueColumn<DateTime>(
-                new DateTimeDataField(name, DateTimeFormat.Timestamp, !string.IsNullOrEmpty(timestamp.Timezone),
-                    DateTimeTimeUnit.Micros, nullable),
-                (a, i) => ((TimestampArray)a).GetValue(i) is { } micros
-                    ? new DateTime(DateTime.UnixEpoch.Ticks + (micros * TimeSpan.TicksPerMicrosecond), DateTimeKind.Utc)
-                    : null,
-                values => BuildTimestamp(timestamp, values)),
+            TimestampType { Unit: TimeUnit.Microsecond } timestamp => CreateTimestampLeaf(field, timestamp),
             StringType => new ReferenceColumn<string>(new DataField(name, typeof(string), nullable),
                 (a, i) => ((StringArray)a).GetString(i), BuildString),
             BinaryType => new ReferenceColumn<byte[]>(new DataField(name, typeof(byte[]), nullable),
@@ -58,6 +54,21 @@ internal static class ArrowParquetTypes
             _ => throw new NotSupportedException($"Arrow type '{field.DataType.Name}' of column '{name}' has no Parquet encoding."),
         };
     }
+
+    private static ValueColumn<decimal> CreateDecimalLeaf(ArrowField field, Decimal128Type decimalType)
+        => new(
+            new DecimalDataField(field.Name, decimalType.Precision, decimalType.Scale, forceByteArrayEncoding: false, isNullable: field.IsNullable),
+            (a, i) => ((Decimal128Array)a).GetValue(i),
+            values => BuildDecimal128(decimalType, values));
+
+    private static ValueColumn<DateTime> CreateTimestampLeaf(ArrowField field, TimestampType timestamp)
+        => new(
+            new DateTimeDataField(field.Name, DateTimeFormat.Timestamp, !string.IsNullOrEmpty(timestamp.Timezone),
+                DateTimeTimeUnit.Micros, field.IsNullable),
+            (a, i) => ((TimestampArray)a).GetValue(i) is { } micros
+                ? new DateTime(DateTime.UnixEpoch.Ticks + (micros * TimeSpan.TicksPerMicrosecond), DateTimeKind.Utc)
+                : null,
+            values => BuildTimestamp(timestamp, values));
 
     // One Arrow leaf column buffered as CLR values between Arrow and Parquet.
     public abstract class LeafColumn(DataField field)
@@ -185,6 +196,24 @@ internal static class ArrowParquetTypes
         where TArray : IArrowArray
         where TBuilder : PrimitiveArrayBuilder<T, TArray, TBuilder>
     {
+        foreach (var value in values)
+        {
+            if (value is { } present)
+            {
+                builder.Append(present);
+            }
+            else
+            {
+                builder.AppendNull();
+            }
+        }
+
+        return builder.Build();
+    }
+
+    private static Decimal128Array BuildDecimal128(Decimal128Type type, List<decimal?> values)
+    {
+        var builder = new Decimal128Array.Builder(type);
         foreach (var value in values)
         {
             if (value is { } present)
