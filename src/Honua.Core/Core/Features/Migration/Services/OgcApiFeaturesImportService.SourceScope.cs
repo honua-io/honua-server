@@ -1,0 +1,76 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.Migration.Abstractions;
+using Honua.Core.Features.Migration.Domain;
+
+namespace Honua.Core.Features.Migration.Services;
+
+public sealed partial class OgcApiFeaturesImportService
+{
+    private sealed record ScopeCheckContext
+    {
+        public required OgcApiFeaturesImportRequest Request { get; init; }
+
+        public required Uri ServiceUri { get; init; }
+
+        public required OgcApiFeaturesSinkTarget Target { get; init; }
+
+        public required (string? Filter, string? Bbox, string? Datetime) Filters { get; init; }
+
+        public required TimeSpan Elapsed { get; init; }
+
+        public required List<string> Warnings { get; init; }
+    }
+
+    private async Task<(bool ScopeDriftDetected, string? ManualReviewReason, OgcApiFeaturesImportResult? ConflictResult)> CheckAndRecordScopeAsync(
+        ScopeCheckContext context,
+        CancellationToken cancellationToken)
+    {
+        var sourceKey = OgcApiFeaturesSourceScope.ComputeSourceKey(context.ServiceUri, context.Request.CollectionId);
+        var filterScope = ComputeScopeSignature(context.Filters.Filter, context.Filters.Bbox, context.Filters.Datetime);
+        var scopeSignature = OgcApiFeaturesSourceScope.Encode(sourceKey, filterScope);
+        var targetName = $"{context.Target.Schema}.{context.Target.Table}";
+        try
+        {
+            var prior = OgcApiFeaturesSourceScope.Parse(
+                await _sink.GetLastScopeSignatureAsync(context.Target, cancellationToken).ConfigureAwait(false));
+            if (prior.SourceKey is not null && !string.Equals(prior.SourceKey, sourceKey, StringComparison.Ordinal))
+            {
+                return (false, null, Failure(
+                    context.Request,
+                    OgcApiFeaturesTargetSourceConflictException.CreateSafeMessage(targetName),
+                    OgcApiFeaturesImportErrorCodes.TargetSourceConflict,
+                    context.Elapsed,
+                    target: targetName,
+                    warnings: context.Warnings));
+            }
+
+            var driftReason = RecordScopeDrift(context, (targetName, prior.FilterScope, filterScope));
+            await _sink.RecordScopeSignatureAsync(context.Target, scopeSignature, cancellationToken).ConfigureAwait(false);
+            return (driftReason is not null, driftReason, null);
+        }
+        catch (NotSupportedException)
+        {
+            // Sink implementation explicitly opted out of scope tracking; treat as a first run.
+            return (false, null, null);
+        }
+    }
+
+    private string? RecordScopeDrift(
+        ScopeCheckContext context,
+        (string TargetName, string PriorFilter, string CurrentFilter) scope)
+    {
+        if (string.IsNullOrEmpty(scope.PriorFilter)
+            || string.Equals(scope.PriorFilter, scope.CurrentFilter, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        const string reason =
+            "OGC API Features import scope changed since the previous run; previously-imported rows that fall outside the new filter/bbox/datetime were NOT deleted and require manual reconciliation.";
+        context.Warnings.Add(reason);
+        Log.ScopeDriftDetected(_logger, context.Request.CollectionId, scope.TargetName, scope.PriorFilter, scope.CurrentFilter);
+        return reason;
+    }
+}

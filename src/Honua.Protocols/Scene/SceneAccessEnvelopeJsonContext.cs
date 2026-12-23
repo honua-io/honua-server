@@ -8,7 +8,8 @@ namespace Honua.Protocols.Scene;
 
 internal sealed record SceneAccessTokenPayload(
     [property: JsonPropertyName("s")] string SceneId,
-    [property: JsonPropertyName("e")] long ExpiresAtUnixSeconds);
+    [property: JsonPropertyName("e")] long ExpiresAtUnixSeconds,
+    [property: JsonPropertyName("p")] string? PolicyFingerprint = null);
 
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

@@ -72,9 +72,9 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             });
 
         rows.Select(row => (row["boundary"], row["total_population"])).Should().Equal(
-            (origin.ToUniversalTime(), 376000d),
-            (origin.ToUniversalTime().AddDays(30), 500d),
-            (origin.ToUniversalTime().AddDays(60), 9000d));
+            (origin.ToUniversalTime(), 376000L),
+            (origin.ToUniversalTime().AddDays(30), 500L),
+            (origin.ToUniversalTime().AddDays(60), 9000L));
     }
 
     [Fact]

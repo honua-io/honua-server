@@ -317,6 +317,14 @@ public sealed record MetadataV2Field : ExtensibleJsonRecord
     [JsonPropertyName("length")]
     public int? Length { get; init; }
 
+    [JsonPropertyName("precision")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Precision { get; init; }
+
+    [JsonPropertyName("scale")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Scale { get; init; }
+
     [JsonPropertyName("defaultValue")]
     public JsonElement? DefaultValue { get; init; }
 

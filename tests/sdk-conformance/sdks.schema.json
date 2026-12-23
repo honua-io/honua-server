@@ -36,6 +36,10 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "caseCount": {
+      "type": "integer",
+      "minimum": 1
+    },
     "transport": {
       "enum": [
         "geoservices-rest",
@@ -51,6 +55,32 @@
     "sdk": {
       "type": "object",
       "properties": {
+        "repository": {
+          "description": "The repository that runs the suite. The weekly drift check reads its pin.",
+          "type": "string",
+          "pattern": "^honua-io/[a-z0-9.-]+$"
+        },
+        "requiredCases": {
+          "description": "How many combinations the SDK runs at each tier, those of the earlier tiers included. The checker compares them with the scenario list, so nothing stops applying unnoticed.",
+          "type": "object",
+          "properties": {
+            "pr": {
+              "$ref": "#/$defs/caseCount"
+            },
+            "nightly": {
+              "$ref": "#/$defs/caseCount"
+            },
+            "candidate": {
+              "$ref": "#/$defs/caseCount"
+            }
+          },
+          "required": [
+            "pr",
+            "nightly",
+            "candidate"
+          ],
+          "additionalProperties": false
+        },
         "readPaths": {
           "description": "Every transport the SDK ships, with the ways it reads over it: values of the scenario parameters readPath, path and source. A combination applies when all of its values are listed for its transport.",
           "type": "object",
@@ -93,6 +123,8 @@
         }
       },
       "required": [
+        "repository",
+        "requiredCases",
         "readPaths",
         "http2Transports"
       ],

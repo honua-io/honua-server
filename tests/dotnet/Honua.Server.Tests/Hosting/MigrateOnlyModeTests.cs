@@ -146,6 +146,8 @@ public sealed class MigrateOnlyModeTests
 
         MigrateOnlyCommand.Classify(new DatabaseSchemaCompatibilityException(["999_future.sql"]), null, null)
             .Should().Be(MigrateOnlyOutcome.SchemaNewerThanBinary);
+        MigrateOnlyCommand.Classify(new DatabaseUpgradeNotSupportedException("2026.1-rc.3"), null, null)
+            .Should().Be(MigrateOnlyOutcome.DatabaseIncompatible);
         MigrateOnlyCommand.Classify(new InvalidOperationException(GatedBootShutdown.ContractGateRefusalPrefix + " 038_drop.sql"), null, enforcing)
             .Should().Be(MigrateOnlyOutcome.ContractApprovalRequired);
         MigrateOnlyCommand.Classify(

@@ -17,7 +17,7 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class OgcApiFeaturesImportServiceTests
+public sealed partial class OgcApiFeaturesImportServiceTests
 {
     [Trait("Tier", "Fast")]
     [Fact]

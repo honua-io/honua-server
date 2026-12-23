@@ -706,30 +706,39 @@ def maps_service() -> None:
     cell.primary_request_url = target + "/map"
 
     def open_map(label: str = "anonymous", collection: str = "2000") -> tuple[QgsRasterLayer, list[str]]:
+        import os
+
         from osgeo import gdal
         header_file = None
-        if label != "anonymous":
-            import tempfile
-
-            from rosterenv import (
-                EXPIRED_BEARER,
-                WRONG_API_KEY,
-                api_key_headers,
-                bearer_headers,
-            )
-            headers = {"api-key": api_key_headers(), "oidc-bearer": bearer_headers(),
-                       "wrong-api-key": WRONG_API_KEY, "expired-bearer": EXPIRED_BEARER}[label]
-            handle = tempfile.NamedTemporaryFile("w", delete=False, suffix=".headers")
-            handle.write("".join(f"{k}: {v}\n" for k, v in headers.items()))
-            handle.close()
-            header_file = handle.name
-        gdal.SetConfigOption("GDAL_HTTP_HEADER_FILE", header_file)
         try:
+            if label != "anonymous":
+                import tempfile
+
+                from rosterenv import (
+                    EXPIRED_BEARER,
+                    WRONG_API_KEY,
+                    api_key_headers,
+                    bearer_headers,
+                )
+                headers = {"api-key": api_key_headers(), "oidc-bearer": bearer_headers(),
+                           "wrong-api-key": WRONG_API_KEY, "expired-bearer": EXPIRED_BEARER}[label]
+                handle = tempfile.NamedTemporaryFile("w", delete=False, suffix=".headers")
+                header_file = handle.name
+                try:
+                    handle.write("".join(f"{k}: {v}\n" for k, v in headers.items()))
+                finally:
+                    handle.close()
+            gdal.SetConfigOption("GDAL_HTTP_HEADER_FILE", header_file)
             with qgiskit.recording() as recorder:
                 layer = QgsRasterLayer("OGCAPI:" + MAPS + f"/collections/{collection}", "map", "gdal")
             return layer, recorder.gdal_fetched
         finally:
             gdal.SetConfigOption("GDAL_HTTP_HEADER_FILE", None)
+            if header_file:
+                try:
+                    os.unlink(header_file)
+                except FileNotFoundError:
+                    pass
 
     with cell.check("positive", "open the collection map through QGIS's GDAL OGCAPI provider and render it") as c:
         layer, fetched = open_map()
@@ -764,7 +773,7 @@ def maps_service() -> None:
 def styles_service() -> None:
     cell = _cell("client-cert/qgis/ogc-api-styles/styling.ogc-api-styles", "OGC API - Styles 1.0", "core+mapbox-styles")
     cell.primary_request_url = STYLES
-    advertised = url("/ogc/styles/Browser%20Points")
+    advertised = url("/ogc/styles/res-layer-2000")
 
     with cell.check("positive", "apply the collection's advertised MapLibre stylesheet to its vector tiles") as c:
         with qgiskit.recording() as recorder:
@@ -784,7 +793,7 @@ def styles_service() -> None:
         c.detail = f"loadDefaultStyle {ok}; statuses {statuses}"
     with cell.check("auth", "styles of the protected collection require a valid credential") as c:
         with qgiskit.recording() as recorder:
-            _vector_tiles("anonymous", "2010", url("/ogc/styles/Authenticated%20Browser%20Points?f=mapbox")).loadDefaultStyle()
+            _vector_tiles("anonymous", "2010", url("/ogc/styles/res-layer-2010?f=mapbox")).loadDefaultStyle()
         statuses = [item.status for item in recorder.matching("/ogc/styles/")]
         expect(401 in statuses, f"anonymous stylesheet request statuses {statuses}")
         c.detail = f"anonymous {statuses}"

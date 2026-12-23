@@ -41,7 +41,7 @@ internal sealed class ProximityNearExecutor(
         foreach (var feature in source)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var result = nearSearch.FindNearest(feature.Geometry);
+            var result = nearSearch.FindNearest(feature.Geometry, cancellationToken);
 
             var attributes = OverlayExecutorSupport.CopyAttributes(feature);
             OverlayExecutorSupport.Upsert(attributes, "NEAR_FID", result.NearFid);

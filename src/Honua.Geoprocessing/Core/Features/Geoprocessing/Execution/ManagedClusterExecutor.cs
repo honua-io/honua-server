@@ -111,15 +111,10 @@ internal sealed class ManagedClusterExecutor(
             return labels;
         }
 
-        var index = new STRtree<int>();
-        for (var i = 0; i < points.Count; i++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            index.Insert(EnvelopeAround(points[i], eps), i);
-        }
+        var index = SpatialCandidateBudget.BuildPointIndex(points, static point => (point.X, point.Y), cancellationToken);
+        var budget = new SpatialCandidateBudget(HandledProcessId);
 
-        index.Build();
-
+        var query = new NeighborQueryContext(new PointIndex(index, points), eps, budget);
         var queue = new Queue<int>();
         var nextClusterId = 0;
         for (var i = 0; i < points.Count; i++)
@@ -130,7 +125,7 @@ internal sealed class ManagedClusterExecutor(
                 continue;
             }
 
-            var seed = QueryNeighbors(index, points, i, eps);
+            var seed = QueryNeighbors(query, i, cancellationToken);
             if (seed.Count < minPoints)
             {
                 labels[i] = NoiseClusterId;
@@ -151,7 +146,7 @@ internal sealed class ManagedClusterExecutor(
                 // labels[current] was assigned to clusterId at enqueue time; we
                 // are here purely to expand its neighborhood if it is a core
                 // point.
-                var neighbors = QueryNeighbors(index, points, current, eps);
+                var neighbors = QueryNeighbors(query, current, cancellationToken);
                 if (neighbors.Count >= minPoints)
                 {
                     AssignAndEnqueueNewMembers(queue, labels, neighbors, clusterId, skipIndex: -1);
@@ -277,20 +272,22 @@ internal sealed class ManagedClusterExecutor(
         return labels;
     }
 
-    private static List<int> QueryNeighbors(
-        STRtree<int> index,
-        List<MaterializedPoint> points,
+    internal static List<int> QueryNeighbors(
+        NeighborQueryContext context,
         int origin,
-        double eps)
+        CancellationToken cancellationToken = default)
     {
-        var envelope = EnvelopeAround(points[origin], eps);
-        var candidates = index.Query(envelope);
+        var points = context.Indexed.Points;
+        var envelope = EnvelopeAround(points[origin], context.Eps);
+        var candidates = context.Indexed.Index.Query(envelope);
         var neighbors = new List<int>(candidates.Count);
         foreach (var candidate in candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            context.Budget?.ChargeCandidate();
             var dx = points[candidate].X - points[origin].X;
             var dy = points[candidate].Y - points[origin].Y;
-            if (ManagedDistance.IsWithin(dx, dy, eps))
+            if (ManagedDistance.IsWithin(dx, dy, context.Eps))
             {
                 neighbors.Add(candidate);
             }
@@ -299,8 +296,19 @@ internal sealed class ManagedClusterExecutor(
         return neighbors;
     }
 
-    private static Envelope EnvelopeAround(MaterializedPoint point, double eps)
-        => new(point.X - eps, point.X + eps, point.Y - eps, point.Y + eps);
+    internal sealed record PointIndex(STRtree<int> Index, List<MaterializedPoint> Points);
+
+    internal sealed record NeighborQueryContext(
+        PointIndex Indexed,
+        double Eps,
+        SpatialCandidateBudget? Budget = null);
+
+    internal static Envelope EnvelopeAround(MaterializedPoint point, double eps)
+        => new(
+            Math.BitDecrement(point.X - eps),
+            Math.BitIncrement(point.X + eps),
+            Math.BitDecrement(point.Y - eps),
+            Math.BitIncrement(point.Y + eps));
 
     private static ClusterAlgorithm ReadAlgorithm(StepInputReader inputs)
     {
@@ -391,5 +399,5 @@ internal sealed class ManagedClusterExecutor(
         }
     }
 
-    private readonly record struct MaterializedPoint(IFeature SourceFeature, double X, double Y);
+    internal readonly record struct MaterializedPoint(IFeature SourceFeature, double X, double Y);
 }

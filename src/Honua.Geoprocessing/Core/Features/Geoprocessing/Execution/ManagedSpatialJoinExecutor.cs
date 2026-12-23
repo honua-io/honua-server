@@ -34,13 +34,18 @@ internal sealed class ManagedSpatialJoinExecutor(
             inputs, "join", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
         OverlayExecutorSupport.AlignToInputSrid(joinFeatures, source);
 
+        LayerComputationBudget.EnsureTopologyWork(
+            LayerComputationBudget.CountVertices(source) + LayerComputationBudget.CountVertices(joinFeatures),
+            opts.MaxTopologyWork);
         var index = BuildIndex(joinFeatures, cancellationToken);
+        var budget = new SpatialCandidateBudget(HandledProcessId);
 
+        var summarize = new SummarizeContext(new JoinIndex(index, budget), predicate, stats);
         var output = new List<IFeature>(source.Count);
         foreach (var target in source)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            output.Add(Summarize(target, index, predicate, stats));
+            output.Add(Summarize(target, summarize, cancellationToken));
         }
 
         return output;
@@ -65,11 +70,10 @@ internal sealed class ManagedSpatialJoinExecutor(
         return index;
     }
 
-    private static Feature Summarize(
+    internal static Feature Summarize(
         IFeature target,
-        STRtree<IFeature> index,
-        SpatialJoinPredicate predicate,
-        IReadOnlyList<StatSpec> stats)
+        SummarizeContext context,
+        CancellationToken cancellationToken = default)
     {
         var merged = new AttributesTable();
         if (target.Attributes is not null)
@@ -80,20 +84,26 @@ internal sealed class ManagedSpatialJoinExecutor(
             }
         }
 
-        var accumulator = new StatAccumulator(stats);
+        var accumulator = new StatAccumulator(context.Stats);
         var geometry = target.Geometry;
         if (geometry is not null && !geometry.IsEmpty)
         {
-            foreach (var candidate in index.Query(geometry.EnvelopeInternal)
-                .Where(candidate => Matches(candidate.Geometry, geometry, predicate)))
+            foreach (var candidate in context.Indexed.Index.Query(geometry.EnvelopeInternal))
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                context.Indexed.Budget?.ChargeCandidate();
+                if (!Matches(candidate.Geometry, geometry, context.Predicate))
+                {
+                    continue;
+                }
+
                 accumulator.Add(candidate);
             }
         }
 
         // JOIN_COUNT is always emitted so a zero-match target is distinguishable.
         OverlayExecutorSupport.Upsert(merged, "JOIN_COUNT", accumulator.Count);
-        foreach (var spec in stats)
+        foreach (var spec in context.Stats)
         {
             if (spec.Kind == StatKind.Count)
             {
@@ -188,7 +198,14 @@ internal sealed class ManagedSpatialJoinExecutor(
         _ => field,
     };
 
-    private enum StatKind
+    internal sealed record JoinIndex(STRtree<IFeature> Index, SpatialCandidateBudget? Budget = null);
+
+    internal sealed record SummarizeContext(
+        JoinIndex Indexed,
+        SpatialJoinPredicate Predicate,
+        IReadOnlyList<StatSpec> Stats);
+
+    internal enum StatKind
     {
         Count,
         Sum,
@@ -197,7 +214,7 @@ internal sealed class ManagedSpatialJoinExecutor(
         Max,
     }
 
-    private readonly record struct StatSpec(StatKind Kind, string Field, string OutputName);
+    internal readonly record struct StatSpec(StatKind Kind, string Field, string OutputName);
 
     private sealed class StatAccumulator
     {

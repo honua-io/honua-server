@@ -418,7 +418,7 @@ internal static class McpWorkflowViewCatalog
         Description =
             "Read health, findings, events, release status, and deploy operations; investigate or cancel a job; "
             + "then propose one finding, an upgrade, or a rollback.",
-        Revision = "operate.v3",
+        Revision = "operate.v4",
         Stages =
         [
             new McpWorkflowViewStageDefinition
@@ -449,6 +449,27 @@ internal static class McpWorkflowViewCatalog
                     McpWorkflowViewMemberRule.Exact("honua_diagnose_job"),
                     McpWorkflowViewMemberRule.Exact("honua_job_evidence"),
                     McpWorkflowViewMemberRule.Exact("honua_cancel_job"),
+                ],
+            },
+            new McpWorkflowViewStageDefinition
+            {
+                Id = "imports",
+                Title = "Inspect imports",
+                Description = "List file import jobs and read paged import report counts and rejected-row reasons.",
+                Rules =
+                [
+                    McpWorkflowViewMemberRule.Exact("honua_list_imports"),
+                    McpWorkflowViewMemberRule.Exact("honua_get_import_report"),
+                ],
+            },
+            new McpWorkflowViewStageDefinition
+            {
+                Id = "approvals",
+                Title = "Inspect waiting approvals",
+                Description = "List active operation proposals the caller is allowed to see.",
+                Rules =
+                [
+                    McpWorkflowViewMemberRule.Exact("honua_list_proposals"),
                 ],
             },
             new McpWorkflowViewStageDefinition

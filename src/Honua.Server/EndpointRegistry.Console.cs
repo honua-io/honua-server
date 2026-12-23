@@ -89,6 +89,7 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/console/publications"),
         new("GET", "/api/v1/console/publications/{publicationId}"),
         new("GET", "/api/v1/console/publications/{publicationId}/versions/{versionSelector}"),
+        new("GET", "/api/v1/console/publications/{publicationId}/versions/{versionSelector}/document"),
         new("POST", "/api/v1/console/publications/{publicationId}/republish"),
         new("POST", "/api/v1/console/publications/{publicationId}/rollback"),
         new("PATCH", "/api/v1/console/publications/{publicationId}/policy"),

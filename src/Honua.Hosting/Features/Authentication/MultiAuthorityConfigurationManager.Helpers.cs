@@ -23,8 +23,17 @@ internal readonly record struct AuthoritySource
 
 internal sealed partial class MultiAuthorityConfigurationManager
 {
-    private void StoreRefreshedConfiguration(AuthorityState state, OpenIdConnectConfiguration configuration)
+    private bool StoreRefreshedConfiguration(AuthorityState state, OpenIdConnectConfiguration configuration)
     {
+        if (!IsAllowedDiscoveryIssuer(configuration.Issuer, state.Authority, state.IssuerAliases))
+        {
+            RecordRefreshFailure(
+                state,
+                new InvalidOperationException(
+                    "OIDC discovery document issuer does not match the configured authority or its aliases."));
+            return false;
+        }
+
         var now = _timeProvider.GetUtcNow();
         lock (state.Gate)
         {
@@ -39,6 +48,8 @@ internal sealed partial class MultiAuthorityConfigurationManager
             var keyCount = configuration.SigningKeys?.Count ?? 0;
             OidcAuthenticationLog.JwksRefreshSucceededForUnknownKid(_logger, state.Authority, keyCount);
         }
+
+        return true;
     }
 
     private void RecordRefreshFailure(AuthorityState state, Exception ex)

@@ -34,6 +34,25 @@ LANGUAGE sql STABLE AS $$
     WHERE layer_id = target_layer_id
 $$;
 
+-- The query with its filters on category, place and time, its order and its answer on one layer.
+CREATE FUNCTION pg_temp.combined_query(target_layer_id integer, query jsonb) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+    SELECT query || jsonb_build_object(
+        'where', 'category = ''group-3''',
+        'orderBy', 'amount ascending, then objectid descending',
+        'count', count(*),
+        'orderedIdsSha256', pg_temp.ordered_ids_sha256(
+            array_agg(objectid ORDER BY (attributes ->> 'amount')::bigint, objectid DESC)))
+    FROM honua.features
+    WHERE layer_id = target_layer_id
+      AND attributes ->> 'category' = 'group-3'
+      AND ST_Intersects(geometry, ST_MakeEnvelope(
+          (query #>> '{bbox,0}')::double precision, (query #>> '{bbox,1}')::double precision,
+          (query #>> '{bbox,2}')::double precision, (query #>> '{bbox,3}')::double precision, 4326))
+      AND (attributes ->> 'observed_at')::timestamptz
+          BETWEEN (query ->> 'timeFrom')::timestamptz AND (query ->> 'timeTo')::timestamptz
+$$;
+
 CREATE TEMPORARY VIEW points AS
 SELECT
     objectid, geometry,
@@ -119,6 +138,7 @@ SELECT jsonb_build_object(
                     'epsg3857', pg_temp.vertices(geometry, 3857, 4),
                     'epsg26904', pg_temp.vertices(geometry, 26904, 4)) ORDER BY objectid)
                 FROM honua.features WHERE objectid IN (724000001, 724000250, 724000500))),
+        'points_900', pg_temp.layer_totals(72008),
         'points_filtered', (
             SELECT jsonb_build_object(
                 'count', count(*) FILTER (WHERE visible),
@@ -174,19 +194,14 @@ SELECT jsonb_build_object(
                 'vertexCount', (SELECT ST_NPoints(shape) - 1 FROM large_polygon),
                 'count', count(*), 'idsSha256', pg_temp.ids_sha256(array_agg(objectid)))
             FROM points WHERE ST_Intersects(geometry, (SELECT shape FROM large_polygon))),
-        'combined', (
-            SELECT jsonb_build_object(
-                'where', 'category = ''group-3''',
-                'bbox', '[-158.1005, 21.2505, -157.8505, 21.5005]'::jsonb,
-                'timeFrom', '2026-02-01T00:00:00Z',
-                'timeTo', '2026-08-01T00:00:00Z',
-                'orderBy', 'amount ascending, then objectid descending',
-                'count', count(*),
-                'orderedIdsSha256', pg_temp.ordered_ids_sha256(array_agg(objectid ORDER BY amount, objectid DESC)))
-            FROM points
-            WHERE category = 'group-3'
-              AND ST_Intersects(geometry, ST_MakeEnvelope(-158.1005, 21.2505, -157.8505, 21.5005, 4326))
-              AND observed_at BETWEEN '2026-02-01T00:00:00Z' AND '2026-08-01T00:00:00Z'),
+        'combined', pg_temp.combined_query(72001, '{
+            "bbox": [-158.1005, 21.2505, -157.8505, 21.5005],
+            "timeFrom": "2026-02-01T00:00:00Z",
+            "timeTo": "2026-08-01T00:00:00Z"}'),
+        'combinedInFile', pg_temp.combined_query(72008, '{
+            "bbox": [-158.2705, 21.2905, -157.8305, 21.7305],
+            "timeFrom": "2026-02-01T00:00:00Z",
+            "timeTo": "2026-08-02T00:00:00Z"}'),
         'windows64', (
             SELECT jsonb_build_object(
                 'windowSize', 100,

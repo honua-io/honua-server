@@ -22,7 +22,7 @@ from urllib.request import Request, urlopen
 SERVICE = "/rest/services/sdk_conformance/FeatureServer"
 READY_SECONDS_LIMIT = 180
 TIMEOUT_SECONDS = 60
-EDITABLE_LAYER, REPLICA_LAYER, POINTS_LAYER, EDGE_LAYER = 72006, 72007, 72001, 72003
+EDITABLE_LAYER, REPLICA_LAYER, POINTS_LAYER, EDGE_LAYER, FILE_LAYER = 72006, 72007, 72001, 72003, 72008
 
 
 def setUpModule() -> None:
@@ -156,10 +156,43 @@ class LiveEnvironmentTests(unittest.TestCase):
         self.assertEqual(raised.exception.partial.count(b"event: feature-change"), 2)
         self.assertEqual(len(self.fired("stream-cut")), 1)
 
-    def test_a_layer_exports_as_a_file(self):
+    def test_a_layer_exports_as_a_file_when_it_fits_in_one(self):
         for file_format, signature in (("parquet", b"PAR1"), ("fgb", b"fgb")):
-            with self.subTest(file_format=file_format):
-                self.assertTrue(query(EDGE_LAYER, f=file_format, outFields="*").startswith(signature))
+            for layer in (EDGE_LAYER, FILE_LAYER):
+                with self.subTest(file_format=file_format, layer=layer):
+                    self.assertTrue(query(layer, f=file_format, outFields="*").startswith(signature))
+            with self.subTest(file_format=file_format, layer=POINTS_LAYER):
+                refusal = json.loads(query(POINTS_LAYER, f=file_format, outFields="*"))["error"]
+                self.assertIn("Result exceeds one page", refusal["details"])
+
+    def test_only_these_transports_page_with_next_links(self):
+        def first_page(path):
+            return json.loads(fetch(ENVIRONMENT["proxyUrl"] + path))
+
+        links = first_page(f"/ogc/features/collections/{POINTS_LAYER}/items?limit=5")["links"]
+        self.assertIn("next", [link["rel"] for link in links])
+        self.assertIn("@odata.nextLink", first_page(f"/odata/Features?$filter=LayerId%20eq%20{POINTS_LAYER}"))
+        for file_format in ("json", "geojson"):
+            page = json.loads(query(POINTS_LAYER, f=file_format, resultRecordCount=5))
+            self.assertTrue(page["exceededTransferLimit"])
+            self.assertEqual([name for name in page if "link" in name.lower()], [])
+
+    def test_a_replica_upload_without_a_key_is_applied_once_when_repeated(self):
+        replica = operation("createReplica", replicaName="keyless-check", layers=REPLICA_LAYER, syncModel="perLayer")
+        attributes = {"globalid": "00000000-0000-4000-8000-000000000001", "name": "keyless", "status": "new", "amount": 1}
+        edits = [{"id": REPLICA_LAYER, "adds": [{"attributes": attributes, "geometry": {"x": -157.8, "y": 21.3}}]}]
+
+        def upload():
+            return operation("synchronizeReplica", replicaID=replica["replicaID"], syncDirection="upload",
+                             replicaServerGen=replica["layerServerGens"][0]["serverGen"], edits=json.dumps(edits))
+
+        arm(kind="drop-response", match={"path": "/synchronizeReplica$"})
+        with self.assertRaises((ConnectionError, http.client.HTTPException, OSError)):
+            upload()
+        self.assertEqual([entry["upstreamStatus"] for entry in self.fired("response-dropped")], [200])
+        self.assertEqual(count(REPLICA_LAYER, where="name = 'keyless'"), 1)
+        self.assertEqual(upload()["appliedAdds"], 1)
+        self.assertEqual(count(REPLICA_LAYER, where="name = 'keyless'"), 1)
 
     def test_the_log_never_holds_the_api_key(self):
         query(POINTS_LAYER, returnCountOnly="true", token=ENVIRONMENT["apiKey"])

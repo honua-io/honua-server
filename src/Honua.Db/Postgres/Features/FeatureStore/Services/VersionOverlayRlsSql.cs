@@ -62,7 +62,7 @@ internal static class VersionOverlayRlsSql
         await using var command = new NpgsqlCommand(sql, check.Connection, check.Transaction);
         foreach (var parameter in parameters)
         {
-            command.Parameters.AddWithValue(parameter);
+            command.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
         }
 
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);

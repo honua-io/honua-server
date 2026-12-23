@@ -89,7 +89,8 @@ def seed(connection, scenarios: dict[str, Any]) -> dict[str, Any]:
             run_script(cursor, script)
         cursor.execute(metadata_function_sql())
         run_script(cursor, "seed/metadata.sql")
-        cursor.execute(in_feature_schema(cursor, "ANALYZE honua.features"))
+        # Loading features fills the change log too. Without statistics on it the first replica query plans for one row.
+        cursor.execute(in_feature_schema(cursor, "ANALYZE honua.features, honua.feature_changes"))
         answer_key = compute_answer_key(connection, cursor)
         verify_against_scenarios(answer_key, scenarios)
         return answer_key

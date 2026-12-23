@@ -81,6 +81,24 @@ jobs:
           python3 scripts/conformance/geotiff/evaluate_geotiff11.py --check-config
           python3 -m unittest discover -s scripts/conformance/geotiff/tests -v
 
+      - name: Validate candidate identity inputs
+        if: ${{ inputs.base_url != '' }}
+        env:
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CANDIDATE_CUT_AT: ${{ inputs.candidate_cut_at }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, "scripts/conformance/geotiff")
+          from evaluate_geotiff11 import CandidateIdentity, validate_candidate_identity
+          validate_candidate_identity(CandidateIdentity(
+              server_image=os.environ["SERVER_IMAGE"],
+              source_sha=os.environ["SOURCE_SHA"],
+              candidate_cut_at=os.environ["CANDIDATE_CUT_AT"],
+          ))
+          PY
+
       - name: Install Java 17, Maven, and libtiff-tools
         if: ${{ inputs.base_url != '' }}
         run: |

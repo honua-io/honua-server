@@ -122,7 +122,7 @@ public sealed class OpsControlPlaneHardeningTests
     }
 
     [UnitTest]
-    public async Task AwsEcsBackend_TransientErrorsInObserveAndRollback_KeepCurrentStatusForRetry()
+    public async Task AwsEcsBackend_TransientErrorsInObserveDeferAndRollbackKeepsCurrentStatusForRetry()
     {
         var throttling = new AmazonECSException("Rate exceeded")
         {
@@ -162,8 +162,8 @@ public sealed class OpsControlPlaneHardeningTests
             },
         };
 
-        var observeResult = await backend.ObserveAsync(operation);
-        observeResult.Status.Should().Be(WorkflowOperationStatus.Reconciling);
+        var observeAct = () => backend.ObserveAsync(operation);
+        await observeAct.Should().ThrowAsync<DeployProviderTransientException>();
 
         ecs.NextException = new HttpRequestException("transient network error");
         var rollbackResult = await backend.RollbackAsync(operation);
@@ -200,6 +200,35 @@ public sealed class OpsControlPlaneHardeningTests
             (_, _) => Task.FromResult(new[] { IPAddress.Parse("fe80::1") }),
             CancellationToken.None);
         ipv6LinkLocal.IsValid.Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [InlineData("http://[fd00:ec2::254]/latest/meta-data/", "10.0.12.45")]
+    [InlineData("http://[fd00:0ec2:0:0:0:0:0:0254]/latest/meta-data/", "10.0.12.45")]
+    [InlineData("https://rebind-v6.internal/healthz", "fd00:ec2::254")]
+    [InlineData("http://[fd00:ec2::23]/v1/credentials", "10.0.12.45")]
+    [InlineData("http://[fd20:ce::254]/computeMetadata/v1/", "10.0.12.45")]
+    public async Task DeployProbeUrlPolicy_UnconditionallyBlocksIpv6MetadataAddresses(
+        string url,
+        string resolvedAddress)
+    {
+        var result = await DeployProbeUrlPolicy.ValidateAsync(
+            url,
+            allowPrivateNetworks: true,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse(resolvedAddress) }),
+            CancellationToken.None);
+        result.IsValid.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public async Task DeployProbeUrlPolicy_AllowsPrivateNonMetadataIpv6WhenEnabled()
+    {
+        var result = await DeployProbeUrlPolicy.ValidateAsync(
+            "http://[fd00:1234::10]/healthz/ready",
+            allowPrivateNetworks: true,
+            (_, _) => Task.FromResult(new[] { IPAddress.Parse("fd00:1234::10") }),
+            CancellationToken.None);
+        result.IsValid.Should().BeTrue();
     }
 
     [UnitTest]

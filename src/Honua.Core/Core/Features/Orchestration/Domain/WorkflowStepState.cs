@@ -30,6 +30,8 @@ public sealed record WorkflowStepState
 
     public string? ErrorMessage { get; init; }
 
+    public string? ErrorCode { get; init; }
+
     public IReadOnlyDictionary<string, string>? ResolvedInputs { get; init; }
 
     public IReadOnlyList<ArtifactRef>? OutputArtifacts { get; init; }

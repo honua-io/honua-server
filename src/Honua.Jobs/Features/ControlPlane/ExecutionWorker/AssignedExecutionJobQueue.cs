@@ -285,11 +285,14 @@ internal sealed partial class AssignedExecutionJobQueue : IJobQueue
         IReadOnlySet<ExecutionJobKind>? acceptedKinds,
         IReadOnlySet<string>? acceptedRuntimeProfiles)
     {
-        var contractVersion = Math.Max(job.Spec.ContractVersion, _launch.ContractVersion);
-        if (contractVersion > ExecutionWorkerLaunch.MaxSupportedContractVersion)
+        if (ExecutionWorkerContractCompatibility.DescribeRefusal(job.Spec.ContractVersion) is { } jobContractRefusal)
         {
-            return $"The execution worker supports job contract version {ExecutionWorkerLaunch.MaxSupportedContractVersion}, "
-                + $"but the job requires version {contractVersion}.";
+            return jobContractRefusal;
+        }
+
+        if (ExecutionWorkerContractCompatibility.DescribeRefusal(_launch.ContractVersion) is { } launchContractRefusal)
+        {
+            return launchContractRefusal;
         }
 
         if (acceptedKinds is not null && !acceptedKinds.Contains(job.Spec.Kind))

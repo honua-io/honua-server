@@ -448,64 +448,11 @@ internal static partial class FeatureServerEndpoints
         return (TimeSpan.FromSeconds(totalSeconds), null);
     }
 
-    private static bool TryParseOutStatistics(string json, out ImmutableArray<StatisticDefinition> outStats, out string? error)
+    internal static bool TryParseOutStatistics(string json, out ImmutableArray<StatisticDefinition> outStats, out string? error)
     {
-        outStats = ImmutableArray<StatisticDefinition>.Empty;
-        error = null;
-
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-
-            if (root.ValueKind != JsonValueKind.Array)
-            {
-                error = "outStatistics must be a JSON array.";
-                return false;
-            }
-
-            var builder = ImmutableArray.CreateBuilder<StatisticDefinition>();
-            foreach (var element in root.EnumerateArray())
-            {
-                if (element.ValueKind != JsonValueKind.Object)
-                {
-                    error = "Each outStatistics entry must be a JSON object.";
-                    return false;
-                }
-
-                var statisticType = FeatureServerJsonMembers.ReadString(element, "statisticType");
-                var onField = FeatureServerJsonMembers.ReadString(element, "onStatisticField");
-                var outFieldName = FeatureServerJsonMembers.ReadString(element, "outStatisticFieldName");
-
-                if (string.IsNullOrWhiteSpace(statisticType) ||
-                    string.IsNullOrWhiteSpace(onField) ||
-                    string.IsNullOrWhiteSpace(outFieldName))
-                {
-                    error = "Each outStatistics entry requires statisticType, onStatisticField, and outStatisticFieldName.";
-                    return false;
-                }
-
-                if (StatisticTypeParser.TryParse(statisticType) is not { } parsedType)
-                {
-                    error = $"Unsupported statisticType: {statisticType}.";
-                    return false;
-                }
-
-                builder.Add(new StatisticDefinition
-                {
-                    StatisticType = parsedType,
-                    OnStatisticField = onField,
-                    OutStatisticFieldName = outFieldName
-                });
-            }
-
-            outStats = builder.ToImmutable();
-            return true;
-        }
-        catch (JsonException)
-        {
-            error = "outStatistics is not valid JSON.";
-            return false;
-        }
+        var parsed = OutStatisticsJsonParser.Parse(json);
+        outStats = parsed.Definitions;
+        error = parsed.Error;
+        return parsed.Succeeded;
     }
 }

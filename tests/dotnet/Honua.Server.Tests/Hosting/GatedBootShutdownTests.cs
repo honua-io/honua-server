@@ -81,5 +81,7 @@ public sealed class GatedBootShutdownTests
             "a reader compatibility refusal is not the contract-approval gate");
         GatedBootShutdown.IsSchemaCompatibilityRefusal(new InvalidOperationException(incompatibility.Message))
             .Should().BeFalse("only the compatibility exception type takes the compatibility shutdown path");
+        GatedBootShutdown.IsSchemaCompatibilityRefusal(new DatabaseUpgradeNotSupportedException("2026.1-rc.3"))
+            .Should().BeTrue();
     }
 }

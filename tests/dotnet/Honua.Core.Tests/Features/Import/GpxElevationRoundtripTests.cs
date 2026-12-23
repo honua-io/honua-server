@@ -125,4 +125,43 @@ public sealed class GpxElevationRoundtripTests
         Assert.Contains("elevation", unreadable.Reason, StringComparison.Ordinal);
     }
 
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_WaypointElevation_PreservesCoordinateZAndIgnoresExtensionElevation()
+    {
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes("""
+            <gpx>
+              <wpt lat="21.5" lon="-157.5"><ele>123.45</ele><name>Summit</name></wpt>
+              <wpt lat="22.0" lon="-158.0"><extensions><ext:ele xmlns:ext="urn:example:ext">999</ext:ele></extensions></wpt>
+            </gpx>
+            """));
+        var features = new List<IFeature>();
+        await foreach (var feature in GpxFormatReader.ReadStreamingAsync(input, CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        Assert.Equal(2, features.Count);
+        Assert.Equal(123.45, features[0].Geometry.Coordinate.Z);
+        Assert.Equal("Summit", features[0].Attributes["name"]);
+        Assert.True(double.IsNaN(features[1].Geometry.Coordinate.Z));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("")]
+    [InlineData("not-a-number")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    public async Task ReadStreamingAsync_WaypointWithInvalidElevation_ReportsUnreadable(string elevation)
+    {
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(
+            $"<gpx><wpt lat=\"0\" lon=\"0\"><ele>{elevation}</ele></wpt></gpx>"));
+        await using var features = GpxFormatReader.ReadStreamingAsync(input, CancellationToken.None).GetAsyncEnumerator();
+
+        Assert.True(await features.MoveNextAsync());
+        var unreadable = Assert.IsType<UnreadableSourceFeature>(features.Current);
+        Assert.Contains("elevation", unreadable.Reason, StringComparison.Ordinal);
+    }
+
 }

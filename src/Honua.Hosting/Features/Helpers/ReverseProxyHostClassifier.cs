@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Net.Sockets;
+using Honua.Core.Features.Infrastructure.Validation;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Infrastructure.Helpers;
@@ -85,7 +85,7 @@ internal static class ReverseProxyHostClassifier
 
         if (IPAddress.TryParse(normalized, out var address))
         {
-            return IsPrivateOrLocalIp(address);
+            return OutboundHttpUrlValidator.IsPrivateOrReservedAddress(address);
         }
 
         // Single-label container/pod hostnames and private DNS suffixes are internal origins.
@@ -104,35 +104,4 @@ internal static class ReverseProxyHostClassifier
     private static bool IsLoopbackHost(string host)
         => string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
             || (IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip));
-
-    private static bool IsPrivateOrLocalIp(IPAddress address)
-    {
-        if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any))
-        {
-            return true;
-        }
-
-        if (address.IsIPv4MappedToIPv6)
-        {
-            address = address.MapToIPv4();
-        }
-
-        if (address.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var bytes = address.GetAddressBytes();
-            return bytes[0] == 10
-                || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
-                || (bytes[0] == 192 && bytes[1] == 168)
-                || (bytes[0] == 169 && bytes[1] == 254)
-                || (bytes[0] == 100 && bytes[1] is >= 64 and <= 127);
-        }
-
-        if (address.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            var bytes = address.GetAddressBytes();
-            return address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || (bytes[0] & 0xFE) == 0xFC;
-        }
-
-        return false;
-    }
 }

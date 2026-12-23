@@ -39,6 +39,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Honua.SqlServer.UnitTests" />
+    <InternalsVisibleTo Include="Honua.ProviderSmoke.Tests" />
   </ItemGroup>
 
 </Project>

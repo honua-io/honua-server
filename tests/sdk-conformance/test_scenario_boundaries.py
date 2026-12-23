@@ -12,8 +12,12 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from assertions import OBSERVATION_TYPES, OPERATORS, ScenarioRun, checks_in, failures  # noqa: E402
+from assertions import OBSERVATION_TYPES, OPERATORS, ScenarioRun, checks_in, failures, parameter_combinations  # noqa: E402
+from cases import can_occur  # noqa: E402
 from json_schema import schema_errors  # noqa: E402
+from test_scenarios import SCENARIOS, scenario_by_id  # noqa: E402
+
+LARGEST_EXPORTED_FILE = 1000
 
 
 class ObservationTypeTests(unittest.TestCase):
@@ -70,6 +74,38 @@ class OperatorBoundaryTests(unittest.TestCase):
         for expected in ([[0]], [[0, 0, 0]], ["ab"], [[]]):
             with self.subTest(expected):
                 self.assertFalse(OPERATORS["verticesWithin"]([[0, 0]], expected, 0))
+
+
+class ScenarioScopeTests(unittest.TestCase):
+    """The combinations a scenario asks for on each transport, where the server cannot offer all of them."""
+
+    def values_by_transport(self, scenario_id, parameter):
+        scenario = scenario_by_id(scenario_id)
+        return {transport: [parameters[parameter] for parameters in parameter_combinations(scenario)
+                            if can_occur(scenario, {**parameters, "transport": transport})]
+                for transport in scenario["appliesTo"]["transports"]}
+
+    def test_a_next_link_leads_away_only_where_replies_hold_one(self):
+        with_links, without_links = ["next-link", "redirect", "opened-address"], ["redirect", "opened-address"]
+        self.assertEqual(self.values_by_transport("R13", "route"), {
+            "geoservices-rest": without_links, "ogc-features": with_links, "odata": with_links, "grpc": without_links})
+
+    def test_an_upload_without_a_key_stays_unknown_only_where_the_server_cannot_recognize_it(self):
+        both = ["supplied", "absent"]
+        self.assertEqual(self.values_by_transport("W02", "key"), {
+            "geoservices-rest": both, "grpc": both, "replica-sync": ["supplied"]})
+
+    def test_only_these_scenarios_have_exceptions(self):
+        self.assertEqual({"R13", "W02"}, {entry["id"] for entry in SCENARIOS["scenarios"] if "exceptions" in entry})
+
+    def test_a_file_source_reads_a_layer_that_fits_in_one_file(self):
+        rows = {layer["name"]: layer["rowCount"] for layer in SCENARIOS["layers"]}
+        self.assertLessEqual(max(rows["edge"], rows["points_900"]), LARGEST_EXPORTED_FILE)
+        file_sources = {"geoparquet-export", "flatgeobuf-file"}
+        checks = scenario_by_id("R15")["assertions"]
+        for source in file_sources | {"live"}:
+            keys = {check["expected"]["key"].rsplit(".", 1)[0] for check in checks if check["when"] == {"source": source}}
+            self.assertEqual(keys, {"queries.combinedInFile" if source in file_sources else "queries.combined"})
 
 
 class SchemaKeywordTests(unittest.TestCase):

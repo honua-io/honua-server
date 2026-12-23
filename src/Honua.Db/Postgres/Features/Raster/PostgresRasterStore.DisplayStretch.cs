@@ -112,7 +112,14 @@ internal sealed partial class PostgresRasterStore
         CancellationToken cancellationToken)
     {
         var rasterId = source.RasterIds[0];
-        var stats = await ReadPersistedRasterStatisticsAsync(source.Connection, transaction: null, rasterId, cancellationToken)
+        var stats = await ReadPersistedRasterStatisticsAsync(
+                new RasterStatisticsLookup
+                {
+                    Connection = source.Connection,
+                    LayerId = source.LayerId,
+                    RasterId = rasterId
+                },
+                cancellationToken)
             .ConfigureAwait(false);
         return stats.Count > 0
             ? stats
@@ -173,19 +180,24 @@ internal sealed partial class PostgresRasterStore
         return rasterIds;
     }
 
+    private string ReadPersistedSourceRangeSql() => $"""
+        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
+               NULL::bigint, NULL::bigint
+        FROM {_rasterStatisticsTable} rs
+        INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
+        WHERE rd.layer_id = @layerId
+          AND rs.raster_data_id = ANY(@rasterIds)
+        GROUP BY rs.band_number
+        ORDER BY rs.band_number
+        """;
+
     private async Task<List<RasterStatistics>> ReadPersistedSourceRangeAsync(
         SourceRangeRequest source,
         CancellationToken cancellationToken)
     {
         await using var command = source.Connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT band_number, MIN(min_value), MAX(max_value), NULL::double precision, NULL::double precision,
-                   NULL::bigint, NULL::bigint
-            FROM {_rasterStatisticsTable}
-            WHERE raster_data_id = ANY(@rasterIds)
-            GROUP BY band_number
-            ORDER BY band_number
-            """;
+        command.CommandText = ReadPersistedSourceRangeSql();
+        AddParameter(command, "@layerId", source.LayerId);
         AddParameter(command, "@rasterIds", source.RasterIds);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

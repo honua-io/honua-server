@@ -181,7 +181,13 @@ else
 fi
 
 # Cleanup function
+TEST_PARAMS_FILE="docker/cite/ogc-api-tiles/config/test-params.xml"
+TEST_PARAMS_BACKUP=""
 cleanup() {
+    if [[ -n "$TEST_PARAMS_BACKUP" && -f "$TEST_PARAMS_BACKUP" ]]; then
+        mv "$TEST_PARAMS_BACKUP" "$TEST_PARAMS_FILE"
+        TEST_PARAMS_BACKUP=""
+    fi
     if [[ "$CLEANUP" == "true" && "$INTERACTIVE" == "false" ]]; then
         echo -e "\n${YELLOW}Cleaning up containers and networks...${NC}"
         $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" down --remove-orphans --volumes 2>/dev/null || true
@@ -322,11 +328,13 @@ if ! curl -s -f "$HONUA_BASE_URL/ogc/tiles/conformance" > "$CITE_RESULTS_DIR/con
     exit 1
 fi
 
-# Update test parameters with current profile
+# Update test parameters with current profile without mutating the tracked copy permanently.
 if [[ "$PROFILE" != "default" ]]; then
     echo -e "${YELLOW}Using CITE profile: $PROFILE${NC}"
-    # Update test-params.xml with the specified profile
-    sed -i "s/<parsers:profile>.*<\/parsers:profile>/<parsers:profile>$PROFILE<\/parsers:profile>/" docker/cite/ogc-api-tiles/config/test-params.xml
+    backup_tmp="$(mktemp)"
+    cp "$TEST_PARAMS_FILE" "$backup_tmp" || { rm -f "$backup_tmp"; exit 1; }
+    TEST_PARAMS_BACKUP="$backup_tmp"
+    python3 "$(dirname "${BASH_SOURCE[0]}")/lib/update_test_params_profile.py" "$TEST_PARAMS_FILE" "$PROFILE"
 fi
 
 # Run CITE tests

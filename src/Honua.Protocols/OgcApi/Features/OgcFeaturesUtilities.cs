@@ -42,6 +42,7 @@ internal static class OgcFeaturesUtilities
                 "datetime",
                 "limit",
                 "offset",
+                "cursor",
                 "ids",
                 "properties",
                 "sortby",

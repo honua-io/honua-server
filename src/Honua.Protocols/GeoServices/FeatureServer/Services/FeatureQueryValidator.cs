@@ -18,7 +18,7 @@ internal sealed class FeatureQueryValidator
     // executor still detects the overflow (it probes one extra row) and emits
     // exceededTransferLimit:true, so the response stays spec-correct.
     private static readonly PaginationValidationOptions _featureQueryPagination =
-        new(MinOffset: 0, MinLimit: 1, OffsetParameterName: "resultOffset", LimitParameterName: "resultRecordCount")
+        new(MinOffset: 0, MinLimit: 0, OffsetParameterName: "resultOffset", LimitParameterName: "resultRecordCount")
         {
             ClampLimitToMaximum = true
         };

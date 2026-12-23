@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Honua.Architecture.Tests;
 
-public sealed class UncheckedFromUnixTimeAnalyzerTests
+public sealed partial class UncheckedFromUnixTimeAnalyzerTests
 {
     private static readonly MetadataReference[] CommonReferences = BuildCommonReferences();
 

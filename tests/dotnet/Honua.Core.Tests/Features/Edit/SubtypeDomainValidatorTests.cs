@@ -166,6 +166,51 @@ public sealed class SubtypeDomainValidatorTests
         => RejectedInserts(CalculatingResource("material", "'Y'") with { OwnerEditPolicy = StampingPolicy with { StampOwnerOnInsert = false } })
             .Should().BeEmpty();
 
+    [UnitTest]
+    public void FeatureAttributeValidator_InsertWithOwnerStampedSubtype_ChecksTheFieldsOwnDomain()
+    {
+        var resource = WithMaterialDomain(PipeResource()) with { OwnerEditPolicy = StampingPolicy };
+
+        FeatureAttributeValidator.Validate(
+            resource, Row(2, "Y"), new AttributeValidationOptions(Operation: AttributeMutationOperation.Insert))
+            .IsValid.Should().BeFalse();
+        FeatureAttributeValidator.Validate(
+            resource, Row(2, "Y"), new AttributeValidationOptions(Operation: AttributeMutationOperation.Update))
+            .IsValid.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void FeatureAttributeValidator_InsertWithServerAssignedKeySubtype_ChecksTheFieldsOwnDomain()
+    {
+        var resource = WithServerAssignedKeySubtype(WithMaterialDomain(PipeResource()));
+
+        FeatureAttributeValidator.Validate(
+            resource, Row(2, "Y"), new AttributeValidationOptions(Operation: AttributeMutationOperation.Insert))
+            .IsValid.Should().BeFalse();
+        FeatureAttributeValidator.Validate(
+            resource, Row(2, "Y"), new AttributeValidationOptions(Operation: AttributeMutationOperation.Update))
+            .IsValid.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void AttributeRules_CalculatedOnInsertWithAServerAssignedKeySubtype_IsJudgedByTheFieldsOwnDomain()
+        => RejectedInserts(WithServerAssignedKeySubtype(CalculatingResource("material", "'Y'")))
+            .Should().ContainSingle();
+
+    private static MetadataV2Object WithMaterialDomain(MetadataV2Object resource)
+        => resource with
+        {
+            SchemaFields = [.. resource.SchemaFields.Select(static declared =>
+                declared.Name == "material" ? declared with { Domain = CodedValues("X") } : declared)],
+        };
+
+    private static MetadataV2Object WithServerAssignedKeySubtype(MetadataV2Object resource)
+        => resource with
+        {
+            SchemaFields = [.. resource.SchemaFields.Select(static declared =>
+                declared.Name == "pipe_type" ? declared with { SemanticRoles = ["id.primary"] } : declared)],
+        };
+
     private static MetadataV2OwnerEditPolicy StampingPolicy
         => new() { Enabled = true, OwnerField = "pipe_type", StampOwnerOnInsert = true };
 

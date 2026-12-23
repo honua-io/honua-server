@@ -25,6 +25,8 @@ internal readonly record struct MeasuredGeometryInputs
 
     public required double MetersPerUnit { get; init; }
 
+    public bool HasExplicitUnit { get; init; }
+
     public bool IsGeodesic => Mode == MeasurementMode.Geodesic;
 }
 

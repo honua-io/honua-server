@@ -314,6 +314,8 @@ internal static partial class FeatureServerEndpoints
             Name = field.Name,
             Type = geoServicesType,
             SqlType = sqlType,
+            Precision = field.Precision,
+            Scale = field.Scale,
             Alias = field.Alias ?? field.Title ?? field.Name,
             // GSR clients require a positive length on string fields (a null length is
             // mapped to 0 and breaks inserts/updates). String fields source their length
@@ -841,25 +843,6 @@ internal static partial class FeatureServerEndpoints
         => role?.Trim() is { } value &&
            (value.Equals("destination", StringComparison.OrdinalIgnoreCase) ||
             value.Equals("esriRelRoleDestination", StringComparison.OrdinalIgnoreCase));
-
-    internal static int StableStringHash(string value)
-    {
-        // FNV-1a 32-bit hash, then clamped to a non-negative int so the GSR client doesn't
-        // refuse a "negative" relationship id.
-        if (string.IsNullOrEmpty(value))
-        {
-            return 0;
-        }
-        const uint offsetBasis = 2166136261u;
-        const uint prime = 16777619u;
-        var hash = offsetBasis;
-        foreach (var ch in value)
-        {
-            hash ^= ch;
-            hash *= prime;
-        }
-        return (int)(hash & 0x7FFFFFFFu);
-    }
 
     private static string? MapGeometryTypeV2(MetadataV2GeometryType geometryType)
         => QueryFormatter.MapGeometryType(geometryType);

@@ -142,6 +142,13 @@ public sealed class PlatformAdminEndpointsTests : IAsyncLifetime
         var response = await _client.PostAsync("/api/v1/admin/performance/enhanced/resources/scan-leaks", content: null);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var body = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        root.GetProperty("resourcesScanned").GetInt32().Should().BeGreaterThanOrEqualTo(0);
+        root.GetProperty("leaksDetected").GetInt32().Should().BeGreaterThanOrEqualTo(0);
+        root.GetProperty("detectedLeaks").ValueKind.Should().Be(JsonValueKind.Array);
     }
 
     // --- License Upload ---

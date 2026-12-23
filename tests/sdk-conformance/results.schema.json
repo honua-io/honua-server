@@ -9,6 +9,11 @@
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
     },
+    "packageVersion": {
+      "description": "The version of the published SDK package that ran. Required at the tier candidate.",
+      "type": "string",
+      "pattern": "^[0-9]\\S*$"
+    },
     "results": {
       "type": "array",
       "items": {

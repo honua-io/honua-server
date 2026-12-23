@@ -14,47 +14,133 @@ internal sealed class AwsOpsHeartbeatPublisher(
     IAmazonCloudWatch client,
     IAlertDeliveryHealthTracker? alertDeliveryHealth = null) : IOpsHeartbeatPublisher, IDisposable
 {
+    private const string MetricNamespace = "Honua/Operations";
+    private const int MaxDatumsPerRequest = 11;
+
     public async Task PublishAsync(string stackName, CancellationToken cancellationToken)
     {
-        var now = DateTime.UtcNow;
-        var dimensions = new List<Dimension> { new() { Name = "StackName", Value = stackName } };
-        var metricData = new List<MetricDatum>
-        {
-            new()
-            {
-                MetricName = "Heartbeat",
-                Dimensions = dimensions,
-                Value = 1,
-                Unit = StandardUnit.Count,
-                Timestamp = now,
-            },
-        };
+        var envelope = new MetricEnvelope(BuildDimensions(stackName), DateTime.UtcNow);
+        var datums = new List<MetricDatum>(4) { CreateHeartbeatDatum(envelope.Dimensions, envelope.Timestamp) };
+        AppendAlertDeliveryTrackerDatums(datums, envelope);
 
-        if (alertDeliveryHealth is not null)
-        {
-            var alertHealth = alertDeliveryHealth.GetSnapshot();
-            metricData.Add(BuildCountDatum("AlertDeliveryDegradedChannels", alertHealth.DegradedChannelCount, new HeartbeatStamp(dimensions, now)));
-            metricData.Add(BuildCountDatum("AlertDeliveryUnhealthyChannels", alertHealth.UnhealthyChannelCount, new HeartbeatStamp(dimensions, now)));
-            metricData.Add(BuildCountDatum("AlertDeliveryRecentFailures", alertHealth.RecentFailureCount, new HeartbeatStamp(dimensions, now)));
-        }
-
-        await client.PutMetricDataAsync(new PutMetricDataRequest
-        {
-            Namespace = "Honua/Operations",
-            MetricData = metricData,
-        }, cancellationToken).ConfigureAwait(false);
+        await SendAsync(datums, cancellationToken).ConfigureAwait(false);
     }
 
-    private readonly record struct HeartbeatStamp(List<Dimension> Dimensions, DateTime Timestamp);
+    public async Task PublishAsync(
+        string stackName,
+        OpsHeartbeatHealthMetrics metrics,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(metrics);
 
-    private static MetricDatum BuildCountDatum(string metricName, double value, HeartbeatStamp stamp)
+        var envelope = new MetricEnvelope(BuildDimensions(stackName), DateTime.UtcNow);
+        var datums = new List<MetricDatum>(MaxDatumsPerRequest);
+        AppendReadinessDatums(datums, metrics, envelope);
+        AppendAlertDatums(datums, metrics, envelope);
+        AppendAlertDeliveryTrackerDatums(datums, envelope);
+        AppendJobDatums(datums, metrics, envelope);
+        AppendSelfCheckDatum(datums, metrics, envelope);
+
+        await SendAsync(datums, cancellationToken).ConfigureAwait(false);
+    }
+
+    private void AppendAlertDeliveryTrackerDatums(List<MetricDatum> datums, MetricEnvelope envelope)
+    {
+        if (alertDeliveryHealth is null)
+        {
+            return;
+        }
+
+        var snapshot = alertDeliveryHealth.GetSnapshot();
+        datums.Add(BuildCountDatum("AlertDeliveryDegradedChannels", snapshot.DegradedChannelCount, envelope));
+        datums.Add(BuildCountDatum("AlertDeliveryUnhealthyChannels", snapshot.UnhealthyChannelCount, envelope));
+        datums.Add(BuildCountDatum("AlertDeliveryRecentFailures", snapshot.RecentFailureCount, envelope));
+    }
+
+    private static void AppendReadinessDatums(
+        List<MetricDatum> datums,
+        OpsHeartbeatHealthMetrics metrics,
+        MetricEnvelope envelope)
+    {
+        if (metrics.ReadinessHealthy)
+        {
+            datums.Add(CreateHeartbeatDatum(envelope.Dimensions, envelope.Timestamp));
+        }
+
+        datums.Add(BuildCountDatum("ReadinessHealthy", metrics.ReadinessHealthy ? 1 : 0, envelope));
+
+        if (metrics.MigrationFailed is { } migrationFailed)
+        {
+            datums.Add(BuildCountDatum("MigrationFailed", migrationFailed ? 1 : 0, envelope));
+        }
+    }
+
+    private static void AppendAlertDatums(
+        List<MetricDatum> datums,
+        OpsHeartbeatHealthMetrics metrics,
+        MetricEnvelope envelope)
+    {
+        if (metrics.AlertDeliveryDegraded is { } alertDeliveryDegraded)
+        {
+            datums.Add(BuildCountDatum("AlertDeliveryDegraded", alertDeliveryDegraded ? 1 : 0, envelope));
+        }
+
+        if (metrics.AlertDeliveryFailedCount is { } alertDeliveryFailedCount)
+        {
+            datums.Add(BuildCountDatum("AlertDeliveryFailedCount", Math.Max(0, alertDeliveryFailedCount), envelope));
+        }
+    }
+
+    private static void AppendJobDatums(
+        List<MetricDatum> datums,
+        OpsHeartbeatHealthMetrics metrics,
+        MetricEnvelope envelope)
+    {
+        if (metrics.FailedJobsCount is { } failedJobsCount)
+        {
+            datums.Add(BuildCountDatum("FailedJobsCount", Math.Max(0, failedJobsCount), envelope));
+        }
+
+        if (metrics.QueueBacklogDepth is { } queueBacklogDepth)
+        {
+            datums.Add(BuildCountDatum("QueueBacklogDepth", Math.Max(0, queueBacklogDepth), envelope));
+        }
+    }
+
+    private static void AppendSelfCheckDatum(
+        List<MetricDatum> datums,
+        OpsHeartbeatHealthMetrics metrics,
+        MetricEnvelope envelope)
+    {
+        if (metrics.SelfCheckFailures is { } selfCheckFailures)
+        {
+            datums.Add(BuildCountDatum("SelfCheckFailures", Math.Max(0, selfCheckFailures), envelope));
+        }
+    }
+
+    private readonly record struct MetricEnvelope(List<Dimension> Dimensions, DateTime Timestamp);
+
+    private Task<PutMetricDataResponse> SendAsync(List<MetricDatum> metricData, CancellationToken cancellationToken)
+        => client.PutMetricDataAsync(new PutMetricDataRequest
+        {
+            Namespace = MetricNamespace,
+            MetricData = metricData,
+        }, cancellationToken);
+
+    private static List<Dimension> BuildDimensions(string stackName)
+        => [new Dimension { Name = "StackName", Value = stackName }];
+
+    private static MetricDatum CreateHeartbeatDatum(List<Dimension> dimensions, DateTime timestamp)
+        => BuildCountDatum("Heartbeat", 1, new MetricEnvelope(dimensions, timestamp));
+
+    private static MetricDatum BuildCountDatum(string metricName, double value, MetricEnvelope envelope)
         => new()
         {
             MetricName = metricName,
-            Dimensions = stamp.Dimensions,
+            Dimensions = envelope.Dimensions,
             Value = value,
             Unit = StandardUnit.Count,
-            Timestamp = stamp.Timestamp,
+            Timestamp = envelope.Timestamp,
         };
 
     public void Dispose() => client.Dispose();

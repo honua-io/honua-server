@@ -160,6 +160,253 @@ public sealed class GpExportBundleCommandTests : IDisposable
     public void DefaultOutputPath_UnsafeJobId_KeepsFileNameSafe()
         => GpExportBundleCommand.DefaultOutputPath("../job 7").Should().Be("job-___job_7-diagnostic-bundle.json");
 
+    [Fact]
+    public async Task RunAsync_OversizedContentLength_RefusesWithoutReadingBody()
+    {
+        var output = Path.Join(_root, "bundle.json");
+        var bodyRead = false;
+        using var outputWriter = new StringWriter();
+        using var errorWriter = new StringWriter();
+        using var handler = new DelegateHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = CreateCountingContent(
+                    contentLength: GpDiagnosticBundleDocument.MaxDocumentBytes + 1L,
+                    onRead: _ => bodyRead = true,
+                    totalBytes: 1024),
+            });
+
+        HttpClient Factory(GpExportBundleOptions options) => new(handler) { BaseAddress = new Uri(options.Server) };
+
+        var exit = await GpExportBundleCommand.RunAsync(
+            ["job-42", "--metadata-only", "--output", output],
+            new GpExportBundleContext(Factory, outputWriter, errorWriter));
+
+        exit.Should().Be(1);
+        errorWriter.ToString().Should().Contain("size limit");
+        bodyRead.Should().BeFalse();
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RunAsync_OversizedStreamingResponse_StopsReadingAtLimitAndRefuses()
+    {
+        var output = Path.Join(_root, "bundle.json");
+        long bytesPulled = 0;
+        var limit = GpDiagnosticBundleDocument.MaxDocumentBytes;
+        using var outputWriter = new StringWriter();
+        using var errorWriter = new StringWriter();
+        using var handler = new DelegateHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = CreateCountingContent(
+                    contentLength: null,
+                    onRead: count => bytesPulled += count,
+                    totalBytes: limit + (10L * 1024 * 1024)),
+            });
+
+        HttpClient Factory(GpExportBundleOptions options) => new(handler) { BaseAddress = new Uri(options.Server) };
+
+        var exit = await GpExportBundleCommand.RunAsync(
+            ["job-42", "--metadata-only", "--output", output],
+            new GpExportBundleContext(Factory, outputWriter, errorWriter));
+
+        exit.Should().Be(1);
+        errorWriter.ToString().Should().Contain("size limit");
+        bytesPulled.Should().BeLessThanOrEqualTo(limit + 81920L);
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RunAsync_OversizedErrorResponse_ReadsBoundedPrefixAndRefuses()
+    {
+        var output = Path.Join(_root, "bundle.json");
+        long bytesPulled = 0;
+        using var outputWriter = new StringWriter();
+        using var errorWriter = new StringWriter();
+        using var handler = new DelegateHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            {
+                Content = CreateCountingContent(
+                    contentLength: null,
+                    onRead: count => bytesPulled += count,
+                    totalBytes: 2L * 1024 * 1024),
+            });
+
+        HttpClient Factory(GpExportBundleOptions options) => new(handler) { BaseAddress = new Uri(options.Server) };
+
+        var exit = await GpExportBundleCommand.RunAsync(
+            ["job-42", "--metadata-only", "--output", output],
+            new GpExportBundleContext(Factory, outputWriter, errorWriter));
+
+        exit.Should().Be(1);
+        errorWriter.ToString().Should().Contain("500").And.Contain("...");
+        bytesPulled.Should().BeLessThanOrEqualTo((64 * 1024) + 81920L);
+        File.Exists(output).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RunAsync_ResponseWithUtf8Bom_ParsesBundle()
+    {
+        var output = Path.Join(_root, "bundle.json");
+        var bomBytes = new byte[] { 0xEF, 0xBB, 0xBF }.Concat(System.Text.Encoding.UTF8.GetBytes(BundleJson)).ToArray();
+        using var outputWriter = new StringWriter();
+        using var errorWriter = new StringWriter();
+        using var handler = new DelegateHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(bomBytes),
+            });
+
+        HttpClient Factory(GpExportBundleOptions options) => new(handler) { BaseAddress = new Uri(options.Server) };
+
+        var exit = await GpExportBundleCommand.RunAsync(
+            ["job-42", "--metadata-only", "--output", output],
+            new GpExportBundleContext(Factory, outputWriter, errorWriter));
+
+        exit.Should().Be(0, errorWriter.ToString());
+        (await File.ReadAllTextAsync(output)).Should().Be(BundleJson);
+    }
+
+    [Fact]
+    public async Task RunAsync_BodyReadExceedsClientTimeout_RefusesWithTimeoutError()
+    {
+        var output = Path.Join(_root, "bundle.json");
+        using var outputWriter = new StringWriter();
+        using var errorWriter = new StringWriter();
+        using var handler = new DelegateHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StallingStream()),
+            });
+
+        HttpClient Factory(GpExportBundleOptions options) => new(handler)
+        {
+            BaseAddress = new Uri(options.Server),
+            Timeout = TimeSpan.FromMilliseconds(100),
+        };
+
+        var exit = await GpExportBundleCommand.RunAsync(
+            ["job-42", "--metadata-only", "--output", output],
+            new GpExportBundleContext(Factory, outputWriter, errorWriter));
+
+        exit.Should().Be(1);
+        errorWriter.ToString().Should().Contain("timed out");
+        File.Exists(output).Should().BeFalse();
+    }
+
+    private static StreamContent CreateCountingContent(long? contentLength, Action<int> onRead, long totalBytes)
+    {
+        var content = new StreamContent(new CountingStream(totalBytes, onRead));
+        if (contentLength.HasValue)
+        {
+            content.Headers.ContentLength = contentLength.Value;
+        }
+
+        return content;
+    }
+
+    private sealed class StallingStream : Stream
+    {
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class DelegateHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> respond)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+            => Task.FromResult(respond(request));
+    }
+
+    private sealed class CountingStream(long totalBytes, Action<int> onRead) : Stream
+    {
+        private long _position;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => _position;
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_position >= totalBytes)
+            {
+                return 0;
+            }
+
+            var read = (int)Math.Min(count, totalBytes - _position);
+            Array.Fill(buffer, (byte)'x', offset, read);
+            _position += read;
+            onRead(read);
+            return read;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_position >= totalBytes)
+            {
+                return ValueTask.FromResult(0);
+            }
+
+            var read = (int)Math.Min(buffer.Length, totalBytes - _position);
+            buffer.Span[..read].Fill((byte)'x');
+            _position += read;
+            onRead(read);
+            return ValueTask.FromResult(read);
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private static async Task<ExportResult> RunAsync(string[] args, Action<RecordingHttpMessageHandler> configure)
     {
         using var output = new StringWriter();

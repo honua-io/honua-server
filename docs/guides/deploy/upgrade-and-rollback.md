@@ -11,9 +11,24 @@ You'll roll a new Honua version forward safely — preflight first, two-step mig
 
 ## Policy
 
+**2026.1-rc.3 is the first release that can be upgraded.** An installation of 2026.1-rc.2 or earlier cannot be: see [Releases that cannot be upgraded](#releases-that-cannot-be-upgraded).
+
 Schema changes ship in two steps. An additive step comes first, and the previous release keeps working on the changed database. The old shape is removed at least one release later. Between two releases later than 2026.1-rc.2 you can therefore return to the previous release's image without restoring the database.
 
-That covers one release back. It does not cover 2026.1-rc.2 or earlier, or going back more than one release: restore the matching database backup first. Starting an older image never reverses a migration, and a server that cannot use the schema refuses to start with `schema_reader_incompatible`. Upgrade through each release in order, and move on only once the current one is healthy: the server refuses an upgrade that would add a replacement and remove the old shape together. Take a verified backup before every upgrade; it is also your recovery from damaged data. Contributors: see [ADR-0093](../../adr/0093-two-step-schema-migrations.md).
+That covers one release back. It does not cover going back more than one release: restore the matching database backup first. Starting an older image never reverses a migration, and a server that cannot use the schema refuses to start with `schema_reader_incompatible`. Upgrade through each release in order, and move on only once the current one is healthy: the server refuses an upgrade that would add a replacement and remove the old shape together. Take a verified backup before every upgrade; it is also your recovery from damaged data. Contributors: see [ADR-0093](../../adr/0093-two-step-schema-migrations.md).
+
+### Releases that cannot be upgraded
+
+A newer server refuses a database last written by 2026.1-rc.2 or earlier. It stops before it changes anything, whether it starts normally or in migrate-only mode, and migrate-only mode exits with code `4`. The error is `schema_upgrade_unsupported`. A database last written by a development build from before migration `287_CreateMigrationFeatureCopies.sql` is refused in the same way. The database is unchanged, so the release that created it still runs on it.
+
+There is no migration tool and no supported way to convert such a database. To move to a current release:
+
+1. Install the current release as a new installation with a new, empty database. Keep the old installation running.
+2. Load your data again from its original files or databases ([import files](../publish/import-files.md), [serve existing databases](../publish/serve-existing-databases.md)). For a Layer whose only copy is in the old installation, export it there ([export data](../query-analyze/export-data.md)) and import that file into the new one.
+3. Create Services, Layers, styles, users, API keys and Connections again. Exported files hold features only.
+4. Check the new installation, then retire the old one.
+
+Restoring a backup from 2026.1-rc.2 or earlier into a newer release does not help: the server refuses that database too. Notes in this guide about 2026.1-rc.1 and 2026.1-rc.2 apply only to installations that stay on those releases.
 
 ### Managed key custody
 
@@ -309,7 +324,7 @@ Standard output carries one JSON line; logs go to standard error. The summary (`
 | `0` | `completed` | The journal is current. Start or roll the serving replicas. |
 | `2` | `invalid-configuration` | Fix the configuration or launch mode reported in the summary. Check the PostgreSQL connection, managed wrapping-key settings and key access. |
 | `3` | `database-unavailable` | The database refused, timed out or ran out of connection slots. Retry once it is reachable. |
-| `4` | `database-incompatible` | PostGIS is missing or unsupported. Install or upgrade the extension. |
+| `4` | `database-incompatible` | PostGIS is missing or unsupported: install or upgrade the extension. With `schema_upgrade_unsupported`, the database is too old to upgrade: see [Releases that cannot be upgraded](#releases-that-cannot-be-upgraded). |
 | `5` | `contract-approval-required` | Review the scripts in `pendingScripts`, then re-run with `HONUA_APPROVE_CONTRACT_MIGRATIONS=<contractApproval.nonce>`. Unset it afterwards. |
 | `6` | `unannotated-contract-migration` | A contract-phase script lacks its compatibility review. Do not override `Enforce` to get past it; use an image whose scripts are reviewed. |
 | `7` | `backup-failed` | The backup command failed, so nothing was applied. Fix the backup and re-run. |
@@ -390,7 +405,15 @@ For an ECS target, configure `aws.ecs.stable_service` as a distinct service, whe
 
 Promotion to full traffic, automatic or manual, is held until the canary service runs only the new revision and every task has a healthy load balancer target. A canary that serves traffic with unhealthy targets is rolled back. While at least one other task is healthy, a task that ECS is replacing has three minutes to become healthy first; a canary with a single task whose service has settled is rolled back at once.
 
-An image candidate that already serves traffic is rolled back when its ECS service does not return to steady state within 15 minutes, for example when Fargate cannot place a replacement task. A task definition deploy has 30 minutes, because it serves traffic during its whole rollout. In both cases, while the service is unsettled, a canary without any healthy target is rolled back three minutes after ECS started to replace its tasks.
+An image candidate that already serves traffic is rolled back when its ECS service does not return to steady state within 15 minutes, for example when Fargate cannot place a replacement task. A task definition deploy has 30 minutes, because it serves traffic during its whole rollout. In both cases, while the service is unsettled and receiving traffic, a canary without any healthy target is rolled back three minutes after ECS started to replace its tasks. A task definition deploy whose canary service starts from zero running tasks with a separate stable service leaves traffic on stable (resetting any leftover canary weight to zero) until the candidate has healthy targets and deployment alarms permit admission; that wait is bounded by the 30-minute rollout limit.
+
+Transient provider errors (including throttling) on task definition submission and observation are deferred under the 30-minute transient retry limit rather than failing immediately or looping without a deadline. When a deployment alarm blocks further steps on an exposed candidate and no telemetry gate is configured, the reconciler rolls the candidate back instead of holding traffic indefinitely; when a telemetry gate is configured, it keeps holding while telemetry remains healthy. On non-checkpointed backends, a failed canary ramp step on an exposed candidate triggers rollback through the same bounded retry path as checkpointed backends.
+
+### Worker rollback and contract compatibility
+
+Both single-job execution workers and shared-queue polling workers enforce the job execution contract window (`1..MaxSupportedContractVersion`, currently `1`) before transitioning a job to `Running` or invoking any executor. An incompatible or out-of-range contract version fails cleanly with a diagnostic naming the supported and required versions and zero partial mutation.
+
+During shutdown or rollback, an execution worker releases its exclusive partition lease and returns unstarted or unfinalized work to `Queued` so a compatible replacement can resume idempotently. A planned drain that expires stamps the worker's deployment revision; a worker on a different revision fails the attempt once instead of re-executing it on the replacement image. If a failed rollback leaves a stale PostgreSQL session holding the migration advisory lock, the lock timeout error reports the holder's `pid`, `application`, `state`, and age in seconds without exposing SQL text.
 
 For an ECS image convergence target, before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
 
@@ -619,7 +642,8 @@ To roll back across one, restore the backup you took before the upgrade
 | `144_RenameGeoServicesRestSourceKind.sql` | 2026.1-rc.1 and every earlier build | Stored migration source kinds become `geoservices-rest`, and older servers read only `arcgis-geoservices-rest`. |
 | `260_DropRasterDataPayload.sql` | 2026.1-rc.2 and earlier | Raster pixels move out of the column those servers read. |
 
-The upgrade from 2026.1-rc.2 therefore has no image rollback. Test restoring its pre-upgrade snapshot before you start.
+These migrations all predate the first upgradable release, so a supported upgrade never crosses one. See
+[Releases that cannot be upgraded](#releases-that-cannot-be-upgraded).
 
 After migration 144, servers older than the release that ships it (2026.1-rc.1 and every
 earlier build) refuse to start against the database; restore from the pre-upgrade backup to

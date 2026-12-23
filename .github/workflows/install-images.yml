@@ -201,6 +201,12 @@ jobs:
           for platform in linux/amd64 linux/arm64; do
             RELEASE_GATE_PLATFORM="$platform" scripts/ci/trivy-release-gate.sh "$CANDIDATE"
           done
+      - name: Attest the image index
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/honua-io/honua-server
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
       - name: Publish tags from the scanned digest
         env:
           CANDIDATE: ghcr.io/honua-io/honua-server@${{ steps.build.outputs.digest }}
@@ -216,12 +222,6 @@ jobs:
               --candidate "$CANDIDATE" \
               --staging-tag "candidate-${IMAGE}-${GITHUB_RUN_ID}" \
               --authfile "$HOME/.docker/config.json"
-      - name: Attest the image index
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ghcr.io/honua-io/honua-server
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
       # Installs pull these anonymously; a newly created GHCR package can be private even when
       # its source repository is public, which is why the existing package is reused.
       - name: Verify the digest is anonymously pullable

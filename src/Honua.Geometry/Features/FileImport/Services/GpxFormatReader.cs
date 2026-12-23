@@ -98,72 +98,115 @@ internal static class GpxFormatReader
             return UnreadableSourceFeature.Unplaced("the waypoint's lat or lon attribute is missing or not a number");
         }
 
+        var gpxNamespace = reader.NamespaceURI;
         var attributes = new AttributesTable();
-        var geometry = factory.CreatePoint(new Coordinate(position.Longitude, position.Latitude));
+        double? elevation;
 
         using (var subtree = reader.ReadSubtree())
         {
             await subtree.ReadAsync();
-            await ReadLeafAttributesAsync(subtree, attributes, cancellationToken);
+            var contentReader = new WaypointContentReader(subtree, gpxNamespace, attributes);
+            elevation = await contentReader.ReadElevationAsync(cancellationToken);
         }
 
-        return new Feature(geometry, attributes);
+        Coordinate coordinate = elevation.HasValue
+            ? new CoordinateZ(position.Longitude, position.Latitude, elevation.Value)
+            : new Coordinate(position.Longitude, position.Latitude);
+        return new Feature(factory.CreatePoint(coordinate), attributes);
     }
 
-    private static async Task ReadLeafAttributesAsync(
+    private sealed class WaypointContentReader(
         XmlReader reader,
-        AttributesTable attributes,
-        CancellationToken cancellationToken)
+        string gpxNamespace,
+        AttributesTable attributes)
     {
-        string? pendingName = null;
-        StringBuilder? pendingText = null;
+        private string? _pendingName;
+        private StringBuilder? _pendingText;
+        private bool _pendingIsDirectElevation;
+        private double? _elevation;
 
-        while (await reader.ReadAsync())
+        public async Task<double?> ReadElevationAsync(CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            switch (reader.NodeType)
+            while (await reader.ReadAsync())
             {
-                case XmlNodeType.Element:
-                    AddPendingAttribute(attributes, pendingName, pendingText);
-                    pendingName = null;
-                    pendingText = null;
-                    if (reader.IsEmptyElement)
-                    {
-                        // A self-closing leaf (e.g. <name/>). The <extensions> wrapper carries no
-                        // value of its own, so it is never recorded as an attribute.
-                        if (!IsContainerElement(reader.LocalName) && !attributes.Exists(reader.LocalName))
-                        {
-                            attributes.Add(reader.LocalName, string.Empty);
-                        }
-                    }
-                    else
-                    {
-                        // Candidate leaf. If this turns out to be a container, the next Element
-                        // read overwrites pendingName before any Text arrives, so container
-                        // wrappers never produce a spurious attribute.
-                        pendingName = reader.LocalName;
-                    }
+                cancellationToken.ThrowIfCancellationRequested();
+                switch (reader.NodeType)
+                {
+                    case XmlNodeType.Element:
+                        HandleElementStart();
+                        break;
+                    case XmlNodeType.Text:
+                    case XmlNodeType.CDATA:
+                    case XmlNodeType.SignificantWhitespace:
+                        AppendPendingText();
+                        break;
+                    case XmlNodeType.EndElement:
+                        FlushPending();
+                        break;
+                }
+            }
 
-                    break;
+            return _elevation;
+        }
 
-                case XmlNodeType.Text:
-                case XmlNodeType.CDATA:
-                    if (pendingName != null && !attributes.Exists(pendingName))
-                    {
-                        pendingText ??= new StringBuilder();
-                        pendingText.Append(reader.Value);
-                    }
+        private void HandleElementStart()
+        {
+            FlushPending();
+            var isDirectElevation = reader.Depth == 1
+                && reader.NamespaceURI == gpxNamespace
+                && reader.LocalName == "ele";
 
-                    break;
+            if (reader.IsEmptyElement)
+            {
+                if (isDirectElevation && !_elevation.HasValue)
+                {
+                    _elevation = ParseElevation(string.Empty);
+                }
 
-                case XmlNodeType.EndElement:
-                    AddPendingAttribute(attributes, pendingName, pendingText);
-                    pendingName = null;
-                    pendingText = null;
-                    break;
+                if (!IsContainerElement(reader.LocalName) && !attributes.Exists(reader.LocalName))
+                {
+                    attributes.Add(reader.LocalName, string.Empty);
+                }
+
+                return;
+            }
+
+            _pendingName = reader.LocalName;
+            _pendingIsDirectElevation = isDirectElevation;
+        }
+
+        private void AppendPendingText()
+        {
+            if (_pendingName != null)
+            {
+                _pendingText ??= new StringBuilder();
+                _pendingText.Append(reader.Value);
             }
         }
+
+        private void FlushPending()
+        {
+            if (_pendingIsDirectElevation && !_elevation.HasValue)
+            {
+                _elevation = ParseElevation(_pendingText?.ToString() ?? string.Empty);
+            }
+
+            AddPendingAttribute(attributes, _pendingName, _pendingText);
+            _pendingName = null;
+            _pendingText = null;
+            _pendingIsDirectElevation = false;
+        }
+    }
+
+    private static double ParseElevation(string text)
+    {
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var elevation)
+            || !double.IsFinite(elevation))
+        {
+            throw new UnreadableGeometryException("a point elevation is not a number");
+        }
+
+        return elevation;
     }
 
     private static void AddPendingAttribute(

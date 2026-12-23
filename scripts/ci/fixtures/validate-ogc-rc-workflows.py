@@ -260,7 +260,13 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         steps = maps["jobs"]["ogc-maps-conformance"]["steps"]
         checkout = next(step for step in steps if step.get("name") == "Checkout code")
         self.assertEqual(checkout["with"]["ref"], "${{ inputs.source_sha || github.sha }}")
+        parse = next(step for step in steps if step.get("name") == "Parse results")
+        total_line = next(line for line in parse["run"].splitlines() if line.strip().startswith("TOTAL_TESTS="))
+        self.assertIn("| head -n 1", total_line)
         gate = next(step for step in steps if step.get("name") == "Fail on conformance issues")
+        self._assert_maps_gate_cases(gate["run"])
+
+    def _assert_maps_gate_cases(self, gate_script: str) -> None:
         base_env = {
             **os.environ,
             "RUN_EXIT_CODE": "0",
@@ -269,8 +275,25 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             "PASSED_TESTS": "5",
             "FAILED_TESTS": "0",
             "SKIPPED_TESTS": "0",
+            "CORE_PASSED": "true",
+            "COLLECTION_MAP_PASSED": "true",
+            "DATASET_MAP_PASSED": "true",
+            "FORMATS_PASSED": "true",
+            "SPATIAL_PASSED": "true",
         }
-        cases = {
+        for name, (overrides, expected_rc) in self._maps_gate_cases().items():
+            with self.subTest(case=name):
+                proc = subprocess.run(
+                    ["bash", "-c", gate_script],
+                    env={**base_env, **overrides},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(expected_rc, proc.returncode, proc.stdout + proc.stderr)
+
+    @staticmethod
+    def _maps_gate_cases() -> dict[str, tuple[dict[str, str], int]]:
+        return {
             "pass": ({}, 0),
             "crashed-runner": ({"RUN_EXIT_CODE": "1"}, 1),
             "missing-exit-code": ({"RUN_EXIT_CODE": ""}, 1),
@@ -280,16 +303,13 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             "failed-tests": ({"PASSED_TESTS": "4", "FAILED_TESTS": "1"}, 1),
             "count-mismatch": ({"PASSED_TESTS": "4"}, 1),
             "non-numeric-count": ({"SKIPPED_TESTS": ""}, 1),
+            "core-class-missing": ({"CORE_PASSED": "false"}, 1),
+            "collection-map-class-missing": ({"COLLECTION_MAP_PASSED": "false"}, 1),
+            "dataset-map-class-missing": ({"DATASET_MAP_PASSED": "false"}, 1),
+            "formats-class-missing": ({"FORMATS_PASSED": "false"}, 1),
+            "spatial-class-missing": ({"SPATIAL_PASSED": "false"}, 1),
+            "missing-class-env": ({"SPATIAL_PASSED": ""}, 1),
         }
-        for name, (overrides, expected_rc) in cases.items():
-            with self.subTest(case=name):
-                proc = subprocess.run(
-                    ["bash", "-c", gate["run"]],
-                    env={**base_env, **overrides},
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(expected_rc, proc.returncode, proc.stdout + proc.stderr)
 
     def test_maps_candidate_image_gate_fails_closed(self):
         steps = workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]

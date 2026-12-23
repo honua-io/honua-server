@@ -1762,7 +1762,7 @@ internal sealed partial class FeatureDataAccess
         return blobs.Count == 0 ? deleted : deleted with { AttachmentBlobs = blobs };
     }
 
-    private void StageAttachmentBlobs(NpgsqlTransaction batchTransaction, IReadOnlyList<DeletedAttachmentBlob> blobs)
+    internal void StageAttachmentBlobs(NpgsqlTransaction batchTransaction, IReadOnlyList<DeletedAttachmentBlob> blobs)
     {
         if (blobs.Count == 0)
         {
@@ -1894,9 +1894,15 @@ internal sealed partial class FeatureDataAccess
         // Replica uploads also require the row transaction so provenance is stamped atomically.
         // A row-level security write check does too: each row is re-selected with the
         // caller's predicate and rolled back when it falls outside it, which the autocommit
-        // bulk INSERT cannot do.
-        if (transaction == null && features.Length > 1 && !outboxActive && !FeatureOperationEvidenceScope.IsActive && ReplicaUploadOriginScope.Current is null &&
-            writeCheck is null)
+        // bulk INSERT cannot do. Creates carrying explicit object IDs (CreateUnderOwnId) also
+        // stay on the single-row path because CreateBatchWithConnectionAsync omits objectid.
+        if (transaction == null
+            && features.Length > 1
+            && !outboxActive
+            && !FeatureOperationEvidenceScope.IsActive
+            && ReplicaUploadOriginScope.Current is null
+            && writeCheck is null
+            && !features.Any(static feature => feature.CreateUnderOwnId))
         {
             return await ExecuteAdaptiveNonTransactionalCreateBatchAsync(
                 features,
@@ -2443,7 +2449,7 @@ internal sealed partial class FeatureDataAccess
         return result;
     }
 
-    private async Task<RowMutationResult<TResult>> RunRowMutationWithSavepointAsync<TResult>(
+    internal async Task<RowMutationResult<TResult>> RunRowMutationWithSavepointAsync<TResult>(
         EvidenceMutationContext context,
         Func<NpgsqlConnection, NpgsqlTransaction?, CancellationToken, Task<TResult>> mutateAndAppendOutbox,
         CancellationToken cancellationToken)
@@ -2467,10 +2473,30 @@ internal sealed partial class FeatureDataAccess
         }
         catch
         {
-            _pendingAttachmentBlobs.DiscardAfter(pendingBlobCount);
+            await RollbackRowSavepointAsync(batchTransaction, savepoint, pendingBlobCount).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task RollbackRowSavepointAsync(
+        NpgsqlTransaction batchTransaction,
+        string savepoint,
+        int pendingBlobCount)
+    {
+        _pendingAttachmentBlobs.DiscardAfter(pendingBlobCount);
+        if (_pendingAttachmentBlobs.Count == 0 && ReferenceEquals(_attachmentBlobTransaction, batchTransaction))
+        {
+            _attachmentBlobTransaction = null;
+        }
+
+        try
+        {
             await batchTransaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
             await batchTransaction.ReleaseAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
-            throw;
+        }
+        catch (Exception rollbackEx) when (rollbackEx is not OutOfMemoryException)
+        {
+            Log.SavepointRollbackFailed(_logger, savepoint, rollbackEx);
         }
     }
 

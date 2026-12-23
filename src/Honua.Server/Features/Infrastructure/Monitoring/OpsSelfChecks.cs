@@ -87,6 +87,16 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private OpsSelfCheckEvaluation _signInFailuresSample = new([], []);
     private OpsSelfCheckEvaluation _alertDeliveryHealthSample = new([], []);
     private OpsSelfCheckEvaluation _alertDeliverySinksSample = new([], []);
+    private int _lastFailureCount = -1;
+
+    internal int? LastFailureCount
+    {
+        get
+        {
+            var value = Volatile.Read(ref _lastFailureCount);
+            return value < 0 ? null : value;
+        }
+    }
 
     public async Task<IReadOnlyList<OpsFinding>> EvaluateAsync(CancellationToken cancellationToken = default)
         => (await EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false)).Findings;
@@ -110,7 +120,11 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
                 _alertDeliveryHealthSample,
                 _alertDeliverySinksSample,
             ];
-            return new([.. samples.SelectMany(sample => sample.Findings)], [.. samples.SelectMany(sample => sample.Sources)]);
+            var findings = samples.SelectMany(sample => sample.Findings).ToArray();
+            var failureCount = findings.Count(static finding =>
+                finding.Severity is OpsFindingSeverity.Warning or OpsFindingSeverity.Critical);
+            Volatile.Write(ref _lastFailureCount, failureCount);
+            return new(findings, [.. samples.SelectMany(sample => sample.Sources)]);
         }
         finally
         {

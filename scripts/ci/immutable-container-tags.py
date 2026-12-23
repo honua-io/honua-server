@@ -31,25 +31,39 @@ def inspect(reference):
     return digest
 
 
+def _is_attestation_entry(entry):
+    if not isinstance(entry, dict):
+        return False
+    annotations = entry.get('annotations') or {}
+    if isinstance(annotations, dict) and annotations.get('vnd.docker.reference.type') == 'attestation-manifest':
+        return True
+    platform = entry.get('platform')
+    return isinstance(platform, dict) and platform.get('os') == 'unknown' and platform.get('architecture') == 'unknown'
+
+
+def _collect_image_labels(value, label):
+    found = set()
+    if isinstance(value, dict):
+        if _is_attestation_entry(value):
+            return found
+        for key, child in value.items():
+            if key.lower() == 'unknown/unknown' or _is_attestation_entry(child):
+                continue
+            if key.lower() == 'config' and isinstance(child, dict):
+                labels = child.get('Labels') or child.get('labels') or {}
+                found.add(labels.get(label))
+            else:
+                found.update(_collect_image_labels(child, label))
+    elif isinstance(value, list):
+        for child in value:
+            found.update(_collect_image_labels(child, label))
+    return found
+
+
 def image_labels(reference, label):
     result = subprocess.run(['docker', 'buildx', 'imagetools', 'inspect', reference,
                              '--format', '{{json .Image}}'], capture_output=True, text=True, check=True)
-    found = set()
-
-    def visit(value):
-        if isinstance(value, dict):
-            for key, child in value.items():
-                if key.lower() == 'config' and isinstance(child, dict):
-                    labels = child.get('Labels') or child.get('labels') or {}
-                    found.add(labels.get(label))
-                else:
-                    visit(child)
-        elif isinstance(value, list):
-            for child in value:
-                visit(child)
-
-    visit(json.loads(result.stdout))
-    return found
+    return _collect_image_labels(json.loads(result.stdout), label)
 
 
 def existing(reference, release_version, *, revision=''):

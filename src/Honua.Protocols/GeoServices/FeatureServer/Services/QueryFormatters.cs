@@ -656,6 +656,8 @@ internal sealed class QueryFormatter
             Name = field.Name,
             Type = geoServicesType,
             SqlType = GeoServicesSqlType(field),
+            Precision = field.Precision,
+            Scale = field.Scale,
             Alias = field.Alias ?? field.Title ?? field.Name,
             // GSR clients (desktop scripting, .NET SDK) require a positive length on string fields;
             // a null length is mapped to 0 and breaks inserts. Fall back to the

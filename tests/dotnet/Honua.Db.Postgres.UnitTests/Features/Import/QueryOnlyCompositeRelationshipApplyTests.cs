@@ -144,6 +144,185 @@ public sealed class QueryOnlyCompositeRelationshipApplyTests
     }
 
     [UnitTest]
+    public void PlanCompositeRelationships_TwoSourceServicesIntoOneTargetService_AssignsFreeServiceWideIds()
+    {
+        var graph = SharedServiceGraph(10, 11, 20, 21);
+
+        var firstPlan = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            graph,
+            [Request("0", 10, 11, "esriRelRoleOrigin"), Request("0", 11, 10, "esriRelRoleDestination")]);
+        var secondPlan = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            firstPlan.Candidate,
+            [Request("0", 20, 21, "esriRelRoleOrigin"), Request("0", 21, 20, "esriRelRoleDestination")]);
+
+        firstPlan.Changed.Should().BeTrue();
+        firstPlan.Rejected.Should().BeEmpty();
+        secondPlan.Changed.Should().BeTrue();
+        secondPlan.Rejected.Should().BeEmpty();
+
+        RelationshipIdsFor(secondPlan.Candidate, "res-layer-10", "res-layer-11").Should().Equal(0, 0);
+        var secondIds = RelationshipIdsFor(secondPlan.Candidate, "res-layer-20", "res-layer-21");
+        secondIds.Should().AllBeEquivalentTo(secondIds[0]);
+        secondIds[0].Should().NotBeNull().And.NotBe(0);
+
+        var replay = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            secondPlan.Candidate,
+            [Request("0", 20, 21, "esriRelRoleOrigin"), Request("0", 21, 20, "esriRelRoleDestination")]);
+        replay.Changed.Should().BeFalse();
+        replay.Rejected.Should().BeEmpty();
+        replay.Accepted.Should().OnlyContain(decision => !decision.Deferred);
+    }
+
+    private static int?[] RelationshipIdsFor(MetadataV2Graph graph, string firstResourceId, string secondResourceId)
+        => graph.Resources
+            .Where(resource => resource.Metadata.Id == firstResourceId || resource.Metadata.Id == secondResourceId)
+            .Select(resource => resource.Relationships.Single().GeoServicesRelationshipId)
+            .ToArray();
+
+    [UnitTest]
+    public void PlanCompositeRelationships_ReplayWithClashingExistingId_RejectsInsteadOfRetaining()
+    {
+        var graph = SharedServiceGraph(10, 11, 20, 21, 30, 31);
+        var seeded = graph with
+        {
+            Resources = graph.Resources.Select(resource => resource.Metadata.Id switch
+            {
+                "res-layer-10" => resource with
+                {
+                    Relationships = [Relationship("rel-10-0", ("res-layer-11", "esriRelRoleOrigin"), 0)]
+                },
+                "res-layer-20" => resource with
+                {
+                    Relationships = [Relationship("rel-20-0", ("res-layer-21", "esriRelRoleOrigin"), 1)]
+                },
+                "res-layer-21" => resource with
+                {
+                    Relationships = [Relationship("rel-21-0", ("res-layer-20", "esriRelRoleDestination"), 1)]
+                },
+                "res-layer-30" => resource with
+                {
+                    Relationships = [Relationship("rel-30-1", ("res-layer-31", "esriRelRoleOrigin"), 1)]
+                },
+                _ => resource
+            }).ToArray()
+        };
+
+        var replay = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            seeded,
+            [Request("0", 20, 21, "esriRelRoleOrigin")]);
+
+        replay.Changed.Should().BeFalse();
+        replay.Accepted.Should().BeEmpty();
+        replay.Rejected.Should().ContainSingle().Which.Deferred.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void PlanCompositeRelationships_SingleSidedReplayWithFreeRequestedId_RejectsInsteadOfRetaining()
+    {
+        var graph = SharedServiceGraph(10, 11);
+        var seeded = graph with
+        {
+            Resources = graph.Resources.Select(resource => resource.Metadata.Id == "res-layer-10"
+                ? resource with
+                {
+                    Relationships = [Relationship("rel-10-0", ("res-layer-11", "esriRelRoleOrigin"), 1)]
+                }
+                : resource).ToArray()
+        };
+
+        var replay = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            seeded,
+            [Request("0", 10, 11, "esriRelRoleOrigin")]);
+
+        replay.Changed.Should().BeFalse();
+        replay.Accepted.Should().BeEmpty();
+        replay.Rejected.Should().ContainSingle().Which.Deferred.Should().BeTrue();
+    }
+
+    private static MetadataV2Relationship Relationship(
+        string id,
+        (string RelatedResourceId, string Role) target,
+        int geoServicesRelationshipId)
+        => new()
+        {
+            Id = id,
+            Name = "Summary",
+            RelatedResourceId = target.RelatedResourceId,
+            Role = target.Role,
+            OriginField = "Join_ID",
+            DestinationField = "Join_ID",
+            Cardinality = "one-to-many",
+            Composite = true,
+            GeoServicesRelationshipId = geoServicesRelationshipId
+        };
+
+    [UnitTest]
+    public async Task ApplyRelationshipGraphPatchAsync_SimpleTwoSourceServicesIntoOneTargetService_AssignsFreeServiceWideIds()
+    {
+        var graph = SharedServiceGraph(10, 11, 20, 21);
+        var store = new ScriptedGraphStore(Snapshot("etag-1", graph));
+
+        await PostgresMigrationCatalogWriter.ApplyRelationshipGraphPatchAsync(
+            store,
+            [
+                Request("0", 10, 11, "esriRelRoleOrigin") with { Composite = false },
+                Request("0", 11, 10, "esriRelRoleDestination") with { Composite = false }
+            ],
+            CancellationToken.None);
+
+        var afterFirst = store.Saves[0].Graph;
+        var secondStore = new ScriptedGraphStore(Snapshot("etag-2", afterFirst));
+        await PostgresMigrationCatalogWriter.ApplyRelationshipGraphPatchAsync(
+            secondStore,
+            [
+                Request("0", 20, 21, "esriRelRoleOrigin") with { Composite = false },
+                Request("0", 21, 20, "esriRelRoleDestination") with { Composite = false }
+            ],
+            CancellationToken.None);
+
+        var afterSecond = secondStore.Saves[0].Graph;
+        afterSecond.Resources.Where(r => r.Metadata.Id is "res-layer-10" or "res-layer-11")
+            .Select(r => r.Relationships.Single().GeoServicesRelationshipId)
+            .Should().Equal(0, 0);
+        afterSecond.Resources.Where(r => r.Metadata.Id is "res-layer-20" or "res-layer-21")
+            .Select(r => r.Relationships.Single().GeoServicesRelationshipId)
+            .Should().Equal(1, 1);
+
+        var replayStore = new ScriptedGraphStore(Snapshot("etag-3", afterSecond));
+        var replayOutcomes = await PostgresMigrationCatalogWriter.ApplyRelationshipGraphPatchAsync(
+            replayStore,
+            [Request("0", 20, 21, "esriRelRoleOrigin") with { Composite = false }],
+            CancellationToken.None);
+        replayStore.Saves.Should().BeEmpty();
+        replayOutcomes.Values.Should().ContainSingle().Which.Outcome.Should().Be(MigrationCatalogWriteOutcome.AlreadyExists);
+    }
+
+    private static MetadataV2Graph SharedServiceGraph(params int[] layerIds)
+    {
+        var resources = layerIds.Select(id => Resource(id)).ToArray();
+        var service = new MetadataV2Service
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "svc-shared", Name = "shared" },
+            Protocols = [ServiceProtocols.FeatureServer]
+        };
+        var publications = layerIds.Select((id, index) => new MetadataV2Layer
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = $"pub-{id}", Name = $"layer-{id}" },
+            ServiceId = service.Metadata.Id,
+            ResourceId = $"res-layer-{id}",
+            LayerIndex = index
+        }).ToArray();
+
+        return new MetadataV2Graph
+        {
+            Revision = 4,
+            Services = [service],
+            Resources = resources,
+            Publications = publications
+        };
+    }
+
+    [UnitTest]
     public async Task ApplyPlannedCompositeRelationshipsAsync_RetriesStaleEtagAgainstFreshSnapshot()
     {
         var store = new ScriptedGraphStore(

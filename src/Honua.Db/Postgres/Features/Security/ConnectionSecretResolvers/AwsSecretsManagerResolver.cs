@@ -9,6 +9,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Validation;
 using Microsoft.Extensions.Logging;
@@ -885,7 +886,7 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
             return false;
         }
 
-        if (endpoint.IsLoopback || IsLocalhostHostName(endpoint.Host))
+        if (endpoint.IsLoopback || OutboundHttpUrlValidator.IsLocalhostHostName(endpoint.Host))
         {
             return true;
         }
@@ -903,10 +904,6 @@ internal sealed class AwsSecretsManagerResolver : IConnectionSecretResolver, IDi
 
     private static IPAddress NormalizeAddress(IPAddress address)
         => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
-
-    private static bool IsLocalhostHostName(string host)
-        => string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
-           || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
 
     private async Task<AwsCredentials?> TryGetImdsCredentialsAsync(CancellationToken cancellationToken)
     {

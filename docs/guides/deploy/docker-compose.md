@@ -455,6 +455,9 @@ follow [upgrade and rollback](upgrade-and-rollback.md). Keep the Gate migration
 policy; a contract migration needs its specific approval nonce. Never skip
 migrations or erase volumes to bypass a failure.
 
+An installation of 2026.1-rc.2 or earlier cannot be upgraded; start a new one. See
+[Releases that cannot be upgraded](upgrade-and-rollback.md#releases-that-cannot-be-upgraded).
+
 Schema changes ship in two steps, so between two releases later than 2026.1-rc.2
 you can return to the previous image without restoring the database. An image
 switch never reverses migrations. For any older image, stop all database writers,

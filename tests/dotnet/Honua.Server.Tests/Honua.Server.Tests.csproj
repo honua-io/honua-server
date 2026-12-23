@@ -50,6 +50,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Honua.TestKit.Postgres.Hosting\MemoryResponseCache.cs" Link="Infrastructure\Caching\MemoryResponseCache.cs" />
+    <Compile Include="..\Honua.Hosting.UnitTests\Source\Features\Infrastructure\Rendering\MapLibreExpressionParser.cs" Link="Features\Styling\MapLibreExpressionParser.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="Features/Security/route-authorization-allowlist.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

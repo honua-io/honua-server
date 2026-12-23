@@ -206,6 +206,10 @@ internal sealed class GdbRowIndex
     private static InvalidDataException Malformed(string reason)
         => new($"FileGDB table index cannot be read because {reason}. The file is malformed.");
 
+    internal static InvalidDataException Missing() => Malformed("it is missing");
+
+    internal static InvalidDataException EndsTooEarly() => Malformed("it ends too early");
+
     private static InvalidDataException UnknownMapLayout()
         => new("FileGDB table index lists its omitted row blocks in an unsupported layout, so the rows' OBJECTIDs cannot be determined.");
 

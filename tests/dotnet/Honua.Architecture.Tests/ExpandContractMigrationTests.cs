@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Migrations;
 using Xunit;
@@ -40,6 +42,24 @@ public sealed class ExpandContractMigrationTests
         violations.Should().BeEmpty(
             "the previous release must keep working on the new schema (docs/adr/0093-two-step-schema-migrations.md). " +
             $"Ship the additive half now, and the removal in a later release marked '{MigrationContractStep.MarkerConvention}'");
+    }
+
+    [ArchitectureTest]
+    public void UpgradeFloor_IsTheNewestServerMigrationInTheExpandContractBaseline()
+    {
+        const string serverMigrations = "src/Honua.Server/Migrations/";
+        var schema = Path.Join(ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory()), "eng", "schema");
+        var newestBaselineNumber = File.ReadAllLines(Path.Join(schema, "expand-contract-baseline.txt"))
+            .Where(entry => entry.StartsWith(serverMigrations, StringComparison.Ordinal))
+            .Max(entry => int.Parse(entry[serverMigrations.Length..], CultureInfo.InvariantCulture));
+        using var releasedSchemas = JsonDocument.Parse(File.ReadAllText(Path.Join(schema, "released-schemas.v1.json")));
+
+        var floor = releasedSchemas.RootElement.GetProperty("upgradeFloor").GetProperty("migration").GetString()!;
+
+        MigrationReaderCompatibility.ReadSchemaNumber(floor).Should().Be(newestBaselineNumber,
+            "upgrades are supported from the schema where the two-step rule begins");
+        File.Exists(Path.Join(schema, "..", "..", serverMigrations, floor["Honua.Server.Migrations.".Length..]))
+            .Should().BeTrue($"{floor} must be a shipped server migration");
     }
 
     [Theory]

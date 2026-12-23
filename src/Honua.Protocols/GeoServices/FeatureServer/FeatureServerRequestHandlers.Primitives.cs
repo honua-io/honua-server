@@ -125,8 +125,14 @@ internal static partial class FeatureServerEndpoints
         result = null;
         error = null;
 
-        if (!TryGetValue(values, key, out var raw) || StringValues.IsNullOrEmpty(raw))
+        if (!TryGetValue(values, key, out var raw))
         {
+            return true;
+        }
+
+        if (StringValues.IsNullOrEmpty(raw))
+        {
+            result = [];
             return true;
         }
 
@@ -215,6 +221,7 @@ internal static partial class FeatureServerEndpoints
 
         if (tokens.Count == 0)
         {
+            result = [];
             return true;
         }
 

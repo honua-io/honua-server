@@ -370,22 +370,54 @@ public sealed class EndpointRegistryDriftTests
 
                 var verb = methodName.Substring("Map".Length).ToUpperInvariant();
                 var receiver = ArchitectureTestHelpers.GetReceiverIdentifier(invocation);
-                var prefix = receiver is not null && groupPrefixes.TryGetValue(receiver, out var p)
-                    ? p
-                    : string.Empty;
-
-                var combined = NormalizeRoute(prefix + route);
                 var lineNumber = ArchitectureTestHelpers.GetLineNumber(invocation);
 
-                discovered.Add(new DiscoveredEndpoint(
-                    verb,
-                    combined,
-                    Path.GetRelativePath(repoRoot, file),
-                    lineNumber));
+                foreach (var prefix in ResolveReceiverPrefixes(syntaxRoot, invocation, receiver, groupPrefixes))
+                {
+                    discovered.Add(new DiscoveredEndpoint(
+                        verb,
+                        NormalizeRoute(prefix + route),
+                        Path.GetRelativePath(repoRoot, file),
+                        lineNumber));
+                }
             }
         }
 
         return discovered;
+    }
+
+    // A helper such as `private static void MapQueryRoutes(RouteGroupBuilder group)` maps its routes
+    // once for every group its callers pass in, so each caller's prefix yields a separate route.
+    private static List<string> ResolveReceiverPrefixes(
+        CompilationUnitSyntax syntaxRoot,
+        InvocationExpressionSyntax invocation,
+        string? receiver,
+        Dictionary<string, string> groupPrefixes)
+    {
+        if (receiver is null)
+        {
+            return [string.Empty];
+        }
+
+        var helper = invocation.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+        if (helper?.ParameterList.Parameters.FirstOrDefault()?.Identifier.ValueText == receiver)
+        {
+            var callerPrefixes = syntaxRoot.DescendantNodes()
+                .OfType<InvocationExpressionSyntax>()
+                .Where(call => ArchitectureTestHelpers.GetInvokedMethodName(call) == helper.Identifier.ValueText)
+                .Select(call => call.ArgumentList.Arguments.FirstOrDefault()?.Expression)
+                .OfType<IdentifierNameSyntax>()
+                .Where(argument => groupPrefixes.ContainsKey(argument.Identifier.ValueText))
+                .Select(argument => groupPrefixes[argument.Identifier.ValueText])
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (callerPrefixes.Count > 0)
+            {
+                return callerPrefixes;
+            }
+        }
+
+        return [groupPrefixes.GetValueOrDefault(receiver, string.Empty)];
     }
 
     private static string LoadHostWiringSource(string repoRoot)

@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -38,26 +39,105 @@ PUBLISHING_ACTIONS = ('softprops/action-gh-release@', 'actions/deploy-pages@', '
 PUBLISHING_COMMANDS = re.compile(
     r'\bdocker\s+push\b|\bimagetools\s+create\b|promote-verified-image\.py|\bdotnet\s+nuget\s+push\b'
     r'|\bgh\s+release\s+(?:create|upload|edit)\b|\bcrane\s+(?:copy|push|tag)\b|\boras\s+push\b'
-    r'|\bnpm\s+publish\b|\btwine\s+upload\b|worker_publication\.py\s+publish|gp_devkit_publication\.py\s+publish\b')
+    r'|\baz\s+acr\s+import\b'
+    r'|\bgh\s+workflow\s+run\s+(?!\S*hold-release\S*)\S*(?:publish|release|deploy|promote)\S*'
+    r'|\bnpm\s+publish\b|\btwine\s+upload\b|worker_publication\.py\s+publish|gp_devkit_publication\.py\s+publish\b',
+    re.IGNORECASE)
+BUILDX_BUILD = re.compile(r'\bdocker\s+buildx\s+build\b', re.IGNORECASE)
+SKOPEO_COPY = re.compile(r'\bskopeo\s+copy\b', re.IGNORECASE)
+SKOPEO_TRANSPORT = re.compile(
+    r'^(?:docker://|oci:|oci-archive:|dir:|docker-archive:|containers-storage:|docker-daemon:)',
+    re.IGNORECASE)
+OUTPUT_DEST = re.compile(r'(?:^|,)\s*(?:name|ref)\s*=\s*([^,]+)', re.IGNORECASE)
+REGISTRY_OUTPUT = re.compile(r'\bpush\s*=\s*true\b|\btype\s*=\s*registry\b', re.IGNORECASE)
+ATTEST_ACTIONS = ('actions/attest-build-provenance@', 'actions/attest-sbom@')
 LOCAL_REGISTRY = re.compile(r'localhost:\d+|127\.0\.0\.1:\d+')
+LOCAL_REF = re.compile(r'^(?:docker://)?(?:localhost|127\.0\.0\.1):\d+(?:/|$)', re.IGNORECASE)
+
+
+def _shell_tokens(text: str) -> list[str]:
+    try:
+        return shlex.split(text, comments=True)
+    except ValueError:
+        return text.split()
+
+
+def _is_local_ref(ref: str) -> bool:
+    return bool(LOCAL_REF.match(ref.strip()))
+
+
+def _buildx_publishes(segment: str) -> bool:
+    match = BUILDX_BUILD.search(segment)
+    if not match:
+        return False
+    tokens = _shell_tokens(segment[match.end():])
+    push_enabled = False
+    tags: list[str] = []
+    registry_outputs: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        lower = token.lower()
+        if lower in ('--push', '--push=true', '--push=1'):
+            push_enabled = True
+        elif lower in ('-t', '--tag') and index + 1 < len(tokens):
+            index += 1
+            tags.append(tokens[index])
+        elif lower.startswith(('--tag=', '-t=')):
+            tags.append(token.split('=', 1)[1])
+        elif lower in ('-o', '--output') and index + 1 < len(tokens):
+            index += 1
+            if REGISTRY_OUTPUT.search(tokens[index]):
+                registry_outputs.append(tokens[index])
+        elif lower.startswith(('--output=', '-o=')):
+            spec = token.split('=', 1)[1]
+            if REGISTRY_OUTPUT.search(spec):
+                registry_outputs.append(spec)
+        index += 1
+    for spec in registry_outputs:
+        dests = [m.group(1) for m in OUTPUT_DEST.finditer(spec)]
+        if dests:
+            if any(not _is_local_ref(dest) for dest in dests):
+                return True
+        elif not tags or any(not _is_local_ref(tag) for tag in tags):
+            return True
+    return push_enabled and (not tags or any(not _is_local_ref(tag) for tag in tags))
+
+
+def _skopeo_publishes(segment: str) -> bool:
+    match = SKOPEO_COPY.search(segment)
+    if not match:
+        return False
+    refs = [token for token in _shell_tokens(segment[match.end():]) if SKOPEO_TRANSPORT.match(token)]
+    return len(refs) >= 2 and refs[-1].lower().startswith('docker://') and not _is_local_ref(refs[-1])
 
 
 def _pushes_image(step: dict) -> bool:
     settings = step.get('with') or {}
     if not str(step.get('uses', '')).startswith('docker/build-push-action@'):
         return False
-    pushed = str(settings.get('push', '')).lower() not in ('', 'false') or 'push=true' in str(settings.get('outputs', ''))
-    return pushed and not LOCAL_REGISTRY.search(str(settings.get('tags', '')) + str(settings.get('outputs', '')))
+    outputs = str(settings.get('outputs', ''))
+    pushed = str(settings.get('push', '')).strip().lower() not in ('', 'false') or bool(REGISTRY_OUTPUT.search(outputs))
+    return pushed and not LOCAL_REGISTRY.search(str(settings.get('tags', '')) + outputs)
+
+
+def _command_publishes(command: str) -> bool:
+    joined = re.sub(r'\\\r?\n', ' ', command)
+    for segment in re.split(r'(?:&&|\|\||[;\n])', joined):
+        if _buildx_publishes(segment) or _skopeo_publishes(segment):
+            return True
+        if PUBLISHING_COMMANDS.search(segment) and not LOCAL_REGISTRY.search(segment):
+            return True
+    return False
 
 
 def _publishes(step: dict) -> bool:
     uses, settings = str(step.get('uses', '')), step.get('with') or {}
     if uses.startswith(PUBLISHING_ACTIONS) or _pushes_image(step):
         return True
-    if uses.startswith('actions/attest-build-provenance@') and str(settings.get('push-to-registry', '')).lower() == 'true':
+    if uses.startswith(ATTEST_ACTIONS) and str(settings.get('push-to-registry', '')).strip().lower() == 'true':
         return True
-    command = str(step.get('run', ''))
-    return bool(PUBLISHING_COMMANDS.search(command)) and not LOCAL_REGISTRY.search(command)
+    return _command_publishes(str(step.get('run', '')))
 
 
 def _top_level(expression: str, token: str) -> list[int]:
