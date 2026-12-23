@@ -4,6 +4,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.ControlPlane;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Abstractions;
@@ -179,6 +180,83 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
         var result = await ExecuteAsync(withdrawn, new List<string>());
 
         result.Status.Should().NotBe(ExecutionJobStatus.Succeeded);
+    }
+
+    [IntegrationTheory]
+    [Endpoint("POST /mcp tools/call honua_publish_result")]
+    [InlineData(UnfilteredLayer, OwnerRole)]
+    [InlineData(DatasetNumber, "admin")]
+    public async Task PublishResult_JobReadRowsThatNotEveryUserMayRead_IsRefused(string layer, string role)
+    {
+        fixture.RestrictUnfilteredLayerTo(OwnerRole);
+        try
+        {
+            fixture.ShowLayersToBackgroundWork();
+            var otherUser = () => SubmitAsync(UnfilteredLayer, "analyst");
+            await otherUser.Should().ThrowAsync<GeoprocessingAuthorizationException>();
+            var job = await SubmitAsync(layer, role);
+            (await RunAsync(job)).Should().Contain(PublishedLayerScopeMatrixFixture.HiddenRow);
+
+            var publish = () => EnsureAudienceNotWidenedAsync(job);
+
+            (await publish.Should().ThrowAsync<GeoprocessingPreconditionFailedException>())
+                .Which.Message.Should().Contain("not every signed-in user may read");
+        }
+        finally
+        {
+            fixture.RestrictUnfilteredLayerTo(null);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /mcp tools/call honua_publish_result")]
+    public async Task PublishResult_AdministratorReadADatasetPublishedOnlyWithAFilter_IsRefused()
+    {
+        var previous = fixture.WithdrawUnfilteredLayer();
+        try
+        {
+            fixture.ShowLayersToBackgroundWork();
+            var job = await SubmitAsync(DatasetNumber, "admin");
+            (await RunAsync(job)).Should().Contain(PublishedLayerScopeMatrixFixture.HiddenRow);
+
+            var publish = () => EnsureAudienceNotWidenedAsync(job);
+
+            await publish.Should().ThrowAsync<GeoprocessingPreconditionFailedException>();
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+        }
+    }
+
+    [IntegrationTheory]
+    [Endpoint("POST /mcp tools/call honua_publish_result")]
+    [InlineData(FilteredLayer, "analyst")]
+    [InlineData(FilteredLayer, "admin")]
+    [InlineData(DatasetNumber, "analyst")]
+    public async Task PublishResult_JobReadTheLayerThatEveryUserMayRead_IsAdmitted(string layer, string role)
+    {
+        fixture.RestrictUnfilteredLayerTo(OwnerRole);
+        try
+        {
+            fixture.ShowLayersToBackgroundWork();
+            var job = await SubmitAsync(layer, role);
+
+            var publish = () => EnsureAudienceNotWidenedAsync(job);
+
+            await publish.Should().NotThrowAsync();
+        }
+        finally
+        {
+            fixture.RestrictUnfilteredLayerTo(null);
+        }
+    }
+
+    private async Task EnsureAudienceNotWidenedAsync(ExecutionJobRecord job)
+    {
+        await using var scope = fixture.App.GetService<IServiceScopeFactory>().CreateAsyncScope();
+        await PublishResultMaterializer.EnsureAudienceNotWidenedAsync(
+            new DefaultHttpContext { RequestServices = scope.ServiceProvider }, job, CancellationToken.None);
     }
 
     // Enrichment decides access from the request that is being answered.

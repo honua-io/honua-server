@@ -105,6 +105,27 @@ public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
     });
 
     // Returns the graph to restore.
+    public MetadataV2Graph WithdrawUnfilteredLayer()
+    {
+        MetadataV2Graph? previous = null;
+        App.MutateV2Graph(graph =>
+        {
+            previous = graph;
+            return graph with
+            {
+                Publications =
+                [
+                    .. graph.Publications.Select(static layer =>
+                        layer.ResourceId == "res-layer-0" && !layer.Metadata.Id.EndsWith(FilteredSuffix, StringComparison.Ordinal)
+                            ? layer with { Status = layer.Status with { Lifecycle = MetadataV2LifecycleStatus.Retired } }
+                            : layer),
+                ],
+            };
+        });
+        return previous!;
+    }
+
+    // Returns the graph to restore.
     public MetadataV2Graph ShowOnlyTheFilteredLayerToEveryone()
     {
         MetadataV2Graph? previous = null;
