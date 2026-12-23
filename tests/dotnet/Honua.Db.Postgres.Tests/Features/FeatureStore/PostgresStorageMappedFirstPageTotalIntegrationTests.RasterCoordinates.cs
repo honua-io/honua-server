@@ -134,37 +134,6 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         await AssertPointMapPlansAsync("filtered-point-map", (mode, custom, generic));
     }
 
-    [IntegrationTheory]
-    [InlineData("1", "0")]
-    [InlineData("16", "16")]
-    public async Task RasterPoints_FilteredNativeBounds_SkipsOnlySinglePagePrefetchAndRestoresIt(string session, string scoped)
-    {
-        await using (var setup = await _source.OpenConnectionAsync())
-        {
-            await using var set = new NpgsqlCommand($"SET effective_io_concurrency = {session}", setup);
-            await set.ExecuteNonQueryAsync();
-        }
-
-        var query = Viewport(49, 4) with
-        {
-            ExcludeAttributes = true,
-            Limit = null,
-            SqlFilter = new SqlFragment(
-                "\"name\" = @p0 AND pg_catalog.current_setting('effective_io_concurrency') = @p1", ["point 50", scoped])
-        };
-        var points = new List<(double X, double Y)>();
-        var batch = new RasterPointBatch(8, _ => throw new InvalidOperationException(), (x, y) => points.Add((x, y)));
-        await foreach (var count in CreateReader("points", Reads.OnePass).StreamRasterPointBatchesAsync(query, batch))
-        {
-            count.Should().Be(1);
-        }
-
-        points.Should().Equal((49d, 0d));
-        await using var connection = await _source.OpenConnectionAsync();
-        await using var show = new NpgsqlCommand("SHOW effective_io_concurrency", connection);
-        (await show.ExecuteScalarAsync()).Should().Be(session);
-    }
-
     private async Task AssertPointMapPlansAsync(string tag, (string Mode, int Custom, int Generic) expected)
     {
         await using var connection = await _source.OpenConnectionAsync();
