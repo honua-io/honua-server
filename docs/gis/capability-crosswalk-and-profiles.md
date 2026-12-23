@@ -1,14 +1,13 @@
 ---
 type: reference
-title: "SDK capability crosswalk and raster/GP profiles"
-description: "Distinguishes server-provided capabilities from SDK consumption and models four-axis raster and geoprocessing profiles."
+title: "SDK capability crosswalk and profile fixtures"
+description: "Distinguishes server-provided capabilities from SDK consumption and models four-axis raster, geoprocessing, 3D, warehouse, and Operate profiles."
 ---
-# SDK Capability Crosswalk and Raster/GP Profiles
+# SDK Capability Crosswalk and Profile Fixtures
 
 This page documents the machine-readable artifacts separating capability
 definition, effective runtime availability, release maturity, and certification
-evidence across Honua's first-party SDKs and representative raster/geoprocessing
-deployment profiles.
+evidence across Honua's first-party SDKs and representative deployment profiles.
 
 ## SDK `provides` vs `consumes` Crosswalk
 
@@ -24,10 +23,12 @@ Machine-readable source:
   [`docs/gis/data/capability-manifest-crosswalk.v1.json`](data/capability-manifest-crosswalk.v1.json).
 - An SDK cannot list a `consumes` entry that is absent from its `provides` list.
 
-## Configured and Unconfigured Raster & GP Profiles
+## Configured and Unconfigured Profile Fixtures
 
-Machine-readable source:
-[`scripts/ci/fixtures/capabilities-raster-gp-profiles.v1.json`](../../scripts/ci/fixtures/capabilities-raster-gp-profiles.v1.json).
+Machine-readable sources:
+
+- Raster & GP: [`scripts/ci/fixtures/capabilities-raster-gp-profiles.v1.json`](../../scripts/ci/fixtures/capabilities-raster-gp-profiles.v1.json)
+- 3D, Warehouse & Operate: [`scripts/ci/fixtures/capabilities-3d-warehouse-operate-profiles.v1.json`](../../scripts/ci/fixtures/capabilities-3d-warehouse-operate-profiles.v1.json)
 
 Each profile carries four independent axes:
 

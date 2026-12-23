@@ -218,7 +218,7 @@ public sealed class TierTraitEnforcementTests
     }
 
     // Reflection-only fixture: it must not be discovered and executed as an xUnit test.
-#pragma warning disable xUnit1000
+#pragma warning disable xUnit1000, S2699
     private class SideEffectFactBase
     {
         [SideEffectFact]
@@ -238,7 +238,7 @@ public sealed class TierTraitEnforcementTests
         {
         }
     }
-#pragma warning restore xUnit1000
+#pragma warning restore xUnit1000, S2699
 
     [Trait("Tier", "Typo")]
     private sealed class UnsupportedTierFixture
@@ -385,40 +385,53 @@ internal static class TierTraitScanner
     internal static IReadOnlyCollection<string> UntieredTestMethodNames()
     {
         var names = new SortedSet<string>(StringComparer.Ordinal);
+        var scannedMethods = 0;
 
         foreach (var assembly in ScannedAssemblies())
         {
             foreach (var type in ArchitectureTestHelpers.GetTypesSafely(assembly))
             {
-                // Static classes hold no xUnit test methods; a null FullName would produce an
-                // unusable baseline key, so both are skipped before any attribute is read.
-                if (type is null || type.FullName is null || (type.IsAbstract && type.IsSealed))
-                {
-                    continue;
-                }
-
-                // A class-level [Trait("Category","Architecture")] opts the class out: the
-                // architecture smoke job selects it by Category, not by Tier.
-                if (HasArchitectureCategoryTrait(type))
-                {
-                    continue;
-                }
-
-                var hasClassTier = HasTierBearingAttribute(type);
-                foreach (var method in type.GetMethods(TestMemberFlags))
-                {
-                    if (!IsXunitTestMethod(method) || hasClassTier ||
-                        HasTierBearingAttribute(method) || HasArchitectureCategoryTrait(method))
-                    {
-                        continue;
-                    }
-
-                    names.Add(MethodKey(type, method));
-                }
+                scannedMethods += ScanTypeUntieredMethods(type, names);
             }
         }
 
+        scannedMethods.Should().BeGreaterThan(0, "tier-trait scan must inspect at least one xUnit test method");
         return names;
+    }
+
+    private static int ScanTypeUntieredMethods(Type? type, SortedSet<string> names)
+    {
+        // Static classes hold no xUnit test methods; a null FullName would produce an
+        // unusable baseline key, so both are skipped before any attribute is read.
+        if (type is null || type.FullName is null || (type.IsAbstract && type.IsSealed))
+        {
+            return 0;
+        }
+
+        // A class-level [Trait("Category","Architecture")] opts the class out: the
+        // architecture smoke job selects it by Category, not by Tier.
+        if (HasArchitectureCategoryTrait(type))
+        {
+            return 0;
+        }
+
+        var scannedMethods = 0;
+        var hasClassTier = HasTierBearingAttribute(type);
+        foreach (var method in type.GetMethods(TestMemberFlags))
+        {
+            if (!IsXunitTestMethod(method))
+            {
+                continue;
+            }
+
+            scannedMethods++;
+            if (!hasClassTier && !HasTierBearingAttribute(method) && !HasArchitectureCategoryTrait(method))
+            {
+                names.Add(MethodKey(type, method));
+            }
+        }
+
+        return scannedMethods;
     }
 
     internal static string MethodKey(Type type, MethodInfo method)

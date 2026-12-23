@@ -12,6 +12,9 @@ namespace Honua.Alerts;
 internal interface ISnsPublisher
 {
     Task<SnsPublishResult> PublishAsync(SnsMessage message, CancellationToken cancellationToken);
+
+    Task<AlertSinkSelfCheckResult> ProbeTopicAsync(string topicArn, CancellationToken cancellationToken)
+        => Task.FromResult(new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Healthy, "SNS topic check skipped."));
 }
 
 // MessageStructure "json" makes Message a JSON object holding one body per subscription protocol.
@@ -82,9 +85,41 @@ internal sealed class AwsSnsPublisher : ISnsPublisher, IDisposable
             return new SnsPublishResult(false, false, "SNS topic not found.");
         }
     }
+
+    public async Task<AlertSinkSelfCheckResult> ProbeTopicAsync(string topicArn, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var response = await _client.GetTopicAttributesAsync(new GetTopicAttributesRequest { TopicArn = topicArn }, cancellationToken)
+                .ConfigureAwait(false);
+            return response.HttpStatusCode is >= System.Net.HttpStatusCode.OK and < System.Net.HttpStatusCode.MultipleChoices
+                ? new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Healthy, "SNS topic is reachable.")
+                : new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Unreachable, "SNS topic probe returned a non-success status.");
+        }
+        catch (AuthorizationErrorException)
+        {
+            return new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Unauthorized, "SNS topic probe was denied.");
+        }
+        catch (NotFoundException)
+        {
+            return new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Misconfigured, "Configured SNS topic was not found.");
+        }
+        catch (InvalidParameterException)
+        {
+            return new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Misconfigured, "Configured SNS topic ARN is invalid.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new AlertSinkSelfCheckResult(AlertChannelType.AwsSns, AlertSinkCheckStatus.Unreachable, "SNS topic probe failed.");
+        }
+    }
 }
 
-internal sealed partial class AwsSnsAlertDeliverySink : IAlertDeliverySink
+internal sealed partial class AwsSnsAlertDeliverySink : IAlertDeliverySink, IAlertDeliverySelfCheck
 {
     private readonly ISnsPublisher _publisher;
     private readonly AlertDeliveryOptions _options;
@@ -101,6 +136,44 @@ internal sealed partial class AwsSnsAlertDeliverySink : IAlertDeliverySink
     }
 
     public AlertChannelType ChannelType => AlertChannelType.AwsSns;
+
+    public async Task<AlertSinkSelfCheckResult> CheckAsync(CancellationToken cancellationToken = default)
+    {
+        var topicArn = _options.Dispatch.AwsSns?.TopicArn;
+        if (string.IsNullOrWhiteSpace(topicArn) || !topicArn.StartsWith("arn:aws", StringComparison.Ordinal))
+        {
+            return new AlertSinkSelfCheckResult(
+                AlertChannelType.AwsSns,
+                AlertSinkCheckStatus.Misconfigured,
+                "AWS SNS topic ARN is missing or invalid.");
+        }
+
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            return await _publisher.ProbeTopicAsync(topicArn, budget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new AlertSinkSelfCheckResult(
+                AlertChannelType.AwsSns,
+                AlertSinkCheckStatus.Unreachable,
+                "SNS topic probe timed out.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.DeliveryFailed(_logger, ex);
+            return new AlertSinkSelfCheckResult(
+                AlertChannelType.AwsSns,
+                AlertSinkCheckStatus.Unreachable,
+                "SNS topic probe failed.");
+        }
+    }
 
     public async Task<AlertDeliveryResult> DeliverAsync(
         AlertDispatchItem dispatchItem,

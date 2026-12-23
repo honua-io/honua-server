@@ -17,6 +17,7 @@ public sealed class TestAttributeEnforcementTests
     public void AllIntegrationTestClasses_MustHaveProtocolAttribute()
     {
         var classesWithoutProtocol = new List<string>();
+        var checkedClassCount = 0;
 
         foreach (var type in IntegrationTestTypes())
         {
@@ -26,6 +27,7 @@ public sealed class TestAttributeEnforcementTests
                 continue;
             }
 
+            checkedClassCount++;
             var classProtocols = GetProtocolValues(type);
             if (classProtocols.Length > 0)
             {
@@ -42,6 +44,7 @@ public sealed class TestAttributeEnforcementTests
             }
         }
 
+        checkedClassCount.Should().BeGreaterThan(0, "integration test discovery must match at least one test class");
         classesWithoutProtocol.Should().BeEmpty(
             $"All integration test classes must have [Protocol] attribute for discoverability. " +
             $"Missing attributes:\n{string.Join("\n", classesWithoutProtocol)}");
@@ -51,6 +54,7 @@ public sealed class TestAttributeEnforcementTests
     public void AllIntegrationTestMethods_MustHaveOperationAndEndpointAttributes()
     {
         var methodsWithMissingAttributes = new List<string>();
+        var checkedMethodCount = 0;
 
         foreach (var type in IntegrationTestTypes())
         {
@@ -64,6 +68,7 @@ public sealed class TestAttributeEnforcementTests
                     continue;
                 }
 
+                checkedMethodCount++;
                 var methodOperations = GetOperationValues(method);
                 var effectiveOperations = methodOperations.Length > 0 ? methodOperations : classOperations;
 
@@ -88,6 +93,7 @@ public sealed class TestAttributeEnforcementTests
             }
         }
 
+        checkedMethodCount.Should().BeGreaterThan(0, "integration test discovery must match at least one test method");
         methodsWithMissingAttributes.Should().BeEmpty(
             $"All integration test methods must have [Operation] and [Endpoint] attributes for discoverability. " +
             $"Missing attributes:\n{string.Join("\n", methodsWithMissingAttributes)}");
@@ -99,11 +105,14 @@ public sealed class TestAttributeEnforcementTests
         var invalidProtocolValues = new List<string>();
 
         var validProtocols = GetConstantValues(typeof(ProtocolNames));
+        validProtocols.Should().NotBeEmpty("ProtocolNames must define standardized protocol constants");
+        var checkedAttributeCount = 0;
 
         foreach (var type in IntegrationTestTypes())
         {
             foreach (var protocolAttribute in type.GetCustomAttributes(typeof(ProtocolAttribute), inherit: true).Cast<ProtocolAttribute>())
             {
+                checkedAttributeCount++;
                 foreach (var protocol in protocolAttribute.Protocols)
                 {
                     if (string.IsNullOrWhiteSpace(protocol))
@@ -125,6 +134,7 @@ public sealed class TestAttributeEnforcementTests
             {
                 foreach (var protocolAttribute in method.GetCustomAttributes(typeof(ProtocolAttribute), inherit: true).Cast<ProtocolAttribute>())
                 {
+                    checkedAttributeCount++;
                     foreach (var protocol in protocolAttribute.Protocols)
                     {
                         if (string.IsNullOrWhiteSpace(protocol))
@@ -144,6 +154,7 @@ public sealed class TestAttributeEnforcementTests
             }
         }
 
+        checkedAttributeCount.Should().BeGreaterThan(0, "protocol attribute scan must match at least one [Protocol] attribute");
         invalidProtocolValues.Should().BeEmpty(
             $"All [Protocol] attributes should use standardized values. " +
             $"Invalid values found:\n{string.Join("\n", invalidProtocolValues)}");
@@ -155,11 +166,14 @@ public sealed class TestAttributeEnforcementTests
         var invalidOperationValues = new List<string>();
 
         var validOperations = GetConstantValues(typeof(Operations));
+        validOperations.Should().NotBeEmpty("Operations must define standardized operation constants");
+        var checkedAttributeCount = 0;
 
         foreach (var type in IntegrationTestTypes())
         {
             foreach (var operationAttribute in type.GetCustomAttributes(typeof(OperationAttribute), inherit: true).Cast<OperationAttribute>())
             {
+                checkedAttributeCount++;
                 foreach (var operation in operationAttribute.Operations)
                 {
                     if (string.IsNullOrWhiteSpace(operation))
@@ -181,6 +195,7 @@ public sealed class TestAttributeEnforcementTests
             {
                 foreach (var operationAttribute in method.GetCustomAttributes(typeof(OperationAttribute), inherit: true).Cast<OperationAttribute>())
                 {
+                    checkedAttributeCount++;
                     foreach (var operation in operationAttribute.Operations)
                     {
                         if (string.IsNullOrWhiteSpace(operation))
@@ -200,6 +215,7 @@ public sealed class TestAttributeEnforcementTests
             }
         }
 
+        checkedAttributeCount.Should().BeGreaterThan(0, "operation attribute scan must match at least one [Operation] attribute");
         invalidOperationValues.Should().BeEmpty(
             $"All [Operation] attributes should use standardized values. " +
             $"Invalid values found:\n{string.Join("\n", invalidOperationValues)}");
@@ -209,6 +225,7 @@ public sealed class TestAttributeEnforcementTests
     public void AllEndpointAttributes_ShouldHaveValidFormat()
     {
         var invalidEndpointFormats = new List<string>();
+        var checkedAttributeCount = 0;
 
         foreach (var type in IntegrationTestTypes())
         {
@@ -218,6 +235,7 @@ public sealed class TestAttributeEnforcementTests
                     .Cast<EndpointAttribute>()
                     .Select(endpointAttribute => endpointAttribute.Endpoint.Trim()))
                 {
+                    checkedAttributeCount++;
                     // Should be in format "METHOD /path"
                     var parts = endpoint.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
                     if (parts.Length != 2)
@@ -250,6 +268,7 @@ public sealed class TestAttributeEnforcementTests
             }
         }
 
+        checkedAttributeCount.Should().BeGreaterThan(0, "endpoint attribute scan must match at least one [Endpoint] attribute");
         invalidEndpointFormats.Should().BeEmpty(
             $"All [Endpoint] attributes should have valid format 'METHOD /path'. " +
             $"Invalid formats found:\n{string.Join("\n", invalidEndpointFormats)}");
@@ -263,6 +282,8 @@ public sealed class TestAttributeEnforcementTests
         var registeredOperations = OperationRegistry.All
             .Select(op => $"{op.Protocol}::{op.Operation}")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        registeredOperations.Should().NotBeEmpty("OperationRegistry must contain registered operations");
+        var checkedAttributeCount = 0;
 
         foreach (var type in IntegrationTestTypes())
         {
@@ -270,6 +291,7 @@ public sealed class TestAttributeEnforcementTests
             {
                 foreach (var attr in method.GetCustomAttributes(typeof(InterfaceOperationAttribute), inherit: true).Cast<InterfaceOperationAttribute>())
                 {
+                    checkedAttributeCount++;
                     var key = $"{attr.Protocol}::{attr.Operation}";
                     if (!registeredOperations.Contains(key))
                     {
@@ -282,6 +304,7 @@ public sealed class TestAttributeEnforcementTests
             }
         }
 
+        checkedAttributeCount.Should().BeGreaterThan(0, "interface operation scan must match at least one [InterfaceOperation] attribute");
         invalidValues.Should().BeEmpty(
             "all [InterfaceOperation] attribute values must match entries in OperationRegistry.All. " +
             $"Invalid values found:\n{string.Join("\n", invalidValues)}");

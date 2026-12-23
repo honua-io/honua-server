@@ -743,7 +743,7 @@ public sealed partial class Wcs20EndpointsTests : IClassFixture<Wcs20EndpointsTe
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/xml");
         content.Should().Contain("<ows:ExceptionReport");
         content.Should().Contain("exceptionCode=\"NoApplicableCode\"");
-        content.Should().Contain("Service 'missing' was not found.");
+        ExceptionTexts(content).Should().Equal("Service 'missing' was not found.");
         content.Should().NotContain("exceptionCode=\"NoSuchCoverage\"");
     }
 
@@ -761,7 +761,7 @@ public sealed partial class Wcs20EndpointsTests : IClassFixture<Wcs20EndpointsTe
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/xml");
         content.Should().Contain("<ows:ExceptionReport");
         content.Should().Contain("exceptionCode=\"NoApplicableCode\"");
-        content.Should().Contain("Service 'missing' was not found.");
+        ExceptionTexts(content).Should().Equal("Service 'missing' was not found.");
         content.Should().NotContain("exceptionCode=\"NoSuchCoverage\"");
     }
 
@@ -854,7 +854,7 @@ public sealed partial class Wcs20EndpointsTests : IClassFixture<Wcs20EndpointsTe
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/xml");
         content.Should().Contain("<ows:ExceptionReport");
         content.Should().Contain("exceptionCode=\"NoApplicableCode\"");
-        content.Should().Contain("Service 'missing' was not found.");
+        ExceptionTexts(content).Should().Equal("Service 'missing' was not found.");
     }
 
     [IntegrationTest]
@@ -1159,6 +1159,12 @@ public sealed partial class Wcs20EndpointsTests : IClassFixture<Wcs20EndpointsTe
                     PixelType = "32BF"
                 });
             });
+    }
+
+    private static IEnumerable<string> ExceptionTexts(string exceptionReport)
+    {
+        XNamespace ows = "http://www.opengis.net/ows/2.0";
+        return XDocument.Parse(exceptionReport).Descendants(ows + "ExceptionText").Select(text => text.Value);
     }
 
     private static RasterInfo CreateRasterInfo()

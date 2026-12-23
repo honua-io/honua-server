@@ -63,6 +63,13 @@ internal sealed class ImageServerProjectHandler
             var transformation = ImageServerRequestValues.GetString(values, "transformation");
             if (!string.IsNullOrWhiteSpace(transformation))
             {
+                if (!string.Equals(transformation.Trim(), "image", StringComparison.OrdinalIgnoreCase))
+                {
+                    var error = $"Unsupported transformation '{transformation}'. Only 'image' is supported for image-coordinate-system projection.";
+                    ImageServerLog.InvalidProjectParameters(_logger, layerId, error);
+                    return StandardErrorHelpers.CreateBadRequest(context, error);
+                }
+
                 return await ProjectImageCoordinatesAsync(context, layerId, values, scope, cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -191,6 +198,13 @@ internal sealed class ImageServerProjectHandler
         CancellationToken cancellationToken)
     {
         const int GroundSrid = 4326;
+
+        if (!string.IsNullOrWhiteSpace(ImageServerRequestValues.GetString(values, "inSR")))
+        {
+            const string error = "The 'inSR' parameter is not supported with transformation='image'; input coordinates must be in image sample/line space.";
+            ImageServerLog.InvalidProjectParameters(_logger, layerId, error);
+            return StandardErrorHelpers.CreateBadRequest(context, error);
+        }
 
         if (_rasterStore is null)
         {

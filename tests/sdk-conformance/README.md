@@ -11,7 +11,17 @@ Honua API.
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
+| `faults/proxy.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
+| `faults/second_origin.py` | A second origin that records what it receives |
+| `check_results.py` | Decides whether an SDK's results are complete and green |
+| `results.schema.json` | The results file that every SDK runner writes |
+| `sdks.v1.json`, `sdks.schema.json` | The transports each SDK supports, and its read paths on each |
+| `gaps.v1.json`, `gaps.schema.json` | The known gaps of all SDKs |
+| `environment.py`, `server.lock.json` | Starts everything a run needs, with the images named in the lock file |
+| `live_environment.py` | Checks on a running environment, over plain HTTP |
 | `test_*.py` | Checks on the list and the seed |
+
+An SDK repository uses the suite through an action, as [below](#in-another-repository).
 
 The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier and stays separate.
 
@@ -77,7 +87,8 @@ python3 tests/sdk-conformance/seed.py seed --dsn "host=localhost user=honua pass
 `seed` writes `artifacts/sdk-conformance/expected.json`, or the path given with `--expected-out`. It exits
 with status 1, writes no file and rolls the database back when a row count differs from the scenario list or a
 scenario refers to a key that is missing or empty in the answer key, or when the server edit changed nothing. It can
-run again at any time and gives the same bytes. A running server picks the service up without a restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
+run again at any time and gives the same bytes. It finds the features table in the schema `honua` or, on older server
+images, `public`. A running server picks the service up without a restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
 does, so use a database that holds test data only. Every command refuses a database whose name does not contain the word
 `test`, or whose metadata has content that no test seed created. `--allow-any-database` skips both checks.
 
@@ -111,7 +122,8 @@ python3 tests/sdk-conformance/seed.py server-edit --dsn "$DSN"
 | `Licensing__DevGrantEdition` | `Pro` | The offline sync entitlement `fieldops.offline-sync`. A Production host refuses this setting |
 | `ASPNETCORE_ENVIRONMENT` | `Development` | Accepting the edition grant, and the page cap of 2,000 rows that R02 goes above |
 | `HONUA_ADMIN_PASSWORD` | any test value | The API key for calls that need an identity |
-| `Public__BaseUrl` | the address clients use | Links in responses. For R14 it ends in `/gis` and a proxy removes that prefix |
+| `Security__ConnectionEncryption__MasterKey` | any random text | Starting a published image |
+| `Public__BaseUrl` | the address of the fault proxy | Links in responses. For R14 the proxy adds its `/gis` prefix to them |
 | `Limits__Query__MaxOffset` | `1000000` | R03 at 100 rows per page. The Development settings stop at 100,000 |
 | `FileStorage__Provider` | `Local` | Attachments: W09. The Development settings already choose it |
 | `Capabilities__Experimental__realtime.feature-streams__Enabled` | `true` | Live updates: W10 |
@@ -122,6 +134,119 @@ Two details of offline sync:
   `GET /api/v1/capabilities/manifest?workspaceId=sdk-conformance` with an `X-API-Key` header. An anonymous call, or one
   without `workspaceId`, reports `available: false` with a reason code.
 - Creating a replica needs an authenticated caller, even though the service accepts anonymous reads and edits.
+
+## Fault proxy and second origin
+
+Point the SDK at the proxy. It forwards everything until a test arms a fault on the control port:
+
+```python
+fault = {"id": "lost", "kind": "drop-response", "times": 1, "match": {"method": "POST", "path": "/applyEdits$"}}
+urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).encode())
+```
+
+| Kind | What the client sees | Parameters |
+|---|---|---|
+| `drop-response` | The server answers, so it has committed, and the connection is reset without a reply | |
+| `respond` | This reply, without the server: 503, 401, or 200 with an error body | `status`, `body` (text or JSON), `headers` |
+| `refuse` | A connection reset before the server sees the request | |
+| `hold` | The reply after a later request that matches `releaseAfter` has its own | `releaseAfter`, `timeoutSeconds` (30) |
+| `next-link` | The reply with every next link pointed at the second origin | |
+| `redirect` | A redirect to the same path on the second origin | `status` (307) |
+| `cut` | A stream that breaks off after so many bytes, or after so many events that contain `eventText` | `afterBytes`, or `afterEvents` and `eventText` |
+| `delay` | The reply after a pause | `milliseconds` |
+
+- `times` is a number, 1 by default, or `until-cleared`.
+- `match` and `releaseAfter` hold a `method` and regular expressions for `path`, `query` and `body`, the last two
+  after percent-decoding. The path is without the prefix. A preflight takes a fault only when `method` is `OPTIONS`.
+- A request takes the first armed fault that matches. A `next-link` without a next link, or a `cut` that lies beyond the
+  end, does not count. A response that was cut does not release a held one.
+- The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
+
+| Control request | Effect |
+|---|---|
+| `POST /faults`, `GET /faults`, `DELETE /faults` | Arm one, list all with `fired` and `remaining`, or clear all and release held replies |
+| `GET /log`, `DELETE /log` | Read the request log, or start it afresh. The file keeps everything |
+| `PUT /credentials` with `{"values": [...]}` | Replace the secrets to look for, for example after a client obtained a token |
+| `GET /health` | Answers when ready |
+
+The second origin answers every request with an empty result and has the same control requests except `/faults`.
+
+Both logs hold a `request` entry when a request arrives and, with the same `sequence`, a `response` entry before its last
+byte leaves. A request has the time, method, path, `queryNames`, `headerNames`, the SHA-256 of an `Idempotency-Key`, and
+`credentialIn`: which of path, query, header and body hold a configured secret. Values are never logged, and a path or
+a name that holds a secret is `[redacted]`. A response of the proxy has `status`, `upstreamStatus`, `outcome` and the
+`fault` that acted. After a `hold`, `releasedBy` is `later-response`, `timeout` or `cleared`.
+
+Not covered:
+
+- **gRPC over HTTP/2.** The proxy speaks HTTP/1.1. R03, R05, R11, R13, R14, W02 and W03 are therefore harness gaps on
+  `grpc` for the SDKs whose client needs HTTP/2. gRPC-Web passes through the proxy.
+- **Path prefixes on the server.** The proxy adds `/gis` to links itself, so R14 tests the SDK and not how the server
+  builds links when `Public__BaseUrl` has a path.
+- **WebSocket.** An upgrade is answered with 501. W10 runs over server-sent events.
+- **A closed port.** `refuse` accepts the connection and resets it.
+
+## Results and known gaps
+
+A runner writes one file in the shape of `results.schema.json`, with one result for every combination of scenario,
+transport and parameter values. The file goes to a CI artifact and never into a repository.
+
+```json
+{"sdk": "python", "suiteVersion": "1.0.0", "results": [
+  {"scenario": "R02", "transport": "odata", "parameters": {"pageSize": 100, "path": "read"}, "status": "passed",
+   "observations": {"rowCount": 50250, "idsSha256": "..."}, "durationSeconds": 4.2}]}
+```
+
+```bash
+python3 tests/sdk-conformance/check_results.py results.json --sdk python --tier pr --expected expected.json
+```
+
+What applies to an SDK is the intersection of the scenario list and `sdks.v1.json`. That file lists every transport the
+SDK ships and, for each, the values of the parameters `readPath`, `path` and `source` it can run there. A combination
+applies when all of its values are listed for its transport, so `offline-download` runs on `replica-sync` only. An SDK
+that gains a transport or a read path adds it there.
+
+The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
+skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result
+that is not in the scenario list. The tier `nightly` includes `pr`, and `candidate` includes both.
+
+A gap in `gaps.v1.json` excuses one scenario on one transport for one SDK, or with `parameters` only some of its
+combinations. Its `cause` is `sdk`, `server`, or `harness` when the scenario requires something the environment does not
+provide on that transport. It has a ticket and lasts at most 30 days from `added`. An expired gap fails the run, and so does a gap
+whose combinations all pass: remove it.
+
+## In another repository
+
+```yaml
+- id: conformance
+  uses: honua-io/honua-server/.github/actions/sdk-conformance@<commit>
+- run: npm run conformance -- "${{ steps.conformance.outputs.environment-path }}"
+- if: ${{ always() }}
+  uses: honua-io/honua-server/.github/actions/sdk-conformance/verify@<commit>
+  with:
+    sdk: js
+    tier: ${{ steps.conformance.outputs.tier }}
+    results-path: results.json
+    expected-path: ${{ steps.conformance.outputs.expected-path }}
+```
+
+The verify action also stops the containers and helper processes, so run it last and with `always()`. A job that does not
+use it, on a runner that outlives the job, has to call `environment.py stop --state-dir "$RUNNER_TEMP/sdk-conformance"`.
+
+The file at `environment-path` holds every address and path, the API key and `dataCommand`, an executable that takes
+`reset` or `server-edit`. The server and database images come from `server.lock.json`; the input `server-image` tests a
+candidate digest instead. The same script works on a workstation with Docker:
+
+```bash
+python3 tests/sdk-conformance/environment.py start --state-dir artifacts/sdk-conformance/run
+SDK_CONFORMANCE_ENVIRONMENT=artifacts/sdk-conformance/run/environment.json \
+  python3 -m unittest discover -s tests/sdk-conformance -p live_environment.py
+python3 tests/sdk-conformance/environment.py stop --state-dir artifacts/sdk-conformance/run
+```
+
+The environment covers these values of `requires`: `fault-proxy`, `request-recorder`, `second-origin`, `credential`,
+`path-prefix`, `offline-sync`, `server-edit`, `feature-streams`, and `layer-export` as a FeatureServer query with
+`f=parquet` or `f=fgb`. The SDK's own job provides `browser`, `browser-or-emulator` and `controlled-clock`.
 
 ## Tests
 

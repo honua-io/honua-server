@@ -36,14 +36,19 @@ public sealed class ProtocolModuleCoverageTests
         .Where(t => typeof(IHonuaProtocolModule).IsAssignableFrom(t))
         .ToList();
 
-    [ArchitectureTest]
-    public void EveryRequiredProtocol_ShouldHaveAModuleImplementation()
+    private static List<Type> DiscoverRequiredModuleTypes()
     {
         var moduleTypes = DiscoverModuleTypes();
-
         moduleTypes
             .Should()
             .NotBeEmpty("at least one IHonuaProtocolModule implementation must exist in Honua.Server or an extracted Honua.Protocols.* assembly");
+        return moduleTypes;
+    }
+
+    [ArchitectureTest]
+    public void EveryRequiredProtocol_ShouldHaveAModuleImplementation()
+    {
+        var moduleTypes = DiscoverRequiredModuleTypes();
 
         var discoveredNames = moduleTypes
             .Select(t => (IHonuaProtocolModule)Activator.CreateInstance(t)!)
@@ -61,7 +66,7 @@ public sealed class ProtocolModuleCoverageTests
     [ArchitectureTest]
     public void EveryProtocolModule_ShouldBeSealed()
     {
-        var unsealedModules = DiscoverModuleTypes()
+        var unsealedModules = DiscoverRequiredModuleTypes()
             .Where(t => !t.IsSealed)
             .Select(t => t.FullName)
             .ToList();
@@ -74,7 +79,7 @@ public sealed class ProtocolModuleCoverageTests
     [ArchitectureTest]
     public void EveryProtocolModule_ShouldHaveAParameterlessConstructor()
     {
-        var typesMissingParameterlessCtor = DiscoverModuleTypes()
+        var typesMissingParameterlessCtor = DiscoverRequiredModuleTypes()
             .Where(t => t.GetConstructor(Type.EmptyTypes) is null)
             .Select(t => t.FullName)
             .ToList();

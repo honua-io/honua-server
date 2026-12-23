@@ -54,12 +54,14 @@ internal static partial class EnhancedPerformanceEndpoints
             .Produces<ResourceLeakResponse>(200)
             .Produces<ProblemDetails>(500);
 
-#pragma warning disable ASP0016 // Async endpoints with IResult return type are valid in minimal APIs
-        group.MapPost("/resources/scan-leaks", ScanForResourceLeaks)
+        // Cast to Delegate so MapPost binds the route handler instead of RequestDelegate
+        // (which discards the returned IResult and triggers ASP0016).
+        group.MapPost("/resources/scan-leaks", (Delegate)ScanForResourceLeaks)
             .WithName("ScanForResourceLeaks")
             .WithSummary("Perform resource leak scan")
-            .WithDescription("Triggers a manual scan for resource leaks");
-#pragma warning restore ASP0016
+            .WithDescription("Triggers a manual scan for resource leaks")
+            .Produces<ResourceLeakScanResult>(200)
+            .Produces<ProblemDetails>(500);
 
         // Exception telemetry endpoints
         group.MapGet("/exceptions/statistics", GetExceptionStatistics)

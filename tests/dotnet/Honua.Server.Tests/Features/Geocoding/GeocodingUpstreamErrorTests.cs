@@ -52,6 +52,31 @@ public sealed class GeocodingUpstreamErrorTests
         Assert.DoesNotContain(secretDetail, body, StringComparison.Ordinal);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{locatorName}/GeocodeServer/findAddressCandidates")]
+    public async Task ForwardGeocode_WhenProviderThrowsRateLimitErrorCode_Returns429WithoutUpstreamDetail()
+    {
+        const string secretDetail = "upstream-secret-token=do-not-leak";
+        var provider = new ThrowingGeocodeProvider(
+            "rate-limited-code-provider",
+            () => new CoreGeocodeProviderException($"Upstream 429: {secretDetail}")
+            {
+                ProviderName = "rate-limited-code-provider",
+                ErrorCode = CoreGeocodeErrorCodes.RateLimitExceeded
+            });
+        using var factory = CreateSingleProviderFactory(provider);
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync(
+            "/rest/services/World/GeocodeServer/findAddressCandidates?singleLine=test&provider=rate-limited-code-provider&f=json");
+
+        await response.AssertGeoServicesErrorAsync(429);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Geocoding rate limit exceeded", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(secretDetail, body, StringComparison.Ordinal);
+    }
+
     [IntegrationTheory]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{locatorName}/GeocodeServer/findAddressCandidates")]

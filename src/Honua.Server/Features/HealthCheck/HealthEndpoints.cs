@@ -100,6 +100,7 @@ internal static class HealthEndpoints
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             context.Response.ContentType = "text/plain; charset=utf-8";
             context.Response.Headers.CacheControl = "no-store";
+            context.Response.Headers[ReadinessReasonCodes.HeaderName] = ReadinessReasonCodes.Draining;
             await context.Response.WriteAsync("Not Ready", context.RequestAborted);
             return;
         }

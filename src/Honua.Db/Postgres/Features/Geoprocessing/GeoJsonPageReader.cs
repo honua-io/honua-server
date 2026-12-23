@@ -84,7 +84,7 @@ internal static class GeoJsonPageReader
         return new GeoJsonPage(features, firstFeatureRaw, nextLink, numberMatched);
     }
 
-    private static int? ParseCrsSrid(JsonElement root)
+    internal static int? ParseCrsSrid(JsonElement root)
     {
         if (root.TryGetProperty("crs", out var crs)
             && crs.ValueKind == JsonValueKind.Object

@@ -180,11 +180,19 @@ jobs:
         env:
           BASELINE: ${{ matrix.baseline }}
           PROFILE: ${{ matrix.profile }}
+          RELEASE_STAGE: ${{ inputs.release_stage || 'rc' }}
         run: |
+          case "$RELEASE_STAGE" in
+            rc|ga) ;;
+            *)
+              echo "::error::release_stage must be 'rc' or 'ga'" >&2
+              exit 1
+              ;;
+          esac
           docker pull --platform ${{ matrix.platform }} "$BASELINE"
           test "$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "honua.store.profile" }}')" = "$PROFILE"
           python3 scripts/ci/measure-serving-image.py "$IMAGE" \
-            --profile "$PROFILE" --release-stage "${{ inputs.release_stage || 'rc' }}" --baseline "$BASELINE" --output artifacts/image-size.json \
+            --profile "$PROFILE" --release-stage "$RELEASE_STAGE" --baseline "$BASELINE" --output artifacts/image-size.json \
             --compilation "${{ matrix.compilation }}" --evidence-directory artifacts/build-evidence \
             --oci-archive artifacts/image.oci.tar
       - name: Verify native packages remain visible to scanners

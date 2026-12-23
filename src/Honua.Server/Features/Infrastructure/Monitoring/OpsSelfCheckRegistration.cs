@@ -27,6 +27,8 @@ internal static class OpsSelfCheckRegistration
             ObjectStorage = sp.GetService<ObjectStorageGeoprocessingOutputStoreHealthCheck>(),
             AuthenticationFailureLimiter = sp.GetService<IAuthenticationFailureLimiter>(),
             AuthenticationFailureLedger = sp.GetService<IAuthenticationFailureLedger>(),
+            AlertDeliveryHealth = sp.GetService<IAlertDeliveryHealthTracker>(),
+            AlertDeliverySelfChecks = sp.GetServices<IAlertDeliverySelfCheck>().ToArray(),
         });
         services.AddSingleton<IOpsSelfCheckSource>(sp => new OpsSelfCheckSource(
             sp.GetRequiredService<IHttpClientFactory>(),

@@ -1,0 +1,270 @@
+# Copyright (c) Honua Geo Inc. All rights reserved.
+# Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+"""Checks on the result checker with a small scenario list, and on the gap list of the repository."""
+
+from __future__ import annotations
+
+import copy
+from datetime import date, datetime, timedelta, timezone
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SUITE_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SUITE_DIR))
+
+from check_results import (  # noqa: E402
+    READ_PATH_PARAMETERS, SDKS, Exam, Suite, cases_for, gap_list_problems, is_required, not_provided, read)
+
+TODAY = date(2030, 3, 15)
+ANSWER_KEY = {"layers": {"points": {"count": 7}}}
+COUNT = {"rowCount": {"type": "integer", "description": "Rows received"}}
+SCENARIOS = {
+    "version": "1.0.0",
+    "scenarios": [
+        {"id": "R01", "tier": "pr", "appliesTo": {"sdks": ["js", "python"], "transports": ["rest", "odata"]},
+         "tierOverrides": [{"when": {"transport": "odata", "size": 100}, "tier": "nightly"}],
+         "parameters": {"size": [5, 100]}, "observations": COUNT,
+         "assertions": [{"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points.count"}}]},
+        {"id": "W01", "tier": "pr", "appliesTo": {"sdks": ["js"], "transports": ["rest"]}, "observations": COUNT,
+         "assertions": [{"actual": "rowCount", "operator": "atLeast", "expected": {"value": 1}}]},
+        {"id": "R02", "tier": "candidate", "appliesTo": {"sdks": ["js"], "transports": ["rest"]}, "observations": COUNT,
+         "assertions": [{"actual": "rowCount", "operator": "equals", "expected": {"value": 7}}]},
+    ]}
+SUPPORT = {
+    "js": {"readPaths": {"rest": [], "odata": []}, "http2Transports": []},
+    "python": {"readPaths": {"rest": [], "odata": []}, "http2Transports": ["odata"]},
+}
+SUITE = Suite(SCENARIOS, SUPPORT, [])
+
+
+def passing_run(tier="pr"):
+    return {"sdk": "js", "suiteVersion": "1.0.0", "results": [
+        {"scenario": case.scenario["id"], "transport": case.transport, "parameters": case.parameters,
+         "status": "passed", "observations": {"rowCount": 7}, "durationSeconds": 0.5}
+        for case in cases_for(SUITE, "js") if is_required(case, tier)]}
+
+
+def gap(**changes):
+    return {"sdk": "js", "scenario": "W01", "transport": "rest", "cause": "sdk",
+            "ticket": "https://github.com/honua-io/honua-server/issues/1", "added": "2030-03-01", "expires": "2030-03-31", **changes}
+
+
+def check(run, gaps=(), tier="pr"):
+    return Exam(SUITE._replace(gaps=list(gaps)), "js", tier, ANSWER_KEY, TODAY).problems_in(run)
+
+
+class CheckResultsTests(unittest.TestCase):
+    def assert_one_problem(self, problems, *texts):
+        self.assertEqual(len(problems), 1, problems)
+        for text in texts:
+            self.assertIn(text, problems[0])
+
+    def with_result(self, **changes):
+        """A passing run in which the result of W01 is changed."""
+        run = passing_run()
+        next(result for result in run["results"] if result["scenario"] == "W01").update(changes)
+        return run
+
+    def without(self, scenario):
+        run = passing_run()
+        run["results"] = [result for result in run["results"] if result["scenario"] != scenario]
+        return run
+
+    def test_a_complete_run_passes_at_every_tier(self):
+        self.assertEqual([len(passing_run(tier)["results"]) for tier in ("pr", "nightly", "candidate")], [4, 5, 6])
+        for tier in ("pr", "nightly", "candidate"):
+            self.assertEqual(check(passing_run(tier), tier=tier), [])
+
+    def test_a_removed_scenario_fails(self):
+        self.assert_one_problem(check(self.without("W01")), "W01 on rest", "has no result")
+
+    def test_a_removed_parameter_combination_fails(self):
+        run = passing_run()
+        run["results"].remove(next(result for result in run["results"] if result["parameters"] == {"size": 100}))
+        self.assert_one_problem(check(run), "R01 on rest with size=100", "has no result")
+
+    def test_a_combination_of_a_later_tier_is_required_only_there(self):
+        self.assertEqual(check(passing_run("pr"), tier="pr"), [])
+        self.assert_one_problem(check(passing_run("pr"), tier="nightly"), "R01 on odata with size=100", "has no result")
+
+    def test_a_red_result_of_a_later_tier_still_fails(self):
+        run = passing_run("nightly")
+        run["results"][3]["observations"] = {"rowCount": 6}
+        self.assertEqual(run["results"][3]["parameters"], {"size": 100})
+        self.assert_one_problem(check(run), "does not satisfy")
+
+    def test_a_skipped_test_fails(self):
+        run = self.with_result(status="skipped", message="no browser")
+        self.assert_one_problem(check(run), "W01 on rest", "was skipped: no browser")
+
+    def test_a_wrong_observation_fails_although_the_runner_says_passed(self):
+        self.assert_one_problem(check(self.with_result(observations={"rowCount": 0})), "W01 on rest", "does not satisfy")
+
+    def test_a_missing_observation_fails_although_the_runner_says_passed(self):
+        self.assert_one_problem(check(self.with_result(observations={})), "W01 on rest", "does not satisfy")
+
+    def test_a_failure_the_runner_reports_is_never_a_pass(self):
+        self.assert_one_problem(check(self.with_result(status="failed", message="crashed")), "W01", "crashed")
+
+    def test_unknown_results_fail(self):
+        for changes in ({"scenario": "X99"}, {"transport": "grpc"}, {"parameters": {"size": 6}}, {"parameters": {}}):
+            with self.subTest(changes=changes):
+                run = passing_run()
+                run["results"].append({**run["results"][0], **changes})
+                self.assert_one_problem(check(run), "does not apply to js")
+
+    def test_a_result_reported_twice_fails(self):
+        run = passing_run()
+        run["results"].append({**run["results"][0], "observations": {"rowCount": 0}})
+        self.assert_one_problem(check(run), "more than once")
+
+    def test_results_of_another_sdk_or_suite_version_fail(self):
+        self.assert_one_problem(check({**passing_run(), "sdk": "python"}), "are for python")
+        self.assert_one_problem(check({**passing_run(), "suiteVersion": "0.9.0"}), "suite version 0.9.0")
+
+    def test_a_current_gap_covers_a_missing_skipped_or_failed_scenario(self):
+        for run in (self.without("W01"), self.with_result(status="skipped"), self.with_result(observations={"rowCount": 0})):
+            self.assertEqual(check(run, [gap()]), [])
+        self.assertEqual(check(self.without("W01"), [gap(expires=TODAY.isoformat())]), [])
+
+    def test_a_gap_covers_only_its_own_sdk_scenario_transport_and_values(self):
+        run = self.without("R01")
+        covered = gap(scenario="R01", parameters={"size": 5})
+        self.assertEqual(len(check(run)), 3)
+        self.assertEqual(len(check(run, [covered])), 2)
+        self.assertEqual(len(check(run, [gap(scenario="R01")])), 1)
+        self.assertEqual(len(check(run, [gap(scenario="R01", sdk="python")])), 3)
+
+    def test_an_expired_gap_fails_and_covers_nothing(self):
+        problems = check(self.without("W01"), [gap(added="2030-02-12", expires="2030-03-14")])
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("expired on 2030-03-14", problems[0])
+        self.assertIn("has no result", problems[1])
+
+    def test_a_stale_gap_fails(self):
+        self.assert_one_problem(check(passing_run(), [gap()]), "stale")
+
+    def test_a_gap_is_not_stale_while_one_combination_fails_or_its_tier_does_not_run(self):
+        run = passing_run()
+        run["results"][0]["status"] = "failed"
+        self.assertEqual(check(run, [gap(scenario="R01")]), [])
+        self.assertEqual(check(passing_run(), [gap(scenario="R02")]), [])
+
+    def test_a_gap_list_with_a_mistake_fails(self):
+        mistakes = {
+            "at most 30 days": gap(expires="2030-04-01"),
+            "at most 30 days after": gap(expires="2030-02-28"),
+            "in the future": gap(added="2030-03-16"),
+            "invalid date": gap(added="2030-02-30"),
+            "covers no combination": gap(scenario="X99"),
+            "covers no combination that": gap(scenario="R01", parameters={"colour": "red"}),
+        }
+        for text, mistake in mistakes.items():
+            with self.subTest(text=text):
+                self.assert_one_problem(check(self.without("W01"), [mistake]), text)
+        self.assertEqual(len(check(self.without("W01"), [gap(), gap()])), 2)
+
+    def test_a_boolean_is_not_the_number_one(self):
+        scenarios = copy.deepcopy(SCENARIOS)
+        scenarios["scenarios"][0]["parameters"] = {"size": [1]}
+        result = {"scenario": "R01", "transport": "rest", "parameters": {"size": True}, "status": "passed",
+                  "observations": {"rowCount": 7}, "durationSeconds": 0}
+        run = {"sdk": "python", "suiteVersion": "1.0.0", "results": [result]}
+        problems = Exam(Suite(scenarios, SUPPORT, []), "python", "pr", ANSWER_KEY, TODAY).problems_in(run)
+        self.assertIn("does not apply to python", problems[0])
+
+    def test_only_what_the_sdk_supports_applies(self):
+        scenarios = copy.deepcopy(SCENARIOS)
+        scenarios["scenarios"][0]["parameters"] = {"path": ["read", "download"], "source": ["live", "file"], "size": [5]}
+        support = {"js": {"readPaths": {"rest": ["read", "live"], "odata": ["download"]}, "http2Transports": []}}
+        applied = [(case.transport, case.parameters) for case in cases_for(Suite(scenarios, support, []), "js")
+                   if case.scenario["id"] == "R01"]
+        self.assertEqual(applied, [("rest", {"path": "read", "source": "live", "size": 5})])
+
+    def test_what_the_harness_cannot_provide_needs_a_harness_gap(self):
+        scenarios = copy.deepcopy(SCENARIOS)
+        scenarios["scenarios"][0]["requires"] = ["fault-proxy", "offline-sync"]
+        run = {"sdk": "python", "suiteVersion": "1.0.0", "results": [
+            result for result in passing_run()["results"]
+            if result["scenario"] == "R01" and result["transport"] == "rest"]}
+
+        def check_python(*gaps):
+            suite = Suite(scenarios, SUPPORT, list(gaps))
+            return Exam(suite, "python", "pr", ANSWER_KEY, TODAY).problems_in(run)
+
+        self.assert_one_problem(check_python(), "R01 on odata with size=5 has no result", "does not provide fault-proxy")
+        harness_gap = gap(sdk="python", scenario="R01", transport="odata", cause="harness")
+        self.assertEqual(check_python(harness_gap), [])
+        self.assert_one_problem(check_python({**harness_gap, "transport": "rest"}), "blames the harness")
+
+
+class RepositoryFilesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.scenarios = read(SUITE_DIR / "scenarios.v1.json")
+        cls.suite = Suite(
+            cls.scenarios, read(SUITE_DIR / "sdks.v1.json", "sdks.schema.json")["sdks"],
+            read(SUITE_DIR / "gaps.v1.json", "gaps.schema.json")["gaps"])
+
+    def test_the_gap_list_is_valid(self):
+        self.assertEqual(list(gap_list_problems(self.suite, datetime.now(timezone.utc).date())), [])
+
+    def test_every_harness_limit_is_a_listed_gap(self):
+        limits = {(sdk, case.scenario["id"], case.transport) for sdk in SDKS
+                  for case in cases_for(self.suite, sdk) if not_provided(self.suite, sdk, case)}
+        listed = {(gap["sdk"], gap["scenario"], gap["transport"]) for gap in self.suite.gaps if gap["cause"] == "harness"}
+        self.assertEqual(listed, limits)
+
+    def test_every_supported_value_occurs_in_the_scenario_list(self):
+        values = {value for scenario in self.scenarios["scenarios"] for name in READ_PATH_PARAMETERS
+                  for value in scenario.get("parameters", {}).get(name, [])}
+        for sdk, support in self.suite.sdks.items():
+            with self.subTest(sdk=sdk):
+                self.assertLessEqual({value for paths in support["readPaths"].values() for value in paths}, values)
+                self.assertLessEqual(set(support["http2Transports"]), set(support["readPaths"]))
+
+    def test_every_supported_transport_has_a_combination(self):
+        for sdk, support in self.suite.sdks.items():
+            with self.subTest(sdk=sdk):
+                self.assertEqual({case.transport for case in cases_for(self.suite, sdk)}, set(support["readPaths"]))
+
+    def test_every_sdk_has_scenarios_to_run(self):
+        for sdk in SDKS:
+            self.assertTrue(any(is_required(case, "pr") for case in cases_for(self.suite, sdk)), sdk)
+
+    def run_checker(self, document, gaps=None):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = {name: Path(directory) / f"{name}.json" for name in ("results", "expected", "gaps")}
+            paths["results"].write_text(json.dumps(document), encoding="utf-8")
+            paths["expected"].write_text("{}", encoding="utf-8")
+            paths["gaps"].write_text(json.dumps({"gaps": gaps or []}), encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, SUITE_DIR / "check_results.py", paths["results"], "--sdk", "js", "--tier", "pr",
+                 "--expected", paths["expected"], "--gaps", paths["gaps"]], text=True, capture_output=True)
+
+    def test_the_command_fails_on_an_empty_run_and_on_a_malformed_file(self):
+        version = self.scenarios["version"]
+        empty = self.run_checker({"sdk": "js", "suiteVersion": version, "results": []})
+        self.assertEqual(empty.returncode, 1, empty.stderr)
+        self.assertIn("R01 on geoservices-rest with readPath=collect has no result", empty.stdout)
+        self.assertEqual(self.run_checker({"sdk": "js", "results": []}).returncode, 2)
+        self.assertEqual(self.run_checker(
+            {"sdk": "js", "suiteVersion": version, "results": []}, [gap(ticket="later")]).returncode, 2)
+
+    def test_the_command_passes_when_every_combination_is_covered(self):
+        today = datetime.now(timezone.utc).date()
+        gaps = [
+            gap(scenario=scenario, transport=transport, added=today.isoformat(),
+                expires=(today + timedelta(days=30)).isoformat())
+            for scenario, transport in sorted({(case.scenario["id"], case.transport) for case in cases_for(self.suite, "js")})]
+        result = self.run_checker({"sdk": "js", "suiteVersion": self.scenarios["version"], "results": []}, gaps)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

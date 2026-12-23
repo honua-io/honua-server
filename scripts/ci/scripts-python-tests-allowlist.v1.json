@@ -6,7 +6,6 @@
     "scripts/docker/test-day2-chaos-and-recovery.py": "CLI chaos harness, not a unit test suite (distinct from test_day2_chaos_and_recovery.py)."
   },
   "unwired_tests": {
-    "scripts/certification/test_verify_fixture_expansion_v2.py": "Blocked on FIX2-AUTH-04 owningCapabilityMaturity drift (honua-server#11589).",
     "scripts/ci/analyzer-baseline/test_capture.py": "Build-host test requiring compiled AnalyzerBaseline.dll path as argv[1]."
   }
 }

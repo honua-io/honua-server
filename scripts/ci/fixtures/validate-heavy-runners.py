@@ -15,7 +15,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 HEAVY_JOBS = {
     "format", "dotnet-foundation-family-tests", "runtime-proofs",
-    "mcp-certification", "mcp-llm-smoke", "postgres-compat",
+    "mcp-certification", "postgres-compat",
     "docker-build", "quickstart-console-smoke",
 }
 HOSTED_JOBS = {
