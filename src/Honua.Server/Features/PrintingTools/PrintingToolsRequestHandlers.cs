@@ -349,7 +349,7 @@ internal static partial class PrintingToolsRequestHandlers
             var service = serviceResult.Resource;
             var targetLayers = opLayer.ResolvedLayerId.HasValue
                 ? ResolveSinglePublication(snapshot, service.Metadata.Id, opLayer.ResolvedLayerId.Value)
-                : ServiceSublayersBottomFirst(snapshot, service.Metadata.Id, opLayer);
+                : ServiceSublayersBottomFirst(snapshot, service, opLayer, tenantId);
 
             foreach (var publication in targetLayers)
             {

@@ -72,6 +72,19 @@ public sealed class PrintWebMapLayerTests
         _queries.Select(query => query.StorageLayerId).Should().Equal(94_212, 94_211, 94_210);
     }
 
+    [UnitTheory]
+    [InlineData("")]
+    [InlineData(",\"visibleLayers\":[0,1]")]
+    [Protocol(TestProtocols.PrintingTools)]
+    public async Task Execute_LayersAlsoPublishedToStac_PrintsEachLayerOnce(string layerSelection)
+    {
+        var layers = new[] { new PrintLayer(0, 94_220) { InStac = true }, new PrintLayer(1, 94_221) { InStac = true } };
+
+        await ExecuteAsync(layers, $$"""{"url":"{{ServiceUrl}}"{{layerSelection}}}""");
+
+        _queries.Select(query => query.StorageLayerId).Should().Equal(94_221, 94_220);
+    }
+
     [UnitTest]
     [Protocol(TestProtocols.PrintingTools)]
     public async Task Execute_ServiceLevelLayerWithVisibleLayers_PrintsOnlyThoseSublayers()
@@ -267,17 +280,24 @@ public sealed class PrintWebMapLayerTests
                 StorageLayerId = layer.StorageLayerId,
                 Status = active
             })],
-            Publications = [.. layers.Select(layer => new MetadataV2Layer
-            {
-                Metadata = new MetadataV2ObjectMetadata { Id = $"pub-{layer.LayerIndex}", Name = $"pub-{layer.LayerIndex}" },
-                ServiceId = ServiceId,
-                ResourceId = $"res-{layer.LayerIndex}",
-                StorageBindingId = $"binding-{layer.LayerIndex}",
-                LayerIndex = layer.LayerIndex,
-                Status = active
-            })]
+            Publications =
+            [
+                .. layers.Select(layer => Publication(layer, "pub", MetadataV2LayerType.EsriFeatureLayer)),
+                .. layers.Where(layer => layer.InStac).Select(layer => Publication(layer, "pub-stac", MetadataV2LayerType.StacCollection))
+            ]
         }, "print-web-map-layers", DateTimeOffset.UnixEpoch);
     }
+
+    private static MetadataV2Layer Publication(PrintLayer layer, string idPrefix, MetadataV2LayerType type) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = $"{idPrefix}-{layer.LayerIndex}", Name = $"{idPrefix}-{layer.LayerIndex}" },
+        PublicationType = type,
+        ServiceId = ServiceId,
+        ResourceId = $"res-{layer.LayerIndex}",
+        StorageBindingId = $"binding-{layer.LayerIndex}",
+        LayerIndex = layer.LayerIndex,
+        Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active }
+    };
 
     private static MetadataV2Object Resource(PrintLayer layer, MetadataV2Status status) => new()
     {
@@ -298,5 +318,8 @@ public sealed class PrintWebMapLayerTests
         Status = status
     };
 
-    private sealed record PrintLayer(int LayerIndex, int StorageLayerId, string? DrawingInfo = null);
+    private sealed record PrintLayer(int LayerIndex, int StorageLayerId, string? DrawingInfo = null)
+    {
+        public bool InStac { get; init; }
+    }
 }

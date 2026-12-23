@@ -157,6 +157,30 @@ public static class MetadataV2GraphSnapshotExtensions
             : EmptyPublications;
     }
 
+    // Publishing a layer writes one publication per publication type under the same layer index, so anything that
+    // lists or draws the layers of a service goes through this. Hidden and withdrawn publications are dropped first,
+    // so they cannot stand in for a visible one; a layer published only as another type is still served.
+    public static IEnumerable<MetadataV2Layer> LayersServedThrough(
+        this MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service service,
+        string protocol,
+        string? tenantId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(service);
+        return snapshot.PublicationsForService(service.Metadata.Id)
+            .Where(publication => publication.LayerIndex.HasValue
+                && snapshot.IsRoutable(publication, protocol)
+                && MetadataV2TenantVisibility.IsVisibleToTenant(
+                    publication, snapshot.ResolveResource(publication), service, tenantId))
+            .GroupBy(static publication => publication.LayerIndex)
+            .Select(sameLayer => sameLayer
+                .OrderByDescending(publication => ServiceProtocols.IsPreferredPublicationType(protocol, publication.PublicationType))
+                .ThenByDescending(static publication => publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer)
+                .ThenBy(static publication => publication.Metadata.Id, StringComparer.Ordinal)
+                .First());
+    }
+
     public static MetadataV2Object? ResolveResource(
         this MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication)
     {

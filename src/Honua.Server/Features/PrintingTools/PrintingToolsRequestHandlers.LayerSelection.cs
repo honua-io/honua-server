@@ -17,14 +17,15 @@ internal static partial class PrintingToolsRequestHandlers
     // ones, in the order MapServer export paints them.
     private static MetadataV2Layer[] ServiceSublayersBottomFirst(
         MetadataV2GraphSnapshot snapshot,
-        string serviceId,
-        WebMapOperationalLayer opLayer)
+        MetadataV2Service service,
+        WebMapOperationalLayer opLayer,
+        string? tenantId)
     {
-        var shown = snapshot.Index.PublicationsByService[serviceId]
+        var shown = snapshot.LayersServedThrough(service, opLayer.ResolvedServiceType ?? ServiceProtocols.MapServer, tenantId)
             .Where(publication => opLayer.VisibleLayers is { } visibleLayers
                 ? publication.LayerIndex is int layerIndex && visibleLayers.Contains(layerIndex)
                 : ResolveResource(snapshot, publication)?.Display?.DefaultVisibility ?? true)
-            .OrderBy(publication => publication.LayerIndex ?? int.MaxValue)
+            .OrderBy(static publication => publication.LayerIndex)
             .ToArray();
         return MapServerPaintOrder.BottomFirst(shown);
     }
