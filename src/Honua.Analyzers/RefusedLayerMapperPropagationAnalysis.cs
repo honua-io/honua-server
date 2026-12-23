@@ -33,33 +33,35 @@ internal static class RefusedLayerMapperPropagationAnalysis
         var scope = new MapperPropagationScope(catchClause, exceptionSymbol, context);
         foreach (var node in catchClause.Block.DescendantNodes(IsStrictUnconditionalNode))
         {
-            if (node is not InvocationExpressionSyntax invocation)
-            {
-                continue;
-            }
-
-            var method = context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol as IMethodSymbol;
-            var isExceptionMapperMap = IsExceptionMapperMapMethod(method);
-            if (!isExceptionMapperMap && !IsDirectCanonicalMapperMethod(method))
-            {
-                continue;
-            }
-
-            if (!InvocationPassesSymbol(invocation, exceptionSymbol, context))
-            {
-                continue;
-            }
-
-            var propagated = isExceptionMapperMap
-                ? ExceptionMapperStatusCodeIsPropagated(in scope, invocation)
-                : DirectMapperResultIsReturned(in scope, invocation);
-            if (propagated)
+            if (node is InvocationExpressionSyntax invocation
+                && InvocationPropagatesCanonicalMapper(in scope, invocation))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool InvocationPropagatesCanonicalMapper(
+        in MapperPropagationScope scope,
+        InvocationExpressionSyntax invocation)
+    {
+        var method = scope.Context.SemanticModel.GetSymbolInfo(invocation, scope.Context.CancellationToken).Symbol as IMethodSymbol;
+        var isExceptionMapperMap = IsExceptionMapperMapMethod(method);
+        if (!isExceptionMapperMap && !IsDirectCanonicalMapperMethod(method))
+        {
+            return false;
+        }
+
+        if (!InvocationPassesSymbol(invocation, scope.ExceptionSymbol, scope.Context))
+        {
+            return false;
+        }
+
+        return isExceptionMapperMap
+            ? ExceptionMapperStatusCodeIsPropagated(in scope, invocation)
+            : DirectMapperResultIsReturned(in scope, invocation);
     }
 
     public static bool IsIResultExecuteAsync(InvocationExpressionSyntax call, SyntaxNodeAnalysisContext context)
@@ -201,7 +203,8 @@ internal static class RefusedLayerMapperPropagationAnalysis
         var unwrappedParent = GetParentSkippingTransparentWrappers(invocation);
         if (unwrappedParent is ReturnStatementSyntax returnStmt)
         {
-            var bypass = new BypassCheckScope(scope, returnStmt, null, MapperReturnKind.Direct);
+            var target = new BypassTarget(returnStmt, null, MapperReturnKind.Direct);
+            var bypass = new BypassCheckScope(in scope, in target);
             return !RefusedLayerMapperBypassAnalysis.HasBypassErrorResponse(in bypass);
         }
 
@@ -215,7 +218,8 @@ internal static class RefusedLayerMapperPropagationAnalysis
                 return false;
             }
 
-            var bypass = new BypassCheckScope(scope, consumer, local, MapperReturnKind.Direct);
+            var target = new BypassTarget(consumer, local, MapperReturnKind.Direct);
+            var bypass = new BypassCheckScope(in scope, in target);
             return !RefusedLayerMapperBypassAnalysis.HasBypassErrorResponse(in bypass);
         }
 
@@ -226,12 +230,11 @@ internal static class RefusedLayerMapperPropagationAnalysis
         in MapperPropagationScope scope,
         InvocationExpressionSyntax invocation)
     {
-        if (RefusedLayerMapperStatusAnalysis.IsDirectStatusCodeAccessInReturnOrThrow(
-                invocation,
-                scope.Context,
-                out var directConsumer))
+        var directConsumer = RefusedLayerMapperStatusAnalysis.FindDirectStatusCodeConsumer(invocation, scope.Context);
+        if (directConsumer is not null)
         {
-            var bypass = new BypassCheckScope(scope, directConsumer, null, MapperReturnKind.MappedStatusCode);
+            var target = new BypassTarget(directConsumer, null, MapperReturnKind.MappedStatusCode);
+            var bypass = new BypassCheckScope(in scope, in target);
             return !RefusedLayerMapperBypassAnalysis.HasBypassErrorResponse(in bypass);
         }
 
@@ -246,7 +249,8 @@ internal static class RefusedLayerMapperPropagationAnalysis
                 return false;
             }
 
-            var bypass = new BypassCheckScope(scope, consumer, mappedLocal, MapperReturnKind.MappedStatusCode);
+            var target = new BypassTarget(consumer, mappedLocal, MapperReturnKind.MappedStatusCode);
+            var bypass = new BypassCheckScope(in scope, in target);
             return !RefusedLayerMapperBypassAnalysis.HasBypassErrorResponse(in bypass);
         }
 
@@ -312,10 +316,13 @@ internal static class RefusedLayerMapperPropagationAnalysis
             }
 
             if (node is ThrowStatementSyntax { Expression: { } thrownExpr } throwStmt
-                && RefusedLayerBroadCatchAnalysis.IsRpcExceptionExpression(thrownExpr, context)
-                && RefusedLayerMapperStatusAnalysis.ExpressionPropagatesStatusCodeToRpcException(thrownExpr, local, throwStmt, context))
+                && RefusedLayerBroadCatchAnalysis.IsRpcExceptionExpression(thrownExpr, context))
             {
-                return throwStmt;
+                var check = new RefusedLayerMapperStatusAnalysis.RpcStatusCodeCheck(thrownExpr, local, throwStmt);
+                if (RefusedLayerMapperStatusAnalysis.ExpressionPropagatesStatusCodeToRpcException(in check, context))
+                {
+                    return throwStmt;
+                }
             }
         }
 
@@ -345,20 +352,33 @@ internal static class RefusedLayerMapperPropagationAnalysis
         public SyntaxNodeAnalysisContext Context { get; }
     }
 
-    internal readonly struct BypassCheckScope
+    internal readonly struct BypassTarget
     {
-        public BypassCheckScope(
-            in MapperPropagationScope propagation,
+        public BypassTarget(
             StatementSyntax allowedConsumer,
             ILocalSymbol? local,
             MapperReturnKind returnKind)
         {
-            CatchClause = propagation.CatchClause;
             AllowedConsumer = allowedConsumer;
             Local = local;
+            ReturnKind = returnKind;
+        }
+
+        public StatementSyntax AllowedConsumer { get; }
+        public ILocalSymbol? Local { get; }
+        public MapperReturnKind ReturnKind { get; }
+    }
+
+    internal readonly struct BypassCheckScope
+    {
+        public BypassCheckScope(in MapperPropagationScope propagation, in BypassTarget target)
+        {
+            CatchClause = propagation.CatchClause;
+            AllowedConsumer = target.AllowedConsumer;
+            Local = target.Local;
             ExceptionSymbol = propagation.ExceptionSymbol;
             Context = propagation.Context;
-            ReturnKind = returnKind;
+            ReturnKind = target.ReturnKind;
         }
 
         public CatchClauseSyntax CatchClause { get; }

@@ -15,83 +15,33 @@ internal static class RefusedLayerMapperBypassAnalysis
         BlockSyntax block,
         ILocalSymbol local,
         SyntaxNodeAnalysisContext context)
-    {
-        foreach (var node in block.DescendantNodes())
+        => block.DescendantNodes().Any(node => IsMutationOrAliasNode(node, local, context));
+
+    private static bool IsMutationOrAliasNode(
+        SyntaxNode node,
+        ILocalSymbol local,
+        SyntaxNodeAnalysisContext context)
+        => node switch
         {
-            if (node is AssignmentExpressionSyntax assignment
-                && TargetReferencesSymbol(assignment.Left, local, context))
-            {
-                return true;
-            }
-
-            if (node is PrefixUnaryExpressionSyntax prefix
-                && (prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(SyntaxKind.PreDecrementExpression))
-                && TargetReferencesSymbol(prefix.Operand, local, context))
-            {
-                return true;
-            }
-
-            if (node is PostfixUnaryExpressionSyntax postfix
-                && (postfix.IsKind(SyntaxKind.PostIncrementExpression) || postfix.IsKind(SyntaxKind.PostDecrementExpression))
-                && TargetReferencesSymbol(postfix.Operand, local, context))
-            {
-                return true;
-            }
-
-            if (node is ArgumentSyntax argument
-                && !argument.RefKindKeyword.IsKind(SyntaxKind.None)
-                && !argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword)
-                && TargetReferencesSymbol(argument.Expression, local, context))
-            {
-                return true;
-            }
-
-            if (node is RefExpressionSyntax refExpr
-                && TargetReferencesSymbol(refExpr.Expression, local, context))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+            AssignmentExpressionSyntax assignment => TargetReferencesSymbol(assignment.Left, local, context),
+            PrefixUnaryExpressionSyntax prefix => (prefix.IsKind(SyntaxKind.PreIncrementExpression)
+                                                   || prefix.IsKind(SyntaxKind.PreDecrementExpression))
+                                                  && TargetReferencesSymbol(prefix.Operand, local, context),
+            PostfixUnaryExpressionSyntax postfix => (postfix.IsKind(SyntaxKind.PostIncrementExpression)
+                                                     || postfix.IsKind(SyntaxKind.PostDecrementExpression))
+                                                    && TargetReferencesSymbol(postfix.Operand, local, context),
+            ArgumentSyntax argument => !argument.RefKindKeyword.IsKind(SyntaxKind.None)
+                                       && !argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword)
+                                       && TargetReferencesSymbol(argument.Expression, local, context),
+            RefExpressionSyntax refExpr => TargetReferencesSymbol(refExpr.Expression, local, context),
+            _ => false,
+        };
 
     public static bool HasBypassErrorResponse(in RefusedLayerMapperPropagationAnalysis.BypassCheckScope scope)
     {
         foreach (var node in scope.CatchClause.Block.DescendantNodes(RefusedLayerSyntaxHelpers.IsSameFunctionBody))
         {
-            if (node == scope.AllowedConsumer)
-            {
-                continue;
-            }
-
-            if (node is ReturnStatementSyntax returnStmt)
-            {
-                if (IsBypassReturnStatement(in scope, returnStmt))
-                {
-                    return true;
-                }
-
-                continue;
-            }
-
-            if (node is ThrowStatementSyntax throwStmt)
-            {
-                if (IsBypassThrowStatement(in scope, throwStmt))
-                {
-                    return true;
-                }
-
-                continue;
-            }
-
-            if (node is InvocationExpressionSyntax call
-                && IsBypassExecuteAsyncInvocation(in scope, call))
-            {
-                return true;
-            }
-
-            if (IsBypassJumpOrStatusWrite(node, scope.CatchClause.Block, scope.Context))
+            if (node != scope.AllowedConsumer && IsBypassNode(in scope, node))
             {
                 return true;
             }
@@ -99,6 +49,17 @@ internal static class RefusedLayerMapperBypassAnalysis
 
         return false;
     }
+
+    private static bool IsBypassNode(
+        in RefusedLayerMapperPropagationAnalysis.BypassCheckScope scope,
+        SyntaxNode node)
+        => node switch
+        {
+            ReturnStatementSyntax returnStmt => IsBypassReturnStatement(in scope, returnStmt),
+            ThrowStatementSyntax throwStmt => IsBypassThrowStatement(in scope, throwStmt),
+            InvocationExpressionSyntax call => IsBypassExecuteAsyncInvocation(in scope, call),
+            _ => IsBypassJumpOrStatusWrite(node, scope.CatchClause.Block, scope.Context),
+        };
 
     private static bool IsBypassExecuteAsyncInvocation(
         in RefusedLayerMapperPropagationAnalysis.BypassCheckScope scope,
@@ -161,13 +122,14 @@ internal static class RefusedLayerMapperBypassAnalysis
             return false;
         }
 
-        return !(scope.ReturnKind == RefusedLayerMapperPropagationAnalysis.MapperReturnKind.MappedStatusCode
-            && scope.Local is not null
-            && RefusedLayerMapperStatusAnalysis.ExpressionPropagatesStatusCodeToRpcException(
-                throwStmt.Expression,
-                scope.Local,
-                throwStmt,
-                scope.Context));
+        if (scope.ReturnKind != RefusedLayerMapperPropagationAnalysis.MapperReturnKind.MappedStatusCode
+            || scope.Local is null)
+        {
+            return true;
+        }
+
+        var check = new RefusedLayerMapperStatusAnalysis.RpcStatusCodeCheck(throwStmt.Expression, scope.Local, throwStmt);
+        return !RefusedLayerMapperStatusAnalysis.ExpressionPropagatesStatusCodeToRpcException(in check, scope.Context);
     }
 
     private static bool IsBypassJumpOrStatusWrite(

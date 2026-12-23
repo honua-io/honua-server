@@ -13,12 +13,35 @@ namespace Honua.Analyzers;
 
 internal static class RefusedLayerMapperStatusAnalysis
 {
-    public static bool IsDirectStatusCodeAccessInReturnOrThrow(
+    public static StatementSyntax? FindDirectStatusCodeConsumer(
         InvocationExpressionSyntax invocation,
-        SyntaxNodeAnalysisContext context,
-        out StatementSyntax consumer)
+        SyntaxNodeAnalysisContext context)
     {
-        consumer = null!;
+        var memberAccess = GetDirectStatusCodeMemberAccess(invocation);
+        if (memberAccess is null)
+        {
+            return null;
+        }
+
+        var statement = FindEnclosingStatementIfUnconditional(memberAccess.Parent);
+        if (statement is ReturnStatementSyntax { Expression: { } returnExpr } returnStmt
+            && IsStatusCodePropagatedToResponse(returnExpr, memberAccess, context))
+        {
+            return returnStmt;
+        }
+
+        if (statement is ThrowStatementSyntax { Expression: { } thrown } throwStmt
+            && RefusedLayerBroadCatchAnalysis.IsRpcExceptionExpression(thrown, context)
+            && IsStatusCodePropagatedToRpcException(thrown, memberAccess, context))
+        {
+            return throwStmt;
+        }
+
+        return null;
+    }
+
+    private static MemberAccessExpressionSyntax? GetDirectStatusCodeMemberAccess(InvocationExpressionSyntax invocation)
+    {
         var parent = invocation.Parent;
         while (parent is ParenthesizedExpressionSyntax
                || (parent is PostfixUnaryExpressionSyntax postfix
@@ -27,39 +50,26 @@ internal static class RefusedLayerMapperStatusAnalysis
             parent = parent.Parent;
         }
 
-        if (parent is not MemberAccessExpressionSyntax memberAccess
-            || !string.Equals(memberAccess.Name.Identifier.Text, "StatusCode", StringComparison.Ordinal))
-        {
-            return false;
-        }
+        return parent is MemberAccessExpressionSyntax memberAccess
+               && string.Equals(memberAccess.Name.Identifier.Text, "StatusCode", StringComparison.Ordinal)
+            ? memberAccess
+            : null;
+    }
 
-        var current = memberAccess.Parent;
+    private static StatementSyntax? FindEnclosingStatementIfUnconditional(SyntaxNode? node)
+    {
+        var current = node;
         while (current is not null and not StatementSyntax)
         {
             if (!RefusedLayerMapperPropagationAnalysis.IsStrictUnconditionalNode(current))
             {
-                return false;
+                return null;
             }
 
             current = current.Parent;
         }
 
-        if (current is ReturnStatementSyntax { Expression: { } returnExpr } returnStmt
-            && IsStatusCodePropagatedToResponse(returnExpr, memberAccess, context))
-        {
-            consumer = returnStmt;
-            return true;
-        }
-
-        if (current is ThrowStatementSyntax { Expression: { } thrown } throwStmt
-            && RefusedLayerBroadCatchAnalysis.IsRpcExceptionExpression(thrown, context)
-            && IsStatusCodePropagatedToRpcException(thrown, memberAccess, context))
-        {
-            consumer = throwStmt;
-            return true;
-        }
-
-        return false;
+        return current as StatementSyntax;
     }
 
     public static bool ExpressionPropagatesStatusCode(
@@ -68,7 +78,8 @@ internal static class RefusedLayerMapperStatusAnalysis
         SyntaxNodeAnalysisContext context)
     {
         var statement = expression.FirstAncestorOrSelf<StatementSyntax>();
-        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(expression, local, statement, context))
+        var query = new StatusCodeQuery(expression, local, statement);
+        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(in query, context))
         {
             if (IsStatusCodePropagatedToResponse(expression, statusAccess, context))
             {
@@ -80,14 +91,13 @@ internal static class RefusedLayerMapperStatusAnalysis
     }
 
     public static bool ExpressionPropagatesStatusCodeToRpcException(
-        ExpressionSyntax thrownExpression,
-        ILocalSymbol local,
-        StatementSyntax consumerStatement,
+        in RpcStatusCodeCheck check,
         SyntaxNodeAnalysisContext context)
     {
-        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(thrownExpression, local, consumerStatement, context))
+        var query = new StatusCodeQuery(check.ThrownExpression, check.Local, check.ConsumerStatement);
+        foreach (var statusAccess in FindUnconditionalStatusCodeAccesses(in query, context))
         {
-            if (IsStatusCodePropagatedToRpcException(thrownExpression, statusAccess, context))
+            if (IsStatusCodePropagatedToRpcException(check.ThrownExpression, statusAccess, context))
             {
                 return true;
             }
@@ -158,42 +168,43 @@ internal static class RefusedLayerMapperStatusAnalysis
     }
 
     private static IEnumerable<MemberAccessExpressionSyntax> FindUnconditionalStatusCodeAccesses(
-        ExpressionSyntax expression,
-        ILocalSymbol local,
-        StatementSyntax? consumerStatement,
+        in StatusCodeQuery query,
         SyntaxNodeAnalysisContext context)
     {
-        foreach (var memberAccess in expression
+        foreach (var memberAccess in query.Expression
                      .DescendantNodesAndSelf(RefusedLayerMapperPropagationAnalysis.IsStrictUnconditionalNode)
                      .OfType<MemberAccessExpressionSyntax>())
         {
             if (!string.Equals(memberAccess.Name.Identifier.Text, "StatusCode", StringComparison.Ordinal)
                 || !RefusedLayerMapperPropagationAnalysis.IsIdentifierForSymbol(
                     RefusedLayerMapperPropagationAnalysis.UnwrapTransparentWrappers(memberAccess.Expression),
-                    local,
+                    query.Local,
                     context))
             {
                 continue;
             }
 
-            var current = memberAccess.Parent;
-            var unconditional = true;
-            while (current is not null && current != consumerStatement)
-            {
-                if (!RefusedLayerMapperPropagationAnalysis.IsStrictUnconditionalNode(current))
-                {
-                    unconditional = false;
-                    break;
-                }
-
-                current = current.Parent;
-            }
-
-            if (unconditional)
+            if (IsUnconditionalWithinStatement(memberAccess.Parent, query.ConsumerStatement))
             {
                 yield return memberAccess;
             }
         }
+    }
+
+    private static bool IsUnconditionalWithinStatement(SyntaxNode? start, StatementSyntax? consumerStatement)
+    {
+        var current = start;
+        while (current is not null && current != consumerStatement)
+        {
+            if (!RefusedLayerMapperPropagationAnalysis.IsStrictUnconditionalNode(current))
+            {
+                return false;
+            }
+
+            current = current.Parent;
+        }
+
+        return true;
     }
 
     private static bool IsStatusCodePropagatedToResponse(
@@ -201,12 +212,8 @@ internal static class RefusedLayerMapperStatusAnalysis
         MemberAccessExpressionSyntax statusAccess,
         SyntaxNodeAnalysisContext context)
     {
-        if (RefusedLayerMapperPropagationAnalysis.UnwrapTransparentWrappers(rootExpression) is not InvocationExpressionSyntax invocation)
-        {
-            return false;
-        }
-
-        if (context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol method)
+        if (RefusedLayerMapperPropagationAnalysis.UnwrapTransparentWrappers(rootExpression) is not InvocationExpressionSyntax invocation
+            || context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol method)
         {
             return false;
         }
@@ -215,17 +222,7 @@ internal static class RefusedLayerMapperStatusAnalysis
         for (var i = 0; i < invocation.ArgumentList.Arguments.Count; i++)
         {
             var arg = invocation.ArgumentList.Arguments[i];
-            IParameterSymbol? param = arg.NameColon is not null
-                ? method.Parameters.FirstOrDefault(p => string.Equals(p.Name, arg.NameColon.Name.Identifier.Text, StringComparison.Ordinal))
-                : (i < method.Parameters.Length ? method.Parameters[i] : null);
-            if (param is null)
-            {
-                continue;
-            }
-
-            var isStatusParam = string.Equals(param.Name, "statusCode", StringComparison.OrdinalIgnoreCase)
-                || (string.Equals(method.Name, "StatusCode", StringComparison.Ordinal) && param.Ordinal == 0);
-            if (!isStatusParam)
+            if (!IsStatusCodeParameter(method, arg, i))
             {
                 continue;
             }
@@ -240,5 +237,49 @@ internal static class RefusedLayerMapperStatusAnalysis
         }
 
         return hasStatusCodeArg;
+    }
+
+    private static bool IsStatusCodeParameter(IMethodSymbol method, ArgumentSyntax arg, int index)
+    {
+        var param = arg.NameColon is not null
+            ? method.Parameters.FirstOrDefault(p => string.Equals(p.Name, arg.NameColon.Name.Identifier.Text, StringComparison.Ordinal))
+            : (index < method.Parameters.Length ? method.Parameters[index] : null);
+        return param is not null
+            && (string.Equals(param.Name, "statusCode", StringComparison.OrdinalIgnoreCase)
+                || (string.Equals(method.Name, "StatusCode", StringComparison.Ordinal) && param.Ordinal == 0));
+    }
+
+    internal readonly struct RpcStatusCodeCheck
+    {
+        public RpcStatusCodeCheck(
+            ExpressionSyntax thrownExpression,
+            ILocalSymbol local,
+            StatementSyntax consumerStatement)
+        {
+            ThrownExpression = thrownExpression;
+            Local = local;
+            ConsumerStatement = consumerStatement;
+        }
+
+        public ExpressionSyntax ThrownExpression { get; }
+        public ILocalSymbol Local { get; }
+        public StatementSyntax ConsumerStatement { get; }
+    }
+
+    private readonly struct StatusCodeQuery
+    {
+        public StatusCodeQuery(
+            ExpressionSyntax expression,
+            ILocalSymbol local,
+            StatementSyntax? consumerStatement)
+        {
+            Expression = expression;
+            Local = local;
+            ConsumerStatement = consumerStatement;
+        }
+
+        public ExpressionSyntax Expression { get; }
+        public ILocalSymbol Local { get; }
+        public StatementSyntax? ConsumerStatement { get; }
     }
 }
