@@ -39,4 +39,7 @@ public sealed record OgcApiFeaturesImportRequest
     public double[]? Bbox { get; init; }
 
     public string? Datetime { get; init; }
+
+    // Lets a collection whose service address changed continue the table that holds its earlier rows.
+    public bool AcceptMovedSource { get; init; }
 }

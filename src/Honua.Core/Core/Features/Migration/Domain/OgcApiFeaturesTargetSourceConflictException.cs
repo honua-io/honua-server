@@ -9,5 +9,5 @@ public sealed class OgcApiFeaturesTargetSourceConflictException(string schema, s
     public const string Code = OgcApiFeaturesImportErrorCodes.TargetSourceConflict;
 
     public static string CreateSafeMessage(string target)
-        => $"Target table '{target}' already contains features imported from a different OGC API Features source. Choose a distinct targetTable.";
+        => $"Target table '{target}' already contains features imported from a different source. Choose a distinct targetTable, or set acceptMovedSource=true if the same collection has moved to a new address.";
 }

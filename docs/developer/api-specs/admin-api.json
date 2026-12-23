@@ -8441,7 +8441,7 @@
             }
           },
           "409": {
-            "description": "Importer ownership conflict. Choose a new target or explicitly adopt a verified legacy import.",
+            "description": "Importer ownership conflict. Choose a new target or explicitly adopt a verified legacy import. Also returned when the table already holds rows from a different source (errorCode ogc_api_features.target_source_conflict, import result document).",
             "content": {
               "application/json": {
                 "schema": {
@@ -41326,6 +41326,12 @@
             "type": "string",
             "nullable": true,
             "description": "RFC 3339 instant or interval forwarded as datetime=. Must be non-empty when supplied."
+          },
+          "acceptMovedSource": {
+            "type": "boolean",
+            "nullable": true,
+            "default": false,
+            "description": "Set to true when the same collection has moved to a new service address, so this import continues the table that holds its earlier rows. Without it, a table that already holds rows from another address is refused with 409."
           }
         }
       },
@@ -41351,7 +41357,8 @@
           },
           "featuresImported": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Distinct source features this run stored, including those stored before a failure. A feature the source repeats counts once."
           },
           "featuresSkipped": {
             "type": "integer",
@@ -41383,7 +41390,8 @@
               "ogc_api_features.timeout",
               "ogc_api_features.invalid_filter",
               "ogc_api_features.invalid_bbox",
-              "ogc_api_features.invalid_datetime"
+              "ogc_api_features.invalid_datetime",
+              "ogc_api_features.target_source_conflict"
             ]
           },
           "warnings": {
