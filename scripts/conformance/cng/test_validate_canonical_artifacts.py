@@ -706,6 +706,65 @@ class CanonicalArtifactEvidenceTests(unittest.TestCase):
         self.assertIn("'lane'", group)
         self.assertIn("'selftest'", group)
 
+    def test_candidate_mode_fixture_revision_binds_source_sha(self):
+        workflow = (SCRIPT.parents[3] / ".github" / "workflows" / "cng-conformance.yml").read_text(
+            encoding="utf-8"
+        )
+        harness = (SCRIPT.parent / "run-cng-conformance.sh").read_text(encoding="utf-8")
+        self.assertIn('--fixture-revision "docker/cng/seed.sql@$source_sha"', workflow)
+        self.assertNotIn('--fixture-revision "docker/cng/seed.sql@$harness_sha"', workflow)
+        self.assertIn('CNG_SEED_FILE="${HONUA_CNG_SOURCE_ROOT:-$REPO_ROOT}/docker/cng/seed.sql"', harness)
+
+        import cng_receipts
+        candidate_sha = "1" * 40
+        harness_sha = "2" * 40
+        digest = "sha256:" + "3" * 64
+        cut_at = "2026-12-21T00:00:00Z"
+        identity = ("geoparquet", "feature-read", "GDAL")
+        assignment = MODULE.GOVERNED_ASSIGNMENTS[identity]
+        row = {
+            "capability_key": assignment.capability_key,
+            "surface": identity[0],
+            "operation": identity[1],
+            "canonical_client": identity[2],
+            "client_version": assignment.version,
+            "client_lane": assignment.lane,
+            "deployment_target": cng_receipts.DEPLOYMENT_TARGET,
+            "fixture_revision": "docker/cng/seed.sql@{source_sha}",
+            "contract_revision": assignment.contract_revision,
+            "auth_policy_revision": cng_receipts.AUTH_POLICY_REVISION,
+            "scenario_facets": list(assignment.facets),
+            "maturity": "ga",
+            "required_tier": "ga",
+        }
+        envelope = {
+            "schema": "honua.protocol-producer-context/v1",
+            "requirements_revision": "rev-1",
+            "producer": cng_receipts.PRODUCER,
+            "producer_source_sha": harness_sha,
+            "candidate": {"source_sha": candidate_sha, "image_digest": digest, "cut_at": cut_at},
+            "requirements": [row],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = Path(tmp) / "ctx.json"
+            ctx.write_text(json.dumps(envelope), encoding="utf-8")
+            matched = cng_receipts.load_requirements(
+                ctx,
+                cng_receipts.Candidate(
+                    candidate_sha, harness_sha, digest, cut_at, f"docker/cng/seed.sql@{candidate_sha}"
+                ),
+                MODULE.GOVERNED_ASSIGNMENTS,
+            )
+            self.assertIn(identity, matched)
+            with self.assertRaises(ValueError):
+                cng_receipts.load_requirements(
+                    ctx,
+                    cng_receipts.Candidate(
+                        candidate_sha, harness_sha, digest, cut_at, f"docker/cng/seed.sql@{harness_sha}"
+                    ),
+                    MODULE.GOVERNED_ASSIGNMENTS,
+                )
+
 
 # The exact `geo` metadata `GeoParquetFeatureWriter.BuildGeoParquetMetadata` emits for a
 # point layer served as EPSG:4326: no `crs` field (the GeoParquet default is OGC:CRS84)

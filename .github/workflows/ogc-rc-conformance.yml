@@ -85,6 +85,8 @@ jobs:
       source_sha: ${{ inputs.source_sha }}
   ogc-maps-conformance:
     uses: ./.github/workflows/ogc-maps-conformance.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
   ogc-api-building-block-conformance:
     uses: ./.github/workflows/ogc-api-building-block-conformance.yml
     with:

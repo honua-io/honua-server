@@ -64,7 +64,39 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture publish-authorization "${PYTHON_BIN}" scripts/ci/check-publish-authorization.py
   run_fixture trivy-release-gate "${PYTHON_BIN}" scripts/ci/trivy-release-gate.test.py
   run_fixture hygiene-cancellation "${PYTHON_BIN}" scripts/ci/fixtures/test-repo-hygiene-cancellation.py
+  run_fixture cert-verify-fixture-manifest "${PYTHON_BIN}" scripts/certification/test_verify_fixture_manifest.py
+  run_fixture cert-verify-terminal-error-receipts "${PYTHON_BIN}" scripts/certification/test_verify_terminal_error_receipts.py
+  run_fixture ci-cut-rootfs-retry "${PYTHON_BIN}" scripts/ci/cut-rootfs-retry.test.py
+  run_fixture ci-fixture-agent-notes "${PYTHON_BIN}" scripts/ci/fixtures/generate_agent_notes.py
+  run_fixture ci-fixture-agent-notes-tests "${PYTHON_BIN}" scripts/ci/fixtures/generate_agent_notes.py --test
+  run_fixture ci-fixture-capability-crosswalk "${PYTHON_BIN}" scripts/ci/fixtures/validate-capability-crosswalk-and-fixtures.py
+  run_fixture ci-fixture-capability-crosswalk-tests "${PYTHON_BIN}" scripts/ci/fixtures/validate-capability-crosswalk-and-fixtures.py --test
+  run_fixture ci-fixture-mcp-answer-provenance "${PYTHON_BIN}" scripts/ci/fixtures/validate_mcp_answer_provenance.py
+  run_fixture ci-fixture-mcp-answer-provenance-tests "${PYTHON_BIN}" scripts/ci/fixtures/validate_mcp_answer_provenance.py --test
+  run_fixture ci-fixture-open311-spec "${PYTHON_BIN}" scripts/ci/fixtures/validate_open311_spec.py
+  run_fixture ci-fixture-open311-spec-tests "${PYTHON_BIN}" scripts/ci/fixtures/validate_open311_spec.py --test
+  run_fixture ci-fixture-zarr-plan-explain "${PYTHON_BIN}" scripts/ci/fixtures/validate_zarr_plan_explain.py
+  run_fixture ci-fixture-zarr-plan-explain-tests "${PYTHON_BIN}" scripts/ci/fixtures/validate_zarr_plan_explain.py --test
+  run_fixture ci-generate-capability-concepts "${PYTHON_BIN}" scripts/ci/generate-capability-concepts.test.py
+  run_fixture ci-gp-kind-lifecycle-matrix "${PYTHON_BIN}" scripts/ci/gp-kind-lifecycle-matrix.test.py
+  run_fixture ci-review-paths "${PYTHON_BIN}" scripts/ci/review_paths.test.py
+  run_fixture ci-multi-project-shard "${PYTHON_BIN}" scripts/ci/test-multi-project-shard.py
+  run_fixture ci-shard-projects "${PYTHON_BIN}" scripts/ci/test-shard-projects.py
+  run_fixture ci-summarize-arm64-gc-benchmark "${PYTHON_BIN}" scripts/ci/test-summarize-arm64-gc-benchmark.py
+  run_fixture ci-aot-container-fixture "${PYTHON_BIN}" -m unittest discover -s scripts/ci -p 'test_aot_container_fixture.py' -v
+  run_fixture ci-gp-devkit-publication "${PYTHON_BIN}" scripts/ci/test_gp_devkit_publication.py
+  run_fixture ci-run-aot-soak "${PYTHON_BIN}" scripts/ci/test_run_aot_soak.py
+  run_fixture ci-verify-aot-runtime-parity "${PYTHON_BIN}" scripts/ci/test_verify_aot_runtime_parity.py
+  run_fixture ci-check-retired-terms "${PYTHON_BIN}" -m unittest discover -s scripts/ci/tests -p 'test_check_retired_terms.py' -v
+  run_fixture conformance-edr-diagnostic "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/edr/tests -p 'test_edr_diagnostic.py' -v
+  run_fixture conformance-geozarr-profile "${PYTHON_BIN}" -m unittest discover -s scripts/conformance/geozarr -p 'test_validate_geozarr_profile.py' -v
+  run_fixture docker-day2-chaos-and-recovery "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_day2_chaos_and_recovery.py' -v
+  run_fixture docker-deterministic-aot-failure "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_is_deterministic_aot_failure.py' -v
+  run_fixture docker-production-compose "${PYTHON_BIN}" -m unittest discover -s scripts/docker -p 'test_production_compose.py' -v
+  run_fixture evals-operator-doctor "${PYTHON_BIN}" -m unittest discover -s scripts/evals -p 'test_operator_doctor_eval.py' -v
 fi
+
+run_fixture cite-wps20-provenance-policy bash scripts/conformance/cite/tests/test-wps20-runner-provenance-policy.sh
 
 run_fixture normalization-consumer-admission node --test scripts/ci/admit-normalization-consumer.test.js scripts/ci/cancel-older-normalization-consumers.test.js
 run_fixture heavy-shutdown-retry node --test scripts/ci/heavy-shutdown-retry.test.js

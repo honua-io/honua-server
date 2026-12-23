@@ -44,7 +44,7 @@ CNG_COMPOSE_ARGS=(-f "$CNG_COMPOSE_FILE")
 if [[ "${HONUA_CNG_DERIVED_ZARR:-false}" == "true" ]]; then
     CNG_COMPOSE_ARGS+=(-f docker/cng/derived-zarr.yml)
 fi
-CNG_SEED_FILE="docker/cng/seed.sql"
+CNG_SEED_FILE="${HONUA_CNG_SOURCE_ROOT:-$REPO_ROOT}/docker/cng/seed.sql"
 RESULTS_DIR="${CNG_RESULTS_DIR:-cng-results}"
 ARTIFACTS_DIR="$RESULTS_DIR/artifacts"
 SUMMARY_FILE="$RESULTS_DIR/cng-summary.md"
