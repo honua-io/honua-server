@@ -50,6 +50,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             var (entries, nextIfdOffset) = await ReadIfdAsync(source, currentOffset, cancellationToken).ConfigureAwait(false);
             if (IsInternalMaskIfd(entries))
             {
+                await AttachMaskAsync(source, (entries, overviewLevels), cancellationToken).ConfigureAwait(false);
                 currentOffset = nextIfdOffset;
                 continue;
             }
@@ -98,6 +99,33 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         return false;
     }
 
+    // A mask belongs to the image of the same size and tile layout, wherever the file lists it.
+    private static async Task AttachMaskAsync(
+        HeaderSliceReader source,
+        (IfdEntry[] Entries, List<CogOverviewLevel> Levels) target,
+        CancellationToken cancellationToken)
+    {
+        var mask = new IfdLevelState();
+        foreach (var entry in target.Entries)
+        {
+            ApplyLevelScalarEntry(entry, mask);
+        }
+
+        var index = target.Levels.FindIndex(level => level.Mask is null
+            && (level.Width, level.Height) == (mask.Width, mask.Height)
+            && (level.TileWidth, level.TileHeight) == (mask.TileWidth, mask.TileHeight));
+        if (index < 0)
+        {
+            return;
+        }
+
+        var (offsets, byteCounts) = await ReadTileIndexAsync(source, mask, cancellationToken).ConfigureAwait(false);
+        target.Levels[index] = target.Levels[index] with
+        {
+            Mask = new CogLevelMask(offsets, byteCounts, TiffConstants.GetCompressionName(mask.Compression)),
+        };
+    }
+
     private static async Task<CogOverviewLevel> ParseLevelAsync(
         HeaderSliceReader source,
         LevelParseContext context,
@@ -132,7 +160,12 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             tileOffsets,
             tileByteCounts,
             levelState.JpegTables,
-            levelState.Predictor);
+            levelState.Predictor)
+        {
+            TileWidth = levelState.TileWidth,
+            TileHeight = levelState.TileHeight,
+            Compression = TiffConstants.GetCompressionName(levelState.Compression),
+        };
     }
 
     private static async Task ApplyOverviewLevelEntryAsync(

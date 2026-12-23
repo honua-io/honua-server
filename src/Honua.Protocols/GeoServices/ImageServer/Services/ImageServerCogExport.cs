@@ -29,8 +29,8 @@ internal sealed record ImageServerCogExportRequest(ImageServerCogLayer Layer, Ex
 internal sealed record ImageServerCogExportResult(RasterResult? Image, IResult? Refusal);
 
 // Composes exportImage from the same pinned, decoded tiles the tile route serves, so a dynamic
-// ImageryLayer draws a COG-only layer. The tile route serves EPSG:3857 COGs aligned to the
-// GoogleMapsCompatible grid; each COG is read at its overview whose zoom is closest to (and not
+// ImageryLayer draws a COG-only layer. Only EPSG:3857 COGs aligned to the GoogleMapsCompatible
+// grid take part; each COG is read at its overview whose zoom is closest to (and not
 // coarser than) the requested resolution, over the part of the canvas it covers, and resampled.
 internal static class ImageServerCogExport
 {
@@ -48,7 +48,7 @@ internal static class ImageServerCogExport
         var registrations = resolver is null
             ? []
             : (await ImageServerCogRasters.ListCogOnlyAsync(context, request.Layer, cancellationToken).ConfigureAwait(false))
-                .Where(registration => registration.Metadata!.Srid == 3857)
+                .Where(registration => CogSupportMatrix.IsOnWebMercatorGrid(registration.Metadata!))
                 .ToArray();
         if (registrations.Length == 0)
         {

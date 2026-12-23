@@ -80,7 +80,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             OutputFormat = CogTileDecoder.MapOutputFormat(format)
         };
         var outcome = await ResolveWithWarmCacheAsync(reader, request, cancellationToken).ConfigureAwait(false);
-        return outcome.Tile;
+        return new CogTileLookup(outcome.Tile, false) { Failure = outcome.Failure, AdmissionDenial = outcome.AdmissionDenial }.GetResultOrThrow();
     }
 
     public async Task<CogStandaloneTileOutcome> ResolveStandaloneTileAsync(
@@ -122,6 +122,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         }
 
         CogStandaloneTileOutcome? refusal = null;
+        var readFailed = false;
         foreach (var cog in cogs)
         {
             var tileRequest = ToTileRequest(cog, request);
@@ -138,13 +139,14 @@ internal sealed partial class CogTileResolver : ICogTileResolver
                 return new CogTileLookup(tile, false);
             }
 
+            readFailed |= outcome.ReadFailed;
             if (refusal is null && (outcome.Failure is not null || outcome.AdmissionDenial is not null))
             {
                 refusal = outcome;
             }
         }
 
-        return new CogTileLookup(null, false) { Failure = refusal?.Failure, AdmissionDenial = refusal?.AdmissionDenial };
+        return new CogTileLookup(null, false) { Failure = refusal?.Failure, AdmissionDenial = refusal?.AdmissionDenial, ReadFailed = readFailed };
     }
 
     private static TileRequest ToTileRequest(CogRegistration registration, CogLayerTileRequest request) => new()
@@ -276,7 +278,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             CogLog.MetadataScanFailed(_logger, ex, request.Registration.Id);
-            return new CogStandaloneTileOutcome();
+            return new CogStandaloneTileOutcome { ReadFailed = true };
         }
     }
 

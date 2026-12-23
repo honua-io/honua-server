@@ -31,7 +31,20 @@ public sealed record CogOverviewLevel(
     long[] TileOffsets,
     int[] TileByteCounts,
     byte[]? JpegTables = null,
-    int Predictor = 0);
+    int Predictor = 0)
+{
+    // Zero and null mean the level is stored like the full-resolution image.
+    public int TileWidth { get; init; }
+
+    public int TileHeight { get; init; }
+
+    public string? Compression { get; init; }
+
+    public CogLevelMask? Mask { get; init; }
+}
+
+// One-bit validity tiles on the same tile grid as the level they belong to; a set bit marks a valid pixel.
+public sealed record CogLevelMask(long[] TileOffsets, int[] TileByteCounts, string Compression);
 
 public sealed record CogOverviewLevelSummary(int Level, int Width, int Height);
 

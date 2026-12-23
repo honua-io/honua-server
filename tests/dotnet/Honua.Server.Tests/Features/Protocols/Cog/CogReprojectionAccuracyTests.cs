@@ -186,6 +186,48 @@ public sealed class CogReprojectionAccuracyTests : IDisposable
         reader.ReadCount.Should().Be(0);
     }
 
+    // protects=validity masks and overviews stored in smaller tiles are honoured; fails_when=masked pixels are drawn or
+    // overview pixels come from the wrong place; no_claim=masks on tiles served as they are stored.
+    [UnitTheory]
+    [InlineData(14)]
+    [InlineData(12)]
+    public async Task ReadTileAsync_MaskAndSmallOverviewTiles_PlaceEveryPixelAndHideTheMaskedHalf(int level)
+    {
+        const double half = 512 * ReprojectedCogFixtures.PixelSize;
+        var (registration, reader) = await ReprojectedCogFixtures.OpenAsync(ReprojectedCogFixtures.MaskedSmallOverviewTiles);
+        var center = Utm33TransformService.Transform(
+            (ReprojectedCogFixtures.OriginEasting + half, ReprojectedCogFixtures.OriginNorthing - half), (32633, 3857));
+        var target = TileAt(center, level);
+
+        var block = await ReadBlockAsync(reader, registration, Window(target, RasterResampling.Nearest));
+
+        var bounds = TileMath.GetTileBounds(target.Col, target.Row, level);
+        var step = (bounds.XMax - bounds.XMin) / OutputSize;
+        int visible = 0, hidden = 0;
+        for (var i = 0; i < block!.Mask.Length; i++)
+        {
+            var ground = Utm33TransformService.Transform(
+                (bounds.XMin + ((i % OutputSize) + 0.5) * step, bounds.YMax - ((i / OutputSize) + 0.5) * step), (3857, 32633));
+            var column = (ground.X - ReprojectedCogFixtures.OriginEasting) / ReprojectedCogFixtures.PixelSize;
+            var row = (ReprojectedCogFixtures.OriginNorthing - ground.Y) / ReprojectedCogFixtures.PixelSize;
+            if (row is < 8 or > 1016 || column is < 8 or > 1016 || Math.Abs(column - 512) < 8)
+            {
+                continue;
+            }
+
+            (block.Mask[i] == 255).Should().Be(column > 512);
+            visible += column > 512 ? 1 : 0;
+            hidden += column > 512 ? 0 : 1;
+            if (column > 512)
+            {
+                block.Bands[0][i].Should().BeApproximately(1000 + column, 4);
+            }
+        }
+
+        visible.Should().BeGreaterThan(1000);
+        hidden.Should().BeGreaterThan(1000);
+    }
+
     // protects=a wide floating-point image is served inside the default memory limit and refused above it; fails_when=the
     // planes are not counted or a tile over the limit is decoded; no_claim=rendering of sixteen-band images.
     [UnitTheory]

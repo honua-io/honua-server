@@ -27,7 +27,7 @@ namespace Honua.Server.Tests.Features.Protocols.Cog;
 
 [Collection("Emulators")]
 [Protocol(TestProtocols.ImageServer)]
-public sealed class CogReprojectedHttpTests : IAsyncLifetime
+public sealed partial class CogReprojectedHttpTests : IAsyncLifetime
 {
     private const int UtmLayer = 1;
     private const int OtherLayer = 2;
@@ -37,6 +37,7 @@ public sealed class CogReprojectedHttpTests : IAsyncLifetime
     private readonly string _keyPrefix = $"reprojected/{Guid.NewGuid():N}/";
     private WebAppFixture _fixture = null!;
     private RecordingRangeReader _recorder = null!;
+    private CountingTransforms.Counter _transformCalls = null!;
     private long _utmRegistrationId;
 
     public async Task InitializeAsync()
@@ -81,6 +82,27 @@ public sealed class CogReprojectedHttpTests : IAsyncLifetime
         using var response = await _fixture.Client.GetAsync($"/rest/services/{UtmLayer}/ImageServer/tile/13/{row}/{col}?format=tiff");
 
         await AssertGroundPositionsAsync(response, 3857);
+    }
+
+    // protects=WMS maps show COGs in any projection; fails_when=the map is blank although the layer has imagery there;
+    // no_claim=pixel positions, which the tile tests check.
+    [EmulatorTest(BucketEnv, RegionEnv, AccessKeyEnv, SecretKeyEnv, ServiceUrlEnv, ForcePathStyleEnv)]
+    [Operation(Operations.Wms)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task WmsGetMap_UtmCog_DrawsTheImagery()
+    {
+        const string service = "/rest/services/reprojected-service-1/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0";
+        var capabilities = System.Xml.Linq.XDocument.Parse(await _fixture.Client.GetStringAsync($"{service}&REQUEST=GetCapabilities"));
+        var layer = capabilities.Descendants().Last(static element => element.Name.LocalName == "Layer").Elements().First(static element => element.Name.LocalName == "Name").Value;
+        const double half = ReprojectedCogFixtures.SourceSize * ReprojectedCogFixtures.PixelSize / 2;
+        var (x, y) = Utm33TransformService.Transform(
+            (ReprojectedCogFixtures.OriginEasting + half, ReprojectedCogFixtures.OriginNorthing - half), (32633, 3857));
+
+        using var response = await _fixture.Client.GetAsync(
+            $"{service}&REQUEST=GetMap&LAYERS={Uri.EscapeDataString(layer)}&STYLES=&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&FORMAT=image/png&TRANSPARENT=TRUE"
+            + FormattableString.Invariant($"&BBOX={x - 5000},{y - 5000},{x + 5000},{y + 5000}"));
+
+        await AssertVisiblePngAsync(response);
     }
 
     // protects=grid tiles use registered COGs; fails_when=WorldCRS84Quad reports no rasters for a COG layer;
@@ -212,7 +234,7 @@ public sealed class CogReprojectedHttpTests : IAsyncLifetime
             builder
                 .AddResource($"reprojected-resource-{layerId}", $"reprojected-resource-{layerId}", MetadataV2ObjectType.RasterDataset)
                 .AddStorageBinding($"reprojected-binding-{layerId}", $"reprojected-resource-{layerId}", $"rasters:{layerId}", storageLayerId: layerId)
-                .AddService($"reprojected-service-{layerId}", $"reprojected-service-{layerId}", protocols: [ServiceProtocols.ImageServer])
+                .AddService($"reprojected-service-{layerId}", $"reprojected-service-{layerId}", protocols: [ServiceProtocols.ImageServer, ServiceProtocols.MapServer, ServiceProtocols.Wms])
                 .AddPublication(
                     $"reprojected-publication-{layerId}",
                     $"reprojected-service-{layerId}",
@@ -240,6 +262,7 @@ public sealed class CogReprojectedHttpTests : IAsyncLifetime
                 services.RemoveAll<ICloudRangeReader>();
                 _recorder = new RecordingRangeReader(new AwsS3RangeReader(CreateClient()));
                 services.AddSingleton<ICloudRangeReader>(_recorder);
+                _transformCalls = CountingTransforms.Decorate(services);
             });
     }
 

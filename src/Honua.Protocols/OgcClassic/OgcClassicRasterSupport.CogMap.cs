@@ -31,7 +31,12 @@ internal static partial class OgcClassicRasterSupport
 
     internal readonly record struct CogTileAddress(int Z, int X, int Y);
 
-    private readonly record struct CogTileRead(int Order, CogRegistration? Registration, CogTileAddress Tile);
+    private readonly record struct CogTileRead(int Order, CogRegistration? Registration, CogTileAddress Tile)
+    {
+        // Null for reprojected tiles, which arrive as finished PNG images.
+        public CogMetadata? StoredLayout
+            => Registration?.Metadata is { } metadata && CogSupportMatrix.IsOnWebMercatorGrid(metadata) ? metadata : null;
+    }
 
     internal sealed record CogMercatorExtent
     {
@@ -56,6 +61,8 @@ internal static partial class OgcClassicRasterSupport
         public ICogTileResolver Resolver => resolver;
 
         public ConcurrentDictionary<CogTileRead, byte[]> Tiles { get; } = new();
+
+        public CogTileLookup? Refusal { get; set; }
 
         public bool EveryReadFailed(int readCount) => Volatile.Read(ref _failedReads) == readCount;
 
@@ -84,7 +91,7 @@ internal static partial class OgcClassicRasterSupport
             return default;
         }
 
-        var registrations = await ListScannedMercatorCogsAsync(context, lookupLayerId.Value, cancellationToken)
+        var registrations = await ListScannedCogsAsync(context, lookupLayerId.Value, cancellationToken)
             .ConfigureAwait(false);
         return registrations.Length > 0
             ? await RenderFromRegisteredCogsAsync(context, (cogResolver!, registrations, mercatorExtent, input), cancellationToken).ConfigureAwait(false)
@@ -141,7 +148,7 @@ internal static partial class OgcClassicRasterSupport
             : null;
     }
 
-    private static async Task<CogRegistration[]> ListScannedMercatorCogsAsync(
+    private static async Task<CogRegistration[]> ListScannedCogsAsync(
         HttpContext context,
         int storageLayerId,
         CancellationToken cancellationToken)
@@ -154,7 +161,7 @@ internal static partial class OgcClassicRasterSupport
 
         var registrations = await cogStore.ListByLayerAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
         return registrations
-            .Where(static reg => reg.Metadata is { Width: > 0, Height: > 0, Srid: 3857 })
+            .Where(static reg => reg.Metadata is { Width: > 0, Height: > 0, Srid: > 0 })
             .ToArray();
     }
 
@@ -168,7 +175,7 @@ internal static partial class OgcClassicRasterSupport
             return new RasterMapRenderResult(null, CreateCogEntitlementError(context));
         }
 
-        var reads = CoverRegisteredCogs(plan.Registrations, plan.Extent, plan.Input);
+        var reads = await CoverRegisteredCogsAsync(context, (plan.Registrations, plan.Extent, plan.Input), cancellationToken).ConfigureAwait(false);
         if (reads.Length == 0)
         {
             return default;
@@ -181,6 +188,11 @@ internal static partial class OgcClassicRasterSupport
 
         var target = new CogTileReadTarget(plan.Resolver, CreateCogMapLogger(context));
         await ReadRegisteredCogTilesAsync(target, reads, cancellationToken).ConfigureAwait(false);
+        if (target.Refusal is { } refused && CogTileRefusalHttpResults.TryCreate(context, refused) is { } refusal)
+        {
+            return new RasterMapRenderResult(null, refusal);
+        }
+
         if (target.EveryReadFailed(reads.Length))
         {
             return new RasterMapRenderResult(null, StandardErrorHelpers.CreateServiceUnavailable(
@@ -196,18 +208,6 @@ internal static partial class OgcClassicRasterSupport
                 Reads = reads,
                 Tiles = target.Tiles
             }), null);
-    }
-
-    private static CogTileRead[] CoverRegisteredCogs(
-        CogRegistration[] registrations,
-        CogMercatorExtent extent,
-        RasterMapRenderInput input)
-    {
-        var resolution = ComputeMercatorResolution(extent, input);
-        return registrations
-            .SelectMany((registration, order) => CoverCogRegistration(registration, extent, resolution)
-                .Select(tile => new CogTileRead(order, registration, tile)))
-            .ToArray();
     }
 
     private static IResult CreateTooManyCogReadsError(HttpContext context) =>
@@ -331,50 +331,6 @@ internal static partial class OgcClassicRasterSupport
             : null;
     }
 
-    private static async Task ReadRegisteredCogTilesAsync(
-        CogTileReadTarget target,
-        CogTileRead[] reads,
-        CancellationToken cancellationToken)
-    {
-        var firsts = reads.GroupBy(static read => read.Order).Select(static group => group.First()).ToArray();
-        foreach (var first in firsts)
-        {
-            await ReadSingleRegisteredTileAsync(target, first, cancellationToken).ConfigureAwait(false);
-        }
-
-        await Parallel.ForEachAsync(
-            reads.Except(firsts),
-            new ParallelOptions { MaxDegreeOfParallelism = MaxCogParallelReads, CancellationToken = cancellationToken },
-            (read, token) => new ValueTask(ReadSingleRegisteredTileAsync(target, read, token)))
-            .ConfigureAwait(false);
-    }
-
-    private static async Task ReadSingleRegisteredTileAsync(
-        CogTileReadTarget target,
-        CogTileRead read,
-        CancellationToken cancellationToken)
-    {
-        var registration = read.Registration!;
-        var metadata = registration.Metadata!;
-        var format = metadata.Compression == "JPEG"
-            ? RasterFormat.JPEG
-            : CanDecodeRawCogSamples(metadata) ? RasterFormat.Raw : RasterFormat.PNG;
-        try
-        {
-            var result = await target.Resolver.GetTileAsync(
-                registration, read.Tile.Z, read.Tile.Y, read.Tile.X, format, cancellationToken)
-                .ConfigureAwait(false);
-            if (result is { Data.Length: > 0 } found)
-            {
-                target.Tiles[read] = found.Data;
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
-        {
-            target.RecordFailure(read, ex);
-        }
-    }
-
     private static byte[]? ComposeCogMapPng(CogMapComposeInput compose)
     {
         var info = new SKImageInfo(compose.RenderInput.Width, compose.RenderInput.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
@@ -403,7 +359,7 @@ internal static partial class OgcClassicRasterSupport
                 continue;
             }
 
-            using var image = DecodeCogTileImage(data, read.Registration?.Metadata);
+            using var image = DecodeCogTileImage(data, read.StoredLayout);
             if (image is null)
             {
                 continue;

@@ -15,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
+using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 
@@ -69,6 +70,66 @@ public sealed class WmsCogMapRenderTests
         warnings.Should().HaveCount(2);
         warnings.Should().Contain(message => message.Contains("41", StringComparison.Ordinal));
         warnings.Should().Contain(message => message.Contains("42", StringComparison.Ordinal));
+    }
+
+    // protects=WMS draws every registered COG of a layer; fails_when=a COG off the tile grid or in another projection is
+    // left out of the map or read as stored samples; no_claim=accuracy of the reprojected tiles.
+    [UnitTheory]
+    [InlineData(3857)]
+    [InlineData(4326)]
+    public async Task RenderFromRegisteredCogsAsync_CogThatNeedsReprojection_DrawsItsTiles(int srid)
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default)
+            .ReturnsForAnyArgs(new RasterResult { Data = SolidPng(SKColors.Red), ContentType = "image/png", Width = 256, Height = 256 });
+
+        var result = await RenderAsync(CreateContext(), [ReprojectedRegistration(srid)]);
+
+        using var map = SKBitmap.Decode(result.ImageBytes);
+        map.GetPixel(32, 32).Should().Be(SKColors.Red);
+        await _resolver.Received().GetTileAsync(
+            Arg.Any<CogRegistration>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), RasterFormat.PNG, Arg.Any<CancellationToken>());
+    }
+
+    // protects=a map says why imagery is missing; fails_when=a refused tile leaves a hole in a successful map;
+    // no_claim=tiles outside the COG, which are simply empty.
+    [UnitTest]
+    public async Task RenderFromRegisteredCogsAsync_RefusedTile_ReturnsTheRefusal()
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default).ThrowsAsyncForAnyArgs(new CogTileRefusedException(
+            new CogTileLookup(null, false) { Failure = new CogTileFailure(CogTileFailureReason.BudgetExceeded, "Build overviews.") }));
+        var context = CreateContext();
+
+        var result = await RenderAsync(context, [ReprojectedRegistration(3857)]);
+
+        result.ImageBytes.Should().BeNull();
+        (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("Build overviews.");
+    }
+
+    // 700 x 700 pixels do not divide the tile grid, whatever the projection.
+    private static CogRegistration ReprojectedRegistration(int srid)
+    {
+        var template = Registration(7);
+        return template with
+        {
+            Metadata = template.Metadata! with
+            {
+                Width = 700,
+                Height = 700,
+                Srid = srid,
+                OverviewLevels = [Overview(700)],
+                Extent = srid == 3857
+                    ? CogExtent
+                    : new RasterExtent { XMin = -122.6, YMin = 37.6, XMax = -122.2, YMax = 38.0, Srid = 4326 },
+            },
+        };
+    }
+
+    private static byte[] SolidPng(SKColor color)
+    {
+        using var bitmap = new SKBitmap(256, 256);
+        bitmap.Erase(color);
+        using var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        return encoded.ToArray();
     }
 
     private static async Task<string> ExecuteServiceExceptionAsync(

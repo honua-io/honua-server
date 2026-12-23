@@ -18,6 +18,9 @@ internal static class ReprojectedCogFixtures
     public const string Lines = "utm33_lines_uint8.tif";
     public const string Checkerboard = "utm33_checkerboard_nodata_uint8.tif";
     public const string NoOverviews = "utm33_no_overviews_uint8.tif";
+    public const string MaskedSmallOverviewTiles = "utm33_masked_small_overview_tiles_uint16.tif";
+    public const string Striped = "utm33_striped_uint8.tif";
+    public const string ControlPointsOnly = "utm33_control_points_only_uint8.tif";
     public const double OriginEasting = 500_000.0;
     public const double OriginNorthing = 5_560_480.0;
     public const double PixelSize = 10.0;

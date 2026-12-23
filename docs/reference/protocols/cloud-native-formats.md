@@ -36,7 +36,7 @@ uses the ImageServer tile fallback:
 In the authorized [API explorer](../openapi-and-explorer.md), run `POST /api/v1/admin/cloud-rasters` with `{"layerId":1,"name":"Imagery 2026","provider":"AwsS3","bucket":"my-rasters","objectKey":"imagery/2026.tif"}`.
 
 The tile routes use the registered object after the PostGIS tile path.
-`exportImage` and `identify` read only registered COGs stored in EPSG:3857. WCS 2.0.1 and
+`exportImage` and `identify` read only COGs stored on the EPSG:3857 WebMercatorQuad grid. WCS 2.0.1 and
 OGC API Coverages do not read registered COGs. A COG stored on the EPSG:3857 WebMercatorQuad grid
 serves its tiles as they are stored.
 A COG in any other EPSG projection, or off that grid, is reprojected for each tile with bilinear
@@ -68,13 +68,14 @@ change in cloud storage invalidates the cached IFD and refreshes metadata automa
 | `NONE`, `DEFLATE`, `LZW`, `ZSTD` | `1` or `2` | Chunky `uint8` / `uint16` 1-band (MinIsBlack/MinIsWhite) or 3-band RGB | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `png`, `jpg`, `webp`, `tiff`/`cog` | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
 | `JPEG` (standalone or shared `JPEGTables`) | `1` | Chunky 8-bit 1-band grayscale or 3-band RGB / YCbCr | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `jpg` (zero-transcode pass-through) | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
 | Any codec above | `1` or `2` | Chunky 1-band grayscale or 3-band RGB; 8-, 16- and 32-bit integers, 32- and 64-bit floats | Any EPSG code, or `EPSG:3857` off the grid, in any [registered tile matrix set](../configuration/tile-matrix-sets.md) | `png`, `jpg`, `webp` for unsigned 8- and 16-bit samples; `tiff`/`cog` for every sample type | `415` with `unsupported_codec` or `unsupported_sample_type` |
-| Untiled TIFF, predictor `3`, planar `2`, palette, no EPSG code, 64-bit integers | — | — | — | Not served | `422` at registration (`COG_UNSUPPORTED_CRS`, `COG_UNSUPPORTED_SAMPLE_TYPE`, …); GDAL promotion hint only when a native worker is registered |
+| Untiled TIFF, predictor `3`, planar `2`, palette, no EPSG code or geotransform, overviews compressed differently from the image, 64-bit integers | — | — | — | Not served | `422` at registration (`COG_UNSUPPORTED_CRS`, `COG_UNSUPPORTED_SAMPLE_TYPE`, …); GDAL promotion hint only when a native worker is registered |
 
 ### Reprojected tiles
 
 A reprojected tile reads the coarsest overview that is still as detailed as the tile, so build overviews
 for the zooms you want to serve, for example with `gdal_translate -of COG`. Nodata pixels stay transparent
-and never blend into their neighbours. Files outside `EPSG:3857` and `EPSG:4326` use the PostGIS
+and never blend into their neighbours, and neither do pixels hidden by the file's internal mask. The mask
+is not applied to tiles that are served as they are stored. Files outside `EPSG:3857` and `EPSG:4326` use the PostGIS
 projection definitions.
 
 A tile that cannot be produced answers with a stable code, in the error format of the protocol that asked:
@@ -85,6 +86,10 @@ A tile that cannot be produced answers with a stable code, in the error format o
 | `400` | `crs_transform_unavailable` | PostGIS cannot transform between the source projection and the tile matrix set. |
 | `415` | `unsupported_codec` | The source tiles use a compression Honua does not decode. |
 | `415` | `unsupported_sample_type` | The samples cannot be encoded in the requested format. Request `tiff` for signed or floating-point data. |
+
+When several files of a layer touch the same tile, the first file with imagery there supplies the whole
+tile. Merge adjacent scenes into one file to avoid gaps along their shared edge. WMS maps draw every file.
+A tile matrix set with 512-pixel tiles can need more source tiles than the default limit of 16; raise the limit for it.
 
 The per-tile limits are `Raster__DynamicTiling__*` in
 [Environment variables](../configuration/environment-variables.md). Render parameters

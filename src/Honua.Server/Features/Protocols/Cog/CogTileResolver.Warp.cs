@@ -19,7 +19,10 @@ internal sealed partial class CogTileResolver
         PinnedServeRequest serve,
         CancellationToken cancellationToken)
     {
-        if (_warpedReader is null)
+        // Raw samples are the stored tiles themselves, so a tile that has to be computed has none.
+        if (_warpedReader is null
+            || serve.Request.OutputFormat == CogTileOutputFormat.Raw
+            || CannotIntersectTile(serve.Pinned.Metadata, serve.Request))
         {
             return LogWarpedNotFound(serve);
         }

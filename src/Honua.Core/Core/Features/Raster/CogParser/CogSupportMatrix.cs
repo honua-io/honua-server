@@ -172,10 +172,11 @@ public static class CogSupportMatrix
         ArgumentNullException.ThrowIfNull(metadata);
         if (!IsOnWebMercatorGrid(metadata))
         {
-            return EvaluateWarpedSource(metadata) ?? Supported();
+            return EvaluateTileIndex(metadata) ?? EvaluateWarpedSource(metadata) ?? Supported();
         }
 
-        return EvaluateContainerStructure(metadata)
+        return EvaluateTileIndex(metadata)
+            ?? EvaluateContainerStructure(metadata)
             ?? EvaluateCodecAndLayout(metadata)
             ?? EvaluateJpegLayout(metadata)
             ?? Supported();
@@ -185,8 +186,22 @@ public static class CogSupportMatrix
     public static bool IsOnWebMercatorGrid(CogMetadata metadata)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        return metadata.Srid == 3857 && (!CogWebMercatorGrid.IsKnown(metadata) || CogWebMercatorGrid.IsAligned(metadata));
+        return metadata.Srid == 3857
+            && (!CogWebMercatorGrid.IsKnown(metadata) || CogWebMercatorGrid.IsAligned(metadata))
+            && metadata.OverviewLevels.All(level => TileSizeOf(metadata, level) == (metadata.TileWidth, metadata.TileHeight));
     }
+
+    // Overviews may be stored in smaller tiles than the full-resolution image.
+    public static CogMetadata DescribeLevel(CogMetadata metadata, CogOverviewLevel level)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        ArgumentNullException.ThrowIfNull(level);
+        var (width, height) = TileSizeOf(metadata, level);
+        return metadata with { TileWidth = width, TileHeight = height };
+    }
+
+    private static (int Width, int Height) TileSizeOf(CogMetadata metadata, CogOverviewLevel level)
+        => level is { TileWidth: > 0, TileHeight: > 0 } ? (level.TileWidth, level.TileHeight) : (metadata.TileWidth, metadata.TileHeight);
 
     private static CogSupportEvaluation? EvaluateWarpedSource(CogMetadata metadata)
     {
@@ -204,9 +219,25 @@ public static class CogSupportMatrix
                 "Assign one, for example with gdal_translate -a_srs EPSG:<code> -of COG.");
         }
 
-        return EvaluateCodecAndLayout(metadata)
+        return EvaluateGeoreferencing(metadata)
+            ?? EvaluateCodecAndLayout(metadata)
             ?? EvaluateJpegLayout(metadata)
             ?? EvaluateWarpedSamples(metadata);
+    }
+
+    // Without a geotransform the metadata reader reports pixel coordinates as the extent.
+    private static CogSupportEvaluation? EvaluateGeoreferencing(CogMetadata metadata)
+    {
+        var extent = metadata.Extent;
+        var hasArea = extent.XMax > extent.XMin && extent.YMax > extent.YMin;
+        var isPixelSpace = Math.Abs(extent.XMin) + Math.Abs(extent.YMin) < double.Epsilon
+            && Math.Abs(extent.XMax - metadata.Width) + Math.Abs(extent.YMax - metadata.Height) < double.Epsilon;
+        return hasArea && !isPixelSpace
+            ? null
+            : Unsupported(
+                CogSupportDisposition.InvalidSource,
+                "COG_NOT_GEOREFERENCED",
+                "The file has no geotransform, so its pixels cannot be placed on a map. Warp files that only carry ground control points, for example with gdalwarp -of COG.");
     }
 
     private static CogSupportEvaluation? EvaluateWarpedSamples(CogMetadata metadata)
@@ -244,6 +275,29 @@ public static class CogSupportMatrix
                 "COG_UNTILED_SOURCE",
                 "Managed COG tile serving requires an internally tiled GeoTIFF with at least one IFD.");
 
+    // A striped file has no tile index at all; a truncated one cannot serve every tile.
+    private static CogSupportEvaluation? EvaluateTileIndex(CogMetadata metadata)
+    {
+        if (EvaluateTiling(metadata) is { } untiled)
+        {
+            return untiled;
+        }
+
+        return metadata.OverviewLevels.All(level => HasWholeTileIndex(metadata, level))
+            ? null
+            : Unsupported(
+                CogSupportDisposition.UntiledSource,
+                "COG_UNTILED_SOURCE",
+                "The file is not internally tiled or its tile index is incomplete. Rebuild it with gdal_translate -of COG.");
+    }
+
+    private static bool HasWholeTileIndex(CogMetadata metadata, CogOverviewLevel level)
+    {
+        var (tileWidth, tileHeight) = TileSizeOf(metadata, level);
+        var expected = (((long)level.Width + tileWidth - 1) / tileWidth) * (((long)level.Height + tileHeight - 1) / tileHeight);
+        return expected > 0 && level.TileOffsets.Length >= expected && level.TileByteCounts.Length >= expected;
+    }
+
     private static CogSupportEvaluation? EvaluateContainerStructure(CogMetadata metadata)
     {
         if (EvaluateTiling(metadata) is { } untiled)
@@ -272,6 +326,14 @@ public static class CogSupportMatrix
                 CogSupportDisposition.UnsupportedCompression,
                 "COG_UNSUPPORTED_COMPRESSION",
                 $"Compression '{metadata.Compression}' is not supported for managed COG tile serving.");
+        }
+
+        if (metadata.OverviewLevels.Any(level => level.Compression is { } stored && !string.Equals(stored, metadata.Compression, StringComparison.Ordinal)))
+        {
+            return Unsupported(
+                CogSupportDisposition.UnsupportedCompression,
+                "COG_MIXED_COMPRESSION",
+                "The overviews use a different compression from the full-resolution image. Rebuild the file with one compression, for example with gdal_translate -of COG -co COMPRESS=DEFLATE.");
         }
 
         if (metadata.Predictor is not (0 or 1 or 2))
@@ -324,7 +386,7 @@ public static class CogSupportMatrix
         }
 
         var validJpegLayout = metadata.BitsPerSample == 8
-            && ((metadata.BandCount == 1 && metadata.PhotometricInterpretation is 0 or 1)
+            && ((metadata.BandCount == 1 && metadata.PhotometricInterpretation == 1)
                 || (metadata.BandCount == 3 && metadata.PhotometricInterpretation is 2 or 6));
         return validJpegLayout
             ? null

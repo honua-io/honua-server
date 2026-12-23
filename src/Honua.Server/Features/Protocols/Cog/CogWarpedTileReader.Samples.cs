@@ -101,7 +101,7 @@ internal sealed partial class CogWarpedTileReader
 
         var predictor = overview.Predictor > 0 ? overview.Predictor : metadata.Predictor;
         var layout = new TilePixelLayout(metadata.TileWidth, metadata.BandCount, metadata.BitsPerSample, predictor, metadata.IsLittleEndian);
-        var (decoded, contentType) = TileDecompressor.Decompress(sourceBytes, metadata.Compression, layout);
+        var (decoded, contentType) = TileDecompressor.Decompress(sourceBytes, metadata.Compression, layout, StoredTileBytes(metadata, metadata.BandCount * metadata.BitsPerSample));
         if (contentType == "image/jpeg")
         {
             if (CogTileDecoder.TryDecodeJpegForRender(decoded, contentType, metadata) is not { } jpeg)
@@ -114,6 +114,39 @@ internal sealed partial class CogWarpedTileReader
 
         CopyDecodedSamples(metadata, decoded, (target.Coord, target.Assembled));
         return true;
+    }
+
+    // A stored tile never unpacks to more than its own pixels, whatever its compressed stream claims.
+    private static int StoredTileBytes(CogMetadata metadata, int bitsPerPixel)
+    {
+        var rowBytes = (((long)metadata.TileWidth * bitsPerPixel) + 7) / 8;
+        return (int)Math.Clamp(rowBytes * metadata.TileHeight, 1, TileDecompressor.DefaultMaxDecompressedBytes);
+    }
+
+    // Pixels the mask clears, or that a mask tile missing from the file would describe, become invalid.
+    private static void ApplyLevelMask(WarpReadContext context, (byte[] RawTile, SourceTileCoord Coord, AssembledPlanes Assembled) target)
+    {
+        var (metadata, assembled) = (context.Metadata, target.Assembled);
+        var bits = target.RawTile.Length == 0
+            ? []
+            : TileDecompressor.Decompress(target.RawTile, context.Overview.Mask!.Compression, StoredTileBytes(metadata, 1)).Data;
+        var stride = (metadata.TileWidth + 7) / 8;
+        var tileOriginX = (target.Coord.Col * metadata.TileWidth) - assembled.OriginX;
+        var tileOriginY = (target.Coord.Row * metadata.TileHeight) - assembled.OriginY;
+        for (var y = Math.Max(0, -tileOriginY); y < Math.Min(metadata.TileHeight, assembled.Height - tileOriginY); y++)
+        {
+            for (var x = Math.Max(0, -tileOriginX); x < Math.Min(metadata.TileWidth, assembled.Width - tileOriginX); x++)
+            {
+                var position = (y * stride) + (x / 8);
+                if (position < bits.Length && (bits[position] & (0x80 >> (x % 8))) != 0)
+                {
+                    continue;
+                }
+
+                var index = ((tileOriginY + y) * assembled.Width) + tileOriginX + x;
+                assembled.Bands.ForEach(band => band[index] = double.NaN);
+            }
+        }
     }
 
     private static void CopyDecodedSamples(

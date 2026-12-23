@@ -20,6 +20,8 @@ import numpy
 import pyproj
 import rasterio
 import rio_tiler
+from rasterio.control import GroundControlPoint
+from rasterio.enums import Resampling
 from rasterio.io import MemoryFile
 from rasterio.shutil import copy as copy_raster
 from rasterio.transform import from_origin
@@ -72,6 +74,32 @@ def lines():
 def checkerboard():
     rows, columns = numpy.mgrid[0:512, 0:512]
     return numpy.where((rows // 4 + columns // 4) % 2 == 0, 200, 0).astype("uint8")[numpy.newaxis]
+
+
+def write_unusual_files(output):
+    """Layouts real files have: smaller overview tiles with a validity mask, strips, and control points only."""
+    columns = numpy.mgrid[0:1024, 0:1024][1]
+    profile = {
+        "driver": "GTiff", "count": 1, "height": 1024, "width": 1024, "dtype": "uint16", "compress": "DEFLATE",
+        "tiled": True, "blockxsize": 256, "blockysize": 256, "crs": f"EPSG:{SOURCE_SRID}",
+        "transform": from_origin(ORIGIN_EASTING, ORIGIN_NORTHING, PIXEL_SIZE, PIXEL_SIZE)}
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True, GDAL_TIFF_OVR_BLOCKSIZE=128):
+        with rasterio.open(output / "utm33_masked_small_overview_tiles_uint16.tif", "w", **profile) as dataset:
+            dataset.write((1000 + columns).astype("uint16"), 1)
+            dataset.write_mask((columns >= 512).astype("uint8") * 255)
+            dataset.build_overviews([2, 4], Resampling.average)
+
+    flat = numpy.full((1, 512, 512), 128, dtype="uint8")
+    small = profile | {"height": 512, "width": 512, "dtype": "uint8"}
+    striped = {key: value for key, value in small.items() if key not in ("tiled", "blockxsize", "blockysize")}
+    with rasterio.open(output / "utm33_striped_uint8.tif", "w", **striped) as dataset:
+        dataset.write(flat)
+    del small["transform"]
+    corners = [(0, 0), (0, 512), (512, 0), (512, 512)]
+    points = [GroundControlPoint(row, col, ORIGIN_EASTING + col * PIXEL_SIZE, ORIGIN_NORTHING - row * PIXEL_SIZE)
+              for row, col in corners]
+    with rasterio.open(output / "utm33_control_points_only_uint8.tif", "w", **small, gcps=points) as dataset:
+        dataset.write(flat)
 
 
 def central_tile(matrix_set, level):
@@ -150,6 +178,7 @@ def main():
     write_cog(output / "utm33_lines_uint8.tif", lines(), overviews=0)
     write_cog(output / "utm33_checkerboard_nodata_uint8.tif", checkerboard(), nodata=0)
     write_cog(output / "utm33_no_overviews_uint8.tif", numpy.full((1, SIZE, SIZE), 128, dtype="uint8"))
+    write_unusual_files(output)
     manifest = {
         "generator": "scripts/test-data/raster/generate-reprojected-cog-fixtures.py",
         "versions": {

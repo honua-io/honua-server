@@ -43,6 +43,8 @@ internal sealed record CogStandaloneTileOutcome
     public RasterAdmissionDecision? AdmissionDenial { get; init; }
 
     public CogTileFailure? Failure { get; init; }
+
+    public bool ReadFailed { get; init; }
 }
 
 internal sealed record CogTileResolverDependencies

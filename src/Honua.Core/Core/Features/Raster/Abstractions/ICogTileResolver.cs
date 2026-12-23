@@ -12,15 +12,18 @@ public readonly record struct CogTileLookup(RasterResult? Result, bool EditionGa
 
     public RasterAdmissionDecision? AdmissionDenial { get; init; }
 
+    // A source could not be read; set even when another source supplied the tile.
+    public bool ReadFailed { get; init; }
+
     public bool IsRefused => Failure is not null || AdmissionDenial is not null;
 
     // For callers that assemble many tiles, where a skipped tile would look like empty imagery.
     public RasterResult? GetResultOrThrow()
-        => IsRefused ? throw new CogTileRefusedException(this) : Result;
+        => IsRefused || (ReadFailed && Result is null) ? throw new CogTileRefusedException(this) : Result;
 }
 
 public sealed class CogTileRefusedException(CogTileLookup lookup)
-    : Exception(lookup.Failure?.Message ?? lookup.AdmissionDenial?.Reason ?? "The COG tile was refused.")
+    : Exception(lookup.Failure?.Message ?? lookup.AdmissionDenial?.Reason ?? "The layer's COG imagery could not be read.")
 {
     public CogTileLookup Lookup { get; } = lookup;
 }

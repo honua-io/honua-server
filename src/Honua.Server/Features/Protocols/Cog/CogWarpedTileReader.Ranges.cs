@@ -61,25 +61,46 @@ internal sealed partial class CogWarpedTileReader
         }
     }
 
-    // Sparse files omit empty tiles by giving them a zero offset and length; their pixels stay invalid.
-    // Null when the tile index does not describe the image or points past the end of the object.
+    // Null when a tile index does not describe the image or points past the end of the object.
     private static StoredTiles? LocateStoredTiles(WarpReadContext context, IReadOnlyList<SourceTileCoord> tiles)
     {
-        var overview = context.Overview;
-        var tilesPerRow = (overview.Width + context.Metadata.TileWidth - 1) / context.Metadata.TileWidth;
-        var stored = new List<SourceTileCoord>(tiles.Count);
         var ranges = new List<ByteRange>(tiles.Count);
+        var overview = context.Overview;
+        if (LocateTiles(context, tiles, (overview.TileOffsets, overview.TileByteCounts, ranges)) is not { } image)
+        {
+            return null;
+        }
+
+        if (overview.Mask is not { } levelMask)
+        {
+            return new StoredTiles(image, [], [.. ranges]);
+        }
+
+        return LocateTiles(context, tiles, (levelMask.TileOffsets, levelMask.TileByteCounts, ranges)) is { } mask
+            ? new StoredTiles(image, mask, [.. ranges])
+            : null;
+    }
+
+    // Sparse files omit empty tiles by giving them a zero length; those have no range to read.
+    private static List<StoredTile>? LocateTiles(
+        WarpReadContext context,
+        IReadOnlyList<SourceTileCoord> tiles,
+        (long[] Offsets, int[] ByteCounts, List<ByteRange> Ranges) index)
+    {
+        var tilesPerRow = ((long)context.Overview.Width + context.Metadata.TileWidth - 1) / context.Metadata.TileWidth;
+        var located = new List<StoredTile>(tiles.Count);
         foreach (var tile in tiles)
         {
-            var index = (tile.Row * tilesPerRow) + tile.Col;
-            if (index < 0 || index >= overview.TileOffsets.Length || index >= overview.TileByteCounts.Length)
+            var position = (tile.Row * tilesPerRow) + tile.Col;
+            if (position < 0 || position >= index.Offsets.Length || position >= index.ByteCounts.Length)
             {
                 return null;
             }
 
-            var (offset, length) = (overview.TileOffsets[index], overview.TileByteCounts[index]);
+            var (offset, length) = (index.Offsets[position], index.ByteCounts[position]);
             if (length == 0)
             {
+                located.Add(new StoredTile(tile, null));
                 continue;
             }
 
@@ -88,11 +109,11 @@ internal sealed partial class CogWarpedTileReader
                 return null;
             }
 
-            stored.Add(tile);
-            ranges.Add(new ByteRange(offset, length));
+            located.Add(new StoredTile(tile, index.Ranges.Count));
+            index.Ranges.Add(new ByteRange(offset, length));
         }
 
-        return new StoredTiles(stored, [.. ranges]);
+        return located;
     }
 
     private static byte[][]? SliceRanges(ByteRange[] ranges, IReadOnlyList<ByteRange> coalesced, byte[][] chunks)

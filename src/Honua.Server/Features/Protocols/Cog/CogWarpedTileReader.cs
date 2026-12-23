@@ -104,7 +104,8 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
             return new WarpedTileReadResult();
         }
 
-        var sourceGrid = BuildSourceGridSpec(prepared.Metadata, overview);
+        var levelMetadata = CogSupportMatrix.DescribeLevel(prepared.Metadata, overview);
+        var sourceGrid = BuildSourceGridSpec(levelMetadata, overview);
         var sampleGrid = BuildSampleGrid(prepared, execution.Grid, sourceGrid);
         if (ComputePixelWindow(sampleGrid, sourceGrid) is not { } window)
         {
@@ -117,12 +118,12 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
             return BudgetExceeded(RasterWarpPlanner.MissingOverviewMessage);
         }
 
-        if (DecodedSampleBytes(prepared.Metadata, plan.Window, sampleGrid) > _options.MaxDecodedBytesPerOutputTile)
+        if (DecodedSampleBytes(levelMetadata, plan.Window, sampleGrid) > _options.MaxDecodedBytesPerOutputTile)
         {
             return BudgetExceeded(DecodedBudgetMessage);
         }
 
-        var context = new WarpReadContext { Registration = prepared.Registration, Metadata = prepared.Metadata, Overview = overview, ETag = prepared.ETag };
+        var context = new WarpReadContext { Registration = prepared.Registration, Metadata = levelMetadata, Overview = overview, ETag = prepared.ETag };
         return await AdmitAndExecutePlanAsync(prepared, (context, sampleGrid, plan, execution.AdmitAsync), cancellationToken).ConfigureAwait(false);
     }
 
@@ -130,11 +131,11 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         => new() { Failure = new CogTileFailure(CogTileFailureReason.BudgetExceeded, message) };
 
     // Source and output planes are held as doubles together with the one stored tile being unpacked.
-    private static long DecodedSampleBytes(CogMetadata metadata, SourcePixelWindow window, SampleCoordinateGrid output)
+    private static double DecodedSampleBytes(CogMetadata metadata, SourcePixelWindow window, SampleCoordinateGrid output)
     {
-        var sourcePixels = (long)(window.MaxX - window.MinX) * (long)(window.MaxY - window.MinY);
-        var outputPixels = (long)output.OutputWidth * output.OutputHeight;
-        var storedTilePixels = (long)metadata.TileWidth * metadata.TileHeight;
+        var sourcePixels = (window.MaxX - window.MinX) * (window.MaxY - window.MinY);
+        var outputPixels = (double)output.OutputWidth * output.OutputHeight;
+        var storedTilePixels = (double)metadata.TileWidth * metadata.TileHeight;
         return metadata.BandCount
             * (((sourcePixels + outputPixels) * sizeof(double)) + (storedTilePixels * Math.Max(1, metadata.BitsPerSample / 8)));
     }
@@ -150,7 +151,7 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         }
 
         var coalesced = RasterWarpPlanner.CoalesceByteRanges(stored.Ranges);
-        if (coalesced.Sum(static range => range.Length) > _options.MaxCompressedBytesPerOutputTile)
+        if (Math.Max(coalesced.Sum(static range => range.Length), stored.Ranges.Sum(static range => range.Length)) > _options.MaxCompressedBytesPerOutputTile)
         {
             return BudgetExceeded(CompressedBudgetMessage);
         }
@@ -294,12 +295,17 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         }
 
         var assembled = CreateWindowPlanes(context.Metadata, plan.Window);
-        for (var i = 0; i < tileBytes.Length; i++)
+        foreach (var (coord, rangeIndex) in plan.Stored.Image)
         {
-            if (!CopyTileIntoBands(context.Metadata, context.Overview, (tileBytes[i], plan.Stored.Tiles[i], assembled)))
+            if (rangeIndex is { } index && !CopyTileIntoBands(context.Metadata, context.Overview, (tileBytes[index], coord, assembled)))
             {
                 return null;
             }
+        }
+
+        foreach (var (coord, rangeIndex) in plan.Stored.Mask)
+        {
+            ApplyLevelMask(context, (rangeIndex is { } index ? tileBytes[index] : [], coord, assembled));
         }
 
         return assembled;
@@ -329,7 +335,9 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         public required string ETag { get; init; }
     }
 
-    private sealed record StoredTiles(IReadOnlyList<SourceTileCoord> Tiles, ByteRange[] Ranges);
+    private readonly record struct StoredTile(SourceTileCoord Coord, int? RangeIndex);
+
+    private sealed record StoredTiles(IReadOnlyList<StoredTile> Image, IReadOnlyList<StoredTile> Mask, ByteRange[] Ranges);
 
     private sealed record AssembledPlanes
     {

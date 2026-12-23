@@ -84,6 +84,35 @@ public sealed class CogReprojectedLayerTests : IDisposable
         lookup.Failure.IsUnsupportedMedia.Should().BeTrue();
     }
 
+    // protects=registration refuses files no tile can come from; fails_when=a striped or ungeoreferenced file is accepted
+    // and then every tile is missing; no_claim=damage inside the image data.
+    [UnitTheory]
+    [InlineData(ReprojectedCogFixtures.Striped, "COG_UNTILED_SOURCE")]
+    [InlineData(ReprojectedCogFixtures.ControlPointsOnly, "COG_NOT_GEOREFERENCED")]
+    [InlineData(ReprojectedCogFixtures.MaskedSmallOverviewTiles, "COG_DIRECT_SERVE")]
+    public async Task EvaluateSource_FileReadFromStorage_ReportsWhetherTilesCanBeServed(string file, string code)
+    {
+        var (registration, _) = await ReprojectedCogFixtures.OpenAsync(file);
+
+        CogSupportMatrix.EvaluateSource(registration.Metadata!).Code.Should().Be(code);
+    }
+
+    // protects=what the server remembers of a file is enough to serve it; fails_when=tile sizes or masks are lost when the
+    // tile index is stored and read back; no_claim=indexes written by earlier versions, which are read again from the file.
+    [UnitTest]
+    public async Task Serialize_LevelsWithMaskAndOwnTileSize_SurviveTheRoundTrip()
+    {
+        var (registration, _) = await ReprojectedCogFixtures.OpenAsync(ReprojectedCogFixtures.MaskedSmallOverviewTiles);
+        var levels = registration.Metadata!.OverviewLevels;
+
+        var restored = CogIfdCacheSerializer.ToOverviewLevels(
+            CogIfdCacheSerializer.DeserializeOrNull(CogIfdCacheSerializer.Serialize("etag", 1, levels))!);
+
+        restored.Should().BeEquivalentTo(levels);
+        restored.Should().OnlyContain(level => level.Mask != null);
+        restored[1].TileWidth.Should().Be(128);
+    }
+
     // protects=render parameters are never silently ignored; fails_when=a reprojected tile is served without the requested
     // rendering; no_claim=render parameters on tiles stored on the Web Mercator grid.
     [UnitTest]
