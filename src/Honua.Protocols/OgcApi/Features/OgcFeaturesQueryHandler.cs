@@ -145,6 +145,16 @@ internal sealed partial class OgcFeaturesQueryHandler(
             }
 
             var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource);
+            if (cursor.HasValue && resource.FindPrimaryIdField() is { } cursorIdField)
+            {
+                unifiedQuery = unifiedQuery with
+                {
+                    OrderBy = ImmutableArray.Create(new OrderByClause(
+                        cursorIdField.Name,
+                        ascending: true,
+                        cursorIdField.Type))
+                };
+            }
 
             var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource);
             var featureReader = await ResolveReaderAsync(
@@ -1381,7 +1391,15 @@ internal sealed partial class OgcFeaturesQueryHandler(
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(Publication);
             httpContext.Response.ContentType = _outputFormat;
             httpContext.Response.Headers["Content-Crs"] = FormatContentCrs(_crsUri);
-            SignalOffsetCap(httpContext.Response, new ItemsPagingState { Limit = _effectiveLimit, Offset = _effectiveOffset, MaxOffset = _maxOffset, HasMoreResults = _numberMatched is long total && (long)_effectiveOffset + _effectiveLimit < total, NextCursor = CanUseKeysetCursor ? 0 : null, AfterCursor = AfterCursor });
+            SignalOffsetCap(httpContext.Response, new ItemsPagingState
+            {
+                Limit = _effectiveLimit,
+                Offset = _effectiveOffset,
+                MaxOffset = _maxOffset,
+                HasMoreResults = _numberMatched is long total && (long)_effectiveOffset + _effectiveLimit < total,
+                CursorContinuationAvailable = CanUseKeysetCursor && _effectiveLimit > 0,
+                AfterCursor = AfterCursor
+            });
             // OGC-NumberMatched is a non-standard header; numberMatched is written
             // into the FeatureCollection JSON body by StreamFeatureCollectionAsync,
             // which is the spec-compliant location (OGC 17-069r4 §7.14.4).

@@ -102,4 +102,46 @@ public sealed partial class GeoParquetQueryFormatterTests
         batch!.Schema.GetFieldByName("special").DataType.Should().Be(Apache.Arrow.Types.StringType.Default);
         ((StringArray)batch.Column("special")).GetString(0).Should().Be(expected);
     }
+
+    [UnitTest]
+    public async Task FormatAsGeoParquet_FloatingPointInDeclaredDecimalColumn_ThrowsInvalidOperationException()
+    {
+        var feature = Feature.Create(
+            1,
+            new WKBWriter().Write(new Point(0, 0)),
+            new Dictionary<string, object?> { ["amount"] = 1234.5678d }.ToImmutableDictionary());
+        var resource = CreateLayer(
+            Field("objectid", MetadataV2FieldType.BigInteger, nullable: false),
+            Field("amount", MetadataV2FieldType.Decimal, sqlType: "numeric(10,4)"));
+
+        var act = async () => await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*Double*");
+    }
+
+    [UnitTheory]
+    [InlineData("numeric(4,2)", "100.00")]
+    [InlineData("numeric(6,2)", "1.234")]
+    public async Task FormatAsGeoParquet_ValueExceedingDeclaredDecimalBounds_ThrowsInvalidOperationException(
+        string sqlType,
+        string value)
+    {
+        var feature = Feature.Create(
+            1,
+            new WKBWriter().Write(new Point(0, 0)),
+            new Dictionary<string, object?> { ["amount"] = value }.ToImmutableDictionary());
+        var resource = CreateLayer(
+            Field("objectid", MetadataV2FieldType.BigInteger, nullable: false),
+            Field("amount", MetadataV2FieldType.Decimal, sqlType: sqlType));
+
+        var act = async () => await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*bounds*");
+    }
 }

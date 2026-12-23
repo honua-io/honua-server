@@ -193,13 +193,25 @@ public sealed class OgcFeaturesCoreContractTests : IAsyncLifetime
                 }
             }
 
-            var gmlResponse = await _fixture.Client.GetAsync(
+            using var gmlResponse = await _fixture.Client.GetAsync(
                 $"/ogc/features/collections/{TestLayerId}/items?f=gml&limit=201&cursor=1");
             var gmlBody = await gmlResponse.Content.ReadAsStringAsync();
             gmlResponse.StatusCode.Should().Be(HttpStatusCode.OK, gmlBody);
             gmlBody.Should().NotContain("numberMatched=");
+            gmlResponse.Headers.TryGetValues("Link", out var gmlLinks).Should().BeTrue();
+            gmlLinks!.Should().Contain(link => link.Contains("rel=\"next\"") && link.Contains("cursor="));
 
-            var jsonResponse = await _fixture.Client.GetAsync(
+            using var jsonCursorResponse = await _fixture.Client.GetAsync(
+                $"/ogc/features/collections/{TestLayerId}/items?f=json&limit=201&offset=1");
+            jsonCursorResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            jsonCursorResponse.Headers.Contains(OgcFeaturesQueryHandler.OffsetCapHeader).Should().BeFalse();
+            using var jsonCursorDoc = JsonDocument.Parse(await jsonCursorResponse.Content.ReadAsStringAsync());
+            jsonCursorDoc.RootElement.GetProperty("links").EnumerateArray()
+                .Any(link => link.GetProperty("rel").GetString() == "next"
+                    && link.GetProperty("href").GetString()!.Contains("cursor=", StringComparison.Ordinal))
+                .Should().BeTrue();
+
+            using var jsonResponse = await _fixture.Client.GetAsync(
                 $"/ogc/features/collections/{TestLayerId}/items?f=json&limit=201&offset=1&sortby=name");
             jsonResponse.StatusCode.Should().Be(HttpStatusCode.OK);
             jsonResponse.Headers.TryGetValues(OgcFeaturesQueryHandler.OffsetCapHeader, out var values).Should().BeTrue();

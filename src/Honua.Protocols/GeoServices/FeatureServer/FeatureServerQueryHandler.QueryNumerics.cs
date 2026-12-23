@@ -40,12 +40,13 @@ internal sealed partial class FeatureServerQueryHandler
         Fractional
     }
 
-    private static MetadataV2FieldType ResolveIntegralSumFieldType(
+    internal static MetadataV2FieldType ResolveIntegralSumFieldType(
         IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
         string fieldName,
         HashSet<string> stringSumFields)
     {
         var width = IntegralSumWidth.SafeDouble;
+        var hasFractional = false;
         foreach (var row in rows)
         {
             if (!row.TryGetValue(fieldName, out var value) || value is null)
@@ -56,7 +57,8 @@ internal sealed partial class FeatureServerQueryHandler
             var current = ClassifyIntegralSumWidth(value);
             if (current == IntegralSumWidth.Fractional)
             {
-                return MetadataV2FieldType.Double;
+                hasFractional = true;
+                continue;
             }
 
             if (current > width)
@@ -65,10 +67,15 @@ internal sealed partial class FeatureServerQueryHandler
             }
         }
 
-        if (width == IntegralSumWidth.WideText)
+        if (width == IntegralSumWidth.WideText || (hasFractional && width == IntegralSumWidth.Int64))
         {
             stringSumFields.Add(fieldName);
             return MetadataV2FieldType.String;
+        }
+
+        if (hasFractional)
+        {
+            return MetadataV2FieldType.Double;
         }
 
         return width == IntegralSumWidth.Int64 ? MetadataV2FieldType.BigInteger : MetadataV2FieldType.Double;

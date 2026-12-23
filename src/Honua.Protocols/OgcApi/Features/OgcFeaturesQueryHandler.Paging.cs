@@ -25,12 +25,14 @@ internal sealed partial class OgcFeaturesQueryHandler
         public bool HasMoreResults { get; init; }
         public long? NextCursor { get; init; }
         public long? AfterCursor { get; init; }
+        public bool CursorContinuationAvailable { get; init; }
 
         public bool ContinuesWithCursor
             => HasMoreResults && NextCursor.HasValue && (AfterCursor.HasValue || (long)Offset + Limit > MaxOffset);
 
         public bool StoppedAtOffsetCap
-            => HasMoreResults && !AfterCursor.HasValue && (long)Offset + Limit > MaxOffset && !NextCursor.HasValue;
+            => HasMoreResults && !AfterCursor.HasValue && (long)Offset + Limit > MaxOffset
+                && !NextCursor.HasValue && !CursorContinuationAvailable;
     }
 
     private readonly record struct ItemsLinkTarget(

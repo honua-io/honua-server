@@ -69,11 +69,11 @@ public static partial class GeoParquetFeatureWriter
         ILogger? logger = null)
     {
         var builder = new Decimal128Array.Builder(column.Type);
-        ForEachAttribute(features, column.FieldName, v => AppendDecimalValue(builder, v), () => builder.AppendNull(), logger);
+        ForEachAttribute(features, column.FieldName, v => AppendDecimalValue(builder, column.Type, v), () => builder.AppendNull(), logger);
         return builder.Build();
     }
 
-    private static void AppendDecimalValue(Decimal128Array.Builder builder, object value)
+    private static void AppendDecimalValue(Decimal128Array.Builder builder, Decimal128Type targetType, object value)
     {
         if (value is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined })
         {
@@ -81,14 +81,38 @@ public static partial class GeoParquetFeatureWriter
             return;
         }
 
-        if (TryConvertToDecimal(value, out var parsed))
+        if (!TryConvertToDecimal(value, out var parsed))
         {
-            builder.Append(parsed);
-            return;
+            throw new InvalidOperationException(
+                $"GeoParquet export cannot encode value of type '{value.GetType().Name}' into a DECIMAL column without losing exactness.");
         }
 
-        throw new InvalidOperationException(
-            $"GeoParquet export cannot encode value of type '{value.GetType().Name}' into a DECIMAL column without losing exactness.");
+        if (!FitsDecimalType(parsed, targetType))
+        {
+            throw new InvalidOperationException(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"GeoParquet export value '{parsed}' exceeds declared DECIMAL({targetType.Precision},{targetType.Scale}) bounds."));
+        }
+
+        builder.Append(parsed);
+    }
+
+    private static bool FitsDecimalType(decimal value, Decimal128Type type)
+    {
+        if (decimal.Round(value, type.Scale, MidpointRounding.ToEven) != value)
+        {
+            return false;
+        }
+
+        var integerDigits = type.Precision - type.Scale;
+        var maxIntegerExclusive = 1m;
+        for (var i = 0; i < integerDigits; i++)
+        {
+            maxIntegerExclusive *= 10m;
+        }
+
+        return Math.Abs(decimal.Truncate(value)) < maxIntegerExclusive;
     }
 
     private static StringArray BuildNumericTextAttributeArray(
@@ -140,12 +164,6 @@ public static partial class GeoParquetFeatureWriter
                 return true;
             case byte b:
                 result = b;
-                return true;
-            case double d when double.IsFinite(d) && Math.Abs(d) < 7.922816251426433e28:
-                result = (decimal)d;
-                return true;
-            case float f when float.IsFinite(f) && Math.Abs(f) < 7.922816e28f:
-                result = (decimal)f;
                 return true;
             case string text:
                 return decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out result);

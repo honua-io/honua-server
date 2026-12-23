@@ -142,6 +142,30 @@ public sealed class GeoServicesExactFieldConventionsTests
         plainSerialized.Should().NotContain("\"precision\"").And.NotContain("\"scale\"");
     }
 
+    [UnitTest]
+    public void ResolveIntegralSumFieldType_MixedWideAndFractionalRows_EmitsStringToPreserveExactness()
+    {
+        var stringFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mixedInt64Rows = new IReadOnlyDictionary<string, object?>[]
+        {
+            new Dictionary<string, object?> { ["total"] = 9_007_199_254_740_993L },
+            new Dictionary<string, object?> { ["total"] = 1.5m }
+        };
+        FeatureServerQueryHandler.ResolveIntegralSumFieldType(mixedInt64Rows, "total", stringFields)
+            .Should().Be(MetadataV2FieldType.String);
+        stringFields.Should().Contain("total");
+
+        var stringFieldsWide = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mixedWideRows = new IReadOnlyDictionary<string, object?>[]
+        {
+            new Dictionary<string, object?> { ["total"] = ulong.MaxValue },
+            new Dictionary<string, object?> { ["total"] = 0.25m }
+        };
+        FeatureServerQueryHandler.ResolveIntegralSumFieldType(mixedWideRows, "total", stringFieldsWide)
+            .Should().Be(MetadataV2FieldType.String);
+        stringFieldsWide.Should().Contain("total");
+    }
+
     private static object? Invoke(string method, params object?[] arguments)
         => typeof(FeatureServerQueryHandler)
             .GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!
