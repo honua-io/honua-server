@@ -288,28 +288,28 @@ internal static class ImageServerMensurationMath
     }
 
     internal static double PlanarRingAreaSquareMeters(IReadOnlyList<(double X, double Y)> ring)
-        => PlanarRingAreaSquareMeters(ring, unwrapLongitudes: false);
-
-    internal static double PlanarRingAreaSquareMeters(
-        IReadOnlyList<(double X, double Y)> ring,
-        bool unwrapLongitudes)
     {
         if (ring.Count < 3)
         {
             return 0d;
         }
 
-        if (!unwrapLongitudes)
+        var area = 0d;
+        for (var i = 0; i < ring.Count; i++)
         {
-            var area = 0d;
-            for (var i = 0; i < ring.Count; i++)
-            {
-                var j = (i + 1) % ring.Count;
-                area += ring[i].X * ring[j].Y;
-                area -= ring[j].X * ring[i].Y;
-            }
+            var j = (i + 1) % ring.Count;
+            area += ring[i].X * ring[j].Y;
+            area -= ring[j].X * ring[i].Y;
+        }
 
-            return Math.Abs(area) / 2d;
+        return Math.Abs(area) / 2d;
+    }
+
+    internal static double PlanarRingAreaSquareMetersUnwrapped(IReadOnlyList<(double X, double Y)> ring)
+    {
+        if (ring.Count < 3)
+        {
+            return 0d;
         }
 
         return Math.Abs(SignedRingArea(ring, unwrapLongitudes: true));
