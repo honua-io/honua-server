@@ -28077,7 +28077,7 @@
           "Observability"
         ],
         "summary": "Get Sampled Layer Usage Rollup",
-        "description": "Returns per-layer sampled request counts, error counts, total bytes, total duration, and last-seen timestamps within the configured retention window.",
+        "description": "Returns per-layer sampled request counts, error counts, total bytes, total duration, and last-seen timestamps within the configured retention window, for every server that shares the catalog database. A request appears within a few seconds. oldestSampleAt is the oldest record covered; usage before it is unknown. A layer that is absent is not proven unused: requests are sampled, and not every request type is recorded. At most 10,000 layers are listed, busiest first, and layersTruncated is true when more were requested.",
         "operationId": "getLayerUsageRollup",
         "parameters": [
           {
@@ -28113,7 +28113,7 @@
           "Observability"
         ],
         "summary": "Export Sampled Layer Usage Log",
-        "description": "Streams sampled layer usage records as JSON Lines (application/x-ndjson) with X-Content-Type-Options: nosniff.",
+        "description": "Streams sampled layer usage records, oldest first, as JSON Lines (application/x-ndjson) with X-Content-Type-Options: nosniff. sampleId identifies a record across repeated exports.",
         "operationId": "exportLayerUsageLog",
         "parameters": [
           {

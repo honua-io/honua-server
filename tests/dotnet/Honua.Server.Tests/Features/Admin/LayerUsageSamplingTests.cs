@@ -5,32 +5,16 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Observability.Domain;
 using Honua.Server.Features.Admin.LayerUsage;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Admin;
 
 public sealed class LayerUsageSamplingTests
 {
-    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
-    {
-        public DateTimeOffset Current { get; set; } = utcNow;
-
-        public override DateTimeOffset GetUtcNow() => Current;
-    }
-
-    private sealed class StaticOptionsMonitor(LayerUsageOptions value) : IOptionsMonitor<LayerUsageOptions>
-    {
-        public LayerUsageOptions CurrentValue => value;
-
-        public LayerUsageOptions Get(string? name) => value;
-
-        public IDisposable? OnChange(Action<LayerUsageOptions, string?> listener) => null;
-    }
-
     private static DefaultHttpContext CreateHttpContext(string path, string query, string? userId = null)
     {
         var services = new ServiceCollection()
@@ -51,20 +35,32 @@ public sealed class LayerUsageSamplingTests
     }
 
     [UnitTest]
+    public async Task Middleware_SettingsCannotBeRead_StillServesTheRequest()
+    {
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1 }, DateTimeOffset.UnixEpoch);
+        usage.SettingsAreUnreadable = true;
+        var served = false;
+        var middleware = usage.CreateMiddleware(_ =>
+        {
+            served = true;
+            return Task.CompletedTask;
+        });
+
+        await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/FeatureServer/3/query", ""));
+
+        served.Should().BeTrue();
+    }
+
+    [UnitTest]
     public async Task InvokeAsync_WmsGetMapWithSamplerOn_RecordsLayerAndCaller()
     {
-        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
-        var store = new InMemoryLayerUsageStore(options, clock);
-        var middleware = new LayerUsageSamplingMiddleware(
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 }, new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
+        var middleware = usage.CreateMiddleware(
             static async ctx =>
             {
                 ctx.Response.StatusCode = StatusCodes.Status200OK;
                 await ctx.Response.Body.WriteAsync(Encoding.UTF8.GetBytes("png-map-data"));
-            },
-            store,
-            options,
-            clock);
+            });
         var context = CreateHttpContext(
             "/wms",
             "?SERVICE=WMS&REQUEST=GetMap&LAYERS=parcels,roads&BBOX=-122,47,-121,48&token=secret-value",
@@ -72,7 +68,7 @@ public sealed class LayerUsageSamplingTests
 
         await middleware.InvokeAsync(context);
 
-        var rows = store.ListSince();
+        var rows = await usage.ReadRecordedAsync();
         rows.Should().ContainSingle();
         var row = rows[0];
         row.Protocol.Should().Be("wms");
@@ -90,18 +86,13 @@ public sealed class LayerUsageSamplingTests
     [UnitTest]
     public async Task InvokeAsync_WfsGetFeatureWithSamplerOn_RecordsLayerAndCaller()
     {
-        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
-        var store = new InMemoryLayerUsageStore(options, clock);
-        var middleware = new LayerUsageSamplingMiddleware(
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 }, new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
+        var middleware = usage.CreateMiddleware(
             static async ctx =>
             {
                 ctx.Response.StatusCode = StatusCodes.Status200OK;
                 await ctx.Response.Body.WriteAsync(Encoding.UTF8.GetBytes("{\"features\":[]}"));
-            },
-            store,
-            options,
-            clock);
+            });
         var context = CreateHttpContext(
             "/wfs",
             "?SERVICE=WFS&REQUEST=GetFeature&TYPENAMES=honua:parcels&BBOX=-10,10,10,20",
@@ -109,7 +100,7 @@ public sealed class LayerUsageSamplingTests
 
         await middleware.InvokeAsync(context);
 
-        var row = store.ListSince().Should().ContainSingle().Subject;
+        var row = (await usage.ReadRecordedAsync()).Should().ContainSingle().Subject;
         row.Protocol.Should().Be("wfs");
         row.Operation.Should().Be("GetFeature");
         row.LayerIds.Should().Equal("honua:parcels");
@@ -121,93 +112,79 @@ public sealed class LayerUsageSamplingTests
     [UnitTest]
     public async Task InvokeAsync_AnonymousRequest_RecordsAnonymousCaller()
     {
-        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
-        var store = new InMemoryLayerUsageStore(options, clock);
-        var middleware = new LayerUsageSamplingMiddleware(
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 }, new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
+        var middleware = usage.CreateMiddleware(
             static ctx =>
             {
                 ctx.Response.StatusCode = StatusCodes.Status200OK;
                 return Task.CompletedTask;
-            },
-            store,
-            options,
-            clock);
+            });
         var context = CreateHttpContext("/wms", "?SERVICE=WMS&REQUEST=GetMap&LAYERS=parcels");
 
         await middleware.InvokeAsync(context);
 
-        var row = store.ListSince().Should().ContainSingle().Subject;
+        var row = (await usage.ReadRecordedAsync()).Should().ContainSingle().Subject;
         row.CallerId.Should().Be("anonymous");
     }
 
     [UnitTest]
     public async Task InvokeAsync_SamplerOff_WritesNothingAndDoesNotWrapBody()
     {
-        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
         foreach (var cfg in new[]
                  {
                      new LayerUsageOptions { Enabled = false, SampleRate = 1.0 },
                      new LayerUsageOptions { Enabled = true, SampleRate = 0.0 }
                  })
         {
-            var options = new StaticOptionsMonitor(cfg);
-            var store = new InMemoryLayerUsageStore(options, clock);
+            await using var usage = new LayerUsageHarness(cfg, new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
             var context = CreateHttpContext("/wms", "?SERVICE=WMS&REQUEST=GetMap&LAYERS=parcels", "alice");
             var originalBody = context.Response.Body;
             Stream? observedBody = null;
-            var middleware = new LayerUsageSamplingMiddleware(
+            var middleware = usage.CreateMiddleware(
                 ctx =>
                 {
                     observedBody = ctx.Response.Body;
                     return Task.CompletedTask;
-                },
-                store,
-                options,
-                clock);
+                });
 
             await middleware.InvokeAsync(context);
 
-            store.ListSince().Should().BeEmpty();
+            (await usage.ReadRecordedAsync()).Should().BeEmpty();
             observedBody.Should().BeSameAs(originalBody);
         }
     }
 
     [UnitTest]
-    public void PruneExpired_DeletesRowsOlderThanRetention()
+    public async Task Sweep_DeletesRowsOlderThanRetention()
     {
         var now = new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero);
-        var clock = new FixedTimeProvider(now);
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0, RetentionDays = 30 });
-        var store = new InMemoryLayerUsageStore(options, clock);
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0, RetentionDays = 30 }, now);
 
-        store.Record(MakeRecord(now.AddDays(-31), "old-layer"));
-        store.Record(MakeRecord(now.AddDays(-5), "recent-layer"));
+        usage.Recorder.Record(MakeRecord(now.AddDays(-31), "old-layer"));
+        usage.Recorder.Record(MakeRecord(now.AddDays(-5), "recent-layer"));
 
-        var removed = store.PruneExpired(now);
+        await usage.Recorder.FlushAsync(CancellationToken.None);
+        await usage.SweepAsync();
 
-        removed.Should().Be(1);
-        store.ListSince().SelectMany(static r => r.LayerIds).Should().Equal("recent-layer");
+        (await usage.ReadStoredAsync()).SelectMany(static r => r.LayerIds).Should().Equal("recent-layer");
     }
 
     [UnitTest]
-    public void GetRollup_ReturnsCountsByLayerAndRespectsSince()
+    public async Task GetRollup_ReturnsCountsByLayerAndRespectsSince()
     {
         var now = new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero);
-        var clock = new FixedTimeProvider(now);
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0, RetentionDays = 30 });
-        var store = new InMemoryLayerUsageStore(options, clock);
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0, RetentionDays = 30 }, now);
 
-        store.Record(MakeRecord(now.AddHours(-5), "parcels"));
-        store.Record(MakeRecord(now.AddHours(-1), "parcels", "roads"));
-        store.Record(MakeRecord(now.AddMinutes(-30), "parcels"));
+        usage.Recorder.Record(MakeRecord(now.AddHours(-5), "parcels"));
+        usage.Recorder.Record(MakeRecord(now.AddHours(-1), "parcels", "roads"));
+        usage.Recorder.Record(MakeRecord(now.AddMinutes(-30), "parcels"));
 
-        var all = store.GetRollup();
+        var all = await usage.GetRollupAsync();
         all.TotalSampledRequests.Should().Be(3);
         all.Layers.Select(static l => (l.LayerId, l.RequestCount))
             .Should().Equal(("parcels", 3L), ("roads", 1L));
 
-        var recent = store.GetRollup(now.AddHours(-2));
+        var recent = await usage.GetRollupAsync(now.AddHours(-2));
         recent.TotalSampledRequests.Should().Be(2);
         recent.Layers.Select(static l => (l.LayerId, l.RequestCount))
             .Should().Equal(("parcels", 2L), ("roads", 1L));
@@ -217,13 +194,13 @@ public sealed class LayerUsageSamplingTests
     public async Task HandleRollup_ReturnsJsonAndRejectsInvalidSince()
     {
         var now = new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero);
-        var clock = new FixedTimeProvider(now);
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
-        var store = new InMemoryLayerUsageStore(options, clock);
-        store.Record(MakeRecord(now, "parcels"));
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 }, now);
+        usage.Recorder.Record(MakeRecord(now, "parcels"));
 
         var okContext = CreateHttpContext("/api/v1/admin/usage/layers", "");
-        await LayerUsageEndpoints.HandleRollup(okContext.Request, store).ExecuteAsync(okContext);
+        await usage.Recorder.FlushAsync(CancellationToken.None);
+        var okResult = await LayerUsageEndpoints.HandleRollup(okContext.Request, usage.History, CancellationToken.None);
+        await okResult.ExecuteAsync(okContext);
         okContext.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
         okContext.Response.Body.Position = 0;
         var rollup = await JsonSerializer.DeserializeAsync(
@@ -232,7 +209,8 @@ public sealed class LayerUsageSamplingTests
         rollup!.Layers.Should().ContainSingle(static l => l.LayerId == "parcels" && l.RequestCount == 1);
 
         var badContext = CreateHttpContext("/api/v1/admin/usage/layers", "?since=not-a-timestamp");
-        await LayerUsageEndpoints.HandleRollup(badContext.Request, store).ExecuteAsync(badContext);
+        var badResult = await LayerUsageEndpoints.HandleRollup(badContext.Request, usage.History, CancellationToken.None);
+        await badResult.ExecuteAsync(badContext);
         badContext.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
     }
 
@@ -240,13 +218,12 @@ public sealed class LayerUsageSamplingTests
     public async Task HandleExport_StreamsNdjsonWithNoSniffHeader()
     {
         var now = new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero);
-        var clock = new FixedTimeProvider(now);
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
-        var store = new InMemoryLayerUsageStore(options, clock);
-        store.Record(MakeRecord(now, "parcels"));
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 }, now);
+        usage.Recorder.Record(MakeRecord(now, "parcels"));
 
         var context = CreateHttpContext("/api/v1/admin/usage/layers/export", "");
-        await LayerUsageEndpoints.HandleExport(context, store, CancellationToken.None);
+        await usage.Recorder.FlushAsync(CancellationToken.None);
+        await LayerUsageEndpoints.HandleExport(context, usage.History, CancellationToken.None);
 
         context.Response.ContentType.Should().Be("application/x-ndjson");
         context.Response.Headers["X-Content-Type-Options"].ToString().Should().Be("nosniff");
@@ -257,18 +234,16 @@ public sealed class LayerUsageSamplingTests
     }
 
     [UnitTest]
-    public void GetRollup_SameLayerIdAcrossServices_KeepsEntriesSeparate()
+    public async Task GetRollup_SameLayerIdAcrossServices_KeepsEntriesSeparate()
     {
         var now = new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero);
-        var clock = new FixedTimeProvider(now);
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0, RetentionDays = 30 });
-        var store = new InMemoryLayerUsageStore(options, clock);
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0, RetentionDays = 30 }, now);
 
-        store.Record(MakeRecord(now.AddMinutes(-10), "0") with { Service = "svc-parcels", Bytes = 100 });
-        store.Record(MakeRecord(now.AddMinutes(-5), "0") with { Service = "svc-parcels", Bytes = 50 });
-        store.Record(MakeRecord(now.AddMinutes(-1), "0") with { Service = "svc-roads", Bytes = 200, StatusCode = 500 });
+        usage.Recorder.Record(MakeRecord(now.AddMinutes(-10), "0") with { Service = "svc-parcels", Bytes = 100 });
+        usage.Recorder.Record(MakeRecord(now.AddMinutes(-5), "0") with { Service = "svc-parcels", Bytes = 50 });
+        usage.Recorder.Record(MakeRecord(now.AddMinutes(-1), "0") with { Service = "svc-roads", Bytes = 200, StatusCode = 500 });
 
-        var rollup = store.GetRollup();
+        var rollup = await usage.GetRollupAsync();
         rollup.TotalSampledRequests.Should().Be(3);
         rollup.Layers.Select(static l => (l.Service, l.LayerId, l.RequestCount, l.ErrorCount, l.TotalBytes))
             .Should().Equal(
@@ -279,27 +254,23 @@ public sealed class LayerUsageSamplingTests
     [UnitTest]
     public async Task InvokeAsync_GeoServicesServiceLevelOperations_ExtractQueryLayersAndSkipUnscoped()
     {
-        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
-        var store = new InMemoryLayerUsageStore(options, clock);
-        var middleware = new LayerUsageSamplingMiddleware(
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 }, new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
+        var middleware = usage.CreateMiddleware(
             static ctx =>
             {
                 ctx.Response.StatusCode = StatusCodes.Status200OK;
                 return Task.CompletedTask;
-            },
-            store,
-            options,
-            clock);
+            });
 
         await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/MapServer/export", "?layers=show:0,1"));
         await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/FeatureServer/query", "?layerDefs=%7B%222%22:%221=1%22%7D"));
         await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/MapServer/export", "?bbox=-1,0,1,2"));
         await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/MapServer/export", "?layers=hide:0"));
         await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/FeatureServer/query", ""));
+        await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/FeatureServer/query", "?layerDefs=%7B%22%5Cud800%22:1%7D"));
         await middleware.InvokeAsync(CreateHttpContext("/rest/services/city/FeatureServer/3/query", ""));
 
-        var rows = store.ListSince();
+        var rows = await usage.ReadRecordedAsync();
         rows.Should().HaveCount(3);
         rows.Select(static r => (r.Service, r.Operation, string.Join(",", r.LayerIds)))
             .Should().Equal(
@@ -311,23 +282,18 @@ public sealed class LayerUsageSamplingTests
     [UnitTest]
     public async Task InvokeAsync_WcsGetCoverage_ExtractsCoverageIdAndCoverage()
     {
-        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
-        var store = new InMemoryLayerUsageStore(options, clock);
-        var middleware = new LayerUsageSamplingMiddleware(
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 }, new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
+        var middleware = usage.CreateMiddleware(
             static ctx =>
             {
                 ctx.Response.StatusCode = StatusCodes.Status200OK;
                 return Task.CompletedTask;
-            },
-            store,
-            options,
-            clock);
+            });
 
         await middleware.InvokeAsync(CreateHttpContext("/wcs", "?SERVICE=WCS&REQUEST=GetCoverage&COVERAGEID=dem_2026"));
         await middleware.InvokeAsync(CreateHttpContext("/wcs", "?SERVICE=WCS&REQUEST=GetCoverage&COVERAGE=ortho_a,ortho_b"));
 
-        var rows = store.ListSince();
+        var rows = await usage.ReadRecordedAsync();
         rows.Should().HaveCount(2);
         rows[0].Protocol.Should().Be("wcs");
         rows[0].LayerIds.Should().Equal("dem_2026");
@@ -338,18 +304,13 @@ public sealed class LayerUsageSamplingTests
     [UnitTest]
     public async Task InvokeAsync_ApiKeyAndNamedOidcPrincipals_PreferStableIdentityOverDisplayName()
     {
-        var clock = new FixedTimeProvider(new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
-        var options = new StaticOptionsMonitor(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 });
-        var store = new InMemoryLayerUsageStore(options, clock);
-        var middleware = new LayerUsageSamplingMiddleware(
+        await using var usage = new LayerUsageHarness(new LayerUsageOptions { Enabled = true, SampleRate = 1.0 }, new DateTimeOffset(2026, 12, 20, 3, 0, 0, TimeSpan.Zero));
+        var middleware = usage.CreateMiddleware(
             static ctx =>
             {
                 ctx.Response.StatusCode = StatusCodes.Status200OK;
                 return Task.CompletedTask;
-            },
-            store,
-            options,
-            clock);
+            });
 
         var apiKeyContext = CreateHttpContext("/wms", "?SERVICE=WMS&REQUEST=GetMap&LAYERS=parcels");
         apiKeyContext.User = new ClaimsPrincipal(new ClaimsIdentity(
@@ -367,7 +328,7 @@ public sealed class LayerUsageSamplingTests
         await middleware.InvokeAsync(apiKeyContext);
         await middleware.InvokeAsync(oidcContext);
 
-        store.ListSince().Select(static r => r.CallerId).Should().Equal("key-42", "oidc-sub-99");
+        (await usage.ReadRecordedAsync()).Select(static r => r.CallerId).Should().Equal("key-42", "oidc-sub-99");
     }
 
     private static LayerUsageRecord MakeRecord(DateTimeOffset timestamp, params string[] layers) => new()
