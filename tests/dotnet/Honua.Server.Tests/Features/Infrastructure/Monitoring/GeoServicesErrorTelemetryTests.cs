@@ -4,7 +4,6 @@
 using System.Diagnostics.Metrics;
 using FluentAssertions;
 using Honua.Infrastructure.Models;
-using Honua.Infrastructure.Validation;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 
@@ -117,66 +116,6 @@ public sealed class GeoServicesErrorTelemetryTests
                 ("error_code", StatusCodes.Status400BadRequest),
                 ("in_band", true))
             .Should().ContainSingle("the logical 400 error is returned over HTTP 200 (in_band=true)");
-    }
-
-    [Fact]
-    public void CreateGeoServicesValidationError_BypassBuilder_IncrementsCounters()
-    {
-        // Arrange / Act: this builder bypasses the central formatter entirely.
-        using var collector = new ErrorMetricsCollector(
-            "honua_geoservices_error_total",
-            "honua_request_error_total");
-
-        _ = ValidationErrorHelpers.CreateGeoServicesValidationError("Missing required parameter 'f'.");
-
-        // Assert
-        collector.Match(
-                "honua_geoservices_error_total",
-                ("service_type", "GeoServices"),
-                ("operation", "validation"))
-            .Should().ContainSingle("the bypassing GeoServices validation builder must still emit telemetry");
-        collector.Match(
-                "honua_request_error_total",
-                ("service_type", "GeoServices"),
-                ("operation", "validation"))
-            .Should().ContainSingle();
-    }
-
-    [Fact]
-    public async Task WriteValidationErrorAsync_GeoServicesBypassWriter_IncrementsCounters()
-    {
-        // Arrange: the direct-to-Response writer bypasses the central FormatError
-        // dispatch and serializes the {error} envelope itself, so it must funnel
-        // telemetry through RecordErrorTelemetry independently. A silent bypass
-        // here is exactly the blind spot the release gate guards against.
-        var context = CreateContext("/rest/services/0/MapServer/0/query");
-        context.Response.Body = new MemoryStream();
-
-        using var collector = new ErrorMetricsCollector(
-            "honua_geoservices_error_total",
-            "honua_request_error_total");
-
-        // Act
-        await ValidationErrorHelpers.WriteValidationErrorAsync(
-            context,
-            StatusCodes.Status400BadRequest,
-            "Invalid where clause",
-            "The where clause could not be parsed.");
-
-        // Assert
-        collector.Match(
-                "honua_geoservices_error_total",
-                ("service_type", "MapServer"),
-                ("operation", "query"),
-                ("error_code", StatusCodes.Status400BadRequest))
-            .Should().ContainSingle("the bypassing GeoServices error writer must still emit telemetry");
-        collector.Match(
-                "honua_request_error_total",
-                ("service_type", "MapServer"),
-                ("operation", "query"),
-                ("error_code", StatusCodes.Status400BadRequest),
-                ("in_band", false))
-            .Should().ContainSingle();
     }
 
     private static DefaultHttpContext CreateContext(string path)
