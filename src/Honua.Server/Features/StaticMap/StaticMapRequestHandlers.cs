@@ -373,6 +373,7 @@ internal static partial class StaticMapEndpoints
                     Reader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, context.RequestAborted)
                         .ConfigureAwait(false),
                     LayerId = layer.StorageLayerId,
+                    Publication = layer.Source.Publication,
                     Query = featureQuery
                 };
                 await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, context.RequestAborted))
@@ -722,7 +723,7 @@ internal static partial class StaticMapEndpoints
         foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
         {
             var resource = snapshot.ResolveResource(publication);
-            if (!snapshot.IsRoutable(publication)
+            if (!snapshot.IsRoutable(publication, MetadataV2ServiceProtocols.MapServer)
                 || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
                 continue;

@@ -924,7 +924,7 @@ internal sealed class ODataCrudHandler(
             if (string.IsNullOrWhiteSpace(publication.ObjectId) ||
                 !primaryServices.TryGetValue(publication.ObjectId, out var service) ||
                 !string.Equals(service.Metadata.Id, publication.ServiceId, StringComparison.OrdinalIgnoreCase) ||
-                !ODataProtocolConstants.IsEnabled(service))
+                !ODataProtocolConstants.IsEnabled(service, publication))
             {
                 continue;
             }

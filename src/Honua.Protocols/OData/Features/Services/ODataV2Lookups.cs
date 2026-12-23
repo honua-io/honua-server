@@ -75,7 +75,7 @@ internal static class ODataV2Lookups
             {
                 continue;
             }
-            if (!ODataProtocolConstants.IsEnabled(service))
+            if (!ODataProtocolConstants.IsEnabled(service, pub))
             {
                 continue;
             }
@@ -130,7 +130,7 @@ internal static class ODataV2Lookups
             .Where(publication => publication.LayerIndex.HasValue)
             .Where(publication => snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) &&
                 IsPrimaryPublicationForLayer(publication, service, primaryServices) &&
-                ODataProtocolConstants.IsEnabled(service) &&
+                ODataProtocolConstants.IsEnabled(service, publication) &&
                 snapshot.IsRoutable(publication))
             .GroupBy(publication => (publication.ServiceId, LayerIndex: publication.LayerIndex!.Value))
             .Select(group => group.FirstOrDefault(publication =>

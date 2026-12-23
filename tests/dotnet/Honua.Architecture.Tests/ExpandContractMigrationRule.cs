@@ -12,7 +12,7 @@ internal sealed partial class ExpandContractMigrationRule(IReadOnlySet<string> b
     // A baseline entry is a directory and number. Number admission keeps a new migration from reusing one.
     internal static string BaselineEntry(string path) => path[..path.IndexOf('_', StringComparison.Ordinal)];
 
-    internal IReadOnlyList<string> FindViolations(string path, string sql)
+    internal IReadOnlyList<string> FindViolations(string path, string sql, IReadOnlySet<string>? existingTables = null)
     {
         if (baseline.Contains(BaselineEntry(path)))
         {
@@ -25,7 +25,7 @@ internal sealed partial class ExpandContractMigrationRule(IReadOnlySet<string> b
         }
 
         return MigrationContractStep.ReadCompletedMigration(sql) is null
-            ? MigrationSafetyClassifier.DetectBreakingRules(sql)
+            ? MigrationSafetyClassifier.DetectBreakingRules(sql, existingTables)
             : [];
     }
 

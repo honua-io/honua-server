@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from fractions import Fraction
 from itertools import combinations, product
 from typing import Any, Callable, Iterator
@@ -106,27 +107,33 @@ def applies(assertion: dict[str, Any], parameters: dict[str, Any]) -> bool:
     return all(canonical(parameters[name]) == canonical(value) for name, value in assertion.get("when", {}).items())
 
 
-def failures(scenario: dict[str, Any], parameters: dict[str, Any], observed: dict[str, Any],
-             answer_key: dict[str, Any]) -> list[dict[str, Any]]:
+@dataclass(frozen=True)
+class ScenarioRun:
+    parameters: dict[str, Any]
+    observed: dict[str, Any]
+    answer_key: dict[str, Any]
+
+
+def failures(scenario: dict[str, Any], run: ScenarioRun) -> list[dict[str, Any]]:
     """The assertions that apply to these parameter values and do not hold.
 
     A check does not hold when its observation is missing or not of the declared type.
     """
     def is_reported(name: str) -> bool:
-        return name in observed and OBSERVATION_TYPES[scenario["observations"][name]["type"]](observed[name])
+        return name in run.observed and OBSERVATION_TYPES[scenario["observations"][name]["type"]](run.observed[name])
 
     def holds(check: dict[str, Any]) -> bool:
         (source, reference), = check["expected"].items()
         if not is_reported(check["actual"]) or source == "observation" and not is_reported(reference):
             return False
         expected = {
-            "key": lambda: resolve_key(answer_key, reference),
-            "observation": lambda: observed[reference],
+            "key": lambda: resolve_key(run.answer_key, reference),
+            "observation": lambda: run.observed[reference],
             "value": lambda: reference,
         }[source]()
-        return OPERATORS[check["operator"]](observed[check["actual"]], expected, check.get("tolerance"))
+        return OPERATORS[check["operator"]](run.observed[check["actual"]], expected, check.get("tolerance"))
 
     return [
         assertion for assertion in scenario["assertions"]
-        if applies(assertion, parameters)
+        if applies(assertion, run.parameters)
         and not any(all(holds(check) for check in alternative) for alternative in assertion.get("anyOf", [[assertion]]))]

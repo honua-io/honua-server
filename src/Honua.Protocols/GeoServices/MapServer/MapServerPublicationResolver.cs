@@ -30,7 +30,7 @@ internal static class MapServerPublicationResolver
         // collision-free.
         var candidatePublications = TenantScopeHelpers.FilterVisiblePublications(
                 snapshot, snapshot.Index.PublicationsByService[service.Metadata.Id], tenantId)
-            .Where(snapshot.IsRoutable)
+            .Where(publication => snapshot.IsRoutable(publication, ServiceProtocols.MapServer))
             .OrderBy(static publication => publication.PublicationType switch
             {
                 MetadataV2LayerType.EsriMapLayer => 0,

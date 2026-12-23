@@ -184,6 +184,13 @@ internal static partial class FeatureServerEndpoints
         return (matches, null);
     }
 
+    private static AppendMatchField MatchFieldOf(MetadataV2Object resource, string name)
+        => new(name, resource.SchemaFields.FirstOrDefault(field =>
+            field.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Type ?? MetadataV2FieldType.String)
+        {
+            ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
+        };
+
     internal sealed record AppendUpsertTarget(MetadataV2Object Resource, int StorageLayerId, VersionContext? VersionContext)
     {
         internal required IReadOnlyList<GeoServicesFeature> Features { get; init; }
@@ -193,7 +200,17 @@ internal static partial class FeatureServerEndpoints
         internal required MetadataV2Object UnmaskedResource { get; init; }
     }
 
-    internal static async Task<(Dictionary<string, long>? Matches, string? Error)> ResolveAppendUpsertMatchesAsync(
+    // A row added between the two lookups looks like a row outside the layer. Looking again tells them apart.
+    internal static async Task<(AppendUpsertMatches? Found, string? Error)> ResolveAppendUpsertMatchesAsync(
+        HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
+    {
+        var (found, _) = await LookUpAppendKeysAsync(context, target, cancellationToken).ConfigureAwait(false);
+        return found is null
+            ? await LookUpAppendKeysAsync(context, target, cancellationToken).ConfigureAwait(false)
+            : (found, null);
+    }
+
+    private static async Task<(AppendUpsertMatches? Found, string? Error)> LookUpAppendKeysAsync(
         HttpContext context, AppendUpsertTarget target, CancellationToken cancellationToken)
     {
         var reader = context.RequestServices.GetRequiredService<IFeatureReader>();
@@ -225,9 +242,9 @@ internal static partial class FeatureServerEndpoints
             ? await LayerReadSecurityResolver.FromServices(context.RequestServices)
                 .ResolveResourceFilterAsync(target.UnmaskedResource, cancellationToken).ConfigureAwait(false)
             : null;
-        return await lookup.IsStoredOutsideTheLayerAsync(unmatched, resourceFilter, cancellationToken).ConfigureAwait(false)
-            ? (null, $"upsertMatchingField '{field.Name}' has a value that a feature outside this layer already uses. Send a different value.")
-            : (matches, null);
+        return await lookup.FindAbsencesAsync(unmatched, resourceFilter, cancellationToken).ConfigureAwait(false) is { } absences
+            ? (new AppendUpsertMatches(matches) { ExpectedAbsences = absences }, null)
+            : (null, $"upsertMatchingField '{field.Name}' has a value that a feature outside this layer already uses. Send a different value.");
     }
 
     private sealed record AppendKeyLookup(IFeatureReader Reader, IFilterExpressionService Filters, MetadataV2Field Field)
@@ -292,20 +309,29 @@ internal static partial class FeatureServerEndpoints
 
         // A published layer's filter decides which rows can be updated through it, but a key is unique across the
         // resource. The resource's own filter and row security still apply, so a row they hide is never disclosed.
-        internal async Task<bool> IsStoredOutsideTheLayerAsync(
+        // Null when a row outside the layer already holds one of the keys.
+        internal async Task<ImmutableArray<ExpectedAbsence>?> FindAbsencesAsync(
             string[] unmatchedKeys, SqlFragment? resourceFilter, CancellationToken cancellationToken)
         {
+            var absences = ImmutableArray.CreateBuilder<ExpectedAbsence>();
             foreach (var batch in unmatchedKeys.Chunk(BatchSize))
             {
-                if (QueryFor(batch).Query is { } query &&
-                    (await ReadRowsAsync(query with { EnforcedSqlFilter = resourceFilter ?? EveryRow }, cancellationToken).ConfigureAwait(false))
-                        .Exists(stored => batch.Contains(stored.Key)))
+                if (QueryFor(batch).Query is not { } query)
                 {
-                    return true;
+                    continue;
                 }
+
+                var exposed = query with { EnforcedSqlFilter = resourceFilter ?? EveryRow };
+                var stored = await ReadRowsAsync(exposed, cancellationToken).ConfigureAwait(false);
+                if (stored.Exists(row => batch.Contains(row.Key)))
+                {
+                    return null;
+                }
+
+                absences.Add(new ExpectedAbsence(exposed) { RuledOutObjectIds = [.. stored.Select(static row => row.Row.Id)] });
             }
 
-            return false;
+            return absences.ToImmutable();
         }
     }
 

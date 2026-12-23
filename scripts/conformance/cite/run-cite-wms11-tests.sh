@@ -314,13 +314,14 @@ WMS_RECOMMENDED="$WMS_RECOMMENDED" \
 WMS_GETFEATUREINFO="$WMS_GETFEATUREINFO" \
 WMS_FEESCONSTRAINTS="$WMS_FEESCONSTRAINTS" \
 WMS_BBOXCONSTRAINTS="$WMS_BBOXCONSTRAINTS" \
-    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate cite-runner || runner_exit=$?
+    $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up --force-recreate --exit-code-from cite-runner cite-runner || runner_exit=$?
 
 # The TeamEngine container can return a non-zero process status after writing
 # complete result artifacts. The normalized result files below are the
 # authoritative outcome: preserve the raw status for diagnostics, then decide
 # success only after parsing those artifacts.
 runner_exit=${runner_exit:-0}
+runner_timed_out=false
 if [[ $runner_exit -ne 0 ]]; then
     echo -e "${YELLOW}CITE runner exited with status ${runner_exit}; validating extracted results before failing.${NC}"
 fi
@@ -333,6 +334,7 @@ while true; do
 
     if [[ $elapsed -gt $CITE_TIMEOUT ]]; then
         echo -e "${RED}CITE tests timed out after ${CITE_TIMEOUT} seconds${NC}"
+        runner_timed_out=true
         break
     fi
 
@@ -350,6 +352,12 @@ done
 echo -e "${YELLOW}Extracting CITE test results...${NC}"
 CITE_RUNNER_CONTAINER=$($COMPOSE_CMD -f "$CITE_COMPOSE_FILE" ps -aq cite-runner 2>/dev/null | tail -n 1 || echo "")
 if [[ -n "$CITE_RUNNER_CONTAINER" ]]; then
+    if [[ $runner_exit -eq 0 ]]; then
+        container_exit_code=$(docker inspect --format '{{.State.ExitCode}}' "$CITE_RUNNER_CONTAINER" 2>/dev/null || true)
+        if [[ "$container_exit_code" =~ ^[0-9]+$ && "$container_exit_code" -ne 0 ]]; then
+            runner_exit="$container_exit_code"
+        fi
+    fi
     docker cp "$CITE_RUNNER_CONTAINER":"$CITE_RESULTS_CONTAINER_DIR"/. "$CITE_RESULTS_DIR/" 2>/dev/null || true
 fi
 
@@ -393,6 +401,11 @@ if [[ -d "$CITE_RESULTS_DIR" && $(ls -A "$CITE_RESULTS_DIR" 2>/dev/null) ]]; the
             SKIPPED_TESTS=$(printf '%s\n' "$RESULT_CODE_LINES" | grep -c 'result="3"' || true)
             CANTTELL_TESTS=$(printf '%s\n' "$RESULT_CODE_LINES" | grep -c 'result="4"' || true)
             FAILED_TESTS=$((TOTAL_TESTS - PASSED_TESTS - SKIPPED_TESTS - CANTTELL_TESTS))
+            if [[ "$EXPECTED_TOTAL_TESTS" =~ ^[0-9]+$ && "$EXPECTED_TOTAL_TESTS" -gt 0 ]] &&
+               (( TOTAL_TESTS == EXPECTED_TOTAL_TESTS &&
+                  TOTAL_TESTS == PASSED_TESTS + FAILED_TESTS + SKIPPED_TESTS + CANTTELL_TESTS )); then
+                COMPLETE_RESULTS=true
+            fi
         fi
     fi
 
@@ -456,14 +469,17 @@ EOF_SUMMARY
 
 echo -e "${GREEN}Summary report saved to: $CITE_RESULTS_DIR/cite-wms11-summary.md${NC}"
 
-if [[ $runner_exit -ne 0 && "$COMPLETE_RESULTS" != "true" ]]; then
-    echo -e "${RED}CITE runner failed before a complete TestNG result artifact was produced.${NC}"
+if [[ "$runner_timed_out" == "true" ]]; then
+    echo -e "${RED}CITE runner timed out before completing all expected tests.${NC}"
+    exit 124
+elif [[ $runner_exit -ne 0 && "$COMPLETE_RESULTS" != "true" ]]; then
+    echo -e "${RED}CITE runner failed before a complete result artifact was produced.${NC}"
     exit "$runner_exit"
 elif [[ "$RESULTS_FOUND" != "true" ]]; then
     echo -e "${RED}CITE testing failed to execute properly.${NC}"
     exit 2
-elif [[ -n "${RESULTS_XML:-}" && -f "$RESULTS_XML" && "$COMPLETE_RESULTS" != "true" ]]; then
-    echo -e "${RED}CITE TestNG results are incomplete or counts do not sum to total.${NC}"
+elif [[ "$COMPLETE_RESULTS" != "true" ]]; then
+    echo -e "${RED}CITE results are incomplete or counts do not match expected total (${EXPECTED_TOTAL_TESTS}).${NC}"
     exit 2
 elif [[ $FAILED_TESTS -gt 0 || $SKIPPED_TESTS -gt 0 || $IGNORED_TESTS -gt 0 || $CANTTELL_TESTS -gt 0 || $PASSED_TESTS -ne $TOTAL_TESTS ]]; then
     echo -e "${YELLOW}CITE testing completed with failures, skips, ignored, or CantTell results. Review results.${NC}"

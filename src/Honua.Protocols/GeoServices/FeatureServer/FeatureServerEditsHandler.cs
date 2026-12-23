@@ -121,7 +121,7 @@ internal sealed partial class FeatureServerEditsHandler(
         //
         // The bias is deliberate: retaining a reservation costs one spurious 409 until the window
         // expires, releasing one wrongly costs duplicate rows.
-        var writeOutcome = new EditWriteOutcome();
+        var writeOutcome = idempotencyOverride?.WriteOutcome ?? new EditWriteOutcome();
 
         try
         {
@@ -511,7 +511,7 @@ internal sealed partial class FeatureServerEditsHandler(
         }
         // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
         // 500 rather than letting an unmapped provider/store exception crash the request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not ExpectedAbsenceException)
         {
             FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
             scope.RecordException(ex);
@@ -1169,7 +1169,7 @@ internal sealed partial class FeatureServerEditsHandler(
             };
         }
 
-        editBatch = WithDeleteRuleGuards(editBatch, context.DeleteRulePreconditions);
+        editBatch = WithDeleteRuleGuards(editBatch, context.DeleteRulePreconditions) with { ExpectedAbsences = request.ExpectedAbsences };
 
         var httpContext = _httpContextAccessor.HttpContext
             ?? throw new InvalidOperationException("HttpContext is required for FeatureServer edit dispatch.");
@@ -1225,8 +1225,10 @@ internal sealed partial class FeatureServerEditsHandler(
                 ? await _featureWriter.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false)
                 : await writerTransaction.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (editBatch.RollbackOnFailure && cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (
+            (editBatch.RollbackOnFailure || editBatch.ExpectsAbsence) && cancellationToken.IsCancellationRequested)
         {
+            // A batch that expects an absence is one transaction whatever rollbackOnFailure says.
             // rollbackOnFailure is the canonical all-or-nothing provider contract. The caller
             // cancelled before a result was returned, and transactional providers either never
             // reached COMMIT or roll the open transaction back during unwind. Commit-time failures
@@ -1243,7 +1245,7 @@ internal sealed partial class FeatureServerEditsHandler(
             writeOutcome.MayHaveCommitted = false;
             throw;
         }
-        catch (VersionLockedException)
+        catch (Exception ex) when (ex is VersionLockedException or ExpectedAbsenceException)
         {
             writeOutcome.MayHaveCommitted = false;
             throw;
@@ -1638,12 +1640,6 @@ internal sealed partial class FeatureServerEditsHandler(
         {
             context.DeleteFeatures.RemoveAt(k);
         }
-    }
-
-    // A mutable holder, not a return value, records that rows may already be committed when rollbackOnFailure=false throws, and that signal decides whether the idempotency reservation is released.
-    private sealed class EditWriteOutcome
-    {
-        public bool MayHaveCommitted { get; set; }
     }
 
     internal sealed class EditOperationContext

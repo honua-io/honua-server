@@ -171,7 +171,7 @@ internal sealed partial class TileOperationExecutionCore
         var seedCache = await ResolveSeedCacheContextAsync(new SeedCacheResolveInput { GraphProvider = graphProvider, ServiceProvider = input.ServiceProvider, TileOptions = _tileOptions }, cancellationToken).ConfigureAwait(false);
         if (seedCache is not null && layerIds.Where(layerId => !seedCache.CanStoreTilesOf(tileSources[layerId])).ToArray() is { Length: > 0 } unstoredLayerIds)
         {
-            warningList.Add($"Tiles were not stored for layers read from a source table, which are rendered on request: {string.Join(", ", unstoredLayerIds)}.");
+            warningList.Add($"Tiles were not stored for layers read from a source table or published only with a filter, which are rendered on request: {string.Join(", ", unstoredLayerIds)}.");
         }
 
         // Metatiling: render tiles in aligned N×N metatile blocks per pass so neighbouring

@@ -15,24 +15,24 @@ internal readonly record struct ZarrServableRegistrationResolution(
     public bool IsSuccess => Registration?.Metadata is not null && RangeReader is not null;
 }
 
-internal static class ZarrServableRegistrationResolver
+public static class ZarrServableRegistrationResolver
 {
-    public static async Task<ZarrServableRegistrationResolution> ResolveAsync(
+    public static ZarrRegistration[] OrderServable(IEnumerable<ZarrRegistration> registrations)
+        => registrations
+            .Where(static candidate => candidate.Metadata is not null)
+            .OrderBy(static candidate => candidate.Id)
+            .ToArray();
+
+    internal static async Task<ZarrServableRegistrationResolution> ResolveAsync(
         IZarrStore store,
         IReadOnlyList<ICloudRangeReader> rangeReaders,
         int layerId,
         CancellationToken cancellationToken)
     {
         var registrations = await store.ListByLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
-        var hasScannedRegistration = false;
-        foreach (var candidate in registrations)
+        var servable = OrderServable(registrations);
+        foreach (var candidate in servable)
         {
-            if (candidate.Metadata is null)
-            {
-                continue;
-            }
-
-            hasScannedRegistration = true;
             var reader = rangeReaders.FirstOrDefault(rangeReader => rangeReader.Provider == candidate.Provider);
             if (reader is not null)
             {
@@ -40,6 +40,6 @@ internal static class ZarrServableRegistrationResolver
             }
         }
 
-        return new ZarrServableRegistrationResolution(null, null, hasScannedRegistration);
+        return new ZarrServableRegistrationResolution(null, null, servable.Length > 0);
     }
 }

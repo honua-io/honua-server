@@ -473,11 +473,7 @@ internal static partial class FeatureServerEndpoints
         var fallbackProvider = context.RequestServices.GetRequiredService<ITileProvider>();
         var providerResolution = await new TileFeatureProviderResolver(
             context.RequestServices.GetService<FeatureProviderQueryRouter>()).ResolveTileProviderAsync(
-                snapshot,
-                service,
-                resource,
-                publication,
-                storageLayerId.Value,
+                new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = storageLayerId.Value },
                 fallbackProvider,
                 cancellationToken).ConfigureAwait(false);
         if (providerResolution.Provider is null)
@@ -491,6 +487,7 @@ internal static partial class FeatureServerEndpoints
                 "which does not support H3 vector tile generation.");
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
         byte[]? tileData;
         try
         {

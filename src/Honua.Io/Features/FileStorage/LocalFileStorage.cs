@@ -427,25 +427,51 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             {
                 _ = batch.Value.TryRemove(fileId, out _);
             }
-
-            // Clean up upload progress if exists
-            if (cloudFile.Metadata.TryGetValue("UploadId", out var uploadId))
-            {
-                await ProgressStore.DeleteProgressAsync(uploadId, cancellationToken);
-            }
-
-            FileStorageLog.FileDeleted(Logger, fileId);
-            return true;
         }
-        // Intentionally generic: the try block spans two independent failure domains
-        // (local filesystem deletes and the external progress store), and any failure from
-        // either must roll back the in-memory index consistently and report a single bool
-        // result rather than throwing out of a best-effort delete.
+        // Intentionally generic: any filesystem failure while deleting the blob or its metadata
+        // must roll back the in-memory index consistently before propagating.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
             // Re-add to index since deletion failed
             _ = _fileIndex.TryAdd(fileId, cloudFile);
+            throw;
+        }
+
+        await CleanupUploadProgressAsync(fileId, cloudFile, cancellationToken).ConfigureAwait(false);
+        FileStorageLog.FileDeleted(Logger, fileId);
+        return true;
+    }
+
+    private async Task CleanupUploadProgressAsync(
+        string fileId,
+        CloudFile cloudFile,
+        CancellationToken cancellationToken)
+    {
+        if (!cloudFile.Metadata.TryGetValue("UploadId", out var uploadId))
+        {
+            return;
+        }
+
+        try
+        {
+            await ProgressStore.DeleteProgressAsync(uploadId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
+        }
+    }
+
+    protected override async Task<bool> DeleteBatchFileAsync(string fileId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await DeleteAsync(fileId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
             return false;
         }
     }
@@ -587,10 +613,19 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         // codeql[cs/linq/missed-where]: awaits a delete for every expired file, so the count is not a pure filter
         foreach (var file in expiredFiles)
         {
-            if (!string.IsNullOrWhiteSpace(file.ETag))
+            if (string.IsNullOrWhiteSpace(file.ETag))
+            {
+                continue;
+            }
+
+            try
             {
                 cleanedCount += await DeleteIfMatchAsync(file.FileId, file.ETag, cancellationToken)
                     .ConfigureAwait(false) ? 1 : 0;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+                FileStorageLog.FileDeleteFailed(Logger, ex, file.FileId);
             }
         }
 

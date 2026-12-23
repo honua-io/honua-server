@@ -41,6 +41,8 @@ internal sealed record PromotedExportRecord
     public PublicExportCanaryState CanaryState { get; init; } = PublicExportCanaryState.Pending;
 
     public string? CanaryDetail { get; init; }
+
+    public bool IsPendingCopy { get; init; }
 }
 
 internal enum PublicExportRevocationState

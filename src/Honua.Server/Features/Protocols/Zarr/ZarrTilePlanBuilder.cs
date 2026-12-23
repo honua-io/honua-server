@@ -44,10 +44,7 @@ internal static class ZarrTilePlanBuilder
         IReadOnlyList<ZarrRegistration> registrations,
         string? explicitStoreId)
     {
-        var servable = registrations
-            .Where(static candidate => candidate.Metadata is not null)
-            .OrderBy(static candidate => candidate.Id)
-            .ToArray();
+        var servable = ZarrServableRegistrationResolver.OrderServable(registrations);
         var candidateIds = servable.Select(static candidate => FormatStoreId(candidate.Id)).ToArray();
 
         if (servable.Length == 0)

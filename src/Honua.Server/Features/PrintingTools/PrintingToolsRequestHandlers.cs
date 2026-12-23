@@ -266,6 +266,7 @@ internal static partial class PrintingToolsRequestHandlers
                     ? featureReader
                     : await LayerFeatureReaders.ResolveAsync(authorizationServices, resolved.Source, cancellationToken).ConfigureAwait(false),
                 LayerId = resolved.StorageLayerId,
+                Publication = resolved.Source.Publication,
                 Query = featureQuery
             };
             await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, cancellationToken))
@@ -354,7 +355,7 @@ internal static partial class PrintingToolsRequestHandlers
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var resource = ResolveResource(snapshot, publication);
-                if (!snapshot.IsRoutable(publication)) continue;
+                if (!snapshot.IsRoutable(publication, opLayer.ResolvedServiceType ?? ServiceProtocols.MapServer)) continue;
 
                 var storageLayerId = snapshot.ResolveStorageLayerId(publication)
                     ?? snapshot.ResolveStorageLayerId(resource!);

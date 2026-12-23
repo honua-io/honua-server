@@ -58,9 +58,9 @@ internal sealed partial class PostgresFeatureLayerCopyService(
             ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
         var service = snapshot.Index.ServicesById[publication.ServiceId];
         var serviceName = service.Metadata.Name;
-        var reader = await router.ResolveReaderAsync(snapshot, service, resource, publication,
+        var binding = await router.ResolveBindingAsync(snapshot, service, resource, publication,
             sourceLayerId, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
-        var source = reader as IStreamingFeatureStore
+        var source = FeatureProviderQueryRouter.CreateReader(binding with { NamedLayer = null }) as IStreamingFeatureStore
             ?? throw new InvalidOperationException("Source provider does not support streaming copy.");
         var srid = resource.Spatial?.SpatialReference?.ResolveSrid()
             ?? throw new InvalidOperationException("Source layer has no spatial reference.");

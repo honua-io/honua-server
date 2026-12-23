@@ -96,8 +96,8 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
         var workspace = GdalScratch.CreateWorkspace(opts.ScratchRoot, job.OperationId);
         try
         {
-            // gdal_grid derives the layer name from the file basename; write the
-            // input as points.geojson and reference layer "points" explicitly.
+            // Omit -l so GeoJSON inputs carrying a top-level "name" member are read
+            // directly instead of failing lookup for a layer named "points".
             // Both second segments are fixed relative literal filenames, so they can
             // never be rooted and silently discard workspace.
             var inputPath = Path.Join(workspace, "points.geojson");
@@ -111,7 +111,6 @@ internal sealed partial class GdalRasterInterpolateJobExecutor(
             {
                 "-a", algorithm,
                 "-of", "GTiff",
-                "-l", "points",
             };
             if (!string.IsNullOrWhiteSpace(zField))
             {

@@ -7,7 +7,11 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Migration.Abstractions;
+using Honua.Core.Features.Migration.Domain;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Progress;
+using Honua.Migration;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Admin.Jobs;
@@ -25,7 +29,9 @@ internal sealed partial class ConsoleJobService
         ExecutionJobRecord retried,
         CancellationToken cancellationToken)
     {
-        if (retried.Spec.Kind is not (ExecutionJobKind.Geoprocessing or ExecutionJobKind.LayerPublish)
+        if (retried.Spec.Kind is not (ExecutionJobKind.Geoprocessing or ExecutionJobKind.LayerPublish
+                or ExecutionJobKind.GeoServerImport or ExecutionJobKind.GeoservicesImport
+                or ExecutionJobKind.TileCachePackageImport)
             || serviceProvider.GetService<IUniversalProgressStore>() is not { } progressStore)
         {
             return null;
@@ -33,28 +39,57 @@ internal sealed partial class ConsoleJobService
 
         try
         {
-            // Another retry can put its entry back between the read and the write.
-            while (await progressStore.GetProgressAsync(retried.OperationId, cancellationToken).ConfigureAwait(false) is { } previous
-                && AwaitingRetry(previous, retried) is { } reset)
-            {
-                var retention = ProgressRetention(retried.Spec.Kind);
-                var resetWrite = new OperationProgressWrite(retried.OperationId, reset, retention);
-                var result = await progressStore
-                    .TryReplaceProgressAsync(resetWrite, previous, cancellationToken)
-                    .ConfigureAwait(false);
-                if (result.Outcome == ProgressCompareAndSetOutcome.Updated)
-                {
-                    return new RetryProgressReset(progressStore, resetWrite, new(retried.OperationId, previous, retention));
-                }
-            }
+            return await TryReopenProgressLoopAsync(progressStore, retried, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not ConsoleJobConflictException)
         {
             RetryProgressResetFailed(logger, retried.OperationId, ex);
+            if (IsImportKind(retried.Spec.Kind))
+            {
+                throw new ConsoleJobServiceUnavailableException("Import progress could not be reopened for retry.");
+            }
         }
 
         return null;
     }
+
+    private async Task<RetryProgressReset?> TryReopenProgressLoopAsync(
+        IUniversalProgressStore progressStore,
+        ExecutionJobRecord retried,
+        CancellationToken cancellationToken)
+    {
+        // Another retry can put its entry back between the read and the write.
+        while (await progressStore.GetProgressAsync(retried.OperationId, cancellationToken).ConfigureAwait(false) is { } previous)
+        {
+            if (retried.Spec.Kind == ExecutionJobKind.GeoservicesImport
+                && previous is GeoservicesImportProgress { DataCommitted: true })
+            {
+                throw new ConsoleJobConflictException("This import already committed data; start a new import instead.");
+            }
+
+            if (AwaitingRetry(previous, retried) is not { } reset)
+            {
+                return null;
+            }
+
+            var retention = ProgressRetention(retried.Spec.Kind);
+            var resetWrite = new OperationProgressWrite(retried.OperationId, reset, retention);
+            var result = await progressStore
+                .TryReplaceProgressAsync(resetWrite, previous, cancellationToken)
+                .ConfigureAwait(false);
+            if (result.Outcome == ProgressCompareAndSetOutcome.Updated)
+            {
+                return new RetryProgressReset(progressStore, resetWrite, new(retried.OperationId, previous, retention));
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsImportKind(ExecutionJobKind kind)
+        => kind is ExecutionJobKind.GeoServerImport
+            or ExecutionJobKind.GeoservicesImport
+            or ExecutionJobKind.TileCachePackageImport;
 
     private async Task<(bool Admitted, RetryProgressReset? Reopened)> AdmitRetryWithReopenedProgressAsync(
         IExecutionJobStore jobStore,
@@ -122,13 +157,24 @@ internal sealed partial class ConsoleJobService
                 => geoprocessing.AwaitingRetry(retried.CurrentPhase) with { StartedAt = retried.UpdatedAt },
             LayerPublishJobProgress publish
                 => publish.AwaitingRetry(retried.CurrentPhase) with { StartedAt = retried.UpdatedAt },
+            GeoServerImportProgress geoServer when retried.Spec.Kind == ExecutionJobKind.GeoServerImport
+                => geoServer.AwaitingRetry(retried.CurrentPhase) with { StartedAt = retried.UpdatedAt },
+            GeoservicesImportProgress geoservices
+                when retried.Spec.Kind == ExecutionJobKind.GeoservicesImport && !geoservices.DataCommitted
+                => geoservices.AwaitingRetry(retried.CurrentPhase) with { StartedAt = retried.UpdatedAt },
+            TileOperationProgress tile when retried.Spec.Kind == ExecutionJobKind.TileCachePackageImport
+                => tile.AwaitingRetry(retried.CurrentPhase) with { StartedAt = retried.UpdatedAt },
             _ => null,
         };
 
     private TimeSpan? ProgressRetention(ExecutionJobKind kind)
-        => kind == ExecutionJobKind.LayerPublish
-            ? LayerPublishJobWork.ProgressRetention
-            : serviceProvider.GetService<IOptionsMonitor<GeoprocessingExecutorOptions>>()?.CurrentValue.ResultRetention;
+        => kind switch
+        {
+            ExecutionJobKind.LayerPublish => LayerPublishJobWork.ProgressRetention,
+            ExecutionJobKind.GeoServerImport or ExecutionJobKind.GeoservicesImport or ExecutionJobKind.TileCachePackageImport
+                => ImportExecutionJobQueue<GeoServerImportRequest, GeoServerImportProgress>.Retention,
+            _ => serviceProvider.GetService<IOptionsMonitor<GeoprocessingExecutorOptions>>()?.CurrentValue.ResultRetention,
+        };
 
     [LoggerMessage(117010, LogLevel.Warning, "Manual retry progress reset failed for job {JobId}")]
     private static partial void RetryProgressResetFailed(ILogger logger, string jobId, Exception exception);

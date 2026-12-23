@@ -45,7 +45,7 @@
   <!-- Locked NuGet restore for shipped images. -->
   <Import Project="..\..\eng\Honua.ServerLockFiles.props" />
   <PropertyGroup Condition="'$(HonuaIncludeGeoServices)' != 'true'">
-    <DefaultItemExcludes>$(DefaultItemExcludes);Features/Geocoding/GeocodingHandler.cs;Features/Geocoding/GeocodingEndpoints.cs;Features/PrintingTools/**/*.cs;Features/Protocols/SpatialAnalytics/SpatialAnalyticsRequestHandlers*.cs;Features/Protocols/SpatialAnalytics/SpatialAnalyticsEndpoints.cs;Features/Infrastructure/Analytics/AnalyticsFeatureQueryFactory.cs;Features/Infrastructure/Analytics/AnalyticsLayerSelectionFilterTranslator.cs;Features/Infrastructure/Hosting/Modules/GeoServicesProtocolModule.cs;Features/Protocols/Grpc/HonuaFeatureService*.cs</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Features/Admin/ServiceRelationshipIdRule.cs;Features/Geocoding/GeocodingHandler.cs;Features/Geocoding/GeocodingEndpoints.cs;Features/PrintingTools/**/*.cs;Features/Protocols/SpatialAnalytics/SpatialAnalyticsRequestHandlers*.cs;Features/Protocols/SpatialAnalytics/SpatialAnalyticsEndpoints.cs;Features/Infrastructure/Analytics/AnalyticsFeatureQueryFactory.cs;Features/Infrastructure/Analytics/AnalyticsLayerSelectionFilterTranslator.cs;Features/Infrastructure/Hosting/Modules/GeoServicesProtocolModule.cs;Features/Protocols/Grpc/HonuaFeatureService*.cs</DefaultItemExcludes>
   </PropertyGroup>
   <PropertyGroup Condition="'$(HonuaIncludeOgcApi)' != 'true'">
     <DefaultItemExcludes>$(DefaultItemExcludes);Features/Infrastructure/Hosting/Modules/OgcApiProtocolModule.cs</DefaultItemExcludes>
@@ -145,6 +145,7 @@
     <None Include="EndpointRegistry*.cs;OperationRegistry.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(HonuaIncludeGeoServices)' != 'true'">
+    <Compile Remove="Features\Admin\ServiceRelationshipIdRule.cs" />
     <Compile Remove="Features\Geocoding\GeocodingHandler.cs" />
     <Compile Remove="Features\Geocoding\GeocodingEndpoints.cs" />
     <Compile Remove="Features\PrintingTools\**\*.cs" />

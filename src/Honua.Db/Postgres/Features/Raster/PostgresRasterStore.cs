@@ -397,8 +397,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
     private static string ExactSpatialPredicateSql(RasterCatalogSpatialRelation relation) => relation switch
     {
-        RasterCatalogSpatialRelation.Contains => "ST_Contains(rd.envelope, fs.geom)",
-        RasterCatalogSpatialRelation.Within => "ST_Within(rd.envelope, fs.geom)",
+        RasterCatalogSpatialRelation.Contains => "ST_Contains(fs.geom, rd.envelope)",
+        RasterCatalogSpatialRelation.Within => "ST_Within(fs.geom, rd.envelope)",
         RasterCatalogSpatialRelation.Overlaps => "ST_Overlaps(rd.envelope, fs.geom)",
         _ => "ST_Intersects(rd.envelope, fs.geom)",
     };
@@ -4490,8 +4490,39 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             return null;
         }
 
+        // Newest/Oldest mosaic ordering depends on acquisition_date, while saved
+        // mosaic statistics are keyed only by layer, strategy, and raster IDs.
+        if (update.AcquisitionDate.IsSet)
+        {
+            await InvalidateLayerStatisticsAsync(connection, layerId, cancellationToken).ConfigureAwait(false);
+        }
+
         PostgresRasterLog.RasterMetadataUpdated(_logger, layerId, rasterId);
         return await GetRasterInfoAsync(layerId, rasterId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private string InvalidateLayerStatisticsSql()
+        => $"""
+            DELETE FROM {_rasterLayerStatisticsTable}
+            WHERE layer_id = @layerId
+            """;
+
+    private async Task InvalidateLayerStatisticsAsync(
+        DbConnection connection,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var deleteCommand = connection.CreateCommand();
+            deleteCommand.CommandText = InvalidateLayerStatisticsSql();
+            AddParameter(deleteCommand, "@layerId", layerId);
+            await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
+        {
+            // Schema-bypassed fixtures may omit the optional statistics cache table.
+        }
     }
 
     private static readonly IReadOnlyDictionary<long, RasterSensorMetadata> EmptySensorMetadata =

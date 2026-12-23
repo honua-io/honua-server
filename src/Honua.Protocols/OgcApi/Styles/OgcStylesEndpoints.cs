@@ -300,10 +300,36 @@ public static partial class OgcStylesEndpoints
             ? StyleEndpointUrlResolver.Resolve(visibleContent, StyleUrlContext.From(context))
             : visibleContent;
 
+        if (stylesheet.Diagnostics is { Count: > 0 })
+        {
+            context.Response.Headers["X-Style-Diagnostics"] =
+                string.Join(" | ", stylesheet.Diagnostics.Select(EncodeDiagnosticHeaderValue));
+        }
+
         var entityTag = stylesheet.CanonicalMapLibreJson is { Length: > 0 } canonical
             ? ServedStyleEntityTag.Of(stylesheet.StoredVersion, canonical)
             : null;
         return new VersionedTextResult(content, stylesheet.MediaType, entityTag);
+    }
+
+    internal static string EncodeDiagnosticHeaderValue(string value)
+    {
+        var normalized = value.ReplaceLineEndings(" ");
+        var bytes = Encoding.UTF8.GetBytes(normalized);
+        var builder = new StringBuilder(bytes.Length);
+        foreach (var b in bytes)
+        {
+            if (b is >= 0x20 and <= 0x7E and not (byte)'%')
+            {
+                builder.Append((char)b);
+            }
+            else
+            {
+                builder.Append('%').Append(b.ToString("X2", CultureInfo.InvariantCulture));
+            }
+        }
+
+        return builder.ToString();
     }
 
     private static async Task<IResult> GetStyleMetadata(
