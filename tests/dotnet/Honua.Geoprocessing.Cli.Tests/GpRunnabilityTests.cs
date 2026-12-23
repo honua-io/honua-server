@@ -154,30 +154,28 @@ public sealed class GpRunnabilityTests
     }
 
     [Fact]
-    public void TryRunAndReadStdout_LargeStderrAndStdout_DoesNotDeadlock()
+    public void RunAndReadStdout_LargeStderrAndStdout_DoesNotDeadlock()
     {
         var startInfo = OperatingSystem.IsWindows()
             ? CreateProcessStartInfo("powershell", "-NoProfile", "-Command", "[Console]::Error.Write('e' * 200000); [Console]::Out.Write('ok')")
             : CreateProcessStartInfo("/bin/sh", "-c", "dd if=/dev/zero bs=1000 count=200 2>/dev/null | tr '\\0' e >&2; printf ok");
 
-        var completed = GpEnvironmentProbe.TryRunAndReadStdout(startInfo, 5_000, out var stdout);
+        var stdout = GpEnvironmentProbe.RunAndReadStdout(startInfo, 5_000);
 
-        completed.Should().BeTrue();
         stdout.Should().Be("ok");
     }
 
     [Fact]
-    public void TryRunAndReadStdout_TimedOutProcess_ReturnsFalseWithinBound()
+    public void RunAndReadStdout_TimedOutProcess_ReturnsNullWithinBound()
     {
         var startInfo = OperatingSystem.IsWindows()
             ? CreateProcessStartInfo("powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 10")
             : CreateProcessStartInfo("/bin/sh", "-c", "sleep 10");
 
         var started = System.Diagnostics.Stopwatch.StartNew();
-        var completed = GpEnvironmentProbe.TryRunAndReadStdout(startInfo, 250, out var stdout);
+        var stdout = GpEnvironmentProbe.RunAndReadStdout(startInfo, 250);
 
-        completed.Should().BeFalse();
-        stdout.Should().BeEmpty();
+        stdout.Should().BeNull();
         started.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(200));
         started.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
     }

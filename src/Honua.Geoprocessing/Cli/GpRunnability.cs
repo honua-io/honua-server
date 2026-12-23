@@ -170,44 +170,43 @@ public sealed class GpEnvironmentProbe
         return false;
     }
 
-    internal static bool TryRunAndReadStdout(ProcessStartInfo startInfo, int timeoutMs, out string stdout)
+    internal static string? RunAndReadStdout(ProcessStartInfo startInfo, int timeoutMs)
     {
-        stdout = string.Empty;
         try
         {
             using var process = new Process { StartInfo = startInfo };
             if (!process.Start())
             {
-                return false;
+                return null;
             }
 
             var stdoutTask = process.StandardOutput.ReadToEndAsync();
             var stderrTask = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(timeoutMs))
             {
-                try
-                {
-                    process.Kill(entireProcessTree: true);
-                }
-                catch (InvalidOperationException)
-                {
-                    // The process exited between the timeout and the kill.
-                }
-
-                return false;
+                TryKillProcessTree(process);
+                return null;
             }
 
-            if (!Task.WaitAll([stdoutTask, stderrTask], TimeSpan.FromSeconds(2)))
-            {
-                return false;
-            }
-
-            stdout = stdoutTask.Result;
-            return true;
+            return Task.WaitAll([stdoutTask, stderrTask], TimeSpan.FromSeconds(2))
+                ? stdoutTask.Result
+                : null;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or AggregateException)
         {
-            return false;
+            return null;
+        }
+    }
+
+    private static void TryKillProcessTree(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // The process exited between the timeout and the kill.
         }
     }
 
@@ -227,7 +226,7 @@ public sealed class GpEnvironmentProbe
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        return TryRunAndReadStdout(startInfo, 10_000, out var stdout) && SdkListIncludesNet11(stdout);
+        return RunAndReadStdout(startInfo, 10_000) is { } stdout && SdkListIncludesNet11(stdout);
     }
 }
 

@@ -33,14 +33,7 @@ internal static class GpRunArtifactWriter
     }
 
     internal static byte[] DecodeInlineArtifact(string artifact)
-    {
-        if (ArtifactPreview.TryDecodeDataUri(artifact, out _, out var bytes))
-        {
-            return bytes;
-        }
-
-        return Encoding.UTF8.GetBytes(artifact);
-    }
+        => ArtifactPreview.DecodeDataUri(artifact)?.Bytes ?? Encoding.UTF8.GetBytes(artifact);
 
     private static async Task<long> WriteFeatureCollectionAsync(IAsyncEnumerable<IFeature> features, string outPath)
     {

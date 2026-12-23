@@ -31,53 +31,49 @@ public sealed record ArtifactPreview
         };
     }
 
-    internal static bool TryDecodeDataUri(string artifact, out string mediaType, out byte[] bytes)
+    internal static (string MediaType, byte[] Bytes)? DecodeDataUri(string artifact)
     {
-        mediaType = string.Empty;
-        bytes = [];
-
         if (!artifact.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
         {
-            return false;
+            return null;
         }
 
         var comma = artifact.IndexOf(',', StringComparison.Ordinal);
         if (comma < 5)
         {
-            return false;
+            return null;
         }
 
-        var header = artifact.AsSpan(5, comma - 5);
-        var semicolon = header.IndexOf(';');
-        var rawMediaType = (semicolon >= 0 ? header[..semicolon] : header).Trim().ToString();
-        var isBase64 = false;
-        if (semicolon >= 0)
-        {
-            var lastSemicolon = header.LastIndexOf(';');
-            isBase64 = header[(lastSemicolon + 1)..].Trim().Equals("base64", StringComparison.OrdinalIgnoreCase);
-        }
-
+        var (mediaType, isBase64) = ParseDataUriHeader(artifact.AsSpan(5, comma - 5));
         var payload = artifact[(comma + 1)..];
         try
         {
-            bytes = isBase64
+            var bytes = isBase64
                 ? Convert.FromBase64String(payload)
                 : Encoding.UTF8.GetBytes(Uri.UnescapeDataString(payload));
+            return (mediaType, bytes);
         }
         catch (Exception ex) when (ex is FormatException or UriFormatException)
         {
-            return false;
+            return null;
         }
+    }
 
-        mediaType = string.IsNullOrEmpty(rawMediaType) ? "application/octet-stream" : rawMediaType;
-        return true;
+    private static (string MediaType, bool IsBase64) ParseDataUriHeader(ReadOnlySpan<char> header)
+    {
+        var semicolon = header.IndexOf(';');
+        var rawMediaType = (semicolon >= 0 ? header[..semicolon] : header).Trim().ToString();
+        var isBase64 = semicolon >= 0
+            && header[(header.LastIndexOf(';') + 1)..].Trim().Equals("base64", StringComparison.OrdinalIgnoreCase);
+        var mediaType = string.IsNullOrEmpty(rawMediaType) ? "application/octet-stream" : rawMediaType;
+        return (mediaType, isBase64);
     }
 
     private static (string MediaType, byte[] Bytes) Decode(string artifact)
     {
-        if (TryDecodeDataUri(artifact, out var mediaType, out var bytes))
+        if (DecodeDataUri(artifact) is { } decoded)
         {
-            return (mediaType, bytes);
+            return decoded;
         }
 
         // Non-data-URI reference or malformed data URI: treat the text itself as the payload.
