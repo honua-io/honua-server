@@ -703,7 +703,7 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             // call fails the ECS service has not yet been mutated.
             var startingFromZeroTasks = IsStartingFromZeroTasks(spec, canaryServiceState);
             var canaryShare = startingFromZeroTasks ? 0 : (canaryWeight ?? 100);
-            if (NeedsInitialAlbWeightUpdate(originalRuleState, target, startingFromZeroTasks))
+            if (!startingFromZeroTasks || HasNonZeroCanaryWeight(originalRuleState, target))
             {
                 await SetCanaryShareAsync(target, canaryShare, cancellationToken).ConfigureAwait(false);
                 albWeightsShifted = true;
@@ -744,7 +744,9 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 Status = WorkflowOperationStatus.Submitted,
                 ProviderOperationId = $"{target.Cluster}:{target.CanaryService}",
                 ObservedRevision = observedTaskDefinition,
-                Message = FormatSubmissionMessage(target, spec, canaryWeight, startingFromZeroTasks)
+                Message = startingFromZeroTasks
+                    ? FormatZeroTaskSubmissionMessage(target, spec)
+                    : FormatRoutedSubmissionMessage(target, spec, canaryWeight)
             };
         }
         catch (Exception ex) when (IsAwsRuntimeException(ex))
