@@ -28378,10 +28378,26 @@
           },
           "429": {
             "description": "The server already has its maximum number of open sessions (`upload.session_limit`), or the caller is rate limited; retry after the `Retry-After` header.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UploadProblem"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/UploadProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
                 }
               }
             }

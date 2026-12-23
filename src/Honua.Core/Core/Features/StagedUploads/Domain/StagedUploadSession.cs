@@ -15,9 +15,10 @@ public sealed record StagedUploadRequest
     public required byte[] Sha256 { get; init; }
 }
 
-// Server policy fixed when the session is created; a later configuration change never alters an open session.
+// Limits on all sessions together, checked only when a session is created.
 public readonly record struct StagedUploadLimits(int MaxOpenSessions, long MaxStagedBytes);
 
+// Server policy fixed when the session is created; a later configuration change never alters an open session.
 public readonly record struct StagedUploadTerms(int PartSizeBytes, TimeSpan Lifetime, StagedUploadLimits Limits);
 
 public readonly record struct StagedUploadSessionKey(string OwnerId, Guid SessionId);

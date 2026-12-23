@@ -6,9 +6,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Infrastructure.StagedUploads;
 
-// One session's failure never stops a sweep: its row keeps the work for the next sweep, and the rest go on.
 internal readonly record struct StagedUploadSweepItem(StagedUploadCleanupKind Kind, Guid SessionId);
 
+// One session's failure never stops a sweep: its row keeps the work for the next sweep, and the rest go on.
 internal sealed partial class StagedUploadSweepGuard(ILogger logger)
 {
     public async Task RunAsync(StagedUploadSweepItem item, Func<Task> work, CancellationToken cancellationToken)

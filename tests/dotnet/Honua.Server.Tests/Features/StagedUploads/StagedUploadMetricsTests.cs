@@ -13,8 +13,8 @@ using static Honua.Server.Tests.Features.StagedUploads.UploadSessionClient;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
-// Reads the metrics from the exporter's page after real uploads. The meter is shared by the test process,
-// so counters are compared with their value before the upload and may be higher than this test alone makes them.
+// Reads the metrics from the exporter's page after real uploads. The meter is shared by the test process, so
+// counters are compared with their value before the upload. No other upload test runs beside this collection.
 [Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
@@ -46,6 +46,7 @@ public sealed class StagedUploadMetricsTests : IAsyncLifetime
         using var client = new UploadSessionClient(_fixture.CreateAdminClient());
         var before = await ScrapeAsync();
         var id = (await client.CreateSessionAsync(_content)).SessionId;
+        await ShouldFailAsync(await client.PutPartAsync(id, 1, _content[..3]), HttpStatusCode.UnprocessableEntity, "upload.size_mismatch");
         await ShouldSucceedAsync(await client.PutPartAsync(id, 1, _content[..4]));
         await ShouldSucceedAsync(await client.PutPartAsync(id, 1, _content[..4]));
         await ShouldSucceedAsync(await client.PutPartAsync(id, 2, _content[4..]));
@@ -54,10 +55,11 @@ public sealed class StagedUploadMetricsTests : IAsyncLifetime
         await ShouldFailAsync(await client.CreateAsync(Describe(_content), "refused"), HttpStatusCode.InsufficientStorage, "upload.staged_bytes_limit");
 
         await EventuallyAsync(after =>
-            after.Increase(before, "honua_staged_upload_accepted_bytes_total") >= 8
-            && after.Increase(before, "honua_staged_upload_retried_bytes_total") >= 4
-            && after.Increase(before, "honua_staged_upload_completion_duration_ms_count", "outcome=\"published\"") >= 1
-            && after.Increase(before, "honua_staged_upload_limit_rejections_total", "limit=\"staged_bytes\"") >= 1);
+            after.Increase(before, "honua_staged_upload_accepted_bytes_total") == 8
+            && after.Increase(before, "honua_staged_upload_retried_bytes_total") == 3 + 4
+            && after.Increase(before, "honua_staged_upload_completion_duration_ms_count", "outcome=\"published\"") == 1
+            && after.Value("honua_staged_upload_completion_duration_ms_bucket", "outcome=\"published\"", "le=\"1800000\"") >= 1
+            && after.Increase(before, "honua_staged_upload_limit_rejections_total", "limit=\"staged_bytes\"") == 1);
     }
 
     [IntegrationTest]

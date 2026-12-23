@@ -23,7 +23,9 @@ internal static class StagedUploadServiceCollectionExtensions
     // Factories keep startup validation from requiring the optional stores.
     public static IServiceCollection AddStagedUploads(this IServiceCollection services, IConfiguration configuration)
     {
-        services.Configure<StagedUploadOptions>(configuration.GetSection(StagedUploadOptions.SectionName));
+        services.AddOptions<StagedUploadOptions>()
+            .Bind(configuration.GetSection(StagedUploadOptions.SectionName))
+            .ValidateOnStart();
         services.AddSingleton<IValidateOptions<StagedUploadOptions>, StagedUploadOptionsValidator>();
         services.AddScoped(provider => new StagedUploadService(
             provider.GetRequiredService<IStagedUploadSessionStore>(),
