@@ -62,7 +62,8 @@ internal static partial class FeatureServerEndpoints
             ? SpatialReference.Create(srid.Value).ToSpatialReferenceInfo()
             : SpatialReference.WGS84.ToSpatialReferenceInfo();
         var serviceExtent = ResolveServiceExtentV2(publications, srid ?? SpatialReference.WGS84.Wkid);
-        var relationships = BuildServiceRelationshipResponseV2(publications, snapshot);
+        var relationships = ResolveServiceRelationships(publications, snapshot);
+        var hasUnambiguousRelationshipIds = relationships.Clashes.Count == 0;
         var described = PublishedMetadataProjection.ForServiceResource(snapshot.Graph, service);
 
         return new FeatureServerResponse
@@ -86,12 +87,15 @@ internal static partial class FeatureServerEndpoints
             SupportedQueryFormats = NormalizeSupportedQueryFormats(supportedFormats, supportsGeobufOutput),
             Capabilities = BuildServiceCapabilitiesV2(service, publications, supportsAttachmentUploads, offlineSyncEnabled),
             Fields = visibleFields,
-            SupportsRelationshipsResource = true,
-            Relationships = [.. relationships.Select(relationship => new ServiceRelationshipSummary
-            {
-                Id = relationship.Id,
-                Name = relationship.Name
-            })],
+            SupportsRelationshipsResource = hasUnambiguousRelationshipIds,
+            // Ambiguous ids withhold the whole list, never the layers: clients must still open the service.
+            Relationships = hasUnambiguousRelationshipIds
+                ? [.. relationships.Classes.Select(relationship => new ServiceRelationshipSummary
+                {
+                    Id = relationship.Id,
+                    Name = relationship.Name
+                })]
+                : null,
             ObjectIdField = objectIdField,
             SupportsAdvancedQueries = supportsAdvancedQueries,
             SupportsStatistics = supportsStatistics,
@@ -357,7 +361,7 @@ internal static partial class FeatureServerEndpoints
         HttpContext context, ListedService listed, CancellationToken cancellationToken)
     {
         var targets = listed.Snapshot.PublicationsForService(listed.Service.Metadata.Id)
-            .Where(listed.Snapshot.IsRoutable)
+            .Where(p => listed.Snapshot.IsRoutable(p, ServiceProtocols.FeatureServer))
             .Where(p => listed.Snapshot.ResolveResource(p) is { } resource && listed.VisibleResources.Contains(resource))
             .Select(p => new PublicationEditTarget(listed.Snapshot, listed.Service, p));
         var writable = await ResolveWritableSourcesAsync(context, targets, cancellationToken).ConfigureAwait(false);
@@ -373,7 +377,7 @@ internal static partial class FeatureServerEndpoints
         IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications =
         [
             .. snapshot.PublicationsForService(service.Metadata.Id)
-                .Where(snapshot.IsRoutable)
+                .Where(publication => snapshot.IsRoutable(publication, ServiceProtocols.FeatureServer))
                 .Select(publication => (Publication: editAvailability.Project(service, publication),
                     Resource: snapshot.ResolveResource(publication)))
                 .Where(pair => pair.Resource is not null && visible.Contains(pair.Resource))
@@ -489,7 +493,7 @@ internal static partial class FeatureServerEndpoints
         ArgumentNullException.ThrowIfNull(snapshot);
 
         var candidates = snapshot.Index.PublicationsByService[service.Metadata.Id]
-            .Where(snapshot.IsRoutable)
+            .Where(pub => snapshot.IsRoutable(pub, ServiceProtocols.FeatureServer))
             .Select(pub => snapshot.ResolveResource(pub))
             .Where(resource => resource is not null)
             .Select(resource => GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource!))
@@ -636,7 +640,7 @@ internal static partial class FeatureServerEndpoints
     internal static (MetadataV2Layer Publication, MetadataV2Object Resource)[] GetRoutableServicePublicationsV2(
         MetadataV2Service service, MetadataV2GraphSnapshot snapshot, HttpContext context)
         => snapshot.Index.PublicationsByService[service.Metadata.Id]
-            .Where(snapshot.IsRoutable)
+            .Where(publication => snapshot.IsRoutable(publication, ServiceProtocols.FeatureServer))
             .Where(publication => TenantScopeHelpers.IsPublicationVisible(
                 context, publication, snapshot.ResolveResource(publication), service))
             .Select(publication => (publication, snapshot.ResolveResource(publication)!))
@@ -753,7 +757,7 @@ internal static partial class FeatureServerEndpoints
                 : null;
             var relatedPublication = relatedResource is null ? null
                 : snapshot.Index.PublicationsByResource[relatedResource.Metadata.Id]
-                    .Where(pub => snapshot.IsRoutable(pub) &&
+                    .Where(pub => snapshot.IsRoutable(pub, ServiceProtocols.FeatureServer) &&
                         pub.ServiceId.Equals(service.Metadata.Id, StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(pub => pub.IsPrimary)
                     .ThenBy(pub => pub.LayerIndex ?? snapshot.ResolveStorageLayerId(relatedResource) ?? -1)
@@ -796,7 +800,7 @@ internal static partial class FeatureServerEndpoints
             // GeoServices REST clients expect a numeric relationship id; prefer the explicit protocol id on
             // the V2 relationship, else derive a stable integer from the relationship's
             // string id hash so it round-trips across requests.
-            Id = relationship.GeoServicesRelationshipId ?? StableStringHash(relationship.Id),
+            Id = EffectiveRelationshipId(relationship),
             Name = relationship.Name,
             RelatedTableId = relatedLayerId,
             Role = MapEsriRelationshipRole(relationship.Role),

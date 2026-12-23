@@ -72,6 +72,46 @@ internal static class ExecutionJobCancellationHelper
     internal static bool RequiresCommitRecovery(ExecutionJobRecord job)
         => job.Spec.Kind == ExecutionJobKind.GeoservicesImport && job.AttemptCount > 0;
 
+    internal static readonly TimeSpan ProviderCancelRetryLimit = TimeSpan.FromMinutes(30);
+    internal const string LicenseExpiredError = "license expired";
+    internal const string TimeoutErrorPrefix = "Job exceeded maximum execution duration of ";
+
+    // A provider that keeps refusing the cancel must not hold the job open indefinitely.
+    internal static bool MayRetryProviderCancel(ExecutionJobRecord job, DateTimeOffset now)
+        => !job.Status.IsTerminal()
+            && (job.CancellationRequestedAt is not { } requestedAt || now - requestedAt < ProviderCancelRetryLimit);
+
+    // A timeout or an expired license requested this cancel, so the finished job is a failure.
+    internal static bool WasCancelledByPolicy(ExecutionJobRecord job)
+        => string.Equals(job.ErrorMessage, LicenseExpiredError, StringComparison.Ordinal)
+            || job.ErrorMessage?.StartsWith(TimeoutErrorPrefix, StringComparison.Ordinal) == true;
+
+    internal static ExecutionJobRecord KeepPolicyFailure(ExecutionJobRecord job, ExecutionJobRecord settled)
+    {
+        if (settled.Status is not (ExecutionJobStatus.Cancelled or ExecutionJobStatus.Failed) || job.CommittedEffectReferences.Count > 0 || !WasCancelledByPolicy(job))
+        {
+            return settled;
+        }
+
+        var licenseExpired = string.Equals(job.ErrorMessage, LicenseExpiredError, StringComparison.Ordinal);
+        return settled with
+        {
+            Status = ExecutionJobStatus.Failed,
+            ErrorMessage = job.ErrorMessage,
+            CurrentPhase = settled.Status == ExecutionJobStatus.Failed ? settled.CurrentPhase : "Failed",
+            ArtifactReferences = licenseExpired ? [] : settled.ArtifactReferences,
+            PercentComplete = licenseExpired ? null : settled.PercentComplete
+        };
+    }
+
+    internal static BatchComputeObservation SettlePolicyCancellation(
+        ExecutionJobRecord job,
+        BatchComputeObservation observation,
+        DateTimeOffset now)
+        => WasCancelledByPolicy(job) && (observation.Status.IsTerminal() || !MayRetryProviderCancel(job, now))
+            ? observation with { Status = ExecutionJobStatus.Failed, Message = job.ErrorMessage }
+            : observation;
+
     public static bool HasSubmittedProviderMarker(ExecutionJobRecord job)
         => !string.IsNullOrEmpty(job.ProviderOperationId)
             || (job.AttemptCount > 0 && !job.NextRetryAt.HasValue);
@@ -278,6 +318,7 @@ internal static class ExecutionJobCancellationHelper
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(observation);
 
+        observation = SettlePolicyCancellation(job, observation, now);
         var status = observation.Status;
         var providerId = observation.ProviderOperationId ?? job.ProviderOperationId;
         var percent = observation.PercentComplete ?? job.PercentComplete;
@@ -300,7 +341,7 @@ internal static class ExecutionJobCancellationHelper
             return job;
         }
 
-        return job with
+        return KeepPolicyFailure(job, job with
         {
             Status = status,
             UpdatedAt = now,
@@ -310,7 +351,7 @@ internal static class ExecutionJobCancellationHelper
             CurrentPhase = phase,
             ErrorMessage = errorMessage,
             CancellationRequestedAt = newCancellationRequestedAt
-        };
+        });
     }
 
     public static async Task<BackendCancelApplyResult> TryApplyBackendCancelAsync(

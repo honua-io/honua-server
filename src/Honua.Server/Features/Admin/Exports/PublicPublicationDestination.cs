@@ -108,6 +108,29 @@ internal sealed class PublicPublicationDestination : IPublicPublicationDestinati
         return new Uri(_origin, RootCatalogKey);
     }
 
+    public async Task<string?> ReadRootCatalogETagAsync(CancellationToken cancellationToken)
+        => (await _storage.GetMetadataAsync(RootCatalogKey, cancellationToken).ConfigureAwait(false))?.ETag;
+
+    public async Task<bool> PutRootCatalogIfMatchAsync(
+        Stream content,
+        string? expectedETag,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        var result = await _storage.UploadIfMatchAsync(new FileUploadRequest
+        {
+            Content = content,
+            FileName = "catalog.json",
+            ContentType = JsonContentType,
+            SizeBytes = content.CanSeek ? content.Length - content.Position : null,
+            ObjectKeyOverride = RootCatalogKey,
+            CachePolicy = StoredObjectCachePolicy.PublicReplacedInPlace,
+            Metadata = ImmutableDictionary<string, string>.Empty,
+            TimeToLive = null
+        }, expectedETag, cancellationToken).ConfigureAwait(false);
+        return result.Success;
+    }
+
     public async Task DeleteAsync(PublicPublicationArtifactKey key, CancellationToken cancellationToken)
     {
         var objectKey = ObjectKey(key);

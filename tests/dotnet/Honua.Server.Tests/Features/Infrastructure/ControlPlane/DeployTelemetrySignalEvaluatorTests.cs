@@ -7,6 +7,7 @@ using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.ControlPlane;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -1631,6 +1632,50 @@ public sealed partial class DeployTelemetrySignalEvaluatorTests
         decision.Message.Should().Contain("was not ready for cutover within the 600-second exposure deadline");
         probe.Invocations.Should().Be(0, "an expired staged phase fails before any probe could clear it");
         capturedQueries.Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public async Task EvaluateStagedCandidateAsync_SubmittedRecentlyAfterOldCreation_ClearsCutover()
+    {
+        var capturedQueries = new ConcurrentQueue<string>();
+        var probe = new FakeHealthProbe(new DeployHealthProbeResult { Attempts = 3, Failures = 0 });
+        var evaluator = CreateEvaluator(capturedQueries, healthProbe: probe);
+        var operation = CreateOperation(
+            DeployTargetKind.AwsEcs,
+            StagedMetricsParameters(("telemetry.exposure_deadline_seconds", "600")),
+            createdAt: DateTimeOffset.UtcNow.AddHours(-2)) with
+        {
+            SubmittedAt = DateTimeOffset.UtcNow.AddMinutes(-1)
+        };
+
+        var decision = await evaluator.EvaluateStagedCandidateAsync(operation, candidateReady: true);
+
+        decision!.RollbackRecommended.Should().BeFalse();
+        decision.WaitForMoreTelemetry.Should().BeFalse();
+        decision.Message.Should().Contain("telemetry gate is evaluated from cutover");
+        probe.Invocations.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task EvaluateStagedCandidateAsync_SubmittedPastExposureDeadline_FailsWithoutActivation()
+    {
+        var capturedQueries = new ConcurrentQueue<string>();
+        var probe = new FakeHealthProbe(new DeployHealthProbeResult { Attempts = 3, Failures = 0 });
+        var evaluator = CreateEvaluator(capturedQueries, healthProbe: probe);
+        var operation = CreateOperation(
+            DeployTargetKind.AwsEcs,
+            StagedMetricsParameters(("telemetry.exposure_deadline_seconds", "600")),
+            createdAt: DateTimeOffset.UtcNow.AddHours(-2)) with
+        {
+            SubmittedAt = DateTimeOffset.UtcNow.AddMinutes(-11)
+        };
+
+        var decision = await evaluator.EvaluateStagedCandidateAsync(operation, candidateReady: true);
+
+        decision!.RollbackRecommended.Should().BeTrue();
+        decision.WaitForMoreTelemetry.Should().BeFalse();
+        decision.Message.Should().Contain("was not ready for cutover within the 600-second exposure deadline");
+        probe.Invocations.Should().Be(0);
     }
 
     [Fact]

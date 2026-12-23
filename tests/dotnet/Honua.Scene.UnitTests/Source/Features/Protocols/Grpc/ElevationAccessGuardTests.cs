@@ -52,7 +52,17 @@ public sealed class ElevationAccessGuardTests
         authorized.StorageLayerId.Should().Be(42);
     }
 
-    private static TestServerCallContext CreateCallContext(string protocol, int storageLayerId = 1)
+    [UnitTest]
+    public async Task EnforceReadAccessAsync_ElevationDisabledOnTheLayer_ThrowsNotFound()
+    {
+        var context = CreateCallContext(ServiceProtocols.Elevation, disabledOnLayer: ServiceProtocols.Elevation);
+
+        var act = () => ElevationAccessGuard.EnforceReadAccessAsync(context, layerId: 1, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
+    }
+
+    private static TestServerCallContext CreateCallContext(string protocol, int storageLayerId = 1, string? disabledOnLayer = null)
     {
         var provider = new TestMetadataV2GraphBuilder()
             .AddResource(
@@ -64,6 +74,15 @@ public sealed class ElevationAccessGuardTests
             .AddService("imagery", "imagery", protocols: [protocol])
             .AddPublication("dem-publication", "imagery", "dem", layerIndex: 1, isPrimary: true)
             .BuildProvider();
+        if (disabledOnLayer is not null)
+        {
+            var graph = provider.GetCurrentAsync().AsTask().GetAwaiter().GetResult().Graph;
+            provider.SetGraph(graph with
+            {
+                Publications = [.. graph.Publications.Select(layer => layer with { DisabledProtocols = [disabledOnLayer] })]
+            });
+        }
+
         var services = new ServiceCollection()
             .AddSingleton<IMetadataV2GraphProvider>(provider)
             .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()

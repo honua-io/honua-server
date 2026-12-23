@@ -34,9 +34,8 @@ internal sealed class OpsNotificationReminderRunner(
                 .ConfigureAwait(false);
         }
         // Absence resolves an episode only after every configured source was successfully read.
-        // Composite posture includes unconfigured sources, so inspect the individual sources instead.
-        var sources = evaluation.Posture.Sources.Where(source =>
-            source.BackendKind != EvidencePostureVocabulary.BackendKinds.Composite).ToArray();
+        // The aggregate posture includes unconfigured sources, so inspect the individual sources instead.
+        var sources = evaluation.IndividualSources.ToArray();
         var actionableSubjects = actionable.Keys.ToArray();
         if (sources.Length > 0 && sources.All(source =>
             source.Completeness == EvidencePostureVocabulary.Completeness.NotConfigured ||
@@ -89,7 +88,11 @@ internal sealed class OpsNotificationReminderRunner(
             return;
         }
 
-        if (!await notifications.TryNotifyAsync(notification, cancellationToken).ConfigureAwait(false))
+        // The expiry notice is the last one for its proposal, so a channel with an open circuit must still get it.
+        var accepted = terminal
+            ? await notifications.TryNotifyOnceAsync(notification, cancellationToken).ConfigureAwait(false)
+            : await notifications.TryNotifyAsync(notification, cancellationToken).ConfigureAwait(false);
+        if (!accepted)
         {
             // Keep the pending ordinal, but let later due rows progress when this row is filtered
             // or delivery is disabled. A later enable/retry still uses the same outbox identity.

@@ -3,8 +3,10 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
@@ -23,7 +25,7 @@ public sealed class FeatureDataAccessCreateBatchFallbackTests
                 attemptedBatchSizes.Add(batch.Length);
                 if (batch.Length > 2)
                 {
-                    throw new InvalidOperationException("simulated batch failure");
+                    throw new ValidationException("simulated batch failure");
                 }
 
                 return Task.FromResult(batch.Select(static item => (long)item * 10).ToImmutableArray());
@@ -48,7 +50,7 @@ public sealed class FeatureDataAccessCreateBatchFallbackTests
             {
                 if (batch.Contains(3) && batch.Length > 1)
                 {
-                    throw new InvalidOperationException("simulated mixed batch failure");
+                    throw new ValidationException("simulated mixed batch failure");
                 }
 
                 return Task.FromResult(batch.Select(static item => (long)item * 10).ToImmutableArray());
@@ -103,7 +105,7 @@ public sealed class FeatureDataAccessCreateBatchFallbackTests
             {
                 if (batch.Length > 2)
                 {
-                    throw new InvalidOperationException("simulated batch failure");
+                    throw new ValidationException("simulated batch failure");
                 }
 
                 if (batch.Contains(3))
@@ -132,7 +134,7 @@ public sealed class FeatureDataAccessCreateBatchFallbackTests
 
         var result = await FeatureDataAccess.ExecuteAdaptiveNonTransactionalCreateBatchAsync(
             ImmutableArray.Create(1, 2, 3, 4),
-            (_, _) => throw new InvalidOperationException("simulated batch failure"),
+            (_, _) => throw new ValidationException("simulated batch failure"),
             (item, ct) =>
             {
                 singleCreateAttempts.Add(item);
@@ -184,5 +186,113 @@ public sealed class FeatureDataAccessCreateBatchFallbackTests
         result.DeleteResults.Should().ContainSingle();
         result.DeleteResults[0].IsCommitOutcomeUnknown.Should().BeTrue();
         result.DeleteResults[0].ObjectId.Should().Be(9);
+    }
+
+    private static PostgresException CreateConnectionDropException() =>
+        new(
+            messageText: "connection closed",
+            severity: "ERROR",
+            invariantSeverity: "ERROR",
+            sqlState: "08006",
+            detail: null,
+            hint: null,
+            position: 0,
+            internalPosition: 0,
+            internalQuery: null,
+            where: null,
+            schemaName: null,
+            tableName: null,
+            columnName: null,
+            dataTypeName: null,
+            constraintName: null,
+            file: null,
+            line: null,
+            routine: null);
+
+    [Fact]
+    public async Task ExecuteAdaptiveNonTransactionalCreateBatchAsync_ConnectionDrop_DoesNotSplit()
+    {
+        var batchCalls = 0;
+        var singleCalls = 0;
+        var connectionDrop = CreateConnectionDropException();
+
+        var act = () => FeatureDataAccess.ExecuteAdaptiveNonTransactionalCreateBatchAsync(
+            ImmutableArray.Create(1, 2, 3, 4),
+            (_, _) =>
+            {
+                batchCalls++;
+                throw connectionDrop;
+            },
+            (_, _) =>
+            {
+                singleCalls++;
+                throw new Xunit.Sdk.XunitException("unknown-outcome batch error must not bisect into single-row retries");
+            },
+            static (item, createdId) => EditOperationResult.Success(createdId, item.ToString(CultureInfo.InvariantCulture)),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<PostgresException>();
+        batchCalls.Should().Be(1);
+        singleCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ExecuteAdaptiveNonTransactionalCreateBatchAsync_TimeoutError_DoesNotSplit()
+    {
+        var batchCalls = 0;
+        var singleCalls = 0;
+
+        var act = () => FeatureDataAccess.ExecuteAdaptiveNonTransactionalCreateBatchAsync(
+            ImmutableArray.Create(1, 2, 3, 4),
+            (_, _) =>
+            {
+                batchCalls++;
+                throw new TimeoutException("acknowledgement timed out");
+            },
+            (_, _) =>
+            {
+                singleCalls++;
+                throw new Xunit.Sdk.XunitException("timeout error must not bisect into single-row retries");
+            },
+            static (item, createdId) => EditOperationResult.Success(createdId, item.ToString(CultureInfo.InvariantCulture)),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<TimeoutException>();
+        batchCalls.Should().Be(1);
+        singleCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ExecuteAdaptiveNonTransactionalCreateBatchAsync_RightHalfUnknownOutcome_PreservesLeftPrefix()
+    {
+        var rightBatchCalls = 0;
+
+        var act = () => FeatureDataAccess.ExecuteAdaptiveNonTransactionalCreateBatchAsync(
+            ImmutableArray.Create(1, 2, 3, 4),
+            (batch, _) =>
+            {
+                if (batch.Length > 2)
+                {
+                    throw new ValidationException("simulated mixed batch failure");
+                }
+
+                if (batch.Contains(3))
+                {
+                    rightBatchCalls++;
+                    throw new TimeoutException("right half timed out");
+                }
+
+                return Task.FromResult(batch.Select(static item => (long)item * 10).ToImmutableArray());
+            },
+            (_, _) => throw new Xunit.Sdk.XunitException("unknown-outcome right half must not bisect into single-row retries"),
+            static (item, createdId) => EditOperationResult.Success(createdId, item.ToString(CultureInfo.InvariantCulture)),
+            CancellationToken.None);
+
+        var thrown = (await act.Should().ThrowAsync<FeatureDataAccess.AdaptiveCreatePartialFailureException>()).Which;
+        thrown.CreatedIds.Should().Equal([10L, 20L]);
+        thrown.Results.Should().HaveCount(2);
+        thrown.Results.Should().OnlyContain(static r => r.IsSuccess);
+        thrown.InnerException.Should().BeOfType<TimeoutException>();
+        rightBatchCalls.Should().Be(1);
     }
 }

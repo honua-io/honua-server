@@ -22,6 +22,18 @@ public interface ITableDiscoveryService
         CancellationToken cancellationToken = default)
         => Task.FromResult<TableInfo?>(null);
 
+    Task<TableInfo?> DiscoverTableAsync(
+        DbConnection connection,
+        TableDiscoveryLookup lookup,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<TableInfo?>(null);
+
+    Task<TableInfo?> DiscoverManagedFeatureTableAsync(
+        DbConnection connection,
+        ManagedFeatureTableLookup lookup,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<TableInfo?>(null);
+
     // Schemas that hold spatial tables discovery does not list because the server's schema settings exclude them.
     Task<List<string>> DiscoverHiddenSpatialSchemasAsync(
         string connectionString,

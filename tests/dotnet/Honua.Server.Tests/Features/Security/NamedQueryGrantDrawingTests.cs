@@ -41,8 +41,8 @@ public sealed class NamedQueryGrantDrawingTests(NamedQueryGrantDrawingFixture fi
     {
         using var image = await GetImageAsync(url);
 
-        DrawnPixels(image, 0, image.Width / 2).Should().BeGreaterThan(0, "the readable row is drawn");
-        DrawnPixels(image, image.Width / 2, image.Width).Should().Be(0, "the filtered row is not drawn");
+        DrawnPixels.Count(image, 0, image.Width / 2).Should().BeGreaterThan(0, "the readable row is drawn");
+        DrawnPixels.Count(image, image.Width / 2, image.Width).Should().Be(0, "the filtered row is not drawn");
     }
 
     [IntegrationTest]
@@ -53,8 +53,8 @@ public sealed class NamedQueryGrantDrawingTests(NamedQueryGrantDrawingFixture fi
         using var readable = await GetImageAsync($"{Map}/tile/8/99/40");
         using var filtered = await GetImageAsync($"{Map}/tile/8/99/41");
 
-        DrawnPixels(readable, 0, readable.Width).Should().BeGreaterThan(0, "the readable row is drawn");
-        DrawnPixels(filtered, 0, filtered.Width).Should().Be(0, "the filtered row is not drawn");
+        DrawnPixels.Count(readable, 0, readable.Width).Should().BeGreaterThan(0, "the readable row is drawn");
+        DrawnPixels.Count(filtered, 0, filtered.Width).Should().Be(0, "the filtered row is not drawn");
     }
 
     [IntegrationTest]
@@ -137,11 +137,6 @@ public sealed class NamedQueryGrantDrawingTests(NamedQueryGrantDrawingFixture fi
         response.Content.Headers.ContentType!.MediaType.Should().Be("image/png");
         return SKBitmap.Decode(bytes)!;
     }
-
-    private static int DrawnPixels(SKBitmap image, int fromColumn, int toColumn)
-        => Enumerable.Range(0, image.Height)
-            .SelectMany(y => Enumerable.Range(fromColumn, toColumn - fromColumn).Select(x => image.GetPixel(x, y)))
-            .Count(pixel => pixel.Alpha > 0 && (pixel.Red < 250 || pixel.Green < 250 || pixel.Blue < 250));
 }
 
 public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime

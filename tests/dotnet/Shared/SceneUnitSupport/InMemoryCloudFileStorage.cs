@@ -2,12 +2,14 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Scene;
 
-internal sealed class InMemoryCloudFileStorage : ICloudFileStorage
+[SuppressMessage("Performance", "CA1852:Seal internal types", Justification = "PinnedSceneObjectStore derives from it in the projects that link both files.")]
+internal class InMemoryCloudFileStorage : ICloudFileStorage
 {
     private readonly ConcurrentDictionary<string, byte[]> _objects = new(StringComparer.Ordinal);
     private int _downloadCount;
@@ -27,14 +29,23 @@ internal sealed class InMemoryCloudFileStorage : ICloudFileStorage
 
     public void Put(string key, byte[] bytes) => _objects[key] = bytes;
 
-    public CloudStorageProvider Provider => CloudStorageProvider.Local;
+    public virtual CloudStorageProvider Provider => CloudStorageProvider.Local;
 
     // When set, every upload is refused with this result instead of being stored.
     public UploadResult? UploadFailure { get; set; }
 
+    // Runs before each write, so a test can fail or cancel part way through a scene.
+    public Action<FileUploadRequest>? BeforeUpload { get; set; }
+
+    public bool RefuseDeletes { get; set; }
+
+    // Runs before each delete, so a test can make one slow or fail it.
+    public Func<string, Task>? BeforeDelete { get; set; }
+
     public async Task<UploadResult> UploadAsync(FileUploadRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        BeforeUpload?.Invoke(request);
         if (UploadFailure is { } failure)
         {
             return failure;
@@ -70,7 +81,12 @@ internal sealed class InMemoryCloudFileStorage : ICloudFileStorage
         return _objects.TryGetValue(fileId, out var bytes) ? bytes : null;
     }
 
-    public Task<Stream?> DownloadAsync(string fileId, CancellationToken cancellationToken = default)
+    protected bool TryGetBytes(string fileId, out byte[] bytes) => _objects.TryGetValue(fileId, out bytes!);
+
+    public virtual Task<Stream?> DownloadIfMatchAsync(string fileId, string expectedETag, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
+
+    public virtual Task<Stream?> DownloadAsync(string fileId, CancellationToken cancellationToken = default)
         // Ownership of the MemoryStream transfers to the caller via the returned Stream;
         // the caller reads and disposes it, so it is intentionally not disposed here.
         => Task.FromResult<Stream?>(
@@ -78,6 +94,17 @@ internal sealed class InMemoryCloudFileStorage : ICloudFileStorage
 
     public Task<bool> ExistsAsync(string fileId, CancellationToken cancellationToken = default)
         => Task.FromResult(_objects.ContainsKey(fileId));
+
+    public async Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
+    {
+        if (BeforeDelete is { } beforeDelete)
+        {
+            await beforeDelete(fileId).ConfigureAwait(false);
+        }
+
+        return !RefuseDeletes && _objects.TryRemove(fileId, out _);
+    }
+
     // Unused by the scene asset path.
     public Task<UploadResult> UploadAsync(ByteArrayUploadRequest request, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
@@ -91,16 +118,13 @@ internal sealed class InMemoryCloudFileStorage : ICloudFileStorage
     public Task<IReadOnlyList<UploadProgress>> GetActiveUploadsAsync(CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
-    public Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
-        => throw new NotSupportedException();
-
     public Task<BatchUploadResult> UploadBatchAsync(BatchUploadRequest request, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
     public Task<int> DeleteBatchAsync(string batchId, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
-    public Task<CloudFile?> GetMetadataAsync(string fileId, CancellationToken cancellationToken = default)
+    public virtual Task<CloudFile?> GetMetadataAsync(string fileId, CancellationToken cancellationToken = default)
         => throw new NotSupportedException();
 
     public Task<IReadOnlyList<CloudFile>> ListFilesAsync(

@@ -327,6 +327,19 @@ internal sealed class PostgresWorkflowPackageStore : IWorkflowPackageStore
         return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadPublication(reader) : null;
     }
 
+    public async Task<bool> TryUndoSavePublicationAsync(
+        WorkflowPublication saved,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(saved);
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            $"DELETE FROM {_publicationsTable} WHERE publication_id = @publication_id AND created_at = @created_at", connection);
+        command.Parameters.AddWithValue("publication_id", saved.PublicationId);
+        command.Parameters.AddWithValue("created_at", saved.CreatedAt);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+    }
+
     public async Task<WorkflowPublication?> SetPublicationStatusAsync(
         string publicationId,
         WorkflowPublicationStatus status,

@@ -81,7 +81,7 @@ internal sealed partial class DeployWorkflowReconciler
                 : operation.ErrorMessage,
             Deploy = deploy with
             {
-                Parameters = deploy.Parameters
+                Parameters = WithoutOutageInRollbackObservation(deploy).Parameters
                     .Where(entry => entry.Key != TransientFailureSinceParameterKey)
                     .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal)
             }

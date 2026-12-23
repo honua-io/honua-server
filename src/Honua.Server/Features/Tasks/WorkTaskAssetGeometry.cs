@@ -4,6 +4,7 @@
 using System.Security.Claims;
 using Honua.Core.Features.Assets;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Metadata.Domain.V2;
 
@@ -30,6 +31,7 @@ internal sealed class WorkTaskAssetGeometry(WorkTaskAssetReader assetReader)
         CancellationToken cancellationToken)
     {
         var srid = resolution.Target.Resource!.ReadSrid() ?? Wgs84;
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resolution.Target.Publication);
         var lookup = await assetReader.FindUniqueAsync(resolution, (asset.Profile, asset.AssetId, srid), cancellationToken)
             .ConfigureAwait(false);
         if (lookup.ErrorMessage is { } error)

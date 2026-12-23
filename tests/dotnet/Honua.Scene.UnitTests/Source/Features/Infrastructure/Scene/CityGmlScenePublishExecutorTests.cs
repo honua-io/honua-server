@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Scene.Domain;
@@ -35,6 +36,7 @@ public sealed class CityGmlScenePublishExecutorTests : IDisposable
             new TestHostEnvironment(),
             options,
             NullLogger<CityGmlScenePublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             _registration);
     }
 
@@ -79,6 +81,7 @@ public sealed class CityGmlScenePublishExecutorTests : IDisposable
         record.TilesetFileName.Should().Be("tileset.json");
         record.DatasetType.Should().Be(SceneDatasetType.HostedTiles);
         record.Crs.Should().Be("EPSG:4979");
+        await AssertHeightsMatchTheTilesetRegionAsync(record);
         record.EditionGate.Should().Be("enterprise");
         record.IsPublic.Should().BeTrue();
         record.RequiresAuth.Should().BeFalse();
@@ -199,5 +202,15 @@ public sealed class CityGmlScenePublishExecutorTests : IDisposable
             a.OperationName == HonuaTelemetry.Activities.TileGeneration &&
             (string?)a.GetTagItem("honua.scene.source_kind") == "citygml").Which;
         span.Status.Should().Be(ActivityStatusCode.Error);
+    }
+
+    // The registered extent carries the same height range as the tileset's root bounding region.
+    private static async Task AssertHeightsMatchTheTilesetRegionAsync(SceneDatasetRecord record)
+    {
+        using var tileset = JsonDocument.Parse(
+            await File.ReadAllBytesAsync(Path.Join(record.AssetRoot, record.TilesetFileName)));
+        var region = tileset.RootElement.GetProperty("root").GetProperty("boundingVolume").GetProperty("region");
+        record.Extent!.ZMin.Should().Be(region[4].GetDouble());
+        record.Extent.ZMax.Should().Be(region[5].GetDouble()).And.BeGreaterThan(record.Extent.ZMin!.Value);
     }
 }

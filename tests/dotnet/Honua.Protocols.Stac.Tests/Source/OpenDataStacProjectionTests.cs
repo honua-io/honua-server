@@ -47,4 +47,33 @@ public sealed class OpenDataStacProjectionTests
         json.RootElement.GetProperty("assets").EnumerateObject().Should().BeEmpty();
         collection.License.Should().Be("proprietary");
     }
+
+    [Fact]
+    public void DuplicateAndCollidingFormats_PreservesEveryDistributionInItemAndCollection()
+    {
+        var page = new ConsoleOpenDataPage
+        {
+            ItemId = "dataset",
+            Distributions =
+            [
+                new ConsoleOpenDataDistribution { Title = "First CSV", Format = "csv", AccessUrl = "https://example.test/1.csv" },
+                new ConsoleOpenDataDistribution { Title = "Second CSV", Format = "CSV", AccessUrl = "https://example.test/2.csv" },
+                new ConsoleOpenDataDistribution { Title = "Explicit suffix", Format = "csv-2", AccessUrl = "https://example.test/3.csv" },
+                new ConsoleOpenDataDistribution { Title = "Slash GeoJSON", Format = "geo/json", AccessUrl = "https://example.test/4.geojson" },
+                new ConsoleOpenDataDistribution { Title = "Dash GeoJSON", Format = "geo-json", AccessUrl = "https://example.test/5.geojson" },
+                new ConsoleOpenDataDistribution { Title = "Blank format", Format = "", AccessUrl = "https://example.test/6.bin" },
+            ],
+        };
+        var publication = new ConsoleStacPublicationState { ItemId = page.ItemId };
+
+        var item = ConsoleOpenDataMapper.BuildStacItem(page, publication, "https://example.test/stac");
+        var collection = ConsoleOpenDataMapper.BuildStacCollection(page, publication, "https://example.test/stac");
+
+        var expectedHrefs = page.Distributions.Select(d => d.AccessUrl).ToArray();
+        item.Assets.Should().HaveCount(6);
+        item.Assets.Values.Select(a => a.Href).Should().BeEquivalentTo(expectedHrefs);
+        item.Assets.Keys.Should().Contain(["csv", "csv-2", "csv-2-2", "geo-json", "geo-json-2", "data-5"]);
+        collection.Assets.Should().HaveCount(6);
+        collection.Assets.Values.Select(a => a.Href).Should().BeEquivalentTo(expectedHrefs);
+    }
 }

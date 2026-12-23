@@ -6,9 +6,14 @@
   "x-honua-reference-shape": true,
   "type": "object",
   "allOf": [{ "$ref": "../common/service-layer-reference.schema.json" }],
-  "additionalProperties": true,
+  "additionalProperties": false,
   "required": ["serviceId", "serviceLayerIndex", "styleId"],
   "properties": {
+    "dryRun": {
+      "type": "boolean",
+      "default": false,
+      "description": "Validate the preset application without changing catalog bindings or metadata. A successful preview returns applied=false."
+    },
     "serviceId": {
       "type": "string",
       "minLength": 1,

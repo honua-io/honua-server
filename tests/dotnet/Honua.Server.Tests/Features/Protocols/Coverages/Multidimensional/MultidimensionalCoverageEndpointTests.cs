@@ -33,6 +33,7 @@ public class MultidimensionalCoverageEndpointTests : IAsyncLifetime
     private readonly RecordingJobQueue _jobQueue = new();
     private readonly InMemoryZarrStore _zarrStore = new();
     private readonly WebAppFixture _fixture;
+    private readonly StubJobWorkerPresence _workers = new(RuntimeProfiles.Native);
     private HttpClient _client = null!;
 
     public MultidimensionalCoverageEndpointTests()
@@ -47,6 +48,8 @@ public class MultidimensionalCoverageEndpointTests : IAsyncLifetime
                 services.AddSingleton<IExecutionJobStore>(_jobStore);
                 services.AddSingleton<IJobQueue>(_jobQueue);
                 services.AddSingleton<IZarrStore>(_zarrStore);
+                services.RemoveAll<IJobWorkerPresence>();
+                services.AddSingleton<IJobWorkerPresence>(_workers);
             });
     }
 
@@ -320,6 +323,20 @@ public class MultidimensionalCoverageEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/multidim-coverages/{id}/refresh")]
+    public async Task Refresh_WithoutANativeWorker_IsRefusedWithoutQueueingAScan()
+    {
+        var id = await RegisterAsync("refresh-no-worker", "ghrsst/refresh-no-worker.nc4");
+        _workers.StopAll();
+
+        var response = await _client.PostAsync($"{Route}/{id}/refresh", null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("native GDAL worker");
+        _jobQueue.Enqueued.Should().BeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/multidim-coverages/{id}/refresh")]
     public async Task Refresh_WithNonexistentId_Returns404()
     {
         var response = await _client.PostAsync("/api/v1/admin/multidim-coverages/99999/refresh", null);
@@ -380,6 +397,7 @@ public class MultidimensionalCoverageEndpointTests : IAsyncLifetime
             // resolve through the existing Zarr serving path.
             var zarrRegistrations = await _zarrStore.ListByLayerAsync(1);
             zarrRegistrations.Should().Contain(z => z.RootPath == "ghrsst/scan-materialize.zarr");
+            await AssertEachRootListedOnceAsync("ghrsst/scan-materialize.nc4", "ghrsst/scan-materialize.zarr");
         }
         finally
         {
@@ -389,6 +407,24 @@ public class MultidimensionalCoverageEndpointTests : IAsyncLifetime
 
     private const string GdalMdimInfoJson =
         """{"type":"group","driver":"netCDF","name":"/","arrays":{"sst":{"datatype":"Float32","dimensions":["/time"],"dimension_size":[3],"block_size":[1],"unit":"degC"}}}""";
+
+    // The source coverage stays in the multidimensional catalog and its derived Zarr root in the Zarr
+    // catalog, so the two admin listings never report the same root.
+    private async Task AssertEachRootListedOnceAsync(string sourceObjectKey, string derivedZarrRoot)
+    {
+        using var coverages = JsonDocument.Parse(await _client.GetStringAsync($"{Route}?layerId=1"));
+        using var zarrStores = JsonDocument.Parse(await _client.GetStringAsync("/api/v1/admin/zarr-stores?layerId=1"));
+        var coverageRoots = coverages.RootElement.EnumerateArray()
+            .Select(coverage => coverage.GetProperty("objectKey").GetString())
+            .ToArray();
+        var zarrRoots = zarrStores.RootElement.EnumerateArray()
+            .Select(store => store.GetProperty("rootPath").GetString())
+            .ToArray();
+
+        coverageRoots.Should().Contain(sourceObjectKey).And.NotContain(derivedZarrRoot);
+        zarrRoots.Should().Contain(derivedZarrRoot).And.NotContain(sourceObjectKey);
+        coverageRoots.Should().NotIntersectWith(zarrRoots);
+    }
 
     private async Task<long> RegisterAsync(string name, string objectKey)
     {
