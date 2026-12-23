@@ -18,15 +18,18 @@ internal sealed class AutoRemediationCandidateBudgets
     public AutoRemediationBudgetTracker AlertDispatchDrain { get; } = new();
 }
 
+[OptionsValidator]
+internal sealed partial class AutoRemediationCandidateOptionsValidator : IValidateOptions<AutoRemediationCandidateOptions>;
+
 internal static class AutoRemediationCandidateRegistration
 {
     internal static IServiceCollection AddAutoRemediationCandidates(
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        services.TryAddSingleton<IValidateOptions<AutoRemediationCandidateOptions>, AutoRemediationCandidateOptionsValidator>();
         services.AddOptions<AutoRemediationCandidateOptions>()
             .Bind(configuration.GetSection(AutoRemediationCandidateOptions.SectionName))
-            .ValidateDataAnnotations()
             .ValidateOnStart();
 
         var options = configuration.GetSection(AutoRemediationCandidateOptions.SectionName)
