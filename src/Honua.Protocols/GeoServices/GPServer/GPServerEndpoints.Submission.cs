@@ -1,14 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
-using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Geoprocessing;
-using Honua.Infrastructure.Middleware;
-using Honua.Infrastructure.Models;
-using Honua.ServiceDefaults;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 
@@ -36,59 +31,6 @@ internal static partial class GPServerEndpoints
         }
 
         return derivedSrid ?? 0;
-    }
-
-    private static bool IsRoutingJob(ExecutionJobRecord job)
-        => Honua.Geoprocessing.Execution.GeoprocessingDispatchHelper.ResolveProcessId(job.Spec.Parameters) is { } processId
-            && RoutingProcessDefinitions.Handles(processId);
-
-    private static int ResolveResultSrid(ExecutionJobRecord job, ArtifactKind kind)
-    {
-        var parameters = job.Spec.Parameters;
-        var raw = (kind == ArtifactKind.FeatureLayer
-            ? parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerOutSr) : null)
-            ?? parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerWorkingSr);
-        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var srid) ? srid : 0;
-    }
-
-    // When env:outSR was requested for a geometry the async result cannot reproject, the job returns 400 instead of serving the unprojected geometry.
-    private static IResult? TryApplyAsyncOutSr(
-        HttpContext context,
-        ExecutionJobRecord job,
-        ArtifactRef artifact,
-        ref string value)
-    {
-        var outSrRaw = job.Spec.Parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerOutSr);
-        if (string.IsNullOrWhiteSpace(outSrRaw) ||
-            !int.TryParse(outSrRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var outSr))
-        {
-            return null;
-        }
-
-        if (artifact.Kind != ArtifactKind.FeatureLayer)
-        {
-            return null;
-        }
-
-        var workingSrid = 0;
-        var workingRaw = job.Spec.Parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerWorkingSr);
-        if (!string.IsNullOrWhiteSpace(workingRaw))
-        {
-            int.TryParse(workingRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out workingSrid);
-        }
-
-        var outcome = ResolveAsyncOutSrOutcome(context, job, (value, workingSrid, outSr));
-        if (outcome.Reprojected)
-        {
-            value = outcome.Value ?? value;
-            return null;
-        }
-
-        return SetSpanErrorAndReturn(
-            StandardErrorHelpers.CreateBadRequest(context,
-                outcome.CapabilityMessage ??
-                $"env:outSR={outSr} could not be applied to output '{artifact.Label}'."),
-            "Async env:outSR could not be applied");
     }
 
     private static Dictionary<string, string> BuildProtocolMetadata(
@@ -188,34 +130,4 @@ internal static partial class GPServerEndpoints
         => parameters.TryGetValue(IdempotencyKeyParameterName, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value.Trim()
             : null;
-
-    private static IResult? ValidateJsonFormat(
-        HttpContext context,
-        IReadOnlyDictionary<string, string>? parameters = null)
-    {
-        string? format = null;
-        if (parameters?.TryGetValue("f", out var parameterFormat) == true)
-        {
-            format = parameterFormat;
-        }
-        else if (context.Request.Query.TryGetValue("f", out var queryFormat))
-        {
-            format = queryFormat.ToString();
-        }
-
-        if (string.IsNullOrWhiteSpace(format) ||
-            format.Equals("json", StringComparison.OrdinalIgnoreCase) ||
-            format.Equals("pjson", StringComparison.OrdinalIgnoreCase) ||
-            format.Equals("application/json", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return SetSpanErrorAndReturn(
-            StandardErrorHelpers.CreateBadRequest(
-                context,
-                "Unsupported output format",
-                [$"Format '{format}' is not supported. Use f=json."]),
-            "Unsupported GPServer output format");
-    }
 }

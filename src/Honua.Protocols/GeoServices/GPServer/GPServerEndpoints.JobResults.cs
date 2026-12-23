@@ -1,15 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
-using Honua.Infrastructure.Middleware;
 using Honua.Protocols.GeoServices.GPServer.Models;
-using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.GeoServices.GPServer;
@@ -303,5 +302,58 @@ internal static partial class GPServerEndpoints
             // exception type before mapping to a GeoServices-format error response.
             return MapExceptionToResult(context, logger, "JobResult", ex);
         }
+    }
+
+    private static bool IsRoutingJob(ExecutionJobRecord job)
+        => Honua.Geoprocessing.Execution.GeoprocessingDispatchHelper.ResolveProcessId(job.Spec.Parameters) is { } processId
+            && RoutingProcessDefinitions.Handles(processId);
+
+    private static int ResolveResultSrid(ExecutionJobRecord job, ArtifactKind kind)
+    {
+        var parameters = job.Spec.Parameters;
+        var raw = (kind == ArtifactKind.FeatureLayer
+            ? parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerOutSr) : null)
+            ?? parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerWorkingSr);
+        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var srid) ? srid : 0;
+    }
+
+    // When env:outSR was requested for a geometry the async result cannot reproject, the job returns 400 instead of serving the unprojected geometry.
+    private static IResult? TryApplyAsyncOutSr(
+        HttpContext context,
+        ExecutionJobRecord job,
+        ArtifactRef artifact,
+        ref string value)
+    {
+        var outSrRaw = job.Spec.Parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerOutSr);
+        if (string.IsNullOrWhiteSpace(outSrRaw) ||
+            !int.TryParse(outSrRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var outSr))
+        {
+            return null;
+        }
+
+        if (artifact.Kind != ArtifactKind.FeatureLayer)
+        {
+            return null;
+        }
+
+        var workingSrid = 0;
+        var workingRaw = job.Spec.Parameters.GetValueOrDefault(GeoprocessingProtocolMetadataKeys.GPServerWorkingSr);
+        if (!string.IsNullOrWhiteSpace(workingRaw))
+        {
+            int.TryParse(workingRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out workingSrid);
+        }
+
+        var outcome = ResolveAsyncOutSrOutcome(context, job, (value, workingSrid, outSr));
+        if (outcome.Reprojected)
+        {
+            value = outcome.Value ?? value;
+            return null;
+        }
+
+        return SetSpanErrorAndReturn(
+            StandardErrorHelpers.CreateBadRequest(context,
+                outcome.CapabilityMessage ??
+                $"env:outSR={outSr} could not be applied to output '{artifact.Label}'."),
+            "Async env:outSR could not be applied");
     }
 }

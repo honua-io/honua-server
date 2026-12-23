@@ -5,10 +5,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing;
-using Honua.Infrastructure.Middleware;
 using Honua.Protocols.GeoServices.GPServer.Models;
-using Honua.Protocols.GeoServices.NAServer;
-using Honua.ServiceDefaults;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 
@@ -154,11 +151,8 @@ internal static partial class GPServerEndpoints
             Description = definition.Description,
             Category = definition.Category,
             HelpUrl = string.Empty,
-            // ADVERTISED contract stays asynchronous (the value trunk advertised and
-            // that cross-repo integration tests assert). The synchronous `execute`
-            // route is purely additive capability and gates itself via
-            // GPServerExecutionPolicy.IsSynchronous; it does not change advertised
-            // task/service metadata.
+            // The advertised type is asynchronous. `execute` is an additional route for
+            // the tasks that GPServerExecutionPolicy.IsSynchronous allows.
             ExecutionType = "esriExecutionTypeAsynchronous",
             Parameters = [.. parameters]
         };

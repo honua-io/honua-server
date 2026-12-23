@@ -6,15 +6,11 @@ using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
-using Honua.Core.Features.Geoprocessing.Domain;
-using Honua.Core.Features.Shared.Models;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
-using Honua.Infrastructure.Middleware;
 using Honua.Protocols.GeoServices.GPServer.Models;
 using Honua.Protocols.GeoServices.NAServer;
-using Honua.ServiceDefaults;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 

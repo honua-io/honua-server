@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 
 namespace Honua.Protocols.GeoServices.GPServer;
@@ -58,5 +59,35 @@ internal static partial class GPServerEndpoints
         }
 
         return ValidateJsonFormat(context);
+    }
+
+    private static IResult? ValidateJsonFormat(
+        HttpContext context,
+        IReadOnlyDictionary<string, string>? parameters = null)
+    {
+        string? format = null;
+        if (parameters?.TryGetValue("f", out var parameterFormat) == true)
+        {
+            format = parameterFormat;
+        }
+        else if (context.Request.Query.TryGetValue("f", out var queryFormat))
+        {
+            format = queryFormat.ToString();
+        }
+
+        if (string.IsNullOrWhiteSpace(format) ||
+            format.Equals("json", StringComparison.OrdinalIgnoreCase) ||
+            format.Equals("pjson", StringComparison.OrdinalIgnoreCase) ||
+            format.Equals("application/json", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return SetSpanErrorAndReturn(
+            StandardErrorHelpers.CreateBadRequest(
+                context,
+                "Unsupported output format",
+                [$"Format '{format}' is not supported. Use f=json."]),
+            "Unsupported GPServer output format");
     }
 }

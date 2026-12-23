@@ -6,9 +6,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
-using Honua.Infrastructure.Middleware;
 using Honua.Protocols.GeoServices.GPServer.Models;
-using Honua.ServiceDefaults;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 
