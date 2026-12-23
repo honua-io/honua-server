@@ -89,12 +89,13 @@ public sealed class PostgresGeometryPerItemOperationsTests : IAsyncLifetime
     [Fact]
     public async Task ProjectManyAsync_OneUnprojectableItem_FailsAsThatItemAlone()
     {
-        var unprojectable = new WKBWriter().Write(new Point(1e30, 1e30));
-        var alone = await FluentActions.Awaiting(() => _service.ProjectAsync(unprojectable, 32631, 4326))
+        const double latitudeBeyondThePole = 100;
+        var unprojectable = new WKBWriter().Write(new Point(0, latitudeBeyondThePole));
+        var alone = await FluentActions.Awaiting(() => _service.ProjectAsync(unprojectable, 4326, 32631))
             .Should().ThrowAsync<PostgresException>();
 
         var together = await FluentActions
-            .Awaiting(() => _service.ProjectManyAsync([Square(1), unprojectable], new ProjectionSrids(32631, 4326)))
+            .Awaiting(() => _service.ProjectManyAsync([Square(1), unprojectable], new ProjectionSrids(4326, 32631)))
             .Should().ThrowAsync<PostgresException>();
 
         together.Which.SqlState.Should().Be(alone.Which.SqlState);
