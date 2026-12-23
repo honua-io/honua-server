@@ -70,7 +70,7 @@ internal static partial class OgcClassicRasterSupport
         // A file nobody can draw must not hide the others; any other refusal would leave holes in the map.
         public CogTileRefusedException? Refusal => _refusal ?? (Tiles.IsEmpty ? _undrawable : null);
 
-        // Tiles beyond the edge of a file are empty without being read, so they say nothing about storage.
+        // Tiles beyond the edge of a file are empty even when storage is down, so one failure is enough.
         public bool OnlyFailed => Tiles.IsEmpty && _hasFailedRead;
 
         public void RecordRefusal(CogTileRead read, CogTileRefusedException refused)

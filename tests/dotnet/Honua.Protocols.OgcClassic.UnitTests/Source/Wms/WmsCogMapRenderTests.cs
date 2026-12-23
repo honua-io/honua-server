@@ -188,7 +188,7 @@ public sealed class WmsCogMapRenderTests
     public async Task RenderFromRegisteredCogsAsync_ReadsFailBesideEmptyTiles_ReturnsServiceUnavailable()
     {
         _resolver.GetTileAsync(default!, default, default, default, default, default).ReturnsForAnyArgs(call =>
-            call.Arg<CogRegistration>().Id == 8 ? throw new IOException("storage unreachable") : null);
+            call.Arg<CogRegistration>().Id == 8 ? throw new IOException("storage unreachable") : (RasterResult?)null);
         var context = CreateContext();
 
         var result = await RenderAsync(context, [ReprojectedRegistration(4326) with { Id = 8 }, ReprojectedRegistration(4326)]);
