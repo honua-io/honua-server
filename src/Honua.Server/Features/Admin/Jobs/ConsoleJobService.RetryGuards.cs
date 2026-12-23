@@ -1,9 +1,15 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Migration.Abstractions;
+using Honua.Import.TileCachePackage;
+using Honua.Infrastructure.Progress;
+using Honua.Migration;
 using Honua.Server.Features.Admin.Exports;
 
 namespace Honua.Server.Features.Admin.Jobs;
@@ -24,9 +30,98 @@ internal sealed partial class ConsoleJobService
         var exportBlocked = await ExportUnpublishGuard
             .TryGetRetryBlockedMessageAsync(serviceProvider, job, cancellationToken)
             .ConfigureAwait(false);
-        return exportBlocked is not null
-            ? RetryGuardEvaluation.Deny(exportBlocked)
+        if (exportBlocked is not null)
+        {
+            return RetryGuardEvaluation.Deny(exportBlocked);
+        }
+
+        var importBlocked = await TryGetImportRetryBlockedMessageAsync(job, cancellationToken).ConfigureAwait(false);
+        return importBlocked is not null
+            ? RetryGuardEvaluation.Deny(importBlocked)
             : EvaluateRetryGuards(job);
+    }
+
+    private async Task EnsureImportRetryAllowedAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
+    {
+        var blocked = await TryGetImportRetryBlockedMessageAsync(job, cancellationToken).ConfigureAwait(false);
+        if (blocked is not null)
+        {
+            throw new ConsoleJobConflictException(blocked);
+        }
+    }
+
+    private Task<string?> TryGetImportRetryBlockedMessageAsync(
+        ExecutionJobRecord job,
+        CancellationToken cancellationToken)
+        => job.Spec.Kind switch
+        {
+            ExecutionJobKind.GeoservicesImport => TryGetGeoservicesImportRetryBlockedMessageAsync(job, cancellationToken),
+            ExecutionJobKind.TileCachePackageImport => TryGetTilePackageImportRetryBlockedMessageAsync(job, cancellationToken),
+            _ => Task.FromResult<string?>(null),
+        };
+
+    private async Task<string?> TryGetGeoservicesImportRetryBlockedMessageAsync(
+        ExecutionJobRecord job,
+        CancellationToken cancellationToken)
+    {
+        const string committedMessage = "This import already committed data; start a new import instead.";
+        if (job.CommittedEffectReferences.Count > 0)
+        {
+            return committedMessage;
+        }
+
+        if (serviceProvider.GetService<IUniversalProgressStore>() is { } progressStore)
+        {
+            var progress = await progressStore
+                .GetProgressAsync<GeoservicesImportProgress>(job.OperationId, cancellationToken)
+                .ConfigureAwait(false);
+            if (progress?.DataCommitted == true)
+            {
+                return committedMessage;
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<string?> TryGetTilePackageImportRetryBlockedMessageAsync(
+        ExecutionJobRecord job,
+        CancellationToken cancellationToken)
+    {
+        var request = TryReadTilePackageRequest(job);
+        if (request is null || string.IsNullOrWhiteSpace(request.PackageFileId))
+        {
+            return "The staged tile-cache package request is missing or unreadable.";
+        }
+
+        if (serviceProvider.GetService<ICloudFileStorage>() is not { } storage)
+        {
+            return "File storage is unavailable; cannot verify the staged tile-cache package.";
+        }
+
+        return await storage.ExistsAsync(request.PackageFileId, cancellationToken).ConfigureAwait(false)
+            ? null
+            : "The staged tile-cache package is no longer available. Upload the package again to retry.";
+    }
+
+    private static TileCachePackageImportJobRequest? TryReadTilePackageRequest(ExecutionJobRecord job)
+    {
+        if (!job.Spec.Parameters.TryGetValue(
+                ImportExecutionJobQueue<TileCachePackageImportJobRequest, TileOperationProgress>.RequestParameter,
+                out var json)
+            || string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize(json, TileCachePackageJsonContext.Default.TileCachePackageImportJobRequest);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private sealed record DiagnosticRetryRequest(ExecutionJobRecord Job, RetryDispatch Dispatch);
