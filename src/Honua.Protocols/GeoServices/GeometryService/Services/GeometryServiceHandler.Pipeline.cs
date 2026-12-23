@@ -9,13 +9,15 @@ namespace Honua.Protocols.GeoServices.GeometryService.Services;
 internal sealed partial class GeometryServiceHandler
 {
     // A class rather than a struct so request state does not cross async chains as a struct on Native AOT.
-    private sealed record GeometryOperationRequest(
-        HttpContext Context,
-        string OperationName,
-        IReadOnlyDictionary<string, StringValues> Values,
-        int MaxGeometriesPerRequest,
-        int MaxGeometryJsonLength,
-        HonuaTelemetryScope Scope);
+    private sealed record GeometryOperationRequest
+    {
+        public required HttpContext Context { get; init; }
+        public required string OperationName { get; init; }
+        public required IReadOnlyDictionary<string, StringValues> Values { get; init; }
+        public required int MaxGeometriesPerRequest { get; init; }
+        public required int MaxGeometryJsonLength { get; init; }
+        public required HonuaTelemetryScope Scope { get; init; }
+    }
 
     private sealed record ParsedGeometriesInput(
         string[] Geometries,
@@ -105,13 +107,15 @@ internal sealed partial class GeometryServiceHandler
             return (null, CreateError(context, 400, formatError));
         }
 
-        var request = new GeometryOperationRequest(
-            context,
-            spec.OperationName,
-            values,
-            requestLimits.MaxGeometriesPerRequest,
-            requestLimits.MaxGeometryJsonLength,
-            scope);
+        var request = new GeometryOperationRequest
+        {
+            Context = context,
+            OperationName = spec.OperationName,
+            Values = values,
+            MaxGeometriesPerRequest = requestLimits.MaxGeometriesPerRequest,
+            MaxGeometryJsonLength = requestLimits.MaxGeometryJsonLength,
+            Scope = scope
+        };
         return (request, null);
     }
 

@@ -65,12 +65,14 @@ internal sealed partial class GeometryServiceHandler(
         ["esriAcres"] = 4_046.8564224
     };
 
-    private sealed record BufferSpatialInputs(
-        ParsedGeometriesInput Geometries,
-        int InSrid,
-        int? OutSrid,
-        int? BufferSrid,
-        double[] Distances);
+    private sealed record BufferSpatialInputs
+    {
+        public required ParsedGeometriesInput Geometries { get; init; }
+        public required int InSrid { get; init; }
+        public required int? OutSrid { get; init; }
+        public required int? BufferSrid { get; init; }
+        public double[] Distances { get; init; } = [];
+    }
 
     private sealed record ProjectSpatialInputs(
         string[] Geometries,
@@ -134,7 +136,13 @@ internal sealed partial class GeometryServiceHandler(
             return (null, bufferSrInput.Error);
         }
 
-        return (new BufferSpatialInputs(geomInput, inSrInput.Srid, outSrInput.Srid, bufferSrInput.Srid, []), null);
+        return (new BufferSpatialInputs
+        {
+            Geometries = geomInput,
+            InSrid = inSrInput.Srid,
+            OutSrid = outSrInput.Srid,
+            BufferSrid = bufferSrInput.Srid
+        }, null);
     }
 
     private (double[] Distances, IResult? Error) ParseBufferDistances(
@@ -344,10 +352,6 @@ internal sealed partial class GeometryServiceHandler(
             .GetRequiredService<Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>();
         var transformationInSr = await _spatialReferenceResolver.ResolveGeodeticBaseSridAsync(inputs.InputSrid, ct).ConfigureAwait(false);
         var transformationOutSr = await _spatialReferenceResolver.ResolveGeodeticBaseSridAsync(inputs.OutputSrid, ct).ConfigureAwait(false);
-        DatumAreaEnvelope? projectEnvelope = TryGeographicGeometryEnvelope(inputs.Geometries, inputs.InputSrid, out var west, out var south, out var east, out var north)
-            ? new DatumAreaEnvelope(west, south, east, north)
-            : null;
-
         var datumResolution = GeoServicesDatumTransformationResolver.Resolve(datumCatalog,
             new GeoServicesDatumTransformationResolver.ResolutionRequest
             {
@@ -355,7 +359,7 @@ internal sealed partial class GeometryServiceHandler(
                 Forward = transformForward,
                 FromSrid = transformationInSr,
                 ToSrid = transformationOutSr,
-                Envelope = projectEnvelope,
+                Envelope = FindGeographicEnvelope(inputs),
                 CoordinateEpoch = GeometryServiceRequestParser.GetValue(request.Values, "coordinateEpoch")
             });
         if (datumResolution.Error is { } datumError)
@@ -372,11 +376,15 @@ internal sealed partial class GeometryServiceHandler(
             transformationValue, datumResolution.Selection, inputs.InputSrid, inputs.OutputSrid, transformationInSr, transformationOutSr), null);
     }
 
+    private static DatumAreaEnvelope? FindGeographicEnvelope(ProjectSpatialInputs inputs)
+        => TryGeographicGeometryEnvelope(inputs.Geometries, inputs.InputSrid, out var west, out var south, out var east, out var north)
+            ? new DatumAreaEnvelope(west, south, east, north)
+            : null;
+
     private static (string? TransformationValue, bool? TransformForward, IResult? Error) ParseProjectTransformationInputs(
         GeometryOperationRequest request)
     {
-        // GeometryServer names these parameters `transformation` and `transformForward`.
-        // Continue accepting Honua's earlier `datumTransformation` alias for compatibility.
+        // `datumTransformation` is accepted as an alias of `transformation`.
         var transformationValue = GeometryServiceRequestParser.GetValue(request.Values, "transformation");
         if (string.IsNullOrWhiteSpace(transformationValue))
         {
@@ -1044,7 +1052,13 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     // A class rather than a struct so parsed values do not cross async chains as a struct on Native AOT.
-    private sealed record OffsetInput(LocalMetricConversion Conversion, string? OffsetUnit, double BevelRatio, IResult? Error = null);
+    private sealed record OffsetInput
+    {
+        public LocalMetricConversion Conversion { get; init; }
+        public string? OffsetUnit { get; init; }
+        public double BevelRatio { get; init; }
+        public IResult? Error { get; init; }
+    }
 
     private async Task<OffsetInput> ParseOffsetInputAsync(
         GeometryOperationRequest request,
@@ -1058,17 +1072,7 @@ internal sealed partial class GeometryServiceHandler(
             || double.IsNaN(offsetDistance) || double.IsInfinity(offsetDistance))
         {
             GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "Invalid offsetDistance");
-            return new OffsetInput(default, null, 0, CreateError(request.Context, 400, "Parameter 'offsetDistance' is required and must be a number."));
-        }
-
-        var bevelRaw = GeometryServiceRequestParser.GetValue(values, "bevelRatio");
-        var bevelRatio = DefaultBevelRatio;
-        if (!string.IsNullOrWhiteSpace(bevelRaw)
-            && double.TryParse(bevelRaw.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsedBevel)
-            && double.IsFinite(parsedBevel)
-            && parsedBevel > 0)
-        {
-            bevelRatio = parsedBevel;
+            return new OffsetInput { Error = CreateError(request.Context, 400, "Parameter 'offsetDistance' is required and must be a number.") };
         }
 
         // GSR offset spec: offsetUnit is the unit OF the supplied distance; when
@@ -1086,12 +1090,23 @@ internal sealed partial class GeometryServiceHandler(
             if (!double.IsFinite(conversion.Value))
             {
                 GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "offsetDistance overflows after unit conversion.");
-                return new OffsetInput(default, null, 0, CreateError(request.Context, 400, "Parameter 'offsetDistance' overflows after unit conversion."));
+                return new OffsetInput { Error = CreateError(request.Context, 400, "Parameter 'offsetDistance' overflows after unit conversion.") };
             }
         }
 
-        return new OffsetInput(conversion, offsetUnit, bevelRatio);
+        return new OffsetInput { Conversion = conversion, OffsetUnit = offsetUnit, BevelRatio = ParseBevelRatio(values) };
     }
+
+    private static double ParseBevelRatio(IReadOnlyDictionary<string, StringValues> values)
+        => double.TryParse(
+                GeometryServiceRequestParser.GetValue(values, "bevelRatio")?.Trim(),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var bevelRatio)
+            && double.IsFinite(bevelRatio)
+            && bevelRatio > 0
+                ? bevelRatio
+                : DefaultBevelRatio;
 
     public Task<IResult> HandleAutoCompleteAsync(HttpContext context, CancellationToken ct)
         => ExecuteOperationAsync(new GeometryOperationSpec(context, "autoComplete", ExecuteAutoCompleteRequestAsync), ct);
@@ -1195,15 +1210,7 @@ internal sealed partial class GeometryServiceHandler(
             return outSrInput.Error;
         }
 
-        var numOfResults = 1;
-        var numOfResultsValue = GeometryServiceRequestParser.GetValue(request.Values, "numOfResults");
-        if (!string.IsNullOrWhiteSpace(numOfResultsValue) &&
-            (!int.TryParse(
-                numOfResultsValue,
-                System.Globalization.NumberStyles.Integer,
-                System.Globalization.CultureInfo.InvariantCulture,
-                out numOfResults) ||
-             numOfResults is 0 or < -1))
+        if (!TryParseNumOfResults(GeometryServiceRequestParser.GetValue(request.Values, "numOfResults"), out var numOfResults))
         {
             return CreateError(request.Context, 400, "Parameter 'numOfResults' must be -1 or a positive integer.");
         }
@@ -1222,6 +1229,14 @@ internal sealed partial class GeometryServiceHandler(
         var datumCatalog = request.Context.RequestServices
             .GetRequiredService<Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>();
         return ExecuteFindTransformations(parameters, datumCatalog, request.Scope);
+    }
+
+    private static bool TryParseNumOfResults(string? value, out int numOfResults)
+    {
+        numOfResults = 1;
+        return string.IsNullOrWhiteSpace(value)
+            || (int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out numOfResults)
+                && numOfResults is not (0 or < -1));
     }
 
     public Task<IResult> HandleToGeoCoordinateStringAsync(HttpContext context, CancellationToken ct)

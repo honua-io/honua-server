@@ -31,6 +31,8 @@ buffer | unit blank | 200 {"geometryType":"esriGeometryPolygon","spatialReferenc
 buffer | unit empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid geometry input."]}}
 buffer | unit malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid geometry input."]}}
 buffer | unit oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid geometry input."]}}
+buffer | too many geometries times distances | 200 {"error":{"code":400,"message":"Bad Request","details":["The product of \u0027geometries\u0027 and \u0027distances\u0027 counts exceeds the maximum buffer count of 1000."]}}
+buffer | geodesic in another bufferSR | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027bufferSR\u0027 is not compatible with \u0027geodesic=true\u0027. Geodesic buffers execute in geographic coordinates; omit \u0027bufferSR\u0027 or set geodesic=false."]}}
 buffer | engine rejects the argument | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid geometry input."]}}
 buffer | engine fails | 200 {"error":{"code":500,"message":"Internal Server Error","details":["An internal error occurred during the buffer operation."]}}
 simplify | valid | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
@@ -236,9 +238,8 @@ relation | relation blank | 200 {"error":{"code":400,"message":"Bad Request","de
 relation | relation empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027relation\u0027 value \u0027[]\u0027 is not supported."]}}
 relation | relation malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027relation\u0027 value \u0027{?\u0027 is not supported."]}}
 relation | relation oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027relation\u0027 value \u00271e308\u0027 is not supported."]}}
-relation | engine rejects the argument | 200 {"relations":[{"geometry1Index":0,"geometry2Index":0}]}
-relation | engine fails | 200 {"relations":[{"geometry1Index":0,"geometry2Index":0}]}
-densify | valid | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,5],[0,10],[5,10],[10,10],[10,5],[10,0],[5,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
+relation | too many pairs | 200 {"error":{"code":400,"message":"Bad Request","details":["The product of \u0027geometries1\u0027 and \u0027geometries2\u0027 counts exceeds the maximum of 100000 pairs."]}}
+densify | valid | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 densify | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 densify | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
 densify | geometries missing | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027geometries\u0027 is required."]}}
@@ -256,8 +257,13 @@ densify | maxSegmentLength blank | 200 {"error":{"code":400,"message":"Bad Reque
 densify | maxSegmentLength empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027maxSegmentLength\u0027 must be a positive number."]}}
 densify | maxSegmentLength malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027maxSegmentLength\u0027 must be a positive number."]}}
 densify | maxSegmentLength oversized number | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
-densify | engine rejects the argument | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,5],[0,10],[5,10],[10,10],[10,5],[10,0],[5,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
-densify | engine fails | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,5],[0,10],[5,10],[10,10],[10,5],[10,0],[5,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
+densify | geodesic missing | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
+densify | geodesic blank | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
+densify | geodesic empty array | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
+densify | geodesic malformed | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
+densify | geodesic oversized number | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
+densify | engine rejects the argument | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid geometry input."]}}
+densify | engine fails | 200 {"error":{"code":500,"message":"Internal Server Error","details":["An internal error occurred during the densify operation."]}}
 convexHull | valid | 200 {"geometry":{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}}
 convexHull | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 convexHull | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -271,8 +277,6 @@ convexHull | sr blank | 200 {"error":{"code":400,"message":"Bad Request","detail
 convexHull | sr empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 convexHull | sr malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 convexHull | sr oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
-convexHull | engine rejects the argument | 200 {"geometry":{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}}
-convexHull | engine fails | 200 {"geometry":{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}}
 generalize | valid | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 generalize | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 generalize | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -296,8 +300,6 @@ generalize | deviationUnit blank | 200 {"geometryType":"esriGeometryPolygon","sp
 generalize | deviationUnit empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid geometry input."]}}
 generalize | deviationUnit malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid geometry input."]}}
 generalize | deviationUnit oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid geometry input."]}}
-generalize | engine rejects the argument | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
-generalize | engine fails | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[0,0],[0,10],[10,10],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 labelPoints | valid | 200 {"labelPoints":[{"x":5,"y":5,"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 labelPoints | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 labelPoints | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -311,8 +313,6 @@ labelPoints | sr blank | 200 {"error":{"code":400,"message":"Bad Request","detai
 labelPoints | sr empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 labelPoints | sr malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 labelPoints | sr oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
-labelPoints | engine rejects the argument | 200 {"labelPoints":[{"x":5,"y":5,"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
-labelPoints | engine fails | 200 {"labelPoints":[{"x":5,"y":5,"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 cut | valid | 200 {"geometries":[{"rings":[[[0,0],[0,5],[10,5],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}},{"rings":[[[0,5],[0,10],[10,10],[10,5],[0,5]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}],"cutIndexes":[0,0]}
 cut | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 cut | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -331,8 +331,6 @@ cut | sr blank | 200 {"error":{"code":400,"message":"Bad Request","details":["Pa
 cut | sr empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 cut | sr malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 cut | sr oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
-cut | engine rejects the argument | 200 {"geometries":[{"rings":[[[0,0],[0,5],[10,5],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}},{"rings":[[[0,5],[0,10],[10,10],[10,5],[0,5]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}],"cutIndexes":[0,0]}
-cut | engine fails | 200 {"geometries":[{"rings":[[[0,0],[0,5],[10,5],[10,0],[0,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}},{"rings":[[[0,5],[0,10],[10,10],[10,5],[0,5]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}],"cutIndexes":[0,0]}
 trimExtend | valid | 200 {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"paths":[[[0,0],[5,0],[10,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 trimExtend | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 trimExtend | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -356,8 +354,6 @@ trimExtend | extendHow blank | 200 {"geometryType":"esriGeometryPolyline","spati
 trimExtend | extendHow empty array | 200 {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"paths":[[[0,0],[5,0],[10,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 trimExtend | extendHow malformed | 200 {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"paths":[[[0,0],[5,0],[10,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 trimExtend | extendHow oversized number | 200 {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"paths":[[[0,0],[5,0],[10,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
-trimExtend | engine rejects the argument | 200 {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"paths":[[[0,0],[5,0],[10,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
-trimExtend | engine fails | 200 {"geometryType":"esriGeometryPolyline","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"paths":[[[0,0],[5,0],[10,0]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 offset | valid | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[9.017237747599438E-06,9.043004952857814E-06],[9.017237747599438E-06,9.999990956995047],[9.999990982762252,9.999990956995047],[9.999990982762252,9.043004952857814E-06],[9.017237747599438E-06,9.043004952857814E-06]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 offset | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 offset | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -391,8 +387,6 @@ offset | bevelRatio blank | 200 {"geometryType":"esriGeometryPolygon","spatialRe
 offset | bevelRatio empty array | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[9.017237747599438E-06,9.043004952857814E-06],[9.017237747599438E-06,9.999990956995047],[9.999990982762252,9.999990956995047],[9.999990982762252,9.043004952857814E-06],[9.017237747599438E-06,9.043004952857814E-06]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 offset | bevelRatio malformed | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[9.017237747599438E-06,9.043004952857814E-06],[9.017237747599438E-06,9.999990956995047],[9.999990982762252,9.999990956995047],[9.999990982762252,9.043004952857814E-06],[9.017237747599438E-06,9.043004952857814E-06]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 offset | bevelRatio oversized number | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[9.017237747599438E-06,9.043004952857814E-06],[9.017237747599438E-06,9.999990956995047],[9.999990982762252,9.999990956995047],[9.999990982762252,9.043004952857814E-06],[9.017237747599438E-06,9.043004952857814E-06]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
-offset | engine rejects the argument | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[9.017237747599438E-06,9.043004952857814E-06],[9.017237747599438E-06,9.999990956995047],[9.999990982762252,9.999990956995047],[9.999990982762252,9.043004952857814E-06],[9.017237747599438E-06,9.043004952857814E-06]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
-offset | engine fails | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[{"rings":[[[9.017237747599438E-06,9.043004952857814E-06],[9.017237747599438E-06,9.999990956995047],[9.999990982762252,9.999990956995047],[9.999990982762252,9.043004952857814E-06],[9.017237747599438E-06,9.043004952857814E-06]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}]}
 autoComplete | valid | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[]}
 autoComplete | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 autoComplete | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -411,8 +405,6 @@ autoComplete | sr blank | 200 {"error":{"code":400,"message":"Bad Request","deta
 autoComplete | sr empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 autoComplete | sr malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 autoComplete | sr oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
-autoComplete | engine rejects the argument | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[]}
-autoComplete | engine fails | 200 {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326,"latestWkid":4326},"geometries":[]}
 reshape | valid | 200 {"geometry":{"rings":[[[0,5],[0,10],[10,10],[10,5],[5,8],[0,5]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}}
 reshape | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 reshape | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -431,8 +423,6 @@ reshape | sr blank | 200 {"error":{"code":400,"message":"Bad Request","details":
 reshape | sr empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 reshape | sr malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
 reshape | sr oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027sr\u0027 must be a valid spatial reference WKID, EPSG code, CRS URI, WKT string, or spatial reference object."]}}
-reshape | engine rejects the argument | 200 {"geometry":{"rings":[[[0,5],[0,10],[10,10],[10,5],[5,8],[0,5]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}}
-reshape | engine fails | 200 {"geometry":{"rings":[[[0,5],[0,10],[10,10],[10,5],[5,8],[0,5]]],"spatialReference":{"wkid":4326,"latestWkid":4326}}}
 findTransformations | valid | 200 {"transformations":[]}
 findTransformations | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 findTransformations | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -456,8 +446,6 @@ findTransformations | extentOfInterest blank | 200 {"transformations":[]}
 findTransformations | extentOfInterest empty array | 200 {"transformations":[]}
 findTransformations | extentOfInterest malformed | 200 {"transformations":[]}
 findTransformations | extentOfInterest oversized number | 200 {"transformations":[]}
-findTransformations | engine rejects the argument | 200 {"transformations":[]}
-findTransformations | engine fails | 200 {"transformations":[]}
 toGeoCoordinateString | valid | 200 {"strings":["32QPH0460911794"]}
 toGeoCoordinateString | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 toGeoCoordinateString | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -481,8 +469,8 @@ toGeoCoordinateString | numOfDigits blank | 200 {"strings":["32QPH0460911794"]}
 toGeoCoordinateString | numOfDigits empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027numOfDigits\u0027 must be an integer between 0 and 5."]}}
 toGeoCoordinateString | numOfDigits malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027numOfDigits\u0027 must be an integer between 0 and 5."]}}
 toGeoCoordinateString | numOfDigits oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027numOfDigits\u0027 must be an integer between 0 and 5."]}}
-toGeoCoordinateString | engine rejects the argument | 200 {"strings":["32QPH0460911794"]}
-toGeoCoordinateString | engine fails | 200 {"strings":["32QPH0460911794"]}
+toGeoCoordinateString | engine rejects the argument | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid geometry input."]}}
+toGeoCoordinateString | engine fails | 200 {"error":{"code":500,"message":"Internal Server Error","details":["An internal error occurred during the toGeoCoordinateString operation."]}}
 fromGeoCoordinateString | valid | 200 {"coordinates":[[9.955301166301036,19.893682727014635]]}
 fromGeoCoordinateString | no parameters | 200 {"error":{"code":400,"message":"Bad Request","details":["Query string parameters are required."]}}
 fromGeoCoordinateString | unsupported format | 200 {"error":{"code":400,"message":"Bad Request","details":["Format \u0027xml\u0027 is not supported. Only \u0027json\u0027 is supported."]}}
@@ -501,5 +489,5 @@ fromGeoCoordinateString | conversionType blank | 200 {"coordinates":[[9.95530116
 fromGeoCoordinateString | conversionType empty array | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027conversionType\u0027 value \u0027[]\u0027 is not recognized. Supported types: MGRS, USNG."]}}
 fromGeoCoordinateString | conversionType malformed | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027conversionType\u0027 value \u0027{?\u0027 is not recognized. Supported types: MGRS, USNG."]}}
 fromGeoCoordinateString | conversionType oversized number | 200 {"error":{"code":400,"message":"Bad Request","details":["Parameter \u0027conversionType\u0027 value \u00271e308\u0027 is not recognized. Supported types: MGRS, USNG."]}}
-fromGeoCoordinateString | engine rejects the argument | 200 {"coordinates":[[9.955301166301036,19.893682727014635]]}
-fromGeoCoordinateString | engine fails | 200 {"coordinates":[[9.955301166301036,19.893682727014635]]}
+fromGeoCoordinateString | engine rejects the argument | 200 {"error":{"code":400,"message":"Bad Request","details":["Invalid grid reference string input."]}}
+fromGeoCoordinateString | engine fails | 200 {"error":{"code":500,"message":"Internal Server Error","details":["An internal error occurred during the fromGeoCoordinateString operation."]}}

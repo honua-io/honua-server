@@ -39,6 +39,14 @@ public sealed partial class GeometryServiceRequestContractTests
         ("engine fails", new InvalidOperationException("engine detail that clients must not see")),
     ];
 
+    // Requests whose parameters are each valid but are refused together.
+    private static readonly (string Operation, string Name, Dictionary<string, string> Parameters)[] RefusedCombinations =
+    [
+        ("buffer", "too many geometries times distances", new() { ["geometries"] = Repeated(Square, 2), ["distances"] = Repeated("5", 600) }),
+        ("buffer", "geodesic in another bufferSR", new() { ["inSR"] = "4326", ["geodesic"] = "true" }),
+        ("relation", "too many pairs", new() { ["geometries1"] = Repeated(Square, 400), ["geometries2"] = Repeated(Square, 400) }),
+    ];
+
     private static readonly GeometryOperation[] GeometryOperations =
     [
         new("buffer", handler => handler.HandleBufferAsync,
@@ -56,7 +64,7 @@ public sealed partial class GeometryServiceRequestContractTests
         new("distance", handler => handler.HandleDistanceAsync, new() { ["geometry1"] = Square, ["geometry2"] = CrossingLine, ["sr"] = "4326", ["geodesic"] = "true" }),
         new("relation", handler => handler.HandleRelationAsync,
             new() { ["geometries1"] = Squares, ["geometries2"] = Squares, ["sr"] = "4326", ["relation"] = "esriGeometryRelationIntersection" }),
-        new("densify", handler => handler.HandleDensifyAsync, new() { ["geometries"] = Squares, ["sr"] = "4326", ["maxSegmentLength"] = "5" }),
+        new("densify", handler => handler.HandleDensifyAsync, new() { ["geometries"] = Squares, ["sr"] = "4326", ["maxSegmentLength"] = "500000", ["geodesic"] = "true" }),
         new("convexHull", handler => handler.HandleConvexHullAsync, new() { ["geometries"] = Squares, ["sr"] = "4326" }),
         new("generalize", handler => handler.HandleGeneralizeAsync,
             new() { ["geometries"] = Squares, ["sr"] = "4326", ["maxDeviation"] = "1", ["deviationUnit"] = "9001" }),
@@ -71,9 +79,9 @@ public sealed partial class GeometryServiceRequestContractTests
         new("findTransformations", handler => handler.HandleFindTransformationsAsync,
             new() { ["inSR"] = "4326", ["outSR"] = "3857", ["numOfResults"] = "1", ["extentOfInterest"] = """{"xmin":0,"ymin":0,"xmax":5,"ymax":5}""" }),
         new("toGeoCoordinateString", handler => handler.HandleToGeoCoordinateStringAsync,
-            new() { ["sr"] = "4326", ["coordinates"] = "[[10,20]]", ["conversionType"] = "MGRS", ["numOfDigits"] = "5" }),
+            new() { ["sr"] = "3857", ["coordinates"] = "[[10,20]]", ["conversionType"] = "MGRS", ["numOfDigits"] = "5" }),
         new("fromGeoCoordinateString", handler => handler.HandleFromGeoCoordinateStringAsync,
-            new() { ["sr"] = "4326", ["strings"] = """["32QPH0000000000"]""", ["conversionType"] = "MGRS" }),
+            new() { ["sr"] = "3857", ["strings"] = """["32QPH0000000000"]""", ["conversionType"] = "MGRS" }),
     ];
 
     [UnitTest]
@@ -89,7 +97,12 @@ public sealed partial class GeometryServiceRequestContractTests
 
             foreach (var (name, failure) in EngineFailures)
             {
-                answers.Add($"{operation.Name} | {name} | {await AnswerAsync(operation, operation.Parameters, FailingEngine(failure))}");
+                var engine = FailingEngine(failure);
+                var answer = await AnswerAsync(operation, operation.Parameters, engine);
+                if (engine.ReceivedCalls().Any())
+                {
+                    answers.Add($"{operation.Name} | {name} | {answer}");
+                }
             }
         }
 
@@ -111,7 +124,15 @@ public sealed partial class GeometryServiceRequestContractTests
             yield return ($"{parameter} malformed", With(operation.Parameters, parameter, "{?"));
             yield return ($"{parameter} oversized number", With(operation.Parameters, parameter, "1e308"));
         }
+
+        foreach (var refused in RefusedCombinations.Where(refused => refused.Operation == operation.Name))
+        {
+            yield return (refused.Name, operation.Parameters.Concat(refused.Parameters).GroupBy(entry => entry.Key).ToDictionary(entries => entries.Key, entries => entries.Last().Value));
+        }
     }
+
+    private static string Repeated(string value, int count)
+        => $"[{string.Join(',', Enumerable.Repeat(value, count))}]";
 
     private static Dictionary<string, string> With(Dictionary<string, string> parameters, string name, string value)
         => new(parameters) { [name] = value };
