@@ -19,7 +19,8 @@ sys.path.insert(0, str(SUITE_DIR))
 
 from cases import (  # noqa: E402
     READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
-from check_results import Exam, gap_list_problems, not_provided, repository_suite  # noqa: E402
+from check_results import (  # noqa: E402
+    Exam, InvalidInput, gap_list_problems, not_provided, read, repository_suite)
 
 TODAY = date(2030, 3, 15)
 ANSWER_KEY = {"layers": {"points": {"count": 7}}}
@@ -91,7 +92,7 @@ class CheckResultsTests(unittest.TestCase):
             self.assertEqual(check(passing_run(tier), tier=tier), [])
 
     def test_a_removed_scenario_fails(self):
-        self.assert_one_problem(check(self.without("W01")), "W01 on rest", "has no result")
+        self.assertEqual(check(self.without("W01")), ["W01 on rest has no result"])
 
     def test_a_removed_parameter_combination_fails(self):
         run = passing_run()
@@ -157,6 +158,7 @@ class CheckResultsTests(unittest.TestCase):
         for run in (self.without("W01"), self.with_result(status="skipped"), self.with_result(observations={"rowCount": 0})):
             self.assertEqual(check(run, [gap()]), [])
         self.assertEqual(check(self.without("W01"), [gap(expires=TODAY.isoformat())]), [])
+        self.assertEqual(check(self.without("W01"), [gap(added=TODAY.isoformat(), expires=TODAY.isoformat())]), [])
 
     def test_a_gap_covers_only_its_own_sdk_scenario_transport_and_values(self):
         run = self.without("R01")
@@ -179,7 +181,8 @@ class CheckResultsTests(unittest.TestCase):
         run = passing_run()
         run["results"][0]["status"] = "failed"
         self.assertEqual(check(run, [gap(scenario="R01")]), [])
-        self.assertEqual(check(passing_run(), [gap(scenario="R02")]), [])
+        for later_tier in (gap(scenario="R02"), gap(scenario="R02", observations=["rowCount"])):
+            self.assertEqual(check(passing_run(), [later_tier]), [])
 
     def test_a_gap_list_with_a_mistake_fails(self):
         mistakes = {
@@ -283,6 +286,7 @@ class ObservationGapTests(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertRegex(problems[0], r"gap for deleted, moved of W01 on rest .* is stale: moved passes")
         self.assertEqual(self.check([{"deleted": 0}, {"moved": 0}], gap(observations=["deleted", "moved"])), [])
+        self.assertRegex("; ".join(self.check([{"deleted": 0}], gap(observations=["deleted", "moved"]))), "^W01 on rest with size=100 has no result$")
         problems = self.check([{}] * 2, gap(observations=["deleted"]), status="passed")
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("stale: everything it covers passes", problems[0])
@@ -365,6 +369,8 @@ class RepositoryFilesTests(unittest.TestCase):
         self.assertEqual(empty.returncode, 1, empty.stderr)
         self.assertIn("R01 on geoservices-rest with readPath=collect has no result", empty.stdout)
         self.assertEqual(self.run_checker({"sdk": "js", "results": []}).returncode, 2)
+        with self.assertRaisesRegex(InvalidInput, "missing.json"):
+            read(Path("missing.json"))
         self.assertEqual(self.run_checker(
             {"sdk": "js", "suiteVersion": version, "results": []}, [gap(ticket="later")]).returncode, 2)
 

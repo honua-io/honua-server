@@ -65,6 +65,11 @@ class PinDriftTests(unittest.TestCase):
         self.server.commit("src/other", "1", timedelta(days=40))
         self.assertIsNone(self.problem(self.first))
 
+    def test_a_pin_with_the_same_files_as_the_branch_is_current(self):
+        self.server.commit("tests/sdk-conformance/list", "2", timedelta(days=40))
+        self.server.commit("tests/sdk-conformance/list", "1", timedelta(days=30))
+        self.assertIsNone(self.problem(self.first))
+
     def test_a_pin_is_reported_once_the_first_change_it_lacks_is_older_than_the_limit(self):
         self.server.commit("tests/sdk-conformance/list", "2", timedelta(days=14))
         self.assertIsNone(self.problem(self.first))
@@ -114,8 +119,13 @@ class PinDriftTests(unittest.TestCase):
     def run_command(self, suite, drift=()):
         output = io.StringIO()
         with mock.patch.object(sys, "argv", ["pin_drift.py"]), redirect_stdout(output), mock.patch.multiple(
-                pin_drift, repository_suite=lambda: suite, drift_problems=lambda _, urls: drift if len(urls) == 4 else ["urls"]):
-            return pin_drift.main(), output.getvalue()
+                pin_drift, repository_suite=lambda: suite, drift_problems=mock.DEFAULT) as replaced:
+            replaced["drift_problems"].return_value = drift
+            status = pin_drift.main()
+        history, urls = replaced["drift_problems"].call_args.args
+        self.assertEqual((history.root, history.longest_lag), (SUITE_DIR.parents[1], timedelta(days=14)))
+        self.assertEqual(len(urls), 4)
+        return status, output.getvalue()
 
     def test_the_command_fails_on_a_drifted_pin_and_on_a_wrong_required_count(self):
         suite = repository_suite()

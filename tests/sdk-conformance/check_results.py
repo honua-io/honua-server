@@ -109,15 +109,17 @@ def scope_of(gap: dict[str, Any]) -> tuple[str, Combination, frozenset[str]]:
 
 
 def stale_part(gap: dict[str, Any], outcomes: Outcomes) -> str | None:
-    """What the gap excuses although no combination it covers fails there."""
+    """What the gap excuses although no combination it covers fails there. A run that did not happen may hide it."""
     covered = [problem for case, problem in outcomes if case.is_covered_by(gap)]
+    if not covered:
+        return None
     problems = [problem for problem in covered if problem]
-    if covered and not problems:
+    if not problems:
         return "everything it covers"
-    if all(problem.observations for problem in problems):
-        failing = {name for problem in problems for name in problem.observations}
-        return ", ".join(name for name in gap.get("observations", []) if covered and name not in failing) or None
-    return None
+    if not all(problem.observations for problem in problems):
+        return None
+    failing = {name for problem in problems for name in problem.observations}
+    return ", ".join(name for name in gap.get("observations", []) if name not in failing)
 
 
 def gap_list_problems(suite: Suite, today: date) -> Iterator[str]:
