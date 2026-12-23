@@ -192,7 +192,7 @@ internal sealed class ImageServerRasterMetadataHandler
                 new RasterFunctionInfoEntry
                 {
                     Name = "BandArithmetic",
-                    Description = "Derives an analytic band (NDVI) from two source bands selected by 0-based BandIndexes.",
+                    Description = "Derives an analytic band from two source bands: Method 1 (NDVI), 2 (SAVI) or 18 (NDWI), with 1-based BandIndexes such as \"4 3\".",
                     Help = string.Empty,
                 },
             };

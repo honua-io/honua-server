@@ -183,7 +183,12 @@ internal sealed class ImageServerIdentifyHandler
                 selectedRasters = selectedRasters.Where(raster => lockedIds.Contains(raster.Id)).ToArray();
             }
 
-            var cogPoint = new ImageServerCogIdentifyRequest(new(snapshot, resolved.Publication, []), x.Value, y.Value) { Srid = srid, HasRenderingRule = rendering is not null };
+            var cogPoint = new ImageServerCogIdentifyRequest(new(snapshot, resolved.Publication, []), x.Value, y.Value)
+            {
+                Srid = srid,
+                HasRenderingRule = rendering is not null,
+                LockRasterIds = isLockRaster ? mosaicRule.LockRasterIds ?? [] : null,
+            };
             var cog = selectedRasters.Length == 0 ? await ImageServerCogIdentify.TryReadAsync(context, cogPoint, cancellationToken).ConfigureAwait(false) : null;
             if (cog?.Refusal is { } cogRefusal)
             {

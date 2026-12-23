@@ -381,6 +381,32 @@ encryption, public access blocking and policies.
 Test database and file recovery together in an isolated environment, and record how long the
 recovery took. Restores and their temporary resources are billed.
 
+### Recover from UPDATE_ROLLBACK_FAILED
+
+If a Launch Stack update enters `UPDATE_ROLLBACK_FAILED`, inspect the stack events in
+CloudFormation before acting:
+
+1. **If `Service` never started updating:** fix the underlying failed resource (for example a
+   quota, permission, or parameter issue) without changing database state, then run:
+
+   ```bash
+   aws cloudformation continue-update-rollback --stack-name <stack-name>
+   ```
+
+2. **If `Service` or database migrations started updating:** rolling back the image does not undo
+   forward database migrations. Restoring the pre-upgrade snapshot loses writes made after it, so a
+   person decides whether to restore or fix forward:
+   - Take a fresh manual snapshot of the current database before making changes.
+   - Restore the `DB-pre-upgrade-TIMESTAMP` snapshot to a **new** instance (see
+     [Restore the database](#launch-stack-aws) above) using the stack's existing subnet group,
+     security groups, and `WrappingKmsKeyArns`.
+   - If CloudFormation cannot roll back a specific resource automatically, pass
+     `--resources-to-skip <logical-resource-id>` to `continue-update-rollback` only for resources
+     you have verified and reconciled out of band, then bring the stack back in sync with a normal
+     stack update.
+   - After switching back to the restored database, invalidate the CloudFront distribution in full
+     (`/*`) and wait for completion before readmitting traffic.
+
 ## Disaster recovery ownership (IaC / managed database, by design)
 
 Honua Server is a replaceable application tier when all durable state is on

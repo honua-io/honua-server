@@ -20,6 +20,7 @@ namespace Honua.Db.DuckDB.Features.FeatureStore;
 internal sealed class DuckDBFeatureStore :
     IFeatureDataProvider,
     IFeatureReader,
+    ITopFeaturesCountReader,
     IBindableFeatureDataProvider,
     IGeoJsonFeatureStore,
     IStreamingFeatureStore,
@@ -254,6 +255,28 @@ internal sealed class DuckDBFeatureStore :
             : QueryResult<Feature>.Create(features.Length, features, false);
     }
 
+    public async Task<long> CountTopFeaturesAsync(
+        int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
+    {
+        var countQueryInput = query with
+        {
+            Limit = null,
+            Offset = null,
+            ExcludeGeometry = true,
+            OutFields = ImmutableArray<string>.Empty
+        };
+        countQueryInput = await ApplyPermanentFilterAsync(layerId, countQueryInput, cancellationToken).ConfigureAwait(false);
+        var geometryStorageType = await _cacheManager.GetGeometryStorageTypeAsync(cancellationToken).ConfigureAwait(false);
+        if (_queryBuilder is DuckDBFeatureQueryBuilder duckDbBuilder)
+        {
+            var topCountQuery = duckDbBuilder.BuildTopFeaturesCountQuery(layerId, countQueryInput, geometryStorageType);
+            return await _dataAccess.ExecuteCountQueryAsync(topCountQuery, countQueryInput, layerId, cancellationToken).ConfigureAwait(false);
+        }
+
+        var result = await QueryTopFeaturesAsync(layerId, countQueryInput, cancellationToken).ConfigureAwait(false);
+        return result.Items.Length;
+    }
+
     public async Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryDateBinsAsync(
         int layerId, FeatureQuery query, DateBinDefinition dateBin, CancellationToken cancellationToken = default)
     {
@@ -409,11 +432,9 @@ internal sealed class DuckDBFeatureStore :
             return query;
         }
 
-        var enforcedFilter = _binding is not null
-            ? LayerReadSecurityResolver.ResolvePermanentFilter(_binding.Resource, _filterExpressionService)
-            : await PermanentFilterResolver
-                .ResolveAsync(_v2Provider, _filterExpressionService, layerId, cancellationToken)
-                .ConfigureAwait(false);
+        var enforcedFilter = await PermanentFilterResolver
+            .ResolveAsync(_v2Provider, _filterExpressionService, (layerId, _binding?.Resource), cancellationToken)
+            .ConfigureAwait(false);
 
         if (enforcedFilter != null)
         {

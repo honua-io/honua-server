@@ -131,11 +131,7 @@ internal static partial class VectorTileServerEndpoints
             var fallbackProvider = context.RequestServices.GetRequiredService<ITileProvider>();
             var providerResolution = await new TileFeatureProviderResolver(
                 context.RequestServices.GetService<FeatureProviderQueryRouter>()).ResolveTileProviderAsync(
-                    snapshot,
-                    service,
-                    resource,
-                    publication,
-                    storageLayerId.Value,
+                    new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot, StorageLayerId = storageLayerId.Value },
                     fallbackProvider,
                     cancellationToken).ConfigureAwait(false);
             if (providerResolution.Provider is null)
@@ -158,7 +154,8 @@ internal static partial class VectorTileServerEndpoints
                 x,
                 y,
                 z,
-                await VectorTileQuery.ForLayerAsync(context, resource, query).ConfigureAwait(false),
+                await VectorTileQuery.ForLayerAsync(
+                    context, TileLayerSource.For(snapshot, publication, resource), query).ConfigureAwait(false),
                 tileOptions,
                 tileLimits,
                 cancellationToken,
@@ -223,7 +220,9 @@ internal static partial class VectorTileServerEndpoints
             }
 
             var providerResolution = await resolver.ResolveTileProviderAsync(
-                snapshot, service, layer.Resource, layer.Descriptor.Publication, storageLayerId, fallbackProvider, cancellationToken)
+                new MetadataV2ServiceLayerTriple(service, layer.Descriptor.Publication, layer.Resource) { Snapshot = snapshot, StorageLayerId = storageLayerId },
+                fallbackProvider,
+                cancellationToken)
                 .ConfigureAwait(false);
             if (providerResolution.Provider is not { } provider)
             {
@@ -236,7 +235,8 @@ internal static partial class VectorTileServerEndpoints
                 Name = layer.SourceLayer,
                 Provider = provider,
                 StorageLayerId = storageLayerId,
-                Query = await VectorTileQuery.ForLayerAsync(context, layer.Resource, query).ConfigureAwait(false),
+                Query = await VectorTileQuery.ForLayerAsync(
+                    context, TileLayerSource.For(snapshot, layer.Descriptor.Publication, layer.Resource), query).ConfigureAwait(false),
                 Publication = layer.Descriptor.Publication,
             });
         }

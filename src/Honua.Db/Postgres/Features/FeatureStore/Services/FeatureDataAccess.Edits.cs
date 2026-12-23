@@ -311,35 +311,15 @@ internal sealed partial class FeatureDataAccess
             return await ApplyVersionedEditsWithFreshSnapshotAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
         }
 
-        DbConnection dbConnection;
-        NpgsqlTransaction? transaction;
-
         // A keyed receipt has to share the edit's transaction even when the caller allows
-        // partial success. Autocommit would make the receipt a second, losable write.
-        if (editBatch.RollbackOnFailure || PendingGrpcReceipt.Value is not null)
-        {
-            // Expected absence uses a key-level advisory reservation shared with INSERTs. Read
-            // Committed is intentional for that case: if the reservation waits for an inserting
-            // transaction, the following SELECT must observe the inserter's commit. Ordinary feature
-            // batches retain RepeatableRead to prevent phantom reads during batch operations.
-            // A single UPDATE has no cross-operation snapshot to preserve. ReadCommitted
-            // lets its locked precondition read observe the latest committed row and report
-            // a stale token instead of SQLSTATE 40001. The protocol can then re-read and merge
-            // a partial request without overwriting unrelated concurrent changes.
-            var (txConnection, dbTransaction) = await _connectionProvider
-                .OpenTransactionAsync(SelectEditIsolationLevel(editBatch), cancellationToken).ConfigureAwait(false);
-            dbConnection = txConnection;
-            transaction = (NpgsqlTransaction)dbTransaction;
-        }
-        else
-        {
-            dbConnection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            transaction = null;
-        }
-
-        await using var _ = dbConnection;
-        var connection = dbConnection.RequireNpgsqlConnection();
-        await using var __ = transaction;
+        // partial success. Autocommit would make the receipt a second, losable write. The lock behind an
+        // expected absence lasts only as long as a transaction.
+        IsolationLevel? isolationLevel = editBatch.RollbackOnFailure || PendingGrpcReceipt.Value is not null || editBatch.ExpectsAbsence
+            ? SelectEditIsolationLevel(editBatch)
+            : null;
+        await using var session = await OpenEditSessionAsync((layerId, editBatch), isolationLevel, cancellationToken).ConfigureAwait(false);
+        var connection = session.Connection;
+        var transaction = session.Transaction;
 
         var preconditions = BuildPreconditionMap(editBatch);
 
@@ -353,6 +333,7 @@ internal sealed partial class FeatureDataAccess
 
         try
         {
+            await ReserveExpectedAbsencesAsync(session, (layerId, editBatch), cancellationToken).ConfigureAwait(false);
             if (!editBatch.Operations.IsDefaultOrEmpty)
             {
                 return await ApplyOrderedEditsAsync(
@@ -452,7 +433,7 @@ internal sealed partial class FeatureDataAccess
         // unexpected failure must still roll back the transaction (if any) and return a
         // FeatureEditResult describing which operations succeeded before the failure,
         // rather than letting the exception propagate past the batch boundary.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not ExpectedAbsenceException)
         {
             if (ex is AdaptiveCreatePartialFailureException partialCreateFailure)
             {
@@ -925,6 +906,12 @@ internal sealed partial class FeatureDataAccess
         if (editBatch.VersionContext is { IsDefault: false })
         {
             throw new NotSupportedException("Cross-layer transactions do not support branch-versioned edits.");
+        }
+
+        // The caller's transaction may already read from an older snapshot than the search needs.
+        if (editBatch.ExpectsAbsence)
+        {
+            throw new NotSupportedException("A caller's transaction cannot check for rows expected to be absent.");
         }
 
         // Ordered batches keep request sequence. Unordered creates, updates, and deletes use the
@@ -2496,8 +2483,17 @@ internal sealed partial class FeatureDataAccess
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    // Expected absence uses a key-level advisory reservation shared with INSERTs. Read
+    // Committed is intentional for that case: if the reservation waits for an inserting
+    // transaction, the following SELECT must observe the inserter's commit. A search that found no row
+    // is repeated after the same kind of wait. Ordinary feature
+    // batches retain RepeatableRead to prevent phantom reads during batch operations.
+    // A single UPDATE has no cross-operation snapshot to preserve. ReadCommitted
+    // lets its locked precondition read observe the latest committed row and report
+    // a stale token instead of SQLSTATE 40001. The protocol can then re-read and merge
+    // a partial request without overwriting unrelated concurrent changes.
     internal static IsolationLevel SelectEditIsolationLevel(FeatureEditBatch editBatch)
-        => IsSingleUpdate(editBatch) || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
+        => IsSingleUpdate(editBatch) || editBatch.ExpectsAbsence || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
             ? IsolationLevel.ReadCommitted
             : IsolationLevel.RepeatableRead;
 

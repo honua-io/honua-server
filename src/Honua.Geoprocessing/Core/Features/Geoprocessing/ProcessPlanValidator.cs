@@ -1203,12 +1203,16 @@ internal static partial class ProcessPlanValidator
         var op = opRaw.Trim();
         if (!ComputedFieldOps.Contains(op))
         {
-            AddEnumViolation(step, "op", op, "concat, add, subtract, multiply, divide, const", violations);
+            AddEnumViolation(step, "op", op, "concat, add, subtract, multiply, divide, const, expression", violations);
             return;
         }
 
         // Conditional requiredness mirrors the executor's RequireOption calls.
-        if (string.Equals(op, "concat", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(op, "expression", StringComparison.OrdinalIgnoreCase))
+        {
+            RequireConditionalParameter(step, "expression", "op=expression", violations);
+        }
+        else if (string.Equals(op, "concat", StringComparison.OrdinalIgnoreCase))
         {
             RequireConditionalParameter(step, "fields", "op=concat", violations);
         }

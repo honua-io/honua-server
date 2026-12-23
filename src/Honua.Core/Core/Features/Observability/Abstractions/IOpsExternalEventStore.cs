@@ -9,7 +9,8 @@ public interface IOpsExternalEventStore
 {
     Task<OpsExternalEvent> AppendAsync(OpsExternalEvent externalEvent, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<OpsExternalEvent>> ReadRecentAsync(DateTimeOffset since, CancellationToken cancellationToken = default);
+    // Newest first. A page shorter than the requested size is the last one.
+    Task<IReadOnlyList<OpsExternalEvent>> ReadRecentAsync(OpsExternalEventQuery query, CancellationToken cancellationToken = default);
 }
 
 public interface IOpsEventQueueClient

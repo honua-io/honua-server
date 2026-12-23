@@ -7,6 +7,7 @@ using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
@@ -503,6 +504,7 @@ internal static partial class FeatureServerEndpoints
                 // that never observed the layer): deliver the scoped current rows as adds. Without
                 // generations there is nothing to window on, so an oversized snapshot stays a 400 that
                 // names the recovery (narrow the scope or raise the limit).
+                using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
                 var snapshot = await featureReader.QueryAsync(
                     layer.StorageLayerId,
                     CreateReplicaFeatureQuery(layer, layerScope) with { Limit = maxChangesPerLayer },
@@ -656,6 +658,7 @@ internal static partial class FeatureServerEndpoints
         foreach (var page in objectIds.Chunk(pageSize))
         {
             // Ids come from the already-scoped change filter, so only the geometry shape and CRS apply here.
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             var result = await featureReader.QueryAsync(
                 layer.StorageLayerId,
                 CreateReplicaFeatureQuery(layer, layerScope with { SqlFilter = null, SpatialFilter = null }) with

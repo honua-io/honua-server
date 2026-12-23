@@ -100,6 +100,9 @@ public sealed record OgcStylesheet(string Content, string MediaType, OgcStyleEnc
 
     // Canonical MapLibre document the revision identifies, before endpoint URLs are rewritten.
     public string? CanonicalMapLibreJson { get; init; }
+
+    // Warnings or errors produced when projecting a stored style to another encoding (for example, SLD).
+    public IReadOnlyList<string>? Diagnostics { get; init; }
 }
 
 public sealed record SharedStyleImpact

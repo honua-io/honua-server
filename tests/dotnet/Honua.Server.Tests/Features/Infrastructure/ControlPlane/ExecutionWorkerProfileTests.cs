@@ -48,6 +48,8 @@ public sealed class ExecutionWorkerProfileTests
         typeof(IQueueClaimReconciler),
         typeof(ExecutionJobBackstopSweepService),
         typeof(JobReconciliationService),
+        typeof(JobWorkerPresenceAnnouncer),
+        typeof(UnservedJobSweepService),
     ];
 
     // ---------------------------------------------------------------------

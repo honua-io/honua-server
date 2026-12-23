@@ -103,7 +103,7 @@ public sealed class TileOperationProviderRoutingTests
         var fallback = Substitute.For<ITileProvider>();
         var first = Substitute.For<ITileProvider>();
         var second = Substitute.For<ITileProvider>();
-        using var services = CreateServices(fallback, first, second);
+        using var services = CreateServices(fallback, first, new TileStorageSetup { SecondLayerProvider = second });
         var request = new TileOperationStartRequest { Operation = "seed", ServiceId = "routed", MinZoom = 0, MaxZoom = 0, TileMatrixSetId = "WebMercatorQuad" };
 
         var result = await CreateCore(services).ExecuteAsync(
@@ -124,7 +124,8 @@ public sealed class TileOperationProviderRoutingTests
         var fallback = Substitute.For<ITileProvider>();
         var first = Substitute.For<ITileProvider>();
         var second = Substitute.For<ITileProvider>();
-        using var services = CreateServices(fallback, first, second, collideWithStorageId: true);
+        using var services = CreateServices(
+            fallback, first, new TileStorageSetup { SecondLayerProvider = second, SecondLayerIndexIsStorageId = true });
         var request = new TileOperationStartRequest
         {
             Operation = "seed",
@@ -146,6 +147,34 @@ public sealed class TileOperationProviderRoutingTests
     }
 
     [UnitTheory]
+    [InlineData(null, 41, null)]
+    [InlineData("routed", 0, "publication")]
+    [InlineData("routed", 7, "publication-filtered")]
+    public async Task Execute_StoragePublishedAsTwoLayers_BindsOnlyALayerTheRequestNames(
+        string? serviceId, int layerId, string? namedLayerId)
+    {
+        using var services = CreateServices(
+            Substitute.For<ITileProvider>(), Substitute.For<ITileProvider>(), new TileStorageSetup { PublishedTwice = true });
+        var request = new TileOperationStartRequest
+        {
+            Operation = "archive",
+            ServiceId = serviceId,
+            LayerId = layerId,
+            MinZoom = 0,
+            MaxZoom = 0,
+            TileMatrixSetId = "WebMercatorQuad"
+        };
+
+        await CreateCore(services).ExecuteAsync(
+            TileOperationProgress.CreateInitial("shared-job", "archive", serviceId, layerId, "WebMercatorQuad"),
+            request, services, CancellationToken.None);
+
+        var provider = services.GetRequiredService<IBindableTileProvider>();
+        provider.Received(1).CreateTileProviderForBinding(
+            Arg.Is<FeatureProviderBinding>(binding => (binding.NamedLayer == null ? null : binding.NamedLayer.Metadata.Id) == namedLayerId));
+    }
+
+    [UnitTheory]
     [InlineData("purge")]
     [InlineData("invalidate")]
     public async Task Execute_UnscopedInvalidation_EvictsVectorTiles(string operation)
@@ -163,6 +192,15 @@ public sealed class TileOperationProviderRoutingTests
         await outputCache.Received(1).EvictByTagAsync("tiles", Arg.Any<CancellationToken>());
     }
 
+    private sealed record TileStorageSetup
+    {
+        public ITileProvider? SecondLayerProvider { get; init; }
+
+        public bool SecondLayerIndexIsStorageId { get; init; }
+
+        public bool PublishedTwice { get; init; }
+    }
+
     private static TileOperationExecutionCore CreateCore(ServiceProvider services, IOutputCacheStore? outputCache = null) => new(
         Substitute.For<IUniversalProgressStore>(),
         new OutputCacheInvalidationService(outputCache, null, null,
@@ -171,19 +209,26 @@ public sealed class TileOperationProviderRoutingTests
         Options.Create(new TileOptions()), Options.Create(new LimitsOptions()), NullLogger.Instance, 100);
 
     private static ServiceProvider CreateServices(
-        ITileProvider fallback, ITileProvider? routed, ITileProvider? second = null, bool collideWithStorageId = false)
+        ITileProvider fallback, ITileProvider? routed, TileStorageSetup? setup = null)
     {
+        setup ??= new TileStorageSetup();
         var graphBuilder = new TestMetadataV2GraphBuilder()
             .AddConnection("connection", "routed", provider: DataProviderNames.Postgis)
             .AddResource("resource", "routed-layer")
             .AddStorageBinding("binding", "resource", "public.routed", connectionId: "connection", storageLayerId: 41)
             .AddService("service", "routed")
             .AddPublication("publication", "service", "resource", layerIndex: 0, storageBindingId: "binding");
-        if (second is not null)
+        if (setup.SecondLayerProvider is not null)
         {
             graphBuilder.AddResource("resource-2", "other-layer")
                 .AddStorageBinding("binding-2", "resource-2", "public.other", connectionId: "connection", storageLayerId: 42)
-                .AddPublication("publication-2", "service", "resource-2", layerIndex: collideWithStorageId ? 41 : 1, storageBindingId: "binding-2");
+                .AddPublication("publication-2", "service", "resource-2", layerIndex: setup.SecondLayerIndexIsStorageId ? 41 : 1, storageBindingId: "binding-2");
+        }
+
+        var services = new ServiceCollection();
+        if (setup.PublishedTwice)
+        {
+            graphBuilder.AddPublication("publication-filtered", "service", "resource", layerIndex: 7, storageBindingId: "binding");
         }
 
         var graph = graphBuilder.BuildProvider();
@@ -194,8 +239,9 @@ public sealed class TileOperationProviderRoutingTests
         provider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
         if (routed is not null)
         {
+            services.AddSingleton((IBindableTileProvider)provider);
             ((IBindableTileProvider)provider).CreateTileProviderForBinding(Arg.Any<FeatureProviderBinding>())
-                .Returns(call => ((FeatureProviderBinding)call[0]).StorageBinding.Metadata.Id == "binding-2" ? second! : routed);
+                .Returns(call => ((FeatureProviderBinding)call[0]).StorageBinding.Metadata.Id == "binding-2" ? setup.SecondLayerProvider! : routed);
         }
         var connections = Substitute.For<ISecureConnectionRegistry>();
         connections.GetConnectionAsync("connection", Arg.Any<CancellationToken>()).Returns(new DataConnection
@@ -211,7 +257,6 @@ public sealed class TileOperationProviderRoutingTests
             SecretType = "environment",
             CreatedBy = "test"
         });
-        var services = new ServiceCollection();
         services.AddSingleton<IMetadataV2GraphProvider>(graph);
         services.AddSingleton(fallback);
         services.AddSingleton(new FeatureProviderQueryRouter(connections, new FeatureDataProviderRegistry([provider])));

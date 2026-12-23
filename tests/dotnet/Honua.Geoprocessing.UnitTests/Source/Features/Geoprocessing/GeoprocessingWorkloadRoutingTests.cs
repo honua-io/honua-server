@@ -110,7 +110,8 @@ public sealed partial class GeoprocessingJobServiceTests
         };
         var registry = Substitute.For<IExecutionJobDefinitionRegistry>();
         registry.ListAsync(Arg.Any<CancellationToken>()).Returns(_ => workloads.ToArray());
-        var service = CreateStoreBackedService(store, registry);
+        var service = CreateStoreBackedService(
+            store, registry, workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
         var plan = NativeGdalPlan();
         var principal = CreateStablePrincipal();
 
@@ -122,7 +123,7 @@ public sealed partial class GeoprocessingJobServiceTests
         var replay = await service.SubmitJobAsync(plan, "native-key", principal);
         replay.OperationId.Should().Be(first.OperationId);
 
-        var act = () => service.SubmitJobAsync(plan, "other-key", principal);
+        var act = () => CreateStoreBackedService(store, registry).SubmitJobAsync(plan, "other-key", principal);
         await act.Should().ThrowAsync<GeoprocessingValidationException>().WithMessage("*native*");
     }
 

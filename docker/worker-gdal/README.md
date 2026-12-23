@@ -29,7 +29,7 @@ development and compatibility testing; it is not a production distribution.
   - `transform.reproject` — **native vector reproject with full PROJ datum/grid
     shifts** (e.g. NAD 27 → WGS 84). The heavyweight counterpart to the managed
     `transform.reproject`, which serves only the in-memory fast paths (identity,
-    Web Mercator aliases, WGS 84 ↔ Web Mercator) and rejects datum shifts. The
+    Web Mercator aliases, WGS 84 ↔ Web Mercator). The
     submit path escalates a reproject job to the native profile when its SRID
     pair is not a managed fast path (`ManagedReprojectFastPath`), so the claim
     fence routes it here.

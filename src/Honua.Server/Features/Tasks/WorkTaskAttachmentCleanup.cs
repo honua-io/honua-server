@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Runtime.ExceptionServices;
 using Honua.Core.Features.Assets;
 using Honua.Core.Features.Infrastructure.Abstractions;
 
@@ -17,20 +18,48 @@ internal static class TaskEvidenceCleanup
     {
         var expired = await operations.Schedule(cancellationToken).ConfigureAwait(false);
         var removed = 0;
+        var failures = new List<Exception>();
         foreach (var item in expired)
         {
-            if (await storage.DeleteAsync(item.BlobKey, cancellationToken).ConfigureAwait(false))
+            try
             {
-                await operations.MarkCleaned(item.Id, cancellationToken).ConfigureAwait(false);
-                removed++;
+                removed += await CleanItemAsync(storage, (operations.MarkCleaned, item), cancellationToken).ConfigureAwait(false);
             }
-            else if (!await storage.ExistsAsync(item.BlobKey, cancellationToken).ConfigureAwait(false))
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                await operations.MarkCleaned(item.Id, cancellationToken).ConfigureAwait(false);
+                throw;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                failures.Add(exception);
             }
         }
 
+        if (failures.Count > 0)
+        {
+            ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        }
+
         return removed;
+    }
+
+    private static async Task<int> CleanItemAsync(
+        ICloudFileStorage storage,
+        (Func<Guid, CancellationToken, Task> MarkCleaned, ExpiredTaskBlob Item) target,
+        CancellationToken cancellationToken)
+    {
+        if (await storage.DeleteAsync(target.Item.BlobKey, cancellationToken).ConfigureAwait(false))
+        {
+            await target.MarkCleaned(target.Item.Id, cancellationToken).ConfigureAwait(false);
+            return 1;
+        }
+
+        if (!await storage.ExistsAsync(target.Item.BlobKey, cancellationToken).ConfigureAwait(false))
+        {
+            await target.MarkCleaned(target.Item.Id, cancellationToken).ConfigureAwait(false);
+        }
+
+        return 0;
     }
 }
 
@@ -59,14 +88,35 @@ internal sealed partial class WorkTaskAttachmentCleanupWorker(IServiceScopeFacto
                 {
                     return;
                 }
-                await scope.ServiceProvider.GetRequiredService<WorkTaskAttachmentCleanup>().RunAsync(stoppingToken).ConfigureAwait(false);
+
+                await RunPassAsync(
+                    () => scope.ServiceProvider.GetRequiredService<WorkTaskAttachmentCleanup>().RunAsync(stoppingToken),
+                    stoppingToken).ConfigureAwait(false);
                 if (scope.ServiceProvider.GetService<WorkTaskRequestPhotoCleanup>() is { } requestPhotos)
                 {
-                    await requestPhotos.RunAsync(stoppingToken).ConfigureAwait(false);
+                    await RunPassAsync(() => requestPhotos.RunAsync(stoppingToken), stoppingToken).ConfigureAwait(false);
                 }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
-            catch (Exception exception) { CleanupFailed(logger, exception); }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task RunPassAsync(Func<Task> pass, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await pass().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            CleanupFailed(logger, exception);
         }
     }
 

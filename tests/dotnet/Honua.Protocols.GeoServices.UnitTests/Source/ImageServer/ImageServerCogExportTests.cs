@@ -276,6 +276,47 @@ public sealed class ImageServerCogExportTests
         tiles.Should().HaveCount(ImageServerCogExport.MaxTiles + 1);
     }
 
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportImageAsync_CogOnlyLayerWithLockRaster_RendersOnlyLockedCog()
+    {
+        var first = Registration() with { Id = 7 };
+        var second = Registration() with { Id = 8 };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(new[] { first, second });
+        _tileResolver.GetTileAsync(Arg.Is<CogRegistration>(r => r.Id == 7), 11, 791, 327, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(SolidRawRgbResult(SKColors.Red));
+        _tileResolver.GetTileAsync(Arg.Is<CogRegistration>(r => r.Id == 8), 11, 791, 327, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(SolidRawRgbResult(SKColors.Green));
+
+        var request = Request(FullExtentBbox, size: 256) with
+        {
+            MosaicRule = """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[8]}""",
+        };
+        var result = await _handler.ExportImageAsync(CreateContext(), 1, request);
+
+        using var image = SKBitmap.Decode(result.Should().BeOfType<FileContentHttpResult>().Which.FileContents.ToArray());
+        image.GetPixel(128, 128).Should().Be(SKColors.Green);
+        await _tileResolver.DidNotReceive().GetTileAsync(Arg.Is<CogRegistration>(r => r.Id == 7), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<RasterFormat>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task ExportImageAsync_CogOnlyLayerWithUnmatchedLockRaster_ReturnsNotFound()
+    {
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 11, 791, 327, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(SolidRawRgbResult(SKColors.Red));
+
+        var context = CreateContext();
+        var request = Request(FullExtentBbox, size: 256) with
+        {
+            MosaicRule = """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[999]}""",
+        };
+        var result = await _handler.ExportImageAsync(context, 1, request);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status404NotFound);
+        await _tileResolver.DidNotReceiveWithAnyArgs().GetTileAsync(default!, default, default, default, default, default);
+    }
+
     private static RasterResult? SolidRawRgbResult(SKColor color)
     {
         var raw = new byte[256 * 256 * 3];

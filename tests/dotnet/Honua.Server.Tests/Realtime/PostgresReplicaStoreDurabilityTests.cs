@@ -69,6 +69,25 @@ public sealed class PostgresReplicaStoreDurabilityTests(FeatureChangeDatabaseFix
         (await CreateStore(database.DataSource).GetAsync(registered.ReplicaId)).Should().BeNull();
     }
 
+    [IntegrationTest(Timeout = 120000)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/replicas")]
+    public async Task ListByService_IgnoresTheCaseOfTheServiceName()
+    {
+        var store = CreateStore(database.DataSource);
+        var registered = await store.RegisterAtCurrentGenerationAsync(NewReplica());
+
+        try
+        {
+            (await store.ListByServiceAsync(registered.ServiceId.ToUpperInvariant())).Should().ContainSingle()
+                .Which.ReplicaId.Should().Be(registered.ReplicaId);
+            (await store.ListByServiceAsync($"{registered.ServiceId}-other")).Should().BeEmpty();
+        }
+        finally
+        {
+            await store.RemoveAsync(registered.ReplicaId);
+        }
+    }
+
     private static ReplicaState NewReplica()
     {
         var createdAt = DateTimeOffset.UtcNow;

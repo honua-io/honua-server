@@ -346,7 +346,17 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
 }
 
 // A caller that derives the edits on the server supplies the fingerprint of its own request, because a retry re-derives edits from rows the first attempt already changed.
-internal readonly record struct ApplyEditsIdempotencyChoice(string? Key, string? RequestFingerprint = null);
+internal readonly record struct ApplyEditsIdempotencyChoice(string? Key, string? RequestFingerprint = null)
+{
+    // Supplied by a caller that holds its own key for these edits.
+    public EditWriteOutcome? WriteOutcome { get; init; }
+}
+
+// A mutable holder, not a return value, records that rows may already be committed when rollbackOnFailure=false throws, and that signal decides whether the idempotency reservation is released.
+internal sealed class EditWriteOutcome
+{
+    public bool MayHaveCommitted { get; set; }
+}
 
 internal static class ApplyEditsIdempotency
 {

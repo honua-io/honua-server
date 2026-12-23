@@ -18,7 +18,7 @@ using Honua.Server.Features.Orchestration;
 
 namespace Honua.Server.Features.WorkflowPackages;
 
-internal sealed class WorkflowPackageService(
+internal sealed partial class WorkflowPackageService(
     IWorkflowPackageStore store,
     IWorkflowNodeRegistry nodeRegistry,
     IGeoprocessingJobService geoprocessingJobService,
@@ -357,27 +357,31 @@ internal sealed class WorkflowPackageService(
         // that row is still active, so a concurrent delete or disable cannot observe an
         // enabled cron for a publication that is already gone or turned off. A failed write
         // removes the row and the definition.
-        var saved = await store.SavePublicationAsync(publication, cancellationToken).ConfigureAwait(false);
+        await using var hold = scheduleDefinition is null
+            ? null
+            : await HoldScheduleChangesAsync(packageId, cancellationToken).ConfigureAwait(false);
+        var workToken = hold?.WorkToken ?? cancellationToken;
+        var saved = await store.SavePublicationAsync(publication, workToken).ConfigureAwait(false);
         if (scheduleDefinition is not null)
         {
             try
             {
                 await workflowDefinitionStore!.SetAsync(
                     WithTriggerEnabled(scheduleDefinition, enabled: false),
-                    cancellationToken).ConfigureAwait(false);
-                saved = await ReconcileArmedScheduleAsync(saved, scheduleDefinition, cancellationToken)
+                    workToken).ConfigureAwait(false);
+                saved = await ReconcileArmedScheduleAsync(saved, scheduleDefinition, workToken)
                     .ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                await CompensateFailedSchedulePublishAsync(publicationId, workflowDefinitionId, ex).ConfigureAwait(false);
+                await CompensateFailedSchedulePublishAsync(publication, scheduleDefinition, ex).ConfigureAwait(false);
                 throw;
             }
         }
 
         if (scheduleDefinition?.Trigger?.Enabled == true && saved.Status == WorkflowPublicationStatus.Active)
         {
-            await SupersedeEarlierSchedulesAsync(saved, cancellationToken).ConfigureAwait(false);
+            await SupersedeEarlierSchedulesAsync(saved, workToken).ConfigureAwait(false);
         }
 
         WorkflowPackageLog.PackagePublished(logger, packageId, version, publicationId, request.Target.ToString());
@@ -389,23 +393,32 @@ internal sealed class WorkflowPackageService(
     // A package keeps one armed schedule, so a republished workflow fires once per occurrence. The new
     // publication is already armed. Only publications created before it are disabled, so two concurrent
     // publishes cannot disable each other; a failure here leaves the earlier one running and is logged.
-    private async Task SupersedeEarlierSchedulesAsync(WorkflowPublication current, CancellationToken cancellationToken)
+    private Task SupersedeEarlierSchedulesAsync(WorkflowPublication current, CancellationToken cancellationToken)
+        => SupersedeSchedulesAsync(
+            current,
+            publication => IsCreatedBefore(publication, current),
+            cancellationToken);
+
+    private async Task SupersedeSchedulesAsync(
+        WorkflowPublication current,
+        Func<WorkflowPublication, bool> shouldSupersede,
+        CancellationToken cancellationToken)
     {
         var publications = await store.ListPublicationsAsync(current.PackageId, cancellationToken).ConfigureAwait(false);
-        foreach (var earlier in publications.Where(publication =>
+        foreach (var other in publications.Where(publication =>
                      publication.Target == WorkflowPublicationTarget.Schedule
                      && publication.Status == WorkflowPublicationStatus.Active
-                     && IsCreatedBefore(publication, current)))
+                     && shouldSupersede(publication)))
         {
             try
             {
-                await SetPublicationStatusAsync(earlier.PublicationId, WorkflowPublicationStatus.Disabled, cancellationToken)
+                await SetHeldPublicationStatusAsync(other, WorkflowPublicationStatus.Disabled, cancellationToken)
                     .ConfigureAwait(false);
-                WorkflowPackageLog.SchedulePublicationSuperseded(logger, earlier.PublicationId, current.PublicationId);
+                WorkflowPackageLog.SchedulePublicationSuperseded(logger, other.PublicationId, current.PublicationId);
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
             {
-                WorkflowPackageLog.SchedulePublicationSupersedeFailed(logger, earlier.PublicationId, current.PublicationId, ex);
+                WorkflowPackageLog.SchedulePublicationSupersedeFailed(logger, other.PublicationId, current.PublicationId, ex);
             }
         }
     }
@@ -471,37 +484,49 @@ internal sealed class WorkflowPackageService(
         => store.ListPublicationsAsync(packageId, cancellationToken);
 
     // Deleting a schedule publication removes its definition so the scheduler cannot keep firing it.
-    public async Task<WorkflowPublication?> DeletePublicationAsync(
+    public Task<WorkflowPublication?> DeletePublicationAsync(
         string publicationId,
         CancellationToken cancellationToken)
-    {
-        var existing = await store.GetPublicationAsync(publicationId, cancellationToken).ConfigureAwait(false);
-        if (existing is null)
+        => ChangePublicationAsync(publicationId, async (existing, workToken) =>
         {
-            return null;
-        }
+            await SyncScheduleDefinitionAsync(existing, remove: true, enabled: false, workToken).ConfigureAwait(false);
+            return await store.DeletePublicationAsync(publicationId, workToken).ConfigureAwait(false);
+        }, cancellationToken);
 
-        await SyncScheduleDefinitionAsync(existing, remove: true, enabled: false, cancellationToken).ConfigureAwait(false);
-        return await store.DeletePublicationAsync(publicationId, cancellationToken).ConfigureAwait(false);
-    }
-
-    public async Task<WorkflowPublication?> SetPublicationStatusAsync(
+    public Task<WorkflowPublication?> SetPublicationStatusAsync(
         string publicationId,
         WorkflowPublicationStatus status,
         CancellationToken cancellationToken)
-    {
-        var existing = await store.GetPublicationAsync(publicationId, cancellationToken).ConfigureAwait(false);
-        if (existing is null)
-        {
-            return null;
-        }
+        => ChangePublicationAsync(
+            publicationId,
+            async (existing, workToken) =>
+            {
+                var updated = await SetHeldPublicationStatusAsync(existing, status, workToken).ConfigureAwait(false);
+                if (existing.Target == WorkflowPublicationTarget.Schedule
+                    && status == WorkflowPublicationStatus.Active
+                    && updated?.Status == WorkflowPublicationStatus.Active)
+                {
+                    await SupersedeSchedulesAsync(
+                        updated,
+                        publication => !string.Equals(publication.PublicationId, updated.PublicationId, StringComparison.Ordinal),
+                        workToken).ConfigureAwait(false);
+                }
 
+                return updated;
+            },
+            cancellationToken);
+
+    private async Task<WorkflowPublication?> SetHeldPublicationStatusAsync(
+        WorkflowPublication existing,
+        WorkflowPublicationStatus status,
+        CancellationToken cancellationToken)
+    {
         await SyncScheduleDefinitionAsync(
             existing,
             remove: false,
             enabled: status == WorkflowPublicationStatus.Active,
             cancellationToken).ConfigureAwait(false);
-        return await store.SetPublicationStatusAsync(publicationId, status, cancellationToken).ConfigureAwait(false);
+        return await store.SetPublicationStatusAsync(existing.PublicationId, status, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task SyncScheduleDefinitionAsync(
@@ -536,19 +561,27 @@ internal sealed class WorkflowPackageService(
             return;
         }
 
-        var definition = await workflowDefinitionStore.GetAsync(publication.WorkflowDefinitionId, cancellationToken).ConfigureAwait(false);
+        // The store is read again when it changed in between, so a definition removed meanwhile is never recreated.
+        WorkflowDefinition? definition;
+        do
+        {
+            definition = await workflowDefinitionStore.GetAsync(publication.WorkflowDefinitionId, cancellationToken).ConfigureAwait(false);
+        }
+        while (definition?.Trigger is not null
+            && !await workflowDefinitionStore.TryReplaceAsync(
+                definition,
+                definition with { Trigger = definition.Trigger with { Enabled = enabled }, UpdatedAt = clock.GetUtcNow() },
+                cancellationToken).ConfigureAwait(false));
+
         if (definition?.Trigger is null)
         {
-            return;
-        }
-
-        await workflowDefinitionStore.SetAsync(
-            definition with
+            if (enabled)
             {
-                Trigger = definition.Trigger with { Enabled = enabled },
-                UpdatedAt = clock.GetUtcNow()
-            },
-            cancellationToken).ConfigureAwait(false);
+                await store.SetPublicationStatusAsync(
+                    publication.PublicationId, WorkflowPublicationStatus.Disabled, cancellationToken).ConfigureAwait(false);
+                throw new WorkflowPublicationScheduleMissingException(publication.PublicationId);
+            }
+        }
     }
 
     public async Task<WorkflowPublicationRunResult> RunPublicationAsync(
@@ -597,7 +630,7 @@ internal sealed class WorkflowPackageService(
                 runSchedule.Enabled,
                 cancellationToken).ConfigureAwait(false);
             var run = await orchestrationEngine
-                .CreateRunAsync(definition, WorkflowTriggerKind.Manual, principal, provenance, cancellationToken)
+                .CreateManualRunAsync(definition, new(request.IdempotencyKey, principal, provenance), cancellationToken)
                 .ConfigureAwait(false);
 
             WorkflowPackageLog.PackagePublicationRunStarted(
@@ -1080,7 +1113,7 @@ internal sealed class WorkflowPackageService(
         var current = await store.GetPublicationAsync(published.PublicationId, cancellationToken).ConfigureAwait(false);
         if (current is null)
         {
-            await workflowDefinitionStore!.DeleteAsync(definitionId, CancellationToken.None).ConfigureAwait(false);
+            await workflowDefinitionStore!.DeleteAsync(definitionId, cancellationToken).ConfigureAwait(false);
             throw new InvalidOperationException(
                 $"Workflow publication '{published.PublicationId}' was removed before its schedule could be armed.");
         }
@@ -1094,7 +1127,7 @@ internal sealed class WorkflowPackageService(
         var after = await store.GetPublicationAsync(published.PublicationId, cancellationToken).ConfigureAwait(false);
         if (after is null)
         {
-            await workflowDefinitionStore.DeleteAsync(definitionId, CancellationToken.None).ConfigureAwait(false);
+            await workflowDefinitionStore.DeleteAsync(definitionId, cancellationToken).ConfigureAwait(false);
             throw new InvalidOperationException(
                 $"Workflow publication '{published.PublicationId}' was removed before its schedule could be armed.");
         }
@@ -1103,7 +1136,7 @@ internal sealed class WorkflowPackageService(
         {
             await workflowDefinitionStore.SetAsync(
                 WithTriggerEnabled(armedDefinition, enabled: false),
-                CancellationToken.None).ConfigureAwait(false);
+                cancellationToken).ConfigureAwait(false);
         }
 
         return after;
@@ -1223,39 +1256,6 @@ internal sealed class WorkflowPackageService(
         return $"workflow-package:{packageId}:v{version.ToString(CultureInfo.InvariantCulture)}:{publicationId}";
     }
 
-    private async Task CompensateFailedSchedulePublishAsync(
-        string publicationId,
-        string? workflowDefinitionId,
-        Exception failure)
-    {
-        WorkflowPackageLog.ScheduleDefinitionPersistFailed(
-            logger,
-            publicationId,
-            workflowDefinitionId ?? string.Empty,
-            failure);
-
-        if (workflowDefinitionStore is not null && !string.IsNullOrWhiteSpace(workflowDefinitionId))
-        {
-            try
-            {
-                await workflowDefinitionStore.DeleteAsync(workflowDefinitionId, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                WorkflowPackageLog.ScheduleDefinitionPersistFailed(logger, publicationId, workflowDefinitionId, ex);
-            }
-        }
-
-        try
-        {
-            await store.DeletePublicationAsync(publicationId, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            WorkflowPackageLog.ScheduleDefinitionPersistFailed(logger, publicationId, workflowDefinitionId ?? string.Empty, ex);
-        }
-    }
-
     private static string ComputePackageHash(WorkflowGraph graph)
         => WorkflowPackageGraphHasher.Compute(graph);
 
@@ -1345,6 +1345,14 @@ internal sealed class WorkflowPublicationConflictException(string publicationId)
 {
     public string PublicationId { get; } = publicationId;
 }
+
+internal sealed class WorkflowPublicationChangeInProgressException()
+    : InvalidOperationException("Another change to this workflow package's publications is in progress. Try again.");
+
+// The server stopped while the publication was being stored, so it has no schedule that could be armed.
+internal sealed class WorkflowPublicationScheduleMissingException(string publicationId)
+    : InvalidOperationException(
+        $"Workflow publication '{publicationId}' has no stored schedule, so it was disabled. Delete it and publish the workflow again.");
 
 // Publish is refused when the durable store was never composed, and this exception carries no licence receipt.
 internal sealed class WorkflowPublicationDependencyUnavailableException()

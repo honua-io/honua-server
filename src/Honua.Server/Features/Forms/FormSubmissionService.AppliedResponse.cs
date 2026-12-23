@@ -11,6 +11,7 @@ internal sealed partial class FormSubmissionService
 {
     private const string AcceptedStatus = "accepted";
     private const string FailedStatus = "failed";
+    private const string RejectedStatus = "rejected";
     private const string AcceptedWithAttachmentFailuresStatus = "acceptedWithAttachmentFailures";
 
     // The feature is saved even when a photo is not, and a keyed resend replays this response rather

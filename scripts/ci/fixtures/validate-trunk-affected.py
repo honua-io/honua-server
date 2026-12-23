@@ -377,7 +377,7 @@ class RuntimeBaseTests(unittest.TestCase):
     def test_effective_base_reaches_routing_and_build_with_least_privilege(self):
         jobs = workflow("ci.yml")["jobs"]
         changes = jobs["changes"]
-        self.assertEqual(changes["permissions"], {"contents": "read", "actions": "write"})
+        self.assertEqual(changes["permissions"], {"contents": "read", "actions": "write", "issues": "read"})
         self.assertEqual(changes["outputs"]["selective_base"], "${{ steps.diff.outputs.base }}")
         self.assertIn("resolve-trailing-base.py", step_scripts(changes))
         for job_name in ("targeted-shards", "build"):
