@@ -57,7 +57,7 @@ jobs:
         run: python3 -m unittest discover -s tests/sdk-conformance -p 'test_scenario*.py' -v
 
       - name: Test the fault proxy and the second origin
-        run: python3 -m unittest discover -s tests/sdk-conformance -p test_faults.py -v
+        run: python3 -m unittest discover -s tests/sdk-conformance -p 'test_fault*.py' -v
 
       - name: Test the result checker and the gap list
         run: python3 -m unittest discover -s tests/sdk-conformance -p test_check_results.py -v
@@ -162,6 +162,7 @@ jobs:
 
       - name: Verify the results file
         id: verify
+        if: ${{ always() }}
         continue-on-error: true
         uses: ./suite/.github/actions/sdk-conformance/verify
         with:
@@ -175,3 +176,12 @@ jobs:
         run: |
           echo '::error::The verify action accepted a run without results'
           exit 1
+
+      - name: Require that the environment was stopped
+        if: ${{ always() }}
+        run: |
+          left="$(docker ps --all --quiet --filter name=sdk-conformance-; pgrep --full 'sdk-conformance/faults/' || true)"
+          if [ -n "$left" ]; then
+            echo '::error::The verify action left a container or a helper process running'
+            exit 1
+          fi

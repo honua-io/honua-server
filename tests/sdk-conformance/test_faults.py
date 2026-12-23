@@ -194,6 +194,19 @@ class FaultTests(unittest.TestCase):
         self.assertEqual([entry["sequence"] for entry in self.logged()], [2, 3, 1, 4])
         self.assertEqual([entry["releasedBy"] for entry in self.logged() if entry["fault"]], ["later-response"])
 
+    def test_a_response_that_was_cut_does_not_release_a_held_one(self):
+        self.arm(kind="hold", match={"path": "^/item$"}, releaseAfter={"path": "^/events$"}, timeoutSeconds=1)
+        self.arm(kind="cut", afterEvents=1, match={"path": "^/events$"})
+        with ThreadPoolExecutor() as pool:
+            held = pool.submit(self.send, "GET", "/item")
+            deadline = time.monotonic() + WAIT_SECONDS
+            while not self.upstream.seen and time.monotonic() < deadline:
+                time.sleep(0.01)
+            with self.assertRaises(http.client.IncompleteRead):
+                self.send("GET", "/events")
+            held.result(WAIT_SECONDS)
+        self.assertEqual([entry["releasedBy"] for entry in self.logged() if entry["path"] == "/item"], ["timeout"])
+
     def test_hold_ends_after_its_timeout(self):
         self.arm(kind="hold", releaseAfter={"path": "/never"}, timeoutSeconds=0.05)
         self.assertEqual(self.send("GET", "/item")[0], 200)

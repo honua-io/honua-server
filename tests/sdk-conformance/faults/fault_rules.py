@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
 import re
@@ -134,6 +134,21 @@ class Fault:
         return {**self.document, "fired": self.fired, "remaining": remaining}
 
 
+@dataclass
+class HeldRequest:
+    """A request whose response waits, from the moment it took its fault. The reason is what ended the wait."""
+
+    request: Request
+    fault: Fault
+    released: threading.Event = field(default_factory=threading.Event)
+    reason: str = "timeout"
+
+    def release(self, reason: str) -> None:
+        if not self.released.is_set():
+            self.reason = reason
+            self.released.set()
+
+
 class Faults:
     """The armed faults. A request takes the first one that matches, and one that could not act goes back.
 
@@ -142,7 +157,7 @@ class Faults:
 
     def __init__(self) -> None:
         self._faults: list[Fault] = []
-        self._held: list[tuple[Request, Fault, threading.Event]] = []
+        self._held: dict[int, HeldRequest] = {}
         self._lock = threading.Lock()
         self._numbers = count(1)
 
@@ -152,10 +167,12 @@ class Faults:
             raise ValueError("; ".join(problems))
         times = document.get("times", 1)
         with self._lock:
-            fault = Fault({"id": f"fault-{next(self._numbers)}", **document},
-                          float("inf") if times == UNTIL_CLEARED else times)
-            if any(other.document["id"] == fault.document["id"] for other in self._faults):
-                raise ValueError(f"the fault {fault.document['id']} is already armed")
+            taken = {fault.document["id"] for fault in self._faults}
+            if document.get("id") in taken:
+                raise ValueError(f"the fault {document['id']} is already armed")
+            name = document.get("id") or next(
+                free for free in map("fault-{}".format, self._numbers) if free not in taken)
+            fault = Fault({"id": name, **document}, float("inf") if times == UNTIL_CLEARED else times)
             self._faults.append(fault)
             return fault.describe()
 
@@ -166,8 +183,8 @@ class Faults:
     def clear(self) -> None:
         with self._lock:
             self._faults.clear()
-            for _, _, release in self._held:
-                release.set()
+            for held in self._held.values():
+                held.release("cleared")
 
     def take(self, request: Request) -> Fault | None:
         with self._lock:
@@ -175,6 +192,8 @@ class Faults:
             if fault:
                 fault.remaining -= 1
                 fault.fired += 1
+                if fault.kind == "hold":
+                    self._held[request.entry["sequence"]] = HeldRequest(request, fault)
             return fault
 
     def give_back(self, fault: Fault) -> None:
@@ -182,20 +201,22 @@ class Faults:
             fault.remaining += 1
             fault.fired -= 1
 
-    def hold(self, request: Request, fault: Fault) -> str:
+    def hold(self, request: Request) -> str:
         """Wait until a later request that matches releaseAfter has its response, and say what ended the wait."""
-        release = threading.Event()
-        held = (request, fault, release)
         with self._lock:
-            self._held.append(held)
-        overtaken = release.wait(fault.parameter("timeoutSeconds", 30))
+            held = self._held[request.entry["sequence"]]
+        held.released.wait(held.fault.parameter("timeoutSeconds", 30))
         with self._lock:
-            self._held.remove(held)
+            reason = held.reason
         time.sleep(DELIVERY_GRACE_SECONDS)
-        return "later-response" if overtaken else "timeout"
+        return reason
+
+    def finished(self, request: Request) -> None:
+        with self._lock:
+            self._held.pop(request.entry["sequence"], None)
 
     def delivered(self, request: Request) -> None:
         with self._lock:
-            for held, fault, release in self._held:
-                if request.entry["sequence"] > held.entry["sequence"] and request.matches(fault.parameter("releaseAfter")):
-                    release.set()
+            for sequence, held in self._held.items():
+                if request.entry["sequence"] > sequence and request.matches(held.fault.parameter("releaseAfter")):
+                    held.release("later-response")

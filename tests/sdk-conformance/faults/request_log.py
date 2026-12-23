@@ -17,10 +17,11 @@ import re
 import threading
 import time
 from typing import Any, Callable
-from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 import zlib
 
 HASHED_HEADERS = ("idempotency-key",)
+REDACTED = "[redacted]"
 JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|(/))")
 TOKEN_SEPARATORS = re.compile(r"[\s,;]+")
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
@@ -84,16 +85,36 @@ class Credentials:
     def _is_in(self, text: str) -> bool:
         return any(value in form for form in decoded_forms(text) for value in self._values)
 
+    def _is_in_name(self, name: str) -> bool:
+        """The log and some clients change the case of a name."""
+        return any(value.lower() in form.lower() for form in decoded_forms(name) for value in self._values)
+
+    def query_names(self, query: str) -> list[str]:
+        """The parameter names. A raw credential can hold = or &, so it can span a name and what follows it."""
+        names = set()
+        for pair in filter(None, query.split("&")):
+            name, _, value = pair.partition("=")
+            is_secret = self._is_in_name(unquote_plus(name)) or self._is_in(pair) and not self._is_in(value)
+            names.add(REDACTED if is_secret else unquote_plus(name))
+        spans_pairs = self._is_in(query) and not any(map(self._is_in, query.split("&")))
+        return [REDACTED] if spans_pairs else sorted(names)
+
+    def header_names(self, headers: list[tuple[str, str]]) -> list[str]:
+        return sorted({REDACTED if self._is_in_name(name) else name.lower() for name, _ in headers})
+
     def places(self, request: ReceivedRequest) -> list[str]:
         """The parts of a request that carry a configured value: path, query, header or body."""
         texts = {
             "path": [request.path],
-            "query": [request.query],
+            "query": [request.query, unquote_plus(request.query)],
             "header": [form for _, value in request.headers
                        for form in (value, *map(base64_text, TOKEN_SEPARATORS.split(value)))],
             "body": [request.text],
         }
-        return [place for place, candidates in texts.items() if any(map(self._is_in, candidates))]
+        redacted_names = {
+            "query": REDACTED in self.query_names(request.query), "header": REDACTED in self.header_names(request.headers)}
+        return [place for place, candidates in texts.items()
+                if redacted_names.get(place) or any(map(self._is_in, candidates))]
 
 
 class RequestLog:
@@ -117,9 +138,9 @@ class RequestLog:
         entry = {
             "event": "request",
             "method": request.method,
-            "path": "[redacted]" if "path" in places else request.path,
-            "queryNames": sorted({name for name, _ in parse_qsl(request.query, keep_blank_values=True)}),
-            "headerNames": sorted({name.lower() for name, _ in request.headers}),
+            "path": REDACTED if "path" in places else request.path,
+            "queryNames": self.credentials.query_names(request.query),
+            "headerNames": self.credentials.header_names(request.headers),
             "headerSha256": {
                 name.lower(): hashlib.sha256(value.encode("utf-8")).hexdigest()
                 for name, value in request.headers if name.lower() in HASHED_HEADERS},

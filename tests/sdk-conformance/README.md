@@ -159,7 +159,7 @@ curl -X POST "$PROXY_CONTROL_URL/faults" \
 - `match` and `releaseAfter` hold a `method` and regular expressions for `path`, `query` and `body`, the last two
   after percent-decoding. The path is without the prefix. A preflight takes a fault only when `method` is `OPTIONS`.
 - A request takes the first armed fault that matches. A `next-link` without a next link, or a `cut` that lies beyond the
-  end, does not count.
+  end, does not count. A response that was cut does not release a held one.
 - The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
 
 | Control request | Effect |
@@ -173,8 +173,9 @@ The second origin answers every request with an empty result and has the same co
 
 Both logs hold a `request` entry when a request arrives and, with the same `sequence`, a `response` entry before its last
 byte leaves. A request has the time, method, path, `queryNames`, `headerNames`, the SHA-256 of an `Idempotency-Key`, and
-`credentialIn`: which of path, query, header and body hold a configured secret. Values are never logged. A response of the
-proxy has `status`, `upstreamStatus`, `outcome` and the `fault` that acted.
+`credentialIn`: which of path, query, header and body hold a configured secret. Values are never logged, and a path or
+a name that holds a secret is `[redacted]`. A response of the proxy has `status`, `upstreamStatus`, `outcome` and the
+`fault` that acted. After a `hold`, `releasedBy` is `later-response`, `timeout` or `cleared`.
 
 Not covered:
 
@@ -220,7 +221,7 @@ whose combinations all pass: remove it.
 - id: conformance
   uses: honua-io/honua-server/.github/actions/sdk-conformance@<commit>
 - run: npm run conformance -- "${{ steps.conformance.outputs.environment-path }}"
-- if: ${{ !cancelled() }}
+- if: ${{ always() }}
   uses: honua-io/honua-server/.github/actions/sdk-conformance/verify@<commit>
   with:
     sdk: js
@@ -228,6 +229,9 @@ whose combinations all pass: remove it.
     results-path: results.json
     expected-path: ${{ steps.conformance.outputs.expected-path }}
 ```
+
+The verify action also stops the containers and helper processes, so run it last and with `always()`. A job that does not
+use it, on a runner that outlives the job, has to call `environment.py stop --state-dir "$RUNNER_TEMP/sdk-conformance"`.
 
 The file at `environment-path` holds every address and path, the API key and `dataCommand`, an executable that takes
 `reset` or `server-edit`. The server and database images come from `server.lock.json`; the input `server-image` tests a

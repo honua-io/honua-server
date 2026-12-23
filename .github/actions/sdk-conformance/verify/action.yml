@@ -1,8 +1,8 @@
 name: Verify Honua SDK conformance results
 description: >
   Fails unless the results file holds a passing result, or a current known gap, for every scenario that
-  applies to the SDK at the tier. Uploads the results and the request logs as a workflow artifact.
-  Run it after the sdk-conformance action in the same job.
+  applies to the SDK at the tier. Uploads the results and the request logs as a workflow artifact, and
+  then stops the environment. Run it last, with if: always(), after the sdk-conformance action in the same job.
 
 inputs:
   sdk:
@@ -47,3 +47,11 @@ runs:
           ${{ runner.temp }}/sdk-conformance/*.jsonl
           ${{ runner.temp }}/sdk-conformance/expected.json
         if-no-files-found: warn
+
+    - name: Stop the conformance environment
+      if: ${{ always() }}
+      shell: bash
+      run: |
+        python3 "$ACTION_DIR/../../../../tests/sdk-conformance/environment.py" stop --state-dir "$RUNNER_TEMP/sdk-conformance"
+      env:
+        ACTION_DIR: ${{ github.action_path }}

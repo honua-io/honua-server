@@ -106,7 +106,10 @@ class ProxyHandler(QuietHandler):
             return
         exchange.fault = self.context.faults.take(exchange.request)
         actions = {"refuse": self.refuse, "respond": self.respond, "redirect": self.redirect}
-        actions.get(exchange.kind, self.forward)(exchange)
+        try:
+            actions.get(exchange.kind, self.forward)(exchange)
+        finally:
+            self.context.faults.finished(exchange.request)
 
     def begin(self) -> Exchange:
         received = self.receive()
@@ -215,7 +218,7 @@ class ProxyHandler(QuietHandler):
             content = self.with_next_link_away(exchange, content)
         details = {}
         if exchange.kind == "hold":
-            details["releasedBy"] = self.context.faults.hold(exchange.request, exchange.fault)
+            details["releasedBy"] = self.context.faults.hold(exchange.request)
             if self.client_is_gone():
                 raise ConnectionResetError
         if self.command == "HEAD":
@@ -257,11 +260,11 @@ class ProxyHandler(QuietHandler):
         if framing is None or reply.length == 0:
             self.finish_exchange(exchange, reply)
         self.end_headers()
-        if framing:
-            self.send_body(exchange, reply, framing)
-        self.context.faults.delivered(exchange.request)
+        if framing is None or self.send_body(exchange, reply, framing):
+            self.context.faults.delivered(exchange.request)
 
-    def send_body(self, exchange: Exchange, reply: Reply, framing: Framing) -> None:
+    def send_body(self, exchange: Exchange, reply: Reply, framing: Framing) -> bool:
+        """Whether the client was sent the whole body."""
         try:
             for chunk in filter(None, self.chunks_to_send(exchange, reply)):
                 exchange.sent_bytes += len(chunk)
@@ -272,11 +275,12 @@ class ProxyHandler(QuietHandler):
             self.close_connection = True
             self.record(exchange, "stream-cut", status=reply.status, upstreamStatus=reply.status,
                         sentBytes=exchange.sent_bytes)
-            return
+            return False
         if reply.length is not None and exchange.sent_bytes < reply.length:
             raise http.client.IncompleteRead(b"", reply.length - exchange.sent_bytes)
         self.finish_exchange(exchange, reply)
         self.wfile.write(framing.ending)
+        return True
 
     def chunks_to_send(self, exchange: Exchange, reply: Reply) -> Iterator[bytes]:
         if exchange.kind != "cut":

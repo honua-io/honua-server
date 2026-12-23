@@ -14,7 +14,8 @@ from urllib.parse import urljoin, urlsplit
 Headers = list[tuple[str, str]]
 LINKED_CONTENT = re.compile(r"json|xml|html", re.IGNORECASE)
 NEXT_LINK_MEMBERS = ("@odata.nextLink", "nextLink", "next")
-NEXT_LINK_HEADER = re.compile(r'<([^>]*)>(?=[^,]*;\s*rel="?next"?)', re.IGNORECASE)
+NEXT_LINK_HEADER = re.compile(
+    r'<([^>]*)>(?=[^,]*;\s*rel=(?:"(?:[^"]*\s)?next(?:\s[^"]*)?"|next\s*(?:[;,]|$)))', re.IGNORECASE)
 END_OF_EVENT = re.compile(rb"\r?\n\r?\n")
 
 

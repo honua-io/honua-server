@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -37,7 +36,7 @@ LOCK_PATH = SUITE_DIR / "server.lock.json"
 OWNED_SERVER = REPOSITORY_ROOT / "scripts/ci/owned-server.py"
 DEVELOPMENT_SETTINGS = REPOSITORY_ROOT / "src/Honua.Server/appsettings.Development.json"
 SERVER_REPOSITORY = "ghcr.io/honua-io/honua-server"
-IMMUTABLE_IMAGE = re.compile(r"(?:[a-z0-9][a-z0-9./:_-]*@)?sha256:[0-9a-f]{64}")
+IMMUTABLE_IMAGE = re.compile(r"[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}")
 TIERS = ("pr", "nightly", "candidate")
 PATH_PREFIX = "/gis"
 DATABASE = {"POSTGRES_USER": "honua", "POSTGRES_PASSWORD": "honua", "POSTGRES_DB": "honua_test"}
@@ -51,16 +50,21 @@ class StartError(RuntimeError):
     """The environment cannot start."""
 
 
-def locked_images() -> dict[str, str]:
+def locked_images(path: Path = LOCK_PATH) -> dict[str, str]:
     """The two images, and when and from which commit the server image was built."""
-    return json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+    lock = json.loads(path.read_text(encoding="utf-8"))
+    for name in ("serverImage", "databaseImage"):
+        if not IMMUTABLE_IMAGE.fullmatch(lock[name]):
+            raise StartError(f"the {name} {lock[name]} in {path.name} is not pinned to a digest")
+    return lock
 
 
 def candidate_reference(candidate: str) -> str:
     """The image of a candidate, which must be a digest. A bare digest names the public repository."""
-    if not IMMUTABLE_IMAGE.fullmatch(candidate):
+    reference = f"{SERVER_REPOSITORY}@{candidate}" if candidate.startswith("sha256:") else candidate
+    if not IMMUTABLE_IMAGE.fullmatch(reference):
         raise StartError(f"{candidate} is not an image digest")
-    return f"{SERVER_REPOSITORY}@{candidate}" if candidate.startswith("sha256:") else candidate
+    return reference
 
 
 def server_settings(public_url: str, api_key: str, database_host: str) -> dict[str, str]:
@@ -111,16 +115,20 @@ def docker_flags(name: str, values: dict[str, str]) -> list[str]:
     return [flag for key, value in values.items() for flag in (name, f"{key}={value}")]
 
 
-@dataclass(frozen=True)
 class Addresses:
-    """A free local port for every listener."""
+    """The local port of every listener. Pick one right before its listener starts, so nothing else takes it."""
 
-    ports: dict[str, int]
+    def __init__(self, server_port: int):
+        self.ports: dict[str, int] = {"server": resolve_port(server_port)} if server_port else {}
 
-    @classmethod
-    def choose(cls, server_port: int) -> Addresses:
-        free = ("grpc", "database", "proxy", "proxy-control", "second-origin", "second-origin-control")
-        return cls({"server": resolve_port(server_port), **{name: resolve_port(0) for name in free}})
+    def pick(self, *names: str) -> None:
+        for name in names:
+            if name in self.ports:
+                continue
+            port = resolve_port(0)
+            while port in self.ports.values():
+                port = resolve_port(0)
+            self.ports[name] = port
 
     def url(self, name: str) -> str:
         return f"http://{LOCAL_ADDRESS}:{self.ports[name]}"
@@ -153,10 +161,10 @@ class ConformanceEnvironment:
 
     def start_database(self, image: str, port: int) -> str:
         container = f"{self.name}-database"
-        run("docker", "network", "create", self.name)
         self.resources["network"] = self.name
         self.resources["containers"].append(container)
         self.remember()
+        run("docker", "network", "create", self.name)
         run("docker", "run", "--detach", "--name", container, "--network", self.name,
             "--publish", f"{LOCAL_ADDRESS}:{port}:5432", *docker_flags("--env", DATABASE), image)
 
@@ -218,33 +226,39 @@ class ConformanceEnvironment:
 
     def start(self, tier: str, candidate_image: str, server_port: int) -> None:
         image = candidate_reference(candidate_image) if candidate_image else locked_images()["serverImage"]
-        addresses = Addresses.choose(server_port)
+        addresses = Addresses(server_port)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(f"::add-mask::{self.api_key}")
         data_command = self.data_command(self.start_containers(image, addresses), addresses.dsn)
         run(data_command, "seed", "--expected-out", self.state_dir / "expected.json")
         self.report("seed")
-        self.start_helpers(addresses)
+        self.await_seeded_service(addresses)
         self.report("ready")
         self.publish({"tier": tier, "serverImage": immutable_reference(image), **self.describe(addresses),
                       "dataCommand": str(data_command), "readySeconds": round(time.monotonic() - self.started)})
 
     def start_containers(self, image: str, addresses: Addresses) -> Path:
-        """Start the database and the server, and return the interpreter that can seed them."""
+        """Start the database, the helpers and the server, and return the interpreter that can seed them.
+
+        The server builds its links from the address of the proxy, so the proxy starts first.
+        """
         database_image = locked_images()["databaseImage"]
         with ThreadPoolExecutor() as pool:
             server_pull, database_pull = (
                 pool.submit(run, "docker", "pull", "--quiet", name) for name in (image, database_image))
             interpreter = pool.submit(self.install_seed_dependencies)
             database_pull.result()
+            addresses.pick("database")
             database = self.start_database(database_image, addresses.ports["database"])
             server_pull.result()
             self.report("images and database")
+            self.start_helpers(addresses)
             self.start_server(image, server_settings(addresses.url("proxy"), self.api_key, database), addresses)
             self.report("server")
             return interpreter.result()
 
     def start_helpers(self, addresses: Addresses) -> None:
+        addresses.pick("server", "grpc", "second-origin", "second-origin-control", "proxy", "proxy-control")
         self.start_helper("second_origin.py", addresses.url("second-origin-control"), {
             "--port": addresses.ports["second-origin"], "--control-port": addresses.ports["second-origin-control"],
             "--log": self.state_dir / "second-origin.jsonl"})
@@ -253,6 +267,9 @@ class ConformanceEnvironment:
             "--log": self.state_dir / "proxy.jsonl", "--upstream": addresses.url("server"),
             "--public-origin": addresses.url("proxy"), "--second-origin": addresses.url("second-origin"),
             "--path-prefix": PATH_PREFIX})
+
+    def await_seeded_service(self, addresses: Addresses) -> None:
+        """Wait for it through the proxy, and leave the requests that asked for it out of the log."""
         seeded = f"{addresses.url('proxy')}{SEEDED_LAYER}/query?where=1%3D1&returnCountOnly=true&f=json"
         wait_until(lambda: answers(seeded), HELPER_READY_SECONDS, "the seeded service behind the proxy")
         with urlopen(Request(f"{addresses.url('proxy-control')}/log", method="DELETE"), timeout=5):
@@ -322,13 +339,17 @@ def main() -> int:
         print(f"{state_dir} belongs to a running environment; stop it first", file=sys.stderr)
         return 1
     state_dir.mkdir(parents=True, exist_ok=True)
+    signal.signal(signal.SIGTERM, lambda number, _: sys.exit(128 + number))
+    has_started = False
     try:
         environment.start(options.tier, options.server_image, options.port)
+        has_started = True
     except (StartError, OSError, ValueError) as error:
         print(f"The conformance environment did not start: {error}", file=sys.stderr)
-        environment.stop()
-        return 1
-    return 0
+    finally:
+        if not has_started:
+            environment.stop()
+    return 0 if has_started else 1
 
 
 if __name__ == "__main__":
