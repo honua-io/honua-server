@@ -20,7 +20,7 @@ sys.path.insert(0, str(SUITE_DIR))
 from cases import (  # noqa: E402
     READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
 from check_results import (  # noqa: E402
-    Exam, InvalidInput, gap_list_problems, not_provided, read, repository_suite)
+    Exam, InvalidInput, coverage_problem, gap_list_problems, read, repository_suite, stale_part)
 from json_schema import load_json, schema_errors  # noqa: E402
 
 TODAY = date(2030, 3, 15)
@@ -39,8 +39,8 @@ SCENARIOS = {
          "assertions": [{"actual": "rowCount", "operator": "equals", "expected": {"value": 7}}]},
     ]}
 SUPPORT = {
-    "js": {"readPaths": {"rest": [], "odata": []}, "http2Transports": []},
-    "python": {"readPaths": {"rest": [], "odata": []}, "http2Transports": ["odata"]},
+    "js": {"readPaths": {"rest": [], "odata": []}},
+    "python": {"readPaths": {"rest": [], "odata": []}},
 }
 
 
@@ -214,7 +214,7 @@ class CheckResultsTests(unittest.TestCase):
     def test_only_what_the_sdk_supports_applies(self):
         scenarios = copy.deepcopy(SCENARIOS)
         scenarios["scenarios"][0]["parameters"] = {"path": ["read", "download"], "source": ["live", "file"], "size": [5]}
-        support = {"js": {"readPaths": {"rest": ["read", "live"], "odata": ["download"]}, "http2Transports": []}}
+        support = {"js": {"readPaths": {"rest": ["read", "live"], "odata": ["download"]}}}
         applied = [(case.transport, case.parameters) for case in cases_for(suite_of(scenarios, support), "js")
                    if case.scenario["id"] == "R01"]
         self.assertEqual(applied, [("rest", {"path": "read", "source": "live", "size": 5})])
@@ -228,22 +228,6 @@ class CheckResultsTests(unittest.TestCase):
                 [(case.transport, case.parameters["size"]) for case in cases_for(suite, sdk) if case.scenario["id"] == "R01"],
                 [("rest", 5), ("rest", 100), ("odata", 100)])
         self.assert_one_problem(Exam(suite, "js", "pr", ANSWER_KEY, TODAY).problems_in(passing_run()), "does not apply to js")
-
-    def test_what_the_harness_cannot_provide_needs_a_harness_gap(self):
-        scenarios = copy.deepcopy(SCENARIOS)
-        scenarios["scenarios"][0]["requires"] = ["fault-proxy", "offline-sync"]
-        run = {"sdk": "python", "suiteVersion": "1.0.0", "results": [
-            result for result in passing_run()["results"]
-            if result["scenario"] == "R01" and result["transport"] == "rest"]}
-
-        def check_python(*gaps):
-            suite = suite_of(scenarios, gaps=gaps)
-            return Exam(suite, "python", "pr", ANSWER_KEY, TODAY).problems_in(run)
-
-        self.assert_one_problem(check_python(), "R01 on odata with size=5 has no result", "does not provide fault-proxy")
-        harness_gap = gap(sdk="python", scenario="R01", transport="odata", cause="harness")
-        self.assertEqual(check_python(harness_gap), [])
-        self.assert_one_problem(check_python({**harness_gap, "transport": "rest"}), "blames the harness")
 
 
 class ObservationGapTests(unittest.TestCase):
@@ -327,12 +311,6 @@ class RepositoryFilesTests(unittest.TestCase):
     def test_the_required_counts_agree_with_the_scenario_list(self):
         self.assertEqual(list(count_problems(self.suite)), [])
 
-    def test_every_harness_limit_is_a_listed_gap(self):
-        limits = {(sdk, case.scenario["id"], case.transport) for sdk in SDKS
-                  for case in cases_for(self.suite, sdk) if not_provided(self.suite, sdk, case)}
-        listed = {(gap["sdk"], gap["scenario"], gap["transport"]) for gap in self.suite.gaps if gap["cause"] == "harness"}
-        self.assertEqual(listed, limits)
-
     def test_the_command_fails_on_an_expired_and_on_a_stale_gap(self):
         today = datetime.now(timezone.utc).date()
         shapes = next(entry for entry in self.scenarios["scenarios"] if entry["id"] == "R07")
@@ -348,18 +326,29 @@ class RepositoryFilesTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertRegex(result.stdout, f"the js gap for R07 on odata .* {text}")
 
+    def test_every_listed_gap_is_stale_once_all_it_covers_passes(self):
+        for listed in self.suite.gaps:
+            with self.subTest(gap=listed):
+                all_pass = [(case, None) for case in cases_for(self.suite, listed["sdk"])]
+                self.assertEqual(stale_part(listed, all_pass), "everything it covers")
+
     def test_every_supported_value_occurs_in_the_scenario_list(self):
         values = {value for scenario in self.scenarios["scenarios"] for name in READ_PATH_PARAMETERS
                   for value in scenario.get("parameters", {}).get(name, [])}
         for sdk, support in self.suite.sdks.items():
             with self.subTest(sdk=sdk):
+                self.assertLessEqual(set(support.get("pagesByOffset", [])), set(support["readPaths"]))
                 self.assertLessEqual({value for paths in support["readPaths"].values() for value in paths}, values)
-                self.assertLessEqual(set(support["http2Transports"]), set(support["readPaths"]))
 
     def test_every_supported_transport_has_a_combination(self):
         for sdk, support in self.suite.sdks.items():
             with self.subTest(sdk=sdk):
                 self.assertEqual({case.transport for case in cases_for(self.suite, sdk)}, set(support["readPaths"]))
+
+    def test_a_gap_can_name_an_observation_of_any_combination_it_covers(self):
+        dashboard = gap(scenario="R01", transport="odata", observations=["saysPartial"])
+        self.assertIsNone(coverage_problem(dashboard, self.suite))
+        self.assertIn("saysPartial", coverage_problem({**dashboard, "parameters": {"readPath": "table"}}, self.suite))
 
     def test_every_sdk_has_scenarios_to_run(self):
         for sdk in SDKS:

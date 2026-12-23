@@ -157,13 +157,14 @@ class ConformanceEnvironment:
     def remember(self) -> None:
         self.resources_path.write_text(json.dumps(self.resources), encoding="utf-8")
 
-    def install_seed_dependencies(self) -> Path:
-        """A separate interpreter, so a runner's own packages stay untouched."""
-        directory = self.state_dir / "python"
-        run(sys.executable, "-m", "venv", directory)
-        interpreter = directory / "bin/python"
-        run(interpreter, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", SUITE_DIR / "requirements.txt")
-        return interpreter
+    @property
+    def interpreter(self) -> Path:
+        """A separate one, so a runner's own packages stay untouched."""
+        return self.state_dir / "python" / "bin" / "python"
+
+    def install_dependencies(self) -> None:
+        run(sys.executable, "-m", "venv", self.state_dir / "python")
+        run(self.interpreter, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", SUITE_DIR / "requirements.txt")
 
     def start_database(self, image: str, port: int) -> str:
         container = f"{self.name}-database"
@@ -207,7 +208,7 @@ class ConformanceEnvironment:
         """Start a process that outlives this one and this workflow step."""
         with (self.state_dir / f"{Path(script).stem}.out").open("w", encoding="utf-8") as output:
             process = subprocess.Popen(
-                [sys.executable, str(SUITE_DIR / "faults" / script),
+                [str(self.interpreter), str(SUITE_DIR / "faults" / script),
                  *(str(part) for option in options.items() for part in option)],
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
                 env={**os.environ, "CONFORMANCE_CREDENTIALS": json.dumps([self.api_key])})
@@ -221,11 +222,11 @@ class ConformanceEnvironment:
 
         wait_until(ready, HELPER_READY_SECONDS, script)
 
-    def data_command(self, interpreter: Path, dsn: str) -> Path:
+    def data_command(self, dsn: str) -> Path:
         """A command that a runner in any language can call with reset or server-edit."""
         path = self.state_dir / "conformance-data"
         path.write_text(
-            f'#!/bin/sh\nexec {shlex.quote(str(interpreter))} {shlex.quote(str(SUITE_DIR / "seed.py"))} "$@" '
+            f'#!/bin/sh\nexec {shlex.quote(str(self.interpreter))} {shlex.quote(str(SUITE_DIR / "seed.py"))} "$@" '
             f"--dsn {shlex.quote(dsn)}\n", encoding="utf-8")
         path.chmod(0o755)
         return path
@@ -235,7 +236,8 @@ class ConformanceEnvironment:
         addresses = Addresses(server_port)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print(f"::add-mask::{self.api_key}")
-        data_command = self.data_command(self.start_containers(image, addresses), addresses.dsn)
+        self.start_containers(image, addresses)
+        data_command = self.data_command(addresses.dsn)
         run(data_command, "seed", "--expected-out", self.state_dir / "expected.json")
         self.report("seed")
         self.await_seeded_service(addresses)
@@ -243,8 +245,8 @@ class ConformanceEnvironment:
         self.publish({"tier": tier, "serverImage": immutable_reference(image), **self.describe(addresses),
                       "dataCommand": str(data_command), "readySeconds": round(time.monotonic() - self.started)})
 
-    def start_containers(self, image: str, addresses: Addresses) -> Path:
-        """Start the database, the helpers and the server, and return the interpreter that can seed them.
+    def start_containers(self, image: str, addresses: Addresses) -> None:
+        """Start the database, the helpers and the server.
 
         The server builds its links from the address of the proxy, so the proxy starts first.
         """
@@ -252,16 +254,16 @@ class ConformanceEnvironment:
         with ThreadPoolExecutor() as pool:
             server_pull, database_pull = (
                 pool.submit(run, "docker", "pull", "--quiet", name) for name in (image, database_image))
-            interpreter = pool.submit(self.install_seed_dependencies)
+            dependencies = pool.submit(self.install_dependencies)
             database_pull.result()
             addresses.pick("database")
             database = self.start_database(database_image, addresses.ports["database"])
             server_pull.result()
             self.report("images and database")
+            dependencies.result()
             self.start_helpers(addresses)
             self.start_server(image, server_settings(addresses.url("proxy"), self.api_key, database), addresses)
             self.report("server")
-            return interpreter.result()
 
     def start_helpers(self, addresses: Addresses) -> None:
         addresses.pick("server", "grpc", "second-origin", "second-origin-control", "proxy", "proxy-control")
@@ -271,6 +273,7 @@ class ConformanceEnvironment:
         self.start_helper("proxy.py", addresses.url("proxy-control"), {
             "--port": addresses.ports["proxy"], "--control-port": addresses.ports["proxy-control"],
             "--log": self.state_dir / "proxy.jsonl", "--upstream": addresses.url("server"),
+            "--grpc-upstream": addresses.url("grpc"),
             "--public-origin": addresses.url("proxy"), "--second-origin": addresses.url("second-origin"),
             "--path-prefix": PATH_PREFIX})
 
