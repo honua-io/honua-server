@@ -533,8 +533,7 @@ public static partial class GeoParquetFeatureWriter
             var sqlType when sqlType.StartsWith("varchar", StringComparison.OrdinalIgnoreCase) => new StringType(),
             var sqlType when sqlType.StartsWith("char", StringComparison.OrdinalIgnoreCase) => new StringType(),
             var sqlType when sqlType.StartsWith("text", StringComparison.OrdinalIgnoreCase) => new StringType(),
-            var sqlType when sqlType.StartsWith("numeric", StringComparison.OrdinalIgnoreCase) => new DoubleType(),
-            var sqlType when sqlType.StartsWith("decimal", StringComparison.OrdinalIgnoreCase) => new DoubleType(),
+            var sqlType when IsNumericSqlType(sqlType) => MapNumericArrowType(sqlType),
             _ => new StringType()
         };
     }
@@ -551,7 +550,7 @@ public static partial class GeoParquetFeatureWriter
             MetadataV2FieldType.Integer => "INTEGER",
             MetadataV2FieldType.BigInteger => "BIGINT",
             MetadataV2FieldType.Double => "DOUBLE PRECISION",
-            MetadataV2FieldType.Decimal => "NUMERIC",
+            MetadataV2FieldType.Decimal => FormatDecimalSqlType(field),
             MetadataV2FieldType.Float => "REAL",
             MetadataV2FieldType.Boolean => "BOOLEAN",
             MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => "TIMESTAMP WITH TIME ZONE",
@@ -916,8 +915,7 @@ public static partial class GeoParquetFeatureWriter
             "date" => BuildDate32AttributeArray(features, fieldName, logger),
             "time" => BuildTime64AttributeArray(features, fieldName, logger),
             "timestamp" or "timestamptz" or "timestamp with time zone" or "timestamp without time zone" => BuildTimestampAttributeArray(features, fieldName, logger),
-            var resolved when resolved.StartsWith("numeric", StringComparison.OrdinalIgnoreCase) => BuildDoubleAttributeArray(features, fieldName, logger),
-            var resolved when resolved.StartsWith("decimal", StringComparison.OrdinalIgnoreCase) => BuildDoubleAttributeArray(features, fieldName, logger),
+            var resolved when IsNumericSqlType(resolved) => BuildNumericAttributeArray(features, (fieldName, resolved), logger),
             _ => BuildStringAttributeArray(features, fieldName, logger)
         };
     }
@@ -1120,6 +1118,7 @@ public static partial class GeoParquetFeatureWriter
         return field.DataType switch
         {
             DoubleType => BuildDoubleAttributeArray(features, field.Name, logger),
+            Decimal128Type decimalType => BuildDecimal128AttributeArray(features, (field.Name, decimalType), logger),
             FloatType => BuildFloatAttributeArray(features, field.Name, logger),
             Int32Type => BuildInt32AttributeArray(features, field.Name, logger),
             Int64Type => BuildInt64AttributeArray(features, field.Name, logger),

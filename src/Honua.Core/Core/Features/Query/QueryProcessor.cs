@@ -556,9 +556,9 @@ public sealed class QueryProcessor : IQueryProcessor
             return QueryValidationResult.Failure("Offset cannot be negative.");
         }
 
-        if (query.Limit.HasValue && query.Limit.Value <= 0)
+        if (query.Limit.HasValue && query.Limit.Value < 0)
         {
-            return QueryValidationResult.Failure("Limit must be greater than zero.");
+            return QueryValidationResult.Failure("Limit cannot be negative.");
         }
 
         if (query.Offset.HasValue && query.Offset.Value > MaxReasonableOffset)

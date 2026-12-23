@@ -472,15 +472,43 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private static List<LayerFieldInsert> WithExactFieldTypes(
         List<LayerFieldInsert> fields, List<ColumnInfo> columns, PublishFieldTypePolicy typePolicy)
     {
-        var columnTypes = columns
+        var columnLookup = columns
             .GroupBy(static column => column.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(static group => group.Key, static group => group.First().DataType, StringComparer.OrdinalIgnoreCase);
-        return fields.Select(field => columnTypes.TryGetValue(field.Name, out var dataType)
-                && typePolicy.Map(field.Name, dataType) is var exact and (MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset)
-                ? field with { Type = exact }
-                : field)
-            .ToList();
+            .ToDictionary(static group => group.Key, static group => group.First(), StringComparer.OrdinalIgnoreCase);
+        return fields.Select(field =>
+        {
+            if (!columnLookup.TryGetValue(field.SourceColumn ?? field.Name, out var column))
+            {
+                return field;
+            }
+
+            if (typePolicy.Map(field.Name, column.DataType) is not (var exact and (MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset)))
+            {
+                return field;
+            }
+
+            if (exact != MetadataV2FieldType.Decimal)
+            {
+                return field with { Type = exact };
+            }
+
+            var sqlType = FormatNumericSqlType(column.NumericPrecision, column.NumericScale);
+            return field with
+            {
+                Type = exact,
+                Precision = column.NumericPrecision,
+                Scale = column.NumericScale,
+                SqlType = sqlType
+            };
+        }).ToList();
     }
+
+    private static string? FormatNumericSqlType(int? precision, int? scale) => (precision, scale) switch
+    {
+        (int p, int s) => string.Create(CultureInfo.InvariantCulture, $"numeric({p},{s})"),
+        (int p, null) => string.Create(CultureInfo.InvariantCulture, $"numeric({p})"),
+        _ => null
+    };
 
     private async Task<bool> HonuaTableExistsAsync(
         NpgsqlConnection connection,

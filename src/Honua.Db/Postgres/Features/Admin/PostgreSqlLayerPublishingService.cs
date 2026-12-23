@@ -1232,6 +1232,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         public string? SourceTitle { get; init; }
 
+        public int? Precision { get; init; }
+
+        public int? Scale { get; init; }
+
+        public string? SqlType { get; init; }
+
         public bool Publishes(string requestedColumn)
             => Name.Equals(requestedColumn, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(SourceColumn, requestedColumn, StringComparison.OrdinalIgnoreCase);
