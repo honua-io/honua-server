@@ -30,6 +30,9 @@ internal sealed class LayerValidationService(
     IFilterExpressionService filterExpressionService,
     IMetadataV2GraphProvider metadataV2GraphProvider)
 {
+    internal const string ConnectionCheckCode = "storage-connection";
+    internal const string TableDiscoveryCheckCode = "storage-table-discovery";
+
     private readonly ITableDiscoveryService tableDiscoveryService = storage.TableDiscoveryService;
     private readonly IAdoNetDatabaseConnectionProvider connectionProvider = storage.ConnectionProvider;
     private readonly ISecureConnectionResolver? connectionResolver = storage.ConnectionResolver;
@@ -83,11 +86,11 @@ internal sealed class LayerValidationService(
             "storage-mapping",
             $"Layer is mapped to '{storageMapping.QualifiedName}'."));
 
-        var (table, connectionError) = await DiscoverStorageTableAsync(storageMapping, cancellationToken)
+        var (table, discoveryError) = await DiscoverStorageTableAsync(storageMapping, cancellationToken)
             .ConfigureAwait(false);
-        if (connectionError is not null)
+        if (discoveryError is not null)
         {
-            checks.Add(Error("storage-connection", connectionError, storageMapping.ConnectionId, null));
+            checks.Add(discoveryError);
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
         }
 
@@ -114,7 +117,7 @@ internal sealed class LayerValidationService(
         return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
     }
 
-    private async Task<(TableInfo? Table, string? ConnectionError)> DiscoverStorageTableAsync(
+    private async Task<(TableInfo? Table, LayerValidationCheck? Error)> DiscoverStorageTableAsync(
         StorageValidationMapping storageMapping,
         CancellationToken cancellationToken)
     {
@@ -131,16 +134,18 @@ internal sealed class LayerValidationService(
         return (table, null);
     }
 
-    private async Task<(TableInfo? Table, string? ConnectionError)> DiscoverExternalTableAsync(
+    private async Task<(TableInfo? Table, LayerValidationCheck? Error)> DiscoverExternalTableAsync(
         StorageValidationMapping storageMapping,
         CancellationToken cancellationToken)
     {
+        LayerValidationCheck Failure(string code, string message) => Error(code, message, storageMapping.ConnectionId, null);
+
         var (connectionString, resolveError) = await ResolveExternalConnectionStringAsync(
                 storageMapping.ConnectionId!, cancellationToken)
             .ConfigureAwait(false);
         if (resolveError is not null)
         {
-            return (null, resolveError);
+            return (null, Failure(ConnectionCheckCode, resolveError));
         }
 
         NpgsqlConnection externalConnection;
@@ -150,24 +155,34 @@ internal sealed class LayerValidationService(
         }
         catch (ArgumentException)
         {
-            return (null, "Mapped external storage connection is not a supported PostgreSQL connection.");
+            return (null, Failure(ConnectionCheckCode, "Mapped external storage connection is not a supported PostgreSQL connection."));
         }
 
-        try
+        await using (externalConnection)
         {
-            await using (externalConnection)
+            try
             {
                 await externalConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
-                var externalTable = await FindStorageTableAsync(externalConnection, storageMapping, cancellationToken)
-                    .ConfigureAwait(false);
-                return (externalTable, null);
+            }
+            catch (Exception ex) when (IsExternalDatabaseFailure(ex))
+            {
+                return (null, Failure(ConnectionCheckCode, "Mapped external storage connection could not be opened."));
+            }
+
+            try
+            {
+                return (await FindStorageTableAsync(externalConnection, storageMapping, cancellationToken).ConfigureAwait(false), null);
+            }
+            catch (Exception ex) when (IsExternalDatabaseFailure(ex))
+            {
+                return (null, Failure(TableDiscoveryCheckCode, "Tables on the mapped external storage connection could not be read."));
             }
         }
-        catch (Exception ex) when (ex is DbException or TimeoutException or System.Security.Authentication.AuthenticationException or ServiceUnavailableException or DataConnectionUnusableException)
-        {
-            return (null, "Mapped external storage connection could not be opened.");
-        }
     }
+
+    private static bool IsExternalDatabaseFailure(Exception exception)
+        => exception is DbException or TimeoutException or System.Security.Authentication.AuthenticationException
+            or ServiceUnavailableException or DataConnectionUnusableException;
 
     private async Task<(string? ConnectionString, string? Error)> ResolveExternalConnectionStringAsync(
         string rawConnectionId,

@@ -12,6 +12,7 @@ using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Admin.Services;
+using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
@@ -90,6 +91,43 @@ public sealed class LayerSourceDriftProbeTests
         await probe.ScanAsync(CancellationToken.None);
 
         await _connections.Received(2).ResolveConnectionStringAsync(unresolvable, Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public void LeastRecentlyInspectedFirst_LayerThatMadeItsConnectionWait_ComesAfterTheLayersItHeldUp()
+    {
+        var sweep = new LayerSourceDriftSweep(_clock);
+
+        sweep.RecordInspection(1, LayerSourceDriftCheck.Inconclusive);
+        sweep.RecordSkipped(2);
+
+        Assert.Equal([2, 1], sweep.LeastRecentlyInspectedFirst([1, 2]));
+    }
+
+    [IntegrationTest]
+    public async Task ScanAsync_QueryFailsForOneExternalLayer_ChecksTheOtherLayersOnItsConnection()
+    {
+        var database = new DatabaseFixtureAdapter();
+        await database.InitializeAsync();
+        try
+        {
+            var connection = Guid.NewGuid();
+            _connections.ResolveConnectionStringAsync(connection, Arg.Any<CancellationToken>()).Returns(database.ConnectionString);
+            _discovery.DiscoverTableAsync(
+                    Arg.Any<DbConnection>(), Arg.Is<TableDiscoveryLookup>(lookup => lookup.Table == "layer_1"), Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromException<TableInfo?>(new TimeoutException()));
+            _layersWithoutTable.Add(2);
+            var probe = CreateProbe([new(1, connection), new(2, connection)]);
+
+            var scan = await probe.ScanAsync(CancellationToken.None);
+
+            Assert.Equal([1], scan.UncheckedLayerIds);
+            Assert.Equal(2, Assert.Single(scan.DriftedLayers).StorageLayerId);
+        }
+        finally
+        {
+            await database.DisposeAsync();
+        }
     }
 
     [UnitTest]

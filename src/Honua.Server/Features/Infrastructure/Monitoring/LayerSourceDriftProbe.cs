@@ -41,8 +41,6 @@ internal sealed class LayerValidationSourceDriftProbe(
     internal static readonly TimeSpan PassTimeLimit = TimeSpan.FromSeconds(20);
     internal static readonly TimeSpan LayerTimeLimit = TimeSpan.FromSeconds(10);
 
-    private const string ConnectionCheckCode = "storage-connection";
-
     private static readonly HashSet<string> DriftCheckCodes = new(StringComparer.Ordinal)
     {
         "storage-table",
@@ -83,12 +81,18 @@ internal sealed class LayerValidationSourceDriftProbe(
     {
         using var passLimit = new CancellationTokenSource(PassTimeLimit, sweep.Clock);
         using var pass = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, passLimit.Token);
-        foreach (var layerId in sweep.LayersFromResumePoint(layerIds).Take(MaxLayersPerPass).ToArray())
+        var inspected = 0;
+        foreach (var layerId in sweep.LeastRecentlyInspectedFirst(layerIds))
         {
             var connectionId = bindings[layerId].ConnectionId;
             if (sweep.IsAwaitingRetry(connectionId))
             {
-                sweep.Record(layerId, LayerSourceDriftCheck.Inconclusive);
+                sweep.RecordSkipped(layerId);
+                continue;
+            }
+
+            if (inspected == MaxLayersPerPass)
+            {
                 continue;
             }
 
@@ -99,7 +103,8 @@ internal sealed class LayerValidationSourceDriftProbe(
                 return;
             }
 
-            sweep.Record(layerId, check);
+            sweep.RecordInspection(layerId, check);
+            inspected++;
         }
     }
 
@@ -119,9 +124,14 @@ internal sealed class LayerValidationSourceDriftProbe(
                 return new LayerSourceDriftCheck(true, null);
             }
 
-            if (HasError(validation.Resource, ConnectionCheckCode))
+            if (HasError(validation.Resource, LayerValidationService.ConnectionCheckCode))
             {
                 sweep.PostponeConnection(connectionId);
+                return LayerSourceDriftCheck.Inconclusive;
+            }
+
+            if (HasError(validation.Resource, LayerValidationService.TableDiscoveryCheckCode))
+            {
                 return LayerSourceDriftCheck.Inconclusive;
             }
 

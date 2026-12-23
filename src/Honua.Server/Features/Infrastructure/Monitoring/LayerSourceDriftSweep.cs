@@ -10,14 +10,15 @@ internal sealed record LayerSourceDriftCheck(bool Conclusive, LayerSourceDriftEn
     public static LayerSourceDriftCheck Inconclusive { get; } = new(false, null);
 }
 
-// Keeps the last result for every storage layer, so a scan that stops early resumes at the next layer on the next pass.
+// Keeps the last result for every storage layer, so a scan that stops early continues with the remaining layers on the next pass.
 internal sealed class LayerSourceDriftSweep(TimeProvider clock)
 {
     internal static readonly TimeSpan UnreachableConnectionRetry = TimeSpan.FromMinutes(5);
 
     private readonly ConcurrentDictionary<int, LayerSourceDriftCheck> _checks = new();
     private readonly Dictionary<string, DateTimeOffset> _connectionRetryAt = new(StringComparer.OrdinalIgnoreCase);
-    private int _lastLayerId = -1;
+    private readonly Dictionary<int, long> _inspectionOrder = [];
+    private long _inspectionCount;
     private int _passRunning;
 
     public TimeProvider Clock => clock;
@@ -26,21 +27,24 @@ internal sealed class LayerSourceDriftSweep(TimeProvider clock)
 
     public void EndPass() => Volatile.Write(ref _passRunning, 0);
 
-    public IEnumerable<int> LayersFromResumePoint(IReadOnlyList<int> orderedLayerIds)
-    {
-        var resumeAfter = _lastLayerId;
-        return orderedLayerIds.Where(id => id > resumeAfter)
-            .Concat(orderedLayerIds.Where(id => id <= resumeAfter));
-    }
+    public int[] LeastRecentlyInspectedFirst(IEnumerable<int> storageLayerIds)
+        => [.. storageLayerIds.OrderBy(id => _inspectionOrder.GetValueOrDefault(id)).ThenBy(static id => id)];
 
-    public void Record(int storageLayerId, LayerSourceDriftCheck check)
+    public void RecordInspection(int storageLayerId, LayerSourceDriftCheck check)
     {
-        _lastLayerId = storageLayerId;
+        _inspectionOrder[storageLayerId] = ++_inspectionCount;
         _checks.AddOrUpdate(
             storageLayerId,
             check,
             (_, previous) => check.Conclusive ? check : previous with { Conclusive = false });
     }
+
+    // A skipped layer keeps its place in the order, so it is inspected before the layer that made its connection wait.
+    public void RecordSkipped(int storageLayerId)
+        => _checks.AddOrUpdate(
+            storageLayerId,
+            LayerSourceDriftCheck.Inconclusive,
+            static (_, previous) => previous with { Conclusive = false });
 
     public bool IsAwaitingRetry(string? connectionId)
         => connectionId is not null
@@ -60,6 +64,7 @@ internal sealed class LayerSourceDriftSweep(TimeProvider clock)
         foreach (var removed in _checks.Keys.Where(id => !storageLayerIds.Contains(id)))
         {
             _checks.TryRemove(removed, out _);
+            _inspectionOrder.Remove(removed);
         }
     }
 
