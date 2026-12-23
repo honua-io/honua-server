@@ -60,6 +60,29 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task GetStatisticsAsync_RasterIdBelongingToDifferentLayer_ReturnsEmpty()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreStatisticsTests));
+        try
+        {
+            await CreateRasterTablesAsync(schemaName);
+            var rasterId = await InsertConstantRasterAsync(schemaName, "owned-raster", value: 7, upperLeftX: 0);
+            var store = CreateStore(schemaName);
+
+            // Seed persisted statistics under the owning layer first.
+            (await store.GetStatisticsAsync(LayerId, rasterId)).Should().ContainSingle();
+
+            var fromOtherLayer = await store.GetStatisticsAsync(LayerId + 1, rasterId);
+
+            fromOtherLayer.Should().BeEmpty("persisted statistics must remain scoped to the raster's own layer");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
     public async Task GetStatisticsAsync_WhenPersistenceFails_StillCountsNoData()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreStatisticsTests));

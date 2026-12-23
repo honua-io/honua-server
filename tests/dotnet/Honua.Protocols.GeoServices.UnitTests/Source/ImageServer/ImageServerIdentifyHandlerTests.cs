@@ -1160,6 +1160,50 @@ public class ImageServerIdentifyHandlerTests
         json.RootElement.GetProperty("value").GetString().Should().Be("NoData");
     }
 
+    [UnitTest]
+    [Operation(Operations.Identify)]
+    public async Task IdentifyAsync_ObjectIdMasked_OmitsTopLevelObjectId()
+    {
+        SetupSuccessfulIdentify();
+        var context = CreateImageServerContext("OBJECTID");
+
+        var result = await _handler.IdentifyAsync(context, 1, new IdentifyRequest
+        {
+            Geometry = "10,20",
+            Sr = "4326",
+            ReturnCatalogItems = true,
+            F = "json"
+        });
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Body.Position = 0;
+        using var json = await JsonDocument.ParseAsync(context.Response.Body);
+        json.RootElement.TryGetProperty("objectId", out var objectId).Should().BeFalse($"objectId was {objectId}");
+        var attributes = json.RootElement.GetProperty("catalogItems").GetProperty("features")[0].GetProperty("attributes");
+        attributes.TryGetProperty("OBJECTID", out _).Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Identify)]
+    public async Task IdentifyAsync_ObjectIdMaskedWithLockRasterRule_ReturnsBadRequest()
+    {
+        SetupSuccessfulIdentify();
+        var context = CreateImageServerContext("OBJECTID");
+
+        var result = await _handler.IdentifyAsync(context, 1, new IdentifyRequest
+        {
+            Geometry = "10,20",
+            Sr = "4326",
+            MosaicRule = """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[100]}""",
+            F = "json"
+        });
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
+        await _rasterStore.DidNotReceive()
+            .IdentifyAsync(1, 100, Arg.Any<double>(), Arg.Any<double>(), Arg.Any<int?>(), Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>());
+    }
+
     private async Task<JsonDocument> ExecuteIdentifyJsonAsync(IdentifyRequest request)
     {
         var context = CreateImageServerContext();
@@ -1173,11 +1217,11 @@ public class ImageServerIdentifyHandlerTests
         return json;
     }
 
-    private static DefaultHttpContext CreateImageServerContext()
+    private static DefaultHttpContext CreateImageServerContext(params string[] maskedFields)
     {
         var masks = Substitute.For<IFieldMaskSource>();
         masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(ImmutableArray<string>.Empty);
+            .Returns(maskedFields.ToImmutableArray());
         return ImageServerTestFixtures.CreateContext(
             "/rest/services/1/ImageServer/identify",
             services => services.AddSingleton(masks));
