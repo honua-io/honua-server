@@ -74,6 +74,8 @@ Reads add one audit row per authenticated request, tile requests included, so si
 
 Audit rows form a numbered chain. Set `AuditLog__ChainVerification__Key` to sign it, then check it at `GET /api/v1/admin/observability/audit/verify`; the server also checks it every `AuditLog__ChainVerification__Interval`. Retention pruning records the row the chain resumes at, so a pruned log still verifies. When a signed chain does not verify, pruning removes nothing and logs a warning.
 
+Configure `AuditLog__ChainVerification__Key` **before** running a rolling update across releases. During a rolling update with a chain key configured, correctly linked unnumbered rows written by the previous release verify cleanly. Without a chain key, an unnumbered row written after numbered rows is treated as a permanent verification break: retention pruning stops and gap attestation refuses because no chain key is configured.
+
 After each check that passes, a server with a chain key and S3 or Azure Blob file storage publishes the signed chain head to `audit-chain/head.json` in that storage, and the next check compares the log with it. `anchorStatus` in the response says what happened:
 
 | `anchorStatus` | Meaning |

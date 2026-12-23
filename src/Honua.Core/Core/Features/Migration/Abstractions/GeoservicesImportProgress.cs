@@ -111,6 +111,26 @@ public sealed record GeoservicesImportProgress : IOperationProgress, ICancellabl
             CurrentPhase = currentPhase
         };
 
+    public GeoservicesImportProgress AwaitingRetry(string? currentPhase)
+        => this with
+        {
+            Status = GeoservicesImportStatus.Queued,
+            FeaturesProcessed = 0,
+            BatchesCompleted = 0,
+            FailedFeatures = 0,
+            AttachmentsProcessed = 0,
+            FailedAttachments = 0,
+            CompletedAt = null,
+            ErrorMessage = null,
+            ErrorCode = null,
+            Warnings = [],
+            ReconciliationArtifact = null,
+            CatalogReconciliationReport = null,
+            FidelityVerdict = null,
+            FidelityDifferences = [],
+            CurrentPhase = currentPhase ?? CurrentPhase
+        };
+
     public static GeoservicesImportProgress CreateInitial(
         string jobId,
         string sourceServiceUrl,

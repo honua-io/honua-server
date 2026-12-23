@@ -1,4 +1,4 @@
-"""Exercise the canary script's probes with the server image's available tools."""
+"""Exercise the canary script's probes and failure rollback behavior."""
 import os
 from pathlib import Path
 import socketserver
@@ -10,17 +10,57 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 
 
-@pytest.mark.parametrize("status", [
-    "200 OK", "204 No Content", "301 Moved", "503 Unavailable",
-    "503 200 unavailable", "2000 Invalid", None,
-])
-def test_canary_probes_work_without_http_clients(tmp_path, status):
+def _load_canary_script() -> str:
+    return (ROOT / "scripts/cloud/deploy-canary.sh").read_text().split("# Main deployment logic", 1)[0]
+
+
+@pytest.mark.parametrize("health_exit,expected_rc", [(0, 0), (1, 1)])
+def test_canary_probes_without_bash_and_fails_on_unhealthy(tmp_path, health_exit, expected_rc):
+    invocations = []
+    script = _load_canary_script()
+    harness = f'''
+kubectl() {{
+    echo "$*" >> "$TEST_LOG"
+    if [[ "$1" == exec ]]; then
+        while [[ "$1" != -- ]]; do shift; done
+        shift
+        [[ "$1" == /app/honua-healthcheck && "$2" == --ready ]] || return 127
+        return {health_exit}
+    fi
+    return 126
+}}
+date() {{
+    local count=0
+    [[ ! -f "$TEST_CLOCK" ]] || read -r count < "$TEST_CLOCK"
+    echo $((count + 1)) > "$TEST_CLOCK"
+    if ((count < 2)); then echo 0; else echo 2; fi
+}}
+sleep() {{ :; }}
+monitor_canary_metrics
+'''
+    log_path = tmp_path / "kubectl.log"
+    result = subprocess.run(
+        ["bash", "-c", script + harness, "probe-test", "test-image"],
+        env=os.environ | {
+            "TEST_CLOCK": str(tmp_path / "clock"),
+            "TEST_LOG": str(log_path),
+            "PROMOTION_DELAY": "1",
+        },
+        capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == expected_rc, result.stdout + result.stderr
+    invocations = log_path.read_text().splitlines()
+    assert invocations
+    assert all("bash -c" not in line for line in invocations)
+    assert any("/app/honua-healthcheck --ready" in line for line in invocations)
+
+
+@pytest.mark.parametrize("status,expected_rc", [("200 OK", 0), ("503 Unavailable", 1)])
+def test_canary_probes_v1_metrics_health_when_admin_key_set(tmp_path, status, expected_rc):
     requests = []
 
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
-            # Read through the header terminator: TCP may deliver the request in chunks,
-            # and closing with unread bytes can reset the connection.
             data = b""
             while b"\r\n\r\n" not in data:
                 chunk = self.request.recv(4096)
@@ -28,22 +68,25 @@ def test_canary_probes_work_without_http_clients(tmp_path, status):
                     break
                 data += chunk
             requests.append(data)
-            if status is not None:
-                self.request.sendall(f"HTTP/1.0 {status}\r\nContent-Length: 0\r\n\r\n".encode())
+            self.request.sendall(f"HTTP/1.0 {status}\r\nContent-Length: 0\r\n\r\n".encode())
 
     with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
-        # Execute only function definitions; never run deployment mutations.
-        script = (ROOT / "scripts/cloud/deploy-canary.sh").read_text().split("# Main deployment logic", 1)[0]
-        harness = r'''
-# Model a server pod with bash but no HTTP client. Redirect its loopback port
-# to the test HTTP server and execute the real command supplied to kubectl.
+        script = _load_canary_script()
+        harness = '''
 kubectl() {
-    while [[ "$1" != -- ]]; do shift; done
-    shift
-    [[ "$1" == bash && "$2" == -c ]] || return 127
-    command bash -c "${3//\/8080/\/$TEST_PORT}"
+    if [[ "$1" == exec ]]; then
+        while [[ "$1" != -- ]]; do shift; done
+        shift
+        [[ "$1" == /app/honua-healthcheck && "$2" == --ready ]] || return 127
+        return 0
+    fi
+    if [[ "$1" == port-forward ]]; then
+        sleep 10
+        return 0
+    fi
+    return 126
 }
 date() {
     local count=0
@@ -56,16 +99,56 @@ monitor_canary_metrics
 '''
         result = subprocess.run(
             ["bash", "-c", script + harness, "probe-test", "test-image"],
-            env=os.environ | {"TEST_PORT": str(server.server_address[1]),
-                              "TEST_CLOCK": str(tmp_path / "clock"), "PROMOTION_DELAY": "1"},
+            env=os.environ | {
+                "TEST_CLOCK": str(tmp_path / "clock"),
+                "PROMOTION_DELAY": "1",
+                "ADMIN_API_KEY": "test-admin-key",
+                "CANARY_PROBE_LOCAL_PORT": str(server.server_address[1]),
+            },
             capture_output=True, text=True, timeout=10,
         )
         server.shutdown()
         worker.join()
 
-    assert result.returncode == 0, result.stderr
-    expected = "200" if status == "200 OK" else "000"
-    assert f"Canary metrics status: {expected}" in result.stdout
-    assert f"Stable metrics status: {expected}" in result.stdout
-    assert len(requests) == 2
-    assert all(request.startswith(b"GET /api/metrics/health HTTP/1.0\r\n") for request in requests)
+    assert result.returncode == expected_rc, result.stdout + result.stderr
+    assert requests, "expected /api/v1/metrics/health probe request"
+    assert all(req.startswith(b"GET /api/v1/metrics/health HTTP/1.") for req in requests)
+    assert all(b"X-API-Key: test-admin-key" in req or b"x-api-key: test-admin-key" in req for req in requests)
+
+
+_RETRY_HARNESS = '''
+kubectl() {
+    if [[ "$1" == exec ]]; then return 0; fi
+    if [[ "$1" == port-forward ]]; then sleep 10; return 0; fi
+    return 126
+}
+curl() {
+    local count=0
+    [[ ! -f "$TEST_ATTEMPTS" ]] || read -r count < "$TEST_ATTEMPTS"
+    count=$((count + 1)); echo "$count" > "$TEST_ATTEMPTS"
+    if ((count == 1)); then printf "000"; return 7; fi
+    printf "200"; return 0
+}
+date() {
+    local count=0
+    [[ ! -f "$TEST_CLOCK" ]] || read -r count < "$TEST_CLOCK"
+    echo $((count + 1)) > "$TEST_CLOCK"
+    if ((count < 2)); then echo 0; else echo 2; fi
+}
+sleep() { :; }
+monitor_canary_metrics
+'''
+
+
+def test_canary_retries_after_curl_connection_failure(tmp_path):
+    attempts_file = tmp_path / "attempts"
+    env = os.environ | {
+        "TEST_CLOCK": str(tmp_path / "clock"), "TEST_ATTEMPTS": str(attempts_file),
+        "PROMOTION_DELAY": "1", "ADMIN_API_KEY": "test-admin-key", "CANARY_PROBE_LOCAL_PORT": "19999",
+    }
+    result = subprocess.run(
+        ["bash", "-c", _load_canary_script() + _RETRY_HARNESS, "probe-test", "test-image"],
+        env=env, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert int(attempts_file.read_text().strip()) >= 3

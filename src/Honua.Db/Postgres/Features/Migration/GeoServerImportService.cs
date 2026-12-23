@@ -23,7 +23,7 @@ namespace Honua.Db.Postgres.Features.Migration;
 internal sealed partial class GeoServerImportService : IGeoServerImportService
 {
     private const int PostgresIdentifierMaxLength = 63;
-    private const int FeatureCopyTargetHashByteLength = 4;
+    private const int FeatureCopyTargetHashByteLength = 8;
 
     private readonly GeoServerRestClient _restClient;
     private readonly IDatabaseConnectionProvider _connectionProvider;

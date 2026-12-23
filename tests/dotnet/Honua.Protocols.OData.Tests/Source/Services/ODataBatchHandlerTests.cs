@@ -38,7 +38,7 @@ using Honua.TestKit.Helpers;
 
 namespace Honua.Server.Tests.Features.Protocols.OData.Services;
 
-public sealed class ODataBatchHandlerTests
+public sealed partial class ODataBatchHandlerTests
 {
     [UnitTest]
     public async Task ProcessBatchAsync_WithAtomicCreate_ReadsPersistedFeatureForResponse()

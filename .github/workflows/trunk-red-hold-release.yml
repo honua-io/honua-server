@@ -50,13 +50,18 @@ jobs:
                   && run.head_repository?.full_name === `${context.repo.owner}/${context.repo.repo}`
                   && run.path === '.github/workflows/ci.yml'
                   && ['schedule', 'workflow_dispatch'].includes(run.event)
-                  && (run.display_title.startsWith('CI full') || run.display_title.startsWith('CI routed '));
+                  && ((run.display_title || '').startsWith('CI full') || (run.display_title || '').startsWith('CI routed '));
                 // A newer full or routed run that went red keeps the holds this older green run would lift.
+                const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
                 const { data: recent } = await github.rest.actions.listWorkflowRuns({
                   ...context.repo, workflow_id: 'ci.yml', branch: 'trunk', status: 'completed', per_page: 50 });
-                const newest = recent.workflow_runs.find(candidate =>
-                  (candidate.display_title.startsWith('CI full') || candidate.display_title.startsWith('CI routed '))
-                  && ['success', 'failure', 'timed_out'].includes(candidate.conclusion));
+                const newest = recent.workflow_runs.find(candidate => {
+                  const title = candidate.display_title || '';
+                  return candidate.head_repository?.full_name === repoFullName
+                    && ['schedule', 'workflow_dispatch'].includes(candidate.event)
+                    && (title.startsWith('CI full') || title.startsWith('CI routed '))
+                    && ['success', 'failure', 'timed_out'].includes(candidate.conclusion);
+                });
                 const newestIsGreen = !newest || newest.id === run.id || newest.conclusion === 'success';
                 const release = fullTrunkRun && newestIsGreen;
                 core.info(`${run.html_url} concluded ${run.conclusion}; ${release ? 'releasing holds' : 'holds stay'}.`);
@@ -109,16 +114,25 @@ jobs:
         with:
           github-token: ${{ steps.bot.outputs.token }}
           script: |
+            const verdicts = ['success', 'failure', 'timed_out'];
+            const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
+            const checks = [['ci.yml', ['CI full', 'CI routed ']]];
             if (process.env.CLIENT_INTEROP_BLOCKS_TRUNK === 'true') {
-              const verdicts = ['success', 'failure', 'timed_out'];
-              for (const [workflow_id, title] of [['ci.yml', 'CI full'], ['client-interop-nightly.yml', 'Real-Client Interop full']]) {
-                const { data } = await github.rest.actions.listWorkflowRuns({
-                  ...context.repo, workflow_id, branch: 'trunk', status: 'completed', per_page: 50 });
-                const newest = data.workflow_runs.find(run => run.display_title.startsWith(title) && verdicts.includes(run.conclusion));
-                if (newest && newest.conclusion !== 'success') {
-                  core.info(`Holds stay: ${newest.html_url} concluded ${newest.conclusion}.`);
-                  return;
-                }
+              checks.push(['client-interop-nightly.yml', ['Real-Client Interop full']]);
+            }
+            for (const [workflow_id, titles] of checks) {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                ...context.repo, workflow_id, branch: 'trunk', status: 'completed', per_page: 50 });
+              const newest = data.workflow_runs.find(run => {
+                const title = run.display_title || '';
+                return run.head_repository?.full_name === repoFullName
+                  && ['schedule', 'workflow_dispatch'].includes(run.event)
+                  && titles.some(prefix => title.startsWith(prefix))
+                  && verdicts.includes(run.conclusion);
+              });
+              if (newest && newest.conclusion !== 'success') {
+                core.info(`Holds stay: ${newest.html_url} concluded ${newest.conclusion}.`);
+                return;
               }
             }
             const held = await github.paginate(github.rest.issues.listForRepo, {

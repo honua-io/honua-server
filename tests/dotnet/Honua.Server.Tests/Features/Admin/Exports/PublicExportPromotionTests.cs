@@ -20,7 +20,7 @@ using Microsoft.AspNetCore.Routing.Patterns;
 namespace Honua.Server.Tests.Features.Admin.Exports;
 
 [Collection("Unit")]
-public sealed class PublicExportPromotionTests
+public sealed partial class PublicExportPromotionTests
 {
     [UnitTest]
     public void CacheControl_PublicImmutable_UsesOneYearImmutableHeader()

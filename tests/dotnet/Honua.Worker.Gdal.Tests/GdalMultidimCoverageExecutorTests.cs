@@ -55,7 +55,7 @@ public sealed class GdalMultidimCoverageExecutorTests
         runner.Invocations.Should().Contain(i => i.Tool == "gdalinfo");
         var convert = runner.Invocations.Should().ContainSingle(i => i.Tool == "gdalmdimtranslate").Subject;
         convert.Arguments.Should().ContainInOrder(
-            "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", "/vsis3/honua-cubes/maui/sst.nc", "/vsis3/honua-cubes/maui/sst.zarr");
+            "--overwrite", "-of", "Zarr", "-co", "ARRAY:COMPRESS=ZLIB", "/vsis3/honua-cubes/maui/sst.nc", "/vsis3/honua-cubes/maui/sst.zarr");
 
         context.Artifacts.Should().ContainSingle()
             .Which.Should().StartWith("data:application/json");

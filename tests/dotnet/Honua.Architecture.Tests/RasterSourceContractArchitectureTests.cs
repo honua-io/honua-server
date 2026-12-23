@@ -41,6 +41,7 @@ public sealed class RasterSourceContractArchitectureTests
                 typeof(RasterSourceDescriptor).Namespace,
                 StringComparison.Ordinal))
             .ToArray();
+        contractTypes.Should().NotBeEmpty("raster source contract namespace must contain descriptor types");
 
         var leakedTypes = contractTypes
             .SelectMany(type => type.GetProperties().Select(property => property.PropertyType))

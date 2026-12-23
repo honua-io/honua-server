@@ -15,6 +15,15 @@ internal interface IPublicPublicationDestination
 
     Task<Uri> PutRootCatalogAsync(Stream content, CancellationToken cancellationToken);
 
+    Task<string?> ReadRootCatalogETagAsync(CancellationToken cancellationToken)
+        => Task.FromResult<string?>(null);
+
+    async Task<bool> PutRootCatalogIfMatchAsync(Stream content, string? expectedETag, CancellationToken cancellationToken)
+    {
+        await PutRootCatalogAsync(content, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
     // Idempotent at the origin: an already absent artifact succeeds; inability to confirm deletion fails.
     // CDN invalidation is a separate caller responsibility.
     Task DeleteAsync(PublicPublicationArtifactKey key, CancellationToken cancellationToken);

@@ -29,8 +29,17 @@ internal sealed class FeatureMutationValidator
         ValidationExtensions.AttributeValidationMode mode,
         bool isUpdate = false)
     {
-        return resource.ValidateAttributesV2(attributes, mode, isUpdate);
+        return isUpdate
+            ? resource.ValidateUpdateAttributesV2(attributes, mode)
+            : resource.ValidateAttributesV2(attributes, mode);
     }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "Kept as an instance method for the validator service API.")]
+    public ValidationResult<ImmutableDictionary<string, object?>> ValidateUpdate(
+        MetadataV2Object resource,
+        AttributeUpdate update,
+        ValidationExtensions.AttributeValidationMode mode)
+        => resource.ValidateUpdateV2(update, mode);
 
     public Task<GeometryMutationResult> ValidateGeometryAsync(
         MetadataV2Object resource,
@@ -275,17 +284,42 @@ internal static class MetadataV2AttributeValidation
     public static ValidationResult<ImmutableDictionary<string, object?>> ValidateAttributesV2(
         this MetadataV2Object resource,
         IReadOnlyDictionary<string, object?>? attributes,
-        ValidationExtensions.AttributeValidationMode mode = ValidationExtensions.AttributeValidationMode.Strict,
-        bool isUpdate = false)
-    {
-        var options = new AttributeValidationOptions(
+        ValidationExtensions.AttributeValidationMode mode = ValidationExtensions.AttributeValidationMode.Strict)
+        => FeatureAttributeValidator.Validate(
+            resource,
+            attributes,
+            CreateOptions(mode, AttributeMutationOperation.Insert));
+
+    public static ValidationResult<ImmutableDictionary<string, object?>> ValidateUpdateAttributesV2(
+        this MetadataV2Object resource,
+        IReadOnlyDictionary<string, object?>? attributes,
+        ValidationExtensions.AttributeValidationMode mode = ValidationExtensions.AttributeValidationMode.Strict)
+        => FeatureAttributeValidator.Validate(
+            resource,
+            attributes,
+            CreateOptions(mode, AttributeMutationOperation.Update));
+
+    public static ValidationResult<ImmutableDictionary<string, object?>> ValidateUpdateV2(
+        this MetadataV2Object resource,
+        AttributeUpdate update,
+        ValidationExtensions.AttributeValidationMode mode)
+        => FeatureAttributeValidator.Validate(
+            resource,
+            update.Submitted,
+            CreateOptions(mode, AttributeMutationOperation.Update) with
+            {
+                SubtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, update),
+            });
+
+    private static AttributeValidationOptions CreateOptions(
+        ValidationExtensions.AttributeValidationMode mode,
+        AttributeMutationOperation operation)
+        => new(
             mode == ValidationExtensions.AttributeValidationMode.GeoServices
                 ? AttributeValidationProfile.GeoServices : AttributeValidationProfile.Strict,
-            isUpdate ? AttributeMutationOperation.Update : AttributeMutationOperation.Insert,
+            operation,
             // JSON and GeoServices clients have no exact wire type. gRPC stays strict.
             mode == ValidationExtensions.AttributeValidationMode.Strict
                 ? ExactValueCoercion.None
                 : ExactValueCoercion.CanonicalText);
-        return FeatureAttributeValidator.Validate(resource, attributes, options);
-    }
 }

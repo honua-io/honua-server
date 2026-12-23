@@ -304,7 +304,10 @@ test('a green full run on trunk releases every held pull request through the bot
         assert.equal(request.labels, 'trunk-red-hold');
         return [{ number: 7, pull_request: {} }, { number: 8 }, { number: 9, pull_request: {} }];
       },
-      rest: { issues: { listForRepo() {}, async removeLabel({ issue_number, name }) { removed.push([issue_number, name]); } } },
+      rest: {
+        actions: { async listWorkflowRuns() { return { data: { workflow_runs: [] } }; } },
+        issues: { listForRepo() {}, async removeLabel({ issue_number, name }) { removed.push([issue_number, name]); } },
+      },
     },
   });
   assert.deepEqual(removed, [[7, 'trunk-red-hold'], [9, 'trunk-red-hold']]);
@@ -357,4 +360,49 @@ test('a dispatched run that is red, affected, off trunk or superseded by a red r
   assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerRedFullRun]), 'false');
   const newerCancelledRun = { ...newerRedFullRun, conclusion: 'cancelled' };
   assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerCancelledRun]), 'true');
+  const newerForeignRepoRun = { ...newerRedFullRun, head_repository: { full_name: 'other/fork' } };
+  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerForeignRepoRun]), 'true');
+  const newerPushEventRun = { ...newerRedFullRun, event: 'push' };
+  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerPushEventRun]), 'true');
+});
+
+async function releaseScriptRemoved(clientInteropBlocks, runsByWorkflow) {
+  const release = fs.readFileSync('.github/workflows/trunk-red-hold-release.yml', 'utf8');
+  const releaseScript = release.split('          script: |\n').at(-1).replace(/^            /gm, '');
+  const removed = [];
+  const summary = { addRaw() { return this; }, async write() {} };
+  await vm.runInNewContext(`(async () => {${releaseScript}})()`, {
+    context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
+    core: { info() {}, summary },
+    process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: clientInteropBlocks, GREEN_RUN_URL: 'https://runs/9' } },
+    github: {
+      async paginate(method, request) {
+        assert.equal(request.labels, 'trunk-red-hold');
+        return [{ number: 7, pull_request: {} }];
+      },
+      rest: {
+        actions: {
+          async listWorkflowRuns({ workflow_id, branch, status }) {
+            assert.deepEqual([branch, status], ['trunk', 'completed']);
+            return { data: { workflow_runs: runsByWorkflow[workflow_id] || [] } };
+          },
+        },
+        issues: { listForRepo() {}, async removeLabel({ issue_number, name }) { removed.push([issue_number, name]); } },
+      },
+    },
+  });
+  return removed;
+}
+
+test('release holds stay when a newer CI routed or CI full run failed even without CLIENT_INTEROP_BLOCKS_TRUNK', async () => {
+  const routedRed = {
+    id: 99, status: 'completed', conclusion: 'failure', head_branch: 'trunk', event: 'workflow_dispatch',
+    head_repository: { full_name: 'honua-io/honua-server' }, display_title: 'CI routed abc', html_url: 'https://runs/99',
+  };
+  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [routedRed] }), []);
+  assert.deepEqual(await releaseScriptRemoved('true', { 'ci.yml': [routedRed] }), []);
+  const foreignRed = { ...routedRed, head_repository: { full_name: 'fork/honua-server' } };
+  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [foreignRed] }), [[7, 'trunk-red-hold']]);
+  const nonDispatchRed = { ...routedRed, event: 'push' };
+  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [nonDispatchRed] }), [[7, 'trunk-red-hold']]);
 });

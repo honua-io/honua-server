@@ -5,6 +5,9 @@
 using Amazon.CloudWatch;
 using Amazon.CloudWatch.Model;
 using FluentAssertions;
+using Honua.Alerts;
+using Honua.Core.Features.Alerts.Abstractions;
+using Honua.Core.Features.Alerts.Domain;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using NSubstitute;
@@ -35,6 +38,42 @@ public sealed class OpsHeartbeatPublisherTests
         dimension.Name.Should().Be("StackName");
         dimension.Value.Should().Be("test-stack");
         await client.Received(1).PutMetricDataAsync(Arg.Any<PutMetricDataRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task PublishAsync_WithAlertDeliveryTracker_EmitsBoundedDegradedAndUnhealthyCounts()
+    {
+        var client = Substitute.For<IAmazonCloudWatch>();
+        PutMetricDataRequest? observed = null;
+        client.PutMetricDataAsync(Arg.Do<PutMetricDataRequest>(request => observed = request), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new PutMetricDataResponse()));
+
+        var tracker = new AlertDeliveryOutcomeTracker(windowSize: 10, unhealthyThreshold: 3);
+        var now = new DateTimeOffset(2026, 12, 23, 4, 0, 0, TimeSpan.Zero);
+        tracker.RecordFailure(AlertChannelType.AwsSns, now, "timeout");
+        tracker.RecordFailure(AlertChannelType.AwsSqs, now, "500");
+        tracker.RecordFailure(AlertChannelType.AwsSqs, now.AddSeconds(1), "500");
+        tracker.RecordFailure(AlertChannelType.AwsSqs, now.AddSeconds(2), "500");
+        tracker.RecordSuccess(AlertChannelType.Webhook, now);
+
+        using var publisher = new AwsOpsHeartbeatPublisher(client, tracker);
+        await publisher.PublishAsync("test-stack", CancellationToken.None);
+
+        observed.Should().NotBeNull();
+        observed!.Namespace.Should().Be("Honua/Operations");
+        var byName = observed.MetricData.ToDictionary(static m => m.MetricName, StringComparer.Ordinal);
+        byName["Heartbeat"].Value.Should().Be(1);
+        byName["AlertDeliveryDegradedChannels"].Value.Should().Be(1);
+        byName["AlertDeliveryUnhealthyChannels"].Value.Should().Be(1);
+        byName["AlertDeliveryRecentFailures"].Value.Should().Be(4);
+        byName.Values.Should().AllSatisfy(metric =>
+        {
+            metric.Unit.Should().Be(StandardUnit.Count);
+            var dim = metric.Dimensions.Should().ContainSingle().Subject;
+            dim.Name.Should().Be("StackName");
+            dim.Value.Should().Be("test-stack");
+        });
     }
 }
 #endif

@@ -64,7 +64,12 @@ public sealed partial class TestSchemaCopyGuardTests
     private static IEnumerable<(string Path, int Line)> Declarations()
     {
         var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        foreach (var file in ScannedRoots.SelectMany(scannedRoot => EnumerateScannedFiles(Path.Join(root, scannedRoot))))
+        var files = ScannedRoots
+            .SelectMany(scannedRoot => EnumerateScannedFiles(Path.Join(root, scannedRoot)))
+            .ToArray();
+        files.Should().NotBeEmpty("schema-copy scan must inspect at least one file under tests or docker");
+
+        foreach (var file in files)
         {
             var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
             var lines = File.ReadAllLines(file);

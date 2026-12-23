@@ -11,6 +11,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.ObjectStorage;
 using Honua.Import.FileImport.Durable;
 using Honua.TestKit.Attributes;
@@ -193,6 +194,76 @@ public sealed class FileImportJobExecutorCleanupTests
         storage.Deletes.Should().BeEmpty();
     }
 
+    [UnitTest]
+    public async Task EveryAttempt_SharesTheJobsIdentitySoItsRowsAreAppendedOnce()
+    {
+        ImportRequest? imported = null;
+        var importer = new ScriptedImporter((request, _) =>
+        {
+            imported = request;
+            return Task.FromResult(ImportResult.CreateSuccess("roads", SupportedFileFormat.GeoPackage, 1));
+        });
+
+        await ExecuteAsync(new(new RecordingStorage(), importer, 1) { Request = StagedUpload });
+
+        imported!.AppendOnceId.Should().Be("job-1");
+    }
+
+    [UnitTest]
+    public async Task StagedUpload_IsDeletedOnlyAfterTheResultIsRecorded()
+    {
+        var progress = new MemoryProgress();
+        ImportStatus? statusAtDelete = null;
+        var storage = new RecordingStorage { OnDelete = () => statusAtDelete = (progress.Last as ImportProgress)?.Status };
+        var importer = new ScriptedImporter((_, _) => Task.FromResult(ImportResult.CreateSuccess("roads", SupportedFileFormat.GeoPackage, 1)));
+
+        await ExecuteAsync(new(storage, importer, 1) { Request = StagedUpload, Progress = progress });
+
+        statusAtDelete.Should().Be(ImportStatus.Completed, "a retry can only read the upload while its staged copy exists");
+        storage.Deletes.Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public async Task RetryAfterTheResultWasRecorded_CompletesTheJobWithoutImportingAgain()
+    {
+        var progress = new MemoryProgress();
+        var imports = 0;
+        var importer = new ScriptedImporter((_, _) =>
+        {
+            imports++;
+            return Task.FromResult(ImportResult.CreateSuccess(
+                "roads", SupportedFileFormat.GeoPackage, 3, physicalTableName: "imp_roads", schema: "imports"));
+        });
+        await ExecuteAsync(new(new RecordingStorage(), importer, 1) { Request = StagedUpload, Progress = progress });
+
+        var storage = new RecordingStorage();
+        var retried = await ExecuteAsync(new(storage, importer, 1) { Request = StagedUpload, Progress = progress });
+
+        imports.Should().Be(1);
+        retried.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        retried.CompletedWithCommittedEffects.Should().BeTrue();
+        ((ImportProgress)progress.Last!).PhysicalTableName.Should().Be("imp_roads");
+        storage.Deletes.Should().ContainSingle("the earlier attempt may have stopped before it deleted the staged copy");
+    }
+
+    [UnitTest]
+    public async Task StagedUpload_IsDeletedWhenTheLicenseExpiresBecauseTheJobIsNotTriedAgain()
+    {
+        using var expired = new CancellationTokenSource();
+        var storage = new RecordingStorage();
+        var importer = new ScriptedImporter(async (_, token) =>
+        {
+            await expired.CancelAsync();
+            token.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("The import token was not cancelled.");
+        });
+
+        var result = await ExecuteAsync(new(storage, importer, 1) { Request = StagedUpload, LicensePolicy = new ExpiringLicense(expired.Token) });
+
+        result.IsRetryable.Should().BeFalse();
+        storage.Deletes.Should().ContainSingle();
+    }
+
     private static readonly ImportRequest StagedUpload = new()
     {
         CloudFileId = "upload-copy",
@@ -208,13 +279,24 @@ public sealed class FileImportJobExecutorCleanupTests
         public CancellationToken CancellationToken { get; init; }
 
         public ImportRequest? Request { get; init; }
+
+        public ILicenseOperationPolicy? LicensePolicy { get; init; }
+    }
+
+    private sealed class ExpiringLicense(CancellationToken expired) : ILicenseOperationPolicy
+    {
+        public bool IsBlocked => expired.IsCancellationRequested;
+
+        public bool InGracePeriod => false;
+
+        public DateTimeOffset? GraceDeadline => null;
+
+        public CancellationToken OperationCancellation => expired;
     }
 
     private static Task<JobExecutionResult> ExecuteAsync(Execution execution)
     {
         var (storage, importer, fileSize) = execution;
-        var progress = execution.Progress;
-        var cancellationToken = execution.CancellationToken;
         var request = execution.Request ?? new ImportRequest
         {
             ObjectStoreUri = "s3://bucket/layers/roads.gpkg",
@@ -246,9 +328,10 @@ public sealed class FileImportJobExecutorCleanupTests
         storage.Scope = scope;
         var executor = new FileImportJobExecutor(
             new SingleScopeFactory(scope),
-            progress ?? new MemoryProgress(),
-            NullLogger<FileImportJobExecutor>.Instance);
-        return executor.ExecuteAsync(job, new RecordingContext("job-1"), cancellationToken);
+            execution.Progress ?? new MemoryProgress(),
+            NullLogger<FileImportJobExecutor>.Instance,
+            licensePolicy: execution.LicensePolicy);
+        return executor.ExecuteAsync(job, new RecordingContext("job-1"), execution.CancellationToken);
     }
 
     private sealed class ScriptedImporter(
@@ -412,6 +495,8 @@ public sealed class FileImportJobExecutorCleanupTests
 
         public ProbeScope? Scope { get; set; }
 
+        public Action? OnDelete { get; init; }
+
         public CloudStorageProvider Provider => CloudStorageProvider.AwsS3;
 
         public Task<UploadResult> UploadAsync(FileUploadRequest request, CancellationToken cancellationToken = default)
@@ -449,6 +534,7 @@ public sealed class FileImportJobExecutorCleanupTests
 
         public Task<bool> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
         {
+            OnDelete?.Invoke();
             Deletes.Add((fileId, cancellationToken));
             DeletedWhileScopeAlive = Scope is { Disposed: false };
             return Task.FromResult(true);

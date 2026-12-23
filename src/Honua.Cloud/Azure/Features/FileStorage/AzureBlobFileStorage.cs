@@ -299,22 +299,14 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
             return false;
         }
 
-        try
+        var blobClient = _containerClient.GetBlobClient(fileId);
+        var deleted = await blobClient.DeleteIfExistsAsync(cancellationToken: cancellationToken);
+        if (deleted.Value)
         {
-            var blobClient = _containerClient.GetBlobClient(fileId);
-            var deleted = await blobClient.DeleteIfExistsAsync(cancellationToken: cancellationToken);
-            if (deleted.Value)
-            {
-                FileStorageLog.FileDeleted(Logger, fileId);
-            }
+            FileStorageLog.FileDeleted(Logger, fileId);
+        }
 
-            return deleted.Value;
-        }
-        catch (RequestFailedException ex)
-        {
-            FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
-            return false;
-        }
+        return deleted.Value;
     }
 
     public override async Task<bool> DeleteIfMatchAsync(
@@ -594,5 +586,18 @@ internal sealed class AzureBlobFileStorage : CloudFileStorageBase
         }
 
         return deletedCount;
+    }
+
+    protected override async Task<bool> DeleteBatchFileAsync(string fileId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await DeleteAsync(fileId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RequestFailedException ex)
+        {
+            FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
+            return false;
+        }
     }
 }

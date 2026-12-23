@@ -86,8 +86,15 @@ internal sealed partial class MetadataReleaseControlService(
             MetadataRelease = release
         };
 
-        var created = await _workflowStore!.TryCreateAsync(operation, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (!created)
+        var created = await TryReuseLegacyAsync(
+            new LegacyLookup(normalizedIdempotencyKey, root, requestFingerprint), cancellationToken).ConfigureAwait(false);
+        if (created is not null)
+        {
+            return created;
+        }
+
+        var inserted = await _workflowStore!.TryCreateAsync(operation, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!inserted)
         {
             var existing = await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
             if (existing != null)
@@ -105,6 +112,34 @@ internal sealed partial class MetadataReleaseControlService(
         }
 
         return operation;
+    }
+
+    private readonly record struct LegacyLookup(string? IdempotencyKey, string? RootProvisioningOperationId, string RequestFingerprint);
+
+    private async Task<WorkflowOperationRecord?> TryReuseLegacyAsync(
+        LegacyLookup lookup,
+        CancellationToken cancellationToken)
+    {
+        if (lookup.IdempotencyKey is null)
+        {
+            return null;
+        }
+
+        var legacyId = CreateLegacyOperationId("metadata-release", lookup.IdempotencyKey);
+        if (legacyId is null)
+        {
+            return null;
+        }
+
+        var legacy = await _workflowStore!.GetAsync(legacyId, cancellationToken).ConfigureAwait(false);
+        if (legacy is null)
+        {
+            return null;
+        }
+
+        RootProvisioningOperationIds.RejectRelabel(legacy.RootProvisioningOperationId, lookup.RootProvisioningOperationId);
+        EnsureMatchingIdempotentRequest(legacy, lookup.IdempotencyKey, lookup.RequestFingerprint);
+        return legacy;
     }
 
     private static void EnsureMatchingIdempotentRequest(
@@ -183,6 +218,12 @@ internal sealed partial class MetadataReleaseControlService(
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(normalizedKey));
         var hash = Convert.ToHexStringLower(hashBytes.AsSpan(0, 6));
         return $"{prefix}-{slug}-{hash}";
+    }
+
+    internal static string? CreateLegacyOperationId(string prefix, string key)
+    {
+        var slug = NormalizeOperationIdSlug(key.Trim());
+        return slug is null ? null : $"{prefix}-{slug}";
     }
 
     private static string? NormalizeOperationIdSlug(string value)

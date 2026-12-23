@@ -67,9 +67,10 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
 
         long written = 0;
         long rejected = 0;
+        string? stagedReference;
         try
         {
-            await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
+            stagedReference = await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
                 new GeoJsonFeatureCollectionWriteRequest
                 {
                     ResolvedPath = resolvedPath,
@@ -87,6 +88,8 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
                         {
                             written++;
                         }
+
+                        return concrete;
                     },
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -102,8 +105,14 @@ internal sealed partial class GeoJsonFileSinkExecutor : IProcessExecutor
         await context.RecordCommittedEffectAsync(
             SinkResultArtifact.Build(HandledProcessId,
                 ("path", Path.GetRelativePath(outputRoot, resolvedPath)),
-                ("requestedPath", path), ("attempt", job.AttemptCount), ("committed", true), ("featuresWritten", written), ("featuresRejected", rejected)),
+                ("requestedPath", path), ("attempt", job.AttemptCount), ("committed", true),
+                ("staged", stagedReference is not null), ("featuresWritten", written), ("featuresRejected", rejected)),
             CancellationToken.None).ConfigureAwait(false);
+        if (stagedReference is not null)
+        {
+            await context.RecordCommittedEffectAsync(stagedReference, CancellationToken.None).ConfigureAwait(false);
+        }
+
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };

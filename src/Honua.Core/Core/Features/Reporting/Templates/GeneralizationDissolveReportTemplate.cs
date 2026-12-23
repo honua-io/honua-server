@@ -28,13 +28,15 @@ internal sealed class GeneralizationDissolveReportTemplate : IAnalysisReportTemp
         var inputCount = TemplateBuildHelpers.TryGetMetadataDouble(package, "inputFeatureCount");
         var outputCount = TemplateBuildHelpers.TryGetMetadataDouble(package, "outputFeatureCount");
         var groupByFields = TemplateBuildHelpers.FirstArtifactMetadata(package, "groupByFields");
-        var dissolved = TemplateBuildHelpers.FirstArtifactMetadata(package, "dissolve") ?? "true";
+        var dissolved = TemplateBuildHelpers.FirstArtifactMetadata(package, "dissolve");
 
         sections.Add(new HeadingSection { Text = "Dissolve Parameters", Level = 2 });
         sections.Add(new KeyMetricSection
         {
             Label = "Geometry union",
-            Value = bool.TryParse(dissolved, out var dissolvedFlag) && dissolvedFlag ? "Enabled" : "Disabled"
+            Value = bool.TryParse(dissolved, out var dissolvedFlag)
+                ? (dissolvedFlag ? "Enabled" : "Disabled")
+                : "Not recorded"
         });
 
         if (!string.IsNullOrEmpty(groupByFields))
@@ -66,8 +68,7 @@ internal sealed class GeneralizationDissolveReportTemplate : IAnalysisReportTemp
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(inputCount, outputCount, groupByFields),
-            LlmHint = "Summarize the dissolve operation, the grouping fields, and the reduction in feature count."
+            DeterministicText = BuildDeterministicSummary(inputCount, outputCount, groupByFields)
         };
 
         return new AnalysisReportDraft

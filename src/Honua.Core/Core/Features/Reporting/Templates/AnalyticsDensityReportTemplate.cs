@@ -26,7 +26,7 @@ internal sealed class AnalyticsDensityReportTemplate : IAnalysisReportTemplate
         var sections = new List<AnalysisReportSection>();
         sections.AddRange(TemplateBuildHelpers.BuildHeader(package));
 
-        var mode = TemplateBuildHelpers.FirstArtifactMetadata(package, "mode") ?? "hex";
+        var mode = TemplateBuildHelpers.FirstArtifactMetadata(package, "mode") ?? "Not recorded";
         var cellSize = TemplateBuildHelpers.TryGetMetadataDouble(package, "cellSizeMeters")
             ?? TemplateBuildHelpers.TryGetMetadataDouble(package, "cellSize");
         var binCount = TemplateBuildHelpers.TryGetMetadataDouble(package, "binCount");
@@ -102,8 +102,7 @@ internal sealed class AnalyticsDensityReportTemplate : IAnalysisReportTemplate
         {
             SlotId = "summary",
             Heading = "Summary",
-            DeterministicText = BuildDeterministicSummary(mode, cellSize, binCount, maxBinValue),
-            LlmHint = "Describe the density binning result, the bin mode and cell size, and call out any concentration patterns the top bins reveal."
+            DeterministicText = BuildDeterministicSummary(mode, cellSize, binCount, maxBinValue)
         };
 
         return new AnalysisReportDraft

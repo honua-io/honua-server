@@ -44,7 +44,7 @@ def main() -> None:
     )
     require(
         source,
-        'tag="${{ needs.release-context.outputs.tag_prefix }}-${{ github.event.inputs.release_id }}-${short}"',
+        'tag="${TAG_PREFIX}-${RELEASE_ID}-${short}"',
         "image tags must consume the classified channel",
     )
 

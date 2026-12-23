@@ -59,6 +59,9 @@ internal static class ScenePublishHelper
         return baseName + suffix;
     }
 
+    internal static SceneExtent ToExtent(double[] boundsDegrees, double minHeightMeters, double maxHeightMeters)
+        => new(boundsDegrees[0], boundsDegrees[1], boundsDegrees[2], boundsDegrees[3], minHeightMeters, maxHeightMeters);
+
     internal static void ValidateCommonOptions(
         string displayName,
         string? tilesetFileName,
@@ -130,14 +133,15 @@ internal static class ScenePublishHelper
         ScenePublishCommitContext commit,
         CancellationToken cancellationToken)
     {
-        var newDatasetId = Guid.NewGuid();
         var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
-            commit.Storage, commit.StagingDirectory, commit.SceneId, cancellationToken, newDatasetId).ConfigureAwait(false);
+            new SceneAssetUpload { Storage = commit.Storage, StagingDirectory = commit.StagingDirectory, OutputDirectory = commit.OutputDirectory, SceneId = commit.SceneId },
+            commit.Job,
+            cancellationToken).ConfigureAwait(false);
         if (storagePrefix is not null)
         {
             await SceneOutputGuard.RunAsync(() => SceneAssetHydration.WriteMarkerAsync(
                 commit.StagingDirectory,
-                SceneAssetHydration.BuildToken(newDatasetId, storagePrefix),
+                SceneAssetHydration.BuildToken(commit.Job.DatasetId, storagePrefix),
                 cancellationToken)).ConfigureAwait(false);
         }
 
@@ -146,7 +150,7 @@ internal static class ScenePublishHelper
         {
             var record = new SceneDatasetRecord
             {
-                DatasetId = newDatasetId,
+                DatasetId = commit.Job.DatasetId,
                 Id = commit.SceneId,
                 Name = commit.DisplayName,
                 Description = commit.Description,
@@ -252,22 +256,43 @@ internal static class ScenePublishHelper
     }
 }
 
-internal sealed record ScenePublishCommitContext(
-    ISceneRegistrationService? Registration,
-    ICloudFileStorage? Storage,
-    string SceneId,
-    string DisplayName,
-    string? Description,
-    string StagingDirectory,
-    string OutputDirectory,
-    string TilesetFileName,
-    SceneDatasetType DatasetType,
-    SceneExtent? Extent,
-    string Crs,
-    int CacheMaxAgeSeconds,
-    string? EditionGate,
-    bool RequiresAuth,
-    string CreatedBy,
-    Action<string>? OnOverwroteStaleFinalDir = null,
-    Action<Guid, bool>? OnRegistrationCompensated = null,
-    Action<Guid, Exception>? OnRegistrationCompensationFailed = null);
+internal sealed record ScenePublishCommitContext
+{
+    public required ISceneRegistrationService? Registration { get; init; }
+
+    public required ICloudFileStorage? Storage { get; init; }
+
+    public required SceneJobLease Job { get; init; }
+
+    public required string SceneId { get; init; }
+
+    public required string DisplayName { get; init; }
+
+    public required string? Description { get; init; }
+
+    public required string StagingDirectory { get; init; }
+
+    public required string OutputDirectory { get; init; }
+
+    public required string TilesetFileName { get; init; }
+
+    public required SceneDatasetType DatasetType { get; init; }
+
+    public required SceneExtent? Extent { get; init; }
+
+    public required string Crs { get; init; }
+
+    public required int CacheMaxAgeSeconds { get; init; }
+
+    public required string? EditionGate { get; init; }
+
+    public required bool RequiresAuth { get; init; }
+
+    public required string CreatedBy { get; init; }
+
+    public Action<string>? OnOverwroteStaleFinalDir { get; init; }
+
+    public Action<Guid, bool>? OnRegistrationCompensated { get; init; }
+
+    public Action<Guid, Exception>? OnRegistrationCompensationFailed { get; init; }
+}

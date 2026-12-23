@@ -212,7 +212,8 @@ public sealed class McpQueryBboxPostgresIntegrationTests(DatabaseFixtureAdapter 
             new FeatureStorageMapping("zones", SchemaName: _schema, PrimaryKeyColumn: "objectid",
                 GeometryColumn: "geom", StorageSrid: 4326),
             connection: null,
-            connectionEncryptionService: null);
+            connectionEncryptionService: null,
+            readSecurity: new(null, null, null, null));
     }
 
     private static async Task<JsonElement> CallQueryFeaturesAsync(

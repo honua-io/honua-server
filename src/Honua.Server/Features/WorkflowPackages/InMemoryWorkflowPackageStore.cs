@@ -194,6 +194,18 @@ internal sealed class InMemoryWorkflowPackageStore : IWorkflowPackageStore
         return Task.FromResult(publication);
     }
 
+    public Task<bool> TryUndoSavePublicationAsync(
+        WorkflowPublication saved,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(saved);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(
+            _publications.TryGetValue(saved.PublicationId, out var stored)
+            && stored.CreatedAt == saved.CreatedAt
+            && _publications.TryRemove(KeyValuePair.Create(saved.PublicationId, stored)));
+    }
+
     public Task<WorkflowPublication?> SetPublicationStatusAsync(
         string publicationId,
         WorkflowPublicationStatus status,

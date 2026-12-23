@@ -51,7 +51,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         await using var connectionOwner = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var database = new SessionDatabase(connection, transaction, cancellationToken);
+        var database = new PostgresCommandContext(connection, transaction, cancellationToken);
         var session = (await ReadSessionAsync(database, key, "FOR UPDATE").ConfigureAwait(false)).Session;
         if (session.State == AttachmentUploadState.Committed)
         {
@@ -91,7 +91,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         await using var connectionOwner = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var database = new SessionDatabase(connection, transaction, cancellationToken);
+        var database = new PostgresCommandContext(connection, transaction, cancellationToken);
         var session = (await ReadSessionAsync(database, context.Key, "FOR UPDATE").ConfigureAwait(false)).Session;
         if (session.State == AttachmentUploadState.Committed)
         {
@@ -121,7 +121,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         }
     }
 
-    private async Task ClearOrphanCleanupAsync(SessionDatabase database, Guid sessionId)
+    private async Task ClearOrphanCleanupAsync(PostgresCommandContext database, Guid sessionId)
     {
         await using var check = database.Command("SELECT to_regclass(@ledger) IS NOT NULL");
         check.Parameters.AddWithValue("ledger", _cleanupLedger);
@@ -273,7 +273,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
             request.ContentType, request.ExpectedSize, preparedStoragePath, string.Join(',', request.Keywords));
     }
 
-    private async Task SaveCommitReceiptAsync(SessionDatabase database, AttachmentUploadSessionKey key, Attachment attachment)
+    private async Task SaveCommitReceiptAsync(PostgresCommandContext database, AttachmentUploadSessionKey key, Attachment attachment)
     {
         await using var command = database.Command($"""
             UPDATE {_sessions} SET state = 'committed', committed_attachment = jsonb_build_object(
@@ -301,7 +301,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         await command.ExecuteNonQueryAsync(database.CancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<Attachment> ReadCommittedAttachmentAsync(SessionDatabase database, AttachmentUploadSessionKey key)
+    private async Task<Attachment> ReadCommittedAttachmentAsync(PostgresCommandContext database, AttachmentUploadSessionKey key)
     {
         await using var command = database.Command($"""
             SELECT (committed_attachment->>'id')::bigint, (committed_attachment->>'feature')::bigint,

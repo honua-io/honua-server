@@ -10,6 +10,7 @@ using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Queries.Filters.Cql2;
 using Honua.Infrastructure.Scene;
+using Honua.Server.Tests.Features.Infrastructure.Scene;
 using Honua.Server.Features.Styling.Sld;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -194,12 +195,12 @@ public sealed class ParserFuzzBoundaryTests
     }
 
     [UnitTest]
-    public async Task SceneTilesetArchiveImporter_ZipBombExceedingUncompressedCap_ThrowsValidationException()
+    public async Task SceneTilesetArchiveImporter_ZipBombExceedingEntryCap_ThrowsValidationException()
     {
         var importer = CreateSceneImporter();
         var repetitive = new string('A', 64 * 1024);
         var zipBytes = BuildZip(("tileset.json", $"{{\"asset\":{{\"version\":\"1.0\"}},\"pad\":\"{repetitive}\"}}"));
-        var tightLimits = new SceneTilesetArchiveImportOptions(MaxUncompressedBytes: 4096, MaxSingleEntryBytes: 4096);
+        var tightLimits = new SceneTilesetArchiveImportOptions(MaxSingleEntryBytes: 4096);
         var request = new SceneTilesetArchiveImportRequest(zipBytes, Limits: tightLimits);
 
         var act = () => importer.ImportAsync(request, CancellationToken.None);
@@ -212,7 +213,7 @@ public sealed class ParserFuzzBoundaryTests
         var env = Substitute.For<IHostEnvironment>();
         env.ContentRootPath.Returns(Path.GetTempPath());
         var options = Options.Create(new SceneGenerationServerOptions());
-        return new SceneTilesetArchiveImporter(env, options, NullLogger<SceneTilesetArchiveImporter>.Instance);
+        return new SceneTilesetArchiveImporter(env, options, NullLogger<SceneTilesetArchiveImporter>.Instance, SceneJobTestSupport.CreateBudget());
     }
 
     private static byte[] BuildZip(params (string Name, string Content)[] entries)

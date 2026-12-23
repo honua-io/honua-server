@@ -793,6 +793,7 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
 
         // Publish one event so the replay path advances the writer's replayCursor.
         const string serviceId = "test";
+        var clientLabel = $"fence-cursor-{Guid.NewGuid():N}";
         var stored = await _fixture.AppendChangeAsync(new FeatureChangeEventRequest
         {
             ServiceId = serviceId,
@@ -800,33 +801,19 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
             ObjectId = 1,
             Operation = "insert",
             Protocol = "rest",
-            RequestId = "req-fence-cursor-replay"
+            RequestId = $"req-fence-cursor-replay-{Guid.NewGuid():N}"
         });
 
         using var ws = await wsClient.ConnectAsync(
-            new Uri($"ws://localhost/api/v1/streaming/features?clientLabel=fence-cursor&cursor={FeatureStreamCursor.Format(stored.Cursor - 1)}"),
+            new Uri($"ws://localhost/api/v1/streaming/features?clientLabel={clientLabel}&cursor={FeatureStreamCursor.Format(stored.Cursor - 1)}"),
             cts.Token);
 
-        // Drain handshake plus the replayed event to confirm replayCursor is past stored.Cursor.
-        var sawReplayedEvent = false;
-        while (!sawReplayedEvent)
-        {
-            cts.Token.ThrowIfCancellationRequested();
-            var frame = await ReceiveWebSocketJsonAsync(ws, cts.Token);
-            if (frame.GetProperty("type").GetString() != "feature-change")
-            {
-                continue;
-            }
-
-            if (frame.TryGetProperty("serviceId", out var svc) && svc.GetString() == serviceId)
-            {
-                sawReplayedEvent = true;
-            }
-        }
+        // Drain handshake plus the exact replayed event to confirm replayCursor reached stored.Cursor.
+        await WaitForWebSocketCursorAsync(ws, new WebSocketCursorWait(stored.Cursor, serviceId), cts.Token);
 
         // Locate the session we connected with so we can stage a synthetic broadcast.
-        await WaitForSessionAsync(sessionManager, "fence-cursor", cts.Token);
-        var sessionInfo = sessionManager.GetSessions().Single(s => s.ClientLabel == "fence-cursor");
+        await WaitForSessionAsync(sessionManager, clientLabel, cts.Token);
+        var sessionInfo = sessionManager.GetSessions().Single(s => s.ClientLabel == clientLabel);
         sessionInfo.Transport.Should().Be("WebSocket");
 
         // Synthetic envelope: cursor 1 (<= replayCursor), unique eventId never
@@ -843,40 +830,64 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
             ObjectId = 9999,
             Operation = "insert",
             Protocol = "rest",
-            RequestId = "req-fence-stale"
+            RequestId = $"req-fence-stale-{Guid.NewGuid():N}"
         };
         sessionManager.Broadcast(FeatureStreamMessage.Data(staleEnvelope));
 
-        // The writer must drop the synthetic envelope at the cursor fence —
-        // wait briefly and confirm no feature-change frame for the stale id arrives.
-        var sawStale = false;
-        using var grace = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
-        grace.CancelAfter(TimeSpan.FromMilliseconds(750));
-        try
+        // Publish a fresh probe event after the stale broadcast; receiving the probe
+        // proves the writer processed past the queued stale envelope without emitting it.
+        var probe = await _fixture.AppendChangeAsync(new FeatureChangeEventRequest
         {
-            while (true)
-            {
-                var frame = await ReceiveWebSocketJsonAsync(ws, grace.Token);
-                if (frame.GetProperty("type").GetString() != "feature-change")
-                {
-                    continue;
-                }
+            ServiceId = serviceId,
+            LayerId = 0,
+            ObjectId = 2,
+            Operation = "insert",
+            Protocol = "rest",
+            RequestId = $"req-fence-probe-{Guid.NewGuid():N}"
+        });
 
-                if (frame.GetProperty("eventId").GetString() == staleEventId)
-                {
-                    sawStale = true;
-                }
-            }
-        }
-        catch (OperationCanceledException) when (grace.Token.IsCancellationRequested)
-        {
-            // Expected — no further frames in the grace window.
-        }
-
+        var sawStale = await WaitForWebSocketCursorAsync(
+            ws,
+            new WebSocketCursorWait(probe.Cursor, serviceId, staleEventId),
+            cts.Token);
         sawStale.Should().BeFalse(
             "the default-subscription cursor fence must drop queued frames whose cursor is at or below replayCursor");
 
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "test done", CancellationToken.None);
+    }
+
+    private sealed record WebSocketCursorWait(long TargetCursor, string ServiceId, string? UnexpectedEventId = null);
+
+    private static async Task<bool> WaitForWebSocketCursorAsync(
+        WebSocket webSocket,
+        WebSocketCursorWait wait,
+        CancellationToken cancellationToken)
+    {
+        var sawUnexpected = false;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var frame = await ReceiveWebSocketJsonAsync(webSocket, cancellationToken);
+            if (frame.GetProperty("type").GetString() != "feature-change")
+            {
+                continue;
+            }
+
+            if (wait.UnexpectedEventId is not null &&
+                frame.TryGetProperty("eventId", out var eventIdProp) &&
+                eventIdProp.GetString() == wait.UnexpectedEventId)
+            {
+                sawUnexpected = true;
+            }
+
+            if (frame.TryGetProperty("cursor", out var cursorProp) &&
+                cursorProp.GetInt64() == wait.TargetCursor &&
+                frame.TryGetProperty("serviceId", out var svc) &&
+                svc.GetString() == wait.ServiceId)
+            {
+                return sawUnexpected;
+            }
+        }
     }
 
     // Durable cross-node polling snapshots active control subscriptions and replays
