@@ -15,17 +15,17 @@ namespace Honua.Server.Tests.Features.StagedUploads;
 public sealed class StagedUploadOptionsValidatorTests
 {
     [UnitTest]
-    public void Validate_StagedSpaceSmallerThanOneFile_StopsStartup()
+    public async Task Validate_StagedSpaceSmallerThanOneFile_StopsStartup()
     {
-        ValidateAtStartup(maxStagedBytes: 8).Should().NotThrow();
-        ValidateAtStartup(maxStagedBytes: 7).Should().Throw<OptionsValidationException>().WithMessage("*MaxStagedBytes must be at least MaxFileBytes*");
+        await StartingWith(maxStagedBytes: 8).Should().NotThrowAsync();
+        (await StartingWith(maxStagedBytes: 7).Should().ThrowAsync<OptionsValidationException>()).WithMessage("*MaxStagedBytes must be at least MaxFileBytes*");
     }
 
     [UnitTest]
     public void Validate_NoOpenSessionAllowed_Fails()
         => new StagedUploadOptionsValidator().Validate(null, new StagedUploadOptions { MaxOpenSessions = 0 }).Failed.Should().BeTrue();
 
-    private static Action ValidateAtStartup(int maxStagedBytes)
+    private static Func<Task> StartingWith(int maxStagedBytes)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -33,6 +33,6 @@ public sealed class StagedUploadOptionsValidatorTests
             ["StagedUploads:MaxStagedBytes"] = maxStagedBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
         }).Build();
         var services = new ServiceCollection().AddStagedUploads(configuration).BuildServiceProvider();
-        return () => services.GetRequiredService<IStartupValidator>().Validate();
+        return () => services.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(CancellationToken.None);
     }
 }

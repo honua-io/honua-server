@@ -118,10 +118,10 @@ public sealed class StagedUploadMetricsTests : IAsyncLifetime
 
         public static Exposition Empty { get; } = new(string.Empty);
 
-        public double Increase(Exposition before, string series, params string[] labels)
+        public decimal Increase(Exposition before, string series, params string[] labels)
             => (Value(series, labels) ?? 0) - (before.Value(series, labels) ?? 0);
 
-        public double? Value(string series, params string[] labels)
+        public decimal? Value(string series, params string[] labels)
         {
             var values = _samples
                 .Where(sample => sample.StartsWith(series + "{", StringComparison.Ordinal) || sample.StartsWith(series + " ", StringComparison.Ordinal))
@@ -133,11 +133,11 @@ public sealed class StagedUploadMetricsTests : IAsyncLifetime
 
         public override string ToString() => string.Join('\n', _samples);
 
-        private static double ParseValue(string sample)
+        private static decimal ParseValue(string sample)
         {
             var afterLabels = sample[(sample.LastIndexOf('}') + 1)..];
             var fields = afterLabels.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            return double.Parse(fields[sample.Contains('}') ? 0 : 1], CultureInfo.InvariantCulture);
+            return decimal.Parse(fields[sample.Contains('}') ? 0 : 1], NumberStyles.Float, CultureInfo.InvariantCulture);
         }
     }
 }
