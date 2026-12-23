@@ -62,7 +62,8 @@ internal static partial class FeatureServerEndpoints
             ? SpatialReference.Create(srid.Value).ToSpatialReferenceInfo()
             : SpatialReference.WGS84.ToSpatialReferenceInfo();
         var serviceExtent = ResolveServiceExtentV2(publications, srid ?? SpatialReference.WGS84.Wkid);
-        var relationships = BuildServiceRelationshipResponseV2(publications, snapshot);
+        var relationships = ResolveServiceRelationships(publications, snapshot);
+        var hasUnambiguousRelationshipIds = relationships.Clashes.Count == 0;
         var described = PublishedMetadataProjection.ForServiceResource(snapshot.Graph, service);
 
         return new FeatureServerResponse
@@ -86,12 +87,15 @@ internal static partial class FeatureServerEndpoints
             SupportedQueryFormats = NormalizeSupportedQueryFormats(supportedFormats, supportsGeobufOutput),
             Capabilities = BuildServiceCapabilitiesV2(service, publications, supportsAttachmentUploads, offlineSyncEnabled),
             Fields = visibleFields,
-            SupportsRelationshipsResource = true,
-            Relationships = [.. relationships.Select(relationship => new ServiceRelationshipSummary
-            {
-                Id = relationship.Id,
-                Name = relationship.Name
-            })],
+            SupportsRelationshipsResource = hasUnambiguousRelationshipIds,
+            // Ambiguous ids withhold the whole list, never the layers: clients must still open the service.
+            Relationships = hasUnambiguousRelationshipIds
+                ? [.. relationships.Classes.Select(relationship => new ServiceRelationshipSummary
+                {
+                    Id = relationship.Id,
+                    Name = relationship.Name
+                })]
+                : null,
             ObjectIdField = objectIdField,
             SupportsAdvancedQueries = supportsAdvancedQueries,
             SupportsStatistics = supportsStatistics,
@@ -796,7 +800,7 @@ internal static partial class FeatureServerEndpoints
             // GeoServices REST clients expect a numeric relationship id; prefer the explicit protocol id on
             // the V2 relationship, else derive a stable integer from the relationship's
             // string id hash so it round-trips across requests.
-            Id = relationship.GeoServicesRelationshipId ?? StableStringHash(relationship.Id),
+            Id = EffectiveRelationshipId(relationship),
             Name = relationship.Name,
             RelatedTableId = relatedLayerId,
             Role = MapEsriRelationshipRole(relationship.Role),

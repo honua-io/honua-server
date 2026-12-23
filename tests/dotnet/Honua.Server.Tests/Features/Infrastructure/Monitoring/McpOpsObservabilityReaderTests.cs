@@ -3,8 +3,10 @@
 
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
@@ -14,6 +16,7 @@ using Honua.Core.Features.Observability.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
+using Honua.Server.Tests.Features.Protocols.Mcp;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Authorization;
@@ -128,6 +131,41 @@ public sealed class McpOpsObservabilityReaderTests
         var item = result.GetProperty("items").EnumerateArray().Should().ContainSingle().Subject;
         item.GetProperty("eventId").GetInt64().Should().Be(42);
         item.GetProperty("resourceRef").GetString().Should().Be("alert/42");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ListAlertEvents_OperationsNotificationWithoutRule_MatchesTheDeclaredOutputSchema()
+    {
+        var alertQuery = Substitute.For<IAlertEventQuery>();
+        alertQuery.ListAsync(Arg.Any<AlertEventFilter>(), Arg.Any<CancellationToken>())
+            .Returns(new AlertEventPage
+            {
+                Items =
+                [
+                    new AlertEventSummary
+                    {
+                        EventId = 43,
+                        RuleId = null,
+                        ServiceId = "operations",
+                        LayerId = 0,
+                        ObjectId = 0,
+                        TriggerType = AlertTriggerType.Enter,
+                        Severity = AlertSeverity.Warning,
+                        OccurredAt = DateTimeOffset.UnixEpoch,
+                        IncidentStatus = AlertIncidentStatus.Ongoing,
+                        IncidentDurationMs = 0,
+                        LifecycleStatus = AlertLifecycleStatus.Open,
+                    },
+                ],
+            });
+        using var services = CreateServices(alertQuery);
+        var reader = CreateReader(authorization: CreateAuthorization(AuthorizationResult.Success()), services: services);
+
+        var result = await reader.ListAlertEventsAsync(CreatePrincipal(), new McpAlertEventsArgument(), CancellationToken.None);
+
+        JsonSchemaShape.Violations(McpOpsObservabilitySchemas.AlertEventsOutputSchema, result).Should().BeEmpty();
+        result.GetProperty("items")[0].GetProperty("ruleId").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     [UnitTest]
