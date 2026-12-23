@@ -9,6 +9,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Honua.Server.Features.Admin;
 
@@ -190,7 +191,7 @@ internal static class LayerProtocolEndpoints
         }
     }
 
-    private static IResult MetadataConflictResult()
+    private static ProblemHttpResult MetadataConflictResult()
         => TypedResults.Problem(
             title: "Metadata conflict",
             detail: "Layer metadata changed concurrently. Reload and retry.",
