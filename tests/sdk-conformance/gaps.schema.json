@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Known conformance gaps",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "sdk": { "enum": ["dotnet", "python", "js", "mobile"] },
+          "scenario": { "type": "string", "minLength": 1 },
+          "transport": { "type": "string", "minLength": 1 },
+          "parameters": {
+            "description": "Limits the gap to combinations with these values. Without it the gap covers every combination.",
+            "type": "object",
+            "minProperties": 1
+          },
+          "ticket": { "type": "string", "pattern": "^https://github\\.com/honua-io/[a-z0-9.-]+/issues/[0-9]+$" },
+          "added": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "expires": {
+            "description": "The last day the gap counts, at most 30 days after added.",
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          }
+        },
+        "required": ["sdk", "scenario", "transport", "ticket", "added", "expires"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["gaps"],
+  "additionalProperties": false
+}

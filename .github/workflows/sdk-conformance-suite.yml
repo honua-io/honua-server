@@ -32,7 +32,7 @@ env:
 
 jobs:
   scenario-list:
-    name: Scenario list and fault proxy
+    name: Scenario list, fault proxy and result checker
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -50,6 +50,9 @@ jobs:
 
       - name: Test the fault proxy and the second origin
         run: python3 -m unittest discover -s tests/sdk-conformance -p test_faults.py -v
+
+      - name: Test the result checker and the gap list
+        run: python3 -m unittest discover -s tests/sdk-conformance -p test_check_results.py -v
 
   seed:
     name: Seed and answer key

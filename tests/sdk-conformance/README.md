@@ -13,6 +13,9 @@ Honua API.
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
 | `faults/proxy.py` | The fault proxy between a client and the server |
 | `faults/second_origin.py` | A second origin that records what it receives |
+| `check_results.py` | Decides whether an SDK's results are complete and green |
+| `results.schema.json` | The results file that every SDK runner writes |
+| `gaps.v1.json`, `gaps.schema.json` | The known gaps of all SDKs |
 | `test_*.py` | Checks on the list and the seed |
 
 The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier and stays separate.
@@ -172,6 +175,29 @@ Not covered:
   fault cases of R03, R11, R13 and R14 need an HTTP/2 proxy before they can run there.
 - **WebSocket.** An upgrade is answered with 501. W10 runs over server-sent events.
 - **A closed port.** `refuse` accepts the connection and resets it.
+
+## Results and known gaps
+
+A runner writes one file in the shape of `results.schema.json`, with one result for every combination of scenario,
+transport and parameter values. The file goes to a CI artifact and never into a repository.
+
+```json
+{"sdk": "python", "suiteVersion": "1.0.0", "results": [
+  {"scenario": "R02", "transport": "odata", "parameters": {"pageSize": 100, "path": "read"}, "status": "passed",
+   "observations": {"rowCount": 50250, "idsSha256": "..."}, "durationSeconds": 4.2}]}
+```
+
+```bash
+python3 tests/sdk-conformance/check_results.py results.json --sdk python --tier pr --expected expected.json
+```
+
+The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
+skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result
+that is not in the scenario list. The tier `nightly` includes `pr`, and `candidate` includes both.
+
+A gap in `gaps.v1.json` excuses one scenario on one transport for one SDK, or with `parameters` only some of its
+combinations. It has a ticket and lasts at most 30 days from `added`. An expired gap fails the run, and so does a gap
+whose combinations all pass: remove it.
 
 ## Tests
 
