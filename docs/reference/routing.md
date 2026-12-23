@@ -67,12 +67,12 @@ network tables, empty road network tables, or a network dataset not stored in WG
 
 Snapping and point barriers find the nearest vertex or edge with a GiST index on `the_geom::geography`.
 The server adds that index to both tables when a network dataset is registered or changed, and to the
-tables of a rebuilt topology. It skips tables whose geometry column declares no SRID or a projected one, and
-tables over 128 MB, for which it logs a warning. Results are the same without the index, but each search scans
-the whole table.
+tables of a rebuilt topology. It skips partitioned tables and tables whose geometry column declares no SRID or
+a projected one. It logs a warning when a table is over 64 MB or the index could not be built. Results are the
+same without the index, but each search scans the whole table.
 
-If the tables are created again, save the network dataset again. For a table over 128 MB, create the index
-yourself; this form does not block writes:
+If the tables are created again, save the network dataset again. After such a warning, create the
+index yourself; this form does not block writes:
 
 ```sql
 CREATE INDEX CONCURRENTLY ON public.ways USING GIST ((the_geom::geography));

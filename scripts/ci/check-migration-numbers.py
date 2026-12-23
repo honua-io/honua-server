@@ -122,21 +122,21 @@ def run_order(key):
     return number, DIRECTORIES.index(directory)
 
 
-def out_of_order(additions, landed, next_number, head):
+def out_of_order(additions, landed, next_number):
     """New installations run migrations by number, upgraded ones run what they lack last. Both orders must agree."""
+    newest_landed = max(landed, key=run_order, default=None)
+    return [f"{', '.join(paths)}: must sort after {', '.join(landed[newest_landed])}, which is already on trunk; "
+            f"next free number: {next_number:03d}. Renumber the new migration, its claim and its hash pin."
+            for key, paths in additions.items() if newest_landed and run_order(key) < run_order(newest_landed)]
+
+
+def newest_migration_not_recorded(additions, head):
+    """Every new migration edits one file, so of two pull requests that both passed, the second conflicts in Git."""
     if not additions:
         return []
-    failures = []
-    newest_landed = max(landed, key=run_order, default=None)
-    if newest_landed is not None:
-        failures = [f"{', '.join(paths)}: must sort after {', '.join(landed[newest_landed])}, which is already on trunk; "
-                    f"next free number: {next_number:03d}. Renumber the new migration, its claim and its hash pin."
-                    for key, paths in additions.items() if run_order(key) < run_order(newest_landed)]
-    # Every new migration edits this one file, so of two pull requests that both passed, the second conflicts in Git.
     newest = max(additions[max(additions, key=run_order)])
-    if file_at(head, NEWEST_MIGRATION) != newest + "\n":
-        failures.append(f"Set {NEWEST_MIGRATION} to exactly {newest} followed by a newline")
-    return failures
+    return [] if file_at(head, NEWEST_MIGRATION) == newest + "\n" else [
+        f"Set {NEWEST_MIGRATION} to exactly {newest} followed by a newline"]
 
 
 def check(base, head, trunk):
@@ -145,7 +145,7 @@ def check(base, head, trunk):
     existing = numbered(git_paths("ls-tree", "-r", "--name-only", "-z", trunk, "--", *DIRECTORIES))
     reserved = reserved_numbers(trunk)
     next_number = max((number for _, number in existing.keys() | reserved.keys() | additions.keys()), default=0) + 1
-    failures = out_of_order(additions, existing, next_number, head)
+    failures = out_of_order(additions, existing, next_number) + newest_migration_not_recorded(additions, head)
     for key, paths in reserved.items():
         existing.setdefault(key, []).extend(paths)
     failures += unreleased_contract_steps(sorted(path for paths in additions.values() for path in paths), head, trunk)

@@ -3,7 +3,7 @@
 -- table the GiST index that serves them. The server calls it when a dataset is registered or
 -- changed; the block below covers datasets that are registered already. Results are the same
 -- without the index, so a table that cannot be indexed does not stop the migration. Building
--- it blocks writes and has to finish within a request, so a table over 128 MB is left for an
+-- it blocks writes and has to finish within a request, so a table over 64 MB is left for an
 -- operator to index concurrently.
 
 CREATE OR REPLACE FUNCTION honua.ensure_network_geography_index(network_table text)
@@ -11,7 +11,8 @@ RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
     indexed_table regclass := to_regclass(network_table);
 BEGIN
-    -- PostGIS cannot cast projected geometries to geography, and a view cannot be indexed.
+    -- PostGIS cannot cast projected geometries to geography, a view cannot be indexed, and a
+    -- partitioned parent reports no size to judge the build by.
     IF EXISTS (
         SELECT 1
         FROM pg_class relation
@@ -21,7 +22,7 @@ BEGIN
          AND geometry_column.f_table_name = relation.relname
         JOIN spatial_ref_sys reference_system ON reference_system.srid = geometry_column.srid
         WHERE relation.oid = indexed_table
-          AND relation.relkind IN ('r', 'p', 'm')
+          AND relation.relkind IN ('r', 'm')
           AND geometry_column.f_geometry_column = 'the_geom'
           AND reference_system.proj4text LIKE '%+proj=longlat%')
        AND NOT EXISTS (
@@ -35,7 +36,7 @@ BEGIN
           AND access_method.amname = 'gist'
           AND pg_get_indexdef(table_index.indexrelid, 1, true) LIKE '%the_geom::%geography%')
     THEN
-        IF pg_relation_size(indexed_table) > 128 * 1024 * 1024 THEN
+        IF pg_relation_size(indexed_table) > 64 * 1024 * 1024 THEN
             RAISE EXCEPTION 'Table % is too large to index here. Run: CREATE INDEX CONCURRENTLY ON % USING GIST ((the_geom::geography))',
                 indexed_table, indexed_table;
         END IF;
