@@ -65,7 +65,7 @@ public sealed class ConsoleJobImportRetryTests
         var request = new GeoservicesImportRequest
         {
             JobId = jobId,
-            ServiceUrl = "https://example.com/arcgis/rest/services/Parcels/FeatureServer",
+            ServiceUrl = "https://example.com/geoservices/rest/services/Parcels/FeatureServer",
             LayerId = 0,
             TableName = "parcels_retry"
         };
@@ -332,7 +332,7 @@ public sealed class ConsoleJobImportRetryTests
 
     private static GeoservicesImportProgress UncommittedGeoservicesFailure(string jobId) =>
         GeoservicesImportProgress.CreateInitial(
-            jobId, "https://example.com/arcgis/rest/services/Parcels/FeatureServer", 0, "parcels_retry") with
+            jobId, "https://example.com/geoservices/rest/services/Parcels/FeatureServer", 0, "parcels_retry") with
         {
             Status = GeoservicesImportStatus.Failed,
             DataCommitted = false,
