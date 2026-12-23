@@ -14,9 +14,13 @@ public sealed class OperationCoverageTests
     [ArchitectureTest]
     public void AllRegisteredOperations_HaveIntegrationTests()
     {
-        var testedOperations = CollectIntegrationTestOperations();
+        var operations = OperationRegistry.All;
+        operations.Should().NotBeEmpty("OperationRegistry must expose registered operations");
 
-        var missing = OperationRegistry.All
+        var testedOperations = CollectIntegrationTestOperations();
+        testedOperations.Should().NotBeEmpty("integration tests must declare at least one [InterfaceOperation] attribute");
+
+        var missing = operations
             .Where(op => !testedOperations.Contains(FormatKey(op.Protocol, op.Operation)))
             .Select(op => FormatKey(op.Protocol, op.Operation))
             .OrderBy(key => key)

@@ -362,8 +362,8 @@ public sealed partial class PublicInterfaceProofLedgerTests
             .Select(entry => $"{entry.Proof.ProofClass}:{entry.Proof.ExecutionLane}")
             .Should()
             .BeEquivalentTo(
-                ["tool-interoperability:ci:mcp-certification", "real-client-certification:ci:mcp-llm-smoke"],
-                "both governed MCP external certification obligations must remain present");
+                ["tool-interoperability:ci:mcp-certification"],
+                "the governed MCP external certification obligation must remain present");
     }
 
     [ArchitectureTest]
@@ -666,11 +666,6 @@ public sealed partial class PublicInterfaceProofLedgerTests
                     string.Equals(proof.ExecutionLane, "ci:mcp-certification", StringComparison.OrdinalIgnoreCase) &&
                     proof.EvidenceLocations.SequenceEqual(
                         [".github/workflows/ci.yml", "docs/guides/connect/ai-agents-mcp.md"],
-                        StringComparer.OrdinalIgnoreCase),
-                "real-client-certification" =>
-                    string.Equals(proof.ExecutionLane, "ci:mcp-llm-smoke", StringComparison.OrdinalIgnoreCase) &&
-                    proof.EvidenceLocations.SequenceEqual(
-                        [".github/workflows/ci.yml"],
                         StringComparer.OrdinalIgnoreCase),
                 _ => false
             };

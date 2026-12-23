@@ -28,6 +28,7 @@ public sealed class DatabaseMigrationSafetyTests
         var root = ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory());
         var scripts = EnumerateMigrationFiles().ToDictionary(
             path => Path.GetRelativePath(root, path).Replace('\\', '/'), File.ReadAllText);
+        scripts.Should().NotBeEmpty("migration discovery must find journaled SQL files");
         var hashes = ReadMigrationHashes(root);
         hashes.Keys.Should().BeEquivalentTo(scripts.Keys);
         foreach (var (path, sql) in scripts)
@@ -105,7 +106,9 @@ public sealed class DatabaseMigrationSafetyTests
         // An opt-out must say what an older reader would violate, and a raised floor must parse.
         // A malformed annotation already fails safe at runtime (reader-incompatible); this keeps it
         // from shipping by accident.
-        var violations = EnumerateMigrationFiles()
+        var migrationFiles = EnumerateMigrationFiles().ToArray();
+        migrationFiles.Should().NotBeEmpty("reader compatibility scan must inspect at least one SQL migration");
+        var violations = migrationFiles
             .SelectMany(file => ReaderCompatibilityAnnotation.Matches(File.ReadAllText(file).Replace("\r\n", "\n", StringComparison.Ordinal))
                 .Where(match => !WellFormedReaderCompatibilityAnnotation.IsMatch(match.Value))
                 .Select(match => $"{Path.GetFileName(file)}: '{match.Value.Trim()}'"))
@@ -124,9 +127,11 @@ public sealed class DatabaseMigrationSafetyTests
     public void MigrationScripts_ShouldRequireExplicitCompatibilityReview_ForPotentiallyBreakingSchemaChanges()
     {
         var violations = new List<string>();
+        var scannedCount = 0;
 
         foreach (var migrationFile in EnumerateMigrationFiles())
         {
+            scannedCount++;
             var sql = File.ReadAllText(migrationFile);
             var classification = MigrationSafetyClassifier.Classify(Path.GetFileName(migrationFile), sql);
 
@@ -141,6 +146,7 @@ public sealed class DatabaseMigrationSafetyTests
                 "'-- honua:compatibility-review reason=<why this migration is rollout-safe>'.");
         }
 
+        scannedCount.Should().BeGreaterThan(0, "migration safety check must scan at least one SQL file");
         violations.Should().BeEmpty(
             "Potentially breaking migrations must declare an explicit compatibility review so rollout safety is visible in code review and CI.");
     }
@@ -200,7 +206,9 @@ public sealed class DatabaseMigrationSafetyTests
     [ArchitectureTest]
     public void MigrationScripts_ShouldNotUseConcurrentIndexes_WithTransactionalRunner()
     {
-        var violations = EnumerateMigrationFiles()
+        var migrationFiles = EnumerateMigrationFiles().ToArray();
+        migrationFiles.Should().NotBeEmpty("concurrent index scan must inspect at least one SQL migration");
+        var violations = migrationFiles
             .Where(file => ConcurrentIndexPattern.IsMatch(File.ReadAllText(file)))
             .Select(Path.GetFileName)
             .ToArray();

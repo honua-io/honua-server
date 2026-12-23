@@ -49,6 +49,7 @@ public sealed class GeographicSridClassifierGuardTests
             StringComparer.OrdinalIgnoreCase);
 
         var violations = new List<string>();
+        var scannedFiles = 0;
         foreach (var file in Directory.EnumerateFiles(srcRoot, "*.cs", SearchOption.AllDirectories))
         {
             var normalized = NormalizeSeparators(Path.GetRelativePath(repositoryRoot, file));
@@ -63,6 +64,7 @@ public sealed class GeographicSridClassifierGuardTests
                 continue;
             }
 
+            scannedFiles++;
             var source = File.ReadAllText(file);
 
             var geographicMatch = GeographicChainRegex.Match(source);
@@ -98,6 +100,7 @@ public sealed class GeographicSridClassifierGuardTests
             }
         }
 
+        scannedFiles.Should().BeGreaterThan(0, "SRID allowlist scan must inspect at least one source file");
         violations.Should().BeEmpty(
             "geographic-SRID and Web Mercator classification must stay unified behind the canonical " +
             "helpers (#2732). If a divergence is genuinely required, route through the canonical " +

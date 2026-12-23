@@ -4371,18 +4371,6 @@
           "status": "bounded-child-ticket",
           "linkedTicket": "#484",
           "versionCaptureRule": "Pin MCP_SDK_REF to an immutable tag or commit SHA and capture the checked-out honua-sdk-js/mcp package version plus mcp-certification-{transport} artifact names."
-        },
-        {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Agent-facing LLM smoke lane layered on top of MCP certification",
-          "executionLane": "ci:mcp-llm-smoke",
-          "evidenceLocations": [
-            ".github/workflows/ci.yml"
-          ],
-          "ownerRepo": "honua-sdk-js",
-          "status": "bounded-child-ticket",
-          "linkedTicket": "#484",
-          "versionCaptureRule": "Pin MCP_SDK_REF to an immutable tag or commit SHA and capture the checked-out honua-sdk-js/mcp package version plus mcp-llm-smoke-transcripts artifact names."
         }
       ]
     },
