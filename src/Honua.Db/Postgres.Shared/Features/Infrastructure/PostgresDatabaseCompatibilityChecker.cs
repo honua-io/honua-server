@@ -19,11 +19,15 @@ internal sealed partial class PostgresDatabaseCompatibilityChecker : IDatabaseCo
 
     private readonly Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? _connectionFactory;
 
+    private readonly Func<NpgsqlConnection, CancellationToken, Task>? _verifyUpgradeSupported;
+
     public PostgresDatabaseCompatibilityChecker(ILogger<PostgresDatabaseCompatibilityChecker> logger,
-        Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? connectionFactory = null)
+        Func<string, CancellationToken, ValueTask<NpgsqlConnection>>? connectionFactory = null,
+        Func<NpgsqlConnection, CancellationToken, Task>? verifyUpgradeSupported = null)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _connectionFactory = connectionFactory;
+        _verifyUpgradeSupported = verifyUpgradeSupported;
     }
 
     public async Task<DatabaseCompatibilityResult> CheckCompatibilityAsync(
@@ -48,6 +52,12 @@ internal sealed partial class PostgresDatabaseCompatibilityChecker : IDatabaseCo
             await using var connection = await CreateConnectionAsync(connectionString, cancellationToken)
                 .ConfigureAwait(false);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            // This precedes CREATE EXTENSION below: a refused database must stay unchanged.
+            if (_verifyUpgradeSupported is not null)
+            {
+                await _verifyUpgradeSupported(connection, cancellationToken).ConfigureAwait(false);
+            }
 
             // 1. Get engine version
             var engineVersion = await GetEngineVersionAsync(connection, cancellationToken).ConfigureAwait(false);
@@ -122,6 +132,11 @@ internal sealed partial class PostgresDatabaseCompatibilityChecker : IDatabaseCo
         catch (OperationCanceledException)
         {
             throw;
+        }
+        catch (DatabaseUpgradeNotSupportedException ex)
+        {
+            LogCompatibilityCheckFailed(_logger, ex.Message, ex);
+            return DatabaseCompatibilityResult.Incompatible(ex.Message, error: ex);
         }
         // Intentionally generic: this is a startup compatibility probe; any failure must be reported
         // to the caller as a result rather than crashing startup. A transient availability failure

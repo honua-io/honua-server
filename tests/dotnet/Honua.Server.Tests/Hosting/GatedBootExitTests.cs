@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using FluentAssertions;
 using Honua.Server.Hosting;
+using Honua.Server.Startup;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -19,6 +20,8 @@ public sealed class GatedBootExitTests
     private const string TestRunIdEnv = "HONUA_TEST_RUN_ID";
 
     private const string SeededJournalScript = "Honua.Server.Migrations.002_CreateAttachmentsTable.sql";
+
+    private static readonly string UpgradeFloorScript = ServerCoreSchemaMigrations.Manifest.UpgradeFloor!.Migration;
 
     private const string PendingContractScript = "038_DropV1MetadataGraphTables";
 
@@ -183,10 +186,11 @@ public sealed class GatedBootExitTests
                 CONSTRAINT schemaversions_pk PRIMARY KEY (schemaversionsid)
             );
             INSERT INTO public.schema_versions (scriptname, applied)
-            VALUES (@script, NOW());
+            VALUES (@script, NOW()), (@upgradeFloor, NOW());
             """,
             connection);
         command.Parameters.AddWithValue("script", SeededJournalScript);
+        command.Parameters.AddWithValue("upgradeFloor", UpgradeFloorScript);
         command.CommandTimeout = 120;
         await command.ExecuteNonQueryAsync();
     }
@@ -205,7 +209,7 @@ public sealed class GatedBootExitTests
             scripts.Add(reader.GetString(0));
         }
 
-        scripts.Should().Equal([SeededJournalScript],
+        scripts.Should().Equal([SeededJournalScript, UpgradeFloorScript],
             because: "a refused migration batch must leave the existing database journal unchanged");
     }
 

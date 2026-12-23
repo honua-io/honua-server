@@ -36,6 +36,10 @@ DUMP_LIMIT_BYTES = 64 * 1024 * 1024
 _ATTACHMENT_DDL = (
     Path(__file__).resolve().parents[2] / "src/Honua.Server/Migrations/002_CreateAttachmentsTable.sql"
 ).read_text(encoding="utf-8")
+# An older database is refused before the contract gate under test is reached.
+UPGRADE_FLOOR = json.loads(
+    (Path(__file__).resolve().parents[2] / "eng/schema/released-schemas.v1.json").read_text(encoding="utf-8")
+)["upgradeFloor"]["migration"]
 SEED = f"""CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE SCHEMA IF NOT EXISTS honua;
 {_ATTACHMENT_DDL}
@@ -43,7 +47,7 @@ CREATE TABLE public.schema_versions (
  schemaversionsid serial PRIMARY KEY, scriptname varchar(255) NOT NULL,
  applied timestamp without time zone NOT NULL);
 INSERT INTO public.schema_versions (scriptname, applied)
-VALUES ('Honua.Server.Migrations.002_CreateAttachmentsTable.sql', NOW());
+VALUES ('Honua.Server.Migrations.002_CreateAttachmentsTable.sql', NOW()), ('{UPGRADE_FLOOR}', NOW());
 """
 
 
