@@ -11,6 +11,8 @@ Honua API.
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
+| `faults/proxy.py` | The fault proxy between a client and the server |
+| `faults/second_origin.py` | A second origin that records what it receives |
 | `test_*.py` | Checks on the list and the seed |
 
 The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier and stays separate.
@@ -111,7 +113,7 @@ python3 tests/sdk-conformance/seed.py server-edit --dsn "$DSN"
 | `Licensing__DevGrantEdition` | `Pro` | The offline sync entitlement `fieldops.offline-sync`. A Production host refuses this setting |
 | `ASPNETCORE_ENVIRONMENT` | `Development` | Accepting the edition grant, and the page cap of 2,000 rows that R02 goes above |
 | `HONUA_ADMIN_PASSWORD` | any test value | The API key for calls that need an identity |
-| `Public__BaseUrl` | the address clients use | Links in responses. For R14 it ends in `/gis` and a proxy removes that prefix |
+| `Public__BaseUrl` | the address of the fault proxy | Links in responses. For R14 the proxy adds its `/gis` prefix to them |
 | `Limits__Query__MaxOffset` | `1000000` | R03 at 100 rows per page. The Development settings stop at 100,000 |
 | `FileStorage__Provider` | `Local` | Attachments: W09. The Development settings already choose it |
 | `Capabilities__Experimental__realtime.feature-streams__Enabled` | `true` | Live updates: W10 |
@@ -122,6 +124,54 @@ Two details of offline sync:
   `GET /api/v1/capabilities/manifest?workspaceId=sdk-conformance` with an `X-API-Key` header. An anonymous call, or one
   without `workspaceId`, reports `available: false` with a reason code.
 - Creating a replica needs an authenticated caller, even though the service accepts anonymous reads and edits.
+
+## Fault proxy and second origin
+
+Point the SDK at the proxy. It forwards everything until a test arms a fault on the control port:
+
+```bash
+curl -X POST "$PROXY_CONTROL_URL/faults" \
+  -d '{"id": "lost", "kind": "drop-response", "times": 1, "match": {"method": "POST", "path": "/applyEdits$"}}'
+```
+
+| Kind | What the client sees | Parameters |
+|---|---|---|
+| `drop-response` | The server answers, so it has committed, and the connection is reset without a reply | |
+| `respond` | This reply, without the server: 503, 401, or 200 with an error body | `status`, `body` (text or JSON), `headers` |
+| `refuse` | A connection reset before the server sees the request | |
+| `hold` | The reply after a later request that matches `releaseAfter` has its own | `releaseAfter`, `timeoutSeconds` (30) |
+| `next-link` | The reply with every next link pointed at the second origin | |
+| `redirect` | A redirect to the same path on the second origin | `status` (307) |
+| `cut` | A stream that breaks off after so many bytes, or after so many events that contain `eventText` | `afterBytes`, or `afterEvents` and `eventText` |
+| `delay` | The reply after a pause | `milliseconds` |
+
+- `times` is a number, 1 by default, or `until-cleared`.
+- `match` and `releaseAfter` hold a `method` and regular expressions for `path`, `query` and `body`, the last two
+  after percent-decoding. The path is without the prefix. A preflight takes a fault only when `method` is `OPTIONS`.
+- A request takes the first armed fault that matches. A `next-link` without a next link, or a `cut` that lies beyond the
+  end, does not count.
+- The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
+
+| Control request | Effect |
+|---|---|
+| `POST /faults`, `GET /faults`, `DELETE /faults` | Arm one, list all with `fired` and `remaining`, or clear all and release held replies |
+| `GET /log`, `DELETE /log` | Read the request log, or start it afresh. The file keeps everything |
+| `PUT /credentials` with `{"values": [...]}` | Replace the secrets to look for, for example after a client obtained a token |
+| `GET /health` | Answers when ready |
+
+The second origin answers every request with an empty result and has the same control requests except `/faults`.
+
+Both logs hold a `request` entry when a request arrives and, with the same `sequence`, a `response` entry before its last
+byte leaves. A request has the time, method, path, `queryNames`, `headerNames`, the SHA-256 of an `Idempotency-Key`, and
+`credentialIn`: which of path, query, header and body hold a configured secret. Values are never logged. A response of the
+proxy has `status`, `upstreamStatus`, `outcome` and the `fault` that acted.
+
+Not covered:
+
+- **gRPC.** The proxy speaks HTTP/1.1, and gRPC needs HTTP/2, so no fault reaches the gRPC transport. W02 and W03 and the
+  fault cases of R03, R11, R13 and R14 need an HTTP/2 proxy before they can run there.
+- **WebSocket.** An upgrade is answered with 501. W10 runs over server-sent events.
+- **A closed port.** `refuse` accepts the connection and resets it.
 
 ## Tests
 
