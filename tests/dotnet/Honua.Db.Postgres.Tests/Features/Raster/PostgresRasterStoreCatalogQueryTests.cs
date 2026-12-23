@@ -164,7 +164,7 @@ public sealed class PostgresRasterStoreCatalogQueryTests(PostgresFixture fixture
             var inner = await InsertRasterAsync(schema, "inner", 2, 4);
             var outer = await InsertRasterAsync(schema, "outer", -5, 15);
             var store = CreateStore(schema);
-            var filterBox = BoxWkb(0, 0, 10, 10);
+            var filterBox = BoxWkb((0, 0), (10, 10));
 
             var containsPage = await store.QueryCatalogAsync(LayerId, new RasterCatalogQuery
             {
@@ -188,16 +188,16 @@ public sealed class PostgresRasterStoreCatalogQueryTests(PostgresFixture fixture
         }
     }
 
-    private static byte[] BoxWkb(double minX, double minY, double maxX, double maxY)
+    private static byte[] BoxWkb((double X, double Y) min, (double X, double Y) max)
     {
         var factory = new NetTopologySuite.Geometries.GeometryFactory();
         return new NetTopologySuite.IO.WKBWriter().Write(factory.CreatePolygon(
         [
-            new NetTopologySuite.Geometries.Coordinate(minX, minY),
-            new NetTopologySuite.Geometries.Coordinate(maxX, minY),
-            new NetTopologySuite.Geometries.Coordinate(maxX, maxY),
-            new NetTopologySuite.Geometries.Coordinate(minX, maxY),
-            new NetTopologySuite.Geometries.Coordinate(minX, minY),
+            new NetTopologySuite.Geometries.Coordinate(min.X, min.Y),
+            new NetTopologySuite.Geometries.Coordinate(max.X, min.Y),
+            new NetTopologySuite.Geometries.Coordinate(max.X, max.Y),
+            new NetTopologySuite.Geometries.Coordinate(min.X, max.Y),
+            new NetTopologySuite.Geometries.Coordinate(min.X, min.Y),
         ]));
     }
 
