@@ -99,6 +99,23 @@ public sealed class ExportCatalogPublicUrlTests
         export.NotPublicReason.Should().BeNull();
     }
 
+    [UnitTest]
+    public async Task GetAsync_WhenPromotedRecordIsPendingCopy_DoesNotAdvertisePublicUrl()
+    {
+        var store = CreateStateStore(CurrentVersion);
+        store.Promoted[ExportId] = store.Promoted[ExportId] with
+        {
+            IsPendingCopy = true,
+            CanaryState = PublicExportCanaryState.Pending
+        };
+        var catalog = CreateCatalog(store);
+
+        var export = await catalog.GetAsync(ExportId, "http://honua", CancellationToken.None);
+
+        export!.PublicUrl.Should().BeNull();
+        export.NotPublicReason.Should().Be(ExportCatalog.PublicCopyWithdrawnReason);
+    }
+
     private static InMemoryPublicExportStateStore CreateStateStore(string? promotedVersion)
     {
         var store = new InMemoryPublicExportStateStore();

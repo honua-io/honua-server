@@ -111,13 +111,23 @@ internal sealed class PublicExportPromoter(
 
         var provenance = new PublicPublicationProvenance(
             input.Service.EffectivePublicName, input.LayerIndex, input.MetadataRevision);
+        var pendingCollectionUrl = new Uri(
+            destination!.Origin,
+            PublicPublicationDestination.VersionKey(exportId, input.Descriptor.Version, ExportCollectionDocument.FileName));
+        if (await deps.StateStore.GetPromotedAsync(exportId, cancellationToken).ConfigureAwait(false) is null)
+        {
+            var pendingRecord = BuildPromotedRecord(input, pendingCollectionUrl) with { IsPendingCopy = true };
+            await deps.StateStore.SavePromotedAsync(pendingRecord, cancellationToken).ConfigureAwait(false);
+        }
+
         await CopyArtifactsAsync(input, provenance, cancellationToken).ConfigureAwait(false);
         var collectionUrl = await CopyCollectionAsync(input, provenance, cancellationToken).ConfigureAwait(false);
 
         var record = BuildPromotedRecord(input, collectionUrl);
         await deps.StateStore.SavePromotedAsync(record, cancellationToken).ConfigureAwait(false);
-        var allPromoted = await deps.StateStore.ListPromotedAsync(cancellationToken).ConfigureAwait(false);
-        await WriteRootCatalogAsync(allPromoted, cancellationToken).ConfigureAwait(false);
+        await PublicExportCatalogWriter.RewriteAsync(
+            new PublicExportCatalogRewriteRequest { StateStore = deps.StateStore, Destination = destination! },
+            cancellationToken).ConfigureAwait(false);
         return new PromotedCopy(record, collectionUrl);
     }
 
@@ -346,15 +356,6 @@ internal sealed class PublicExportPromoter(
                 Provenance = target.Spec.Provenance
             },
             cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task WriteRootCatalogAsync(
-        IReadOnlyList<PromotedExportRecord> promoted,
-        CancellationToken cancellationToken)
-    {
-        var bytes = PublicExportCatalogDocument.Serialize(promoted);
-        using var stream = new MemoryStream(bytes, writable: false);
-        await destination!.PutRootCatalogAsync(stream, cancellationToken).ConfigureAwait(false);
     }
 
     private static string CompanionContentType(string fileName, string? fallback)

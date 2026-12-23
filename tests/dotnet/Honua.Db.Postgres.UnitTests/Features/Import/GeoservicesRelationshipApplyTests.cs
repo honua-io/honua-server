@@ -463,6 +463,47 @@ public sealed class GeoservicesRelationshipApplyTests
             catalogWriter: catalogWriter);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(null)]
+    public void ResolveRelationshipId_NonPositiveOrMissingGeoServicesId_ReturnsDeterministicPositiveId(int? sourceId)
+    {
+        var request = new MigrationRelationshipApplyRequest
+        {
+            SourceRelationshipId = "rel-origin-0",
+            OriginLayerId = 200,
+            RelatedLayerId = 201,
+            OriginKeyField = "PARENT_ID",
+            DestinationKeyField = "ID",
+            Cardinality = "1:N",
+            Role = "origin",
+            GeoServicesRelationshipId = sourceId
+        };
+
+        var resolved = PostgresMigrationCatalogWriter.ResolveRelationshipId(request);
+        resolved.Should().BeGreaterThan(0);
+        PostgresMigrationCatalogWriter.ResolveRelationshipId(request).Should().Be(resolved);
+    }
+
+    [Fact]
+    public void ResolveRelationshipId_PositiveGeoServicesId_PreservesSourceId()
+    {
+        var request = new MigrationRelationshipApplyRequest
+        {
+            SourceRelationshipId = "rel-origin-3",
+            OriginLayerId = 200,
+            RelatedLayerId = 201,
+            OriginKeyField = "PARENT_ID",
+            DestinationKeyField = "ID",
+            Cardinality = "1:N",
+            Role = "origin",
+            GeoServicesRelationshipId = 3
+        };
+
+        PostgresMigrationCatalogWriter.ResolveRelationshipId(request).Should().Be(3);
+    }
+
     private sealed class NoopHandler : HttpMessageHandler
     {
         // Ownership of the HttpResponseMessage transfers to the HttpClient pipeline that invokes

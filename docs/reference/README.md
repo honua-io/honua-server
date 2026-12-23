@@ -33,4 +33,3 @@ Lookup material for Honua's public surfaces: protocols, the admin API, configura
 | [Versioning and support](versioning-and-support.md) | Admin API versioning, deprecation lifecycle, protocol and gRPC stability. |
 | [Integration patterns](integration-patterns.md) | Capability discovery, pagination, polling vs webhooks, auth, idempotent loads. |
 | [Control plane migration guide](control-plane-migration-guide.md) | SDK generation and breaking-change upgrade flow for the admin API. |
-| [Local AWS emulator evaluation](../internal/ci/aws-emulator-evaluation.md) | CI evaluation of Floci, AWS Emulator, MiniStack, fakecloud, and LocalStack for CloudFront, S3, and SQS tests. |

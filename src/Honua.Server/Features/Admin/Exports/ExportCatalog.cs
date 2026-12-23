@@ -306,7 +306,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         }
 
         var promoted = await publicState.GetPromotedAsync(exportId, cancellationToken).ConfigureAwait(false);
-        if (promoted is not null && promoted.Version == current.Version.Version)
+        if (promoted is not null && !promoted.IsPendingCopy && promoted.Version == current.Version.Version)
         {
             return PublicExportPromoter.DeliveryOf(promoted);
         }

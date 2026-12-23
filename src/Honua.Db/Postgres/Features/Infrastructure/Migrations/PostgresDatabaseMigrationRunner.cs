@@ -119,6 +119,11 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             }
 
             var scripts = upgrader.GetScriptsToExecute();
+            if (TryBuildSkippedReleaseRejection(scripts, upgrader.GetExecutedScripts()) is { } skippedRelease)
+            {
+                return DatabaseMigrationPlan.Failed(skippedRelease, skippedRelease.Message);
+            }
+
             var pendingScripts = scripts.Select(script => script.Name).ToArray();
             var classifications = ClassifyScripts(scripts);
             var executedButNotDiscoveredScripts = upgrader.GetExecutedButNotDiscoveredScripts().ToArray();
@@ -179,6 +184,25 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             $"not declared rollout-safe: {string.Join(", ", details)}. Each must carry the marker " +
             $"'{MigrationSafetyClassifier.CompatibilityReviewMarkerConvention}' so its expand/contract " +
             "safety is reviewed, or set 'Database:MigrationSafety:Enforce=false' to override.");
+    }
+
+    private InvalidOperationException? TryBuildSkippedReleaseRejection(
+        IEnumerable<SqlScript> pendingScripts, IEnumerable<string> executedScripts)
+    {
+        if (!_safetyOptions.Enforce)
+        {
+            return null;
+        }
+
+        var steps = MigrationContractStep.FindStepsPendingWithTheirExpand(
+            pendingScripts.ToDictionary(script => script.Name, script => script.Contents, StringComparer.Ordinal),
+            executedScripts);
+        return steps.Count == 0
+            ? null
+            : new InvalidOperationException(
+                "Refusing to add a replacement and remove what it replaces in one upgrade, because the running release could " +
+                $"not be restored without a database backup: {string.Join(", ", steps)}. Upgrade to the release before this one " +
+                "first and confirm it is healthy, or take a verified backup and set 'Database:MigrationSafety:Enforce=false'.");
     }
 
     private InvalidOperationException? TryBuildContractGateRejection(
@@ -326,7 +350,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                         .ConfigureAwait(false);
                 }
 
-                var classifications = ClassifyScripts(upgrader.GetScriptsToExecute());
+                var pendingScripts = upgrader.GetScriptsToExecute();
+                var classifications = ClassifyScripts(pendingScripts);
                 var bindings = context.AttachmentSchema is null ? Array.Empty<DatabaseMigrationScriptBinding>() :
                     AttachmentSchemaScriptProvider.Describe(migrationsAssembly, _metadataSchema, context.AttachmentSchema, _migrations.Attachments!);
                 var migrationRunId = CreateMigrationRunId();
@@ -335,6 +360,11 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                 if (TryBuildSafetyRejection(classifications) is { } rejection)
                 {
                     return DatabaseMigrationResult.Failed(rejection, rejection.Message);
+                }
+
+                if (TryBuildSkippedReleaseRejection(pendingScripts, upgrader.GetExecutedScripts()) is { } skippedRelease)
+                {
+                    return DatabaseMigrationResult.Failed(skippedRelease, skippedRelease.Message);
                 }
 
                 // 2. Journal-scoped contract-apply gate: block annotated contract scripts on an
@@ -454,18 +484,19 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
 
         // The reader's own schema number is its highest application migration; provider-root
         // numbering is independent and never raises it.
-        var readerSchema = MigrationReaderCompatibility.ReaderSchemaOf(
-            migrationsAssembly.GetManifestResourceNames().Where(IsSqlScript));
+        var migrationReader = new MigrationReader(
+            MigrationReaderCompatibility.ReaderSchemaOf(migrationsAssembly.GetManifestResourceNames().Where(IsSqlScript)),
+            known);
         if (openConnection is not null)
         {
             return await PostgresReaderCompatibilityJournal.QualifyAsync(
-                openConnection, unknown, readerSchema, cancellationToken).ConfigureAwait(false);
+                openConnection, unknown, migrationReader, cancellationToken).ConfigureAwait(false);
         }
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         return await PostgresReaderCompatibilityJournal.QualifyAsync(
-            connection, unknown, readerSchema, cancellationToken).ConfigureAwait(false);
+            connection, unknown, migrationReader, cancellationToken).ConfigureAwait(false);
     }
 
     private static bool IsSqlScript(string name) => name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase);

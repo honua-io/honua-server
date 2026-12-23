@@ -23,17 +23,8 @@ internal sealed partial class DeployWorkflowReconciler
         }
         if (step.Status == WorkflowOperationStatus.Failed)
         {
-            var rollback = await backend.RollbackAsync(operation, cancellationToken).ConfigureAwait(false);
-            var status = rollback.Status is WorkflowOperationStatus.RollbackRequested or WorkflowOperationStatus.RolledBack
-                ? rollback.Status : WorkflowOperationStatus.ManualInterventionRequired;
-            var recovering = operation with
-            {
-                Status = status,
-                CurrentPhase = rollback.Message ?? "Canary ramp failed; rollback requested.",
-                UpdatedAt = DateTimeOffset.UtcNow,
-                CompletedAt = status == WorkflowOperationStatus.ManualInterventionRequired ? DateTimeOffset.UtcNow : null
-            };
-            await workflowStore.TrySetAsync(recovering, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var failed = operation with { ErrorMessage = step.Message ?? "Canary ramp failed; rollback requested." };
+            await RollBackFailedStepAsync(failed, backend, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -71,7 +62,8 @@ internal sealed partial class DeployWorkflowReconciler
             operation, observed, backend, false, false,
             observation.RollbackRecommended || observation.Status == WorkflowOperationStatus.Failed,
             observation.Message, telemetrySignalEvaluator, cancellationToken).ConfigureAwait(false);
-        if (monitored.Status == operation.Status && monitored.Deploy?.Protection?.Phase != DeployProtectionPhase.Recovering)
+        if (monitored.Status == operation.Status && monitored.Deploy?.Protection?.Phase != DeployProtectionPhase.Recovering &&
+            !HasPendingRollbackRetry(monitored))
         {
             monitored = monitored with
             {

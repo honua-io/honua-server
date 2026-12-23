@@ -878,14 +878,14 @@ def test_admin_auth_capacity_split_preserves_methods_and_paths() -> None:
 test_admin_auth_capacity_split_preserves_methods_and_paths()
 
 
-def run_main_against(shards: list[dict], classes: dict[str, dict]) -> int:
+def run_main_against(shards: list[dict], classes: dict[str, dict], extra_args: tuple[str, ...] = ()) -> int:
     real_config, real_enumerate, real_argv = MODULE.CONFIG_FILE, MODULE.enumerate_classes, sys.argv
     with tempfile.TemporaryDirectory() as directory:
         config = Path(directory) / "ci-shards.json"
         config.write_text(json.dumps({"shards": shards}), encoding="utf-8")
         MODULE.CONFIG_FILE = config
         MODULE.enumerate_classes = lambda: classes
-        sys.argv = [str(SCRIPT)]
+        sys.argv = [str(SCRIPT), *extra_args]
         try:
             return MODULE.main()
         finally:
@@ -908,3 +908,32 @@ def test_a_test_class_no_shard_claims_fails_the_guard() -> None:
 
 
 test_a_test_class_no_shard_claims_fails_the_guard()
+
+
+def test_fail_on_multi_rejects_double_claimed_class() -> None:
+    shards = [
+        {"name": "First", "csproj": KNOWN, "filter": "FullyQualifiedName~Ns.SharedTests"},
+        {"name": "Second", "csproj": KNOWN, "filter": "FullyQualifiedName~Ns.SharedTests"},
+    ]
+    classes = inventory_with_fqn(("Ns.SharedTests", KNOWN, ("Runs",)))
+    assert run_main_against(shards, classes, ("--report-multi",)) == 0
+    assert run_main_against(shards, classes, ("--fail-on-multi",)) == 1
+    single = [{"name": "Only", "csproj": KNOWN, "filter": "FullyQualifiedName~Ns.SharedTests"}]
+    assert run_main_against(single, classes, ("--report-multi", "--fail-on-multi")) == 0
+
+
+def test_fail_on_stale_exclusion_rejects_dead_negative_clause() -> None:
+    shards = [{
+        "name": "One",
+        "csproj": KNOWN,
+        "filter": "FullyQualifiedName~Ns.LiveTests&FullyQualifiedName!~Ns.DeletedTests",
+    }]
+    classes = inventory_with_fqn(("Ns.LiveTests", KNOWN, ("Runs",)))
+    assert run_main_against(shards, classes) == 0
+    assert run_main_against(shards, classes, ("--fail-on-stale-exclusion",)) == 1
+    clean = [{"name": "One", "csproj": KNOWN, "filter": "FullyQualifiedName~Ns.LiveTests"}]
+    assert run_main_against(clean, classes, ("--fail-on-stale-exclusion",)) == 0
+
+
+test_fail_on_multi_rejects_double_claimed_class()
+test_fail_on_stale_exclusion_rejects_dead_negative_clause()

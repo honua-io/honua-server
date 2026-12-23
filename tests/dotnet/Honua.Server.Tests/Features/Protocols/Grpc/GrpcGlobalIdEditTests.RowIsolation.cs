@@ -1,12 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
 using Grpc.Core;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using NSubstitute;
 using Proto = Geospatial.V1;
@@ -69,6 +71,49 @@ public sealed partial class GrpcGlobalIdEditTests
 
         response.UpdateResults.Should().ContainSingle().Which.ObjectId.Should().Be(0);
         _featureReader.ReceivedCalls().Should().NotContain(call => call.GetMethodInfo().Name == nameof(IFeatureReader.QueryAsync));
+    }
+
+    // The stored row's subtype has no domain of its own, so the field's applies and allows only S.
+    [UnitTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task UpdateByGlobalId_RowRefusedByTheStoredSubtypeSharingAValidRowsTarget_FailsOnlyItsOwnRow()
+    {
+        var resource = GlobalIdResource();
+        UseCountedLayer(resource with
+        {
+            SchemaFields =
+            [
+                .. resource.SchemaFields,
+                new MetadataV2Field { Name = "kind", Type = MetadataV2FieldType.String, Nullable = true },
+                new MetadataV2Field { Name = "count", Type = MetadataV2FieldType.String, Nullable = true, Domain = MetadataV2FieldDomainFixtures.CodedValue("S") },
+            ],
+            Subtypes = new MetadataV2Subtypes
+            {
+                SubtypeField = "kind",
+                Subtypes =
+                [
+                    new MetadataV2Subtype { Code = JsonSerializer.SerializeToElement("plain"), Name = "plain" },
+                    new MetadataV2Subtype
+                    {
+                        Code = JsonSerializer.SerializeToElement("large"),
+                        Name = "large",
+                        FieldOverrides = new Dictionary<string, MetadataV2SubtypeFieldOverride>
+                        {
+                            ["count"] = new() { Domain = MetadataV2FieldDomainFixtures.CodedValue("XL") },
+                        },
+                    },
+                ],
+            },
+        });
+        _featureReader.GetAsync(Arg.Any<int>(), ResolvedObjectId, Arg.Any<CancellationToken>())
+            .Returns(Feature.Create(ResolvedObjectId, null, StoredGlobalId().Add("kind", "plain")));
+        var request = Updates(
+            (GlobalId, new Proto.AttributeValue { StringValue = "S" }), (GlobalId, new Proto.AttributeValue { StringValue = "XL" }));
+
+        var response = await _sut.ApplyEdits(request, CallContext("update"));
+
+        response.UpdateResults.Select(static result => result.Success).Should().Equal(true, false);
+        WrittenBatch().Updates.Should().ContainSingle();
     }
 
     [UnitTest]

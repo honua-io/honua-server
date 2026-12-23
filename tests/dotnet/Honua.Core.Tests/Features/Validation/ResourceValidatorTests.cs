@@ -639,6 +639,22 @@ public sealed class ResourceValidatorTests
         activeLookup.Resource!.Metadata.Id.Should().Be("res-other");
     }
 
+    [UnitTheory]
+    [InlineData(MetadataV2LifecycleStatus.Draft, false)]
+    [InlineData(MetadataV2LifecycleStatus.Retired, false)]
+    [InlineData(MetadataV2LifecycleStatus.Archived, false)]
+    [InlineData(MetadataV2LifecycleStatus.Deprecated, true)]
+    public async Task ValidateCollectionV2Async_NameOrId_ResolvesOnlyServedResources(MetadataV2LifecycleStatus lifecycle, bool served)
+    {
+        var validator = new ResourceValidator(new TestMetadataV2GraphProvider(new MetadataV2Graph
+        {
+            Resources = [FeatureResource("res-a", "parcels", "storage-1") with { Status = new MetadataV2Status { Lifecycle = lifecycle } }]
+        }));
+
+        (await validator.ValidateCollectionV2Async("parcels")).IsValid.Should().Be(served);
+        (await validator.ValidateCollectionV2Async("res-a")).IsValid.Should().Be(served);
+    }
+
     private static MetadataV2Graph RetiredAndActiveNumericGraph() => new()
     {
         Resources =

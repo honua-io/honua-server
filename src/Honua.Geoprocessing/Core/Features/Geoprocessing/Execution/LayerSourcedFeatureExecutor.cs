@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using Honua.Core.Configuration;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
@@ -163,6 +164,10 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
             // evaluate in this deployment): caller-facing, so surface it verbatim.
             return LayerComputationBudget.Refusal($"Invalid {ProcessId} inputs: {ex.Message}");
         }
+        catch (SourceSchemaDriftException ex)
+        {
+            return RefuseDriftedSource(job, ex);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
@@ -188,6 +193,10 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
         catch (TransformInputException ex)
         {
             return LayerComputationBudget.Refusal($"Invalid {ProcessId} inputs: {ex.PublicMessage}");
+        }
+        catch (SourceSchemaDriftException ex)
+        {
+            return RefuseDriftedSource(job, ex);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -266,6 +275,13 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
         public IServiceProvider Services { get; }
 
         public DagSourceRequest Request { get; }
+    }
+
+    // The message is written for clients: it names the layer, the lost columns and the remedy. Retrying cannot help.
+    private JobExecutionResult RefuseDriftedSource(ExecutionJobRecord job, SourceSchemaDriftException drift)
+    {
+        Log.SourceReadFailed(_logger, job.OperationId, ProcessId, drift);
+        return LayerComputationBudget.Refusal(drift.Message);
     }
 
     // Size is charged before the geometry is parsed so an oversized feature is never materialized past its budget.

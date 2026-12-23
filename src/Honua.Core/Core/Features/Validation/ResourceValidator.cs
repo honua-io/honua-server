@@ -105,12 +105,10 @@ public sealed class ResourceValidator : IResourceValidator
 
         var snapshot = await RequireV2SnapshotAsync(cancellationToken).ConfigureAwait(false);
 
-        // Match by resource name (case-insensitive) or resource id. Resources retired by
-        // admin-disable are treated as missing so disabled layers 404 on the collection
-        // routes too (the integer fallback below applies the same lifecycle filtering).
+        // A resource that is not served is treated as missing, as in the integer fallback below.
         foreach (var resource in snapshot.Graph.Resources)
         {
-            if (resource.Status.Lifecycle == MetadataV2LifecycleStatus.Retired)
+            if (!resource.IsServed())
             {
                 continue;
             }
@@ -306,7 +304,7 @@ public sealed class ResourceValidator : IResourceValidator
         foreach (var candidate in snapshot.Index.PublicationsByService[service.Metadata.Id]
                      .Where(pub => pub.LayerIndex == layerId &&
                                    (requiredProtocol is null ||
-                                    IsPublicationTypeCompatible(requiredProtocol, pub.PublicationType)))
+                                    IsServedThrough(requiredProtocol, pub)))
                      .OrderByDescending(pub => requiredProtocol is not null &&
                          ServiceProtocols.IsPreferredPublicationType(requiredProtocol, pub.PublicationType))
                      .Select(pub => (Publication: pub, Resource: snapshot.ResolveResource(pub)))
@@ -374,7 +372,7 @@ public sealed class ResourceValidator : IResourceValidator
                 .Any(publication =>
                     publication.LayerIndex == layerId &&
                     snapshot.IsRoutable(publication) &&
-                    IsPublicationTypeCompatible(requiredProtocol, publication.PublicationType)))
+                    IsServedThrough(requiredProtocol, publication)))
             .ToArray();
 
         // Prefer a service with the protocol's canonical publication type when one exists.
@@ -385,12 +383,16 @@ public sealed class ResourceValidator : IResourceValidator
             .Where(service => snapshot.Index.PublicationsByService[service.Metadata.Id]
                 .Any(publication =>
                     publication.LayerIndex == layerId &&
-                    snapshot.IsRoutable(publication) &&
+                    snapshot.IsRoutable(publication, requiredProtocol) &&
                     ServiceProtocols.IsPreferredPublicationType(requiredProtocol, publication.PublicationType)))
             .ToArray();
         var scopedCandidates = preferred.Length > 0 ? preferred : candidates;
         return scopedCandidates.Length == 1 ? scopedCandidates[0] : null;
     }
+
+    private static bool IsServedThrough(string protocol, MetadataV2Layer publication)
+        => !ServiceProtocols.IsDisabledOnLayer(publication, protocol) &&
+           IsPublicationTypeCompatible(protocol, publication.PublicationType);
 
     private static bool IsPublicationTypeCompatible(
         string protocol,

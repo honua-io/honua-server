@@ -6,6 +6,7 @@ using Honua.Core.Features.Scene.Abstractions;
 using Honua.Core.Features.Scene.Catalog;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Admin.Scene;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
@@ -169,6 +170,11 @@ internal static partial class SceneDatasetEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict,
                 "A scene dataset with this id or name is already registered.");
         }
+        catch (SceneStorageReclaimedException ex)
+        {
+            SceneDatasetEndpointsLog.SceneRegistrationConflict(logger, request.Id, ex.Message);
+            return ReclaimedStorageProblem(context);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Intentional catch-all request-handling boundary: logs and returns a generic
@@ -283,6 +289,11 @@ internal static partial class SceneDatasetEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict,
                 "Another scene dataset with this name already exists.");
         }
+        catch (SceneStorageReclaimedException ex)
+        {
+            SceneDatasetEndpointsLog.SceneUpdateConflict(logger, existing.Id, ex.Message);
+            return ReclaimedStorageProblem(context);
+        }
         catch (InvalidOperationException ex)
         {
             SceneDatasetEndpointsLog.OperationFailed(logger, "update", ex);
@@ -331,6 +342,10 @@ internal static partial class SceneDatasetEndpoints
                 "Failed to deactivate scene dataset.");
         }
     }
+
+    private static IResult ReclaimedStorageProblem(HttpContext context)
+        => ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict,
+            "The stored output this scene names has been deleted; publish the scene again.");
 
     private static async Task InvalidateSceneCacheAsync(HttpContext context, string? sceneId, CancellationToken cancellationToken)
     {
@@ -388,7 +403,7 @@ internal static partial class SceneDatasetEndpoints
                             : null
                     })
                     .ToArray(),
-                Extent = ToDto(record.Extent),
+                Extent = SceneIngestRequestHelpers.ToExtentDto(record.Extent),
                 Crs = record.Crs,
                 CachePolicy = ToDto(record.CachePolicy),
                 IsPublic = record.IsPublic,
@@ -409,15 +424,6 @@ internal static partial class SceneDatasetEndpoints
                 "Failed to resolve scene dataset.");
         }
     }
-
-    private static SceneExtentDto? ToDto(SceneExtent? extent)
-        => extent is null ? null : new SceneExtentDto
-        {
-            XMin = extent.XMin,
-            YMin = extent.YMin,
-            XMax = extent.XMax,
-            YMax = extent.YMax
-        };
 
     private static SceneCachePolicyDto ToDto(SceneCachePolicy? policy)
     {
@@ -474,7 +480,7 @@ internal static partial class SceneDatasetEndpoints
         ContentKind = SceneServingProjection.ToWireValue(SceneServingProjection.ResolveContentKind(record)),
         AssetRoot = record.AssetRoot,
         TilesetFileName = record.TilesetFileName,
-        Extent = ToDto(record.Extent),
+        Extent = SceneIngestRequestHelpers.ToExtentDto(record.Extent),
         Crs = record.Crs,
         CachePolicy = ToDto(record.CachePolicy),
         EditionGate = record.EditionGate,

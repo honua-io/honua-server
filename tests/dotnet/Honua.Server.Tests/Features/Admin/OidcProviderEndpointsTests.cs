@@ -343,6 +343,35 @@ public class OidcProviderEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, update.StatusCode);
     }
 
+    [IntegrationTheory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("client\nid")]
+    [Endpoint("PUT /api/v1/admin/oidc/providers/{id}")]
+    public async Task UpdateProvider_WithBlankOrControlClientId_ReturnsBadRequestAndKeepsExistingClientId(string clientId)
+    {
+        var created = await _client.PostAsJsonAsync("/api/v1/admin/oidc/providers", new CreateOidcProviderRequest
+        {
+            Name = "ClientId Guard Provider",
+            ProviderType = "Generic",
+            Authority = "https://auth.example.com",
+            ClientId = "original-client-id",
+        }, _jsonOptions);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var provider = JsonSerializer.Deserialize<ApiResponse<OidcProviderResponse>>(
+            await created.Content.ReadAsStringAsync(), _jsonOptions)!.Data!;
+
+        var update = await _client.PutAsJsonAsync(
+            $"/api/v1/admin/oidc/providers/{provider.ProviderId}",
+            new UpdateOidcProviderRequest { ClientId = clientId },
+            _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, update.StatusCode);
+        var fetched = await _client.GetFromJsonAsync<ApiResponse<OidcProviderResponse>>(
+            $"/api/v1/admin/oidc/providers/{provider.ProviderId}", _jsonOptions);
+        Assert.Equal("original-client-id", fetched?.Data?.ClientId);
+    }
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/oidc/providers/{id}/test")]
     public async Task TestProvider_ExistingId_ReturnsTestResult()

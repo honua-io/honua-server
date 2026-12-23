@@ -23,7 +23,9 @@ public static class BuildingSceneLayerBuilder
     public static BuildingSceneLayerResult Build(
         CityGmlModel model,
         CityGmlGeoTransform transform,
-        string? generatorTag = null)
+        string? generatorTag = null,
+        Action<long>? ensureTileFits = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(transform);
@@ -54,6 +56,7 @@ public static class BuildingSceneLayerBuilder
             {
                 foreach (var surface in storey.Surfaces)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (surface.Ring.Count < 3)
                     {
                         continue;
@@ -119,6 +122,7 @@ public static class BuildingSceneLayerBuilder
         //    (X_ecef, Z_ecef, -Y_ecef), triangulation, EXT_structural_metadata table)
         //    and the shared tileset writer.
         var warnings = new List<string>();
+        ensureTileFits?.Invoke(SceneOutputProjection.TileBytes(features, new SceneTileLayout(Extrusion: null, schemas, Symbology: null)));
         var glb = GeometryTileBuilder.BuildGlb(
             features,
             schemas,
@@ -143,14 +147,18 @@ public static class BuildingSceneLayerBuilder
 
         var tiles = new Dictionary<string, byte[]>(1, StringComparer.Ordinal) { [tileUri] = glb };
 
-        return new BuildingSceneLayerResult(
-            tilesetBytes,
-            tiles,
-            bounds,
-            buildingCount,
-            surfaceCount,
-            disciplines.ToArray(),
-            warnings.AsReadOnly());
+        return new BuildingSceneLayerResult
+        {
+            TilesetJsonBytes = tilesetBytes,
+            Tiles = tiles,
+            BoundsDegrees = bounds,
+            MinHeightMeters = minHeight,
+            MaxHeightMeters = maxHeight,
+            BuildingCount = buildingCount,
+            SurfaceCount = surfaceCount,
+            Disciplines = disciplines.ToArray(),
+            Warnings = warnings.AsReadOnly(),
+        };
     }
 
     private static Dictionary<string, object?> BuildAttributeBag(
@@ -233,11 +241,23 @@ public static class BuildingSceneLayerBuilder
 
 public delegate (double Longitude, double Latitude, double Height) CityGmlGeoTransform(double x, double y, double z);
 
-public readonly record struct BuildingSceneLayerResult(
-    byte[] TilesetJsonBytes,
-    IReadOnlyDictionary<string, byte[]> Tiles,
-    double[] BoundsDegrees,
-    int BuildingCount,
-    int SurfaceCount,
-    IReadOnlyList<string> Disciplines,
-    IReadOnlyList<string> Warnings);
+public readonly record struct BuildingSceneLayerResult
+{
+    public required byte[] TilesetJsonBytes { get; init; }
+
+    public required IReadOnlyDictionary<string, byte[]> Tiles { get; init; }
+
+    public required double[] BoundsDegrees { get; init; }
+
+    public required double MinHeightMeters { get; init; }
+
+    public required double MaxHeightMeters { get; init; }
+
+    public required int BuildingCount { get; init; }
+
+    public required int SurfaceCount { get; init; }
+
+    public required IReadOnlyList<string> Disciplines { get; init; }
+
+    public required IReadOnlyList<string> Warnings { get; init; }
+}

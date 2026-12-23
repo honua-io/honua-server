@@ -42,4 +42,33 @@ public sealed class FileImportJobParametersLoadModeTests
         FileImportJobParameters.TryParse(parameters, out _, out _, out var error).Should().BeFalse();
         error.Should().Contain("is not a known load mode");
     }
+
+    [UnitTheory]
+    [InlineData(ImportLoadMode.Replace, "true")]
+    [InlineData(ImportLoadMode.CreateOnly, null)]
+    [InlineData(ImportLoadMode.Append, null)]
+    public void Build_SetsEarlierOverwriteFlagOnlyForReplace(ImportLoadMode loadMode, string? expectedOverwrite)
+    {
+        var parameters = FileImportJobParameters.Build(
+            new ImportRequest
+            {
+                FileName = "stores.csv",
+                TableName = "stores",
+                CloudFileId = "uploads/stores.csv",
+                LoadMode = loadMode
+            },
+            42);
+
+        if (expectedOverwrite is null)
+        {
+            parameters.Should().NotContainKey("import.overwrite_existing");
+        }
+        else
+        {
+            parameters["import.overwrite_existing"].Should().Be(expectedOverwrite);
+        }
+
+        FileImportJobParameters.TryParse(parameters, out var parsed, out _, out var error).Should().BeTrue(error);
+        parsed!.LoadMode.Should().Be(loadMode);
+    }
 }

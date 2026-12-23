@@ -99,6 +99,11 @@ internal static class RequestTelemetryClassifier
             return HonuaTelemetry.Protocols.OgcRecords;
         }
 
+        if (StartsWithPathSegment(value, "/ogc/geovolumes"))
+        {
+            return HonuaTelemetry.Protocols.OgcGeoVolumes;
+        }
+
         if (StartsWithPathSegment(value, "/wps"))
         {
             return HonuaTelemetry.Protocols.Wps20;

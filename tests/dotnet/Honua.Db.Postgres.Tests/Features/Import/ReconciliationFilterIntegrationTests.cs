@@ -86,7 +86,7 @@ public sealed class ReconciliationFilterIntegrationTests(PostgresFixture fixture
         var reader = new PostgresStorageMappedFeatureReader(connections,
             new DefaultObjectPoolProvider().Create(new Honua.Core.Features.Infrastructure.ServiceRegistration.DictionaryPooledObjectPolicy()),
             resource, new FeatureStorageMapping("flights", _schema, PrimaryKeyColumn: "objectid", GeometryColumn: "geom", StorageSrid: 4326),
-            connection: null, connectionEncryptionService: null);
+            connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null));
         var filters = new FilterExpressionService(new FilterExpressionTranslator(new PostgresSqlFilterTranslator(useJsonAttributes: true)));
         var queries = new ReconciliationQueryBuilder(metadata, filters);
         var service = new LayerReconciliationService(reader, TimeProvider.System,

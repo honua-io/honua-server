@@ -158,7 +158,7 @@ public static class HarnessEvents
                 Dropped = (int?)Int64(root, "dropped"),
             };
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return Text(line);
         }

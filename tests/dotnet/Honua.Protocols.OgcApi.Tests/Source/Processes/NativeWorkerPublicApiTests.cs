@@ -9,6 +9,7 @@ using System.Text.Json;
 using DotNet.Testcontainers.Builders;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using NativeWorker::Honua.Worker.Gdal;
@@ -67,6 +68,7 @@ public sealed class NativeWorkerPublicApiTests(ITestOutputHelper output)
             try
             {
                 output.WriteLine($"Production worker image: {image}");
+                await WaitForNativeWorkerAsync(fixture.Services.GetRequiredService<IJobWorkerPresence>());
                 using var client = fixture.CreateAdminClient();
                 await AssertVectorConversionAsync(client);
             }
@@ -80,6 +82,15 @@ public sealed class NativeWorkerPublicApiTests(ITestOutputHelper output)
         finally
         {
             await fixture.DisposeAsync();
+        }
+    }
+
+    private static async Task WaitForNativeWorkerAsync(IJobWorkerPresence presence)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        while (!await presence.HasRecentWorkerAsync(RuntimeProfiles.Native, timeout.Token))
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), timeout.Token);
         }
     }
 

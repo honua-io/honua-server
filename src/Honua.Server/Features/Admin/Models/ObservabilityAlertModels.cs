@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Serialization;
 using Honua.Infrastructure.Monitoring;
 
 namespace Honua.Server.Features.Admin.Models;
@@ -9,6 +10,7 @@ internal sealed class ObservabilityAlertEventResponse
 {
     public required long EventId { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public long? RuleId { get; init; }
 
     public string? RuleName { get; init; }

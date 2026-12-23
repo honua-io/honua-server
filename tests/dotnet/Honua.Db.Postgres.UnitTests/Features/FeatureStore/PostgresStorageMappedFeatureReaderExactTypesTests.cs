@@ -66,7 +66,8 @@ public sealed class PostgresStorageMappedFeatureReaderExactTypesTests
                 GeometryColumn: "geom",
                 AttributesColumn: attributesColumn),
             connection: null,
-            connectionEncryptionService: null);
+            connectionEncryptionService: null,
+            readSecurity: new(null, null, null, null));
 
         return typeof(PostgresStorageMappedFeatureReader)
             .GetMethod("BuildFeatureSelect", BindingFlags.NonPublic | BindingFlags.Instance)!

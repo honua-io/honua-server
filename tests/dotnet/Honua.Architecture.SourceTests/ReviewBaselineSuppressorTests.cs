@@ -28,6 +28,8 @@ public sealed class ReviewBaselineSuppressorTests
     [InlineData("S108")]
     [InlineData("CA1508")]
     [InlineData("CA1851")]
+    [InlineData("S2699")]
+    [InlineData("S2077")]
     public async Task RecordedFinding_IsSuppressedEvenWithWarningsAsErrors(string id)
     {
         var diagnostics = await AnalyzeAsync(new Scenario(id, Source, "src/C.cs") { Baseline = Baseline(id) });
@@ -167,7 +169,7 @@ public sealed class ReviewBaselineSuppressorTests
     [Fact]
     public void CheckedInPolicy_EnforcesAllAssignedReviewPreventionRules()
     {
-        string[] expectedRules = ["CA2000", "IDE0063", "RS0030", "S1244", "S2486", "S108", "CA1508", "CA1851"];
+        string[] expectedRules = ["CA2000", "IDE0063", "RS0030", "S1244", "S2486", "S108", "CA1508", "CA1851", "S2699", "S2077"];
         var suppressorRules = new ReviewBaselineSuppressor().SupportedSuppressions
             .Select(rule => rule.SuppressedDiagnosticId)
             .ToHashSet(StringComparer.Ordinal);

@@ -39,6 +39,7 @@ public sealed class FeatureLayerCopyPublicationTenantTests
         Assert.Same(_checkpoint, error);
         Assert.Equal("binding-allowed", _selected?.StorageBinding.Metadata.Id);
         Assert.Equal(1, _selected?.StorageLayerId);
+        Assert.Null(_selected?.NamedLayer);
     }
 
     [Fact]
