@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Exports;
@@ -59,13 +60,36 @@ internal sealed class ExportStore
     public async Task<ExportPointer?> BeginOperationAsync(string operationId, ExportVersionRun run, CancellationToken cancellationToken)
     {
         var operationKey = OperationKey(operationId);
+        if (await TryReserveOperationAsync(operationKey, run, expectedETag: null, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var metadata = await _storage.GetMetadataAsync(operationKey, cancellationToken).ConfigureAwait(false);
+        var reserved = await ReadJsonAsync(operationKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken).ConfigureAwait(false)
+            ?? throw new ExportActivationUnknownException("The publication operation reservation is unknown; no artifacts were uploaded.");
+        var takenOver = !string.IsNullOrWhiteSpace(metadata?.ETag)
+            && await StoppedBeforeActivationAsync(reserved, run, cancellationToken).ConfigureAwait(false)
+            && await TryReserveOperationAsync(operationKey, run, metadata.ETag, cancellationToken).ConfigureAwait(false);
+        return takenOver ? null : reserved;
+    }
+
+    // A killed attempt cannot release its marker. Its collection document is stored before the pointer switches,
+    // so without one the attempt published nothing. The age keeps attempts that start together fenced.
+    private async Task<bool> StoppedBeforeActivationAsync(ExportPointer reserved, ExportVersionRun retry, CancellationToken cancellationToken)
+        => retry.CapturedAt - reserved.SwitchedAt > JobHeartbeatPolicy.Default.Interval
+            && await PointerStateAsync(reserved.Version).ConfigureAwait(false) == PointerState.NamesOther
+            && !await _storage.ExistsAsync(VersionKey(reserved.Version, ExportCollectionDocument.FileName), cancellationToken).ConfigureAwait(false);
+
+    private async Task<bool> TryReserveOperationAsync(
+        string operationKey, ExportVersionRun run, string? expectedETag, CancellationToken cancellationToken)
+    {
         var pointer = new ExportPointer(run.ExportId, run.Version,
             $"{run.Version}/{ExportCollectionDocument.FileName}", DateTimeOffset.UtcNow);
         using var content = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(pointer, ExportVersionJsonContext.Default.ExportPointer));
-        UploadResult result;
         try
         {
-            result = await _storage.UploadIfMatchAsync(new FileUploadRequest
+            var result = await _storage.UploadIfMatchAsync(new FileUploadRequest
             {
                 Content = content,
                 FileName = Path.GetFileName(operationKey),
@@ -75,20 +99,13 @@ internal sealed class ExportStore
                 TimeToLive = null,
                 ObjectKeyOverride = operationKey,
                 Metadata = ImmutableDictionary<string, string>.Empty
-            }, expectedETag: null, cancellationToken).ConfigureAwait(false);
+            }, expectedETag, cancellationToken).ConfigureAwait(false);
+            return result.Success;
         }
         catch (Exception)
         {
             throw new ExportActivationUnknownException("The publication operation could not be reserved; no artifacts were uploaded.");
         }
-
-        if (result.Success)
-        {
-            return null;
-        }
-
-        return await ReadJsonAsync(operationKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken).ConfigureAwait(false)
-            ?? throw new ExportActivationUnknownException("The publication operation reservation is unknown; no artifacts were uploaded.");
     }
 
     // Releases the reservation only when the pointer definitively names another version, so an
