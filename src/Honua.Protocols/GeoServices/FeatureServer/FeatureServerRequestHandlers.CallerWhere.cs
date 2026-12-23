@@ -4,6 +4,7 @@
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Models;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -12,7 +13,7 @@ internal static partial class FeatureServerEndpoints
 {
     // The caller's where clause, translated without the layer's hidden fields, so a hidden field is
     // refused exactly like an undeclared one. A blank where yields no filter.
-    private static (SqlFragment? SqlFilter, IResult? Error) TranslateCallerWhere(
+    internal static (SqlFragment? SqlFilter, IResult? Error) TranslateCallerWhere(
         HttpContext context,
         MetadataV2Object resource,
         string? where)
@@ -23,21 +24,10 @@ internal static partial class FeatureServerEndpoints
         }
 
         var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, where);
-        if (!parseResult.IsSuccess)
-        {
-            return (null, InvalidFilter(context, parseResult.ErrorMessage));
-        }
-
-        if (parseResult.Expression is null)
-        {
-            return (null, null);
-        }
-
-        var translationResult = filterService.Translate(parseResult.Expression, resource.WithoutHiddenSchemaFields());
-        return translationResult.IsSuccess
-            ? (translationResult.SqlFilter, null)
-            : (null, InvalidFilter(context, translationResult.ErrorMessage));
+        var translation = GeoServicesWhereClause.Translate(filterService, resource, where);
+        return translation.IsSuccess
+            ? (translation.SqlFilter, null)
+            : (null, InvalidFilter(context, translation.Error));
     }
 
     private static IResult InvalidFilter(HttpContext context, string? message)
