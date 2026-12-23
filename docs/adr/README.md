@@ -83,3 +83,4 @@ description: "Index of Honua Server Architecture Decision Records."
 | [ADR-0094](0094-one-first-party-field-sync-contract.md) | One first-party field sync contract | Proposed (renumbered from duplicate ADR-0088) |
 | [ADR-0095](0095-unified-test-standard.md) | Unified Test Standard and Enforceable Verification Policy | Accepted |
 | [ADR-0096](0096-postgres-job-substrate.md) | PostgreSQL is the durable job substrate | Proposed (implemented; renumbered from ADR-0081) |
+| [ADR-0097](0097-first-upgradable-release.md) | The first upgradable release | Accepted |

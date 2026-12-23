@@ -235,7 +235,7 @@ def main() -> None:
         receipt.update(evidence)
         verify_refusal(receipt, logs)
         receipt["journal_after"] = read_journal(resources)
-        if receipt["journal_after"] != ["Honua.Server.Migrations.002_CreateAttachmentsTable.sql"]:
+        if receipt["journal_after"] != ["Honua.Server.Migrations.002_CreateAttachmentsTable.sql", UPGRADE_FLOOR]:
             raise ValueError("refused boot changed the seeded migration journal")
         receipt["passed"] = True
         print(json.dumps(receipt, indent=2))

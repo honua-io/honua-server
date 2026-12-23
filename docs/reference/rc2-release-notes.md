@@ -5,6 +5,13 @@ description: "Client-visible behavior clarified for the 2026.1 rc.2 release."
 ---
 # 2026.1 rc.2 release notes
 
+## No upgrade to later releases
+
+An installation of 2026.1-rc.2 cannot be upgraded. 2026.1-rc.3 is the first
+release that can be. Later servers refuse an rc.2 database and leave it
+unchanged. Install the new release with a new database and load your data again.
+See [Releases that cannot be upgraded](../guides/deploy/upgrade-and-rollback.md#releases-that-cannot-be-upgraded).
+
 ## Upgrade from rc.1
 
 With a custom `Database:Schema`, migration

@@ -11,9 +11,24 @@ You'll roll a new Honua version forward safely — preflight first, two-step mig
 
 ## Policy
 
+**2026.1-rc.3 is the first release that can be upgraded.** An installation of 2026.1-rc.2 or earlier cannot be: see [Releases that cannot be upgraded](#releases-that-cannot-be-upgraded).
+
 Schema changes ship in two steps. An additive step comes first, and the previous release keeps working on the changed database. The old shape is removed at least one release later. Between two releases later than 2026.1-rc.2 you can therefore return to the previous release's image without restoring the database.
 
-That covers one release back. It does not cover 2026.1-rc.2 or earlier, or going back more than one release: restore the matching database backup first. Starting an older image never reverses a migration, and a server that cannot use the schema refuses to start with `schema_reader_incompatible`. Upgrade through each release in order, and move on only once the current one is healthy: the server refuses an upgrade that would add a replacement and remove the old shape together. Take a verified backup before every upgrade; it is also your recovery from damaged data. Contributors: see [ADR-0093](../../adr/0093-two-step-schema-migrations.md).
+That covers one release back. It does not cover going back more than one release: restore the matching database backup first. Starting an older image never reverses a migration, and a server that cannot use the schema refuses to start with `schema_reader_incompatible`. Upgrade through each release in order, and move on only once the current one is healthy: the server refuses an upgrade that would add a replacement and remove the old shape together. Take a verified backup before every upgrade; it is also your recovery from damaged data. Contributors: see [ADR-0093](../../adr/0093-two-step-schema-migrations.md).
+
+### Releases that cannot be upgraded
+
+A newer server refuses a database last written by 2026.1-rc.2 or earlier. It stops before it changes anything, whether it starts normally or in migrate-only mode, and migrate-only mode exits with code `4`. The error is `schema_upgrade_unsupported`. A development build older than 2026.1-rc.3 is refused in the same way. The database is unchanged, so the release that created it still runs on it.
+
+There is no migration tool and no supported way to convert such a database. To move to a current release:
+
+1. Install the current release as a new installation with a new, empty database. Keep the old installation running.
+2. Load your data again from its original files or databases ([import files](../publish/import-files.md), [serve existing databases](../publish/serve-existing-databases.md)). For a Layer whose only copy is in the old installation, export it there ([export data](../query-analyze/export-data.md)) and import that file into the new one.
+3. Create Services, Layers, styles, users, API keys and Connections again. Exported files hold features only.
+4. Check the new installation, then retire the old one.
+
+Restoring a backup from 2026.1-rc.2 or earlier into a newer release does not help: the server refuses that database too. Notes in this guide about 2026.1-rc.1 and 2026.1-rc.2 apply only to installations that stay on those releases.
 
 ### Managed key custody
 
@@ -617,7 +632,8 @@ To roll back across one, restore the backup you took before the upgrade
 | `144_RenameGeoServicesRestSourceKind.sql` | 2026.1-rc.1 and every earlier build | Stored migration source kinds become `geoservices-rest`, and older servers read only `arcgis-geoservices-rest`. |
 | `260_DropRasterDataPayload.sql` | 2026.1-rc.2 and earlier | Raster pixels move out of the column those servers read. |
 
-The upgrade from 2026.1-rc.2 therefore has no image rollback. Test restoring its pre-upgrade snapshot before you start.
+These migrations all predate the first upgradable release, so a supported upgrade never crosses one. See
+[Releases that cannot be upgraded](#releases-that-cannot-be-upgraded).
 
 After migration 144, servers older than the release that ships it (2026.1-rc.1 and every
 earlier build) refuse to start against the database; restore from the pre-upgrade backup to
