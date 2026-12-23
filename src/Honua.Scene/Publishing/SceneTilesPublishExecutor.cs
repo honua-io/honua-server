@@ -515,13 +515,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     $"('{expectedKind.Value}' and '{feature.Geometry.Kind}'); v1 requires a single kind per layer.");
             }
 
-            var located = WithoutEmptyCoordinates(feature);
-            if (!ReferenceEquals(located, feature))
-            {
-                collected.FeaturesWithEmptyCoordinates++;
-            }
-
-            if (located is null)
+            if (collected.CountAndDropEmptyCoordinates(feature) is not { } located)
             {
                 continue;
             }
@@ -566,31 +560,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         collected.WarnAboutEmptyCoordinates();
         return collected;
     }
-
-    // An empty point arrives as a vertex without finite coordinates. It has no place in a tile, and neither do
-    // a line or polygon with such a vertex, while the other points of a multipoint keep theirs. Null when
-    // nothing is left.
-    private static SceneFeature? WithoutEmptyCoordinates(SceneFeature feature)
-    {
-        var geometry = feature.Geometry;
-        if (geometry.Vertices.All(IsFinite) && geometry.Vertices.Count > 0)
-        {
-            return feature;
-        }
-
-        if (geometry.Kind != SceneGeometryKind.Point)
-        {
-            return null;
-        }
-
-        SceneVertex[] located = [.. geometry.Vertices.Where(IsFinite)];
-        return located.Length == 0 ? null : feature with { Geometry = geometry with { Vertices = located } };
-    }
-
-    private static bool IsFinite(SceneVertex vertex)
-        => double.IsFinite(vertex.Longitude)
-            && double.IsFinite(vertex.Latitude)
-            && (vertex.Height is not { } height || double.IsFinite(height));
 
     private static bool WillProduceVertices(SceneFeature feature)
     {
@@ -1086,7 +1055,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         // ensures that root and root-leaf tiles declare a non-zero geometric error.
         => GeodesicError.RootGeometricError(bounds, minHeight, maxHeight);
 
-    private sealed class CollectedFeatures
+    private sealed partial class CollectedFeatures
     {
         public List<SceneFeature> Features { get; } = new();
         public List<string> Warnings { get; } = new();
@@ -1097,7 +1066,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         public double MinHeight { get; set; } = double.PositiveInfinity;
         public double MaxHeight { get; set; } = double.NegativeInfinity;
         public bool SawAnyHeight { get; set; }
-        public int FeaturesWithEmptyCoordinates { get; set; }
         public double[] Bounds => [MinLon, MinLat, MaxLon, MaxLat];
 
         public void Add(SceneFeature feature)
@@ -1140,17 +1108,6 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     "{0} feature(s) have a non-finite extrusion height or one beyond {1:N0} m; the default height, or zero for a base height, was used instead.",
                     unusable,
                     MetadataV2ExtrusionValidator.MaxAbsoluteHeightMeters));
-            }
-        }
-
-        public void WarnAboutEmptyCoordinates()
-        {
-            if (FeaturesWithEmptyCoordinates > 0)
-            {
-                Warnings.Add(string.Format(
-                    CultureInfo.InvariantCulture,
-                    "{0} feature(s) have empty or non-finite coordinates; those coordinates were left out, and so was a feature with no other coordinates.",
-                    FeaturesWithEmptyCoordinates));
             }
         }
 

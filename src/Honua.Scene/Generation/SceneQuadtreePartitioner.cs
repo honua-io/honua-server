@@ -72,7 +72,7 @@ public static class SceneQuadtreePartitioner
 
         if (leafThresholdReached || depthLimitReached)
         {
-            return BuildLeaf(features, memberIndices, west, south, east, north, depth, geometricError);
+            return BuildLeaf(features, memberIndices, new TileCell(west, south, east, north, depth, geometricError));
         }
 
         // Interior node: split into four lon/lat quadrants about the envelope
@@ -115,7 +115,7 @@ public static class SceneQuadtreePartitioner
         {
             var envelope = CentroidEnvelope(centroids, memberIndices);
             return envelope.Equals((west, south, east, north))
-                ? BuildLeaf(features, memberIndices, west, south, east, north, depth, geometricError)
+                ? BuildLeaf(features, memberIndices, new TileCell(west, south, east, north, depth, geometricError))
                 : BuildNode(
                     features,
                     centroids,
@@ -156,18 +156,17 @@ public static class SceneQuadtreePartitioner
             children);
     }
 
+    private readonly record struct TileCell(
+        double West, double South, double East, double North, int Depth, double GeometricError);
+
     // A leaf carries every member feature in ascending original order.
     private static SceneTileNode BuildLeaf(
         IReadOnlyList<SceneFeature> features,
         int[] memberIndices,
-        double west,
-        double south,
-        double east,
-        double north,
-        int depth,
-        double geometricError)
+        TileCell cell)
     {
         var leafFeatures = MaterializeFeatures(features, memberIndices);
+        var (west, south, east, north, depth, geometricError) = cell;
         ExpandBoundsToFeatures(leafFeatures, ref west, ref south, ref east, ref north);
         return new SceneTileNode(
             west, south, east, north,

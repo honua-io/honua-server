@@ -100,7 +100,7 @@ public sealed partial class SceneTilesPublishExecutorTests
         const int buildings = (I3sMeshVertexLimit / ExtrudedSquareVertices) + 1;
         _metadataProvider.SetGraph(BuildSceneGraph(new MetadataV2ExtrusionInfo { HeightField = "height" }, fields: _extrusionFields));
         _featureSource.Features = BuildingGrid(buildings);
-        await using var services = I3sServices(i3sEnabled: true);
+        await using var services = ServicesWithI3sOn();
 
         var outcome = await BuildExecutor(services).RunDirectAsync(BuildIntent(sceneId: "many-buildings"), CancellationToken.None);
 
@@ -110,23 +110,37 @@ public sealed partial class SceneTilesPublishExecutorTests
             .Should().Equal(Enumerable.Range(1, buildings).Select(static id => (long)id));
     }
 
-    [Theory]
-    [Trait("Tier", "Fast")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Execute_SceneOverTheI3sSceneLimit_WarnsWithTheReasonWhenI3sIsOn(bool i3sEnabled)
+    [UnitTest]
+    public async Task Execute_SceneOverTheI3sSceneLimit_WarnsWithTheReason()
+    {
+        await using var services = ServicesWithI3sOn();
+
+        var warnings = await PublishSceneOverTheI3sSceneLimitAsync(services);
+
+        warnings.Should().ContainSingle(warning =>
+            warning.Contains("not available as I3S", StringComparison.Ordinal)
+            && warning.Contains("500,000", StringComparison.Ordinal));
+    }
+
+    [UnitTest]
+    public async Task Execute_SceneOverTheI3sSceneLimitWhileI3sIsOff_DoesNotMentionI3s()
+    {
+        await using var services = ServicesWithI3sOff();
+
+        var warnings = await PublishSceneOverTheI3sSceneLimitAsync(services);
+
+        warnings.Should().NotContain(warning => warning.Contains("I3S", StringComparison.Ordinal));
+    }
+
+    private async Task<IReadOnlyList<string>> PublishSceneOverTheI3sSceneLimitAsync(ServiceProvider services)
     {
         const int buildings = (2 * I3sMeshVertexLimit / ExtrudedSquareVertices) + 1;
         _metadataProvider.SetGraph(BuildSceneGraph(new MetadataV2ExtrusionInfo { HeightField = "height" }, fields: _extrusionFields));
         _featureSource.Features = BuildingGrid(buildings);
-        await using var services = I3sServices(i3sEnabled);
 
         var outcome = await BuildExecutor(services).RunDirectAsync(BuildIntent(sceneId: "too-many-buildings"), CancellationToken.None);
 
-        outcome.Result.Warnings
-            .Any(warning => warning.Contains("not available as I3S", StringComparison.Ordinal)
-                && warning.Contains("500,000", StringComparison.Ordinal))
-            .Should().Be(i3sEnabled);
+        return [.. outcome.Result.Warnings];
     }
 
     [UnitTest]
@@ -134,7 +148,7 @@ public sealed partial class SceneTilesPublishExecutorTests
     {
         _metadataProvider.SetGraph(BuildSceneGraph(fields: _extrusionFields));
         _featureSource.Features = [PointFeature(1, new SceneVertex(-122.41, 37.77, 5))];
-        await using var services = I3sServices(i3sEnabled: true);
+        await using var services = ServicesWithI3sOn();
 
         var outcome = await BuildExecutor(services).RunDirectAsync(BuildIntent(sceneId: "points"), CancellationToken.None);
 
@@ -163,10 +177,14 @@ public sealed partial class SceneTilesPublishExecutorTests
 
     private static readonly SceneVertex _emptyPoint = new(double.NaN, double.NaN, null);
 
-    private static ServiceProvider I3sServices(bool i3sEnabled)
+    private static ServiceProvider ServicesWithI3sOn() => ServicesWithI3sFlag("true");
+
+    private static ServiceProvider ServicesWithI3sOff() => ServicesWithI3sFlag("false");
+
+    private static ServiceProvider ServicesWithI3sFlag(string enabled)
         => new ServiceCollection()
             .AddSingleton<IConfiguration>(new ConfigurationBuilder()
-                .AddInMemoryCollection([new("Capabilities:Experimental:serve.i3s-scene:Enabled", i3sEnabled ? "true" : "false")])
+                .AddInMemoryCollection([new("Capabilities:Experimental:serve.i3s-scene:Enabled", enabled)])
                 .Build())
             .AddSingleton<II3sSceneResourceProvider>(new HostedI3sSceneResourceProvider(TimeProvider.System, NullLogger<HostedI3sSceneResourceProvider>.Instance))
             .BuildServiceProvider();

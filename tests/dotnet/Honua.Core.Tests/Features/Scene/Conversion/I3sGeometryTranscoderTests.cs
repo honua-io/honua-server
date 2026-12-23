@@ -207,15 +207,15 @@ public sealed class I3sGeometryTranscoderTests
     // and a polygon inside another polygon is never cut out of it.
     [Theory]
     [Trait("Tier", "Fast")]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void Transcode_PolygonParts_AreSeparateFilledPolygonsInEitherRingOrder(bool reverseFirst, bool reverseSecond)
+    [InlineData(RingOrder.CounterClockwise, RingOrder.CounterClockwise)]
+    [InlineData(RingOrder.CounterClockwise, RingOrder.Clockwise)]
+    [InlineData(RingOrder.Clockwise, RingOrder.CounterClockwise)]
+    [InlineData(RingOrder.Clockwise, RingOrder.Clockwise)]
+    public void Transcode_PolygonParts_AreSeparateFilledPolygonsInEitherRingOrder(RingOrder first, RingOrder second)
     {
-        var outer = Ring(SquareRing(-122.4200, 37.7700, 0.0010), reverseFirst);
-        var inside = Ring(SquareRing(-122.4198, 37.7702, 0.0006), reverseSecond);
-        var apart = Ring(SquareRing(-122.4100, 37.7700, 0.0010), reverseSecond);
+        var outer = Ordered(SquareRing(-122.4200, 37.7700, 0.0010), first);
+        var inside = Ordered(SquareRing(-122.4198, 37.7702, 0.0006), second);
+        var apart = Ordered(SquareRing(-122.4100, 37.7700, 0.0010), second);
         var outerArea = TotalTriangleArea(I3sGeometryTranscoder.Transcode([CreatePolygonFeature(20, outer)]));
 
         var withHole = CreatePolygonFeature(21, outer, [outer]);
@@ -242,6 +242,12 @@ public sealed class I3sGeometryTranscoderTests
         result.VertexCount.Should().Be(2 * extrudedSquareVertices);
     }
 
+    public enum RingOrder
+    {
+        CounterClockwise,
+        Clockwise,
+    }
+
     private static List<SceneVertex> SquareRing(double west, double south, double side) =>
     [
         new(west, south, 0),
@@ -250,8 +256,8 @@ public sealed class I3sGeometryTranscoderTests
         new(west, south + side, 0)
     ];
 
-    private static List<SceneVertex> Ring(List<SceneVertex> ring, bool reverse)
-        => reverse ? [.. Enumerable.Reverse(ring)] : ring;
+    private static List<SceneVertex> Ordered(List<SceneVertex> ring, RingOrder order)
+        => order == RingOrder.Clockwise ? [.. Enumerable.Reverse(ring)] : ring;
 
     private static SceneFeature CreateLShapeFeature(long id) => CreatePolygonFeature(id,
     [

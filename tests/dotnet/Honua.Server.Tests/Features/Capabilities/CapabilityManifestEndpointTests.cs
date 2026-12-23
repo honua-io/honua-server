@@ -717,14 +717,18 @@ public sealed partial class CapabilityManifestEndpointTests
 
     [IntegrationTheory]
     [Endpoint("GET /api/v1/capabilities/manifest")]
-    [InlineData(HonuaEdition.Community, false, false)]
-    [InlineData(HonuaEdition.Community, true, false)]
-    [InlineData(HonuaEdition.Enterprise, false, true)]
-    [InlineData(HonuaEdition.Enterprise, true, true)]
+    [InlineData(HonuaEdition.Community, HttpStatusCode.PaymentRequired)]
+    [InlineData(HonuaEdition.Enterprise, HttpStatusCode.NotFound)]
     public async Task GetManifest_I3sSceneServing_FollowsTheEditionThatTheRouteRequires(
-        HonuaEdition edition, bool manifestFromRegistry, bool licensed)
+        HonuaEdition edition, HttpStatusCode routeStatus)
     {
-        var fixture = CreateManifestFixture(edition: edition, manifestFromRegistry: manifestFromRegistry);
+        await AssertI3sSceneServingAsync(CreateManifestFixture(edition: edition, manifestFromRegistry: false), routeStatus);
+        await AssertI3sSceneServingAsync(CreateManifestFixture(edition: edition, manifestFromRegistry: true), routeStatus);
+    }
+
+    private static async Task AssertI3sSceneServingAsync(WebAppFixture fixture, HttpStatusCode routeStatus)
+    {
+        var licensed = routeStatus != HttpStatusCode.PaymentRequired;
         await fixture.InitializeAsync();
 
         try
@@ -743,7 +747,7 @@ public sealed partial class CapabilityManifestEndpointTests
                 i3s.GetProperty("reasonCode").GetString().Should().Be("license-required");
             }
 
-            route.StatusCode.Should().Be(licensed ? HttpStatusCode.NotFound : HttpStatusCode.PaymentRequired);
+            route.StatusCode.Should().Be(routeStatus);
         }
         finally
         {
