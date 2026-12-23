@@ -304,7 +304,7 @@ public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixtur
         resolved.Resolved.Should().Be(0);
         resolved.Remaining.Should().Be(1);
         resolved.CanPost.Should().BeFalse();
-        var pending = await manager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None);
+        var pending = await manager.GetPendingConflictsAsync(version.VersionId, cancellationToken: CancellationToken.None);
         pending.Should().ContainSingle();
     }
 
