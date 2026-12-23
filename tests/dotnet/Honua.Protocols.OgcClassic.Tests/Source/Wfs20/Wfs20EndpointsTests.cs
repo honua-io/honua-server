@@ -856,6 +856,22 @@ public sealed partial class Wfs20EndpointsTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "DescribeFeatureType")]
+    public async Task Wfs_DescribeFeatureType_OneOfSeveralTypesIsUnknown_ReportsTheUnknownOne()
+    {
+        var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&TYPENAMES=Test_Layer,Missing_Layer");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        content.Should().Contain("ExceptionReport");
+        content.Should().Contain("Requested feature type(s) not found: Missing_Layer");
+        content.Should().NotContain("Test_Layer");
+    }
+
+    [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
