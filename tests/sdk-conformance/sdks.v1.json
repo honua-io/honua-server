@@ -1,0 +1,25 @@
+{
+  "$schema": "./sdks.schema.json",
+  "sdks": {
+    "dotnet": {
+      "transports": ["geoservices-rest", "ogc-features", "odata", "grpc", "replica-sync", "geoparquet", "flatgeobuf", "feature-stream"],
+      "http2Transports": ["grpc"],
+      "readPaths": ["collect", "stream", "table"]
+    },
+    "python": {
+      "transports": ["geoservices-rest", "ogc-features", "odata", "grpc", "replica-sync", "geoparquet", "flatgeobuf", "feature-stream"],
+      "http2Transports": ["grpc"],
+      "readPaths": ["collect", "stream", "table", "data-frame"]
+    },
+    "js": {
+      "transports": ["geoservices-rest", "ogc-features", "odata", "grpc", "replica-sync", "geoparquet", "flatgeobuf", "feature-stream"],
+      "http2Transports": [],
+      "readPaths": ["collect", "table", "dashboard-source"]
+    },
+    "mobile": {
+      "transports": ["geoservices-rest", "ogc-features", "grpc", "replica-sync", "geoparquet"],
+      "http2Transports": ["grpc"],
+      "readPaths": ["collect", "stream"]
+    }
+  }
+}

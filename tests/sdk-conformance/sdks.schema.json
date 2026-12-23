@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What each SDK supports",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "sdks": {
+      "type": "object",
+      "properties": {
+        "dotnet": {
+          "$ref": "#/$defs/sdk"
+        },
+        "python": {
+          "$ref": "#/$defs/sdk"
+        },
+        "js": {
+          "$ref": "#/$defs/sdk"
+        },
+        "mobile": {
+          "$ref": "#/$defs/sdk"
+        }
+      },
+      "required": [
+        "dotnet",
+        "python",
+        "js",
+        "mobile"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "sdks"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "transport": {
+      "enum": [
+        "geoservices-rest",
+        "ogc-features",
+        "odata",
+        "grpc",
+        "replica-sync",
+        "geoparquet",
+        "flatgeobuf",
+        "feature-stream"
+      ]
+    },
+    "sdk": {
+      "type": "object",
+      "properties": {
+        "transports": {
+          "description": "Every transport the SDK ships. A scenario runs on those it also lists.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/transport"
+          }
+        },
+        "http2Transports": {
+          "description": "The transports that need HTTP/2 and so cannot pass through the fault proxy.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/transport"
+          }
+        },
+        "readPaths": {
+          "description": "The values of the scenario parameter readPath the SDK has a call for.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "collect",
+              "stream",
+              "table",
+              "data-frame",
+              "dashboard-source"
+            ]
+          }
+        }
+      },
+      "required": [
+        "transports",
+        "http2Transports",
+        "readPaths"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

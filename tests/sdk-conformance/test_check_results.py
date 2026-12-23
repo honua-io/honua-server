@@ -17,7 +17,8 @@ import unittest
 SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
-from check_results import SDKS, cases_for, gap_list_problems, is_required, problems_in, read  # noqa: E402
+from check_results import (  # noqa: E402
+    SDKS, cases_for, gap_list_problems, is_required, not_provided, problems_in, read)
 
 TODAY = date(2030, 3, 15)
 ANSWER_KEY = {"layers": {"points": {"count": 7}}}
@@ -34,22 +35,26 @@ SCENARIOS = {
         {"id": "R02", "tier": "candidate", "appliesTo": {"sdks": ["js"], "transports": ["rest"]}, "observations": COUNT,
          "assertions": [{"actual": "rowCount", "operator": "equals", "expected": {"value": 7}}]},
     ]}
+SUPPORT = {
+    "js": {"transports": ["rest", "odata"], "http2Transports": [], "readPaths": ["collect"]},
+    "python": {"transports": ["rest", "odata"], "http2Transports": ["odata"], "readPaths": ["collect", "stream"]},
+}
 
 
 def passing_run(tier="pr"):
     return {"sdk": "js", "suiteVersion": "1.0.0", "results": [
         {"scenario": case.scenario["id"], "transport": case.transport, "parameters": case.parameters,
          "status": "passed", "observations": {"rowCount": 7}, "durationSeconds": 0.5}
-        for case in cases_for(SCENARIOS, "js") if is_required(case, tier)]}
+        for case in cases_for(SCENARIOS, SUPPORT, "js") if is_required(case, tier)]}
 
 
 def gap(**changes):
-    return {"sdk": "js", "scenario": "W01", "transport": "rest", "ticket": "https://github.com/honua-io/honua-server/issues/1",
-            "added": "2030-03-01", "expires": "2030-03-31", **changes}
+    return {"sdk": "js", "scenario": "W01", "transport": "rest", "cause": "sdk",
+            "ticket": "https://github.com/honua-io/honua-server/issues/1", "added": "2030-03-01", "expires": "2030-03-31", **changes}
 
 
 def check(run, gaps=(), tier="pr", sdk="js"):
-    return problems_in(run, sdk, tier, SCENARIOS, ANSWER_KEY, list(gaps), TODAY)
+    return problems_in(run, sdk, tier, SCENARIOS, SUPPORT, ANSWER_KEY, list(gaps), TODAY)
 
 
 class CheckResultsTests(unittest.TestCase):
@@ -110,7 +115,7 @@ class CheckResultsTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 run = passing_run()
                 run["results"].append({**run["results"][0], **changes})
-                self.assert_one_problem(check(run), "is not in the scenario list for js")
+                self.assert_one_problem(check(run), "does not apply to js")
 
     def test_a_result_reported_twice_fails(self):
         run = passing_run()
@@ -156,7 +161,7 @@ class CheckResultsTests(unittest.TestCase):
             "in the future": gap(added="2030-03-16"),
             "invalid date": gap(added="2030-02-30"),
             "covers no combination": gap(scenario="X99"),
-            "covers no combination in": gap(scenario="R01", parameters={"colour": "red"}),
+            "covers no combination that": gap(scenario="R01", parameters={"colour": "red"}),
         }
         for text, mistake in mistakes.items():
             with self.subTest(text=text):
@@ -169,20 +174,64 @@ class CheckResultsTests(unittest.TestCase):
         result = {"scenario": "R01", "transport": "rest", "parameters": {"size": True}, "status": "passed",
                   "observations": {"rowCount": 7}, "durationSeconds": 0}
         run = {"sdk": "python", "suiteVersion": "1.0.0", "results": [result]}
-        problems = problems_in(run, "python", "pr", scenarios, ANSWER_KEY, [], TODAY)
-        self.assertIn("is not in the scenario list for python", problems[0])
+        problems = problems_in(run, "python", "pr", scenarios, SUPPORT, ANSWER_KEY, [], TODAY)
+        self.assertIn("does not apply to python", problems[0])
+
+    def test_only_what_the_sdk_supports_applies(self):
+        scenarios = copy.deepcopy(SCENARIOS)
+        scenarios["scenarios"][0]["parameters"] = {"readPath": ["collect", "stream", "table"]}
+        support = {"js": {"transports": ["rest"], "http2Transports": [], "readPaths": ["collect", "table"]}}
+        self.assertEqual(
+            [(case.transport, case.parameters["readPath"]) for case in cases_for(scenarios, support, "js")
+             if case.scenario["id"] == "R01"],
+            [("rest", "collect"), ("rest", "table")])
+
+    def test_what_the_harness_cannot_provide_needs_a_harness_gap(self):
+        scenarios = copy.deepcopy(SCENARIOS)
+        scenarios["scenarios"][0]["requires"] = ["fault-proxy", "offline-sync"]
+        run = {"sdk": "python", "suiteVersion": "1.0.0", "results": [
+            result for result in passing_run()["results"]
+            if result["scenario"] == "R01" and result["transport"] == "rest"]}
+
+        def check_python(*gaps):
+            return problems_in(run, "python", "pr", scenarios, SUPPORT, ANSWER_KEY, list(gaps), TODAY)
+
+        self.assert_one_problem(check_python(), "R01 on odata with size=5 has no result", "does not provide fault-proxy")
+        harness_gap = gap(sdk="python", scenario="R01", transport="odata", cause="harness")
+        self.assertEqual(check_python(harness_gap), [])
+        self.assert_one_problem(check_python({**harness_gap, "transport": "rest"}), "blames the harness")
 
 
 class RepositoryFilesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.scenarios = read(SUITE_DIR / "scenarios.v1.json")
+        cls.sdks = read(SUITE_DIR / "sdks.v1.json", "sdks.schema.json")["sdks"]
+        cls.gaps = read(SUITE_DIR / "gaps.v1.json", "gaps.schema.json")["gaps"]
+
     def test_the_gap_list_is_valid(self):
-        gaps = read(SUITE_DIR / "gaps.v1.json", "gaps.schema.json")["gaps"]
-        scenarios = read(SUITE_DIR / "scenarios.v1.json")
-        self.assertEqual(list(gap_list_problems(gaps, scenarios, datetime.now(timezone.utc).date())), [])
+        today = datetime.now(timezone.utc).date()
+        self.assertEqual(list(gap_list_problems(self.gaps, self.scenarios, self.sdks, today)), [])
+
+    def test_every_harness_limit_is_a_listed_gap(self):
+        limits = {(sdk, case.scenario["id"], case.transport) for sdk in SDKS
+                  for case in cases_for(self.scenarios, self.sdks, sdk) if not_provided(case, self.sdks, sdk)}
+        listed = {(gap["sdk"], gap["scenario"], gap["transport"]) for gap in self.gaps if gap["cause"] == "harness"}
+        self.assertEqual(listed, limits)
+
+    def test_every_supported_value_occurs_in_the_scenario_list(self):
+        transports = {name for scenario in self.scenarios["scenarios"] for name in scenario["appliesTo"]["transports"]}
+        read_paths = {name for scenario in self.scenarios["scenarios"]
+                      for name in scenario.get("parameters", {}).get("readPath", [])}
+        for sdk, support in self.sdks.items():
+            with self.subTest(sdk=sdk):
+                self.assertLessEqual(set(support["transports"]), transports)
+                self.assertLessEqual(set(support["http2Transports"]), set(support["transports"]))
+                self.assertLessEqual(set(support["readPaths"]), read_paths)
 
     def test_every_sdk_has_scenarios_to_run(self):
-        scenarios = read(SUITE_DIR / "scenarios.v1.json")
         for sdk in SDKS:
-            self.assertTrue(any(is_required(case, "pr") for case in cases_for(scenarios, sdk)), sdk)
+            self.assertTrue(any(is_required(case, "pr") for case in cases_for(self.scenarios, self.sdks, sdk)), sdk)
 
     def run_checker(self, document, gaps=None):
         with tempfile.TemporaryDirectory() as directory:
@@ -195,7 +244,7 @@ class RepositoryFilesTests(unittest.TestCase):
                  "--expected", paths["expected"], "--gaps", paths["gaps"]], text=True, capture_output=True)
 
     def test_the_command_fails_on_an_empty_run_and_on_a_malformed_file(self):
-        version = read(SUITE_DIR / "scenarios.v1.json")["version"]
+        version = self.scenarios["version"]
         empty = self.run_checker({"sdk": "js", "suiteVersion": version, "results": []})
         self.assertEqual(empty.returncode, 1, empty.stderr)
         self.assertIn("R01 on geoservices-rest with readPath=collect has no result", empty.stdout)
@@ -204,13 +253,12 @@ class RepositoryFilesTests(unittest.TestCase):
             {"sdk": "js", "suiteVersion": version, "results": []}, [gap(ticket="later")]).returncode, 2)
 
     def test_the_command_passes_when_every_combination_is_covered(self):
-        scenarios = read(SUITE_DIR / "scenarios.v1.json")
         today = datetime.now(timezone.utc).date()
         gaps = [
             gap(scenario=scenario, transport=transport, added=today.isoformat(),
                 expires=(today + timedelta(days=30)).isoformat())
-            for scenario, transport in sorted({(case.scenario["id"], case.transport) for case in cases_for(scenarios, "js")})]
-        result = self.run_checker({"sdk": "js", "suiteVersion": scenarios["version"], "results": []}, gaps)
+            for scenario, transport in sorted({(case.scenario["id"], case.transport) for case in cases_for(self.scenarios, self.sdks, "js")})]
+        result = self.run_checker({"sdk": "js", "suiteVersion": self.scenarios["version"], "results": []}, gaps)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

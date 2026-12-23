@@ -15,6 +15,7 @@ Honua API.
 | `faults/second_origin.py` | A second origin that records what it receives |
 | `check_results.py` | Decides whether an SDK's results are complete and green |
 | `results.schema.json` | The results file that every SDK runner writes |
+| `sdks.v1.json`, `sdks.schema.json` | The transports and read paths each SDK supports |
 | `gaps.v1.json`, `gaps.schema.json` | The known gaps of all SDKs |
 | `environment.py`, `server.lock.json` | Starts everything a run needs, with the images named in the lock file |
 | `live_environment.py` | Checks on a running environment, over plain HTTP |
@@ -177,8 +178,8 @@ proxy has `status`, `upstreamStatus`, `outcome` and the `fault` that acted.
 
 Not covered:
 
-- **gRPC.** The proxy speaks HTTP/1.1, and gRPC needs HTTP/2, so no fault reaches the gRPC transport. W02 and W03 and the
-  fault cases of R03, R11, R13 and R14 need an HTTP/2 proxy before they can run there.
+- **gRPC over HTTP/2.** The proxy speaks HTTP/1.1. R03, R05, R11, R13, R14, W02 and W03 are therefore harness gaps on
+  `grpc` for the SDKs whose client needs HTTP/2. gRPC-Web passes through the proxy.
 - **Path prefixes on the server.** The proxy adds `/gis` to links itself, so R14 tests the SDK and not how the server
   builds links when `Public__BaseUrl` has a path.
 - **WebSocket.** An upgrade is answered with 501. W10 runs over server-sent events.
@@ -199,12 +200,16 @@ transport and parameter values. The file goes to a CI artifact and never into a 
 python3 tests/sdk-conformance/check_results.py results.json --sdk python --tier pr --expected expected.json
 ```
 
+What applies to an SDK is the intersection of the scenario list and `sdks.v1.json`, which lists the transports the SDK
+ships and the values of `readPath` it has a call for. An SDK that gains a transport adds it there.
+
 The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
 skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result
 that is not in the scenario list. The tier `nightly` includes `pr`, and `candidate` includes both.
 
 A gap in `gaps.v1.json` excuses one scenario on one transport for one SDK, or with `parameters` only some of its
-combinations. It has a ticket and lasts at most 30 days from `added`. An expired gap fails the run, and so does a gap
+combinations. Its `cause` is `sdk`, `server`, or `harness` when the scenario requires something the environment does not
+provide on that transport. It has a ticket and lasts at most 30 days from `added`. An expired gap fails the run, and so does a gap
 whose combinations all pass: remove it.
 
 ## In another repository
