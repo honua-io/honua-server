@@ -7,6 +7,8 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
+using Honua.Db.SqlServer;
+using Honua.Db.SqlServer.Features.FeatureStore.Services;
 using Honua.TestKit;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
@@ -14,17 +16,15 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.ProviderSmoke.Tests;
 
-[CollectionDefinition("SqlServerVpceEnv", DisableParallelization = true)]
-public sealed class SqlServerVpceEnvFixtureGroup : ICollectionFixture<SqlServerProviderWebAppFixture>;
-
 [Trait("Provider", "SqlServer")]
 [Protocol(ProtocolNames.Wfs20)]
-[Collection("SqlServerVpceEnv")]
-public sealed class SqlServerWfsLayerFilterEditTests : IAsyncLifetime
+public sealed class SqlServerWfsLayerFilterEditTests : IClassFixture<SqlServerProviderWebAppFixture>, IAsyncLifetime
 {
     private const string ServiceName = "sqlwfs";
     private const string ResourceId = "res-sqlwfs";
@@ -38,13 +38,11 @@ public sealed class SqlServerWfsLayerFilterEditTests : IAsyncLifetime
     private const string SqlWfsNamespace = "http://honua.io/wfs/sqlwfs";
     private const int AlphaLayerId = 10;
     private const int BravoLayerId = 11;
-    private const string VpceEnvVar = "HONUA_AWS_SECRETS_VPCE_DNS";
     private static readonly string[] Capabilities = ["Query", "Create", "Update", "Delete"];
 
     private readonly SqlServerProviderWebAppFixture _sqlServer;
     private readonly WebAppFixture _webApp = new();
     private string _tableName = string.Empty;
-    private string? _previousVpceDns;
 
     public SqlServerWfsLayerFilterEditTests(SqlServerProviderWebAppFixture sqlServer)
     {
@@ -53,9 +51,6 @@ public sealed class SqlServerWfsLayerFilterEditTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _previousVpceDns = Environment.GetEnvironmentVariable(VpceEnvVar);
-        Environment.SetEnvironmentVariable(VpceEnvVar, "vpce.sqlserver.test.local");
-
         _tableName = $"wfs_filter_{Guid.NewGuid():N}";
         await CreateAndSeedTableAsync();
 
@@ -84,6 +79,14 @@ public sealed class SqlServerWfsLayerFilterEditTests : IAsyncLifetime
                 })
                 .Build();
             Honua.Db.SqlServer.ServiceCollectionExtensions.AddSqlServerFeatureProvider(services, config);
+            services.Replace(ServiceDescriptor.Scoped<SqlServerFeatureDataAccess>(static sp =>
+                new SqlServerFeatureDataAccess(
+                    sp.GetRequiredService<ISqlServerConnectionFactory>(),
+                    sp.GetRequiredService<IOptions<SqlServerOptions>>(),
+                    sp.GetRequiredService<ILogger<SqlServerFeatureDataAccess>>())
+                {
+                    HasPrivateSecretsEndpoint = static () => true,
+                }));
         });
 
         await _webApp.InitializeAsync();
@@ -98,7 +101,6 @@ public sealed class SqlServerWfsLayerFilterEditTests : IAsyncLifetime
         }
         finally
         {
-            Environment.SetEnvironmentVariable(VpceEnvVar, _previousVpceDns);
             await DropTableAsync();
         }
     }
