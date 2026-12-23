@@ -1262,29 +1262,10 @@ internal sealed partial class FeatureServerEditsHandler(
     }
 
     private static Dictionary<string, IReadOnlyList<bool>>? BuildPerOperationGeometryChanged(EditOperationContext context)
-    {
-        if (context.CreateGeometryChanged.Count == 0
-            && context.UpdateGeometryChanged.Count == 0
-            && context.DeleteIds.Count == 0)
-        {
-            return null;
-        }
-
-        var result = new Dictionary<string, IReadOnlyList<bool>>(StringComparer.Ordinal);
-        if (context.CreateGeometryChanged.Count > 0)
-        {
-            result["create"] = context.CreateGeometryChanged.ToImmutableArray();
-        }
-        if (context.UpdateGeometryChanged.Count > 0)
-        {
-            result["update"] = context.UpdateGeometryChanged.ToImmutableArray();
-        }
-        if (context.DeleteIds.Count > 0)
-        {
-            result["delete"] = Enumerable.Repeat(false, context.DeleteIds.Count).ToImmutableArray();
-        }
-        return result;
-    }
+        => EditRowValues.ByOperation(
+            context.CreateGeometryChanged.ToImmutableArray(),
+            context.UpdateGeometryChanged.ToImmutableArray(),
+            Enumerable.Repeat(false, context.DeleteIds.Count).ToImmutableArray());
 
     private IResult CreateRollbackResponse(EditOperationContext context, string serviceId, int layerId)
     {

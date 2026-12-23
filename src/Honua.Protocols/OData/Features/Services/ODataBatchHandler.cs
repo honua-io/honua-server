@@ -10,6 +10,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Collaboration;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 
@@ -26,8 +27,8 @@ internal sealed partial class ODataBatchHandler
     private readonly FeatureMutationValidator _mutationValidator;
     private readonly EditLimits _editLimits;
     private readonly IETagService _etagService;
-    private readonly IEditParameterAdapter<ODataEditRequest> _editParameterAdapter;
-    private readonly IEditProcessor _editProcessor;
+    private readonly ODataEditBatchBuilder _editBatchBuilder;
+    private readonly ODataGeometryReader _geometryReader;
     private readonly Honua.Infrastructure.Events.FeatureMutationEventService _mutationEventService;
     private readonly ILogger _logger;
     private readonly Dictionary<int, AxisOrder> _axisOrderCache = new();
@@ -44,8 +45,8 @@ internal sealed partial class ODataBatchHandler
         _mutationValidator = dependencies.MutationValidator;
         _editLimits = dependencies.EditLimits;
         _etagService = etagService ?? throw new ArgumentNullException(nameof(etagService));
-        _editParameterAdapter = dependencies.EditParameterAdapter;
-        _editProcessor = dependencies.EditProcessor;
+        _editBatchBuilder = new ODataEditBatchBuilder(dependencies.EditParameterAdapter, dependencies.EditProcessor);
+        _geometryReader = new ODataGeometryReader(_crsRegistry, _geometryService, _mutationValidator);
         _mutationEventService = dependencies.MutationEventService;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -57,7 +58,11 @@ internal sealed partial class ODataBatchHandler
         MetadataV2Layer? Publication,
         MetadataV2Object Resource,
         MetadataV2Service? Service,
-        IFeatureReader Reader);
+        IFeatureReader Reader)
+    {
+        public FeatureEditLockTarget LockTarget(long objectId, string operation)
+            => new() { Service = Service, Publication = Publication, LayerId = PublicLayerId, ObjectId = objectId, Operation = operation };
+    }
 
     internal readonly record struct BatchExecutionResult(
         ODataBatchResponse Response,

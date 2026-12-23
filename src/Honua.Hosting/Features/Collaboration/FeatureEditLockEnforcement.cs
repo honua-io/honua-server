@@ -10,6 +10,15 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Infrastructure.Collaboration;
 
+public sealed record FeatureEditLockTarget
+{
+    public required MetadataV2Service? Service { get; init; }
+    public required MetadataV2Layer? Publication { get; init; }
+    public required int LayerId { get; init; }
+    public required long ObjectId { get; init; }
+    public required string Operation { get; init; }
+}
+
 // A lease is enforced here and again at the feature writer so a protocol without its own check cannot bypass it, the check is not inside the writer transaction, and enforcement spans nodes only when the lease store is shared.
 public static class FeatureEditLockEnforcement
 {
@@ -142,6 +151,23 @@ public static class FeatureEditLockEnforcement
             operation,
             ResolveHolder(context),
             cancellationToken).ConfigureAwait(false);
+    }
+
+    // Null when no other holder's lease stops the edit.
+    public static async Task<string?> DescribeRequestConflictAsync(
+        HttpContext context,
+        FeatureEditLockTarget target,
+        CancellationToken cancellationToken)
+    {
+        var conflict = await EvaluateRequestAsync(
+            context,
+            ResolveServiceName(target.Service, target.Publication),
+            ResolveLayerId(target.Publication, target.LayerId),
+            target.ObjectId,
+            target.Operation,
+            cancellationToken).ConfigureAwait(false);
+
+        return conflict is null ? null : Describe(conflict);
     }
 
     public static string Describe(FeatureEditConflictResponse conflict)

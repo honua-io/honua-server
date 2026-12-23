@@ -10,6 +10,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Collaboration;
+using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 using Honua.ServiceDefaults;
@@ -263,8 +264,8 @@ internal sealed partial class ODataBatchHandler
                             var existing = snapshot.Existing;
                             var isFirstMutation = snapshot.IsFirstMutation;
 
-                            if (await EvaluateBatchFeatureLockAsync(
-                                    context, layer, objectId.Value, isPatch ? "patch" : "update", cancellationToken)
+                            if (await FeatureEditLockEnforcement.DescribeRequestConflictAsync(
+                                    context, layer.LockTarget(objectId.Value, isPatch ? "patch" : "update"), cancellationToken)
                                     .ConfigureAwait(false) is { } lockConflict)
                             {
                                 responses.Add(CreateErrorResponse(request.Id, 423, "Locked", lockConflict));
@@ -365,8 +366,8 @@ internal sealed partial class ODataBatchHandler
                             var existing = snapshot.Existing;
                             var isFirstMutation = snapshot.IsFirstMutation;
 
-                            if (await EvaluateBatchFeatureLockAsync(
-                                    context, layer, objectId.Value, "delete", cancellationToken)
+                            if (await FeatureEditLockEnforcement.DescribeRequestConflictAsync(
+                                    context, layer.LockTarget(objectId.Value, "delete"), cancellationToken)
                                     .ConfigureAwait(false) is { } deleteLockConflict)
                             {
                                 responses.Add(CreateErrorResponse(request.Id, 423, "Locked", deleteLockConflict));
@@ -541,44 +542,18 @@ internal sealed partial class ODataBatchHandler
                 // once per row in creates-then-updates-then-deletes order, matching the
                 // order we capture from layerCreates/Updates/Deletes here. Deletes default
                 // to false for geometryChanged.
-                Dictionary<string, IReadOnlyList<string>>? perOperationRequestIds = null;
-                Dictionary<string, IReadOnlyList<bool>>? perOperationGeometryChanged = null;
-                if ((layerCreates?.Count ?? 0) + (layerUpdates?.Count ?? 0) + (layerDeletes?.Count ?? 0) > 0)
-                {
-                    perOperationRequestIds = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-                    perOperationGeometryChanged = new Dictionary<string, IReadOnlyList<bool>>(StringComparer.Ordinal);
-                    if (layerCreates is { Count: > 0 })
-                    {
-                        perOperationRequestIds["create"] = layerCreates
-                            .Select(item => $"{context.TraceIdentifier}:{item.requestId}")
-                            .ToImmutableArray();
-                        perOperationGeometryChanged["create"] = layerCreates
-                            .Select(static item => item.geometryChanged)
-                            .ToImmutableArray();
-                    }
-                    if (layerUpdates is { Count: > 0 })
-                    {
-                        perOperationRequestIds["update"] = layerUpdates
-                            .Select(item => $"{context.TraceIdentifier}:{item.requestId}")
-                            .ToImmutableArray();
-                        // Use the per-row request-intent flag captured before
-                        // CreateFeatureFromBodyAsync merged with the existing row;
-                        // attribute-only PATCH on a spatial feature would otherwise
-                        // be reported as a geometry change.
-                        perOperationGeometryChanged["update"] = layerUpdates
-                            .Select(static item => item.geometryChanged)
-                            .ToImmutableArray();
-                    }
-                    if (layerDeletes is { Count: > 0 })
-                    {
-                        perOperationRequestIds["delete"] = layerDeletes
-                            .Select(item => $"{context.TraceIdentifier}:{item.requestId}")
-                            .ToImmutableArray();
-                        perOperationGeometryChanged["delete"] = Enumerable
-                            .Repeat(false, layerDeletes.Count)
-                            .ToImmutableArray();
-                    }
-                }
+                string EventRequestId(string requestId) => $"{context.TraceIdentifier}:{requestId}";
+                var perOperationRequestIds = EditRowValues.ByOperation(
+                    [.. (layerCreates ?? []).Select(item => EventRequestId(item.requestId))],
+                    [.. (layerUpdates ?? []).Select(item => EventRequestId(item.requestId))],
+                    [.. (layerDeletes ?? []).Select(item => EventRequestId(item.requestId))]);
+                // The update flags were captured before CreateFeatureFromBodyAsync merged the
+                // stored row; an attribute-only PATCH on a spatial feature would otherwise be
+                // reported as a geometry change.
+                var perOperationGeometryChanged = EditRowValues.ByOperation<bool>(
+                    [.. (layerCreates ?? []).Select(static item => item.geometryChanged)],
+                    [.. (layerUpdates ?? []).Select(static item => item.geometryChanged)],
+                    [.. Enumerable.Repeat(false, layerDeletes?.Count ?? 0)]);
 
                 var storedRows = layerDeletes is { Count: > 0 }
                     ? layerDeletes.ToDictionary(static item => item.objectId, static item => item.existingFeature)
@@ -825,29 +800,5 @@ internal sealed partial class ODataBatchHandler
         }
 
         return responses.ToImmutableArray();
-    }
-
-    private static async Task<string?> EvaluateBatchFeatureLockAsync(
-        HttpContext context,
-        ODataBatchLayerContext layer,
-        long objectId,
-        string operation,
-        CancellationToken cancellationToken)
-    {
-        var locks = context.RequestServices?.GetService<IFeatureLockService>();
-        if (!await FeatureEditLockEnforcement.IsEvaluationRequiredAsync(locks, cancellationToken).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        var conflict = await FeatureEditLockEnforcement.EvaluateRequestAsync(
-            context,
-            FeatureEditLockEnforcement.ResolveServiceName(layer.Service, layer.Publication),
-            FeatureEditLockEnforcement.ResolveLayerId(layer.Publication, layer.PublicLayerId),
-            objectId,
-            operation,
-            cancellationToken).ConfigureAwait(false);
-
-        return conflict is null ? null : FeatureEditLockEnforcement.Describe(conflict);
     }
 }

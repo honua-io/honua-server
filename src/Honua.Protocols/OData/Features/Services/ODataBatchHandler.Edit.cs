@@ -20,31 +20,10 @@ internal sealed partial class ODataBatchHandler
         bool rollbackOnFailure,
         CancellationToken cancellationToken)
     {
-        var conversion = await _editParameterAdapter.ConvertAsync(request, resource, cancellationToken);
-        if (!conversion.IsSuccess || conversion.EditRequest == null || conversion.Transaction == null)
-        {
-            return (null, conversion.ErrorMessage ?? "Invalid OData edit request.");
-        }
-
-        var validation = _editProcessor.ValidateEdit(conversion.EditRequest.Value, resource);
-        if (!validation.IsValid)
-        {
-            return (null, validation.ErrorMessage ?? "Invalid OData edit request.");
-        }
-
-        var transactionValidation = _editProcessor.ValidateTransaction(conversion.Transaction.Value, resource);
-        if (!transactionValidation.IsValid)
-        {
-            return (null, transactionValidation.ErrorMessage ?? "Invalid OData edit request.");
-        }
-
-        var optimizedRequest = _editProcessor.OptimizeEdit(conversion.EditRequest.Value, resource);
-        var editBatch = _editProcessor.ToFeatureEditBatch(optimizedRequest, resource) with
-        {
-            RollbackOnFailure = rollbackOnFailure
-        };
-
-        return (editBatch, null);
+        var edit = await _editBatchBuilder.BuildAsync(request, resource, cancellationToken);
+        return edit.Batch is { } batch
+            ? (batch with { RollbackOnFailure = rollbackOnFailure }, null)
+            : (null, edit.ErrorMessage);
     }
 
     private static ODataEditRequest CreateEditRequestFromFeature(
@@ -112,36 +91,13 @@ internal sealed partial class ODataBatchHandler
         byte[]? geometry = existing.HasValue ? existing.Value.Geometry : null;
         if (payload.GeometrySpecified && payload.Geometry != null)
         {
-            var crsResolution = await ODataCrsUtilities.TryResolveGeometryCrsAsync(
-                _crsRegistry,
-                payload.Geometry,
-                layer.Srid,
-                cancellationToken);
-            if (!crsResolution.IsValid)
+            var reading = await _geometryReader.ReadAsync(payload.Geometry, (layer.Resource, layer.Srid), cancellationToken);
+            if (!reading.IsValid)
             {
-                throw new ArgumentException(crsResolution.ErrorMessage ?? "Unsupported geometry CRS.");
+                throw new ArgumentException(reading.ErrorMessage);
             }
 
-            var conversion = ODataGeometryConverter.ConvertGeometryToWkb(
-                _geometryService,
-                payload.Geometry,
-                layer.Srid,
-                crsResolution.Definition);
-
-            if (!conversion.IsSuccess)
-            {
-                throw new ArgumentException(conversion.ErrorMessage ?? "Invalid geometry.");
-            }
-
-            geometry = conversion.Wkb;
-
-            var geometryValidation = await _mutationValidator.ValidateGeometryAsync(layer.Resource, geometry, cancellationToken);
-            if (!geometryValidation.IsValid)
-            {
-                throw new ArgumentException($"Invalid geometry: {geometryValidation.ErrorMessage}");
-            }
-
-            geometry = geometryValidation.Geometry;
+            geometry = reading.Geometry;
         }
         else if (payload.GeometrySpecified)
         {
@@ -193,36 +149,12 @@ internal sealed partial class ODataBatchHandler
         return axisOrder;
     }
 
-    private Task<(bool IsValid, string? ErrorMessage)> ValidatePreconditionsAsync(
-        ODataBatchLayerContext layer,
-        Feature feature,
-        Dictionary<string, string>? headers,
-        CancellationToken cancellationToken)
+    private string? DescribePreconditionFailure(ODataBatchLayerContext layer, Feature feature, Dictionary<string, string>? headers)
     {
-        _ = cancellationToken;
-        var ifMatch = GetHeaderValue(headers, "If-Match");
-        var ifNoneMatch = GetHeaderValue(headers, "If-None-Match");
-
-        if (string.IsNullOrWhiteSpace(ifMatch) && string.IsNullOrWhiteSpace(ifNoneMatch))
-        {
-            return Task.FromResult<(bool, string?)>((true, null));
-        }
-
-        var etag = FeatureVersionToken.Compute(feature, layer.Resource);
-
-        if (!string.IsNullOrWhiteSpace(ifMatch) &&
-            !_etagService.MatchesPrecondition(ifMatch, etag))
-        {
-            return Task.FromResult<(bool, string?)>((false, "ETag does not match the current resource."));
-        }
-
-        if (!string.IsNullOrWhiteSpace(ifNoneMatch) &&
-            !_etagService.IsModified(ifNoneMatch, etag))
-        {
-            return Task.FromResult<(bool, string?)>((false, "Resource has not changed."));
-        }
-
-        return Task.FromResult<(bool, string?)>((true, null));
+        var preconditions = new ODataPreconditions(GetHeaderValue(headers, "If-Match"), GetHeaderValue(headers, "If-None-Match"));
+        return preconditions.IsEmpty
+            ? null
+            : preconditions.DescribeFailure(_etagService, FeatureVersionToken.Compute(feature, layer.Resource));
     }
 
     private static void RegisterPrecondition(

@@ -2714,16 +2714,7 @@ internal sealed partial class Wfs20Handler
             }
         }
 
-        if (creates.Count == 0 && updates.Count == 0 && deletes.Count == 0)
-        {
-            return null;
-        }
-
-        var result = new Dictionary<string, IReadOnlyList<bool>>(StringComparer.Ordinal);
-        if (creates.Count > 0) result["create"] = creates;
-        if (updates.Count > 0) result["update"] = updates;
-        if (deletes.Count > 0) result["delete"] = deletes;
-        return result;
+        return EditRowValues.ByOperation(creates, updates, deletes);
     }
 
 

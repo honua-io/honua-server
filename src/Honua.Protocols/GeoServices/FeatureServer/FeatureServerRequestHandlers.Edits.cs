@@ -511,40 +511,14 @@ internal static partial class FeatureServerEndpoints
         var spatialRel = GetValueString(values, "spatialRel");
         var inSr = GetValueString(values, "inSR");
 
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
-            resourceValidator,
-            serviceId,
-            layerId,
-            context,
-            logger: null,
-            cancellationToken: cancellationToken);
-        if (!validationResult.IsValid)
+        var (layer, refusal) = await AuthorizeEditLayerAsync(
+            context, (serviceId, layerId, AuthorizationOperation.Delete), cancellationToken).ConfigureAwait(false);
+        if (layer is null)
         {
-            return (null, validationResult.ErrorResult!);
+            return (null, refusal!);
         }
 
-        var service = validationResult.Service!;
-        var publication = validationResult.Publication!;
-        var resource = validationResult.Resource!;
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource, AuthorizationOperation.Delete, service, cancellationToken).ConfigureAwait(false);
-        if (accessError != null)
-        {
-            return (null, accessError);
-        }
-
-        // Per-operation authorization (BH3-001/BH3-014): resolving delete ids is part of a delete.
-        var rbacError = await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-            context,
-            resource,
-            service,
-            AuthorizationOperation.Delete,
-            cancellationToken);
-        if (rbacError != null)
-        {
-            return (null, rbacError);
-        }
+        var (service, publication, resource) = layer;
 
         // Resolve gdbVersion before querying so where/geometry filters execute against the
         // target branch version (never DEFAULT) and invalid/unauthorized versions fail even
@@ -1321,51 +1295,7 @@ internal static partial class FeatureServerEndpoints
         HttpContext context,
         CancellationToken cancellationToken,
         AuthorizationOperation? operation = null)
-    {
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
-            resourceValidator,
-            serviceId,
-            layerId,
-            context,
-            logger: null,
-            cancellationToken: cancellationToken);
-        if (!validationResult.IsValid)
-        {
-            return validationResult.ErrorResult!;
-        }
-
-        var service = validationResult.Service!;
-        var resource = validationResult.Resource!;
-        // A specific operation narrows the check for the single-verb add/update/delete endpoints.
-        // A null operation (applyEdits) is a MIXED payload: keep the pre-body gate coarse
-        // (representative write op for the resource-access seam, any-write for the data-editor
-        // gate) because the real per-edit-type enforcement runs in FeatureServerEditsHandler on
-        // the parsed body (BH3-001/BH3-014). Narrowing here would wrongly reject an insert-only
-        // grantee that submits an adds-only applyEdits payload.
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource, operation ?? AuthorizationOperation.Update, service, cancellationToken).ConfigureAwait(false);
-        if (accessError != null)
-        {
-            return accessError;
-        }
-
-        // Per-operation authorization (BH3-001/BH3-014): thread the specific operation into the
-        // data-editor gate for the single-verb endpoints so the pre-body check cannot be satisfied
-        // by a grant for a different operation. applyEdits (null) stays coarse here.
-        return operation is { } op
-            ? await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-                context,
-                resource,
-                service,
-                op,
-                cancellationToken)
-            : await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-                context,
-                resource,
-                service,
-                cancellationToken);
-    }
+        => (await AuthorizeEditLayerAsync(context, (serviceId, layerId, operation), cancellationToken).ConfigureAwait(false)).Error;
 
     private static async Task<IResult?> RequireServiceWriteAccessBeforeBodyAsync(
         string serviceId,
@@ -1709,16 +1639,7 @@ internal static partial class FeatureServerEndpoints
 
         if (!TryValidateRequestContentType(request, out var receivedContentType))
         {
-            return (null, null, ValidationErrorHelpers.CreateUnsupportedMediaType(
-                request.HttpContext,
-                receivedContentType ?? "(missing)",
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    "application/json",
-                    "application/*+json",
-                    "application/x-www-form-urlencoded",
-                    "multipart/form-data"
-                }));
+            return (null, null, CreateUnsupportedRequestContentTypeResult(request.HttpContext, receivedContentType));
         }
 
         try
@@ -1761,16 +1682,7 @@ internal static partial class FeatureServerEndpoints
 
         if (!TryValidateRequestContentType(request, out var receivedContentType))
         {
-            return (null, null, ValidationErrorHelpers.CreateUnsupportedMediaType(
-                request.HttpContext,
-                receivedContentType ?? "(missing)",
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    "application/json",
-                    "application/*+json",
-                    "application/x-www-form-urlencoded",
-                    "multipart/form-data"
-                }));
+            return (null, null, CreateUnsupportedRequestContentTypeResult(request.HttpContext, receivedContentType));
         }
 
         try
@@ -1824,16 +1736,7 @@ internal static partial class FeatureServerEndpoints
 
         if (!TryValidateRequestContentType(request, out var receivedContentType))
         {
-            return (null, null, null, ValidationErrorHelpers.CreateUnsupportedMediaType(
-                request.HttpContext,
-                receivedContentType ?? "(missing)",
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    "application/json",
-                    "application/*+json",
-                    "application/x-www-form-urlencoded",
-                    "multipart/form-data"
-                }));
+            return (null, null, null, CreateUnsupportedRequestContentTypeResult(request.HttpContext, receivedContentType));
         }
 
         try

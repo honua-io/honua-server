@@ -42,9 +42,9 @@ internal sealed partial class ODataCrudService
     private readonly IGeometryService _geometryService;
     private readonly ICrsRegistry _crsRegistry;
     private readonly IETagService _etagService;
-    private readonly FeatureMutationValidator _mutationValidator;
+    private readonly ODataGeometryReader _geometryReader;
     private readonly IEditParameterAdapter<ODataEditRequest> _editParameterAdapter;
-    private readonly IEditProcessor _editProcessor;
+    private readonly ODataEditBatchBuilder _editBatchBuilder;
     private readonly IHttpContextAccessor? _httpContextAccessor;
     private readonly ILogger<ODataCrudLog> _logger;
 
@@ -60,9 +60,14 @@ internal sealed partial class ODataCrudService
         _geometryService = dependencies.GeometryService ?? throw new ArgumentNullException(nameof(dependencies), "GeometryService is required.");
         _crsRegistry = dependencies.CrsRegistry ?? throw new ArgumentNullException(nameof(dependencies), "CrsRegistry is required.");
         _etagService = dependencies.ETagService ?? throw new ArgumentNullException(nameof(dependencies), "ETagService is required.");
-        _mutationValidator = dependencies.MutationValidator ?? throw new ArgumentNullException(nameof(dependencies), "MutationValidator is required.");
+        _geometryReader = new ODataGeometryReader(
+            _crsRegistry,
+            _geometryService,
+            dependencies.MutationValidator ?? throw new ArgumentNullException(nameof(dependencies), "MutationValidator is required."));
         _editParameterAdapter = dependencies.EditParameterAdapter ?? throw new ArgumentNullException(nameof(dependencies), "EditParameterAdapter is required.");
-        _editProcessor = dependencies.EditProcessor ?? throw new ArgumentNullException(nameof(dependencies), "EditProcessor is required.");
+        _editBatchBuilder = new ODataEditBatchBuilder(
+            _editParameterAdapter,
+            dependencies.EditProcessor ?? throw new ArgumentNullException(nameof(dependencies), "EditProcessor is required."));
         _httpContextAccessor = dependencies.HttpContextAccessor;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -167,7 +172,7 @@ internal sealed partial class ODataCrudService
             var srid = resource.ReadSrid() ?? 4326;
 
             // Parse and validate geometry if provided
-            var geometryResult = await ProcessGeometryAsync(resource, payload.Geometry, srid, cancellationToken);
+            var geometryResult = await _geometryReader.ReadAsync(payload.Geometry, (resource, srid), cancellationToken);
             if (!geometryResult.IsValid)
             {
                 return ODataCrudResult<Dictionary<string, object?>>.BadRequest(geometryResult.ErrorMessage!);
@@ -303,18 +308,9 @@ internal sealed partial class ODataCrudService
             var currentAttributes = ODataAttributeSerializer.Serialize(existingFeatureValue.Attributes);
             var currentEtag = FeatureVersionToken.Compute(existingFeatureValue, resource);
 
-            if (!string.IsNullOrWhiteSpace(ifMatch) &&
-                !_etagService.MatchesPrecondition(ifMatch, currentEtag))
+            if (new ODataPreconditions(ifMatch, ifNoneMatch).DescribeFailure(_etagService, currentEtag) is { } preconditionFailure)
             {
-                return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed(
-                    "ETag does not match the current resource.");
-            }
-
-            if (!string.IsNullOrWhiteSpace(ifNoneMatch) &&
-                !_etagService.IsModified(ifNoneMatch, currentEtag))
-            {
-                return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed(
-                    "Resource has not changed.");
+                return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed(preconditionFailure);
             }
 
             // PATCH merges a read snapshot, so protect that snapshot inside the write
@@ -328,7 +324,7 @@ internal sealed partial class ODataCrudService
             byte[]? geometryBytes = replace ? null : existingFeatureValue.Geometry;
             if (payload.GeometrySpecified && payload.Geometry != null)
             {
-                var geometryResult = await ProcessGeometryAsync(resource, payload.Geometry, srid, cancellationToken);
+                var geometryResult = await _geometryReader.ReadAsync(payload.Geometry, (resource, srid), cancellationToken);
                 if (!geometryResult.IsValid)
                 {
                     return ODataCrudResult<Dictionary<string, object?>>.BadRequest(geometryResult.ErrorMessage!);
@@ -401,8 +397,7 @@ internal sealed partial class ODataCrudService
                     if (current.HasValue)
                     {
                         var latestEtag = FeatureVersionToken.Compute(current.Value, resource);
-                        if ((!string.IsNullOrWhiteSpace(ifMatch) && !_etagService.MatchesPrecondition(ifMatch, latestEtag)) ||
-                            (!string.IsNullOrWhiteSpace(ifNoneMatch) && !_etagService.IsModified(ifNoneMatch, latestEtag)))
+                        if (new ODataPreconditions(ifMatch, ifNoneMatch).DescribeFailure(_etagService, latestEtag) is not null)
                         {
                             return ODataCrudResult<Dictionary<string, object?>>.PreconditionFailed("The conditional request does not match the current resource.");
                         }
@@ -490,16 +485,9 @@ internal sealed partial class ODataCrudService
 
             var currentEtag = FeatureVersionToken.Compute(existingFeature.Value, resource);
 
-            if (!string.IsNullOrWhiteSpace(ifMatch) &&
-                !_etagService.MatchesPrecondition(ifMatch, currentEtag))
+            if (new ODataPreconditions(ifMatch, ifNoneMatch).DescribeFailure(_etagService, currentEtag) is { } preconditionFailure)
             {
-                return ODataCrudResult<object>.PreconditionFailed("ETag does not match the current resource.");
-            }
-
-            if (!string.IsNullOrWhiteSpace(ifNoneMatch) &&
-                !_etagService.IsModified(ifNoneMatch, currentEtag))
-            {
-                return ODataCrudResult<object>.PreconditionFailed("Resource has not changed.");
+                return ODataCrudResult<object>.PreconditionFailed(preconditionFailure);
             }
 
             // Re-validate the If-Match snapshot atomically inside the writer's
@@ -586,46 +574,6 @@ internal sealed partial class ODataCrudService
             : ODataCrudResult<T>.NotFound(message);
     }
 
-    private async Task<GeometryProcessingResult> ProcessGeometryAsync(
-        MetadataV2Object resource,
-        ODataSpatialGeometry? geometry,
-        int defaultSrid,
-        CancellationToken cancellationToken)
-    {
-        var crsResolution = await ODataCrsUtilities.TryResolveGeometryCrsAsync(
-            _crsRegistry,
-            geometry,
-            defaultSrid,
-            cancellationToken);
-        if (!crsResolution.IsValid)
-        {
-            return GeometryProcessingResult.Invalid(crsResolution.ErrorMessage ?? "Unsupported geometry CRS.");
-        }
-
-        var conversion = ODataGeometryConverter.ConvertGeometryToWkb(
-            _geometryService,
-            geometry,
-            defaultSrid,
-            crsResolution.Definition);
-        if (!conversion.IsSuccess)
-        {
-            return GeometryProcessingResult.Invalid(conversion.ErrorMessage ?? "Invalid geometry.");
-        }
-
-        if (conversion.Wkb == null)
-        {
-            return GeometryProcessingResult.Valid(null);
-        }
-
-        var geometryValidation = await _mutationValidator.ValidateGeometryAsync(resource, conversion.Wkb, cancellationToken);
-        if (!geometryValidation.IsValid)
-        {
-            return GeometryProcessingResult.Invalid($"Invalid geometry: {geometryValidation.ErrorMessage}");
-        }
-
-        return GeometryProcessingResult.Valid(geometryValidation.Geometry);
-    }
-
     [RequiresPublishedLayerScope]
     private async Task<UnifiedEditResult> ExecuteEditAsync(
         ODataMutationTarget target, ODataEditRequest request, CancellationToken cancellationToken)
@@ -633,27 +581,12 @@ internal sealed partial class ODataCrudService
         var (storageLayerId, resource, reader) = target;
         ArgumentNullException.ThrowIfNull(resource);
 
-        var conversion = await _editParameterAdapter.ConvertAsync(request, resource, cancellationToken)
-            .ConfigureAwait(false);
-        if (!conversion.IsSuccess || conversion.EditRequest == null || conversion.Transaction == null)
+        var edit = await _editBatchBuilder.BuildAsync(request, resource, cancellationToken).ConfigureAwait(false);
+        if (edit.Batch is not { } editBatch)
         {
-            return UnifiedEditResult.Failure(conversion.ErrorMessage ?? "Invalid OData edit request.");
+            return UnifiedEditResult.Failure(edit.ErrorMessage!);
         }
 
-        var validation = _editProcessor.ValidateEdit(conversion.EditRequest.Value, resource);
-        if (!validation.IsValid)
-        {
-            return UnifiedEditResult.Failure(validation.ErrorMessage ?? "Invalid OData edit request.");
-        }
-
-        var transactionValidation = _editProcessor.ValidateTransaction(conversion.Transaction.Value, resource);
-        if (!transactionValidation.IsValid)
-        {
-            return UnifiedEditResult.Failure(transactionValidation.ErrorMessage ?? "Invalid OData edit request.");
-        }
-
-        var optimizedRequest = _editProcessor.OptimizeEdit(conversion.EditRequest.Value, resource);
-        var editBatch = _editProcessor.ToFeatureEditBatch(optimizedRequest, resource);
         var gate = await ODataFeatureEditGate.PrepareAsync(
             new ODataFeatureEditGate.Target(storageLayerId, resource, reader)
             {
@@ -683,10 +616,10 @@ internal sealed partial class ODataCrudService
 
         return UnifiedEditResult.Success(
             editResult,
-            optimizedRequest,
-            conversion.Transaction.Value,
+            edit.Request,
+            edit.Transaction,
             _editParameterAdapter.ProtocolName,
-            conversion.Metadata);
+            edit.Metadata);
     }
 
     // UnifiedEditResult.IsSuccess means the edit reached the writer; each row says whether it was applied.

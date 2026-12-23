@@ -1015,15 +1015,17 @@ internal sealed class ODataCrudHandler(
             return null;
         }
 
-        var conflict = await FeatureEditLockEnforcement.EvaluateRequestAsync(
+        return await FeatureEditLockEnforcement.DescribeRequestConflictAsync(
             context,
-            FeatureEditLockEnforcement.ResolveServiceName(layerValidation.Service, layerValidation.Publication),
-            FeatureEditLockEnforcement.ResolveLayerId(layerValidation.Publication, layerId),
-            objectId,
-            operation,
+            new FeatureEditLockTarget
+            {
+                Service = layerValidation.Service,
+                Publication = layerValidation.Publication,
+                LayerId = layerId,
+                ObjectId = objectId,
+                Operation = operation
+            },
             cancellationToken).ConfigureAwait(false);
-
-        return conflict is null ? null : FeatureEditLockEnforcement.Describe(conflict);
     }
 
     private static int ResolveLayerSrid(LayerValidationHelpers.MetadataV2ValidationResult layerValidation)

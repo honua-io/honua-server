@@ -19,5 +19,5 @@ internal static class FeatureServerEditRefusals
     internal static IResult? ForSourceTable(HttpContext context, MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication)
         => ManagedWriteStorage.SourceTableOf(snapshot, publication) is null
             ? null
-            : StandardErrorHelpers.CreateFromException(context, new ReadOnlyFeatureWriteException(ManagedWriteStorage.WriteRefusal));
+            : PublicationEditStore.Refusal(context);
 }

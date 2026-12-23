@@ -19,6 +19,7 @@ using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Collaboration;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -420,8 +421,16 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             return (null, StandardErrorHelpers.CreateNotFound(context, $"Feature '{ids.Feature}' not found."));
         }
         var locked = await OgcFeatureLockGuard.RejectIfLockedAsync(
-            context, validation.Service, validation.Publication!, layerId, row.ObjectId, ids.LeaseOperation, cancellationToken)
-            .ConfigureAwait(false);
+            context,
+            new FeatureEditLockTarget
+            {
+                Service = validation.Service,
+                Publication = validation.Publication!,
+                LayerId = layerId,
+                ObjectId = row.ObjectId,
+                Operation = ids.LeaseOperation
+            },
+            cancellationToken).ConfigureAwait(false);
         return locked is null ? (new UpdateTarget(validation, (layerId, row), handler), null) : (null, locked);
     }
 
@@ -1135,16 +1144,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             }
         }
 
-        if (creates.Count == 0 && updates.Count == 0 && deletes.Count == 0)
-        {
-            return null;
-        }
-
-        var result = new Dictionary<string, IReadOnlyList<bool>>(StringComparer.Ordinal);
-        if (creates.Count > 0) result["create"] = creates;
-        if (updates.Count > 0) result["update"] = updates;
-        if (deletes.Count > 0) result["delete"] = deletes;
-        return result;
+        return EditRowValues.ByOperation(creates, updates, deletes);
     }
 
     // A rule or plugin rejection is never "not found", whatever its wording.
@@ -1551,13 +1551,16 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             // RollbackOnFailure — leaves every stored row untouched.
             var lockConflict = preparedOperation.OperationKind == BatchOperationKind.Create
                 ? null
-                : await OgcFeatureLockGuard.DescribeConflictAsync(
+                : await FeatureEditLockEnforcement.DescribeRequestConflictAsync(
                     context,
-                    service,
-                    publication,
-                    layerId,
-                    preparedOperation.ObjectId ?? 0,
-                    preparedOperation.OperationKind == BatchOperationKind.Delete ? "delete" : "update",
+                    new FeatureEditLockTarget
+                    {
+                        Service = service,
+                        Publication = publication,
+                        LayerId = layerId,
+                        ObjectId = preparedOperation.ObjectId ?? 0,
+                        Operation = preparedOperation.OperationKind == BatchOperationKind.Delete ? "delete" : "update"
+                    },
                     cancellationToken).ConfigureAwait(false);
             if (lockConflict is not null)
             {
@@ -1729,25 +1732,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             }
         }
 
-        if (creates.Count == 0 && updates.Count == 0 && deletes.Count == 0)
-        {
-            return null;
-        }
-
-        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-        if (creates.Count > 0)
-        {
-            result["create"] = creates;
-        }
-        if (updates.Count > 0)
-        {
-            result["update"] = updates;
-        }
-        if (deletes.Count > 0)
-        {
-            result["delete"] = deletes;
-        }
-        return result;
+        return EditRowValues.ByOperation(creates, updates, deletes);
     }
 
     internal static Dictionary<string, IReadOnlyList<bool>>? BuildBatchPerOperationGeometryChanged(
@@ -1779,25 +1764,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             }
         }
 
-        if (creates.Count == 0 && updates.Count == 0 && deletes.Count == 0)
-        {
-            return null;
-        }
-
-        var result = new Dictionary<string, IReadOnlyList<bool>>(StringComparer.Ordinal);
-        if (creates.Count > 0)
-        {
-            result["create"] = creates;
-        }
-        if (updates.Count > 0)
-        {
-            result["update"] = updates;
-        }
-        if (deletes.Count > 0)
-        {
-            result["delete"] = deletes;
-        }
-        return result;
+        return EditRowValues.ByOperation(creates, updates, deletes);
     }
 
     private static long?[] MapBatchObjectIdsByOperationIndex(

@@ -77,39 +77,14 @@ internal static partial class FeatureServerEndpoints
             layerId = parsed;
         }
 
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
-            resourceValidator,
-            serviceId,
-            layerId,
-            context,
-            logger: null,
-            cancellationToken: cancellationToken);
-        if (!validationResult.IsValid)
+        var (layer, refusal) = await AuthorizeEditLayerAsync(
+            context, (serviceId, layerId, AuthorizationOperation.Insert), cancellationToken).ConfigureAwait(false);
+        if (layer is null)
         {
-            return validationResult.ErrorResult!;
+            return refusal!;
         }
 
-        var service = validationResult.Service!;
-        var resource = validationResult.Resource!;
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource, AuthorizationOperation.Insert, service, cancellationToken).ConfigureAwait(false);
-        if (accessError != null)
-        {
-            return accessError;
-        }
-
-        // Per-operation authorization (BH3-001/BH3-014): append inserts features.
-        var rbacError = await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-            context,
-            resource,
-            service,
-            AuthorizationOperation.Insert,
-            cancellationToken);
-        if (rbacError != null)
-        {
-            return rbacError;
-        }
+        var (service, publication, resource) = layer;
 
         var (features, parseError) = TryParseEditsArray(values, context);
         if (parseError != null)
@@ -121,7 +96,7 @@ internal static partial class FeatureServerEndpoints
             context,
             serviceId,
             layerId,
-            validationResult.Publication!,
+            publication,
             service,
             resource,
             values,
@@ -158,39 +133,14 @@ internal static partial class FeatureServerEndpoints
                 [readError ?? "Invalid request body."]);
         }
 
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
-            resourceValidator,
-            serviceId,
-            layerId,
-            context,
-            logger: null,
-            cancellationToken: cancellationToken);
-        if (!validationResult.IsValid)
+        var (layer, refusal) = await AuthorizeEditLayerAsync(
+            context, (serviceId, layerId, AuthorizationOperation.Insert), cancellationToken).ConfigureAwait(false);
+        if (layer is null)
         {
-            return validationResult.ErrorResult!;
+            return refusal!;
         }
 
-        var service = validationResult.Service!;
-        var resource = validationResult.Resource!;
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource, AuthorizationOperation.Insert, service, cancellationToken).ConfigureAwait(false);
-        if (accessError != null)
-        {
-            return accessError;
-        }
-
-        // Per-operation authorization (BH3-001/BH3-014): append inserts features.
-        var rbacError = await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-            context,
-            resource,
-            service,
-            AuthorizationOperation.Insert,
-            cancellationToken);
-        if (rbacError != null)
-        {
-            return rbacError;
-        }
+        var (service, publication, resource) = layer;
 
         var (features, parseError) = TryParseEditsArray(values, context);
         if (parseError != null)
@@ -202,7 +152,7 @@ internal static partial class FeatureServerEndpoints
             context,
             serviceId,
             layerId,
-            validationResult.Publication!,
+            publication,
             service,
             resource,
             values,
@@ -414,47 +364,21 @@ internal static partial class FeatureServerEndpoints
         activity?.SetTag(HonuaTelemetry.Tags.ServiceId, serviceId);
         activity?.SetTag(HonuaTelemetry.Tags.LayerId, layerId);
 
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
         if (!ApplyEditsIdempotency.TryResolveKey(context, out var calculateIdempotencyKey, out var calculateIdempotencyError))
         {
             return StandardErrorHelpers.CreateBadRequest(context, calculateIdempotencyError!);
         }
 
-        var validationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
-            resourceValidator,
-            serviceId,
-            layerId,
-            context,
-            logger: null,
-            cancellationToken: cancellationToken);
-        if (!validationResult.IsValid)
+        var (layer, refusal) = await AuthorizeEditLayerAsync(
+            context, (serviceId, layerId, AuthorizationOperation.Update), cancellationToken).ConfigureAwait(false);
+        if (layer is null)
         {
-            return validationResult.ErrorResult!;
+            return refusal!;
         }
 
-        var service = validationResult.Service!;
-        var publication = validationResult.Publication!;
+        var (service, publication, resource) = layer;
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
-        var resource = validationResult.Resource!;
-        var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource, AuthorizationOperation.Update, service, cancellationToken).ConfigureAwait(false);
-        if (accessError != null)
-        {
-            return accessError;
-        }
-
-        // Per-operation authorization (BH3-001/BH3-014): calculate is a bulk field update.
-        var rbacError = await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
-            context,
-            resource,
-            service,
-            AuthorizationOperation.Update,
-            cancellationToken);
-        if (rbacError != null)
-        {
-            return rbacError;
-        }
 
         // Calculate is a bulk field update; enforce the same Pro FeatureServer-editing
         // entitlement as every other FeatureServer write entrypoint before doing

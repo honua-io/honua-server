@@ -17,6 +17,7 @@ using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Collaboration;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
@@ -274,8 +275,16 @@ internal sealed partial class OgcFeaturesCrudHandler(
             // holds a lease on cannot be deleted out from under them, on this surface as
             // much as on GeoServices applyEdits.
             if (await OgcFeatureLockGuard.RejectIfLockedAsync(
-                    context, layerValidation.Service, publication, layerId, objectId, "delete", cancellationToken)
-                    .ConfigureAwait(false) is { } lockedResult)
+                    context,
+                    new FeatureEditLockTarget
+                    {
+                        Service = layerValidation.Service,
+                        Publication = publication,
+                        LayerId = layerId,
+                        ObjectId = objectId,
+                        Operation = "delete"
+                    },
+                    cancellationToken).ConfigureAwait(false) is { } lockedResult)
             {
                 return lockedResult;
             }
