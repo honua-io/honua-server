@@ -34,16 +34,9 @@ internal static partial class FeatureServerEndpoints
         var layer = new EditLayer(validation.Service!, validation.Publication!, validation.Resource!);
         var refusal = await AccessPolicyHelpers.RequireResourceAccessAsync(
                 context, layer.Resource, edit.Operation ?? AuthorizationOperation.Update, layer.Service, cancellationToken).ConfigureAwait(false)
-            ?? await RequireDataEditorAsync(context, layer, edit.Operation, cancellationToken).ConfigureAwait(false);
+            ?? await (edit.Operation is { } operation
+                ? ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(context, layer.Resource, layer.Service, operation, cancellationToken)
+                : ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(context, layer.Resource, layer.Service, cancellationToken)).ConfigureAwait(false);
         return refusal is null ? (layer, null) : (null, refusal);
     }
-
-    private static Task<IResult?> RequireDataEditorAsync(
-        HttpContext context,
-        EditLayer layer,
-        AuthorizationOperation? operation,
-        CancellationToken cancellationToken)
-        => operation is { } required
-            ? ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(context, layer.Resource, layer.Service, required, cancellationToken)
-            : ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(context, layer.Resource, layer.Service, cancellationToken);
 }

@@ -47,7 +47,7 @@ internal static class ODataCrudServiceFixture
     internal static ParsedFeaturePayload Payload(Dictionary<string, object?> attributes)
         => new() { Attributes = attributes };
 
-    internal static ODataCrudService CreateCommittedService(IFeatureReader reader, IFeatureWriter writer)
+    internal static ODataCrudService CreateCommittedService(IFeatureReader reader, IFeatureWriter writer, IETagService? etag = null)
     {
         var adapter = Substitute.For<IEditParameterAdapter<ODataEditRequest>>();
         adapter.ProtocolName.Returns("OData");
@@ -57,7 +57,7 @@ internal static class ODataCrudServiceFixture
 
         // ComputeETag(ReadOnlySpan<byte>) cannot be substituted. The create path
         // hashes the serialized payload with that overload after the insert commits.
-        IETagService etag = new FixedETagService();
+        etag ??= new FixedETagService();
 
         var dependencies = new ODataCrudDependencies(
             Substitute.For<IResourceValidator>(),
