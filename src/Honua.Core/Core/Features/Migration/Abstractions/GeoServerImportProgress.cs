@@ -85,6 +85,23 @@ public sealed record GeoServerImportProgress : IOperationProgress, ICancellableO
             CurrentPhase = currentPhase
         };
 
+    public GeoServerImportProgress AwaitingRetry(string? currentPhase)
+        => this with
+        {
+            Status = GeoServerImportStatus.Queued,
+            ResourcesProcessed = 0,
+            FailedResources = 0,
+            CompletedAt = null,
+            ErrorMessage = null,
+            Warnings = [],
+            ResourceBreakdown = null,
+            ApplyPlan = null,
+            ApplyExecution = null,
+            RunMetrics = null,
+            ReconciliationBundle = null,
+            CurrentPhase = currentPhase ?? CurrentPhase
+        };
+
     public static GeoServerImportProgress CreateInitial(
         string jobId,
         string sourceGeoServerUrl,
