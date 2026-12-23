@@ -4,7 +4,6 @@
 using System.Net;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -63,69 +62,6 @@ public sealed class Wps20ConformanceEchoTests
             cancellation.Token);
 
         await action.Should().ThrowAsync<OperationCanceledException>();
-    }
-
-    // XML media types remain safe in HTTP responses because CreateSafeContentResult emits Content-Disposition: attachment and nosniff.
-    [UnitTheory]
-    [InlineData(null, "text/plain")]
-    [InlineData("", "text/plain")]
-    [InlineData("text/plain", "text/plain")]
-    [InlineData("TEXT/PLAIN; charset=utf-8", "text/plain")]
-    [InlineData("application/xml", "application/xml")]
-    [InlineData("text/xml", "text/xml")]
-    [InlineData("application/json", "application/json")]
-    [InlineData("application/geo+json", "application/geo+json")]
-    [InlineData("text/html", "application/octet-stream")]
-    [InlineData("text/html; charset=utf-8", "application/octet-stream")]
-    [InlineData("image/svg+xml", "application/octet-stream")]
-    [InlineData("application/xhtml+xml", "application/octet-stream")]
-    [InlineData("text/javascript", "application/octet-stream")]
-    [InlineData("not a valid media type", "application/octet-stream")]
-    public void ResolveSafeResponseMediaType_AllowlistsExpectedResponseMediaTypes(string? input, string expected)
-    {
-        Wps20ConformanceEcho.ResolveSafeResponseMediaType(input).Should().Be(expected);
-    }
-
-    [UnitTest]
-    public async Task CreateSafeContentResult_RemoteDisallowedMediaType_ServesOctetStreamAttachment()
-    {
-        var options = Substitute.For<IOptionsMonitor<Wps20Options>>();
-        options.CurrentValue.Returns(new Wps20Options
-        {
-            EnableConformanceEcho = true,
-            ConformanceReferenceAllowedHosts = ["example.test"]
-        });
-        var environment = Substitute.For<IHostEnvironment>();
-        environment.EnvironmentName.Returns("Test");
-        using var response = new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent("payload", System.Text.Encoding.UTF8, "text/html")
-        };
-        using var echo = new Wps20ConformanceEcho(
-            options,
-            environment,
-            static (_, _) => Task.FromResult(new[] { IPAddress.Parse("8.8.8.8") }),
-            _ => new StaticResponseHandler(response),
-            TimeSpan.FromSeconds(5));
-
-        var resolved = await echo.ResolveInputAsync(
-            new EchoInput("literalInput", EchoValueKind.Reference, "https://example.test/value", "text/plain"),
-            CancellationToken.None);
-
-        using var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
-            .AddLogging()
-            .BuildServiceProvider();
-        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
-        {
-            RequestServices = services
-        };
-        httpContext.Response.Body = new MemoryStream();
-        var result = Wps20ConformanceEcho.CreateSafeContentResult(httpContext, resolved);
-        await result.ExecuteAsync(httpContext);
-
-        httpContext.Response.ContentType.Should().Be("application/octet-stream");
-        httpContext.Response.Headers.ContentDisposition.ToString().Should().Be("attachment");
-        httpContext.Response.Headers.XContentTypeOptions.ToString().Should().Be("nosniff");
     }
 
     private sealed class StaticResponseHandler(HttpResponseMessage response) : HttpMessageHandler

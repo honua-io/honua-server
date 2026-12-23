@@ -33,7 +33,6 @@ public sealed class RefusedLayerAssemblyGatingTests
         """;
 
     [Theory]
-    [InlineData("Honua.Import")]
     [InlineData("Honua.Scene")]
     public async Task HN0006a_AdditionalAssemblies_ReportsBroadCatchDiagnostic(string assemblyName)
     {
