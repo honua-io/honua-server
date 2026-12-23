@@ -172,6 +172,7 @@ internal sealed class LiveStreamPolicyRefreshFeature
 {
     private Func<CancellationToken, Task<bool>>? _refresh;
     internal Func<Func<CancellationToken, Task<bool>>, CancellationToken, Task>? RevalidateAsync { get; set; }
+    internal Action? OnRefreshQueued { get; set; }
     internal void SetRefresh(Func<CancellationToken, Task<bool>> refresh) => Volatile.Write(ref _refresh, refresh);
     internal Task<bool> RefreshAsync(CancellationToken cancellationToken) =>
         Volatile.Read(ref _refresh)?.Invoke(cancellationToken) ?? Task.FromResult(true);

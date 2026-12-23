@@ -285,7 +285,7 @@ internal static class LayerUsageRequestExtractor
             using var document = JsonDocument.Parse(trimmed);
             return ExtractObjectLayerIdKeys(document.RootElement);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return [];
         }

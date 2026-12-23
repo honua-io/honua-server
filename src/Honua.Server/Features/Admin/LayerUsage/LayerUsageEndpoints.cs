@@ -32,9 +32,10 @@ internal static class LayerUsageEndpoints
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
     }
 
-    internal static IResult HandleRollup(
+    internal static async Task<IResult> HandleRollup(
         HttpRequest request,
-        [FromServices] ILayerUsageStore store)
+        [FromServices] LayerUsageHistory history,
+        CancellationToken cancellationToken)
     {
         var parsed = ParseSince(request.Query);
         if (parsed.Error is not null)
@@ -43,13 +44,13 @@ internal static class LayerUsageEndpoints
                 StatusCodes.Status400BadRequest, ProblemDetailsHelpers.GetTitle(400), parsed.Error);
         }
 
-        var rollup = store.GetRollup(parsed.Since);
+        var rollup = await history.GetRollupAsync(parsed.Since, cancellationToken).ConfigureAwait(false);
         return Results.Json(rollup, LayerUsageJsonContext.Default.LayerUsageRollupResponse);
     }
 
     internal static async Task<IResult> HandleExport(
         HttpContext context,
-        [FromServices] ILayerUsageStore store,
+        [FromServices] LayerUsageHistory history,
         CancellationToken cancellationToken)
     {
         var parsed = ParseSince(context.Request.Query);
@@ -66,7 +67,7 @@ internal static class LayerUsageEndpoints
             context.Response.Body,
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             leaveOpen: true);
-        foreach (var record in store.ListSince(parsed.Since))
+        await foreach (var record in history.ReadAsync(parsed.Since, cancellationToken).ConfigureAwait(false))
         {
             var line = JsonSerializer.Serialize(record, LayerUsageJsonContext.Default.LayerUsageRecord);
             await writer.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);

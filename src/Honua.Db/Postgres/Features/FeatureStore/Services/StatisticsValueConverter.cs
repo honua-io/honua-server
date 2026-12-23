@@ -12,6 +12,8 @@ internal static class StatisticsValueConverter
     {
         return value switch
         {
+            decimal d when d == decimal.Truncate(d) && d is >= long.MinValue and <= long.MaxValue => (long)d,
+            decimal d when d == decimal.Truncate(d) => d,
             decimal d => System.Convert.ToDouble(d, CultureInfo.InvariantCulture),
             long l => l,
             int i => (long)i,

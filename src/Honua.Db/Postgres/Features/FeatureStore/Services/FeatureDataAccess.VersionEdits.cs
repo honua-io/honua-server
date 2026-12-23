@@ -158,9 +158,10 @@ internal sealed partial class FeatureDataAccess
             target.Connection,
             target.Transaction);
         command.Parameters.AddWithValue(target.VersionId);
+        object? versionExists;
         try
         {
-            _ = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            versionExists = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure)
         {
@@ -170,6 +171,11 @@ internal sealed partial class FeatureDataAccess
         catch (NpgsqlException ex) when (editBatch.ExpectsAbsence && IsLockConflict(ex))
         {
             throw LayerStillChanging(ex);
+        }
+
+        if (versionExists is null or DBNull)
+        {
+            throw new InvalidOperationException($"Version {target.VersionId} does not exist.");
         }
 
         await PostgresVersionManager.EnsureNoBlockingEditSessionAsync(new PostgresVersionManager.SessionGuard

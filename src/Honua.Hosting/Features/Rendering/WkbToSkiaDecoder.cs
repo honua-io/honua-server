@@ -40,28 +40,17 @@ internal ref partial struct WkbToSkiaDecoder(ReadOnlySpan<byte> wkb, Func<double
         var byteOrder = _reader.ReadByte();
         _reader.IsLittleEndian = byteOrder == 1;
 
-        var rawType = _reader.ReadInt32();
-        var hasSrid = (rawType & 0x20000000) != 0;
-        var hasZ = (rawType & unchecked((int)0x80000000)) != 0;
-        var hasM = (rawType & 0x40000000) != 0;
-        var geometryType = rawType & 0xFFFF;
-
-        if (geometryType is >= 3000 and < 4000)
+        var rawType = unchecked((uint)_reader.ReadInt32());
+        var hasSrid = (rawType & 0x20000000u) != 0;
+        var typeWithoutFlags = rawType & ~0xE0000000u;
+        var isoDimension = typeWithoutFlags / 1000;
+        var geometryType = (int)(typeWithoutFlags % 1000);
+        if (isoDimension > 3 || geometryType is < 1 or > 7)
         {
-            hasZ = true;
-            hasM = true;
-            geometryType -= 3000;
+            throw new InvalidDataException("WKB geometry header contains an unsupported geometry type.");
         }
-        else if (geometryType is >= 2000 and < 3000)
-        {
-            hasM = true;
-            geometryType -= 2000;
-        }
-        else if (geometryType is >= 1000 and < 2000)
-        {
-            hasZ = true;
-            geometryType -= 1000;
-        }
+        var hasZ = isoDimension == 0 ? (rawType & 0x80000000u) != 0 : isoDimension is 1 or 3;
+        var hasM = isoDimension == 0 ? (rawType & 0x40000000u) != 0 : isoDimension is 2 or 3;
 
         if (hasSrid)
         {

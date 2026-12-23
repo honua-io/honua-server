@@ -203,7 +203,9 @@ internal static class MigrateOnlyCommand
         if (!compatibility.IsCompatible)
         {
             summary.Finish(MigrateOnlyOutcome.DatabaseIncompatible,
-                "PostGIS preflight failed: " + (compatibility.ErrorMessage ?? "the database is not compatible."));
+                compatibility.Error is DatabaseUpgradeNotSupportedException refusal
+                    ? refusal.Message
+                    : "PostGIS preflight failed: " + (compatibility.ErrorMessage ?? "the database is not compatible."));
             return;
         }
 
@@ -286,6 +288,11 @@ internal static class MigrateOnlyCommand
             return MigrateOnlyOutcome.SchemaNewerThanBinary;
         }
 
+        if (error is DatabaseUpgradeNotSupportedException)
+        {
+            return MigrateOnlyOutcome.DatabaseIncompatible;
+        }
+
         if (GatedBootShutdown.IsContractGateRefusal(error))
         {
             return MigrateOnlyOutcome.ContractApprovalRequired;
@@ -324,7 +331,7 @@ internal static class MigrateOnlyCommand
     // Anything else is reduced to its failure class: provider messages can name hosts.
     private static string DescribeFailure(string phase, Exception error, string? runnerMessage = null)
     {
-        if (error is DatabaseSchemaCompatibilityException ||
+        if (GatedBootShutdown.IsSchemaCompatibilityRefusal(error) ||
             GatedBootShutdown.IsContractGateRefusal(error) ||
             (error is InvalidOperationException && error.Message.Contains("Database:MigrationSafety", StringComparison.Ordinal)) ||
             (error is TimeoutException && error.Message.Contains("migration lock", StringComparison.Ordinal)))
