@@ -71,8 +71,15 @@ def metadata_function_sql() -> str:
     return match.group(0)
 
 
+def in_feature_schema(cursor, sql: str) -> str:
+    """The script with the features table where the server put it: older images keep it in the public schema."""
+    if cursor.execute("SELECT to_regclass('honua.features')").fetchone()[0] is not None:
+        return sql
+    return sql.replace("honua.features", "public.features").replace("'honua', 'features'", "'public', 'features'")
+
+
 def run_script(cursor, relative_path: str) -> None:
-    cursor.execute((SUITE_DIR / relative_path).read_text(encoding="utf-8"))
+    cursor.execute(in_feature_schema(cursor, (SUITE_DIR / relative_path).read_text(encoding="utf-8")))
 
 
 def seed(connection, scenarios: dict[str, Any]) -> dict[str, Any]:
@@ -82,7 +89,7 @@ def seed(connection, scenarios: dict[str, Any]) -> dict[str, Any]:
             run_script(cursor, script)
         cursor.execute(metadata_function_sql())
         run_script(cursor, "seed/metadata.sql")
-        cursor.execute("ANALYZE honua.features")
+        cursor.execute(in_feature_schema(cursor, "ANALYZE honua.features"))
         answer_key = compute_answer_key(connection, cursor)
         verify_against_scenarios(answer_key, scenarios)
         return answer_key
@@ -96,8 +103,9 @@ def compute_answer_key(connection, cursor) -> dict[str, Any]:
         run_script(cursor, "seed/expected.sql")
         cursor.execute("SELECT document FROM answer_key")
         answer_key = cursor.fetchone()[0]
-        cursor.execute(
-            "CREATE TEMPORARY TABLE seeded_replica_ids AS SELECT objectid FROM honua.features WHERE layer_id = 72007")
+        cursor.execute(in_feature_schema(
+            cursor,
+            "CREATE TEMPORARY TABLE seeded_replica_ids AS SELECT objectid FROM honua.features WHERE layer_id = 72007"))
         run_script(cursor, "faults/server_edit.sql")
         run_script(cursor, "seed/expected_after_server_edit.sql")
         answer_key["layers"]["replica"]["afterServerEdit"] = cursor.fetchone()[0]

@@ -86,7 +86,8 @@ python3 tests/sdk-conformance/seed.py seed --dsn "host=localhost user=honua pass
 `seed` writes `artifacts/sdk-conformance/expected.json`, or the path given with `--expected-out`. It exits
 with status 1, writes no file and rolls the database back when a row count differs from the scenario list or a
 scenario refers to a key that is missing or empty in the answer key, or when the server edit changed nothing. It can
-run again at any time and gives the same bytes. A running server picks the service up without a restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
+run again at any time and gives the same bytes. It finds the features table in the schema `honua` or, on older server
+images, `public`. A running server picks the service up without a restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
 does, so use a database that holds test data only. Every command refuses a database whose name does not contain the word
 `test`, or whose metadata has content that no test seed created. `--allow-any-database` skips both checks.
 
