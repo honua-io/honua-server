@@ -11,7 +11,7 @@ using Honua.TestKit.Constants;
 
 namespace Honua.Protocols.OData.Tests.Services;
 
-[Protocol(TestProtocols.OData)]
+[Protocol(ProtocolNames.ODataV4)]
 public sealed class ODataCrudServicePreconditionTests
 {
     private const string Stale = "\"stale\"";

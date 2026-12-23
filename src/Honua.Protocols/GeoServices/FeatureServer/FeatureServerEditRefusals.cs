@@ -2,9 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Validation;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
