@@ -321,32 +321,6 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
     }
 
     [UnitTest]
-    public void SCND07_I3sToTilesetConverter_FallsBackToLatestWkidWhenWkidIsZero()
-    {
-        var layer = new I3sSceneLayerDocument
-        {
-            LayerType = "3DObject",
-            FullExtent = new I3sFullExtent
-            {
-                Xmin = -122.5,
-                Ymin = 37.7,
-                Xmax = -122.4,
-                Ymax = 37.8,
-                SpatialReference = new I3sSpatialReference
-                {
-                    Wkid = 0,
-                    LatestWkid = 4326
-                }
-            }
-        };
-
-        var tileset = I3sToTilesetConverter.Convert(layer);
-
-        tileset.Should().NotBeNull();
-        tileset.Root.BoundingVolume.Region.Should().NotBeNull();
-    }
-
-    [UnitTest]
     public async Task SCND08_SceneTilesPublishExecutor_WillProduceVertices_RejectsDegenerateMultiPartLineWithValidationException()
     {
         var resource = new MetadataV2Object

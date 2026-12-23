@@ -5,9 +5,9 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Primitives;
 
-namespace Honua.Server.Features.CloudDemo;
+namespace Honua.Infrastructure.Security;
 
-internal static class CloudDemoCredentials
+internal static class HeaderTokenCredential
 {
     public static bool TokenMatches(HttpRequest request, string headerName, string expectedToken)
     {
