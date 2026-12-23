@@ -112,12 +112,13 @@ def generate_openvex(source, images, timestamp, document_name):
     decisions apply to the named package versions in any scanned artifact."""
     statements = validate_vex_source(source)
     require(re.fullmatch(r"[A-Za-z0-9._-]+", document_name), "Invalid VEX document name")
+    sorted_images = sorted(images)
     out = []
     for statement in statements:
-        if images:
+        if sorted_images:
             products = [{"@id": oci_purl(image),
                          "subcomponents": [{"@id": purl} for purl in statement["packages"]]}
-                        for image in images]
+                        for image in sorted_images]
         else:
             products = [{"@id": purl} for purl in statement["packages"]]
         out.append({
@@ -128,7 +129,7 @@ def generate_openvex(source, images, timestamp, document_name):
             "justification": statement["justification"],
             "impact_statement": statement["impactStatement"],
         })
-    body = json.dumps({"images": sorted(images), "statements": out}, sort_keys=True).encode()
+    body = json.dumps({"images": sorted_images, "statements": out}, sort_keys=True).encode()
     return {
         "@context": OPENVEX_CONTEXT,
         "@id": f"https://github.com/honua-io/honua-server/vex/{document_name}/{hashlib.sha256(body).hexdigest()[:16]}",
