@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit.Attributes;
 

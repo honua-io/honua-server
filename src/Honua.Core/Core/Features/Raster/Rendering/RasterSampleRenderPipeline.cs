@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
-using System.Globalization;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Core.Features.Raster.Rendering;
@@ -45,7 +45,7 @@ public static class RasterSampleRenderPipeline
             Samples = samples,
             Metadata = metadata,
             BytesPerSample = bytesPerSample,
-            SourceNoData = ParseSourceNoData(metadata.NoData),
+            SourceNoData = CogNoData.ParseFinite(metadata),
         };
         return spec.Expression is { } expression
             ? ApplyExpression(buffer, expression, spec.Rescale)
@@ -203,11 +203,9 @@ public static class RasterSampleRenderPipeline
             return false;
         }
 
-        var noDataBits = BitConverter.DoubleToInt64Bits(noData + 0d);
         for (var band = 1; band <= buffer.Metadata.BandCount; band++)
         {
-            var value = ReadBandValue(buffer, pixelIndex, band);
-            if (BitConverter.DoubleToInt64Bits(value + 0d) != noDataBits)
+            if (!CogNoData.Matches(ReadBandValue(buffer, pixelIndex, band), noData))
             {
                 return false;
             }
@@ -227,19 +225,6 @@ public static class RasterSampleRenderPipeline
         }
 
         return false;
-    }
-
-    private static double? ParseSourceNoData(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return null;
-        }
-
-        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
-            && double.IsFinite(parsed)
-            ? parsed
-            : null;
     }
 
     private static double ReadBandValue(SampleBuffer buffer, int pixelIndex, int oneBasedBand)

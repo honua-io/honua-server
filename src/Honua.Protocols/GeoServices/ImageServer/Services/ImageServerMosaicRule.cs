@@ -43,6 +43,9 @@ public readonly record struct ImageServerMosaicRule
 
     public long[]? LockRasterIds { get; init; }
 
+    // null when the rule leaves every raster available; empty when a lock names none.
+    public long[]? RestrictedRasterIds => Method == MosaicMethod.LockRaster ? LockRasterIds ?? [] : null;
+
     public bool Ascending { get; init; }
 
     public string? SortField { get; init; }
@@ -97,12 +100,11 @@ public readonly record struct ImageServerMosaicRule
     public RasterInfo[] RestrictToLockedRasters(IReadOnlyList<RasterInfo> rasters)
     {
         ArgumentNullException.ThrowIfNull(rasters);
-        if (Method != MosaicMethod.LockRaster)
+        if (RestrictedRasterIds is not { } lockedIds)
         {
             return rasters as RasterInfo[] ?? rasters.ToArray();
         }
 
-        var lockedIds = LockRasterIds ?? [];
         var byId = new Dictionary<long, RasterInfo>(rasters.Count);
         foreach (var raster in rasters)
         {
