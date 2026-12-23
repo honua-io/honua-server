@@ -26,7 +26,7 @@ internal sealed partial class SceneIngestSource
         FileName = file.FileName;
     }
 
-    private SceneIngestSource(HeldStagedArtifact staged, ILogger logger)
+    internal SceneIngestSource(HeldStagedArtifact staged, ILogger logger)
     {
         _staged = staged;
         _logger = logger;

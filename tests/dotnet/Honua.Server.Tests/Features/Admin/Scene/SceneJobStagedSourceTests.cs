@@ -2,8 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.StagedUploads.Domain;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Scene;
 using Honua.Server.Features.Admin.Scene;
 using Honua.Server.Tests.Features.Infrastructure.Scene;
@@ -39,7 +41,8 @@ public sealed class SceneJobStagedSourceTests : IDisposable
         _admission = SceneJobTestSupport.CreateControl(new SceneBudgetOptions { MaxRunningJobs = 1 }, _ledger);
         var lifetime = Substitute.For<IHostApplicationLifetime>();
         lifetime.ApplicationStopping.Returns(_stopping.Token);
-        var services = new ServiceCollection().AddSingleton(_admission).AddScoped<SceneJobBudget>().BuildServiceProvider();
+        var services = new ServiceCollection().AddSingleton(_admission).AddScoped<SceneJobBudget>()
+            .AddScoped<ISchemaContext, SchemaContext>().BuildServiceProvider();
         _coordinator = new SceneJobCoordinator(
             services.GetRequiredService<IServiceScopeFactory>(), lifetime, _admission, NullLogger<SceneJobCoordinator>.Instance);
     }
@@ -202,16 +205,34 @@ public sealed class SceneJobStagedSourceTests : IDisposable
     }
 
     [UnitTest]
-    public async Task RestartPreparation_AfterAWaitLongerThanThePreparationLimit_GivesTheJobItsFullTime()
+    public async Task Submit_FromARequestWithItsOwnSchema_RunsInThatSchema()
+    {
+        string? seen = null;
+        new SchemaContext().CurrentSchema = "county";
+
+        await SubmitHoldingAsync((services, _) =>
+        {
+            seen = services.GetRequiredService<ISchemaContext>().CurrentSchema;
+            return Task.FromResult(Published());
+        });
+        await _leases.Released;
+
+        seen.Should().Be("county");
+    }
+
+    [UnitTest]
+    public async Task ReadInJobAsync_AfterAWaitLongerThanThePreparationLimit_GivesTheJobItsFullTime()
     {
         var limits = new SceneBudgetOptions { MaxPreparationDuration = TimeSpan.FromSeconds(1) };
         var budget = SceneJobTestSupport.CreateBudget(limits, _ledger);
         await budget.AdmitAsync(new SceneJobSource(SceneSourceKind.Archive, 0), default);
-        await Task.Delay(limits.MaxPreparationDuration);
+        await using var held = await _leases.HoldAsync();
+        await Task.Delay(limits.MaxPreparationDuration * 1.5);
         budget.Admitted.PreparationTimeLeft.Should().Be(TimeSpan.Zero);
 
-        await budget.Admitted.RestartPreparationAsync(default);
+        var content = await new SceneIngestSource(held, NullLogger.Instance).ReadInJobAsync(budget, default);
 
+        content.Should().Equal(1, 2, 3);
         budget.Admitted.PreparationTimeLeft.Should().BePositive();
         await budget.ReleaseUnstartedAsync(SceneJobOutcome.Cancelled);
     }

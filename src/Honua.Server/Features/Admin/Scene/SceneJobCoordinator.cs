@@ -4,11 +4,13 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Scene.Bim;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.PointCloud;
 using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Scene;
 using Honua.Scene;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,6 +56,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         var entry = new SceneJobEntry(lease.JobId.ToString("N"), submission, DateTimeOffset.UtcNow)
         {
             SourceReference = lease.SourceReference,
+            Schema = SchemaContext.AmbientCurrentSchema,
         };
 
         _jobs[entry.JobId] = entry;
@@ -66,7 +69,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         return snapshot;
     }
 
-    // The job outlives the request, so it must not see the request's ambient state, such as its HttpContext. Only the trace is kept.
+    // The job outlives the request, so it must not see the request's ambient state, such as its HttpContext. It keeps the trace, and the schema recorded in its entry.
     private static void RunOutsideTheRequest(Func<Task> job)
     {
         var submitter = Activity.Current;
@@ -193,6 +196,12 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             SceneJobCoordinatorLog.JobStarted(_logger, entry.JobId, entry.SourceKind);
 
             await using var scope = _scopeFactory.CreateAsyncScope();
+            // Services read the schema when they are resolved.
+            if (scope.ServiceProvider.GetService<ISchemaContext>() is SchemaContext schema)
+            {
+                schema.CurrentSchema = entry.Schema;
+            }
+
             scope.ServiceProvider.GetRequiredService<SceneJobBudget>().Attach(lease);
             var result = await work(scope.ServiceProvider, token).ConfigureAwait(false);
             result = result with { ByteSize = result.ByteSize ?? lease.OutputBytes };
@@ -345,6 +354,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
         public string? DisplayName { get; }
         public string BaseUrl { get; }
         public string? SourceReference { get; init; }
+        public string? Schema { get; init; }
         public DateTimeOffset CreatedAt { get; }
 
         public void MarkRunning()
