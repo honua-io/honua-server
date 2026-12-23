@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Coordination;
 using Honua.Core.Features.Orchestration.Domain;
 
 namespace Honua.Core.Features.Orchestration.Abstractions;
@@ -49,6 +50,17 @@ public interface IWorkflowDefinitionStore
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<WorkflowDefinition>> ListEventTriggeredAsync(CancellationToken cancellationToken = default);
+
+    // Stores the replacement, or deletes the definition when it is null. False when the stored definition is
+    // missing or was written at another time than the expected one.
+    Task<bool> TryReplaceAsync(
+        WorkflowDefinition expected,
+        WorkflowDefinition? replacement,
+        CancellationToken cancellationToken = default);
+
+    // Serializes changes to the schedules of one package across every server. Waits for the package;
+    // null when another change holds it past the wait limit.
+    Task<ResourceHold?> TryHoldScheduleChangesAsync(string packageId, CancellationToken cancellationToken = default);
 
     Task<string?> GetTriggerCursorAsync(
         string workflowId,

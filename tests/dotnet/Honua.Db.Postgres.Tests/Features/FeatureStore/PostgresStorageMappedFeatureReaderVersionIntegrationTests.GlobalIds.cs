@@ -76,6 +76,6 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionIntegration
                 GeometryColumn: "geometry", StorageSrid: 4326, AttributesColumn: "attributes",
                 LayerDiscriminatorColumn: "layer_id", LayerDiscriminatorValue: 1,
                 ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "true" }),
-            connection: connection, connectionEncryptionService: null, managedFeatureSchema: _schema);
+            connection: connection, connectionEncryptionService: null, readSecurity: new(null, null, null, null), managedFeatureSchema: _schema);
     }
 }

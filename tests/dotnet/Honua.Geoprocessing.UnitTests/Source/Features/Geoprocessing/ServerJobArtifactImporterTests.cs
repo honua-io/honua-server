@@ -247,6 +247,32 @@ public sealed partial class ServerJobArtifactImporterTests
     }
 
     [UnitTest]
+    public async Task DirectImport_RequestsCreateValidated_AndRefusesDroppedRows()
+    {
+        var artifact = await BufferArtifactAsync("3857", "10");
+        var imports = Substitute.For<IFileImportService>();
+        imports.Limits.Returns(new ImportLimits());
+        ImportRequest? captured = null;
+        imports.ImportFileAsync(Arg.Any<ImportRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                captured = call.Arg<ImportRequest>();
+                return ImportResult.CreateSuccess(
+                    captured.TableName, SupportedFileFormat.GeoJson, 1, 3857,
+                    physicalTableName: "imported_buffer", schema: captured.TargetSchema) with
+                {
+                    FailedFeatureCount = 2,
+                };
+            });
+
+        var act = () => ImportAsync(imports, artifact, targetSrid: 4326, intentId: "partial-rows");
+
+        await act.Should().ThrowAsync<GeoprocessingPreconditionFailedException>()
+            .WithMessage("*rejected 2 row(s)*");
+        captured!.LoadMode.Should().Be(ImportLoadMode.CreateValidated);
+    }
+
+    [UnitTest]
     public void ServerJobArtifactKindIsTheAdmittedVariant()
         => DatasetImportSourceRules.RequireServerJobArtifact(DatasetImportSourceKinds.ServerJobArtifact);
 

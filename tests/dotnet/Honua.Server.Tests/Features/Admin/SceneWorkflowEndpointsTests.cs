@@ -7,6 +7,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
 using Honua.Infrastructure.Scene;
 using Honua.Server.Features.Admin.Models;
@@ -27,6 +28,8 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
 {
     private const string AdminPassword = "scene-workflow-admin-key";
     private const string SampleObj = "v -5 0 -5\nv 5 0 -5\nv 5 0 5\nv -5 10 0\nf 1 2 4\nf 2 3 4\nf 3 1 4\n";
+    private const double RegionMinHeight = -3.5;
+    private const double RegionMaxHeight = 20.0;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -97,18 +100,38 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/scenes/ingest/archive")]
+    [Endpoint("GET /api/v1/admin/scenes")]
+    [Endpoint("GET /api/v1/admin/scenes/{id}")]
+    public async Task IngestArchive_RegionBoundingVolume_PersistsItsHeights()
+    {
+        var sceneId = $"archive-z-{Guid.NewGuid():N}"[..24];
+        using var upload = BuildFileUpload(BuildValidTilesetZip(), "tileset.zip", "application/zip", ("sceneId", sceneId));
+
+        using var ingest = await _client.PostAsync("/api/v1/admin/scenes/ingest/archive", upload);
+        var summaries = await _client.GetFromJsonAsync<SceneDatasetSummary[]>("/api/v1/admin/scenes", JsonOptions);
+        var datasetId = summaries!.Single(summary => summary.Id == sceneId).DatasetId;
+        var stored = await _client.GetFromJsonAsync<SceneDatasetDetail>($"/api/v1/admin/scenes/{datasetId}", JsonOptions);
+
+        Assert.Equal(HttpStatusCode.Created, ingest.StatusCode);
+        Assert.Equal(RegionMinHeight, stored!.Extent!.ZMin);
+        Assert.Equal(RegionMaxHeight, stored.Extent.ZMax);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/scenes/ingest/archive")]
     public async Task IngestArchive_AsyncQueueFull_ReturnsRetryAfter()
     {
         EnableExperimentalAsyncJobs();
         var coordinator = _fixture.Services.GetRequiredService<SceneJobCoordinator>();
+        var admission = _fixture.Services.GetRequiredService<SceneJobAdmissionControl>();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             for (var index = 0; index < 8; index++)
             {
-                using var admission = coordinator.TryReserve();
-                Assert.NotNull(admission);
-                admission.Submit("test", null, null, "https://example.test", async (_, token) =>
+                var lease = await admission.AdmitAsync(new SceneJobSource(SceneSourceKind.Archive, Bytes: 0), CancellationToken.None);
+                var submission = new SceneJobSubmission { SourceKind = SceneSourceKind.Archive, RequestedSceneId = null, DisplayName = null, BaseUrl = "https://example.test" };
+                coordinator.Submit(lease, submission, async (_, token) =>
                 {
                     await release.Task.WaitAsync(token);
                     return new SceneJobExecutionResult("test", null, null, null, []);
@@ -131,18 +154,17 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
     public async Task IngestArchive_AsyncUploadBudgetFull_ReturnsRetryAfter()
     {
         EnableExperimentalAsyncJobs();
-        var coordinator = _fixture.Services.GetRequiredService<SceneJobCoordinator>();
-        using (var admission = coordinator.TryReserve(512L * 1024 * 1024))
-        {
-            Assert.NotNull(admission);
-            using var upload = BuildFileUpload(BuildValidTilesetZip(), "tileset.zip", "application/zip", ("async", "true"));
-            using var response = await _client.PostAsync("/api/v1/admin/scenes/ingest/archive", upload);
-            Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
-            Assert.Equal(TimeSpan.FromSeconds(5), response.Headers.RetryAfter?.Delta);
-        }
+        var admission = _fixture.Services.GetRequiredService<SceneJobAdmissionControl>();
+        var wholeBudget = new SceneJobSource(SceneSourceKind.Archive, admission.Budgets.MaxAdmittedBytes);
+        var lease = await admission.AdmitAsync(wholeBudget, CancellationToken.None);
+        using var upload = BuildFileUpload(BuildValidTilesetZip(), "tileset.zip", "application/zip", ("async", "true"));
+        using var response = await _client.PostAsync("/api/v1/admin/scenes/ingest/archive", upload);
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(5), response.Headers.RetryAfter?.Delta);
 
-        using var released = coordinator.TryReserve(512L * 1024 * 1024);
-        Assert.NotNull(released);
+        await lease.CloseAsync(SceneJobOutcome.Cancelled);
+        var released = await admission.AdmitAsync(wholeBudget, CancellationToken.None);
+        await released.CloseAsync(SceneJobOutcome.Cancelled);
     }
 
     [IntegrationTest]
@@ -276,12 +298,12 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
               "asset": { "version": "1.1" },
               "geometricError": 100.0,
               "root": {
-                "boundingVolume": { "region": [{{-157.86 * degToRad}}, {{21.30 * degToRad}}, {{-157.85 * degToRad}}, {{21.31 * degToRad}}, 0.0, 20.0] },
+                "boundingVolume": { "region": [{{-157.86 * degToRad}}, {{21.30 * degToRad}}, {{-157.85 * degToRad}}, {{21.31 * degToRad}}, {{RegionMinHeight}}, {{RegionMaxHeight}}] },
                 "geometricError": 100.0,
                 "refine": "ADD",
                 "children": [
                   {
-                    "boundingVolume": { "region": [{{-157.86 * degToRad}}, {{21.30 * degToRad}}, {{-157.85 * degToRad}}, {{21.31 * degToRad}}, 0.0, 20.0] },
+                    "boundingVolume": { "region": [{{-157.86 * degToRad}}, {{21.30 * degToRad}}, {{-157.85 * degToRad}}, {{21.31 * degToRad}}, {{RegionMinHeight}}, {{RegionMaxHeight}}] },
                     "geometricError": 0.0,
                     "content": { "uri": "0.glb" }
                   }

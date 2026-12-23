@@ -173,19 +173,34 @@ internal static partial class RelationalFeatureStoreHelpers
 
     public static void AppendStatisticsOrderBy(StatisticsOrderByRequest request)
     {
-        if (request.Query.OrderBy is not { IsDefaultOrEmpty: false } orderBy)
+        if (request.Query.OrderBy is { IsDefaultOrEmpty: false } orderBy)
+        {
+            var terms = new List<string>(orderBy.Length);
+            foreach (var clause in orderBy)
+            {
+                var expression = ResolveStatisticsOrderBy(clause.Field, request);
+                terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
+            }
+
+            request.Sql.Append(" ORDER BY ").Append(string.Join(", ", terms));
+            return;
+        }
+
+        if (!RequiresPrimaryKeyPageOrder(request.Query))
         {
             return;
         }
 
-        var terms = new List<string>(orderBy.Length);
-        foreach (var clause in orderBy)
+        if (request.ResolvedGroupByColumns.Count > 0)
         {
-            var expression = ResolveStatisticsOrderBy(clause.Field, request);
-            terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
+            request.Sql.Append(" ORDER BY ")
+                .Append(string.Join(", ", request.ResolvedGroupByColumns.Select(request.QuoteAttribute)));
         }
-
-        request.Sql.Append(" ORDER BY ").Append(string.Join(", ", terms));
+        else if (!request.Statistics.IsDefaultOrEmpty)
+        {
+            request.Sql.Append(" ORDER BY ")
+                .Append(request.QuoteAttribute(request.Statistics[0].OutStatisticFieldName));
+        }
     }
 
     private static Activity? StartQueryActivity<TConnection, TCommand, TResult>(

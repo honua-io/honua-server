@@ -160,6 +160,34 @@ public sealed class ImageServerNumericLayerAuthorizationTests
         resolved.Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData("numeric")]
+    [InlineData("default")]
+    [InlineData("publication")]
+    public async Task ResolveLayer_ImageServerDisabledOnTheLayer_IsNotFound(string route)
+    {
+        var graph = BuildCollidingGraph(new AccessPolicy { AllowAnonymous = true }, new AccessPolicy { AllowAnonymous = true });
+        var snapshot = await graph.GetCurrentAsync();
+        graph.SetGraph(snapshot.Graph with
+        {
+            Publications = [.. snapshot.Graph.Publications.Select(static layer => layer with { DisabledProtocols = [ServiceProtocols.ImageServer] })]
+        });
+        var resolver = CreateResolver(graph);
+        var context = CreateContext();
+
+        var result = route switch
+        {
+            "numeric" => await resolver.ValidateLayerAsync(StorageLayerId, context, AuthorizationOperation.Query, CancellationToken.None),
+            "default" => await resolver.ResolveFirstAccessibleLayerAsync("zzz-imagery", context, AuthorizationOperation.Query, CancellationToken.None),
+            _ => await resolver.ValidatePublicationAsync("svc-imagery", "pub-raster", StorageLayerId, StorageLayerId,
+                context, AuthorizationOperation.Query, CancellationToken.None)
+        };
+
+        result.PublicationId.Should().BeNull();
+        await AssertGeoServicesErrorAsync(context, result.ErrorResult!, StatusCodes.Status404NotFound);
+        ImageServerV2Lookups.FindByPublicationId(await graph.GetCurrentAsync(), "pub-raster", context).Should().BeNull();
+    }
+
     private static MetadataV2ImageServerLayerResolver CreateResolver(TestMetadataV2GraphProvider graph)
         => new(new ResourceValidator(graph), graph, Substitute.For<IRasterStore>());
 

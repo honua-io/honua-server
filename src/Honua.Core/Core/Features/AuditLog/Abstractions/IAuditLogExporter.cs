@@ -3,11 +3,32 @@
 
 namespace Honua.Core.Features.AuditLog.Abstractions;
 
+public static class AuditExportLimits
+{
+    public const int MaxRows = 1_000_000;
+}
+
+public sealed class AuditExportStatus
+{
+    public bool Truncated { get; set; }
+}
+
 public interface IAuditLogExporter
 {
     IAsyncEnumerable<AuditEventRecord> ExportAsync(
         AuditExportFilter filter,
         CancellationToken cancellationToken = default);
+
+    IAsyncEnumerable<AuditEventRecord> ExportAsync(
+        AuditExportFilter filter,
+        AuditExportStatus status,
+        CancellationToken cancellationToken = default)
+        => ExportAsync(filter, cancellationToken);
+
+    Task<bool?> CheckTruncatedAsync(
+        AuditExportFilter filter,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<bool?>(null);
 }
 
 public sealed record AuditExportFilter

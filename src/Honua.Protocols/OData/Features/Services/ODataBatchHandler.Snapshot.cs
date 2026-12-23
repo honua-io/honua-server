@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -17,6 +18,7 @@ internal sealed partial class ODataBatchHandler
         var isFirst = !read.PreparedFeatures.TryGetValue((read.Layer.PublicLayerId, read.ObjectId), out var existing);
         if (isFirst)
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(read.Layer.Publication);
             existing = await read.Layer.Reader.GetAsync(read.Layer.StorageLayerId, read.ObjectId, cancellationToken);
         }
         if (!existing.HasValue)

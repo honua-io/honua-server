@@ -21,8 +21,6 @@ namespace Honua.Infrastructure.Scene;
 
 internal sealed partial class SceneTilesetArchiveImporter
 {
-    internal const int DefaultMaxEntryCount = 10_000;
-    internal const long DefaultMaxUncompressedBytes = 512L * 1024 * 1024;
     internal const long DefaultMaxSingleEntryBytes = 128L * 1024 * 1024;
     internal const int DefaultMaxPathDepth = 32;
     internal const int DefaultMaxRelativePathLength = 512;
@@ -62,11 +60,13 @@ internal sealed partial class SceneTilesetArchiveImporter
     private readonly ILogger<SceneTilesetArchiveImporter> _logger;
     private readonly ISceneRegistrationService? _registration;
     private readonly ICloudFileStorage? _storage;
+    private readonly SceneJobBudget _budget;
 
     public SceneTilesetArchiveImporter(
         IHostEnvironment environment,
         IOptions<SceneGenerationServerOptions> options,
         ILogger<SceneTilesetArchiveImporter> logger,
+        SceneJobBudget budget,
         ISceneRegistrationService? registration = null,
         ICloudFileStorage? storage = null)
     {
@@ -75,15 +75,27 @@ internal sealed partial class SceneTilesetArchiveImporter
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _registration = registration;
         _storage = storage;
+        _budget = budget ?? throw new ArgumentNullException(nameof(budget));
     }
 
-    public async Task<SceneTilesetArchiveImportOutcome> ImportAsync(
+    public Task<SceneTilesetArchiveImportOutcome> ImportAsync(
         SceneTilesetArchiveImportRequest request,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.ArchiveBytes);
 
+        return _budget.RunAsync(
+            new SceneJobSource(SceneSourceKind.Archive, request.ArchiveBytes.LongLength),
+            (job, token) => ImportAdmittedAsync(request, job, token),
+            cancellationToken);
+    }
+
+    private async Task<SceneTilesetArchiveImportOutcome> ImportAdmittedAsync(
+        SceneTilesetArchiveImportRequest request,
+        SceneJobLease job,
+        CancellationToken cancellationToken)
+    {
         if (request.ArchiveBytes.Length == 0)
         {
             throw new ValidationException(
@@ -128,12 +140,15 @@ internal sealed partial class SceneTilesetArchiveImporter
         try
         {
             SceneOutputGuard.Run(() => Directory.CreateDirectory(stagingDirectory));
-            var extracted = await ExtractArchiveSafelyAsync(
-                request.ArchiveBytes,
-                stagingDirectory,
-                tilesetFileName,
-                limits,
-                cancellationToken).ConfigureAwait(false);
+            var extraction = new ArchiveExtraction
+            {
+                ArchiveBytes = request.ArchiveBytes,
+                StagingDirectory = stagingDirectory,
+                TilesetFileName = tilesetFileName,
+                Limits = limits,
+                Job = job,
+            };
+            var extracted = await ExtractArchiveSafelyAsync(extraction, cancellationToken).ConfigureAwait(false);
 
             var inspection = ValidateExtractedTileset(
                 stagingDirectory,
@@ -148,25 +163,28 @@ internal sealed partial class SceneTilesetArchiveImporter
                 inspection.Extent,
                 request.RequiresAuth);
 
-            var commit = new ScenePublishCommitContext(
-                Registration: _registration,
-                Storage: _storage,
-                SceneId: sceneId,
-                DisplayName: displayName,
-                Description: request.Description,
-                StagingDirectory: stagingDirectory,
-                OutputDirectory: outputDirectory,
-                TilesetFileName: tilesetFileName,
-                DatasetType: SceneDatasetType.HostedTiles,
-                Extent: inspection.Extent,
-                Crs: "EPSG:4979",
-                CacheMaxAgeSeconds: cacheMaxAge,
-                EditionGate: request.EditionGate,
-                RequiresAuth: request.RequiresAuth,
-                CreatedBy: request.CreatedBy ?? "publisher",
-                OnOverwroteStaleFinalDir: stale => ArchiveImportLog.PromotionOverwroteStaleFinalDir(_logger, stale),
-                OnRegistrationCompensated: (id, deactivated) => ArchiveImportLog.RegistrationCompensated(_logger, sceneId, id, deactivated),
-                OnRegistrationCompensationFailed: (id, ex) => ArchiveImportLog.RegistrationCompensationFailed(_logger, sceneId, id, ex));
+            var commit = new ScenePublishCommitContext
+            {
+                Registration = _registration,
+                Storage = _storage,
+                Job = job,
+                SceneId = sceneId,
+                DisplayName = displayName,
+                Description = request.Description,
+                StagingDirectory = stagingDirectory,
+                OutputDirectory = outputDirectory,
+                TilesetFileName = tilesetFileName,
+                DatasetType = SceneDatasetType.HostedTiles,
+                Extent = inspection.Extent,
+                Crs = "EPSG:4979",
+                CacheMaxAgeSeconds = cacheMaxAge,
+                EditionGate = request.EditionGate,
+                RequiresAuth = request.RequiresAuth,
+                CreatedBy = request.CreatedBy ?? "publisher",
+                OnOverwroteStaleFinalDir = stale => ArchiveImportLog.PromotionOverwroteStaleFinalDir(_logger, stale),
+                OnRegistrationCompensated = (id, deactivated) => ArchiveImportLog.RegistrationCompensated(_logger, sceneId, id, deactivated),
+                OnRegistrationCompensationFailed = (id, ex) => ArchiveImportLog.RegistrationCompensationFailed(_logger, sceneId, id, ex),
+            };
 
             try
             {
@@ -207,13 +225,26 @@ internal sealed partial class SceneTilesetArchiveImporter
         }
     }
 
+    // One archive to extract into a staging directory, within the import limits and the job's output budget.
+    private sealed record ArchiveExtraction
+    {
+        public required byte[] ArchiveBytes { get; init; }
+
+        public required string StagingDirectory { get; init; }
+
+        public required string TilesetFileName { get; init; }
+
+        public required SceneTilesetArchiveImportOptions Limits { get; init; }
+
+        public required SceneJobLease Job { get; init; }
+    }
+
     private static async Task<ExtractedArchiveResult> ExtractArchiveSafelyAsync(
-        byte[] archiveBytes,
-        string stagingDirectory,
-        string tilesetFileName,
-        SceneTilesetArchiveImportOptions limits,
+        ArchiveExtraction extraction,
         CancellationToken cancellationToken)
     {
+        var (archiveBytes, stagingDirectory, tilesetFileName) = (extraction.ArchiveBytes, extraction.StagingDirectory, extraction.TilesetFileName);
+        var (limits, job) = (extraction.Limits, extraction.Job);
         using var memory = new MemoryStream(archiveBytes, writable: false);
         ZipArchive archive;
         try
@@ -229,7 +260,8 @@ internal sealed partial class SceneTilesetArchiveImporter
 
         using (archive)
         {
-            var candidates = CollectAndValidateEntries(archive, limits);
+            var candidates = CollectAndValidateEntries(archive, limits, job);
+            EnsureDeclaredSizeFits(candidates, job);
             var wrapperPrefix = ResolveCommonRootWrapper(candidates, tilesetFileName);
 
             var canonicalStagingRoot = Path.GetFullPath(stagingDirectory);
@@ -269,12 +301,6 @@ internal sealed partial class SceneTilesetArchiveImporter
 
                 SceneTilesetArchiveEntryCopier.ValidateEntryHeader(candidate.Entry, relativePath, limits);
 
-                if (candidate.Entry.Length > limits.MaxUncompressedBytes - totalBytes)
-                {
-                    throw new ValidationException(
-                        $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive exceeds the {limits.MaxUncompressedBytes}-byte uncompressed budget.");
-                }
-
                 var parentDir = Path.GetDirectoryName(destinationPath);
                 if (!string.IsNullOrEmpty(parentDir))
                 {
@@ -289,8 +315,10 @@ internal sealed partial class SceneTilesetArchiveImporter
                         RelativePath = relativePath,
                         CompressedLength = candidate.Entry.CompressedLength,
                         DestinationPath = destinationPath,
+                        FileCount = extractedPaths.Count,
                         TotalBytes = totalBytes,
                         Limits = limits,
+                        Job = job,
                         Buffer = buffer
                     },
                     cancellationToken).ConfigureAwait(false);
@@ -306,15 +334,28 @@ internal sealed partial class SceneTilesetArchiveImporter
         }
     }
 
+    // Refuses an archive by the sizes its directory declares, before any entry is written. The copier
+    // still enforces the output budget on the bytes each entry really expands to.
+    private static void EnsureDeclaredSizeFits(List<ValidatedZipEntry> entries, SceneJobLease job)
+    {
+        long declaredBytes = 0;
+        foreach (var (entry, _) in entries)
+        {
+            declaredBytes = entry.Length > long.MaxValue - declaredBytes
+                ? long.MaxValue
+                : declaredBytes + entry.Length;
+        }
+
+        job.EnsureOutputFits(new SceneOutputSize(declaredBytes, entries.Count));
+    }
+
     private static List<ValidatedZipEntry> CollectAndValidateEntries(
         ZipArchive archive,
-        SceneTilesetArchiveImportOptions limits)
+        SceneTilesetArchiveImportOptions limits,
+        SceneJobLease job)
     {
-        if (archive.Entries.Count > limits.MaxEntryCount)
-        {
-            throw new ValidationException(
-                $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive exceeds the {limits.MaxEntryCount}-entry cap.");
-        }
+        // Folder entries store nothing but still cost work, so every entry counts as one file here.
+        job.EnsureOutputFits(new SceneOutputSize(Bytes: 0, archive.Entries.Count));
 
         var entries = new List<ValidatedZipEntry>();
         foreach (var entry in archive.Entries)
@@ -649,39 +690,16 @@ internal sealed partial class SceneTilesetArchiveImporter
 
     private static string ResolveContentPath(string documentPath, string uri)
     {
-        ValidationException InvalidPath() => new(
-            $"{SceneGenerationErrorCodes.OptionsInvalid}: Tileset content URI '{uri}' must be a safe archive-relative path.");
-
-        var decoded = Uri.UnescapeDataString(uri.Split('?', '#')[0]);
-        if (decoded.Length == 0 || decoded.StartsWith('/') || decoded.Contains('\\') || decoded.Contains(':'))
+        var baseDirectory = string.Join('/', documentPath.Split('/').SkipLast(1));
+        var request = new SceneContentPathRequest
         {
-            throw InvalidPath();
-        }
-
-        var segments = documentPath.Split('/').SkipLast(1).ToList();
-        foreach (var segment in decoded.Split('/'))
-        {
-            if (segment is "" or ".")
-            {
-                continue;
-            }
-
-            if (segment == "..")
-            {
-                if (segments.Count == 0)
-                {
-                    throw InvalidPath();
-                }
-
-                segments.RemoveAt(segments.Count - 1);
-            }
-            else
-            {
-                segments.Add(segment);
-            }
-        }
-
-        return string.Join('/', segments);
+            BaseDirectory = baseDirectory,
+            Uri = uri,
+            Mode = SceneContentPathMode.ArchiveImport,
+        };
+        return SceneContentPath.NormalizeRelativePath(request)
+            ?? throw new ValidationException(
+                $"{SceneGenerationErrorCodes.OptionsInvalid}: Tileset content URI '{uri}' must be a safe archive-relative path.");
     }
 
     private static SceneExtent? TryExtractExtent(
@@ -751,11 +769,13 @@ internal sealed partial class SceneTilesetArchiveImporter
         var minH = double.PositiveInfinity;
         var maxH = double.NegativeInfinity;
 
-        for (var sx = -1; sx <= 1; sx += 2)
+        // Corners alone overstate the lowest height of a box laid on the curved surface: its bottom-face
+        // centre sits lower than the corners. Sample the face and edge centres too.
+        for (var sx = -1; sx <= 1; sx++)
         {
-            for (var sy = -1; sy <= 1; sy += 2)
+            for (var sy = -1; sy <= 1; sy++)
             {
-                for (var sz = -1; sz <= 1; sz += 2)
+                for (var sz = -1; sz <= 1; sz++)
                 {
                     var local = new SceneCartesian(
                         center.X + sx * xAxis.X + sy * yAxis.X + sz * zAxis.X,
@@ -824,8 +844,6 @@ internal sealed partial class SceneTilesetArchiveImporter
 }
 
 internal sealed record SceneTilesetArchiveImportOptions(
-    int MaxEntryCount = SceneTilesetArchiveImporter.DefaultMaxEntryCount,
-    long MaxUncompressedBytes = SceneTilesetArchiveImporter.DefaultMaxUncompressedBytes,
     long MaxSingleEntryBytes = SceneTilesetArchiveImporter.DefaultMaxSingleEntryBytes,
     int MaxPathDepth = SceneTilesetArchiveImporter.DefaultMaxPathDepth,
     int MaxRelativePathLength = SceneTilesetArchiveImporter.DefaultMaxRelativePathLength)

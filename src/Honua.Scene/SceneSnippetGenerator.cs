@@ -8,7 +8,7 @@ public static class SceneSnippetGenerator
     public static string BuildCesiumJs(string tilesetUrl)
     {
         ValidateTilesetUrl(tilesetUrl);
-        return $"new Cesium.Cesium3DTileset({{ url: \"{EscapeForJsString(tilesetUrl)}\" }})";
+        return $"await Cesium.Cesium3DTileset.fromUrl(\"{EscapeForJsString(tilesetUrl)}\")";
     }
 
     public static string BuildHonuaSceneTag(string tilesetUrl)

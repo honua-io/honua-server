@@ -35,6 +35,7 @@ internal static class OidcTokenValidationParametersFactory
 
         var issuers = new HashSet<string>(StringComparer.Ordinal);
         var audiences = new HashSet<string>(StringComparer.Ordinal);
+        var explicitAudiences = new HashSet<string>(StringComparer.Ordinal);
         var audiencesByIssuer = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var authorities = new List<string>();
 
@@ -60,35 +61,23 @@ internal static class OidcTokenValidationParametersFactory
         {
             if (!string.IsNullOrWhiteSpace(audience))
             {
-                audiences.Add(audience);
+                var trimmed = audience.Trim();
+                audiences.Add(trimmed);
+                explicitAudiences.Add(trimmed);
             }
         }
 
-        AddAgentAudiences(options.AgentAudiences, audiences, audiencesByIssuer);
+        // An agent audience names no issuer, so it is only unambiguous when every provider shares one authority.
+        if (authorities.Count <= 1)
+        {
+            AddAgentAudiences(options.AgentAudiences, audiences, audiencesByIssuer);
+        }
 
         parameters.ValidIssuers = issuers.ToArray();
         parameters.ValidAudiences = audiences.ToArray();
         if (options.TokenValidation.ValidateAudience && audiencesByIssuer.Count > 0)
         {
-            var pairing = audiencesByIssuer;
-            parameters.AudienceValidator = (tokenAudiences, securityToken, validationParameters) =>
-            {
-                if (AcceptClientIdAudience(options, securityToken))
-                {
-                    return true;
-                }
-
-                var issuer = securityToken?.Issuer;
-                if (!string.IsNullOrWhiteSpace(issuer) && pairing.TryGetValue(AudiencePairingKey(issuer), out var allowedForIssuer))
-                {
-                    return tokenAudiences is not null && tokenAudiences.Any(allowedForIssuer.Contains);
-                }
-
-                var fallback = validationParameters.ValidAudiences;
-                return tokenAudiences is not null && fallback is not null &&
-                    tokenAudiences.Any(audience =>
-                        fallback.Any(valid => string.Equals(valid, audience, StringComparison.Ordinal)));
-            };
+            parameters.AudienceValidator = CreateAudienceValidator(options, audiencesByIssuer, explicitAudiences);
         }
 
         var staticSigningKey = options.TokenValidation.SymmetricSigningKey;
@@ -99,6 +88,26 @@ internal static class OidcTokenValidationParametersFactory
 
         return new BuildResult(parameters, authorities);
     }
+
+    private static AudienceValidator CreateAudienceValidator(
+        OidcAuthenticationOptions options,
+        Dictionary<string, HashSet<string>> pairing,
+        HashSet<string> unpairedAudiences)
+        => (tokenAudiences, securityToken, _) =>
+        {
+            if (AcceptClientIdAudience(options, securityToken))
+            {
+                return true;
+            }
+
+            var issuer = securityToken?.Issuer;
+            if (!string.IsNullOrWhiteSpace(issuer) && pairing.TryGetValue(AudiencePairingKey(issuer), out var allowedForIssuer))
+            {
+                return tokenAudiences is not null && tokenAudiences.Any(allowedForIssuer.Contains);
+            }
+
+            return tokenAudiences is not null && tokenAudiences.Any(unpairedAudiences.Contains);
+        };
 
     private static void AddAgentAudiences(
         string[] agentAudiences,

@@ -291,7 +291,7 @@ internal sealed partial class PostgresVersionManager
                 return new VersionPostResult(Posted: false, AppliedChanges: 0, ServerGeneration: 0, BlockedByConflicts: true);
             }
 
-            await AdvanceCommonAncestorAsync(versionId, replay.ServerGeneration, cancellationToken).ConfigureAwait(false);
+            await AdvanceCommonAncestorAsync(versionId, replay.ServerGeneration, CancellationToken.None).ConfigureAwait(false);
             activity?.SetTag("honua.version.applied_changes", replay.Applied);
             activity?.SetTag("honua.version.server_generation", replay.ServerGeneration);
             activity?.SetTag("honua.version.outcome", "posted");
@@ -452,11 +452,29 @@ internal sealed partial class PostgresVersionManager
         // The ancestor must cover the replayed rows, or later reconciles see them as DEFAULT edits.
         var postedThrough = await ReadVisibleHeadAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        // Committed. The token still carries version-lock loss; a cancelled post leaves the overlay
-        // cleared, so a retry replays nothing and advances the ancestor.
-        var serverGeneration = await FeatureChangePrefix.SettleAndReadHorizonAsync(
-            connection, postedThrough, cancellationToken).ConfigureAwait(false);
+        var serverGeneration = await SettlePostCommitHorizonAsync(connection, postedThrough, cancellationToken)
+            .ConfigureAwait(false);
         return new OverlayReplayResult(applied, serverGeneration, Conflicted: false, ConflictingKeys: conflictingKeys);
+    }
+
+    // Committed and overlay cleared. Wait up to PostSettleBudget for the prefix to cover our
+    // rows; if an unrelated older transaction holds the prefix back or the caller cancels,
+    // read and advance to the current safe horizon so we neither hang nor leave the ancestor stale.
+    private static async Task<long> SettlePostCommitHorizonAsync(
+        NpgsqlConnection connection,
+        long postedThrough,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await FeatureChangePrefix.SettleAndReadHorizonAsync(
+                connection, postedThrough, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await using var readHorizon = new NpgsqlCommand("SELECT honua.feature_change_read_horizon()", connection);
+            return (long)(await readHorizon.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false))!;
+        }
     }
 
     // Each replay statement and the final overlay clear read their own snapshot, so an edit committed
@@ -498,14 +516,24 @@ internal sealed partial class PostgresVersionManager
         bool Conflicted,
         IReadOnlyList<(int LayerId, long ObjectId)> ConflictingKeys);
 
+    private readonly record struct VersionCommandScope(NpgsqlConnection Connection, NpgsqlTransaction? Transaction);
+
     private async Task<GdbVersion?> LoadVersionAsync(Guid versionId, CancellationToken cancellationToken)
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await LoadVersionAsync(new VersionCommandScope(connection, Transaction: null), versionId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<GdbVersion?> LoadVersionAsync(
+        VersionCommandScope scope,
+        Guid versionId,
+        CancellationToken cancellationToken)
+    {
         await using var command = new NpgsqlCommand("""
             SELECT version_id, version_name, owner, parent_version, access, state, common_ancestor_gen, branch_gen, description, created_at, modified_at
             FROM honua.gdb_versions
             WHERE version_id = @id
-            """, connection);
+            """, scope.Connection, scope.Transaction);
         command.Parameters.AddWithValue("id", versionId);
         return await ReadSingleAsync(command, cancellationToken).ConfigureAwait(false);
     }
@@ -810,7 +838,7 @@ internal sealed partial class PostgresVersionManager
         if (advanceToGeneration is { } generation)
         {
             await using var advance = new NpgsqlCommand(
-                "UPDATE honua.gdb_versions SET common_ancestor_gen = @gen, modified_at = now() WHERE version_id = @id",
+                "UPDATE honua.gdb_versions SET common_ancestor_gen = GREATEST(common_ancestor_gen, @gen), modified_at = now() WHERE version_id = @id",
                 connection)
             { Transaction = transaction };
             advance.Parameters.AddWithValue("gen", generation);
@@ -835,7 +863,7 @@ internal sealed partial class PostgresVersionManager
     {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
-            "UPDATE honua.gdb_versions SET common_ancestor_gen = @gen, modified_at = now() WHERE version_id = @id",
+            "UPDATE honua.gdb_versions SET common_ancestor_gen = GREATEST(common_ancestor_gen, @gen), modified_at = now() WHERE version_id = @id",
             connection);
         command.Parameters.AddWithValue("gen", generation);
         command.Parameters.AddWithValue("id", versionId);

@@ -139,6 +139,8 @@ public static class RelationTypes
 
     public const string Geodata = "http://www.opengis.net/def/rel/ogc/1.0/geodata";
 
+    public const string GeoVolumesAccess = "https://www.opengis.net/def/rel/ogc/1.0/3d-geovolumes";
+
     public const string OgcResults = "http://www.opengis.net/def/rel/ogc/1.0/results";
 }
 

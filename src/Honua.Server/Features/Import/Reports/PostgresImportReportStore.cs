@@ -21,6 +21,7 @@ internal sealed partial class PostgresImportReportStore(JobStoreDatabase databas
 
     private readonly string _reports = database.Table("import_reports");
     private readonly string _rows = database.Table("import_report_rows");
+    private readonly string _jobs = database.Table("execution_jobs");
 
     public Task BeginAsync(ImportReport report, CancellationToken cancellationToken)
     {
@@ -115,7 +116,14 @@ internal sealed partial class PostgresImportReportStore(JobStoreDatabase databas
             await using var command = new NpgsqlCommand(
                 $"""
                 SELECT {ReportColumns} FROM {_reports} report
-                WHERE outcome IN ('failed', 'succeeded-with-issues')
+                WHERE (
+                    outcome IN ('failed', 'succeeded-with-issues')
+                    OR (outcome = 'running' AND (
+                        report.started_at < now() - interval '24 hours'
+                        OR EXISTS (
+                            SELECT 1 FROM {_jobs} job
+                            WHERE job.operation_id = report.report_id
+                              AND job.status IN ('Succeeded', 'Failed', 'Cancelled')))))
                   AND acknowledged_at IS NULL
                   AND (@all_tenants OR tenant_id IS NOT DISTINCT FROM @tenant_id)
                   AND NOT EXISTS (
@@ -126,7 +134,7 @@ internal sealed partial class PostgresImportReportStore(JobStoreDatabase databas
                              OR later.dataset_schema IS NULL OR report.dataset_schema IS NULL)
                         AND later.outcome = 'succeeded'
                         AND later.started_at > report.started_at)
-                ORDER BY finished_at DESC
+                ORDER BY COALESCE(finished_at, started_at) DESC
                 LIMIT {AttentionLimit}
                 """,
                 connection);
@@ -145,7 +153,15 @@ internal sealed partial class PostgresImportReportStore(JobStoreDatabase databas
                 UPDATE {_reports}
                 SET acknowledged_at = COALESCE(acknowledged_at, @acknowledged_at),
                     acknowledged_by = COALESCE(acknowledged_by, @acknowledged_by)
-                WHERE report_id = @report_id AND outcome IN ('failed', 'succeeded-with-issues')
+                WHERE report_id = @report_id
+                  AND (
+                      outcome IN ('failed', 'succeeded-with-issues')
+                      OR (outcome = 'running' AND (
+                          started_at < now() - interval '24 hours'
+                          OR EXISTS (
+                              SELECT 1 FROM {_jobs} job
+                              WHERE job.operation_id = report_id
+                                AND job.status IN ('Succeeded', 'Failed', 'Cancelled')))))
                 """,
                 connection);
             command.Parameters.Add(Text("report_id", acknowledgement.ReportId));

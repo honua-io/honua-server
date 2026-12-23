@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
@@ -52,7 +53,8 @@ internal static class CogServiceCollectionExtensions
 
     private static void AddCogTileServing(IServiceCollection services)
     {
-        services.AddSingleton(sp => new NativeGeoprocessingWorkers(sp.GetService<IExecutionJobDefinitionRegistry>()));
+        services.TryAddSingleton<RuntimeProfileAvailability>();
+        services.AddSingleton<NativeGeoprocessingWorkers>();
         services.AddSingleton(sp => new CogUnsupportedProblemWriter(sp.GetRequiredService<NativeGeoprocessingWorkers>()));
         services.AddScoped(sp => new CogRegistrationSourceCheck(
             sp.GetServices<ICloudRangeReader>(),

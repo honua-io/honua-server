@@ -101,6 +101,29 @@ public sealed partial class McpStyleToolTests
     [Operation(Operations.Query)]
     [Endpoint("POST /mcp tools/call honua_get_style")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_GetStyle_LabelsStoredWithoutGlyphs_InlinesTheGlyphRoute()
+    {
+        var catalog = Substitute.For<IStyleCatalog>();
+        catalog.GetStyleAsync(PresetStyleId, Arg.Any<CancellationToken>()).Returns(Preset() with
+        {
+            MapLibreStyleJson = """{"version":8,"layers":[{"id":"labels","type":"symbol","layout":{"text-field":["get","name"]}}]}"""
+        });
+
+        var response = await DispatchAsync(
+            GetStyleTool.ToolName,
+            $$"""{ "styleId": "{{PresetStyleId}}", "includeStylesheet": true }""",
+            new() { Catalog = catalog });
+
+        var glStyle = response!.Result!.Value.GetProperty("structuredContent").GetProperty("encodings").EnumerateArray()
+            .Single(encoding => encoding.GetProperty("encoding").GetString() == "mapbox-style");
+        using var stylesheet = JsonDocument.Parse(glStyle.GetProperty("inlineBody").GetString()!);
+        stylesheet.RootElement.GetProperty("glyphs").GetString().Should().Be("/api/styles/glyphs/{fontstack}/{range}.pbf");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_get_style")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task ToolsCall_GetStyle_ByLayer_ResolvesLayerPrimaryStyle()
     {
         var catalog = Substitute.For<IStyleCatalog>();
@@ -199,6 +222,31 @@ public sealed partial class McpStyleToolTests
             .Contain("style_missing").And.Contain(PresetStyleId).And.Contain("style_parcels");
 
         // No binding or graph mutation happened for an unknown preset.
+        await catalog.DidNotReceiveWithAnyArgs().AssociatePrimaryLayerAsync(default, default!, default);
+        await graphSync.DidNotReceiveWithAnyArgs().SyncLayerStylesAsync(default, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /mcp tools/call honua_apply_style_preset")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_ApplyStylePreset_SnakeCaseDryRun_IsRefusedWithoutMutating()
+    {
+        var catalog = Substitute.For<IStyleCatalog>();
+        catalog.GetStyleAsync(PresetStyleId, Arg.Any<CancellationToken>()).Returns(Preset());
+        catalog.AssociatePrimaryLayerAsync(StorageLayerId, PresetStyleId, Arg.Any<CancellationToken>()).Returns(Preset());
+        var graphSync = Substitute.For<IMetadataV2StyleGraphSync>();
+
+        var response = await DispatchAsync(
+            ApplyStylePresetTool.ToolName,
+            $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{PresetStyleId}}", "dry_run": true }""",
+            new() { Catalog = catalog, GraphSync = graphSync });
+
+        response!.Error.Should().BeNull();
+        var result = response.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeTrue(result.ToString());
+        result.GetProperty("structuredContent").GetProperty("code").GetString().Should().Be("invalid_argument");
+        result.ToString().Should().Contain("dry_run");
         await catalog.DidNotReceiveWithAnyArgs().AssociatePrimaryLayerAsync(default, default!, default);
         await graphSync.DidNotReceiveWithAnyArgs().SyncLayerStylesAsync(default, default);
     }

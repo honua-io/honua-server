@@ -1307,7 +1307,7 @@ internal static class GeoservicesCatalogEndpoints
         var failedLookups = 0;
         foreach (var publication in snapshot.PublicationsForService(service.Metadata.Id))
         {
-            if (!snapshot.IsRoutable(publication)
+            if (!snapshot.IsRoutable(publication, ServiceProtocols.ImageServer)
                 || !MetadataV2TenantVisibility.IsVisibleToTenant(publication, snapshot.ResolveResource(publication), service, tenantId)
                 || !visibleResourceIds.Contains(publication.ResourceId)
                 || publication.LayerIndex is not { } layerIndex

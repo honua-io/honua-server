@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Grpc.Core;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -16,9 +17,13 @@ internal static class ElevationAccessGuard
 {
     internal readonly record struct AuthorizedElevationLayer(MetadataV2Object Resource, int StorageLayerId);
 
+    internal readonly record struct ElevationAccessRequest(int LayerId, string? DatasetId = null);
+
     private readonly record struct ResolvedElevationLayer
     {
         public required int LayerId { get; init; }
+
+        public string? DatasetId { get; init; }
 
         public required MetadataV2GraphSnapshot Snapshot { get; init; }
 
@@ -29,9 +34,15 @@ internal static class ElevationAccessGuard
         public required MetadataV2Service? Service { get; init; }
     }
 
-    public static async Task<AuthorizedElevationLayer> EnforceReadAccessAsync(
+    public static Task<AuthorizedElevationLayer> EnforceReadAccessAsync(
         ServerCallContext context,
         int layerId,
+        CancellationToken cancellationToken)
+        => EnforceReadAccessAsync(context, new ElevationAccessRequest(layerId), cancellationToken);
+
+    public static async Task<AuthorizedElevationLayer> EnforceReadAccessAsync(
+        ServerCallContext context,
+        ElevationAccessRequest request,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -42,8 +53,11 @@ internal static class ElevationAccessGuard
             throw new RpcException(new Status(StatusCode.Internal, "Elevation access context unavailable."));
         }
 
-        var layer = await ResolveRoutableLayerAsync(http, layerId, cancellationToken).ConfigureAwait(false);
-        return await AuthorizeAndResolveStorageLayerAsync(http, layer, cancellationToken).ConfigureAwait(false);
+        var layer = await ResolveRoutableLayerAsync(http, request.LayerId, cancellationToken).ConfigureAwait(false);
+        return await AuthorizeAndResolveStorageLayerAsync(
+            http,
+            layer with { DatasetId = request.DatasetId },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<ResolvedElevationLayer> ResolveRoutableLayerAsync(
@@ -89,9 +103,14 @@ internal static class ElevationAccessGuard
 
         // ResolveV2TripleForTenant treats the protocol as a preference and falls back to another
         // publication of the same layer. HTTP elevation returns 404 when Elevation is disabled.
-        if (!ServiceProtocols.IsProtocolEnabled(layer.Service, ServiceProtocols.Elevation))
+        if (!ServiceProtocols.IsProtocolEnabled(layer.Service, layer.Publication, ServiceProtocols.Elevation))
         {
             throw new RpcException(new Status(StatusCode.NotFound, "Elevation is not enabled for this service."));
+        }
+
+        if (!string.IsNullOrWhiteSpace(layer.DatasetId) && !MatchesDatasetId(layer.DatasetId, layer))
+        {
+            throw new RpcException(new Status(StatusCode.NotFound, $"Elevation layer {layer.LayerId} was not found in dataset '{layer.DatasetId}'."));
         }
 
         var storageLayerId = layer.Snapshot.ResolveStorageLayerId(layer.Publication, layer.Resource);
@@ -101,6 +120,18 @@ internal static class ElevationAccessGuard
         }
 
         return new AuthorizedElevationLayer(layer.Resource, storageLayerId.Value);
+    }
+
+    private static bool MatchesDatasetId(string datasetId, ResolvedElevationLayer layer)
+    {
+        if (string.Equals(datasetId, layer.Service?.Metadata.Id, StringComparison.OrdinalIgnoreCase)
+            || LayerValidationHelpers.MatchesCollectionCandidate(layer.Snapshot, layer.Publication, datasetId))
+        {
+            return true;
+        }
+
+        return int.TryParse(datasetId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedLayerId)
+            && (parsedLayerId == layer.LayerId || parsedLayerId == layer.Publication.LayerIndex);
     }
 
     private static async Task EnsureReadAccessAllowedAsync(

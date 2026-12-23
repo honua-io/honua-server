@@ -868,6 +868,5 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
                 StorageSrid: storageSrid),
             connection: null,
             connectionEncryptionService: null,
-            rlsFilterSource: rlsSource,
-            fieldMaskSource: fieldMaskSource);
+            readSecurity: new(null, null, rlsSource, fieldMaskSource));
 }

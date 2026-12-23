@@ -77,7 +77,7 @@ internal static class ObservabilityAuditEndpoints
         return Results.Json(response, ObservabilityJsonContext.Default.ObservabilityAuditPageResponse);
     }
 
-    private static async Task<IResult> HandleExport(
+    internal static async Task<IResult> HandleExport(
         HttpContext context,
         [FromServices] IAuditLogExporter exporter,
         [FromServices] IAuditLog auditLog,
@@ -92,38 +92,131 @@ internal static class ObservabilityAuditEndpoints
         var isCef = string.Equals(format, "cef", StringComparison.OrdinalIgnoreCase);
         context.Response.ContentType = isCef ? CefContentType : JsonLinesContentType;
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-
-        await using (var writer = new StreamWriter(
-                         context.Response.Body,
-                         new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+        var formatLabel = isCef ? "cef" : "jsonl";
+        var summary = new AuditExportSummary { FormatLabel = formatLabel };
+        var supportsTrailers = PrepareTruncationTrailer(context.Response);
+        if (!supportsTrailers)
         {
-            await foreach (var record in exporter.ExportAsync(filter, cancellationToken).ConfigureAwait(false))
+            var truncated = await exporter.CheckTruncatedAsync(filter, cancellationToken).ConfigureAwait(false);
+            if (truncated.HasValue)
             {
-                var line = isCef
-                    ? AuditCefFormatter.Format(record)
-                    : JsonSerializer.Serialize(MapRecord(record), ObservabilityJsonContext.Default.ObservabilityAuditRecordResponse);
-                await writer.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);
+                context.Response.Headers[TruncatedTrailerHeader] = truncated.Value ? "true" : "false";
+            }
+        }
+        try
+        {
+            await StreamExportLinesAsync(
+                context.Response,
+                exporter,
+                new ExportStreamContext
+                {
+                    Filter = filter,
+                    IsCef = isCef,
+                    Summary = summary,
+                    CancellationToken = cancellationToken,
+                })
+                .ConfigureAwait(false);
+            if (supportsTrailers)
+            {
+                context.Response.AppendTrailer(TruncatedTrailerHeader, summary.Truncated ? "true" : "false");
             }
 
-            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            summary.Completed = true;
+        }
+        finally
+        {
+            await RecordExportAuditAsync(auditLog, context, summary).ConfigureAwait(false);
         }
 
-        // Reading the audit trail in bulk is itself a security-relevant action.
-        await auditLog.RecordAsync(new AuditEvent
+        return Results.Empty;
+    }
+
+    private const string TruncatedTrailerHeader = "X-Audit-Export-Truncated";
+
+    private sealed class AuditExportSummary
+    {
+        public required string FormatLabel { get; init; }
+
+        public long RowsExported { get; set; }
+
+        public bool Completed { get; set; }
+
+        public bool Truncated { get; set; }
+    }
+
+    private sealed class ExportStreamContext
+    {
+        public required AuditExportFilter Filter { get; init; }
+
+        public bool IsCef { get; init; }
+
+        public required AuditExportSummary Summary { get; init; }
+
+        public CancellationToken CancellationToken { get; init; }
+    }
+
+    private static bool PrepareTruncationTrailer(HttpResponse response)
+    {
+        if (!response.SupportsTrailers())
+        {
+            return false;
+        }
+
+        response.DeclareTrailer(TruncatedTrailerHeader);
+        return true;
+    }
+
+    private static async Task StreamExportLinesAsync(
+        HttpResponse response,
+        IAuditLogExporter exporter,
+        ExportStreamContext streamContext)
+    {
+        var exportStatus = new AuditExportStatus();
+        await using var writer = new StreamWriter(
+            response.Body,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        try
+        {
+            await foreach (var record in exporter
+                .ExportAsync(streamContext.Filter, exportStatus, streamContext.CancellationToken)
+                .ConfigureAwait(false))
+            {
+                var line = streamContext.IsCef
+                    ? AuditCefFormatter.Format(record)
+                    : JsonSerializer.Serialize(MapRecord(record), ObservabilityJsonContext.Default.ObservabilityAuditRecordResponse);
+                await writer.WriteLineAsync(line.AsMemory(), streamContext.CancellationToken).ConfigureAwait(false);
+                streamContext.Summary.RowsExported++;
+            }
+
+            await writer.FlushAsync(streamContext.CancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            streamContext.Summary.Truncated = exportStatus.Truncated;
+        }
+    }
+
+    private static Task<string?> RecordExportAuditAsync(
+        IAuditLog auditLog,
+        HttpContext context,
+        AuditExportSummary summary)
+    {
+        var details = $"{{\"format\":\"{summary.FormatLabel}\",\"rowsExported\":{summary.RowsExported}," +
+                      $"\"completed\":{(summary.Completed ? "true" : "false")}," +
+                      $"\"truncated\":{(summary.Truncated ? "true" : "false")}}}";
+        return auditLog.RecordAsync(new AuditEvent
         {
             Timestamp = DateTimeOffset.UtcNow,
             EventType = AuditEventType.DataExport,
             Actor = context.GetUserIdentity(),
             ActorType = AuditActorType.UserId,
             ResourceType = "audit-log",
-            ResourceId = isCef ? "cef" : "jsonl",
+            ResourceId = summary.FormatLabel,
             Action = "audit.export",
-            Outcome = AuditOutcome.Success,
+            Outcome = summary.Completed ? AuditOutcome.Success : AuditOutcome.Failure,
             CorrelationId = context.TraceIdentifier,
-            Details = $"{{\"format\":\"{(isCef ? "cef" : "jsonl")}\"}}",
-        }, CancellationToken.None).ConfigureAwait(false);
-
-        return Results.Empty;
+            Details = details,
+        }, CancellationToken.None);
     }
 
     private static async Task<IResult> HandleVerify(
@@ -211,6 +304,12 @@ internal static class ObservabilityAuditEndpoints
             !QueryFilterParsers.TryParseInt(query, "limit", out var limit, out parseError))
         {
             error = parseError;
+            return false;
+        }
+
+        if (limit is <= 0 or > AuditExportLimits.MaxRows)
+        {
+            error = $"limit must be between 1 and {AuditExportLimits.MaxRows}.";
             return false;
         }
 
