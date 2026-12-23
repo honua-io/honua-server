@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -208,15 +209,19 @@ internal static class ImageServerCatalogSecurity
         string errorMessage,
         CancellationToken cancellationToken)
     {
-        var maskedFields = await TryResolveMasksAsync(context, resource, cancellationToken).ConfigureAwait(false);
         try
         {
+            var maskedFields = await TryResolveMasksAsync(context, resource, cancellationToken).ConfigureAwait(false);
             ValidateMosaicAndTime(filter.Time, filter.TimeStart, filter.MosaicRule, maskedFields);
             return null;
         }
         catch (ImageServerCatalogFilterException)
         {
             return StandardErrorHelpers.CreateBadRequest(context, errorMessage);
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
     }
 

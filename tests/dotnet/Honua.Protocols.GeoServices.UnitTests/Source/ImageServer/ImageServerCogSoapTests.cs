@@ -7,6 +7,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Xml.Linq;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
@@ -25,6 +26,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using static Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerCogStatisticsData;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
@@ -64,6 +66,22 @@ public sealed class ImageServerCogSoapTests
         DoubleArray(result, "MinValues").Should().Equal(10, 50, 7);
         DoubleArray(result, "MaxValues").Should().Equal(30, 50, 7);
         result.Element("Histograms")!.Elements().Should().HaveCount(3);
+    }
+
+    [UnitTheory]
+    [InlineData("GetServiceInfo")]
+    [InlineData("GetFields")]
+    [Operation(Operations.GetServiceInfo)]
+    public async Task Operation_FieldMaskThatCannotBeApplied_FaultsForbidden(string operation)
+    {
+        var context = CreateSoapContext($"""<{operation} xmlns="{GeoServicesNamespace}" />""");
+        context.RequestServices.GetRequiredService<IFieldMaskSource>()
+            .ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new ResourceAccessDeniedException());
+
+        await (await InvokeAsync(context)).ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
     }
 
     [UnitTest]
