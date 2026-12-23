@@ -84,6 +84,8 @@ public class AwsSecretsManagerResolverEndpointValidationTests
     [InlineData("http://169.254.170.23/v1/credentials")]
     [InlineData("http://127.0.0.1:8080/credentials")]
     [InlineData("https://localhost/credentials")]
+    [InlineData("https://localhost./credentials")]
+    [InlineData("https://sub.localhost./credentials")]
     [InlineData("http://[::1]/credentials")]
     [InlineData("http://[fd00:ec2::23]/credentials")]
     public void IsAllowedEcsCredentialsEndpoint_TrustedLocalEndpoints_ReturnsTrue(string uri)
