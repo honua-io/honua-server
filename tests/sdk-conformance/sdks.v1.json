@@ -13,8 +13,7 @@
         "geoparquet": ["geoparquet-export"],
         "flatgeobuf": ["flatgeobuf-file"],
         "feature-stream": []
-      },
-      "http2Transports": ["grpc"]
+      }
     },
     "python": {
       "repository": "honua-io/honua-sdk-python",
@@ -28,8 +27,7 @@
         "geoparquet": ["geoparquet-export"],
         "flatgeobuf": ["flatgeobuf-file"],
         "feature-stream": []
-      },
-      "http2Transports": ["grpc"]
+      }
     },
     "js": {
       "repository": "honua-io/honua-sdk-js",
@@ -43,8 +41,7 @@
         "geoparquet": ["geoparquet-export"],
         "flatgeobuf": ["flatgeobuf-file"],
         "feature-stream": []
-      },
-      "http2Transports": []
+      }
     },
     "mobile": {
       "repository": "honua-io/honua-mobile",
@@ -55,8 +52,7 @@
         "grpc": ["collect", "stream", "read", "live"],
         "replica-sync": ["offline-download"],
         "geoparquet": ["geoparquet-export"]
-      },
-      "http2Transports": ["grpc"]
+      }
     }
   }
 }

@@ -112,21 +112,12 @@
             }
           },
           "additionalProperties": false
-        },
-        "http2Transports": {
-          "description": "The transports that need HTTP/2 and so cannot pass through the fault proxy.",
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/transport"
-          }
         }
       },
       "required": [
         "repository",
         "requiredCases",
-        "readPaths",
-        "http2Transports"
+        "readPaths"
       ],
       "additionalProperties": false
     },

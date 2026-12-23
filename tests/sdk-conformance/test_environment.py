@@ -81,7 +81,7 @@ class EnvironmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, mock.patch.multiple(
                 environment, resolve_port=lambda port: steps.append("port") or port or 7000 + len(steps),
                 run=lambda *command, **_: steps.append(command[1]) or ""), mock.patch.multiple(
-                ConformanceEnvironment, install_seed_dependencies=lambda _: Path("python"),
+                ConformanceEnvironment, install_dependencies=lambda _: None,
                 start_database=lambda *_: steps.append("database") or "database",
                 start_helper=lambda _, script, *__: steps.append(script), start_server=lambda *_: steps.append("server")):
             ConformanceEnvironment(Path(directory)).start_containers(f"registry.test/server@{DIGEST}", Addresses(0))

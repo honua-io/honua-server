@@ -1,7 +1,7 @@
 # Copyright (c) Honua Geo Inc. All rights reserved.
 # Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-"""Checks on a running conformance environment, over plain HTTP and without an SDK.
+"""Checks on a running conformance environment, over HTTP and without an SDK.
 
 SDK_CONFORMANCE_ENVIRONMENT names the environment.json that environment.py wrote. The file name keeps these
 checks out of the normal test discovery, so they fail and never skip when nothing is running.
@@ -19,9 +19,12 @@ import unittest
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+import grpc
+
 SERVICE = "/rest/services/sdk_conformance/FeatureServer"
 READY_SECONDS_LIMIT = 180
 TIMEOUT_SECONDS = 60
+FEATURE_SERVICE = "/geospatial.v1.FeatureService"
 EDITABLE_LAYER, REPLICA_LAYER, POINTS_LAYER, EDGE_LAYER, FILE_LAYER = 72006, 72007, 72001, 72003, 72008
 
 
@@ -60,6 +63,26 @@ def control(method, path, base="proxyControlUrl"):
 
 def arm(**fault):
     fetch(ENVIRONMENT["proxyControlUrl"] + "/faults", json.dumps(fault).encode())
+
+
+def varint(number):
+    low, rest = number & 0x7F, number >> 7
+    return bytes([low | 0x80]) + varint(rest) if rest else bytes([low])
+
+
+def message_of(fields):
+    """A protobuf message from pairs of a field number and its text or whole number."""
+    return b"".join(
+        varint(number << 3 | 2) + varint(len(value.encode())) + value.encode() if isinstance(value, str)
+        else varint(number << 3) + varint(value) for number, value in fields)
+
+
+def call(method, *fields, prefix=""):
+    """One gRPC call on the layer in the first fields, through the proxy and on a connection of its own."""
+    options = [("grpc.use_local_subchannel_pool", 1), ("grpc.enable_retries", 0)]
+    with grpc.insecure_channel(ENVIRONMENT["proxyUrl"].removeprefix("http://"), options=options) as channel:
+        return channel.unary_unary(f"{prefix}{FEATURE_SERVICE}/{method}")(
+            message_of([(1, EXPECTED["service"]["name"]), *fields]), timeout=TIMEOUT_SECONDS)
 
 
 def change_data(command):
@@ -120,6 +143,30 @@ class LiveEnvironmentTests(unittest.TestCase):
             add_row("lost reply")
         self.assertEqual(count(EDITABLE_LAYER, where="name = 'lost reply'"), 1)
         self.assertEqual([entry["upstreamStatus"] for entry in self.fired("response-dropped")], [200])
+
+    def test_a_grpc_edit_whose_reply_is_lost_is_applied_once_when_repeated(self):
+        first_id = EXPECTED["layers"]["editable"]["firstRow"]["id"]
+        edit = [(2, EDITABLE_LAYER), (5, first_id), (8, f"live check {time.time()}")]
+        arm(kind="drop-response", match={"path": "/ApplyEdits$"})
+        with self.assertRaises(grpc.RpcError) as raised:
+            call("ApplyEdits", *edit)
+        self.assertEqual(raised.exception.code(), grpc.StatusCode.UNAVAILABLE)
+        self.assertEqual([entry["upstreamStatus"] for entry in self.fired("response-dropped")], [200])
+        self.assertEqual(count(EDITABLE_LAYER), EXPECTED["layers"]["editable"]["count"] - 1)
+        call("ApplyEdits", *edit)
+        self.assertEqual(count(EDITABLE_LAYER), EXPECTED["layers"]["editable"]["count"] - 1)
+
+    def test_grpc_reads_pass_through_the_proxy_and_its_prefix(self):
+        query_of_one_group = [(2, POINTS_LAYER), (3, "category = 'group-3'")]
+        rows = call("QueryFeatures", *query_of_one_group)
+        self.assertGreater(len(rows), 1000)
+        self.assertEqual(call("QueryFeatures", *query_of_one_group, prefix="/gis"), rows)
+        arm(kind="respond", status=503)
+        with self.assertRaises(grpc.RpcError) as raised:
+            call("QueryFeatures", *query_of_one_group)
+        self.assertEqual(raised.exception.code(), grpc.StatusCode.UNAVAILABLE)
+        self.assertEqual([entry["path"] for entry in control("GET", "/log") if entry["event"] == "request"],
+                         [f"{prefix}{FEATURE_SERVICE}/QueryFeatures" for prefix in ("", "/gis", "")])
 
     def test_next_links_stay_under_the_prefix_and_can_lead_away(self):
         page = f"/ogc/features/collections/{POINTS_LAYER}/items?limit=5"

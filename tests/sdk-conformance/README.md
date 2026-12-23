@@ -11,7 +11,8 @@ Honua API.
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
-| `faults/proxy.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
+| `faults/proxy.py`, `faults/exchange.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
+| `faults/http2.py`, `faults/http2_proxy.py`, `faults/grpc_messages.py` | The same proxy for HTTP/2, which native gRPC speaks |
 | `faults/second_origin.py` | A second origin that records what it receives |
 | `cases.py` | The combinations each SDK runs at each tier |
 | `nightly_gate.py`, `pin_drift.py` | Watch the nightly runs and the pins of the SDK repositories |
@@ -20,7 +21,7 @@ Honua API.
 | `sdks.v1.json`, `sdks.schema.json` | The transports each SDK supports, and its read paths on each |
 | `gaps.v1.json`, `gaps.schema.json` | The known gaps of all SDKs |
 | `environment.py`, `server.lock.json` | Starts everything a run needs, with the images named in the lock file |
-| `live_environment.py` | Checks on a running environment, over plain HTTP |
+| `live_environment.py` | Checks on a running environment, over HTTP |
 | `test_*.py` | Checks on the list and the seed |
 
 An SDK repository uses the suite through an action, as [below](#in-another-repository).
@@ -204,6 +205,17 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
   end, does not count. A response that was cut does not release a held one.
 - The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
 
+Native gRPC uses the same address, faults and log. A client that opens the connection with the HTTP/2 preface gets HTTP/2
+without TLS, and its calls go to the gRPC endpoint of the server. There:
+
+- `drop-response`, `refuse` and `cut` end the whole connection, as a lost connection does, and with it every other call on it.
+- `respond` with the status 503 or 401 is `UNAVAILABLE` or `UNAUTHENTICATED` to a gRPC client. For an error that comes with
+  the status 200, which R11 needs, send it the gRPC way: `"headers": {"Content-Type": "application/grpc",
+  "grpc-status": "13", "grpc-message": "..."}` and no `body`.
+- `delay` pauses before every message, because each message of a stream is a page.
+- `next-link` never acts, because a reply has no links.
+- A path prefix comes before the name of the gRPC service, as in `/gis/geospatial.v1.FeatureService/QueryFeatures`.
+
 | Control request | Effect |
 |---|---|
 | `POST /faults`, `GET /faults`, `DELETE /faults` | Arm one, list all with `fired` and `remaining`, or clear all and release held replies |
@@ -211,7 +223,8 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
 | `PUT /credentials` with `{"values": [...]}` | Replace the secrets to look for, for example after a client obtained a token |
 | `GET /health` | Answers when ready |
 
-The second origin answers every request with an empty result and has the same control requests except `/faults`.
+The second origin answers every request with an empty result, or a gRPC call with an empty message, and has the same
+control requests except `/faults`.
 
 Both logs hold a `request` entry when a request arrives and, with the same `sequence`, a `response` entry before its last
 byte leaves. A request has the time, method, path, `queryNames`, `headerNames`, the SHA-256 of an `Idempotency-Key`, and
@@ -221,8 +234,7 @@ a name that holds a secret is `[redacted]`. A response of the proxy has `status`
 
 Not covered:
 
-- **gRPC over HTTP/2.** The proxy speaks HTTP/1.1. R03, R05, R11, R13, R14, W02 and W03 are therefore harness gaps on
-  `grpc` for the SDKs whose client needs HTTP/2. gRPC-Web passes through the proxy.
+- **HTTP/2 with TLS, and streams from the client.** The proxy sends a call on when the client has finished it.
 - **Path prefixes on the server.** The proxy adds `/gis` to links itself, so R14 tests the SDK and not how the server
   builds links when `Public__BaseUrl` has a path.
 - **WebSocket.** An upgrade is answered with 501. W10 runs over server-sent events.

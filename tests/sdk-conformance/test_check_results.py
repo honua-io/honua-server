@@ -20,7 +20,7 @@ sys.path.insert(0, str(SUITE_DIR))
 from cases import (  # noqa: E402
     READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
 from check_results import (  # noqa: E402
-    Exam, InvalidInput, gap_list_problems, not_provided, read, repository_suite)
+    Exam, InvalidInput, gap_list_problems, read, repository_suite)
 from json_schema import load_json, schema_errors  # noqa: E402
 
 TODAY = date(2030, 3, 15)
@@ -39,8 +39,8 @@ SCENARIOS = {
          "assertions": [{"actual": "rowCount", "operator": "equals", "expected": {"value": 7}}]},
     ]}
 SUPPORT = {
-    "js": {"readPaths": {"rest": [], "odata": []}, "http2Transports": []},
-    "python": {"readPaths": {"rest": [], "odata": []}, "http2Transports": ["odata"]},
+    "js": {"readPaths": {"rest": [], "odata": []}},
+    "python": {"readPaths": {"rest": [], "odata": []}},
 }
 
 
@@ -214,7 +214,7 @@ class CheckResultsTests(unittest.TestCase):
     def test_only_what_the_sdk_supports_applies(self):
         scenarios = copy.deepcopy(SCENARIOS)
         scenarios["scenarios"][0]["parameters"] = {"path": ["read", "download"], "source": ["live", "file"], "size": [5]}
-        support = {"js": {"readPaths": {"rest": ["read", "live"], "odata": ["download"]}, "http2Transports": []}}
+        support = {"js": {"readPaths": {"rest": ["read", "live"], "odata": ["download"]}}}
         applied = [(case.transport, case.parameters) for case in cases_for(suite_of(scenarios, support), "js")
                    if case.scenario["id"] == "R01"]
         self.assertEqual(applied, [("rest", {"path": "read", "source": "live", "size": 5})])
@@ -228,22 +228,6 @@ class CheckResultsTests(unittest.TestCase):
                 [(case.transport, case.parameters["size"]) for case in cases_for(suite, sdk) if case.scenario["id"] == "R01"],
                 [("rest", 5), ("rest", 100), ("odata", 100)])
         self.assert_one_problem(Exam(suite, "js", "pr", ANSWER_KEY, TODAY).problems_in(passing_run()), "does not apply to js")
-
-    def test_what_the_harness_cannot_provide_needs_a_harness_gap(self):
-        scenarios = copy.deepcopy(SCENARIOS)
-        scenarios["scenarios"][0]["requires"] = ["fault-proxy", "offline-sync"]
-        run = {"sdk": "python", "suiteVersion": "1.0.0", "results": [
-            result for result in passing_run()["results"]
-            if result["scenario"] == "R01" and result["transport"] == "rest"]}
-
-        def check_python(*gaps):
-            suite = suite_of(scenarios, gaps=gaps)
-            return Exam(suite, "python", "pr", ANSWER_KEY, TODAY).problems_in(run)
-
-        self.assert_one_problem(check_python(), "R01 on odata with size=5 has no result", "does not provide fault-proxy")
-        harness_gap = gap(sdk="python", scenario="R01", transport="odata", cause="harness")
-        self.assertEqual(check_python(harness_gap), [])
-        self.assert_one_problem(check_python({**harness_gap, "transport": "rest"}), "blames the harness")
 
 
 class ObservationGapTests(unittest.TestCase):
@@ -327,12 +311,6 @@ class RepositoryFilesTests(unittest.TestCase):
     def test_the_required_counts_agree_with_the_scenario_list(self):
         self.assertEqual(list(count_problems(self.suite)), [])
 
-    def test_every_harness_limit_is_a_listed_gap(self):
-        limits = {(sdk, case.scenario["id"], case.transport) for sdk in SDKS
-                  for case in cases_for(self.suite, sdk) if not_provided(self.suite, sdk, case)}
-        listed = {(gap["sdk"], gap["scenario"], gap["transport"]) for gap in self.suite.gaps if gap["cause"] == "harness"}
-        self.assertEqual(listed, limits)
-
     def test_the_command_fails_on_an_expired_and_on_a_stale_gap(self):
         today = datetime.now(timezone.utc).date()
         shapes = next(entry for entry in self.scenarios["scenarios"] if entry["id"] == "R07")
@@ -354,7 +332,6 @@ class RepositoryFilesTests(unittest.TestCase):
         for sdk, support in self.suite.sdks.items():
             with self.subTest(sdk=sdk):
                 self.assertLessEqual({value for paths in support["readPaths"].values() for value in paths}, values)
-                self.assertLessEqual(set(support["http2Transports"]), set(support["readPaths"]))
 
     def test_every_supported_transport_has_a_combination(self):
         for sdk, support in self.suite.sdks.items():

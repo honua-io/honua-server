@@ -12,8 +12,11 @@ import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
+import socket
+import struct
 import threading
 import time
 from typing import Any, Callable
@@ -24,6 +27,7 @@ HASHED_HEADERS = ("idempotency-key",)
 REDACTED = "[redacted]"
 JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|(/))")
 TOKEN_SEPARATORS = re.compile(r"[\s,;]+")
+READ_SIZE = 65536
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 
 
@@ -167,6 +171,16 @@ class RequestLog:
 
     def close(self) -> None:
         self._file.close()
+
+
+def reset_socket(connection: socket.socket) -> None:
+    """Abort the connection, so the client sees a loss and not an end. Also wake a thread that waits for data on it."""
+    connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    try:
+        connection.shutdown(socket.SHUT_RD)
+    except OSError:
+        pass
+    os.close(connection.detach())
 
 
 class QuietServer(ThreadingHTTPServer):
