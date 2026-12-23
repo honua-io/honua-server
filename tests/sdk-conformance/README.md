@@ -87,7 +87,8 @@ the permission `actions: read`:
     workflow: conformance-nightly.yml
 ```
 
-It fails when the last nightly run on the default branch is red, older than three days or missing. To repair a red
+It fails when the last nightly run on the default branch is red, cancelled (as a run that hits its time limit is),
+being run again, older than three days or missing. To repair a red
 nightly run, dispatch the nightly workflow on the branch of the pull request: when its last run on the head commit is a
 success, the gate opens.
 Add the step only after the nightly workflow has succeeded once.

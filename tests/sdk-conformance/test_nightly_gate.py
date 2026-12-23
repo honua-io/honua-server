@@ -25,8 +25,10 @@ NOW = datetime.now(timezone.utc)
 REPOSITORY, BRANCH, HEAD = "org/sdk", "trunk", "a" * 40
 
 
-def nightly(conclusion="success", age=timedelta(hours=1), repository=REPOSITORY):
-    return {"conclusion": conclusion, "created_at": (NOW - age).isoformat(), "html_url": f"https://example.test/{conclusion}",
+def nightly(conclusion="success", age=timedelta(hours=1), repository=REPOSITORY, attempt=1):
+    """A run of the nightly workflow; one without a conclusion is still running."""
+    return {"status": "completed" if conclusion else "in_progress", "conclusion": conclusion, "run_attempt": attempt,
+            "created_at": (NOW - age).isoformat(), "html_url": f"https://example.test/{conclusion}",
             "head_repository": repository and {"full_name": repository}}
 
 
@@ -45,7 +47,7 @@ class RunsApi(BaseHTTPRequestHandler):
         self.server.requests.append((address.path, self.headers["Authorization"]))
         query = dict(parse_qsl(address.query))
         runs = self.server.runs["head" if query.get("head_sha") == HEAD else "branch" if query.get("branch") == BRANCH else "other"]
-        body = json.dumps({"workflow_runs": runs if query["status"] == "completed" else []}).encode()
+        body = json.dumps({"workflow_runs": [run for run in runs if query.get("status", run["status"]) == run["status"]]}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -81,9 +83,21 @@ class NightlyGateCommandTests(unittest.TestCase):
 
     def test_the_newest_run_with_a_verdict_decides_whatever_the_order_of_the_reply(self):
         self.assertEqual(self.gate([("success", timedelta(days=1)), ("failure",)]).returncode, 1)
-        for passed_over in ("cancelled", "skipped"):
+        for passed_over in ("skipped", None):
             self.assertEqual(self.gate([(passed_over,), ("failure", timedelta(days=1))]).returncode, 1)
             self.assertEqual(self.gate([(passed_over,), ("success", timedelta(days=1))]).returncode, 0)
+
+    def test_a_nightly_run_stopped_at_its_time_limit_blocks(self):
+        blocked = self.gate([("cancelled",), ("success", timedelta(days=1))])
+        self.assertEqual(blocked.returncode, 1, blocked.stderr)
+        self.assertIn("the last nightly run ended with cancelled", blocked.stdout)
+
+    def test_a_nightly_run_that_is_run_again_blocks_until_it_succeeds(self):
+        again = (timedelta(hours=1), REPOSITORY, 2)
+        blocked = self.gate([(None, *again), ("success", timedelta(days=1))])
+        self.assertEqual(blocked.returncode, 1, blocked.stderr)
+        self.assertIn("the last nightly run is being run again", blocked.stdout)
+        self.assertEqual(self.gate([("success", *again), ("failure", timedelta(days=1))]).returncode, 0)
 
     def test_a_success_on_the_pull_request_itself_opens_the_gate(self):
         self.assertEqual(self.gate([("failure",)], on_head=[("success",)]).returncode, 0)
