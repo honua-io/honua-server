@@ -176,12 +176,25 @@ internal static class StacV2Lookups
             return SelectNamedStacResolution(matches);
         }
 
+        var index = LayerIndexName(snapshot, numericId.Value);
+        var meantByIndex = index.MeantAmong(matches.Select(static item => item.Publication)).ToHashSet();
+        matches = Array.FindAll(matches, item => meantByIndex.Contains(item.Publication));
+        if (index.IsUndecidedFor(meantByIndex))
+        {
+            matches = await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false);
+            index.EnsureDecidedFor(matches.Select(static item => item.Publication));
+        }
+
         // Only collections the caller may read decide whether a layer index is ambiguous.
         var readableMatches = matches.Select(static m => m.Resource.Metadata.Id).Distinct(StringComparer.Ordinal).Skip(1).Any()
             ? await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false)
             : matches;
         return SelectNumericStacResolution(readableMatches, collectionId);
     }
+
+    internal static SharedLayerName LayerIndexName(MetadataV2GraphSnapshot snapshot, int layerIndex)
+        => SharedLayerName.SharedBy(snapshot, snapshot.Graph.Publications.Where(layer => MatchesCollectionId(
+            layer, layerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), layerIndex)));
 
     private static async Task<ResolvedStacPublication[]> FilterReadableStacMatchesAsync(
         HttpContext context,

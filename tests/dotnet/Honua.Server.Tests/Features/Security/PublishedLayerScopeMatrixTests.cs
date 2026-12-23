@@ -330,6 +330,42 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
         }
     }
 
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiMaps)]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /ogc/maps/collections/{collectionId}/map/tiles")]
+    public async Task MapTileSets_CallerMayReadOnlyTheOtherLayer_LinksLeadBackToThatLayer()
+    {
+        var previous = fixture.ShowOnlyTheFilteredLayerToEveryone();
+        try
+        {
+            using var visitor = fixture.App.CreateClient();
+
+            var tileSets = await ReadBodyAsync(await visitor.GetAsync("/ogc/maps/collections/pub-layer-0-filtered/map/tiles"));
+
+            tileSets.Should().Contain("/collections/pub-layer-0-filtered/").And.NotContain("/collections/0/");
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+        }
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Stac)]
+    [Endpoint("GET /stac/search")]
+    public async Task StacSearch_BothCollectionsOfOneDataset_ReturnsTheItemsOfEach()
+    {
+        using var client = fixture.App.CreateAdminClient();
+
+        using var found = JsonDocument.Parse(
+            await ReadBodyAsync(await client.GetAsync("/stac/search?collections=0,pub-stac-0-filtered&limit=1000")));
+
+        found.RootElement.GetProperty("features").EnumerateArray()
+            .CountBy(static item => item.GetProperty("collection").GetString()!)
+            .Should().BeEquivalentTo(new Dictionary<string, int> { ["0"] = (int)fixture.AllRows, ["pub-stac-0-filtered"] = 1 });
+    }
+
     [IntegrationTheory]
     [Protocol(TestProtocols.OgcApiFeatures, TestProtocols.OgcApiTiles, TestProtocols.ODataV4, TestProtocols.Stac)]
     [Endpoint("GET /odata/Features({layerId})")]

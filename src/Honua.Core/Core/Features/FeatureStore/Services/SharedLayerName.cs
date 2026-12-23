@@ -20,7 +20,11 @@ public sealed class SharedLayerName
     public static SharedLayerName ForStorageNumber(MetadataV2GraphSnapshot snapshot, int storageLayerId)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return SharedBy(snapshot, snapshot.PublicationsForStorageLayer(storageLayerId));
+        var routable = snapshot.PublicationsForStorageLayer(storageLayerId).ToArray();
+        var withdrawnPrimaries = routable.Select(static layer => layer.ResourceId).Distinct(StringComparer.Ordinal)
+            .SelectMany(resourceId => snapshot.Index.PublicationsByResource[resourceId])
+            .Where(layer => layer.IsPrimary && !snapshot.IsRoutable(layer) && snapshot.ResolveStorageLayerId(layer) == storageLayerId);
+        return SharedBy(snapshot, routable.Concat(withdrawnPrimaries));
     }
 
     public static SharedLayerName ForDataset(MetadataV2GraphSnapshot snapshot, string resourceId)
@@ -29,12 +33,13 @@ public sealed class SharedLayerName
         return SharedBy(snapshot, snapshot.Index.PublicationsByResource[resourceId]);
     }
 
+    // Pass withdrawn layers too: a number does not move to another layer because the primary one is withdrawn.
     public static SharedLayerName SharedBy(MetadataV2GraphSnapshot snapshot, IEnumerable<MetadataV2Layer> layers)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(layers);
         var name = new SharedLayerName();
-        foreach (var layersOfDataset in layers.Where(snapshot.IsRoutable).GroupBy(static layer => layer.ResourceId, StringComparer.Ordinal))
+        foreach (var layersOfDataset in layers.GroupBy(static layer => layer.ResourceId, StringComparer.Ordinal))
         {
             name.Decide(snapshot, [.. layersOfDataset]);
         }
@@ -65,8 +70,20 @@ public sealed class SharedLayerName
         }
     }
 
-    private void Decide(MetadataV2GraphSnapshot snapshot, MetadataV2Layer[] layers)
+    private void Decide(MetadataV2GraphSnapshot snapshot, MetadataV2Layer[] sameName)
     {
+        var layers = Array.FindAll(sameName, snapshot.IsRoutable);
+        if (!Array.Exists(layers, static layer => layer.IsPrimary))
+        {
+            layers = Array.FindAll(sameName, layer => layer.IsPrimary || snapshot.IsRoutable(layer));
+        }
+
+        if (layers.Length < 2)
+        {
+            _meantLayerIds.UnionWith(layers.Select(static layer => layer.Metadata.Id));
+            return;
+        }
+
         if (snapshot.ResolveResource(layers[0]) is not { } resource)
         {
             return;

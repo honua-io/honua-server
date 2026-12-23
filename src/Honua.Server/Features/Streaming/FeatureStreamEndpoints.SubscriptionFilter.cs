@@ -912,10 +912,15 @@ internal static partial class FeatureStreamEndpoints
         MetadataV2Layer[] numbered =
         [
             .. snapshot.Index.PublicationsByResource[layer.Resource.Metadata.Id]
-                .Where(candidate => snapshot.IsRoutable(candidate) && (service is null || candidate.ServiceId == service.Metadata.Id)),
+                .Where(candidate => service is null || candidate.ServiceId == service.Metadata.Id),
         ];
         var number = SharedLayerName.SharedBy(snapshot, numbered);
-        var meant = number.MeantAmong(numbered);
+        var meant = number.MeantAmong(numbered.Where(snapshot.IsRoutable));
+        if (meant.Count == 0)
+        {
+            return (null, null);
+        }
+
         var readable = await LayerValidationHelpers.FindReadableLayersAsync(context, snapshot, meant, cancellationToken).ConfigureAwait(false);
         if (number.IsUndecidedFor(readable))
         {
@@ -925,7 +930,7 @@ internal static partial class FeatureStreamEndpoints
         }
 
         var chosen = readable.Count > 0 ? readable : meant;
-        return chosen.Count == 0 || chosen.Contains(layer.Publication)
+        return chosen.Contains(layer.Publication)
             ? (layer, null)
             : (CreateStreamLayer(snapshot, chosen[0], snapshot.Index.ServicesById.GetValueOrDefault(chosen[0].ServiceId)), null);
     }

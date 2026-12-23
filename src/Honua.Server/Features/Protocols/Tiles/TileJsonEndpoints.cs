@@ -131,11 +131,19 @@ internal static class TileJsonEndpoints
         return storageLayerId ?? publication.LayerIndex ?? routeLayerId;
     }
 
+    // The storage number while it leads back to this layer, and otherwise the number that led here.
     internal static int ResolvePublicTileLayerId(
         MetadataV2GraphSnapshot? snapshot,
         MetadataV2Layer publication,
         int routeLayerId)
-        => snapshot?.ResolveStorageLayerId(publication, resource: null) ?? publication.LayerIndex ?? routeLayerId;
+    {
+        if (snapshot?.ResolveStorageLayerId(publication, resource: null) is not { } storageLayerId)
+        {
+            return publication.LayerIndex ?? routeLayerId;
+        }
+
+        return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication) ? storageLayerId : routeLayerId;
+    }
 
     // A single point (or a line along one axis) would advertise zero-width bounds; widen it to
     // one finest-zoom tile, as the OGC Tiles and WMTS discovery documents do. TileJSON clients

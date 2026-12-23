@@ -76,14 +76,16 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
-    public void BuildLinkedLayerMetadataV2Graph_ResourceWithoutPrimary_LinksAsPrimary()
+    public void BuildLinkedLayerMetadataV2Graph_ResourceWithoutPrimary_ExistingLayerBecomesPrimary()
     {
         var graph = CreateLinkPrimaryGraph(MetadataV2LayerType.EsriFeatureLayer);
         graph = graph with { Publications = graph.Publications.Select(p => p with { IsPrimary = false }).ToArray() };
 
         var updated = LinkIntoService(graph, "beta");
 
-        LinkedPublication(updated, "beta").IsPrimary.Should().BeTrue();
+        updated.Publications.Single(publication => publication.Metadata.Id == "pub-alpha-101")
+            .IsPrimary.Should().BeTrue("the number of the dataset led to it before the link");
+        LinkedPublication(updated, "beta").IsPrimary.Should().BeFalse();
     }
 
     [UnitTest]

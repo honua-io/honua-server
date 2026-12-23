@@ -204,6 +204,9 @@ internal sealed class JobInputLayerBinder(
         return [.. readable];
     }
 
+    private static bool IsFeatureLayer(MetadataV2Layer layer)
+        => ServiceProtocols.IsPreferredPublicationType(ServiceProtocols.FeatureServer, layer.PublicationType);
+
     // Services of different protocols can share one name, so a name can match several entries of the same layer. A feature
     // layer wins over an image or map with the same number.
     private async Task<JobInputLayer?> FindReadableLayerAsync(
@@ -224,8 +227,7 @@ internal sealed class JobInputLayerBinder(
             .Where(layer => snapshot.Index.ResourcesById.ContainsKey(layer.ResourceId))
             .ToArray();
         var views = layers
-            .Where(layer => layer.PublicationType == MetadataV2LayerType.EsriFeatureLayer
-                || layers.All(static other => other.PublicationType != MetadataV2LayerType.EsriFeatureLayer))
+            .Where(layer => IsFeatureLayer(layer) || !layers.Any(IsFeatureLayer))
             .GroupBy(layer => LayerReadSecurityTarget.ViewOf(snapshot, snapshot.Index.ResourcesById[layer.ResourceId], layer));
         JobInputLayer? found = null;
         foreach (var view in views)

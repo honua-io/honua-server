@@ -479,6 +479,32 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .FirstOrDefault() is { } earliestId
            && string.Equals(earliestId, publication.Metadata.Id, StringComparison.Ordinal);
 
+    // The primary layer can have been deleted with its service. The oldest layer that is left takes its place before
+    // another one is added, so that the number of the dataset does not move to the new layer.
+    private static MetadataV2Graph WithPrimaryAmongExistingLayers(MetadataV2Graph graph, MetadataV2Object resource)
+    {
+        var oldest = HasPrimaryPublication(graph, resource.Metadata.Id)
+            ? null
+            : graph.Publications
+                .Where(publication => string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal)
+                    && publication.PublicationType != MetadataV2LayerType.StacCollection
+                    && publication.IsRoutable(resource))
+                .OrderBy(static publication => publication.Metadata.CreatedAt ?? DateTimeOffset.MaxValue)
+                .ThenBy(static publication => publication.Metadata.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+        return oldest is null
+            ? graph
+            : graph with
+            {
+                Publications =
+                [
+                    .. graph.Publications.Select(publication => ReferenceEquals(publication, oldest)
+                        ? publication with { IsPrimary = true }
+                        : publication),
+                ],
+            };
+    }
+
     private static IEnumerable<MetadataV2Layer> PrimaryPublications(MetadataV2Graph graph, string resourceId)
         => graph.Publications.Where(publication =>
             publication.IsPrimary &&
@@ -530,6 +556,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 layerId);
         }
 
+        graph = WithPrimaryAmongExistingLayers(graph, resource);
         var readyStatus = LayerReadyStatus(enabled, now);
         var service = ResolveUniquePublishedFeatureService(graph, serviceName, layerId);
         service ??= BuildPublishedService(graph, serviceName, srid, now);

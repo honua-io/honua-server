@@ -36,7 +36,7 @@ public class OgcMapsTileSetHandlerTests
     {
         var handler = CreateHandler(BuildEmptyProvider());
 
-        var result = await handler.GetMapTileSetsAsync(99);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(99));
 
         result.Should().BeOfType<NotFound>();
     }
@@ -48,7 +48,7 @@ public class OgcMapsTileSetHandlerTests
         var provider = BuildProvider(layerId: 1, mapsEnabled: false, allowAnonymous: true);
         var handler = CreateHandler(provider);
 
-        var result = await handler.GetMapTileSetsAsync(1, context: CreateOgcMapsContext());
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1), context: CreateOgcMapsContext());
 
         result.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
@@ -70,7 +70,7 @@ public class OgcMapsTileSetHandlerTests
             .Build();
         var handler = CreateHandler(new TestMetadataV2GraphProvider(graph));
 
-        var result = await handler.GetMapTileSetsAsync(1, context: CreateOgcMapsContext());
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1), context: CreateOgcMapsContext());
 
         result.Should().BeOfType<Ok<TileSetsList>>();
     }
@@ -81,7 +81,7 @@ public class OgcMapsTileSetHandlerTests
     {
         var handler = CreateHandler(BuildProvider(layerId: 1));
 
-        var result = await handler.GetMapTileSetsAsync(1);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1));
 
         result.Should().BeOfType<Ok<TileSetsList>>();
     }
@@ -92,7 +92,7 @@ public class OgcMapsTileSetHandlerTests
     {
         var handler = CreateHandler(BuildProvider(layerId: 1));
 
-        var result = await handler.GetMapTileSetsAsync(1);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1));
 
         var okResult = result as Ok<TileSetsList>;
         Assert.NotNull(okResult);
@@ -105,7 +105,7 @@ public class OgcMapsTileSetHandlerTests
     {
         var handler = CreateHandler(BuildProvider(layerId: 1));
 
-        var result = await handler.GetMapTileSetsAsync(1);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1));
 
         var okResult = result as Ok<TileSetsList>;
         okResult!.Value!.Tilesets.Should().Contain(ts =>
@@ -118,7 +118,7 @@ public class OgcMapsTileSetHandlerTests
     {
         var handler = CreateHandler(BuildProvider(layerId: 1));
 
-        var result = await handler.GetMapTileSetsAsync(1);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1));
 
         var okResult = result as Ok<TileSetsList>;
         okResult!.Value!.Tilesets.Should().Contain(ts =>
@@ -131,7 +131,7 @@ public class OgcMapsTileSetHandlerTests
     {
         var handler = CreateHandler(BuildProvider(layerId: 1));
 
-        var result = await handler.GetMapTileSetsAsync(1);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1));
 
         var okResult = result as Ok<TileSetsList>;
         okResult!.Value!.Tilesets.Should().Contain(ts => ts.TileMatrixSetId == "WebMercatorQuad");
@@ -145,7 +145,7 @@ public class OgcMapsTileSetHandlerTests
         var handler = CreateHandler(BuildProvider(layerId: 1));
 
         var context = CreateOgcMapsContext();
-        var result = await handler.GetMapTileSetsAsync(1, context: context);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1), context: context);
 
         var payload = (result as Ok<TileSetsList>)?.Value
             ?? throw new InvalidOperationException("Expected a tile-set list result.");
@@ -166,7 +166,7 @@ public class OgcMapsTileSetHandlerTests
         var handler = CreateHandler(BuildProvider(layerId: 1, allowAnonymous: true));
 
         var context = CreateAnonymousOgcMapsContext();
-        var result = await handler.GetMapTileSetsAsync(1, context: context);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1), context: context);
 
         var payload = (result as Ok<TileSetsList>)?.Value
             ?? throw new InvalidOperationException("Expected a tile-set list result.");
@@ -187,7 +187,7 @@ public class OgcMapsTileSetHandlerTests
         var handler = CreateHandler(BuildProvider(layerId: 1));
 
         var context = CreateOgcMapsContext();
-        var result = await handler.GetMapTileSetsAsync(1, context: context);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1), context: context);
 
         var okResult = result as Ok<TileSetsList>;
         Assert.NotNull(okResult);
@@ -205,7 +205,7 @@ public class OgcMapsTileSetHandlerTests
     {
         var handler = CreateHandler(BuildProvider(layerId: 1));
 
-        var result = await handler.GetMapTileSetAsync(1, "WebMercatorQuad");
+        var result = await handler.GetMapTileSetAsync(new RequestedMapCollection(1), "WebMercatorQuad");
 
         var payload = (result as Ok<TileSet>)?.Value
             ?? throw new InvalidOperationException("Expected a tile-set result.");
@@ -220,7 +220,7 @@ public class OgcMapsTileSetHandlerTests
     {
         var handler = CreateHandler(BuildProvider(layerId: 1));
 
-        var result = await handler.GetMapTileSetAsync(1, "WebMercatorQuad");
+        var result = await handler.GetMapTileSetAsync(new RequestedMapCollection(1), "WebMercatorQuad");
 
         var okResult = result as Ok<TileSet>;
         Assert.NotNull(okResult);
@@ -242,7 +242,7 @@ public class OgcMapsTileSetHandlerTests
             .Build();
         var handler = CreateHandler(new TestMetadataV2GraphProvider(graph));
 
-        var result = await handler.GetMapTileSetAsync(1, "WebMercatorQuad", context: CreateOgcMapsContext());
+        var result = await handler.GetMapTileSetAsync(new RequestedMapCollection(1), "WebMercatorQuad", context: CreateOgcMapsContext());
 
         var payload = (result as Ok<TileSet>)?.Value
             ?? throw new InvalidOperationException("Expected a tile-set result.");
@@ -258,7 +258,7 @@ public class OgcMapsTileSetHandlerTests
         var handler = CreateHandler(BuildProvider(layerId: 1, allowAnonymous: false));
 
         var context = CreateAnonymousOgcMapsContext();
-        var result = await handler.GetMapTileSetsAsync(1, context: context);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1), context: context);
 
         result.Should().BeAssignableTo<IStatusCodeHttpResult>();
         var statusCodeResult = (IStatusCodeHttpResult)result;
@@ -281,7 +281,7 @@ public class OgcMapsTileSetHandlerTests
         var handler = CreateHandler(new TestMetadataV2GraphProvider(graph));
 
         var context = CreateAnonymousOgcMapsContext();
-        var result = await handler.GetMapTileSetsAsync(1, context: context);
+        var result = await handler.GetMapTileSetsAsync(new RequestedMapCollection(1), context: context);
 
         result.Should().BeAssignableTo<IStatusCodeHttpResult>();
         var statusCodeResult = (IStatusCodeHttpResult)result;

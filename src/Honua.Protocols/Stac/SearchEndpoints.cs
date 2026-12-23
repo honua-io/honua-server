@@ -279,13 +279,11 @@ internal static partial class SearchEndpoints
             }
 
             // Multiple STAC-enabled publications can resolve to the same storage layer
-            // (e.g. one resource published through two services). Deduplicate by storage
-            // layer (or resource id when unbound) rather than per-service LayerIndex so
-            // distinct services that both publish layer 0 are both searchable.
+            // (e.g. one resource published through two services). Deduplicate those that show the
+            // same rows by storage layer (or resource id when unbound) rather than per-service
+            // LayerIndex so distinct services that both publish layer 0 are both searchable.
             IEnumerable<StacV2Lookups.ResolvedStacPublication> targets = matchedPublications
-                .GroupBy(static t => t.StorageLayerId is { } storageId
-                    ? $"storage:{storageId}"
-                    : $"resource:{t.Resource.Metadata.Id}", StringComparer.Ordinal)
+                .GroupBy(static t => (t.StorageLayerId, LayerReadSecurityTarget.ViewOf(t.Snapshot, t.Resource, t.Publication)))
                 .Select(g => g.First())
                 .ToArray();
 
@@ -2274,8 +2272,13 @@ internal static partial class SearchEndpoints
                 ? targets.Where(t => t.StorageLayerId == numericId.Value).ToArray()
                 : [];
             var matches = byStorage.Length > 0
-                ? CollectionsMeantByNumber(byStorage, numericId!.Value)
+                ? CollectionsMeantBy(SharedLayerName.ForStorageNumber(byStorage[0].Snapshot, numericId!.Value), byStorage)
                 : targets.Where(t => StacV2Lookups.MatchesCollectionId(t.Publication, requestedId, numericId)).ToArray();
+            if (numericId is { } layerIndex && byStorage.Length == 0 && matches.Length > 0)
+            {
+                matches = CollectionsMeantBy(StacV2Lookups.LayerIndexName(matches[0].Snapshot, layerIndex), matches);
+            }
+
             if (numericId.HasValue && byStorage.Length == 0
                 && matches.Select(static m => m.Resource.Metadata.Id).Distinct(StringComparer.Ordinal).Skip(1).Any())
             {
@@ -2288,11 +2291,10 @@ internal static partial class SearchEndpoints
         return new(targets.Where(selected.Contains).ToArray(), null);
     }
 
-    private static StacV2Lookups.ResolvedStacPublication[] CollectionsMeantByNumber(
-        StacV2Lookups.ResolvedStacPublication[] readable,
-        int storageLayerId)
+    private static StacV2Lookups.ResolvedStacPublication[] CollectionsMeantBy(
+        SharedLayerName number,
+        StacV2Lookups.ResolvedStacPublication[] readable)
     {
-        var number = SharedLayerName.ForStorageNumber(readable[0].Snapshot, storageLayerId);
         number.EnsureDecidedFor(readable.Select(static collection => collection.Publication));
         return Array.FindAll(readable, collection => number.Means(collection.Publication));
     }

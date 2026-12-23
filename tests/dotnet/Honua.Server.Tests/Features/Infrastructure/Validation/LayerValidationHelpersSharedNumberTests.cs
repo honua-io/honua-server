@@ -10,6 +10,8 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Validation;
+using Honua.Protocols.OData.Services;
+using Honua.Server.Features.Protocols.Tiles;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
@@ -107,6 +109,84 @@ public sealed class LayerValidationHelpersSharedNumberTests
 
         features.Service!.Metadata.Id.Should().Be("service-red-public");
         odata.NotFound.Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ValidateCollection_PrimaryLayerWithdrawn_NumberDoesNotMoveToAnotherLayer()
+    {
+        var (_, original) = Build(primary: "red-public", readable: ["red-public", "blue-public"]);
+        var (context, snapshot) = Serve(original.Graph with
+        {
+            Publications =
+            [
+                .. original.Graph.Publications.Where(static layer => layer.Metadata.Id != "red-private")
+                    .Select(static layer => layer.IsPrimary
+                        ? layer with { Status = layer.Status with { Lifecycle = MetadataV2LifecycleStatus.Retired } }
+                        : layer),
+            ],
+        });
+        var remaining = snapshot.Graph.Publications.Single(static layer => layer.Metadata.Id == "blue-public");
+
+        var number = SharedLayerName.ForStorageNumber(snapshot, 5);
+        var access = await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(context, 5, "OgcFeatures");
+
+        number.Means(remaining).Should().BeFalse();
+        access.NotFound.Should().BeTrue();
+        LayerValidationHelpers.AdvertisedCollectionId(snapshot, remaining, snapshot.ResolveResource(remaining)).Should().Be("blue-public");
+    }
+
+    // No dataset has storage layer number 7, so it is the layer number that all three layers share.
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task EvaluateLayerReadAccess_SharedLayerNumber_NeverLeadsToAnotherLayerThanThePrimary()
+    {
+        var (_, original) = Build(primary: "red-private", readable: ["blue-public"]);
+        var (context, _) = Serve(original.Graph with
+        {
+            Services =
+            [
+                .. original.Graph.Services.Select(static service => service.Metadata.Id == "service-blue-public"
+                    ? service with { Protocols = ["OgcFeatures", "OData"] }
+                    : service),
+            ],
+        });
+
+        var features = await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(context, 7, "OgcFeatures");
+        var odata = await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(context, 7, "OData");
+
+        features.Decision.IsAllowed.Should().BeFalse();
+        odata.Decision.IsAllowed.Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Metadata)]
+    [InlineData("red-public", 5)]
+    [InlineData("blue-public", 7)]
+    public void PublicTileLayerId_SharedDatasetNumber_LeadsBackToTheDescribedLayer(string layerId, int expected)
+    {
+        var (_, snapshot) = Build(primary: "red-public", readable: []);
+        var layer = snapshot.Graph.Publications.Single(candidate => candidate.Metadata.Id == layerId);
+
+        TileJsonEndpoints.ResolvePublicTileLayerId(snapshot, layer, routeLayerId: 7).Should().Be(expected);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task ODataCatalog_OnlyAnotherLayerThanThePrimaryServesOData_ListsNoNumberThatIsThenRefused()
+    {
+        var (_, original) = Build(primary: "red-public", readable: ["red-public", "blue-public"]);
+        var (context, _) = Serve(original.Graph with
+        {
+            Services =
+            [
+                .. original.Graph.Services.Select(static service => service.Metadata.Id == "service-blue-public"
+                    ? service with { Protocols = ["OData"] }
+                    : service),
+            ],
+        });
+
+        (await ODataV2Lookups.ResolveAllODataPublicationsAsync(context, CancellationToken.None)).Should().BeEmpty();
     }
 
     [UnitTheory]

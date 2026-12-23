@@ -186,7 +186,7 @@ public sealed class JobInputLayerBinderTests
             StorageBindingId = "storage",
             LayerIndex = 0,
             IsPrimary = primary.Contains(name),
-            PublicationType = MetadataV2LayerType.EsriFeatureLayer,
+            PublicationType = MetadataV2LayerType.OgcCollection,
             PermanentFilter = new MetadataV2PermanentFilter { Expression = filter },
         };
     }

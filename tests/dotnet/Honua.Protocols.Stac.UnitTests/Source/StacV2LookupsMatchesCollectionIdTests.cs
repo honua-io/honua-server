@@ -203,10 +203,14 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
 
         var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
         var searched = SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("42"));
+        var searchedByLayerNumber = SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("0"));
         var read = await StacV2Lookups.ResolveStacPublicationResultAsync(context, "42", CancellationToken.None);
+        var readByLayerNumber = await StacV2Lookups.ResolveStacPublicationResultAsync(context, "0", CancellationToken.None);
 
         visible.Select(static collection => collection.CollectionId).Should().Equal("stac-a");
         searched.Targets.Should().BeEmpty();
+        searchedByLayerNumber.Targets.Should().BeEmpty();
+        readByLayerNumber.Publication!.Value.Publication.Metadata.Id.Should().Be("stac-b");
         read.Publication!.Value.Publication.Metadata.Id.Should().Be("stac-b", "the access check that follows then refuses it");
     }
 

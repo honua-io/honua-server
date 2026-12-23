@@ -90,8 +90,7 @@ internal static partial class LayerValidationHelpers
             return resolved;
         }
 
-        var readable = await ResolveAmongReadableIndexCandidatesAsync(context, lookup, cancellationToken).ConfigureAwait(false);
-        return resolved.AmbiguityError is null && readable is (null, _, _, null) ? resolved : readable;
+        return await ResolveAmongReadableIndexCandidatesAsync(context, lookup, cancellationToken).ConfigureAwait(false);
     }
 
     // The number is resolved to a layer before the caller's access is looked at. When multiple distinct resources share a
@@ -233,15 +232,21 @@ internal static partial class LayerValidationHelpers
             (MetadataV2GraphSnapshot Snapshot, int LayerId, string? RequiredProtocol, AuthorizationOperation Operation) lookup,
             CancellationToken cancellationToken)
     {
-        var numbered = lookup.Snapshot.Graph.Publications
-            .Where(candidate => candidate.LayerIndex == lookup.LayerId && lookup.Snapshot.IsRoutable(candidate))
-            .ToList();
+        var numbered = lookup.Snapshot.Graph.Publications.Where(candidate => candidate.LayerIndex == lookup.LayerId).ToList();
         var number = SharedLayerName.SharedBy(lookup.Snapshot, numbered);
+        var routable = numbered.FindAll(lookup.Snapshot.IsRoutable);
+        var enabled = FilterByRequiredProtocol(lookup.Snapshot, routable, lookup.RequiredProtocol);
+        // A dataset that another of its layers serves on this protocol is not read through a layer that does not.
+        var meant = number.MeantAmong(routable)
+            .FindAll(layer => enabled.Contains(layer) || !enabled.Exists(other => other.ResourceId == layer.ResourceId));
         var accessible = await FilterAccessiblePublicationsAsync(
-            context, (lookup.Snapshot, number.MeantAmong(numbered), lookup.Operation), cancellationToken).ConfigureAwait(false);
+            context, (lookup.Snapshot, meant, lookup.Operation), cancellationToken).ConfigureAwait(false);
         if (accessible.Count == 0)
         {
-            return (null, null, null, null);
+            // The access check that follows refuses this layer. Several datasets with the number are not disclosed.
+            return HasMultipleDistinctResources(meant)
+                ? (null, null, null, null)
+                : SelectTripleFromCandidates(lookup.Snapshot, meant, lookup.RequiredProtocol);
         }
 
         number.EnsureDecidedFor(accessible);
