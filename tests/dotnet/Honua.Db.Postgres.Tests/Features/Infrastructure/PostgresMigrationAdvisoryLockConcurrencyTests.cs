@@ -90,13 +90,17 @@ public sealed class PostgresMigrationAdvisoryLockConcurrencyTests(PostgresFixtur
                 "Honua.Synthetic.LockHold",
                 ("001_create_locked.sql", "CREATE TABLE public.after_lock (id INTEGER PRIMARY KEY);"));
 
-            await using (var holder = new NpgsqlConnection(connectionString))
+            await using (var holder = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(connectionString)
+            {
+                ApplicationName = "honua-stale-rollback-holder"
+            }.ConnectionString))
             {
                 await holder.OpenAsync();
+                var holderPid = holder.ProcessID;
                 await SetAdvisoryLockAsync(holder, "SELECT pg_advisory_lock(@lock_key);");
 
                 await AssertCancelledWhileBlockedAsync(connectionString, assembly);
-                await AssertBoundedTimeoutWhileBlockedAsync(connectionString, assembly);
+                await AssertBoundedTimeoutWhileBlockedAsync(connectionString, assembly, holderPid);
 
                 await SetAdvisoryLockAsync(holder, "SELECT pg_advisory_unlock(@lock_key);");
             }
@@ -120,7 +124,10 @@ public sealed class PostgresMigrationAdvisoryLockConcurrencyTests(PostgresFixtur
         cancelWatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
     }
 
-    private static async Task AssertBoundedTimeoutWhileBlockedAsync(string connectionString, InMemoryMigrationAssembly assembly)
+    private static async Task AssertBoundedTimeoutWhileBlockedAsync(
+        string connectionString,
+        InMemoryMigrationAssembly assembly,
+        int holderPid)
     {
         var shortTimeoutRunner = CreateRunner(lockWaitTimeout: TimeSpan.FromMilliseconds(300));
         var timeoutWatch = Stopwatch.StartNew();
@@ -128,7 +135,10 @@ public sealed class PostgresMigrationAdvisoryLockConcurrencyTests(PostgresFixtur
         timeoutWatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
         timedOut.Successful.Should().BeFalse();
         timedOut.Error.Should().BeOfType<MigrationAdvisoryLockTimeoutException>();
-        timedOut.ErrorMessage.Should().Contain("migration lock");
+        timedOut.ErrorMessage.Should().Contain("migration lock")
+            .And.Contain($"pid={holderPid}")
+            .And.Contain("honua-stale-rollback-holder")
+            .And.NotContain("pg_advisory_lock");
     }
 
     private static PostgresDatabaseMigrationRunner CreateRunner(TimeSpan? lockWaitTimeout = null)

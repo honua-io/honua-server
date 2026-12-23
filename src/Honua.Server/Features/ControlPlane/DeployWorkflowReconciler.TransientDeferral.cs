@@ -48,7 +48,7 @@ internal sealed partial class DeployWorkflowReconciler
         await SaveUnlessCancelledAsync(deferred, reconciliationCancellation).ConfigureAwait(false);
     }
 
-    private static WorkflowOperationRecord WithTransientDeferral(
+    internal static WorkflowOperationRecord WithTransientDeferral(
         WorkflowOperationRecord operation,
         DateTimeOffset failingSince,
         string failureMessage)
