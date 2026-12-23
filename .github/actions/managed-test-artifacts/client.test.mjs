@@ -424,10 +424,29 @@ test('requireRestore rejects exhausted fetch failures instead of silent fallback
  const f=await fixture(t);
  f.artifact.getArtifact=async()=>{throw Error('HTTP 503 Service Unavailable');};
  const r=await run({...f.opts,requireRestore:'true'},{...f.deps,sleep:async()=>{}});
- assert.equal(r.fetchFailures.length,1);
- assert.equal(r.fetchFailures[0].project,project);
- assert.equal(r.fetchFailures[0].attempts,3);
+ assert.equal(r.failures.length,1);
+ assert.equal(r.failures[0].project,project);
+ assert.equal(r.failures[0].attempts,3);
  await cleaned(f.root);
+});
+
+for(const failure of ['upload','package-size','deadline'])test(`requireRestore reports a ${failure} failure of a publish`,async t=>{
+ const f=await fixture(t);let now=0;f.deps.now=()=>now;
+ if(failure==='upload')f.artifact.uploadArtifact=async()=>{throw Error('HTTP 503 Service Unavailable');};
+ f.deps.runner=async(...args)=>{
+   if(args[0]!=='git'&&failure==='package-size')throw Object.assign(Error('bound'),{stderr:'Staged payload 999999999 bytes exceeds 805306368.'});
+   const result=await f.runner(...args);if(failure==='deadline')now=600000;return result;
+ };
+ const optional=await run({...f.opts,mode:'publish'},f.deps);assert.deepEqual(optional.failures,[]);
+ now=0;
+ const required=await run({...f.opts,mode:'publish',requireRestore:'true'},f.deps);
+ assert.deepEqual(required.failures.map(row=>row.project),[project]);await cleaned(f.root);
+});
+
+test('the server test producer fails when a selected shard needs an output it could not publish',async()=>{
+ const workflow=await readFile(path.resolve(import.meta.dirname,'../../workflows/pr-gate.yml'),'utf8');
+ const producer=workflow.split('  server-test-producer:\n')[1].split('  pr-gate:\n')[0];
+ assert.ok(producer.includes("require-restore: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && steps.server-producer-plan.outputs.shards-consume-server-tests == 'true' }}"));
 });
 
 test('pr-gate affected shards configure require-restore and setup budget',async()=>{

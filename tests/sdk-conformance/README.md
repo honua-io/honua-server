@@ -92,7 +92,8 @@ the permission `actions: read`:
     workflow: conformance-nightly.yml
 ```
 
-It fails when the last nightly run on the default branch is red, older than three days or missing. To repair a red
+It fails when the last nightly run on the default branch is red, cancelled (as a run that hits its time limit is),
+being run again, older than three days or missing. To repair a red
 nightly run, dispatch the nightly workflow on the branch of the pull request: when its last run on the head commit is a
 success, the gate opens.
 Add the step only after the nightly workflow has succeeded once.
@@ -118,6 +119,7 @@ or is missing.
 - A new layer in the seed, an exception, or a corrected assertion for combinations that no SDK could pass raises the
   minor version too.
 - A variant that corrects how some combinations are judged, with the reason in its description, raises the minor version.
+- An observation that proves that the fault of a scenario took place, with its assertion, raises the minor version.
 - Any other changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
   `scenarios.v2.json`.
 - A wording change that does not alter what a runner does raises the patch version.
@@ -224,7 +226,7 @@ without TLS, and its calls go to the gRPC endpoint of the server. There:
 
 | Control request | Effect |
 |---|---|
-| `POST /faults`, `GET /faults`, `DELETE /faults` | Arm one, list all with `fired` and `remaining`, or clear all and release held replies |
+| `POST /faults`, `GET /faults`, `DELETE /faults` | Arm one, list all with `fired` and `remaining`, or clear all, their counts included, and release held replies |
 | `GET /log`, `DELETE /log` | Read the request log, or start it afresh. The file keeps everything |
 | `PUT /credentials` with `{"values": [...]}` | Replace the secrets to look for, for example after a client obtained a token |
 | `GET /health` | Answers when ready |
