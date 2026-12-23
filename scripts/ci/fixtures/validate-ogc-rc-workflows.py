@@ -170,17 +170,23 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             self.assertEqual(set(identities), {expected}, name)
 
     def test_every_suite_is_bound_to_the_candidate(self):
-        in_process_or_source_built = {"ogc-maps-conformance.yml", "ogc-api-building-block-conformance.yml"}
         for job in workflow("ogc-rc-conformance.yml")["jobs"].values():
             name = job["uses"].split("/")[-1]
             with self.subTest(workflow=name):
                 supplied = job.get("with", {})
                 self.assertEqual(supplied.get("source_sha"), "${{ inputs.source_sha }}")
-                if name not in in_process_or_source_built:
-                    image = "honua_image" if name == "cite-conformance.yml" else "server_image"
-                    self.assertEqual(supplied.get(image), "${{ inputs.server_image }}")
+                image = "honua_image" if name == "cite-conformance.yml" else "server_image"
+                self.assertEqual(supplied.get(image), "${{ inputs.server_image }}")
         self.assertEqual(wfs20_step("Pull and verify exact candidate image")["if"], "inputs.server_image != ''")
         self.assertEqual(wfs20_step("Build Honua Server image")["if"], "inputs.server_image == ''")
+        maps_steps = workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]
+        maps_pull = next(step for step in maps_steps if step.get("name") == "Pull and verify exact candidate image")
+        self.assertEqual(maps_pull["if"], "inputs.server_image != ''")
+        bb_steps = workflow("ogc-api-building-block-conformance.yml")["jobs"]["conformance"]["steps"]
+        bb_pull = next(step for step in bb_steps if step.get("name") == "Pull and verify exact candidate image")
+        bb_build = next(step for step in bb_steps if step.get("name") == "Build exact candidate server image (trusted package feed)")
+        self.assertEqual(bb_pull["if"], "inputs.server_image != ''")
+        self.assertEqual(bb_build["if"], "inputs.server_image == ''")
 
     def test_wfs20_verdict_requires_every_test_to_run_and_pass(self):
         self.assertEqual(judge_wfs20_report(wfs20_report())[0], 0)
@@ -217,6 +223,16 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             for step in job["steps"]:
                 self.assertNotRegex(step.get("run", ""), r"\$\{\{\s*(matrix|inputs|env)\.")
 
+    def test_wfs20_workflow_dispatch_accepts_candidate_image_inputs(self):
+        doc = workflow("cite-wfs20-conformance.yml")
+        dispatch_inputs = (doc["on"]["workflow_dispatch"] or {}).get("inputs", {})
+        call_inputs = (doc["on"]["workflow_call"] or {}).get("inputs", {})
+        for key in ("server_image", "source_sha"):
+            self.assertIn(key, dispatch_inputs)
+            self.assertIn(key, call_inputs)
+            self.assertEqual(dispatch_inputs[key].get("required"), "false")
+            self.assertEqual(dispatch_inputs[key].get("default"), "")
+
     def test_duplicate_yaml_keys_are_rejected(self):
         with self.assertRaises(ValueError):
             yaml.load("with:\n  profile: basic\n  profile: full\n", Loader=UniqueKeyLoader)
@@ -234,9 +250,12 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         text = (WORKFLOWS / "ogc-api-building-block-conformance.yml").read_text()
         self.assertNotIn("pull_request", text)
 
-    def test_maps_conformance_receives_source_sha_and_fails_closed(self):
+    def test_maps_conformance_receives_candidate_image_and_fails_closed(self):
         call = workflow("ogc-rc-conformance.yml")["jobs"]["ogc-maps-conformance"]
-        self.assertEqual(call["with"], {"source_sha": "${{ inputs.source_sha }}"})
+        self.assertEqual(call["with"], {
+            "server_image": "${{ inputs.server_image }}",
+            "source_sha": "${{ inputs.source_sha }}",
+        })
         maps = workflow("ogc-maps-conformance.yml")
         steps = maps["jobs"]["ogc-maps-conformance"]["steps"]
         checkout = next(step for step in steps if step.get("name") == "Checkout code")
@@ -271,6 +290,24 @@ class OgcReleaseCandidateTests(unittest.TestCase):
                     text=True,
                 )
                 self.assertEqual(expected_rc, proc.returncode, proc.stdout + proc.stderr)
+
+    def test_maps_candidate_image_gate_fails_closed(self):
+        steps = workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]
+        gate = next(step for step in steps if step.get("name") == "Fail on conformance issues")
+        with tempfile.TemporaryDirectory() as directory:
+            status_file = Path(directory) / "validator-status.tsv"
+            status_file.write_text("maps\t0\n")
+            candidate_env = {
+                **os.environ,
+                "SERVER_IMAGE": "ghcr.io/honua-io/honua-server@sha256:" + "a" * 64,
+                "CANDIDATE_IMAGE_EXIT_CODE": "0",
+                "CANDIDATE_STATUS_FILE": str(status_file),
+            }
+            self.assertEqual(0, subprocess.run(["bash", "-c", gate["run"]], env=candidate_env, capture_output=True).returncode)
+            self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env={**candidate_env, "CANDIDATE_IMAGE_EXIT_CODE": "1"}, capture_output=True).returncode)
+            self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env={**candidate_env, "CANDIDATE_STATUS_FILE": str(Path(directory) / "missing.tsv")}, capture_output=True).returncode)
+            status_file.write_text("maps\t1\n")
+            self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env=candidate_env, capture_output=True).returncode)
 
 
 if __name__ == "__main__":

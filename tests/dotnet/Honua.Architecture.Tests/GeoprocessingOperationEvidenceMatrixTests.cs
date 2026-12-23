@@ -205,17 +205,16 @@ public sealed class GeoprocessingOperationEvidenceMatrixTests
                 @"^https://github\.com/honua-io/honua-server/issues/\d+$",
                 "each shared runtime gap must be a concrete honua-server issue reference"));
 
-        // Recorded but never re-checked, `audit.catalogSourceRevision`
-        // let an executor change silently outlive the audit that proved it. This digest
-        // is recomputed from the tree every run and fails loudly instead.
         var audit = root.GetProperty("audit");
-        RequiredString(audit, "catalogSourceContentDigest").Should().Be(
-            ComputeCatalogSourceContentDigest(ArchitectureTestHelpers.ResolveRepositoryRoot()),
-            "a change under BuiltInProcessCatalog.cs, ProcessExecutionCapabilityCatalog.cs, "
-            + "ProcessDestructiveClassifier.cs, GeoprocessingServiceCollectionExtensions.cs or "
-            + "Features/Geoprocessing/Execution/ can invalidate any 'proven' verdict computed against "
-            + "the prior source; re-audit the affected rows and record the new digest in "
-            + "audit.catalogSourceContentDigest");
+        var digestsDirectory = RequiredString(audit, "catalogSourceDigestsDirectory");
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var errors = FindCatalogSourceDigestErrors(
+            repositoryRoot,
+            CatalogSourceRoots,
+            digestsDirectory);
+        errors.Should().BeEmpty(
+            "each catalog or executor source file must have an up-to-date digest file under "
+            + $"{digestsDirectory}; re-audit modified rows and update only the affected .sha256 files");
     }
 
     internal static string? ResolveTestMethodBody(string evidencePath, string testName)
@@ -269,32 +268,102 @@ public sealed class GeoprocessingOperationEvidenceMatrixTests
         return text;
     }
 
-    internal static string ComputeCatalogSourceContentDigest(string repositoryRoot)
+    internal static IReadOnlyList<string> FindCatalogSourceDigestErrors(
+        string repositoryRoot,
+        IReadOnlyList<string> sourceRoots,
+        string digestsRelativeDirectory)
+    {
+        var digestsRoot = ArchitectureTestHelpers.CombinePath(
+            repositoryRoot,
+            digestsRelativeDirectory.Replace('/', Path.DirectorySeparatorChar));
+        if (!Directory.Exists(digestsRoot))
+        {
+            return [$"Digest directory does not exist: {digestsRelativeDirectory}"];
+        }
+
+        var errors = new List<string>();
+        var expectedDigests = EnumerateCatalogSourceFiles(repositoryRoot, sourceRoots)
+            .ToDictionary(
+                path => NormalizeRelativePath(repositoryRoot, path) + ".sha256",
+                path => ComputeFileDigest(path),
+                StringComparer.Ordinal);
+        var actualFiles = Directory.EnumerateFiles(digestsRoot, "*", SearchOption.AllDirectories)
+            .ToDictionary(
+                path => NormalizeRelativePath(digestsRoot, path),
+                path => path,
+                StringComparer.Ordinal);
+
+        CollectDigestMismatches(expectedDigests, actualFiles, errors);
+        CollectUnexpectedDigestFiles(expectedDigests, actualFiles, errors);
+        return errors;
+    }
+
+    private static List<string> EnumerateCatalogSourceFiles(
+        string repositoryRoot,
+        IReadOnlyList<string> sourceRoots)
     {
         var files = new List<string>();
-        foreach (var root in CatalogSourceRoots)
+        foreach (var root in sourceRoots)
         {
             var rootPath = ArchitectureTestHelpers.CombinePath(repositoryRoot, root.Replace('/', Path.DirectorySeparatorChar));
             if (Directory.Exists(rootPath))
             {
                 files.AddRange(Directory.EnumerateFiles(rootPath, "*.cs", SearchOption.AllDirectories));
+                continue;
             }
-            else
-            {
-                File.Exists(rootPath).Should().BeTrue($"catalog source root should exist: {root}");
-                files.Add(rootPath);
-            }
+
+            File.Exists(rootPath).Should().BeTrue($"catalog source root should exist: {root}");
+            files.Add(rootPath);
         }
 
-        var lines = files
-            .Select(path => (
-                RelativePath: Path.GetRelativePath(repositoryRoot, path).Replace(Path.DirectorySeparatorChar, '/'),
-                Digest: Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant()))
-            .OrderBy(entry => entry.RelativePath, StringComparer.Ordinal)
-            .Select(entry => $"{entry.Digest}  {entry.RelativePath}\n");
-
-        return ComputeDigest(string.Concat(lines));
+        return files;
     }
+
+    private static void CollectDigestMismatches(
+        Dictionary<string, string> expectedDigests,
+        Dictionary<string, string> actualFiles,
+        List<string> errors)
+    {
+        foreach (var (relativeDigestPath, expectedDigest) in expectedDigests.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            if (!actualFiles.TryGetValue(relativeDigestPath, out var digestPath))
+            {
+                errors.Add($"Missing digest file '{relativeDigestPath}' (expected {expectedDigest})");
+                continue;
+            }
+
+            var recordedDigest = File.ReadAllText(digestPath).Trim();
+            if (!string.Equals(recordedDigest, expectedDigest, StringComparison.Ordinal))
+            {
+                errors.Add($"Digest mismatch for '{relativeDigestPath}': recorded {recordedDigest}, expected {expectedDigest}");
+            }
+        }
+    }
+
+    private static void CollectUnexpectedDigestFiles(
+        Dictionary<string, string> expectedDigests,
+        Dictionary<string, string> actualFiles,
+        List<string> errors)
+    {
+        foreach (var relativePath in actualFiles.Keys.OrderBy(path => path, StringComparer.Ordinal))
+        {
+            if (expectedDigests.ContainsKey(relativePath))
+            {
+                continue;
+            }
+
+            var kind = relativePath.EndsWith(".sha256", StringComparison.Ordinal)
+                ? "Orphan digest file"
+                : "Unexpected non-digest file";
+            errors.Add($"{kind} '{relativePath}'");
+        }
+    }
+
+    private static string NormalizeRelativePath(string root, string path)
+        => Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+
+    private static string ComputeFileDigest(string path)
+        => "sha256:" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
 
     internal static string ComputeDigest(string content)
         => "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant();
