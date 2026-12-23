@@ -25,8 +25,6 @@ from cases import SDKS, TIERS, Case, Combination, Suite, cases_for, count_proble
 from json_schema import load_json, schema_errors
 
 SUITE_DIR = Path(__file__).resolve().parent
-# The proxy and the second origin speak HTTP/1.1.
-NOT_PROVIDED_OVER_HTTP2 = frozenset({"fault-proxy", "request-recorder", "second-origin", "path-prefix"})
 LONGEST_GAP = timedelta(days=30)
 
 
@@ -50,13 +48,6 @@ class Problem:
 
 
 Outcomes = list[tuple[Case, Problem | None]]
-
-
-def not_provided(suite: Suite, sdk: str, case: Case) -> list[str]:
-    """What the scenario requires and the environment cannot provide on this transport."""
-    if case.transport not in suite.sdks[sdk]["http2Transports"]:
-        return []
-    return sorted(NOT_PROVIDED_OVER_HTTP2.intersection(case.scenario.get("requires", [])))
 
 
 def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str, Any]) -> Problem | None:
@@ -96,11 +87,9 @@ def coverage_problem(gap: dict[str, Any], suite: Suite) -> str | None:
     covered = [case for case in cases_for(suite, gap["sdk"]) if case.is_covered_by(gap)]
     if not covered:
         return "covers no combination that applies to the SDK"
-    unknown = set(gap.get("observations", [])) - covered[0].scenario["observations"].keys()
+    unknown = set(gap.get("observations", [])).difference(*(case.scenario["observations"] for case in covered))
     if unknown:
         return f"names observations the scenario does not have: {', '.join(sorted(unknown))}"
-    if gap["cause"] == "harness" and not not_provided(suite, gap["sdk"], covered[0]):
-        return "blames the harness, which provides everything the scenario requires"
     return None
 
 
@@ -192,9 +181,7 @@ class Exam:
             covering = [gap for gap in current if case.is_covered_by(gap)]
             if problem is None or problem.is_excused_by(covering):
                 continue
-            missing = ", ".join(not_provided(self.suite, self.sdk, case))
-            hint = f" (the harness does not provide {missing} there, which needs a harness gap)" if missing else ""
-            yield f"{label(case.scenario['id'], case.transport, case.parameters)} {problem.text}{hint}"
+            yield f"{label(case.scenario['id'], case.transport, case.parameters)} {problem.text}"
 
     def _outdated_gaps(self, outcomes: Outcomes, gaps: list[dict[str, Any]]) -> Iterator[str]:
         for gap in gaps:

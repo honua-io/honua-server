@@ -17,6 +17,8 @@
     <NuGetAudit>false</NuGetAudit>
     <Deterministic>true</Deterministic>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- FluentAssertions otherwise writes agent instructions into the checkout on every local build. -->
+    <FluentAssertionsSkill>false</FluentAssertionsSkill>
     <!--
       Every harness project restores from its committed packages.lock.json; the image and CI
       restore in locked mode, so only package contents whose hashes are recorded get in. After a

@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Security;
 
 namespace Honua.Server.Features.CloudDemo;
 
@@ -96,9 +97,9 @@ internal static class CloudDemoEndpointGuards
                 return;
             }
 
-            if (!CloudDemoCredentials.TokenMatches(context.Request, CloudDemoConfiguration.WriteTokenHeader, writeToken))
+            if (!HeaderTokenCredential.TokenMatches(context.Request, CloudDemoConfiguration.WriteTokenHeader, writeToken))
             {
-                var statusCode = CloudDemoCredentials.HasPresentedToken(context.Request, CloudDemoConfiguration.WriteTokenHeader)
+                var statusCode = HeaderTokenCredential.HasPresentedToken(context.Request, CloudDemoConfiguration.WriteTokenHeader)
                     ? StatusCodes.Status403Forbidden
                     : StatusCodes.Status401Unauthorized;
                 await WriteGuardFailureAsync(

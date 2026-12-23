@@ -4,7 +4,7 @@
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 
-namespace Honua.Core.Features.Raster.Services;
+namespace Honua.TestKit.Infrastructure;
 
 // An exact spatial relation is evaluated here as a bounding-box overlap, which is a superset of the true matches; PostGIS applies the exact predicate.
 public static class RasterCatalogQueryEvaluator

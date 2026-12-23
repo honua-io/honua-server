@@ -15,6 +15,8 @@ import os
 from pathlib import Path
 import threading
 
+from grpc_messages import CONTENT_TYPE, EMPTY_MESSAGE
+from http2 import Http2Connection, Stream, opens_with_http2, serve_http2
 from request_log import (
     METHODS, Address, Credentials, QuietHandler, QuietServer, RequestLog, control_server, serve_in_background)
 
@@ -25,7 +27,20 @@ EMPTY_RESULT = json.dumps({
 
 
 def second_origin_server(address: Address, log: RequestLog) -> QuietServer:
+    def record_call(http2: Http2Connection, stream: Stream) -> None:
+        """Answer a gRPC call with an empty message, so a client that made it sees a success."""
+        log.response(log.request(stream.request), status=200)
+        http2.send_headers(stream, [(":status", "200"), ("content-type", CONTENT_TYPE)])
+        http2.send_data(stream, EMPTY_MESSAGE)
+        http2.end_stream(stream, [("grpc-status", "0")])
+
     class RecordingHandler(QuietHandler):
+        def handle(self) -> None:
+            if opens_with_http2(self.connection):
+                serve_http2(self.connection, record_call)
+            else:
+                super().handle()
+
         def record(self) -> None:
             log.response(log.request(self.receive()), status=200)
             self.send_whole(200, [("Content-Type", "application/json"), *self.cross_origin_headers()], EMPTY_RESULT)
