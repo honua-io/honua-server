@@ -36,7 +36,7 @@ class InvalidInput(ValueError):
 class Problem:
     """Why a combination is not green. Only a run that observed something wrong names observations.
 
-    The unanswered ones have no value because the runner reports a failure, and says which, instead.
+    The unanswered ones have no value, because the runner reports a failure instead.
     """
 
     text: str
@@ -55,6 +55,13 @@ class Problem:
 Outcomes = list[tuple[Case, Problem | None]]
 
 
+def unanswered_in(case: Case, result: dict[str, Any]) -> frozenset[str]:
+    """The observations without a value, if the run reports a failure and why. An unknown name could hide a wrong value."""
+    expected, reported = frozenset(case.scenario["observations"]), result["observations"].keys()
+    explains_failure = result["status"] == "failed" and result.get("message", "").strip()
+    return expected - reported if explains_failure and reported <= expected else frozenset()
+
+
 def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str, Any]) -> Problem | None:
     if result is None:
         return Problem("has no result")
@@ -62,11 +69,10 @@ def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str
         return Problem(f"was skipped: {result.get('message', 'no reason given')}")
     broken = failures(case.scenario, ScenarioRun(case.parameters, result["observations"], answer_key))
     if broken:
-        explains_failure = result["status"] == "failed" and result.get("message")
         return Problem(
             "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken),
             frozenset(check["actual"] for assertion in broken for check in checks_in(assertion)),
-            frozenset(case.scenario["observations"]).difference(result["observations"]) if explains_failure else frozenset())
+            unanswered_in(case, result))
     if result["status"] == "failed":
         return Problem(f"reports a failure: {result.get('message', 'no reason given')}")
     return None

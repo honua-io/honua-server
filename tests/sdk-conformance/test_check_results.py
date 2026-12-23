@@ -269,10 +269,12 @@ class ObservationGapTests(unittest.TestCase):
         for wrong in (0, None, "1"):
             with self.subTest(wrong=wrong):
                 self.assertEqual(len(self.check([{"deleted": wrong}] * 2, unanswered)), 2)
-        for unexplained in ({"status": "passed"}, {"message": ""}):
+        for unexplained in ({"status": "passed"}, {"message": ""}, {"message": " "}):
             with self.subTest(**unexplained):
                 self.assertEqual(len(self.check([{}] * 2, unanswered, observations=without_deleted, **unexplained)), 2)
-        self.assertEqual(len(self.check([{}] * 2, unanswered, observations={**without_deleted, "moved": 0})), 2)
+        for others in ({"moved": 0}, {"Deleted": 0}):
+            with self.subTest(others):
+                self.assertEqual(len(self.check([{}] * 2, unanswered, observations={**without_deleted, **others})), 2)
         self.assertEqual(len(self.check([{}] * 2, unanswered, observations={"rowCount": 7})), 2)
 
     def test_a_gap_for_unanswered_observations_names_them(self):

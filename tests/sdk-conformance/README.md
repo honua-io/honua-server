@@ -286,8 +286,9 @@ whenever one missing capability or server defect spoils part of a scenario, so t
 visible. Several gaps can then share a combination, each with its own ticket. The cause `sdk` stands for a capability that the
 SDK does not have yet, as its ticket records. A wrong answer from a capability it does have is never a gap.
 
-With `onlyUnanswered` such a gap excuses only a value that is missing because it could not be read: the result has to say
-`failed`, give a `message` and leave the observation out. A value that is reported and wrong still fails. Use it where the
+With `onlyUnanswered` such a gap excuses a missing value and never a wrong one: the result has to say `failed`, give a
+`message`, leave the observation out and report no name that the scenario does not have. The checker cannot tell whether
+the message is about that value, so the runner has to report there what the SDK said. Use it where the
 server cannot give an answer and the SDK has to say so, as for a total over a large layer.
 
 An expired gap fails the run. So does a stale one, whose combinations all pass, or one that names an observation that is
