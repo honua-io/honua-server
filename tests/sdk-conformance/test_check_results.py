@@ -21,6 +21,7 @@ from cases import (  # noqa: E402
     READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
 from check_results import (  # noqa: E402
     Exam, InvalidInput, gap_list_problems, not_provided, read, repository_suite)
+from json_schema import load_json, schema_errors  # noqa: E402
 
 TODAY = date(2030, 3, 15)
 ANSWER_KEY = {"layers": {"points": {"count": 7}}}
@@ -139,6 +140,9 @@ class CheckResultsTests(unittest.TestCase):
         self.assert_one_problem(check({**passing_run(), "suiteVersion": "0.9.0"}), "suite version 0.9.0")
 
     def test_a_candidate_run_names_the_published_package(self):
+        schema = load_json((SUITE_DIR / "results.schema.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(schema_errors(passing_run(), schema)), [])
+        self.assertTrue(list(schema_errors({**passing_run(), "packageVersion": " "}, schema)))
         for tier in ("pr", "nightly", "candidate"):
             run = passing_run(tier)
             del run["packageVersion"]
@@ -300,7 +304,12 @@ class ObservationGapTests(unittest.TestCase):
         problems = self.check([{}] * 2, gap(observations=["deleted", "colour"]))
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("names observations the scenario does not have: colour", problems[0])
-        self.assertEqual(len(self.check([{"deleted": 0}] * 2, *[gap(observations=["deleted"])] * 2)), 2)
+
+    def test_two_gaps_never_excuse_the_same_observation(self):
+        for observations in ({"observations": ["deleted"]}, {"observations": ["moved", "deleted"]}, {}):
+            problems = self.check([{"deleted": 0}] * 2, gap(observations=["deleted"]), gap(**observations))
+            self.assertEqual(len(problems), 2, problems)
+            self.assertTrue(all(problem.endswith("is listed more than once") for problem in problems), problems)
 
 
 class RepositoryFilesTests(unittest.TestCase):

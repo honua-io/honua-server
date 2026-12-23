@@ -4,8 +4,8 @@
 
 """Fail a pull request while the last nightly conformance run on the default branch is red, too old or missing.
 
-A pull request that repairs the nightly run passes once that workflow has succeeded on the pull request's own head
-commit. Cancelled and skipped runs prove nothing and are passed over.
+A pull request that repairs the nightly run passes once the last run of that workflow on its own head commit is a
+recent success. Cancelled and skipped runs prove nothing and are passed over.
 """
 
 from __future__ import annotations
@@ -40,12 +40,13 @@ class NightlyRuns:
         return sorted((run for run in runs if self.has_verdict(run)), key=lambda run: run["created_at"], reverse=True)
 
     def has_verdict(self, run: dict[str, Any]) -> bool:
-        return run["conclusion"] not in WITHOUT_VERDICT and run["head_repository"]["full_name"] == self.repository
+        source = run["head_repository"] or {}
+        return run["conclusion"] not in WITHOUT_VERDICT and source.get("full_name") == self.repository
 
 
 def nightly_problem(runs: list[dict[str, Any]], now: datetime, longest_age: timedelta) -> str | None:
     if not runs:
-        return "there is no finished nightly run on the default branch"
+        return "there is no finished nightly run"
     latest = runs[0]
     if latest["conclusion"] != "success":
         return f"the last nightly run ended with {latest['conclusion']}: {latest['html_url']}"
@@ -63,11 +64,11 @@ def main() -> int:
     parser.add_argument("--max-age-days", type=int, default=3)
     options = parser.parse_args()
     nightly = NightlyRuns(options.repository, options.workflow)
-    if any(run["conclusion"] == "success" for run in nightly.completed(head_sha=options.head_sha)):
+    now, longest_age = datetime.now(timezone.utc), timedelta(days=options.max_age_days)
+    if nightly_problem(nightly.completed(head_sha=options.head_sha), now, longest_age) is None:
         print("The nightly workflow succeeded on this commit")
         return 0
-    problem = nightly_problem(
-        nightly.completed(branch=options.branch), datetime.now(timezone.utc), timedelta(days=options.max_age_days))
+    problem = nightly_problem(nightly.completed(branch=options.branch), now, longest_age)
     print(f"::error::Nightly conformance: {problem}" if problem else "The last nightly run succeeded")
     return 1 if problem else 0
 

@@ -44,6 +44,10 @@ jobs:
 
       - name: Require that the image was built from the named commit
         run: |
+          if ! [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::source_sha is not a full lowercase commit SHA'
+            exit 1
+          fi
           revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$SERVER_IMAGE")"
           if [ "$revision" != "$SOURCE_SHA" ]; then
             echo "::error::The candidate image was built from ${revision:-an unnamed commit}, not from $SOURCE_SHA"

@@ -88,7 +88,8 @@ the permission `actions: read`:
 ```
 
 It fails when the last nightly run on the default branch is red, older than three days or missing. To repair a red
-nightly run, dispatch the nightly workflow on the branch of the pull request: a success on its head commit opens the gate.
+nightly run, dispatch the nightly workflow on the branch of the pull request: when its last run on the head commit is a
+success, the gate opens.
 Add the step only after the nightly workflow has succeeded once.
 
 For a candidate, the SDK repository installs its published package, passes `tier: candidate` and the digest as
@@ -257,7 +258,8 @@ provide on that transport. It has a ticket and lasts at most 30 days from `added
 
 With `observations` a gap excuses only the values it names, and the rest of the scenario still has to be right. Use it
 whenever one missing capability or server defect spoils part of a scenario, so that a defect in the SDK next to it stays
-visible. Several gaps can then share a combination, each with its own ticket. A defect in an SDK is never a gap.
+visible. Several gaps can then share a combination, each with its own ticket. The cause `sdk` stands for a capability that the
+SDK does not have yet, as its ticket records. A wrong answer from a capability it does have is never a gap.
 
 An expired gap fails the run. So does a stale one, whose combinations all pass, or one that names an observation that is
 right in all of them: remove it, or that name.

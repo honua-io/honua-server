@@ -104,8 +104,13 @@ def coverage_problem(gap: dict[str, Any], suite: Suite) -> str | None:
     return None
 
 
-def scope_of(gap: dict[str, Any]) -> tuple[str, Combination, frozenset[str]]:
-    return gap["sdk"], Combination.of(gap), frozenset(gap.get("observations", []))
+def overlap(gap: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Whether both excuse the same thing in the same combinations."""
+    if (gap["sdk"], Combination.of(gap)) != (other["sdk"], Combination.of(other)):
+        return False
+    if "observations" not in gap or "observations" not in other:
+        return True
+    return not set(gap["observations"]).isdisjoint(other["observations"])
 
 
 def stale_part(gap: dict[str, Any], outcomes: Outcomes) -> str | None:
@@ -124,9 +129,8 @@ def stale_part(gap: dict[str, Any], outcomes: Outcomes) -> str | None:
 
 def gap_list_problems(suite: Suite, today: date) -> Iterator[str]:
     """What is wrong with the list itself, whatever a run reports and whether or not a gap has expired."""
-    scopes = Counter(map(scope_of, suite.gaps))
     for gap in suite.gaps:
-        is_repeated = scopes[scope_of(gap)] > 1
+        is_repeated = any(gap is not other and overlap(gap, other) for other in suite.gaps)
         problems = (date_problem(gap, today), coverage_problem(gap, suite), "is listed more than once" if is_repeated else None)
         yield from (f"{gap_label(gap)} {problem}" for problem in problems if problem)
 

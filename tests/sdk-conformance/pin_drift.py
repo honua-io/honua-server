@@ -61,8 +61,8 @@ class SuiteHistory:
     longest_lag: timedelta
 
     def holds(self, commit: str) -> bool:
-        return subprocess.run(
-            ["git", "-C", str(self.root), "merge-base", "--is-ancestor", commit, "HEAD"], capture_output=True).returncode == 0
+        """Whether the branch itself was ever at this commit. A commit inside a merged topic branch does not count."""
+        return commit in git(self.root, "rev-list", "--first-parent", "HEAD").splitlines()
 
     def changes_after(self, commit: str) -> list[datetime]:
         """When each change that the commit lacks reached the branch, oldest first."""

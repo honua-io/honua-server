@@ -83,10 +83,11 @@ class PinDriftTests(unittest.TestCase):
 
     def test_a_change_counts_from_the_day_it_was_merged(self):
         self.server.git("switch", "--quiet", "--create", "topic")
-        self.server.commit("tests/sdk-conformance/list", "2", timedelta(days=30))
+        inside_topic = self.server.commit("tests/sdk-conformance/list", "2", timedelta(days=30))
         self.server.git("switch", "--quiet", "trunk")
         self.server.git("merge", "--quiet", "--no-ff", "--no-edit", "topic", moment=NOW - timedelta(days=3))
         self.assertIsNone(self.problem(self.first))
+        self.assertIn("not on the default branch", self.problem(inside_topic))
 
     def test_a_pin_must_be_one_commit_of_the_default_branch(self):
         self.assertIn("does not use the suite", self.problem())

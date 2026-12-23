@@ -27,7 +27,7 @@ REPOSITORY, BRANCH, HEAD = "org/sdk", "trunk", "a" * 40
 
 def nightly(conclusion="success", age=timedelta(hours=1), repository=REPOSITORY):
     return {"conclusion": conclusion, "created_at": (NOW - age).isoformat(), "html_url": f"https://example.test/{conclusion}",
-            "head_repository": {"full_name": repository}}
+            "head_repository": repository and {"full_name": repository}}
 
 
 class NightlyProblemTests(unittest.TestCase):
@@ -87,11 +87,13 @@ class NightlyGateCommandTests(unittest.TestCase):
 
     def test_a_success_on_the_pull_request_itself_opens_the_gate(self):
         self.assertEqual(self.gate([("failure",)], on_head=[("success",)]).returncode, 0)
-        self.assertEqual(self.gate([("failure",)], on_head=[("failure",)]).returncode, 1)
+        for on_head in ([("failure",)], [("failure",), ("success", timedelta(hours=2))], [("success", timedelta(days=4))]):
+            self.assertEqual(self.gate([("failure",)], on_head=on_head).returncode, 1)
 
     def test_a_run_of_another_repository_never_counts(self):
         foreign = ("success", timedelta(), "fork/sdk")
         self.assertEqual(self.gate([foreign]).returncode, 1)
+        self.assertEqual(self.gate([("failure", timedelta(), None), ("success",)]).returncode, 0)
         self.assertEqual(self.gate([foreign, ("failure",)], on_head=[foreign]).returncode, 1)
 
     def test_the_request_names_the_workflow_and_carries_the_token(self):
