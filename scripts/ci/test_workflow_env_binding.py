@@ -93,6 +93,10 @@ class WorkflowEnvBindingTests(unittest.TestCase):
             self.assertFalse(step.get("continue-on-error"))
             self.assertIn(expected_if, str(step.get("if") or ""))
 
+        sdk_cut_run = step_by_name(jobs["sdk-cut"], "Cut SDKs (dry-run) and collect compat evidence vs the RC image")["run"]
+        self.assertNotIn("> /dev/null", sdk_cut_run)
+        self.assertIn('jq -e \'.conclusion == "success"\'', sdk_cut_run)
+
     def test_nuget_publish_binds_and_validates_version(self) -> None:
         wf = load_workflow("nuget-publish.yml")
         step = step_by_name(wf["jobs"]["package-smoke"], "Resolve package version")

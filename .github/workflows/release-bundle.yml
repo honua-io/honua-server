@@ -359,8 +359,13 @@ jobs:
             pending="$(jq -r '.refactorPending // false' <<<"$entry")"
             # Always exercise the package build in dry-run (no publish).
             if [ -n "$pub" ]; then
-              ./scripts/release/dispatch-and-wait.sh --id "${id}-publish" --repo "$repo" \
-                --workflow "$pub" --ref trunk --input dry_run=true > /dev/null
+              pub_result="$(./scripts/release/dispatch-and-wait.sh --id "${id}-publish" --repo "$repo" \
+                --workflow "$pub" --ref trunk --input dry_run=true)"
+              echo "SDK dry-run publish ${id}: ${pub_result}"
+              jq -e '.conclusion == "success"' <<<"$pub_result" >/dev/null || {
+                echo "::error::SDK dry-run publish ${id} did not succeed: ${pub_result}"
+                exit 1
+              }
             fi
             # Compat evidence pinned to the RC image, when the suite supports it.
             if [ -n "$compat" ] && [ "$pending" != "true" ]; then
