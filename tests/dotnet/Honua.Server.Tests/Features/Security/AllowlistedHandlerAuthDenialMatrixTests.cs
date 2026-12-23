@@ -42,7 +42,7 @@ public sealed class AllowlistedHandlerAuthDenialMatrixTests : IAsyncLifetime
         ("POST", "/sharing/rest/community/groups/group-1/removeUsers"),
         ("POST", "/sharing/rest/community/groups/group-1/delete"),
         ("GET", "/api/geoprocessing/jobs/probe/artifacts/0/content"),
-        ("GET", "/api/geoprocessing/jobs/probe/custom-artifacts/probe"),
+        ("GET", "/api/geoprocessing/jobs/probe/custom-artifacts/probe?attempt=1"),
         ("GET", "/api/v1/exports/probe/current.json"),
         ("HEAD", "/api/v1/exports/probe/current.json"),
         ("GET", "/api/v1/exports/probe/v1/collection.json"),
