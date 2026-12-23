@@ -514,7 +514,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             Deferred = true
         };
 
-    private static async Task<Dictionary<string, GraphRelationshipOutcome>> ApplyRelationshipGraphPatchAsync(
+    internal static async Task<Dictionary<string, GraphRelationshipOutcome>> ApplyRelationshipGraphPatchAsync(
         IMetadataV2GraphStore graphStore,
         MigrationRelationshipApplyRequest[] orderedRequests,
         CancellationToken cancellationToken)
@@ -538,6 +538,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             var resourcesById = updatedResources
                 .Select(static (resource, index) => (resource, index))
                 .ToDictionary(item => item.resource.Metadata.Id, item => item.index, StringComparer.Ordinal);
+            var idAllocator = new ServiceRelationshipIdAllocator(graph, updatedResources);
 
             var graphChanged = false;
             var perRequestOutcomes = new Dictionary<string, GraphRelationshipOutcome>(StringComparer.Ordinal);
@@ -559,6 +560,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                 var origin = updatedResources[index];
                 var existingRelationships = origin.Relationships.ToList();
                 var existingIds = new HashSet<string>(existingRelationships.Select(static r => r.Id), StringComparer.Ordinal);
+                var originChanged = false;
 
                 foreach (var req in group)
                 {
@@ -571,15 +573,19 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                         continue;
                     }
 
-                    existingRelationships.Add(BuildRelationshipMetadata(req, relationshipId));
+                    var assignedId = idAllocator.Allocate(BuildAllocationRequest(req, relationshipId));
+                    existingRelationships.Add(BuildRelationshipMetadata(req, relationshipId, assignedId));
                     existingIds.Add(relationshipId);
                     perRequestOutcomes[req.SourceRelationshipId] = new GraphRelationshipOutcome(
                         MigrationCatalogWriteOutcome.Created,
-                        $"Appended relationship '{relationshipId}' to resource '{originResourceId}' in the Metadata v2 graph.");
+                        assignedId == req.GeoServicesRelationshipId
+                            ? $"Appended relationship '{relationshipId}' to resource '{originResourceId}' in the Metadata v2 graph."
+                            : $"Appended relationship '{relationshipId}' (GeoServices id {assignedId}) to resource '{originResourceId}' in the Metadata v2 graph.");
+                    originChanged = true;
                     graphChanged = true;
                 }
 
-                if (graphChanged)
+                if (originChanged)
                 {
                     updatedResources[index] = origin with { Relationships = existingRelationships };
                 }
@@ -729,7 +735,8 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
 
     private static MetadataV2Relationship BuildRelationshipMetadata(
         MigrationRelationshipApplyRequest request,
-        string relationshipId)
+        string relationshipId,
+        int geoServicesRelationshipId)
     {
         return new MetadataV2Relationship
         {
@@ -740,10 +747,25 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             Cardinality = MapCardinalityToV2(request.Cardinality),
             OriginField = request.OriginKeyField,
             DestinationField = request.DestinationKeyField,
-            GeoServicesRelationshipId = request.GeoServicesRelationshipId,
+            GeoServicesRelationshipId = geoServicesRelationshipId,
             Composite = request.Composite
         };
     }
+
+    private static ServiceRelationshipIdAllocator.RelationshipAllocationRequest BuildAllocationRequest(
+        MigrationRelationshipApplyRequest request,
+        string relationshipId)
+        => new()
+        {
+            OriginResourceId = BuildResourceId(request.OriginLayerId),
+            RelatedResourceId = BuildResourceId(request.RelatedLayerId),
+            Role = string.IsNullOrWhiteSpace(request.Role) ? "origin" : request.Role!,
+            OriginKeyField = request.OriginKeyField,
+            DestinationKeyField = request.DestinationKeyField,
+            CardinalityV2 = MapCardinalityToV2(request.Cardinality),
+            Composite = request.Composite,
+            PreferredId = request.GeoServicesRelationshipId ?? GeoServicesRelationshipId.StableHash(relationshipId)
+        };
 
     internal static async Task<CompositeRelationshipPlan> ApplyPlannedCompositeRelationshipsAsync(
         IMetadataV2GraphStore graphStore,
@@ -790,6 +812,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         var indexById = updated
             .Select(static (resource, index) => (resource, index))
             .ToDictionary(item => item.resource.Metadata.Id, item => item.index, StringComparer.Ordinal);
+        var idAllocator = new ServiceRelationshipIdAllocator(graph, updated);
         var accepted = new List<CompositeRelationshipDecision>();
         var rejected = new List<CompositeRelationshipDecision>();
         var staged = new Dictionary<int, List<MetadataV2Relationship>>();
@@ -840,7 +863,8 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                 string.Equals(relationship.Id, relationshipId, StringComparison.Ordinal));
             if (existing is not null)
             {
-                if (RetainsCompositeOwnership(existing, request))
+                var allocation = BuildAllocationRequest(request, relationshipId);
+                if (RetainsCompositeOwnership(existing, request, allocation, idAllocator))
                 {
                     accepted.Add(new CompositeRelationshipDecision(
                         request.SourceRelationshipId,
@@ -880,12 +904,15 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                 staged[index] = additions;
             }
 
-            additions.Add(BuildRelationshipMetadata(request, relationshipId));
+            var assignedId = idAllocator.Allocate(BuildAllocationRequest(request, relationshipId));
+            additions.Add(BuildRelationshipMetadata(request, relationshipId, assignedId));
             stagedScopes.Add(scope);
             accepted.Add(new CompositeRelationshipDecision(
                 request.SourceRelationshipId,
                 MigrationCatalogWriteOutcome.Created,
-                $"Appended composite relationship '{relationshipId}' to resource '{originResourceId}'.",
+                assignedId == request.GeoServicesRelationshipId
+                    ? $"Appended composite relationship '{relationshipId}' to resource '{originResourceId}'."
+                    : $"Appended composite relationship '{relationshipId}' (GeoServices id {assignedId}) to resource '{originResourceId}'.",
                 Deferred: false,
                 OriginLayerId: request.OriginLayerId));
         }
@@ -941,7 +968,9 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
 
     private static bool RetainsCompositeOwnership(
         MetadataV2Relationship existing,
-        MigrationRelationshipApplyRequest request)
+        MigrationRelationshipApplyRequest request,
+        ServiceRelationshipIdAllocator.RelationshipAllocationRequest allocation,
+        ServiceRelationshipIdAllocator idAllocator)
     {
         var role = NormalizeRelationshipRole(request.Role);
         if (!existing.Composite
@@ -960,7 +989,10 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             return false;
         }
 
-        return !request.GeoServicesRelationshipId.HasValue || existing.GeoServicesRelationshipId == request.GeoServicesRelationshipId;
+        return !request.GeoServicesRelationshipId.HasValue
+            || existing.GeoServicesRelationshipId == request.GeoServicesRelationshipId
+            || (existing.GeoServicesRelationshipId is >= 0
+                && idAllocator.IsIdUsedByAnotherClass(allocation, request.GeoServicesRelationshipId.Value));
     }
 
     private static string BuildRelationshipId(MigrationRelationshipApplyRequest request)
@@ -1055,7 +1087,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         return string.IsNullOrEmpty(result) ? "unknown" : result;
     }
 
-    private sealed record GraphRelationshipOutcome(MigrationCatalogWriteOutcome Outcome, string Message);
+    internal sealed record GraphRelationshipOutcome(MigrationCatalogWriteOutcome Outcome, string Message);
 
     internal readonly record struct CompositeRelationshipPlan(
         MetadataV2Graph Candidate,

@@ -144,6 +144,121 @@ public sealed class QueryOnlyCompositeRelationshipApplyTests
     }
 
     [UnitTest]
+    public void PlanCompositeRelationships_TwoSourceServicesIntoOneTargetService_AssignsFreeServiceWideIds()
+    {
+        var graph = SharedServiceGraph(10, 11, 20, 21);
+
+        var firstPlan = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            graph,
+            [
+                Request("0", 10, 11, "esriRelRoleOrigin"),
+                Request("0", 11, 10, "esriRelRoleDestination")
+            ]);
+        var secondPlan = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            firstPlan.Candidate,
+            [
+                Request("0", 20, 21, "esriRelRoleOrigin"),
+                Request("0", 21, 20, "esriRelRoleDestination")
+            ]);
+
+        firstPlan.Changed.Should().BeTrue();
+        firstPlan.Rejected.Should().BeEmpty();
+        secondPlan.Changed.Should().BeTrue();
+        secondPlan.Rejected.Should().BeEmpty();
+
+        var firstIds = secondPlan.Candidate.Resources
+            .Where(resource => resource.Metadata.Id is "res-layer-10" or "res-layer-11")
+            .Select(resource => resource.Relationships.Single().GeoServicesRelationshipId)
+            .ToArray();
+        var secondIds = secondPlan.Candidate.Resources
+            .Where(resource => resource.Metadata.Id is "res-layer-20" or "res-layer-21")
+            .Select(resource => resource.Relationships.Single().GeoServicesRelationshipId)
+            .ToArray();
+
+        firstIds.Should().Equal(0, 0);
+        secondIds.Should().AllBeEquivalentTo(secondIds[0]);
+        secondIds[0].Should().NotBeNull().And.NotBe(0);
+
+        var replay = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            secondPlan.Candidate,
+            [
+                Request("0", 20, 21, "esriRelRoleOrigin"),
+                Request("0", 21, 20, "esriRelRoleDestination")
+            ]);
+        replay.Changed.Should().BeFalse();
+        replay.Rejected.Should().BeEmpty();
+        replay.Accepted.Should().OnlyContain(decision => !decision.Deferred);
+    }
+
+    [UnitTest]
+    public async Task ApplyRelationshipGraphPatchAsync_SimpleTwoSourceServicesIntoOneTargetService_AssignsFreeServiceWideIds()
+    {
+        var graph = SharedServiceGraph(10, 11, 20, 21);
+        var store = new ScriptedGraphStore(Snapshot("etag-1", graph));
+
+        await PostgresMigrationCatalogWriter.ApplyRelationshipGraphPatchAsync(
+            store,
+            [
+                Request("0", 10, 11, "esriRelRoleOrigin") with { Composite = false },
+                Request("0", 11, 10, "esriRelRoleDestination") with { Composite = false }
+            ],
+            CancellationToken.None);
+
+        var afterFirst = store.Saves[0].Graph;
+        var secondStore = new ScriptedGraphStore(Snapshot("etag-2", afterFirst));
+        await PostgresMigrationCatalogWriter.ApplyRelationshipGraphPatchAsync(
+            secondStore,
+            [
+                Request("0", 20, 21, "esriRelRoleOrigin") with { Composite = false },
+                Request("0", 21, 20, "esriRelRoleDestination") with { Composite = false }
+            ],
+            CancellationToken.None);
+
+        var afterSecond = secondStore.Saves[0].Graph;
+        afterSecond.Resources.Where(r => r.Metadata.Id is "res-layer-10" or "res-layer-11")
+            .Select(r => r.Relationships.Single().GeoServicesRelationshipId)
+            .Should().Equal(0, 0);
+        afterSecond.Resources.Where(r => r.Metadata.Id is "res-layer-20" or "res-layer-21")
+            .Select(r => r.Relationships.Single().GeoServicesRelationshipId)
+            .Should().Equal(1, 1);
+
+        var replayStore = new ScriptedGraphStore(Snapshot("etag-3", afterSecond));
+        var replayOutcomes = await PostgresMigrationCatalogWriter.ApplyRelationshipGraphPatchAsync(
+            replayStore,
+            [Request("0", 20, 21, "esriRelRoleOrigin") with { Composite = false }],
+            CancellationToken.None);
+        replayStore.Saves.Should().BeEmpty();
+        replayOutcomes.Values.Should().ContainSingle().Which.Outcome.Should().Be(MigrationCatalogWriteOutcome.AlreadyExists);
+    }
+
+    private static MetadataV2Graph SharedServiceGraph(params int[] layerIds)
+    {
+        var resources = layerIds.Select(id => Resource(id)).ToArray();
+        var service = new MetadataV2Service
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "svc-shared", Name = "shared" },
+            ServiceType = MetadataV2ServiceType.EsriFeatureService,
+            Protocols = [ServiceProtocols.FeatureServer]
+        };
+        var publications = layerIds.Select((id, index) => new MetadataV2Layer
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = $"pub-{id}", Name = $"layer-{id}" },
+            ServiceId = service.Metadata.Id,
+            ResourceId = $"res-layer-{id}",
+            LayerIndex = index,
+            PublicationType = MetadataV2LayerType.EsriFeatureLayer
+        }).ToArray();
+
+        return new MetadataV2Graph
+        {
+            Revision = 4,
+            Services = [service],
+            Resources = resources,
+            Publications = publications
+        };
+    }
+
+    [UnitTest]
     public async Task ApplyPlannedCompositeRelationshipsAsync_RetriesStaleEtagAgainstFreshSnapshot()
     {
         var store = new ScriptedGraphStore(

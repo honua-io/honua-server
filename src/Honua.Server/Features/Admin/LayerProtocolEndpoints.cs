@@ -150,6 +150,13 @@ internal static class LayerProtocolEndpoints
             }
 
             var updated = ApplyDisabledProtocols(snapshot.Graph, target!, change.Disabled);
+#if !HONUA_EXCLUDE_GEOSERVICES
+            if (ServiceRelationshipIdRule.DescribeIntroducedProtocolClash(
+                snapshot, new MetadataV2GraphSnapshot(updated, snapshot.Etag, snapshot.LoadedAt), target!.ServiceIds) is { } clash)
+            {
+                return (null, null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, clash));
+            }
+#endif
             try
             {
                 var saved = await graphStore.SaveAsync(updated, snapshot.Etag, context.RequestAborted)

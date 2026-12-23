@@ -21,22 +21,54 @@ internal static class ServiceRelationshipIdRule
                 continue;
             }
 
-            var existing = FeatureServerEndpoints.ResolveServiceRelationships(ServicePublications(service, current), current).Clashes;
-            var clashes = FeatureServerEndpoints.ResolveServiceRelationships(publications, candidate).Clashes;
-            var introduced = clashes.FirstOrDefault(clash => IsIntroduced(clash, clashes, existing));
-            if (introduced is { } clash)
+            if (DescribeForService(service, publications, (current, candidate)) is { } message)
             {
-                var usedIds = publications.SelectMany(pair => pair.Resource.Relationships)
-                    .Select(FeatureServerEndpoints.EffectiveRelationshipId)
-                    .ToHashSet();
-                var freeId = Enumerable.Range(0, usedIds.Count + 1).First(id => !usedIds.Contains(id));
-                return $"Relationship '{clash.RelationshipId}' resolves to GeoServices relationship id {clash.Id}, which a different relationship in "
-                    + $"service '{service.EffectivePublicName}' already uses. These ids are shared by all layers of a service. "
-                    + $"Set another id; {freeId} is free.";
+                return message;
             }
         }
 
         return null;
+    }
+
+    internal static string? DescribeIntroducedProtocolClash(
+        MetadataV2GraphSnapshot current, MetadataV2GraphSnapshot candidate, IReadOnlyCollection<string> serviceIds)
+    {
+        foreach (var service in candidate.Graph.Services.Where(s => serviceIds.Contains(s.Metadata.Id)))
+        {
+            var publications = ServicePublications(service, candidate);
+            if (DescribeForService(service, publications, (current, candidate)) is { } message)
+            {
+                return message;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? DescribeForService(
+        MetadataV2Service service,
+        (MetadataV2Layer Publication, MetadataV2Object Resource)[] publications,
+        (MetadataV2GraphSnapshot Current, MetadataV2GraphSnapshot Candidate) snapshots)
+    {
+        var currentService = snapshots.Current.Graph.Services
+            .FirstOrDefault(existingService => string.Equals(existingService.Metadata.Id, service.Metadata.Id, StringComparison.Ordinal))
+            ?? service;
+        var existing = FeatureServerEndpoints.ResolveServiceRelationships(
+            ServicePublications(currentService, snapshots.Current), snapshots.Current).Clashes;
+        var clashes = FeatureServerEndpoints.ResolveServiceRelationships(publications, snapshots.Candidate).Clashes;
+        var introduced = clashes.FirstOrDefault(clash => IsIntroduced(clash, clashes, existing));
+        if (introduced is not { } clash)
+        {
+            return null;
+        }
+
+        var usedIds = publications.SelectMany(pair => pair.Resource.Relationships)
+            .Select(FeatureServerEndpoints.EffectiveRelationshipId)
+            .ToHashSet();
+        var freeId = Enumerable.Range(0, usedIds.Count + 1).First(id => !usedIds.Contains(id));
+        return $"Relationship '{clash.RelationshipId}' resolves to GeoServices relationship id {clash.Id}, which a different relationship in "
+            + $"service '{service.EffectivePublicName}' already uses. These ids are shared by all layers of a service. "
+            + $"Set another id; {freeId} is free.";
     }
 
     // Repairing one side of a clash can change which declarations are paired, so the relationships are compared, not the pairs.
