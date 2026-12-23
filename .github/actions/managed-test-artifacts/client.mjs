@@ -25,16 +25,20 @@ function sanitizeDetail(error) {
   return raw.replace(tokenPattern, '[redacted]').slice(0, maxDetailChars);
 }
 
-async function retryTransfer(ctx, method, args, record) {
+function retryDelayMs(ctx, attempt) {
+  return Math.min(fetchRetryBaseMs * attempt, Math.max(0, ctx.deadline - ctx.now()));
+}
+
+async function retryTransfer(ctx, request) {
   let lastError;
   for (let attempt = 1; attempt <= maxFetchAttempts; attempt++) {
-    record.attempts = (record.attempts ?? 0) + 1;
     try {
-      return await ctx.transfer(method, ...args);
+      return {value: await ctx.transfer(request.method, ...request.args), attempts: attempt};
     } catch (error) {
       lastError = error;
+      lastError.attempts = attempt;
       if (error.code === 'TRANSPORT_BUDGET' || attempt >= maxFetchAttempts) break;
-      const delay = Math.min(fetchRetryBaseMs * attempt, Math.max(0, ctx.deadline - ctx.now()));
+      const delay = retryDelayMs(ctx, attempt);
       if (delay <= 0) break;
       await ctx.sleep(delay);
     }
@@ -181,11 +185,14 @@ async function consumeProject(ctx, item) {
   if (await tryLocalConsume(ctx, item)) return;
   const {root, sourceSha, identity, runner, restored, restoredFile} = ctx;
   const {project, temp, manifest, record} = item;
-  const {artifact: found} = await retryTransfer(ctx, 'getArtifact', [record.name], record);
+  const artifactLookup = await retryTransfer(ctx, {method: 'getArtifact', args: [record.name]});
+  record.attempts = (record.attempts ?? 0) + artifactLookup.attempts;
+  const {artifact: found} = artifactLookup.value;
   if (!found?.id) throw Error('Artifact missing');
   // Transport zip includes the tar and a small manifest; reject before download.
   if (!Number.isFinite(found.size) || found.size > maxBytes + transportOverheadBytes) throw Error('Artifact transport size exceeds limit');
-  await retryTransfer(ctx, 'downloadArtifact', [found.id, {path: temp}], record);
+  const download = await retryTransfer(ctx, {method: 'downloadArtifact', args: [found.id, {path: temp}]});
+  record.attempts = (record.attempts ?? 0) + download.attempts;
   // Truncated/missing JSON is transport corruption, not a valid but
   // incompatible identity. Keep that distinction before the shell gate.
   const metadata = JSON.parse(await readFile(manifest, 'utf8'));
@@ -380,6 +387,9 @@ export async function run(options, deps = {}) {
             `${error.stderr ?? ''} ${error.message ?? ''}`));
         record.reason = error.code === 'TRANSPORT_BUDGET' ? 'transport-budget-exhausted' : error.identityFailure ? 'identity-mismatch' : packageBudget ? 'package-budget-exceeded' :
           timedOut ? 'timeout' : 'artifact-unavailable-or-invalid';
+        if (Number.isInteger(error.attempts)) {
+          record.attempts = (record.attempts ?? 0) + error.attempts;
+        }
         record.detail = sanitizeDetail(error);
         if (options.mode === 'consume' && !error.identityFailure) {
           if ((options.requireRestore ?? 'false') === 'true') fetchFailures.push(record);
