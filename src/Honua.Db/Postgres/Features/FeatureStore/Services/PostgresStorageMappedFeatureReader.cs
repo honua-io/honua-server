@@ -40,6 +40,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly ObjectPool<Dictionary<string, object?>> _dictionaryPool;
     private readonly MetadataV2Object _resource;
     private readonly ImmutableArray<string>? _jsonFields;
+    private readonly string[] _decimalFields;
     private readonly FeatureStorageMapping _mapping;
     private readonly DataConnection? _connection;
     private readonly IConnectionEncryptionService? _connectionEncryptionService;
@@ -95,6 +96,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _dictionaryPool = dictionaryPool ?? throw new ArgumentNullException(nameof(dictionaryPool));
         _resource = resource ?? throw new ArgumentNullException(nameof(resource));
         _jsonFields = FeatureQuery.JsonFieldsOf(_resource.SchemaFields);
+        _decimalFields = [.. _resource.SchemaFields.Where(static field => field.Type == MetadataV2FieldType.Decimal).Select(static field => field.Name)];
         _mapping = mapping ?? throw new ArgumentNullException(nameof(mapping));
         _managedFeatureSchema = string.IsNullOrWhiteSpace(managedFeatureSchema) ? null : managedFeatureSchema.Trim();
         _preferSerialBoundedSpatialReads = preferSerialBoundedSpatialReads;
@@ -1883,6 +1885,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         // A distinct row aggregates many features: it has no key of its own, only the values it projects.
         public bool IsDistinctRow { get; init; }
+
+        public string[]? NumericDecimalFields { get; init; }
     }
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
@@ -1902,6 +1906,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             }
 
             context.NativeAttributes?.ReadInto(reader, attributesDictionary);
+            foreach (var field in context.NumericDecimalFields ?? [])
+            {
+                // NaN, Infinity and values beyond the decimal range stay text.
+                if (attributesDictionary.TryGetValue(field, out var value) && value is string text
+                    && decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+                {
+                    attributesDictionary[field] = number;
+                }
+            }
+
             if (_injectObjectId)
             {
                 attributesDictionary[FieldNames.ObjectId] = id;
