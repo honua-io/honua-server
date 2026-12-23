@@ -2916,7 +2916,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         await AcquireBackfillLockAsync(connection, transaction, RasterStatisticsLockNamespace, HashLockKey(rasterId), cancellationToken).ConfigureAwait(false);
 
         // Another request may have computed and committed while we waited on the lock.
-        var lookup = new RasterStatisticsLookup(connection, transaction, layerId, rasterId);
+        var lookup = new RasterStatisticsLookup
+        {
+            Connection = connection,
+            Transaction = transaction,
+            LayerId = layerId,
+            RasterId = rasterId
+        };
         var persisted = await ReadPersistedRasterStatisticsAsync(lookup, cancellationToken).ConfigureAwait(false);
         if (persisted.Count > 0)
         {
@@ -3057,11 +3063,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return computed;
     }
 
-    private readonly record struct RasterStatisticsLookup(
-        DbConnection Connection,
-        DbTransaction? Transaction,
-        int LayerId,
-        long RasterId);
+    private sealed class RasterStatisticsLookup
+    {
+        public required DbConnection Connection { get; init; }
+        public DbTransaction? Transaction { get; init; }
+        public required int LayerId { get; init; }
+        public required long RasterId { get; init; }
+    }
 
     private async Task<List<RasterStatistics>> ReadPersistedRasterStatisticsAsync(
         RasterStatisticsLookup lookup,

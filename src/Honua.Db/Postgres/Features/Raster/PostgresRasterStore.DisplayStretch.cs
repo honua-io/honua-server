@@ -113,7 +113,12 @@ internal sealed partial class PostgresRasterStore
     {
         var rasterId = source.RasterIds[0];
         var stats = await ReadPersistedRasterStatisticsAsync(
-                new RasterStatisticsLookup(source.Connection, Transaction: null, source.LayerId, rasterId),
+                new RasterStatisticsLookup
+                {
+                    Connection = source.Connection,
+                    LayerId = source.LayerId,
+                    RasterId = rasterId
+                },
                 cancellationToken)
             .ConfigureAwait(false);
         return stats.Count > 0

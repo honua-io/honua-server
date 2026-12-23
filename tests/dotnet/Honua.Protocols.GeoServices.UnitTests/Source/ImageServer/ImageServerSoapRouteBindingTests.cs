@@ -54,15 +54,46 @@ public sealed class ImageServerSoapRouteBindingTests
         fieldNames.Should().NotContain("Name");
     }
 
-    private sealed record SoapRouteFixture(
-        TestMetadataV2GraphProvider Graph,
-        IFieldMaskSource MaskSource,
-        IRasterStore RasterStore,
-        IImageServerLayerResolver Resolver);
+    private sealed class SoapRouteFixture
+    {
+        public required TestMetadataV2GraphProvider Graph { get; init; }
+        public required IFieldMaskSource MaskSource { get; init; }
+        public required IRasterStore RasterStore { get; init; }
+        public required IImageServerLayerResolver Resolver { get; init; }
+    }
 
     private static SoapRouteFixture CreateSharedStorageLayerFixture()
     {
-        var graph = new TestMetadataV2GraphBuilder()
+        var graph = BuildSharedLayerGraph();
+        var maskSource = Substitute.For<IFieldMaskSource>();
+        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
+            {
+                var resource = callInfo.Arg<MetadataV2Object>();
+                return resource.Metadata.Id == "res-b"
+                    ? ImmutableArray.Create("Name")
+                    : ImmutableArray<string>.Empty;
+            });
+
+        var rasterStore = CreateSharedRasterStore();
+        var resolution = new ImageServerLayerResolution(StorageLayerId, "pub-b", 0, null) { ServiceId = "svc-b" };
+        var resolver = Substitute.For<IImageServerLayerResolver>();
+        resolver.ResolveFirstAccessibleLayerAsync(default!, default!, default, default, default)
+            .ReturnsForAnyArgs(resolution);
+        resolver.ValidatePublicationAsync(default!, default!, default, default, default!, default, default)
+            .ReturnsForAnyArgs(resolution);
+
+        return new SoapRouteFixture
+        {
+            Graph = graph,
+            MaskSource = maskSource,
+            RasterStore = rasterStore,
+            Resolver = resolver
+        };
+    }
+
+    private static TestMetadataV2GraphProvider BuildSharedLayerGraph() =>
+        new TestMetadataV2GraphBuilder()
             .AddResource("res-a", "layer-a", MetadataV2ObjectType.RasterDataset)
             .AddResource("res-b", "layer-b", MetadataV2ObjectType.RasterDataset)
             .AddStorageBinding("binding-a", "res-a", "test.rasters", storageLayerId: StorageLayerId)
@@ -87,16 +118,8 @@ public sealed class ImageServerSoapRouteBindingTests
                 publicationType: MetadataV2LayerType.EsriImageLayer)
             .BuildProvider();
 
-        var maskSource = Substitute.For<IFieldMaskSource>();
-        maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(callInfo =>
-            {
-                var resource = callInfo.Arg<MetadataV2Object>();
-                return resource.Metadata.Id == "res-b"
-                    ? ImmutableArray.Create("Name")
-                    : ImmutableArray<string>.Empty;
-            });
-
+    private static IRasterStore CreateSharedRasterStore()
+    {
         var raster = ImageServerTestFixtures.CreateWorldRgbRasterInfo();
         var rasterStore = Substitute.For<IRasterStore>();
         rasterStore.ListRastersAsync(StorageLayerId, Arg.Any<CancellationToken>())
@@ -113,15 +136,7 @@ public sealed class ImageServerSoapRouteBindingTests
             });
         rasterStore.GetSensorMetadataAsync(Arg.Any<IReadOnlyCollection<long>>(), Arg.Any<CancellationToken>())
             .Returns(new Dictionary<long, RasterSensorMetadata>());
-
-        var resolution = new ImageServerLayerResolution(StorageLayerId, "pub-b", 0, null) { ServiceId = "svc-b" };
-        var resolver = Substitute.For<IImageServerLayerResolver>();
-        resolver.ResolveFirstAccessibleLayerAsync(default!, default!, default, default, default)
-            .ReturnsForAnyArgs(resolution);
-        resolver.ValidatePublicationAsync(default!, default!, default, default, default!, default, default)
-            .ReturnsForAnyArgs(resolution);
-
-        return new SoapRouteFixture(graph, maskSource, rasterStore, resolver);
+        return rasterStore;
     }
 
     private static DefaultHttpContext CreateSoapContext(string operationXml, SoapRouteFixture fixture)
