@@ -189,6 +189,8 @@ class LiveEnvironmentTests(unittest.TestCase):
         arm(kind="drop-response", match={"path": "/synchronizeReplica$"})
         with self.assertRaises((ConnectionError, http.client.HTTPException, OSError)):
             upload()
+        self.assertEqual([entry["upstreamStatus"] for entry in self.fired("response-dropped")], [200])
+        self.assertEqual(count(REPLICA_LAYER, where="name = 'keyless'"), 1)
         self.assertEqual(upload()["appliedAdds"], 1)
         self.assertEqual(count(REPLICA_LAYER, where="name = 'keyless'"), 1)
 

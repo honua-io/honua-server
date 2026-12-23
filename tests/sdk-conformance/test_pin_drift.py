@@ -88,6 +88,8 @@ class PinDriftTests(unittest.TestCase):
         self.server.git("merge", "--quiet", "--no-ff", "--no-edit", "topic", moment=NOW - timedelta(days=3))
         self.assertIsNone(self.problem(self.first))
         self.assertIn("not on the default branch", self.problem(inside_topic))
+        later = SuiteHistory(self.server.directory, NOW + timedelta(days=12), timedelta(days=14))
+        self.assertIn("15 days old", later.problem_with({self.first}))
 
     def test_a_pin_must_be_one_commit_of_the_default_branch(self):
         self.assertIn("does not use the suite", self.problem())

@@ -105,8 +105,11 @@ def coverage_problem(gap: dict[str, Any], suite: Suite) -> str | None:
 
 
 def overlap(gap: dict[str, Any], other: dict[str, Any]) -> bool:
-    """Whether both excuse the same thing in the same combinations."""
-    if (gap["sdk"], Combination.of(gap)) != (other["sdk"], Combination.of(other)):
+    """Whether both excuse the same thing in some combination."""
+    if any(gap[name] != other[name] for name in ("sdk", "scenario", "transport")):
+        return False
+    parameters = other.get("parameters", {})
+    if any(parameters.get(name, value) != value for name, value in gap.get("parameters", {}).items()):
         return False
     if "observations" not in gap or "observations" not in other:
         return True
@@ -131,7 +134,7 @@ def gap_list_problems(suite: Suite, today: date) -> Iterator[str]:
     """What is wrong with the list itself, whatever a run reports and whether or not a gap has expired."""
     for gap in suite.gaps:
         is_repeated = any(gap is not other and overlap(gap, other) for other in suite.gaps)
-        problems = (date_problem(gap, today), coverage_problem(gap, suite), "is listed more than once" if is_repeated else None)
+        problems = (date_problem(gap, today), coverage_problem(gap, suite), "overlaps another gap" if is_repeated else None)
         yield from (f"{gap_label(gap)} {problem}" for problem in problems if problem)
 
 

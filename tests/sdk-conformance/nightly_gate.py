@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import re
 import sys
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -63,6 +64,8 @@ def main() -> int:
     parser.add_argument("--head-sha", required=True, help="head commit of the pull request")
     parser.add_argument("--max-age-days", type=int, default=3)
     options = parser.parse_args()
+    if not re.fullmatch("[0-9a-f]{40}", options.head_sha):
+        parser.error("--head-sha is not a full commit id")
     nightly = NightlyRuns(options.repository, options.workflow)
     now, longest_age = datetime.now(timezone.utc), timedelta(days=options.max_age_days)
     if nightly_problem(nightly.completed(head_sha=options.head_sha), now, longest_age) is None:

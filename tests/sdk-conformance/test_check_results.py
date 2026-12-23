@@ -306,10 +306,13 @@ class ObservationGapTests(unittest.TestCase):
         self.assertIn("names observations the scenario does not have: colour", problems[0])
 
     def test_two_gaps_never_excuse_the_same_observation(self):
-        for observations in ({"observations": ["deleted"]}, {"observations": ["moved", "deleted"]}, {}):
-            problems = self.check([{"deleted": 0}] * 2, gap(observations=["deleted"]), gap(**observations))
+        both, small = {"observations": ["moved", "deleted"]}, {"parameters": {"size": 5}}
+        for other in ({"observations": ["deleted"]}, both, {}, small, {**both, **small}):
+            problems = self.check([{"deleted": 0}] * 2, gap(observations=["deleted"]), gap(**other))
             self.assertEqual(len(problems), 2, problems)
-            self.assertTrue(all(problem.endswith("is listed more than once") for problem in problems), problems)
+            self.assertTrue(all(problem.endswith("overlaps another gap") for problem in problems), problems)
+        by_size = [gap(observations=["deleted"], parameters=parameters) for parameters in self.CASES]
+        self.assertEqual(self.check([{"deleted": 0}] * 2, *by_size), [])
 
 
 class RepositoryFilesTests(unittest.TestCase):

@@ -63,11 +63,11 @@ class NightlyGateCommandTests(unittest.TestCase):
         self.addCleanup(self.api.server_close)
         self.addCleanup(self.api.shutdown)
 
-    def gate(self, on_branch=(), on_head=()):
+    def gate(self, on_branch=(), on_head=(), head=HEAD):
         self.api.runs.update(branch=[nightly(*run) for run in on_branch], head=[nightly(*run) for run in on_head])
         return subprocess.run(
             [sys.executable, SUITE_DIR / "nightly_gate.py", "--repository", REPOSITORY, "--workflow", "nightly.yml",
-             "--branch", BRANCH, "--head-sha", HEAD], capture_output=True, text=True,
+             "--branch", BRANCH, "--head-sha", head], capture_output=True, text=True,
             env={**os.environ, "GH_TOKEN": "token", "GITHUB_API_URL": f"http://127.0.0.1:{self.api.server_port}"})
 
     def test_a_nightly_failure_blocks_the_next_pull_request(self):
@@ -89,6 +89,10 @@ class NightlyGateCommandTests(unittest.TestCase):
         self.assertEqual(self.gate([("failure",)], on_head=[("success",)]).returncode, 0)
         for on_head in ([("failure",)], [("failure",), ("success", timedelta(hours=2))], [("success", timedelta(days=4))]):
             self.assertEqual(self.gate([("failure",)], on_head=on_head).returncode, 1)
+
+    def test_the_head_commit_is_a_full_commit_id(self):
+        for head in ("", HEAD[:12]):
+            self.assertEqual(self.gate([("success",)], head=head).returncode, 2)
 
     def test_a_run_of_another_repository_never_counts(self):
         foreign = ("success", timedelta(), "fork/sdk")
