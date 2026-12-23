@@ -16,7 +16,7 @@ internal sealed class StuckJobRequeueRemediationCandidate(
     internal const string ActionName = "ops.remediate.stuck_job_requeue";
     private readonly AutoRemediationBudgetTracker _budget = new();
 
-    public Task<AutoRemediationOutcome> TryRemediateAsync(
+    public async Task<AutoRemediationOutcome> TryRemediateAsync(
         ExecutionJobRecord? job,
         CancellationToken cancellationToken = default)
     {
@@ -26,13 +26,20 @@ internal sealed class StuckJobRequeueRemediationCandidate(
         var denial = guard.CheckStuckJobRequeueSwitches() ?? ValidateJob(job, options, now);
         if (denial is not null)
         {
-            return Task.FromResult(AutoRemediationOutcome.Refused(targetId, denial));
+            return AutoRemediationOutcome.Refused(targetId, denial);
         }
 
         var budgetRequest = BuildBudgetRequest(job!, options, now);
-        return _budget.TryReserve(budgetRequest, out var reservation) is { } budgetDenial
-            ? Task.FromResult(AutoRemediationOutcome.Refused(targetId, budgetDenial))
-            : ExecuteRequeueAsync(job!, budgetRequest, reservation!, cancellationToken);
+        var budgetDenial = _budget.TryReserve(budgetRequest, out var reservation);
+        using (reservation)
+        {
+            if (budgetDenial is not null)
+            {
+                return AutoRemediationOutcome.Refused(targetId, budgetDenial);
+            }
+
+            return await ExecuteRequeueAsync(job!, budgetRequest, reservation!, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private Task<AutoRemediationOutcome> ExecuteRequeueAsync(
@@ -124,25 +131,29 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
     private const string TargetId = "alert-dispatch-dead-letters";
     private readonly AutoRemediationBudgetTracker _budget = new();
 
-    public Task<AutoRemediationOutcome> TryRemediateAsync(CancellationToken cancellationToken = default)
+    public async Task<AutoRemediationOutcome> TryRemediateAsync(CancellationToken cancellationToken = default)
     {
         var now = guard.UtcNow;
         var options = guard.Options;
         var denial = guard.CheckAlertDrainSwitches() ?? ValidateAlertState(alertHealth, options, now);
         if (denial is not null)
         {
-            return Task.FromResult(AutoRemediationOutcome.Refused(TargetId, denial));
+            return AutoRemediationOutcome.Refused(TargetId, denial);
         }
 
         var observation = alertHealth.LastObservation!;
         var budgetRequest = BuildBudgetRequest(observation, options, now);
-        if (_budget.TryReserve(budgetRequest, out var reservation) is { } budgetDenial)
+        var budgetDenial = _budget.TryReserve(budgetRequest, out var reservation);
+        using (reservation)
         {
-            return Task.FromResult(AutoRemediationOutcome.Refused(TargetId, budgetDenial));
-        }
+            if (budgetDenial is not null)
+            {
+                return AutoRemediationOutcome.Refused(TargetId, budgetDenial);
+            }
 
-        var batchSize = (int)Math.Clamp(observation.Backlog.DeadLetteredCount, 1, Math.Clamp(options.AlertDrainMaxBatchSize, 1, 500));
-        return ExecuteDrainAsync(batchSize, budgetRequest, reservation!, cancellationToken);
+            var batchSize = (int)Math.Clamp(observation.Backlog.DeadLetteredCount, 1, Math.Clamp(options.AlertDrainMaxBatchSize, 1, 500));
+            return await ExecuteDrainAsync(batchSize, budgetRequest, reservation!, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private Task<AutoRemediationOutcome> ExecuteDrainAsync(

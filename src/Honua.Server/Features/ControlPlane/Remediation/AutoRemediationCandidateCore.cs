@@ -156,7 +156,6 @@ internal sealed partial class AutoRemediationGuard(
         AutoRemediationExecution execution,
         CancellationToken cancellationToken)
     {
-        using var reservation = execution.Reservation;
         var leaseKey = $"ops-remediate:{execution.Action}:{execution.ResourceId}";
         if (LeaseStore is not null && !await LeaseStore.TryAcquireLeaseAsync(
                 leaseKey, _leaseOwner, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false))
@@ -166,7 +165,7 @@ internal sealed partial class AutoRemediationGuard(
 
         try
         {
-            return await ExecuteWithinLeaseAsync(execution, reservation, cancellationToken).ConfigureAwait(false);
+            return await ExecuteWithinLeaseAsync(execution, execution.Reservation, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
