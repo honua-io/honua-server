@@ -3071,21 +3071,23 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         public required long RasterId { get; init; }
     }
 
+    private string ReadPersistedRasterStatisticsSql() => $"""
+        SELECT rs.band_number, rs.min_value, rs.max_value, rs.mean_value, rs.std_dev,
+               rs.valid_pixel_count, rs.nodata_pixel_count
+        FROM {_rasterStatisticsTable} rs
+        INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
+        WHERE rs.raster_data_id = @rasterId
+          AND rd.layer_id = @layerId
+        ORDER BY rs.band_number
+        """;
+
     private async Task<List<RasterStatistics>> ReadPersistedRasterStatisticsAsync(
         RasterStatisticsLookup lookup,
         CancellationToken cancellationToken)
     {
         await using var command = lookup.Connection.CreateCommand();
         command.Transaction = lookup.Transaction;
-        command.CommandText = $"""
-            SELECT rs.band_number, rs.min_value, rs.max_value, rs.mean_value, rs.std_dev,
-                   rs.valid_pixel_count, rs.nodata_pixel_count
-            FROM {_rasterStatisticsTable} rs
-            INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
-            WHERE rs.raster_data_id = @rasterId
-              AND rd.layer_id = @layerId
-            ORDER BY rs.band_number
-            """;
+        command.CommandText = ReadPersistedRasterStatisticsSql();
         AddParameter(command, "@layerId", lookup.LayerId);
         AddParameter(command, "@rasterId", lookup.RasterId);
 

@@ -180,21 +180,23 @@ internal sealed partial class PostgresRasterStore
         return rasterIds;
     }
 
+    private string ReadPersistedSourceRangeSql() => $"""
+        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
+               NULL::bigint, NULL::bigint
+        FROM {_rasterStatisticsTable} rs
+        INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
+        WHERE rd.layer_id = @layerId
+          AND rs.raster_data_id = ANY(@rasterIds)
+        GROUP BY rs.band_number
+        ORDER BY rs.band_number
+        """;
+
     private async Task<List<RasterStatistics>> ReadPersistedSourceRangeAsync(
         SourceRangeRequest source,
         CancellationToken cancellationToken)
     {
         await using var command = source.Connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
-                   NULL::bigint, NULL::bigint
-            FROM {_rasterStatisticsTable} rs
-            INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
-            WHERE rd.layer_id = @layerId
-              AND rs.raster_data_id = ANY(@rasterIds)
-            GROUP BY rs.band_number
-            ORDER BY rs.band_number
-            """;
+        command.CommandText = ReadPersistedSourceRangeSql();
         AddParameter(command, "@layerId", source.LayerId);
         AddParameter(command, "@rasterIds", source.RasterIds);
 
