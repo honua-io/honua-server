@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Security.Claims;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Licensing.Domain;
@@ -25,7 +24,6 @@ namespace Honua.Server.Features.Admin;
 internal static partial class ScenePointCloudIngestEndpoints
 {
     private const string TagAdmin = "Admin";
-    private const string DecompressionErrorCode = "PCLOUD_DECOMPRESS";
     private const string TagScenes = "Scene Ingest";
 
     public static IEndpointRouteBuilder MapScenePointCloudIngestEndpoints(this IEndpointRouteBuilder endpoints)
@@ -172,16 +170,16 @@ internal static partial class ScenePointCloudIngestEndpoints
             RequiresAuth: requiresAuth ?? false,
             CreatedBy: context.User.Identity?.Name);
 
-        var preparation = new PointCloudPreparation(source, context.User, sourceEpsg, logger);
+        var tilingSource = new PointCloudTilingSource(source, context.User, sourceEpsg);
         if (!readsInJob)
         {
             try
             {
-                request = await PrepareForTilingAsync(context.RequestServices, request, preparation, cancellationToken).ConfigureAwait(false);
+                request = await tilingSource.PrepareAsync(context.RequestServices, request, cancellationToken).ConfigureAwait(false);
             }
             catch (PointCloudDecompressionException dex)
             {
-                ScenePointCloudIngestLog.IngestRejected(logger, DecompressionErrorCode, dex.Message);
+                ScenePointCloudIngestLog.IngestRejected(logger, PointCloudTilingSource.DecompressionErrorCode, dex.Message);
                 return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
                     $"Point-cloud decompression failed: {dex.Message}");
             }
@@ -197,7 +195,7 @@ internal static partial class ScenePointCloudIngestEndpoints
                 {
                     var scopedExecutor = services.GetRequiredService<PointCloudScenePublishExecutor>();
                     var jobRequest = readsInJob
-                        ? await ReadInJobAsync(services, request, preparation, ct).ConfigureAwait(false)
+                        ? await tilingSource.ReadInJobAsync(services, request, ct).ConfigureAwait(false)
                         : request;
                     var asyncOutcome = await scopedExecutor.IngestAsync(jobRequest, ct).ConfigureAwait(false);
                     return new SceneJobExecutionResult(
@@ -265,61 +263,6 @@ internal static partial class ScenePointCloudIngestEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
                 "Failed to ingest LAS point cloud.");
         }
-    }
-
-    private readonly record struct PointCloudPreparation(
-        SceneIngestSource Upload, ClaimsPrincipal User, string? SourceEpsg, ILogger Logger);
-
-    private static async Task<PointCloudSceneIngestRequest> ReadInJobAsync(
-        IServiceProvider services,
-        PointCloudSceneIngestRequest request,
-        PointCloudPreparation preparation,
-        CancellationToken cancellationToken)
-    {
-        var document = await preparation.Upload.ReadInJobAsync(services.GetRequiredService<SceneJobBudget>(), cancellationToken).ConfigureAwait(false);
-        try
-        {
-            return await PrepareForTilingAsync(services, request with { Source = document }, preparation, cancellationToken).ConfigureAwait(false);
-        }
-        catch (PointCloudDecompressionException dex)
-        {
-            throw new ValidationException($"{DecompressionErrorCode}: Point-cloud decompression failed: {dex.Message}");
-        }
-    }
-
-    // The managed reader cannot tile a compressed (LAZ/COPC) buffer or a projected source CRS, so the
-    // out-of-tree pcloud.translate worker turns those into uncompressed, geographic (EPSG:4979) LAS first.
-    // Without a registered decompressor the managed reader rejects them with the documented 400.
-    private static async Task<PointCloudSceneIngestRequest> PrepareForTilingAsync(
-        IServiceProvider services,
-        PointCloudSceneIngestRequest request,
-        PointCloudPreparation preparation,
-        CancellationToken cancellationToken)
-    {
-        var budget = services.GetRequiredService<SceneJobBudget>();
-        var isCompressed = PointCloudCompressionDetector.IsCompressed(request.Source);
-        if ((isCompressed || preparation.SourceEpsg is not null)
-            && services.GetService<IPointCloudDecompressorFactory>() is { } factory)
-        {
-            EnsureDecompressedSizeFits(budget, request.Source);
-            var decompressor = factory.Create(preparation.User);
-            ScenePointCloudIngestLog.DecompressionDispatched(preparation.Logger, isCompressed, preparation.SourceEpsg ?? "<none>");
-            var document = await budget.PrepareAsync(
-                token => decompressor.DecompressAsync(request.Source, preparation.SourceEpsg, token), cancellationToken).ConfigureAwait(false);
-
-            // The worker's EPSG:4979 output is longitude-first only when it reprojected; otherwise
-            // decompression is verbatim and the caller's axis-order hint still applies.
-            request = request with
-            {
-                Source = document,
-                SourceCrs = preparation.SourceEpsg is null ? request.SourceCrs : PointCloudSourceCrs.GeographicLonLat,
-            };
-        }
-
-        // Decompression can grow the source far past the size the request declared.
-        await budget.RenewAdmittedAsync(
-            new SceneJobSource(SceneSourceKind.PointCloud, request.Source.LongLength), cancellationToken).ConfigureAwait(false);
-        return request;
     }
 
     private static async Task<IResult> HandleDirectCopcIngestAsync(
@@ -513,16 +456,6 @@ internal static partial class ScenePointCloudIngestEndpoints
 
     // Decompression can grow the source far past its upload size, so the size the header declares is
     // checked before any worker is asked to produce it.
-    private static void EnsureDecompressedSizeFits(SceneJobBudget budget, byte[] document)
-    {
-        if (LasPublicHeader.TryProjectUncompressedBytes(document, out var projected)
-            && projected > (ulong)budget.MaxSourceBytes)
-        {
-            throw budget.RefuseSource(
-                SceneSourceKind.PointCloud, budget.MaxSourceBytes, (long)Math.Min(projected, long.MaxValue));
-        }
-    }
-
     private static string? NullIfBlank(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value;
 

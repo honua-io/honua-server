@@ -38,11 +38,7 @@ internal static class StagedUploadServiceCollectionExtensions
             provider.GetRequiredService<IOptions<StagedUploadOptions>>(),
             provider.GetRequiredService<IOptions<FileUploadSecurityOptions>>(),
             provider.GetService<ILeaseStore>()));
-        services.AddScoped<IStagedArtifactLeases>(provider => new StagedArtifactLeases(
-            provider.GetRequiredService<IStagedArtifactLeaseStore>(),
-            provider.GetRequiredService<IStagedContentStore>(),
-            provider.GetRequiredService<IOptions<StagedUploadOptions>>()));
-        services.AddSingleton<StagedArtifactHolds>();
+        services.AddStagedArtifactLeases();
         services.AddScoped(provider => new StagedUploadMaintenance(
             provider.GetRequiredService<IStagedUploadCleanupStore>(),
             provider.GetRequiredService<IStagedContentStore>(),
@@ -61,5 +57,14 @@ internal static class StagedUploadServiceCollectionExtensions
         }
 
         return services;
+    }
+
+    private static void AddStagedArtifactLeases(this IServiceCollection services)
+    {
+        services.AddScoped<IStagedArtifactLeases>(provider => new StagedArtifactLeases(
+            provider.GetRequiredService<IStagedArtifactLeaseStore>(),
+            provider.GetRequiredService<IStagedContentStore>(),
+            provider.GetRequiredService<IOptions<StagedUploadOptions>>()));
+        services.AddSingleton<StagedArtifactHolds>();
     }
 }
