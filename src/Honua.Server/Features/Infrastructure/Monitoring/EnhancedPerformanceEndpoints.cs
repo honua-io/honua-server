@@ -54,9 +54,9 @@ internal static partial class EnhancedPerformanceEndpoints
             .Produces<ResourceLeakResponse>(200)
             .Produces<ProblemDetails>(500);
 
-        // Wrap the Task<IResult> handler in a lambda so MapPost does not bind it as
-        // RequestDelegate and discard the returned IResult (ASP0016).
-        group.MapPost("/resources/scan-leaks", (HttpContext httpContext) => ScanForResourceLeaks(httpContext))
+        // Cast to Delegate so MapPost binds the route handler instead of RequestDelegate
+        // (which discards the returned IResult and triggers ASP0016).
+        group.MapPost("/resources/scan-leaks", (Delegate)ScanForResourceLeaks)
             .WithName("ScanForResourceLeaks")
             .WithSummary("Perform resource leak scan")
             .WithDescription("Triggers a manual scan for resource leaks")
