@@ -18,9 +18,13 @@ using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.Servic
 
 namespace Honua.ProviderSmoke.Tests;
 
+[CollectionDefinition("SqlServerVpceEnv", DisableParallelization = true)]
+public sealed class SqlServerVpceEnvFixtureGroup : ICollectionFixture<SqlServerProviderWebAppFixture>;
+
 [Trait("Provider", "SqlServer")]
 [Protocol(ProtocolNames.Wfs20)]
-public sealed class SqlServerWfsLayerFilterEditTests : IClassFixture<SqlServerProviderWebAppFixture>, IAsyncLifetime
+[Collection("SqlServerVpceEnv")]
+public sealed class SqlServerWfsLayerFilterEditTests : IAsyncLifetime
 {
     private const string ServiceName = "sqlwfs";
     private const string ResourceId = "res-sqlwfs";
@@ -179,49 +183,54 @@ public sealed class SqlServerWfsLayerFilterEditTests : IClassFixture<SqlServerPr
 
     private MetadataV2Graph BuildTwoLayerGraph(Guid connectionId)
     {
-        var fields = new[]
-        {
-            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false, SemanticRoles = ["id.primary"] },
-            new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry, Nullable = true, SemanticRoles = ["geometry.primary", "geometry"] },
-            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true },
-            new MetadataV2Field { Name = "tag", Type = MetadataV2FieldType.String, Nullable = true },
-        };
-        var spatial = new MetadataV2ObjectSpatial
-        {
-            SpatialReference = MetadataV2SpatialReference.Wgs84,
-            GeometryType = MetadataV2GeometryType.Point,
-            PrimaryGeometryField = "shape",
-        };
-        var options = new Dictionary<string, JsonElement>
-        {
-            ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("objectid"),
-            ["geometryColumn"] = JsonSerializer.SerializeToElement("shape"),
-        };
-        var serviceOptions = new Dictionary<string, JsonElement>
-        {
-            ["capabilities"] = JsonSerializer.SerializeToElement(Capabilities),
-        };
         var anonymous = new AccessPolicy { AllowAnonymous = true, AllowAnonymousWrite = true };
         var builder = new TestMetadataV2GraphBuilder();
         builder
             .AddConnection(connectionId.ToString(), "sqlwfs-conn", MetadataV2ConnectionType.Database, "sqlserver")
-            .AddResource(ResourceId, "sqlwfs_rows", MetadataV2ObjectType.FeatureDataset, fields: fields, accessPolicy: anonymous, spatial: spatial)
-            .AddStorageBinding(BindingId, ResourceId, $"dbo.{_tableName}", connectionId: connectionId.ToString(), storageLayerId: AlphaLayerId, options: options)
-            .AddService("svc-sqlwfs", ServiceName, route: "/wfs", protocols: MetadataV2ServiceProtocols.All, accessPolicy: anonymous, options: serviceOptions)
+            .AddResource(ResourceId, "sqlwfs_rows", MetadataV2ObjectType.FeatureDataset, fields: BuildFields(), accessPolicy: anonymous, spatial: BuildSpatial())
+            .AddStorageBinding(BindingId, ResourceId, $"dbo.{_tableName}", connectionId: connectionId.ToString(), storageLayerId: AlphaLayerId, options: BuildBindingOptions())
+            .AddService("svc-sqlwfs", ServiceName, route: "/wfs", protocols: MetadataV2ServiceProtocols.All, accessPolicy: anonymous, options: BuildServiceOptions())
             .AddPublication("pub-sqlwfs-alpha", serviceId: "svc-sqlwfs", resourceId: ResourceId, layerIndex: AlphaLayerId, storageBindingId: BindingId, serviceLocalId: AlphaLayerName, publicationType: MetadataV2LayerType.OgcCollection)
             .AddPublication("pub-sqlwfs-bravo", serviceId: "svc-sqlwfs", resourceId: ResourceId, layerIndex: BravoLayerId, storageBindingId: BindingId, serviceLocalId: BravoLayerName, publicationType: MetadataV2LayerType.OgcCollection);
 
-        var graph = builder.Build();
-        return graph with
-        {
-            Publications = [.. graph.Publications.Select(static layer => layer.Metadata.Id switch
-            {
-                "pub-sqlwfs-alpha" => layer with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "name = 'Alpha'" } },
-                "pub-sqlwfs-bravo" => layer with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "name = 'Bravo'" } },
-                _ => layer,
-            })],
-        };
+        return ApplyLayerFilters(builder.Build());
     }
+
+    private static MetadataV2Field[] BuildFields() =>
+    [
+        new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false, SemanticRoles = ["id.primary"] },
+        new MetadataV2Field { Name = "shape", Type = MetadataV2FieldType.Geometry, Nullable = true, SemanticRoles = ["geometry.primary", "geometry"] },
+        new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true },
+        new MetadataV2Field { Name = "tag", Type = MetadataV2FieldType.String, Nullable = true },
+    ];
+
+    private static MetadataV2ObjectSpatial BuildSpatial() => new()
+    {
+        SpatialReference = MetadataV2SpatialReference.Wgs84,
+        GeometryType = MetadataV2GeometryType.Point,
+        PrimaryGeometryField = "shape",
+    };
+
+    private static Dictionary<string, JsonElement> BuildBindingOptions() => new()
+    {
+        ["primaryKeyColumn"] = JsonSerializer.SerializeToElement("objectid"),
+        ["geometryColumn"] = JsonSerializer.SerializeToElement("shape"),
+    };
+
+    private static Dictionary<string, JsonElement> BuildServiceOptions() => new()
+    {
+        ["capabilities"] = JsonSerializer.SerializeToElement(Capabilities),
+    };
+
+    private static MetadataV2Graph ApplyLayerFilters(MetadataV2Graph graph) => graph with
+    {
+        Publications = [.. graph.Publications.Select(static layer => layer.Metadata.Id switch
+        {
+            "pub-sqlwfs-alpha" => layer with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "name = 'Alpha'" } },
+            "pub-sqlwfs-bravo" => layer with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "name = 'Bravo'" } },
+            _ => layer,
+        })],
+    };
 
     private async Task RegisterSecretConnectionAsync(Guid connectionId)
     {

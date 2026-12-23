@@ -496,24 +496,32 @@ public sealed partial class LiveStreamAuthorizationTests
         registry.AttachConsumer();
         await new LiveStreamAuthorizationFilter().InvokeAsync(EndpointFilterInvocationContext.Create(context), async _ =>
         {
-            var policies = context.Features.Get<LiveStreamPolicyRefreshFeature>()!;
-            var invalidationQueued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            policies.OnRefreshQueued = () => invalidationQueued.TrySetResult();
-            policies.SetRefresh(_ => Task.FromResult(PortalAudienceSnapshot.HasService(context, "svc")));
-            var admission = policies.RevalidateAsync!(static _ => Task.FromResult(true), CancellationToken.None);
-            await gated.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var invalidation = registry.RefreshAsync(null, CancellationToken.None);
-            await invalidationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            invalidation.IsCompleted.Should().BeFalse("invalidation must wait for the in-flight admission refresh");
-            gated.Calls.Should().Be(2, "invalidation must not start a second audience read before admission finishes");
-            gated.Resume.TrySetResult();
-            await Task.WhenAll(admission, invalidation);
-            gated.Overlapped.Should().BeFalse("admission and invalidation must never refresh the audience at the same time");
-            gated.Calls.Should().Be(3, "invalidation must run a fresh audience read after admission finishes");
-            PortalAudienceSnapshot.HasService(context, "svc").Should().BeFalse("the revoked audience from invalidation must remain in effect");
-            context.RequestAborted.IsCancellationRequested.Should().BeTrue("the revoked audience must terminate the stream");
+            await AssertSerializedAudienceRefreshAsync(context, registry, gated);
             return Results.Empty;
         });
+    }
+
+    private static async Task AssertSerializedAudienceRefreshAsync(
+        HttpContext context,
+        LiveStreamSecurityRegistry registry,
+        GatedAudience gated)
+    {
+        var policies = context.Features.Get<LiveStreamPolicyRefreshFeature>()!;
+        var invalidationQueued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        policies.OnRefreshQueued = () => invalidationQueued.TrySetResult();
+        policies.SetRefresh(_ => Task.FromResult(PortalAudienceSnapshot.HasService(context, "svc")));
+        var admission = policies.RevalidateAsync!(static _ => Task.FromResult(true), CancellationToken.None);
+        await gated.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var invalidation = registry.RefreshAsync(null, CancellationToken.None);
+        await invalidationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        invalidation.IsCompleted.Should().BeFalse("invalidation must wait for the in-flight admission refresh");
+        gated.Calls.Should().Be(2, "invalidation must not start a second audience read before admission finishes");
+        gated.Resume.TrySetResult();
+        await Task.WhenAll(admission, invalidation);
+        gated.Overlapped.Should().BeFalse("admission and invalidation must never refresh the audience at the same time");
+        gated.Calls.Should().Be(3, "invalidation must run a fresh audience read after admission finishes");
+        PortalAudienceSnapshot.HasService(context, "svc").Should().BeFalse("the revoked audience from invalidation must remain in effect");
+        context.RequestAborted.IsCancellationRequested.Should().BeTrue("the revoked audience must terminate the stream");
     }
 
     [UnitTest]

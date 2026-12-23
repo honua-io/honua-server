@@ -87,35 +87,11 @@ public sealed class FeatureServerLayerFilterEditTests : IAsyncLifetime
         {
             fixture.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Create", "Update", "Delete"]);
             var objectId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, StoredName);
-            await using (var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!))
-            await using (var command = connection.CreateCommand())
-            {
-                command.CommandText = "UPDATE features SET attributes = attributes || jsonb_build_object('description', 'bob') WHERE objectid = @objectId";
-                command.Parameters.AddWithValue("objectId", objectId);
-                (await command.ExecuteNonQueryAsync()).Should().Be(1);
-            }
+            await SetStoredDescriptionAsync(fixture, objectId, "bob");
             fixture.HideRowsThroughASiblingLayer();
 
-            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["edits"] = JsonSerializer.Serialize(new[]
-                {
-                    new
-                    {
-                        attributes = new Dictionary<string, object?> { ["name"] = StoredName, ["description"] = "alice" },
-                        geometry = new { x = -157.8, y = 21.3 },
-                    },
-                }),
-                ["upsert"] = "true",
-                ["upsertMatchingField"] = "name",
-                ["f"] = "json",
-            });
-            using var response = await fixture.Client.PostAsync(
-                string.Create(CultureInfo.InvariantCulture, $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/append"),
-                form);
-            var body = await response.Content.ReadAsStringAsync();
+            var body = await PostUpsertWithDescriptionAsync(fixture, "alice");
 
-            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
             ErrorCode(body).Should().BeNull(body);
             (await fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(2, body);
         }
@@ -123,6 +99,40 @@ public sealed class FeatureServerLayerFilterEditTests : IAsyncLifetime
         {
             await fixture.DisposeAsync();
         }
+    }
+
+    private static async Task SetStoredDescriptionAsync(WebAppFixture fixture, long objectId, string description)
+    {
+        await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE features SET attributes = attributes || jsonb_build_object('description', @description) WHERE objectid = @objectId";
+        command.Parameters.AddWithValue("description", description);
+        command.Parameters.AddWithValue("objectId", objectId);
+        (await command.ExecuteNonQueryAsync()).Should().Be(1);
+    }
+
+    private static async Task<string> PostUpsertWithDescriptionAsync(WebAppFixture fixture, string description)
+    {
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["edits"] = JsonSerializer.Serialize(new[]
+            {
+                new
+                {
+                    attributes = new Dictionary<string, object?> { ["name"] = StoredName, ["description"] = description },
+                    geometry = new { x = -157.8, y = 21.3 },
+                },
+            }),
+            ["upsert"] = "true",
+            ["upsertMatchingField"] = "name",
+            ["f"] = "json",
+        });
+        using var response = await fixture.Client.PostAsync(
+            string.Create(CultureInfo.InvariantCulture, $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/append"),
+            form);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return body;
     }
 
     private sealed class FixedRowLevelSecurityFilterSource(SqlFragment filter) : IRowLevelSecurityFilterSource

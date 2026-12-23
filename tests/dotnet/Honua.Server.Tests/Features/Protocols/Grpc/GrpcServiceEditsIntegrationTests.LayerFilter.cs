@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net.Http.Headers;
+using System.Text.Json;
 using FluentAssertions;
 using Grpc.Core;
 using Grpc.Net.Client;
@@ -80,85 +82,190 @@ public sealed partial class GrpcServiceEditsIntegrationTests
         (await act.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
     }
 
-    [IntegrationTheory]
-    [InlineData("other-owner", false, StatusCode.PermissionDenied)]
-    [InlineData("editor-user", false, StatusCode.NotFound)]
-    [InlineData("editor-user", true, StatusCode.NotFound)]
+    [IntegrationTest]
     [Endpoint("POST /geospatial.v1.FeatureService/DeleteAttachment")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DeleteAttachment")]
-    public async Task DeleteAttachment_WithOwnerPolicyAndTwoLayers_ChecksOwnerUnderEditedLayerFilter(
-        string rowOwner,
-        bool hiddenByTestLayer,
-        StatusCode expectedStatus)
+    public async Task DeleteAttachment_OfAnotherOwnersRowHiddenOnlyBySibling_IsDeniedByOwnerPolicy()
     {
-        var fixture = new WebAppFixture()
-            .WithTestLicense(HonuaEdition.Pro)
-            .OverrideConfiguration(new Dictionary<string, string?>
+        var harness = await CreateOwnerAttachmentHarnessAsync("other-owner", HideSiblingLayer);
+        try
+        {
+            var act = async () => await harness.Client.DeleteAttachmentAsync(harness.DeleteRequest, harness.EditorHeaders);
+
+            var error = (await act.Should().ThrowAsync<RpcException>()).Which;
+            error.StatusCode.Should().Be(StatusCode.PermissionDenied);
+            error.Status.Detail.Should().Contain("Attachment edit not permitted");
+            (await CountAttachmentsAsync(harness.Fixture, harness.AttachmentId)).Should().Be(1L);
+        }
+        finally
+        {
+            await harness.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/DeleteAttachment")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DeleteAttachment")]
+    public async Task DeleteAttachment_OfOwnedRowHiddenOnlyBySibling_DeletesSeededAttachment()
+    {
+        var harness = await CreateOwnerAttachmentHarnessAsync("editor-user", HideSiblingLayer);
+        try
+        {
+            var response = await harness.Client.DeleteAttachmentAsync(harness.DeleteRequest, harness.EditorHeaders);
+
+            response.AttachmentId.Should().Be(harness.AttachmentId);
+            (await CountAttachmentsAsync(harness.Fixture, harness.AttachmentId)).Should().Be(0L);
+        }
+        finally
+        {
+            await harness.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /geospatial.v1.FeatureService/DeleteAttachment")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DeleteAttachment")]
+    public async Task DeleteAttachment_OfOwnedRowHiddenByTestLayer_IsNotFound()
+    {
+        var harness = await CreateOwnerAttachmentHarnessAsync("editor-user", HideTestLayer);
+        try
+        {
+            var act = async () => await harness.Client.DeleteAttachmentAsync(harness.DeleteRequest, harness.EditorHeaders);
+
+            (await act.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.NotFound);
+            (await CountAttachmentsAsync(harness.Fixture, harness.AttachmentId)).Should().Be(1L);
+        }
+        finally
+        {
+            await harness.DisposeAsync();
+        }
+    }
+
+    private static void HideSiblingLayer(WebAppFixture fixture) => fixture.HideRowsThroughASiblingLayer();
+
+    private static void HideTestLayer(WebAppFixture fixture) => fixture.HideRowsThroughTheTestLayer();
+
+    private sealed record OwnerAttachmentTarget(long ObjectId, long AttachmentId);
+
+    private sealed class OwnerAttachmentHarness(
+        WebAppFixture fixture,
+        GrpcChannel channel,
+        OwnerAttachmentTarget target) : IAsyncDisposable
+    {
+        public WebAppFixture Fixture => fixture;
+        public Proto.FeatureService.FeatureServiceClient Client { get; } = new(channel);
+        public long AttachmentId => target.AttachmentId;
+
+        public Metadata EditorHeaders
+        {
+            get
             {
-                ["Rbac:DataEditorRoles:0"] = "data-editor",
-            })
-            .ConfigureServices(services =>
-            {
-                services.AddAuthentication(options =>
+                var headers = new Metadata
                 {
-                    options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = TestAuthHandler.SchemeName;
-                    options.DefaultScheme = TestAuthHandler.SchemeName;
-                }).AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
-            });
+                    { TestAuthHandler.UserHeader, "editor-user" },
+                    { TestAuthHandler.SubjectHeader, "editor-user" },
+                    { TestAuthHandler.RolesHeader, "data-editor" },
+                };
+                if (fixture.CurrentSchema is not null)
+                {
+                    headers.Add("X-Honua-Test-Schema", fixture.CurrentSchema);
+                }
+
+                return headers;
+            }
+        }
+
+        public Proto.DeleteAttachmentRequest DeleteRequest => new()
+        {
+            Parent = new Proto.AttachmentParent
+            {
+                ServiceId = WebAppFixture.TestServiceId,
+                LayerId = WebAppFixture.TestLayerId,
+                ObjectId = target.ObjectId,
+            },
+            AttachmentId = target.AttachmentId,
+            IdempotencyKey = "owner-layer-filter-check",
+        };
+
+        public async ValueTask DisposeAsync()
+        {
+            channel.Dispose();
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static async Task<OwnerAttachmentHarness> CreateOwnerAttachmentHarnessAsync(
+        string rowOwner,
+        Action<WebAppFixture> configureLayerFilter)
+    {
+        var fixture = CreateEditorAuthFixture();
         await fixture.InitializeAsync();
         try
         {
             fixture.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Query", "Create", "Update", "Delete"]);
+            var objectId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, rowOwner);
+            var attachmentId = await SeedAttachmentAsync(fixture, objectId);
             await fixture.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, static resource => resource with
             {
                 OwnerEditPolicy = new MetadataV2OwnerEditPolicy { Enabled = true, OwnerField = "name" },
                 Editing = new MetadataV2ObjectEditing { CanModify = true, SupportsAttachments = true },
             });
-            var objectId = await fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, rowOwner);
-            if (hiddenByTestLayer)
-            {
-                fixture.HideRowsThroughTheTestLayer();
-            }
-            else
-            {
-                fixture.HideRowsThroughASiblingLayer();
-            }
-
-            using var channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
+            configureLayerFilter(fixture);
+            var channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
             {
                 HttpHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, fixture.CreateHandler()),
             });
-            var client = new Proto.FeatureService.FeatureServiceClient(channel);
-            var headers = new Metadata
-            {
-                { TestAuthHandler.UserHeader, "editor-user" },
-                { TestAuthHandler.SubjectHeader, "editor-user" },
-                { TestAuthHandler.RolesHeader, "data-editor" },
-            };
-            if (fixture.CurrentSchema is not null)
-            {
-                headers.Add("X-Honua-Test-Schema", fixture.CurrentSchema);
-            }
-
-            var act = async () => await client.DeleteAttachmentAsync(new Proto.DeleteAttachmentRequest
-            {
-                Parent = new Proto.AttachmentParent
-                {
-                    ServiceId = WebAppFixture.TestServiceId,
-                    LayerId = WebAppFixture.TestLayerId,
-                    ObjectId = objectId,
-                },
-                AttachmentId = 99999,
-                IdempotencyKey = "owner-layer-filter-check",
-            }, headers);
-
-            (await act.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(expectedStatus);
+            return new OwnerAttachmentHarness(fixture, channel, new OwnerAttachmentTarget(objectId, attachmentId));
         }
-        finally
+        catch
         {
             await fixture.DisposeAsync();
+            throw;
         }
+    }
+
+    private static WebAppFixture CreateEditorAuthFixture()
+        => new WebAppFixture()
+            .WithTestLicense(HonuaEdition.Pro)
+            .OverrideConfiguration(new Dictionary<string, string?> { ["Rbac:DataEditorRoles:0"] = "data-editor" })
+            .ConfigureServices(static services =>
+            {
+                services.AddAuthentication(static options =>
+                {
+                    options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName;
+                    options.DefaultChallengeScheme = TestAuthHandler.SchemeName;
+                    options.DefaultScheme = TestAuthHandler.SchemeName;
+                }).AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, static _ => { });
+            });
+
+    private static async Task<long> SeedAttachmentAsync(WebAppFixture fixture, long objectId)
+    {
+        using var file = new ByteArrayContent("owner check"u8.ToArray());
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+        using var form = new MultipartFormDataContent { { file, "attachment", "owner-check.pdf" } };
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/{objectId}/addAttachment")
+        {
+            Content = form,
+        };
+        request.Headers.Add(TestAuthHandler.UserHeader, "seeder");
+        request.Headers.Add(TestAuthHandler.SubjectHeader, "seeder");
+        request.Headers.Add(TestAuthHandler.RolesHeader, "admin");
+        using var response = await fixture.Client.SendAsync(request);
+        response.BeSuccessful();
+        var body = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.GetProperty("addAttachmentResult").GetProperty("objectId").GetInt64();
+    }
+
+    private static async Task<long> CountAttachmentsAsync(WebAppFixture fixture, long attachmentId)
+    {
+        await using var connection = await fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM honua.attachments WHERE id = @id";
+        command.Parameters.AddWithValue("id", attachmentId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private async Task<Proto.ListAttachmentsRequest> ListStoredRowAttachmentsAsync()

@@ -84,8 +84,7 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, MonitorStop.Token);
         deadline.CancelAfter(_checkBudget);
-        var callerStopped = false;
-        bool authorized;
+        var authorized = false;
         var entered = false;
         try
         {
@@ -96,13 +95,8 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
                 return;
             }
             authorized = await IsStillAuthorizedAsync(pendingPolicy, deadline.Token).ConfigureAwait(false);
-            callerStopped = MonitorStop.IsCancellationRequested || cancellationToken.IsCancellationRequested;
-            if (!authorized && !callerStopped)
-            {
-                Volatile.Write(ref _refreshDenied, 1);
-            }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || MonitorStop.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsCallerStopped(cancellationToken))
         {
             // A stopped caller or a finished stream is no verdict; only the check's own deadline denies.
             return;
@@ -110,14 +104,13 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             authorized = false;
-            callerStopped = MonitorStop.IsCancellationRequested || cancellationToken.IsCancellationRequested;
-            if (!callerStopped)
-            {
-                Volatile.Write(ref _refreshDenied, 1);
-            }
         }
         finally
         {
+            if (!authorized && !IsCallerStopped(cancellationToken))
+            {
+                Volatile.Write(ref _refreshDenied, 1);
+            }
             if (entered)
             {
                 _admissionGate.Release();
@@ -125,11 +118,14 @@ internal sealed class LiveStreamAuthorizationSession : IDisposable
         }
 
         // Reauthentication reports a cancelled check as a failure; a stopped caller is still no verdict.
-        if (!authorized && !callerStopped)
+        if (!authorized && !IsCallerStopped(cancellationToken))
         {
             await EndAuthorizationAsync().ConfigureAwait(false);
         }
     }
+
+    private bool IsCallerStopped(CancellationToken cancellationToken)
+        => MonitorStop.IsCancellationRequested || cancellationToken.IsCancellationRequested;
 
     private async Task WaitForAdmissionGateAsync(CancellationToken cancellationToken)
     {
