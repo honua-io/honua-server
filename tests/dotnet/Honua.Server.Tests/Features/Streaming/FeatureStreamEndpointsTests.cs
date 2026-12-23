@@ -809,24 +809,7 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
             cts.Token);
 
         // Drain handshake plus the exact replayed event to confirm replayCursor reached stored.Cursor.
-        var sawReplayedEvent = false;
-        while (!sawReplayedEvent)
-        {
-            cts.Token.ThrowIfCancellationRequested();
-            var frame = await ReceiveWebSocketJsonAsync(ws, cts.Token);
-            if (frame.GetProperty("type").GetString() != "feature-change")
-            {
-                continue;
-            }
-
-            if (frame.TryGetProperty("cursor", out var cursorProp) &&
-                cursorProp.GetInt64() == stored.Cursor &&
-                frame.TryGetProperty("serviceId", out var svc) &&
-                svc.GetString() == serviceId)
-            {
-                sawReplayedEvent = true;
-            }
-        }
+        await WaitForWebSocketCursorAsync(ws, stored.Cursor, serviceId, unexpectedEventId: null, cts.Token);
 
         // Locate the session we connected with so we can stage a synthetic broadcast.
         await WaitForSessionAsync(sessionManager, clientLabel, cts.Token);
@@ -863,34 +846,45 @@ public sealed partial class FeatureStreamEndpointsTests : IClassFixture<FeatureS
             RequestId = $"req-fence-probe-{Guid.NewGuid():N}"
         });
 
-        var sawStale = false;
-        var sawProbe = false;
-        while (!sawProbe)
+        var sawStale = await WaitForWebSocketCursorAsync(ws, probe.Cursor, serviceId, staleEventId, cts.Token);
+        sawStale.Should().BeFalse(
+            "the default-subscription cursor fence must drop queued frames whose cursor is at or below replayCursor");
+
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "test done", CancellationToken.None);
+    }
+
+    private static async Task<bool> WaitForWebSocketCursorAsync(
+        WebSocket webSocket,
+        long targetCursor,
+        string serviceId,
+        string? unexpectedEventId,
+        CancellationToken cancellationToken)
+    {
+        var sawUnexpected = false;
+        while (true)
         {
-            cts.Token.ThrowIfCancellationRequested();
-            var frame = await ReceiveWebSocketJsonAsync(ws, cts.Token);
+            cancellationToken.ThrowIfCancellationRequested();
+            var frame = await ReceiveWebSocketJsonAsync(webSocket, cancellationToken);
             if (frame.GetProperty("type").GetString() != "feature-change")
             {
                 continue;
             }
 
-            if (frame.TryGetProperty("eventId", out var eventIdProp) &&
-                eventIdProp.GetString() == staleEventId)
+            if (unexpectedEventId is not null &&
+                frame.TryGetProperty("eventId", out var eventIdProp) &&
+                eventIdProp.GetString() == unexpectedEventId)
             {
-                sawStale = true;
+                sawUnexpected = true;
             }
 
             if (frame.TryGetProperty("cursor", out var cursorProp) &&
-                cursorProp.GetInt64() == probe.Cursor)
+                cursorProp.GetInt64() == targetCursor &&
+                frame.TryGetProperty("serviceId", out var svc) &&
+                svc.GetString() == serviceId)
             {
-                sawProbe = true;
+                return sawUnexpected;
             }
         }
-
-        sawStale.Should().BeFalse(
-            "the default-subscription cursor fence must drop queued frames whose cursor is at or below replayCursor");
-
-        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "test done", CancellationToken.None);
     }
 
     // Durable cross-node polling snapshots active control subscriptions and replays
