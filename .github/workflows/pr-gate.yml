@@ -497,6 +497,7 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Plan server test producer
+        id: server-producer-plan
         if: (env.REVIEW_FIRST_MODE != 'enforce' || github.event_name != 'pull_request' || github.run_attempt > 1) && steps.docs-only.outputs.docs_only != 'true' && steps.generated-only.outputs.generated_only != 'true'
         env:
           CAP: ${{ env.AFFECTED_SHARDS_CAP }}
@@ -507,6 +508,7 @@ jobs:
           python3 scripts/ci/compute-affected-shards.py --cap "${CAP}" --time-budget --annotate-resources --json "artifacts/pr-gate/server-producer-shards.json"
           python3 scripts/ci/managed-test-build.py projects --lane pr-shards --matrix-file "artifacts/pr-gate/server-producer-shards.json" --output "artifacts/pr-gate/server-projects.json"
           python3 scripts/ci/partition-managed-producer.py server-projects --projects-file "artifacts/pr-gate/server-projects.json" --output "artifacts/pr-gate/server-projects.json"
+          echo "shards-consume-server-tests=$(jq 'length > 0' artifacts/pr-gate/server-projects.json)" >> "${GITHUB_OUTPUT}"
           python3 -c 'import json; from pathlib import Path; path = Path("artifacts/pr-gate/server-projects.json"); projects = json.loads(path.read_text() or "[]"); server = "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj"; projects = projects if server in projects else projects + [server]; path.write_text(json.dumps(projects) + "\n")'
 
       # Compile even when no selected shard consumes Server.Tests: this retains
@@ -529,6 +531,8 @@ jobs:
           mode: publish
           projects-file: artifacts/pr-gate/server-projects.json
           enabled: ${{ vars.HONUA_MANAGED_TEST_ARTIFACTS != 'false' && 'true' || 'false' }}
+          # The shards refuse to rebuild a missing output, and rerunning them never repeats a green producer.
+          require-restore: ${{ steps.server-producer-plan.outputs.shards-consume-server-tests }}
 
       - name: Revalidate exact-head review before success
         if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt > 1

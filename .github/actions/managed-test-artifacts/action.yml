@@ -23,7 +23,7 @@ inputs:
     description: Optional JSON array of project paths whose consumers run on the same build host
     default: ''
   require-restore:
-    description: Fail fast when a remote consume fetch fails after retries instead of silently rebuilding
+    description: Fail when an output cannot be published, or restored after retries, instead of leaving it to a silent rebuild
     default: 'false'
 outputs:
   restored-projects-file:
@@ -91,7 +91,7 @@ runs:
                {data: 'Transport', header: true}, {data: 'Artifact ID', header: true}, {data: 'Reason', header: true}],
               ...receipt.projects.map(p => [p.project, p.status, p.transport || '', String(p.artifactId || ''), p.reason || ''])
             ]).write();
-          if (result.fetchFailures?.length) {
-            const summary = result.fetchFailures.map(p => `${p.project} (${p.reason}, attempts=${p.attempts ?? 1}): ${p.detail || ''}`).join('; ');
-            core.setFailed(`Setup failure: prebuilt test output fetch failed after retries: ${summary}`);
+          if (result.failures?.length) {
+            const summary = result.failures.map(p => `${p.project} (${p.reason}, attempts=${p.attempts ?? 1}): ${p.detail || ''}`).join('; ');
+            core.setFailed(`Setup failure: prebuilt test output ${process.env.HONUA_MANAGED_MODE} failed: ${summary}`);
           }
