@@ -334,24 +334,7 @@ if [[ "$PROFILE" != "default" ]]; then
     backup_tmp="$(mktemp)"
     cp "$TEST_PARAMS_FILE" "$backup_tmp" || { rm -f "$backup_tmp"; exit 1; }
     TEST_PARAMS_BACKUP="$backup_tmp"
-    python3 - "$TEST_PARAMS_FILE" "$PROFILE" <<'PY'
-import re, sys
-from pathlib import Path
-from xml.sax.saxutils import escape
-
-path = Path(sys.argv[1])
-profile = escape(sys.argv[2])
-text = path.read_text(encoding="utf-8")
-updated, count = re.subn(
-    r"<parsers:profile>.*?</parsers:profile>",
-    lambda _: f"<parsers:profile>{profile}</parsers:profile>",
-    text,
-    flags=re.DOTALL,
-)
-if count == 0:
-    raise SystemExit(f"Missing <parsers:profile> element in {path}")
-path.write_text(updated, encoding="utf-8")
-PY
+    python3 "$(dirname "${BASH_SOURCE[0]}")/lib/update_test_params_profile.py" "$TEST_PARAMS_FILE" "$PROFILE"
 fi
 
 # Run CITE tests

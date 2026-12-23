@@ -36,61 +36,50 @@ def load_yaml(rel_path: str) -> dict:
 
 
 class DeliveryComposeHardeningTests(unittest.TestCase):
-    def test_collect_evidence_requires_non_empty_server_gates_and_evidence(self) -> None:
+    def _collect_evidence_criteria(
+        self,
+        base: Path,
+        registry: dict,
+        extra_args: list[str],
+    ) -> dict[str, str]:
         script = ROOT / "scripts/release/collect-evidence.sh"
+        reg_file = base / "reg.json"
+        out = base / "out.json"
+        reg_file.write_text(json.dumps(registry), encoding="utf-8")
+        res = subprocess.run(
+            [str(script), "--registry", str(reg_file), *extra_args, "--output", str(out)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        data = json.loads(out.read_text(encoding="utf-8"))
+        return {c["id"]: c["conclusion"] for c in data["releaseLaneCriteria"]}
+
+    def test_collect_evidence_requires_non_empty_server_gates_and_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            out = base / "out.json"
-            empty_reg = base / "empty-reg.json"
-            empty_reg.write_text(json.dumps({"integration": [], "sdk": [], "repositoryLanes": []}), encoding="utf-8")
-            res = subprocess.run([str(script), "--registry", str(empty_reg), "--output", str(out)], capture_output=True, text=True)
-            self.assertEqual(res.returncode, 0, res.stderr)
-            criteria = {c["id"]: c["conclusion"] for c in json.loads(out.read_text(encoding="utf-8"))["releaseLaneCriteria"]}
-            self.assertEqual(criteria["release-candidate-image-compatibility"], "missing")
-            self.assertEqual(criteria["release-evidence-pack"], "missing")
-
-            missing_reg = base / "missing-reg.json"
-            missing_reg.write_text(
-                json.dumps(
-                    {
-                        "integration": [{"id": "server-core", "name": "Core", "owningRepo": "honua-server", "requirement": "Core"}],
-                        "sdk": [{"id": "sdk-py", "name": "Py", "owningRepo": "honua-sdk-python", "requirement": "SDK"}],
-                        "repositoryLanes": [],
-                    }
-                ),
-                encoding="utf-8",
+            empty_criteria = self._collect_evidence_criteria(
+                base,
+                {"integration": [], "sdk": [], "repositoryLanes": []},
+                [],
             )
+            self.assertEqual(empty_criteria["release-candidate-image-compatibility"], "missing")
+            self.assertEqual(empty_criteria["release-evidence-pack"], "missing")
+
+            registry = {
+                "integration": [{"id": "server-core", "name": "Core", "owningRepo": "honua-server", "requirement": "Core"}],
+                "sdk": [{"id": "sdk-py", "name": "Py", "owningRepo": "honua-sdk-python", "requirement": "SDK"}],
+                "repositoryLanes": [],
+            }
             int_ok = base / "int.ndjson"
             int_ok.write_text(json.dumps({"id": "server-core", "conclusion": "success"}) + "\n", encoding="utf-8")
-            res = subprocess.run(
-                [str(script), "--registry", str(missing_reg), "--integration", str(int_ok), "--output", str(out)],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(res.returncode, 0, res.stderr)
-            criteria = {c["id"]: c["conclusion"] for c in json.loads(out.read_text(encoding="utf-8"))["releaseLaneCriteria"]}
-            self.assertEqual(criteria["release-evidence-pack"], "missing")
+            missing_sdk = self._collect_evidence_criteria(base, registry, ["--integration", str(int_ok)])
+            self.assertEqual(missing_sdk["release-evidence-pack"], "missing")
 
             sdk_ok = base / "sdk.ndjson"
             sdk_ok.write_text(json.dumps({"id": "sdk-py", "conclusion": "success"}) + "\n", encoding="utf-8")
-            res = subprocess.run(
-                [
-                    str(script),
-                    "--registry",
-                    str(missing_reg),
-                    "--integration",
-                    str(int_ok),
-                    "--sdk",
-                    str(sdk_ok),
-                    "--output",
-                    str(out),
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(res.returncode, 0, res.stderr)
-            criteria = {c["id"]: c["conclusion"] for c in json.loads(out.read_text(encoding="utf-8"))["releaseLaneCriteria"]}
-            self.assertEqual(criteria["release-evidence-pack"], "success")
+            complete = self._collect_evidence_criteria(base, registry, ["--integration", str(int_ok), "--sdk", str(sdk_ok)])
+            self.assertEqual(complete["release-evidence-pack"], "success")
 
     def test_build_release_manifest_rejects_test_off_trunk_tags(self) -> None:
         script = ROOT / "scripts/release/build-release-manifest.sh"
@@ -318,12 +307,13 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
                 "contractsPassed": 1,
             },
         }
-        mod.verify(ok_report, transport="rest", base_url=base_url, sdk_source=source)
+        target = mod.McpVerificationTarget(transport="rest", base_url=base_url, sdk_source=source)
+        mod.verify(ok_report, target)
         for bad_skip in (99, 9, -1, True, "2"):
             report = json.loads(json.dumps(ok_report))
             report["summary"]["contractsSkipped"] = bad_skip
             with self.subTest(bad_skip=bad_skip), self.assertRaises(ValueError):
-                mod.verify(report, transport="rest", base_url=base_url, sdk_source=source)
+                mod.verify(report, target)
 
     def test_post_apply_validation_invokes_platform_defaults(self) -> None:
         text = (ROOT / "scripts/cloud/run-cloud-post-apply-validation.sh").read_text(encoding="utf-8")
@@ -334,12 +324,18 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
         self.assertIn('timeout "$CITE_TIMEOUT" $COMPOSE_CMD -f "$CITE_COMPOSE_FILE" --profile test up', text)
 
     def test_cite_runners_restore_test_params_xml_and_avoid_unescaped_sed(self) -> None:
+        helper = ROOT / "scripts/conformance/cite/lib/update_test_params_profile.py"
         for rel in ("scripts/conformance/cite/run-cite-tests.sh", "scripts/conformance/cite/run-cite-tiles-tests.sh"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertNotIn("sed -i", text)
             self.assertIn("TEST_PARAMS_BACKUP", text)
             self.assertIn('backup_tmp="$(mktemp)"', text)
-            self.assertIn("xml.sax.saxutils import escape", text)
+            self.assertIn("lib/update_test_params_profile.py", text)
+        with tempfile.TemporaryDirectory() as tmp:
+            xml = Path(tmp) / "test-params.xml"
+            xml.write_text("<values><parsers:profile>default</parsers:profile></values>\n", encoding="utf-8")
+            subprocess.run(["python3", str(helper), str(xml), "a&b<c>"], check=True)
+            self.assertIn("<parsers:profile>a&amp;b&lt;c&gt;</parsers:profile>", xml.read_text(encoding="utf-8"))
 
     def test_package_quickstart_preserves_dotted_version_suffix(self) -> None:
         text = (ROOT / "scripts/docker/package_quickstart.py").read_text(encoding="utf-8")

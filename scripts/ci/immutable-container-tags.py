@@ -31,39 +31,38 @@ def inspect(reference):
     return digest
 
 
+def _is_attestation_entry(entry):
+    if not isinstance(entry, dict):
+        return False
+    annotations = entry.get('annotations') or {}
+    if isinstance(annotations, dict) and annotations.get('vnd.docker.reference.type') == 'attestation-manifest':
+        return True
+    platform = entry.get('platform')
+    return isinstance(platform, dict) and platform.get('os') == 'unknown' and platform.get('architecture') == 'unknown'
+
+
+def _collect_image_labels(value, label, found):
+    if isinstance(value, dict):
+        if _is_attestation_entry(value):
+            return
+        for key, child in value.items():
+            if key.lower() == 'unknown/unknown' or _is_attestation_entry(child):
+                continue
+            if key.lower() == 'config' and isinstance(child, dict):
+                labels = child.get('Labels') or child.get('labels') or {}
+                found.add(labels.get(label))
+            else:
+                _collect_image_labels(child, label, found)
+    elif isinstance(value, list):
+        for child in value:
+            _collect_image_labels(child, label, found)
+
+
 def image_labels(reference, label):
     result = subprocess.run(['docker', 'buildx', 'imagetools', 'inspect', reference,
                              '--format', '{{json .Image}}'], capture_output=True, text=True, check=True)
     found = set()
-
-    def is_attestation(entry):
-        if not isinstance(entry, dict):
-            return False
-        annotations = entry.get('annotations') or {}
-        if isinstance(annotations, dict) and annotations.get('vnd.docker.reference.type') == 'attestation-manifest':
-            return True
-        platform = entry.get('platform')
-        if isinstance(platform, dict) and platform.get('os') == 'unknown' and platform.get('architecture') == 'unknown':
-            return True
-        return False
-
-    def visit(value):
-        if isinstance(value, dict):
-            if is_attestation(value):
-                return
-            for key, child in value.items():
-                if key.lower() == 'unknown/unknown' or is_attestation(child):
-                    continue
-                if key.lower() == 'config' and isinstance(child, dict):
-                    labels = child.get('Labels') or child.get('labels') or {}
-                    found.add(labels.get(label))
-                else:
-                    visit(child)
-        elif isinstance(value, list):
-            for child in value:
-                visit(child)
-
-    visit(json.loads(result.stdout))
+    _collect_image_labels(json.loads(result.stdout), label, found)
     return found
 
 
