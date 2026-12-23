@@ -28,8 +28,6 @@ internal sealed class AwsOpsHeartbeatPublisher(IAmazonCloudWatch client) : IOpsH
     {
         ArgumentNullException.ThrowIfNull(metrics);
 
-        var timestamp = DateTime.UtcNow;
-        var dimensions = BuildDimensions(stackName);
         var envelope = new MetricEnvelope(BuildDimensions(stackName), DateTime.UtcNow);
         var datums = new List<MetricDatum>(MaxDatumsPerRequest);
         AppendReadinessDatums(datums, metrics, envelope);

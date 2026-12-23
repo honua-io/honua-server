@@ -4,6 +4,7 @@
 using System.ComponentModel.DataAnnotations;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Infrastructure.Monitoring;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.ControlPlane.Remediation;
@@ -77,6 +78,8 @@ internal sealed record AutoRemediationBudgetRequest
     public required int MaxPerTarget { get; init; }
 
     public required int MaxPerWindow { get; init; }
+
+    public bool ResetTargetAttemptsPerWindow { get; init; }
 }
 
 internal sealed record AutoRemediationAuditEntry
@@ -98,22 +101,25 @@ internal sealed record AutoRemediationAuditEntry
 
 internal sealed class AutoRemediationBudgetTracker
 {
+    private const int MaxCompletedSnapshots = 4096;
+    private static readonly TimeSpan LifetimeRetention = TimeSpan.FromHours(24);
+
     private readonly Lock _gate = new();
-    private readonly HashSet<string> _completedSnapshots = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _targetAttempts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset> _completedSnapshots = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TargetAttemptState> _targetAttempts = new(StringComparer.Ordinal);
     private readonly Queue<DateTimeOffset> _windowActions = new();
 
     public string? CheckBudget(AutoRemediationBudgetRequest request)
     {
         lock (_gate)
         {
-            PruneWindow(request.Now - request.Window);
-            if (_completedSnapshots.Contains(request.SnapshotKey))
+            Prune(request);
+            if (_completedSnapshots.ContainsKey(request.SnapshotKey))
             {
                 return "already-acted-for-snapshot";
             }
 
-            if (_targetAttempts.GetValueOrDefault(request.TargetId) >= request.MaxPerTarget)
+            if (CountTargetAttempts(request) >= request.MaxPerTarget)
             {
                 return "target-retry-limit-reached";
             }
@@ -126,25 +132,91 @@ internal sealed class AutoRemediationBudgetTracker
     {
         lock (_gate)
         {
-            PruneWindow(request.Now - request.Window);
-            _completedSnapshots.Add(request.SnapshotKey);
-            var attempts = _targetAttempts.GetValueOrDefault(request.TargetId) + 1;
-            _targetAttempts[request.TargetId] = attempts;
-            _windowActions.Enqueue(request.Now);
-            return attempts;
+            Prune(request);
+            TrackCompletedSnapshot(request.SnapshotKey, request.Now);
+            return RecordAttemptUnlocked(request);
         }
     }
 
-    private void PruneWindow(DateTimeOffset cutoff)
+    public int RecordFailure(AutoRemediationBudgetRequest request)
     {
-        while (_windowActions.Count > 0 && _windowActions.Peek() <= cutoff)
+        lock (_gate)
+        {
+            Prune(request);
+            return RecordAttemptUnlocked(request);
+        }
+    }
+
+    private int RecordAttemptUnlocked(AutoRemediationBudgetRequest request)
+    {
+        if (!_targetAttempts.TryGetValue(request.TargetId, out var state))
+        {
+            state = new TargetAttemptState();
+            _targetAttempts[request.TargetId] = state;
+        }
+
+        state.Timestamps.Enqueue(request.Now);
+        state.LastAttemptAt = request.Now;
+        _windowActions.Enqueue(request.Now);
+        return state.Timestamps.Count;
+    }
+
+    private int CountTargetAttempts(AutoRemediationBudgetRequest request)
+        => _targetAttempts.TryGetValue(request.TargetId, out var state) ? state.Timestamps.Count : 0;
+
+    private void TrackCompletedSnapshot(string snapshotKey, DateTimeOffset now)
+    {
+        if (!_completedSnapshots.ContainsKey(snapshotKey) && _completedSnapshots.Count >= MaxCompletedSnapshots)
+        {
+            var oldest = _completedSnapshots.MinBy(static pair => pair.Value);
+            _completedSnapshots.Remove(oldest.Key);
+        }
+
+        _completedSnapshots[snapshotKey] = now;
+    }
+
+    private void Prune(AutoRemediationBudgetRequest request)
+    {
+        var windowCutoff = request.Now - request.Window;
+        var retentionCutoff = request.Now - (request.ResetTargetAttemptsPerWindow
+            ? request.Window
+            : MaxSpan(request.Window, LifetimeRetention));
+
+        while (_windowActions.Count > 0 && _windowActions.Peek() <= windowCutoff)
         {
             _windowActions.Dequeue();
         }
+
+        foreach (var key in _completedSnapshots.Where(pair => pair.Value <= retentionCutoff).Select(static pair => pair.Key).ToArray())
+        {
+            _completedSnapshots.Remove(key);
+        }
+
+        var targetCutoff = request.ResetTargetAttemptsPerWindow ? windowCutoff : retentionCutoff;
+        foreach (var (targetId, state) in _targetAttempts.ToArray())
+        {
+            while (state.Timestamps.Count > 0 && state.Timestamps.Peek() <= targetCutoff)
+            {
+                state.Timestamps.Dequeue();
+            }
+
+            if (state.Timestamps.Count == 0 || state.LastAttemptAt <= retentionCutoff)
+            {
+                _targetAttempts.Remove(targetId);
+            }
+        }
+    }
+
+    private static TimeSpan MaxSpan(TimeSpan left, TimeSpan right) => left >= right ? left : right;
+
+    private sealed class TargetAttemptState
+    {
+        public Queue<DateTimeOffset> Timestamps { get; } = new();
+        public DateTimeOffset LastAttemptAt { get; set; }
     }
 }
 
-internal sealed class AutoRemediationGuard(
+internal sealed partial class AutoRemediationGuard(
     IOptionsMonitor<AutoRemediationCandidateOptions> candidateOptions,
     IOptionsMonitor<OpsAutonomyOptions> autonomyOptions,
     TimeProvider timeProvider)
@@ -153,18 +225,20 @@ internal sealed class AutoRemediationGuard(
 
     public IAuditLog? AuditLog { get; init; }
 
+    public ILogger? Logger { get; init; }
+
     public AutoRemediationCandidateOptions Options => candidateOptions.CurrentValue;
 
     public DateTimeOffset UtcNow => timeProvider.GetUtcNow();
 
     public string? CheckStuckJobRequeueSwitches()
         => candidateOptions.CurrentValue is { Enabled: true, StuckJobRequeueEnabled: true }
-            ? CheckAutonomyKillSwitch()
+            ? CheckCommonGuards()
             : "candidate-disabled";
 
     public string? CheckAlertDrainSwitches()
         => candidateOptions.CurrentValue is { Enabled: true, AlertDispatchBacklogDrainEnabled: true }
-            ? CheckAutonomyKillSwitch()
+            ? CheckCommonGuards()
             : "candidate-disabled";
 
     public Task RecordAuditAsync(AutoRemediationAuditEntry entry, CancellationToken cancellationToken)
@@ -200,8 +274,8 @@ internal sealed class AutoRemediationGuard(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            await RecordAuditAsync(execution.BuildAudit(AuditOutcome.Failure, ex.GetType().Name), cancellationToken)
-                .ConfigureAwait(false);
+            execution.RecordFailure();
+            await TryRecordFailureAuditAsync(execution, ex.GetType().Name, cancellationToken).ConfigureAwait(false);
             throw;
         }
 
@@ -219,11 +293,41 @@ internal sealed class AutoRemediationGuard(
         };
     }
 
-    private string? CheckAutonomyKillSwitch()
+    private async Task TryRecordFailureAuditAsync(
+        AutoRemediationExecution execution,
+        string failureClass,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RecordAuditAsync(execution.BuildAudit(AuditOutcome.Failure, failureClass), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception auditEx) when (auditEx is not OutOfMemoryException)
+        {
+            if (Logger is not null)
+            {
+                AuditFailureWriteFailed(Logger, execution.Action, auditEx.GetType().Name);
+            }
+        }
+    }
+
+    private string? CheckCommonGuards()
     {
         var autonomy = autonomyOptions.CurrentValue;
-        return !autonomy.Enabled || autonomy.KillSwitchEnabled ? "autonomy-kill-switch" : null;
+        if (!autonomy.Enabled || autonomy.KillSwitchEnabled)
+        {
+            return "autonomy-kill-switch";
+        }
+
+        return AuditLog is null ? "audit-log-unavailable" : null;
     }
+
+    [LoggerMessage(
+        EventId = 8434,
+        Level = LogLevel.Warning,
+        Message = "Could not record failure audit for auto-remediation candidate {Action} ({FailureClass}).")]
+    private static partial void AuditFailureWriteFailed(ILogger logger, string action, string failureClass);
 }
 
 internal sealed record AutoRemediationExecution
@@ -236,6 +340,7 @@ internal sealed record AutoRemediationExecution
     public required DateTimeOffset Timestamp { get; init; }
     public required Func<CancellationToken, Task<int>> RunAsync { get; init; }
     public required Func<int> RecordSuccess { get; init; }
+    public required Func<int> RecordFailure { get; init; }
     public required Func<int, int, string> FormatSuccessDetails { get; init; }
 
     public AutoRemediationAuditEntry BuildAudit(AuditOutcome outcome, string details) => new()

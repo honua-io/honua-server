@@ -54,6 +54,7 @@ internal sealed class StuckJobRequeueRemediationCandidate(
                 return 1;
             },
             RecordSuccess = () => _budget.RecordSuccess(budgetRequest),
+            RecordFailure = () => _budget.RecordFailure(budgetRequest),
             FormatSuccessDetails = (_, attempt) => $"Requeued stuck queued job (attempt {attempt}).",
         }, cancellationToken);
 
@@ -68,11 +69,12 @@ internal sealed class StuckJobRequeueRemediationCandidate(
             Window = TimeSpan.FromSeconds(options.StuckJobWindowSeconds),
             MaxPerTarget = options.StuckJobMaxRequeuesPerJob,
             MaxPerWindow = options.StuckJobMaxActionsPerWindow,
+            ResetTargetAttemptsPerWindow = false,
         };
 
     private static string? ValidateJob(ExecutionJobRecord? job, AutoRemediationCandidateOptions options, DateTimeOffset now)
     {
-        if (job is null)
+        if (job is null || string.IsNullOrWhiteSpace(job.OperationId))
         {
             return "missing-job";
         }
@@ -82,9 +84,19 @@ internal sealed class StuckJobRequeueRemediationCandidate(
             return "status-not-queued";
         }
 
+        if (job.ClaimedBy is not null)
+        {
+            return "job-already-claimed";
+        }
+
         if (job.CancellationRequestedAt is not null)
         {
             return "cancellation-requested";
+        }
+
+        if (job.NextRetryAt is { } nextRetry && nextRetry > now)
+        {
+            return "retry-backoff-active";
         }
 
         if (!string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal))
@@ -140,6 +152,7 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
             Timestamp = budgetRequest.Now,
             RunAsync = ct => dispatchStore.RedriveDeadLettersAsync(budgetRequest.Now, batchSize, ct),
             RecordSuccess = () => _budget.RecordSuccess(budgetRequest),
+            RecordFailure = () => _budget.RecordFailure(budgetRequest),
             FormatSuccessDetails = (redriven, _) => $"Redrove {redriven} dead-lettered alert dispatch row(s).",
         }, cancellationToken);
 
@@ -154,6 +167,7 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
             Window = TimeSpan.FromSeconds(options.AlertDrainWindowSeconds),
             MaxPerTarget = options.AlertDrainMaxDrainsPerWindow,
             MaxPerWindow = options.AlertDrainMaxDrainsPerWindow,
+            ResetTargetAttemptsPerWindow = true,
         };
 
     private static string? ValidateAlertState(
@@ -164,6 +178,11 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
         if (!alertHealth.IsDispatcherEnabled)
         {
             return "dispatcher-disabled";
+        }
+
+        if (!alertHealth.IsDispatcherRunning)
+        {
+            return "dispatcher-not-running";
         }
 
         if (alertHealth.IsStoragePollFailing)
@@ -189,8 +208,13 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
         }
 
         var affectedChannels = backlog.Channels.Where(static c => c.DeadLetteredCount > 0).ToArray();
-        return affectedChannels.Length > 0 && affectedChannels.All(static c => c.IsPaused)
-            ? "all-affected-channels-paused"
+        if (affectedChannels.Length == 0)
+        {
+            return "channel-state-unknown";
+        }
+
+        return affectedChannels.Any(static c => c.IsPaused)
+            ? "affected-channel-paused"
             : null;
     }
 }

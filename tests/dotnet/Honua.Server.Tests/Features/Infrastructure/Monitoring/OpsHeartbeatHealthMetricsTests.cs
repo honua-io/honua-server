@@ -108,6 +108,25 @@ public sealed class OpsHeartbeatHealthMetricsTests
         await jobStore.Received(1).ReleaseLeaseAsync("ops-heartbeat:honua-stack", Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Coordinator_WithoutSampler_PublishesLegacyHeartbeatOnly()
+    {
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.TryAcquireLeaseAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        var publisher = Substitute.For<IOpsHeartbeatPublisher>();
+        publisher.PublishAsync("honua-stack", Arg.Any<CancellationToken>()).Returns(Task.CompletedTask);
+        var services = new ServiceCollection();
+        await using var provider = services.BuildServiceProvider();
+        var coordinator = new OpsHeartbeatCoordinator(jobStore, publisher, provider.GetRequiredService<IServiceScopeFactory>());
+
+        await coordinator.PublishAsync("honua-stack", CancellationToken.None);
+
+        await publisher.Received(1).PublishAsync("honua-stack", Arg.Any<CancellationToken>());
+        await publisher.DidNotReceiveWithAnyArgs().PublishAsync(default!, default!, default);
+    }
+
     private static async Task<ServiceProvider> BuildDegradedProviderAsync(DateTimeOffset now)
     {
         var migrationState = new MigrationState();

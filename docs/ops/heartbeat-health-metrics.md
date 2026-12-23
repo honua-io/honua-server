@@ -19,6 +19,9 @@ metrics, metric filters, or a sidecar.
   limits emission to at most one publish per 60-second window across all replicas
 - **Bounds:** at most 8 metric datums per `PutMetricData` call; 10-second timeout; `MaxErrorRetry = 0`;
   failed metric queries omit the affected datums and publish failures are logged without interrupting request serving
+- **Off switches:** leaving `Observability:Heartbeat:StackName` unset disables heartbeat publishing completely;
+  setting `Observability:Heartbeat:HealthMetricsEnabled` to `false` (default `true`) omits the health-metric sampler
+  so only the legacy `Heartbeat` datum is emitted
 
 ## Metrics
 

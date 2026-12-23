@@ -64,12 +64,14 @@ public sealed class AutoRemediationCandidatesTests
     [InlineData("global-off", "candidate-disabled")]
     [InlineData("candidate-off", "candidate-disabled")]
     [InlineData("kill-switch", "autonomy-kill-switch")]
+    [InlineData("audit-missing", "audit-log-unavailable")]
     [Operation(Operations.TestInfrastructure)]
     public async Task StuckJobRequeue_OffSwitchOrKillSwitch_DoesNotAct(string mode, string expectedReason)
     {
         var jobQueue = Substitute.For<IJobQueue>();
         var (options, autonomy) = BuildSwitchConfig(EnabledJobOptions(), mode, static o => o.StuckJobRequeueEnabled = false);
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, null, autonomy));
+        var auditLog = mode == "audit-missing" ? null : Substitute.For<IAuditLog>();
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, auditLog, autonomy));
 
         var outcome = await candidate.TryRemediateAsync(CreateJob(new JobFixture { Id = "job-1", UpdatedAt = BaseTime.AddMinutes(-10) }));
 
@@ -82,14 +84,16 @@ public sealed class AutoRemediationCandidatesTests
     [InlineData("running", "status-not-queued")]
     [InlineData("failed", "status-not-queued")]
     [InlineData("succeeded", "status-not-queued")]
+    [InlineData("claimed", "job-already-claimed")]
     [InlineData("cancelling", "cancellation-requested")]
+    [InlineData("backoff", "retry-backoff-active")]
     [InlineData("non-local", "unsupported-backend")]
     [InlineData("fresh", "not-stale")]
     [Operation(Operations.TestInfrastructure)]
     public async Task StuckJobRequeue_UnsafeOrAmbiguousState_Refuses(string scenario, string expectedReason)
     {
         var jobQueue = Substitute.For<IJobQueue>();
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions()));
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(EnabledJobOptions(), Substitute.For<IAuditLog>()));
 
         var outcome = await candidate.TryRemediateAsync(CreateUnsafeJob(scenario));
 
@@ -104,9 +108,10 @@ public sealed class AutoRemediationCandidatesTests
     {
         var jobQueue = Substitute.For<IJobQueue>();
         var auditLog = Substitute.For<IAuditLog>();
+        var clock = new MutableTimeProvider(BaseTime);
         var options = EnabledJobOptions();
-        options.StuckJobMaxRequeuesPerJob = 1;
-        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, auditLog));
+        options.StuckJobMaxRequeuesPerJob = 2;
+        var candidate = new StuckJobRequeueRemediationCandidate(jobQueue, CreateGuard(options, auditLog, clock: clock));
         var jobV1 = CreateJob(new JobFixture { Id = "job-retry", UpdatedAt = BaseTime.AddMinutes(-10), Version = 1 });
         var jobV2 = jobV1 with { Version = 2 };
 
@@ -123,6 +128,11 @@ public sealed class AutoRemediationCandidatesTests
         var capped = await candidate.TryRemediateAsync(jobV2);
         capped.Acted.Should().BeFalse();
         capped.Reason.Should().Be("target-retry-limit-reached");
+
+        clock.Advance(TimeSpan.FromSeconds(options.StuckJobWindowSeconds + 60));
+        var stillCapped = await candidate.TryRemediateAsync(jobV2 with { UpdatedAt = clock.GetUtcNow().AddMinutes(-10) });
+        stillCapped.Acted.Should().BeFalse();
+        stillCapped.Reason.Should().Be("target-retry-limit-reached");
     }
 
     [UnitTest]
@@ -153,13 +163,15 @@ public sealed class AutoRemediationCandidatesTests
     [InlineData("global-off", "candidate-disabled")]
     [InlineData("candidate-off", "candidate-disabled")]
     [InlineData("kill-switch", "autonomy-kill-switch")]
+    [InlineData("audit-missing", "audit-log-unavailable")]
     [Operation(Operations.TestInfrastructure)]
     public async Task AlertDispatchDrain_OffSwitchOrKillSwitch_DoesNotAct(string mode, string expectedReason)
     {
         var health = CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime.AddSeconds(-10), Pending = 5, DeadLettered = 3 });
         var store = Substitute.For<IAlertDispatchStore>();
         var (options, autonomy) = BuildSwitchConfig(EnabledAlertOptions(), mode, static o => o.AlertDispatchBacklogDrainEnabled = false);
-        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(options, null, autonomy));
+        var auditLog = mode == "audit-missing" ? null : Substitute.For<IAuditLog>();
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(options, auditLog, autonomy));
 
         var outcome = await candidate.TryRemediateAsync();
 
@@ -170,16 +182,19 @@ public sealed class AutoRemediationCandidatesTests
 
     [UnitTheory]
     [InlineData("dispatcher-disabled", "dispatcher-disabled")]
+    [InlineData("dispatcher-stopped", "dispatcher-not-running")]
     [InlineData("poll-failing", "storage-poll-failing")]
     [InlineData("stale", "observation-stale")]
     [InlineData("pending-only", "below-dead-letter-threshold")]
-    [InlineData("all-paused", "all-affected-channels-paused")]
+    [InlineData("channel-unknown", "channel-state-unknown")]
+    [InlineData("all-paused", "affected-channel-paused")]
+    [InlineData("partial-paused", "affected-channel-paused")]
     [Operation(Operations.TestInfrastructure)]
     public async Task AlertDispatchDrain_UnsafeOrAmbiguousState_Refuses(string scenario, string expectedReason)
     {
         var store = Substitute.For<IAlertDispatchStore>();
         var health = CreateUnsafeAlertHealth(scenario);
-        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions()));
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions(), Substitute.For<IAuditLog>()));
 
         var outcome = await candidate.TryRemediateAsync();
 
@@ -190,23 +205,64 @@ public sealed class AutoRemediationCandidatesTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task AlertDispatchDrain_WindowRateCap_RefusesSecondDrain()
+    public async Task AlertDispatchDrain_WindowRateCap_RefusesWithinWindowAndResetsAfterExpiry()
     {
+        var clock = new MutableTimeProvider(BaseTime);
         var health = CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime.AddSeconds(-10), Pending = 0, DeadLettered = 2 });
         var store = Substitute.For<IAlertDispatchStore>();
-        store.RedriveDeadLettersAsync(BaseTime, 2, Arg.Any<CancellationToken>()).Returns(2);
+        store.RedriveDeadLettersAsync(Arg.Any<DateTimeOffset>(), 2, Arg.Any<CancellationToken>()).Returns(2);
         var options = EnabledAlertOptions();
         options.AlertDrainMaxDrainsPerWindow = 1;
-        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(options));
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(
+            health, store, CreateGuard(options, Substitute.For<IAuditLog>(), clock: clock));
 
         (await candidate.TryRemediateAsync()).Acted.Should().BeTrue();
         health.LastObservation.Returns(new AlertDispatchObservation(
-            new AlertDispatchBacklog { PendingCount = 0, DeadLetteredCount = 4 },
+            new AlertDispatchBacklog
+            {
+                PendingCount = 0,
+                DeadLetteredCount = 4,
+                Channels = [CreateChannel(AlertChannelType.Webhook, isPaused: false, deadLettered: 4)],
+            },
             BaseTime.AddSeconds(-5)));
 
         var capped = await candidate.TryRemediateAsync();
         capped.Acted.Should().BeFalse();
         capped.Reason.Should().Be("target-retry-limit-reached");
+
+        clock.Advance(TimeSpan.FromSeconds(options.AlertDrainWindowSeconds + 1));
+        var recoveredTime = clock.GetUtcNow();
+        health.LastObservation.Returns(new AlertDispatchObservation(
+            new AlertDispatchBacklog
+            {
+                PendingCount = 0,
+                DeadLetteredCount = 2,
+                Channels = [CreateChannel(AlertChannelType.Webhook, isPaused: false, deadLettered: 2)],
+            },
+            recoveredTime.AddSeconds(-5)));
+        (await candidate.TryRemediateAsync()).Acted.Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AlertDispatchDrain_RepeatedFailures_AreBoundedByWindowCap()
+    {
+        var health = CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime.AddSeconds(-10), Pending = 0, DeadLettered = 2 });
+        var store = Substitute.For<IAlertDispatchStore>();
+        store.RedriveDeadLettersAsync(BaseTime, 2, Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("dispatch store unavailable"));
+        var options = EnabledAlertOptions();
+        options.AlertDrainMaxDrainsPerWindow = 1;
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(
+            health, store, CreateGuard(options, Substitute.For<IAuditLog>()));
+
+        var failed = () => candidate.TryRemediateAsync();
+        await failed.Should().ThrowAsync<InvalidOperationException>();
+
+        var capped = await candidate.TryRemediateAsync();
+        capped.Acted.Should().BeFalse();
+        capped.Reason.Should().Be("target-retry-limit-reached");
+        await store.Received(1).RedriveDeadLettersAsync(BaseTime, 2, Arg.Any<CancellationToken>());
     }
 
     private static (AutoRemediationCandidateOptions Options, OpsAutonomyOptions Autonomy) BuildSwitchConfig(
@@ -236,7 +292,9 @@ public sealed class AutoRemediationCandidatesTests
         "running" => CreateJob(new JobFixture { Id = "job-unsafe", UpdatedAt = BaseTime.AddMinutes(-10), Status = ExecutionJobStatus.Running }),
         "failed" => CreateJob(new JobFixture { Id = "job-unsafe", UpdatedAt = BaseTime.AddMinutes(-10), Status = ExecutionJobStatus.Failed }),
         "succeeded" => CreateJob(new JobFixture { Id = "job-unsafe", UpdatedAt = BaseTime.AddMinutes(-10), Status = ExecutionJobStatus.Succeeded }),
+        "claimed" => CreateJob(new JobFixture { Id = "job-unsafe", UpdatedAt = BaseTime.AddMinutes(-10), ClaimedBy = "worker-1" }),
         "cancelling" => CreateJob(new JobFixture { Id = "job-unsafe", UpdatedAt = BaseTime.AddMinutes(-10), CancellationRequestedAt = BaseTime.AddMinutes(-1) }),
+        "backoff" => CreateJob(new JobFixture { Id = "job-unsafe", UpdatedAt = BaseTime.AddMinutes(-10), NextRetryAt = BaseTime.AddMinutes(5) }),
         "non-local" => CreateJob(new JobFixture { Id = "job-unsafe", UpdatedAt = BaseTime.AddMinutes(-10), Backend = "aws-batch" }),
         _ => CreateJob(new JobFixture { Id = "job-unsafe", UpdatedAt = BaseTime.AddMinutes(-2) }),
     };
@@ -244,9 +302,12 @@ public sealed class AutoRemediationCandidatesTests
     private static IAlertDispatchHealth CreateUnsafeAlertHealth(string scenario) => scenario switch
     {
         "dispatcher-disabled" => CreateDisabledAlertHealth(),
+        "dispatcher-stopped" => CreateStoppedAlertHealth(),
         "poll-failing" => CreatePollFailingAlertHealth(),
         "stale" => CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime.AddMinutes(-20), DeadLettered = 3 }),
         "pending-only" => CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime, Pending = 50, DeadLettered = 0 }),
+        "channel-unknown" => CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime, DeadLettered = 3, IncludeDefaultChannel = false }),
+        "partial-paused" => CreatePartialPausedAlertHealth(),
         _ => CreatePausedAlertHealth(),
     };
 
@@ -255,6 +316,13 @@ public sealed class AutoRemediationCandidatesTests
         var disabled = Substitute.For<IAlertDispatchHealth>();
         disabled.IsDispatcherEnabled.Returns(false);
         return disabled;
+    }
+
+    private static IAlertDispatchHealth CreateStoppedAlertHealth()
+    {
+        var stopped = CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime, DeadLettered = 3 });
+        stopped.IsDispatcherRunning.Returns(false);
+        return stopped;
     }
 
     private static IAlertDispatchHealth CreatePollFailingAlertHealth()
@@ -268,19 +336,29 @@ public sealed class AutoRemediationCandidatesTests
     {
         ObservedAt = BaseTime,
         DeadLettered = 3,
+        Channels = [CreateChannel(AlertChannelType.Webhook, isPaused: true, deadLettered: 3)],
+    });
+
+    private static IAlertDispatchHealth CreatePartialPausedAlertHealth() => CreateAlertHealth(new AlertFixture
+    {
+        ObservedAt = BaseTime,
+        DeadLettered = 5,
         Channels =
         [
-            new AlertDispatchChannelBacklog
-            {
-                ChannelType = AlertChannelType.Webhook,
-                IsPaused = true,
-                PendingCount = 0,
-                RetryingCount = 0,
-                DeadLetteredCount = 3,
-                OldestItemAt = BaseTime.AddMinutes(-5),
-            },
+            CreateChannel(AlertChannelType.Webhook, isPaused: true, deadLettered: 3),
+            CreateChannel(AlertChannelType.Slack, isPaused: false, deadLettered: 2),
         ],
     });
+
+    private static AlertDispatchChannelBacklog CreateChannel(AlertChannelType channel, bool isPaused, long deadLettered) => new()
+    {
+        ChannelType = channel,
+        IsPaused = isPaused,
+        PendingCount = 0,
+        RetryingCount = 0,
+        DeadLetteredCount = deadLettered,
+        OldestItemAt = BaseTime.AddMinutes(-5),
+    };
 
     private static AutoRemediationCandidateOptions EnabledJobOptions() => new()
     {
@@ -297,26 +375,31 @@ public sealed class AutoRemediationCandidatesTests
     private static AutoRemediationGuard CreateGuard(
         AutoRemediationCandidateOptions options,
         IAuditLog? auditLog = null,
-        OpsAutonomyOptions? autonomyOptions = null)
+        OpsAutonomyOptions? autonomyOptions = null,
+        TimeProvider? clock = null)
         => new(
             new StaticOptionsMonitor<AutoRemediationCandidateOptions>(options),
             new StaticOptionsMonitor<OpsAutonomyOptions>(autonomyOptions ?? new OpsAutonomyOptions()),
-            new FixedTimeProvider(BaseTime))
+            clock ?? new MutableTimeProvider(BaseTime))
         {
             AuditLog = auditLog,
         };
 
     private static IAlertDispatchHealth CreateAlertHealth(AlertFixture fixture)
     {
+        var channels = fixture.Channels.Count == 0 && fixture.IncludeDefaultChannel && fixture.DeadLettered > 0
+            ? [CreateChannel(AlertChannelType.Webhook, isPaused: false, deadLettered: fixture.DeadLettered)]
+            : fixture.Channels;
         var health = Substitute.For<IAlertDispatchHealth>();
         health.IsDispatcherEnabled.Returns(true);
+        health.IsDispatcherRunning.Returns(true);
         health.IsStoragePollFailing.Returns(false);
         health.LastObservation.Returns(new AlertDispatchObservation(
             new AlertDispatchBacklog
             {
                 PendingCount = fixture.Pending,
                 DeadLetteredCount = fixture.DeadLettered,
-                Channels = fixture.Channels,
+                Channels = channels,
             },
             fixture.ObservedAt));
         return health;
@@ -329,7 +412,9 @@ public sealed class AutoRemediationCandidatesTests
         Version = fixture.Version,
         CreatedAt = fixture.UpdatedAt.AddMinutes(-1),
         UpdatedAt = fixture.UpdatedAt,
+        ClaimedBy = fixture.ClaimedBy,
         CancellationRequestedAt = fixture.CancellationRequestedAt,
+        NextRetryAt = fixture.NextRetryAt,
         Spec = new ExecutionJobSpec
         {
             TargetKind = BatchComputeTargetKind.KubernetesJob,
@@ -345,7 +430,9 @@ public sealed class AutoRemediationCandidatesTests
         public required DateTimeOffset UpdatedAt { get; init; }
         public ExecutionJobStatus Status { get; init; } = ExecutionJobStatus.Queued;
         public string Backend { get; init; } = "local";
+        public string? ClaimedBy { get; init; }
         public DateTimeOffset? CancellationRequestedAt { get; init; }
+        public DateTimeOffset? NextRetryAt { get; init; }
         public long Version { get; init; } = 1;
     }
 
@@ -354,12 +441,15 @@ public sealed class AutoRemediationCandidatesTests
         public required DateTimeOffset ObservedAt { get; init; }
         public long Pending { get; init; }
         public long DeadLettered { get; init; }
+        public bool IncludeDefaultChannel { get; init; } = true;
         public IReadOnlyList<AlertDispatchChannelBacklog> Channels { get; init; } = [];
     }
 
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    private sealed class MutableTimeProvider(DateTimeOffset now) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        private DateTimeOffset _now = now;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now = _now.Add(delta);
     }
 
     private sealed class StaticOptionsMonitor<T>(T currentValue) : IOptionsMonitor<T>
