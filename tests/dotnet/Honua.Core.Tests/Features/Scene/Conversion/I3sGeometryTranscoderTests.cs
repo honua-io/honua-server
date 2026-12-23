@@ -201,60 +201,39 @@ public sealed class I3sGeometryTranscoderTests
     [UnitTest]
     public void Transcode_ConcavePolygonAndPolygonWithHole_UseConstrainedTriangulation()
     {
-        var lShape = new SceneFeature
-        {
-            Id = 10,
-            Geometry = new SceneFeatureGeometry
-            {
-                Kind = SceneGeometryKind.Polygon,
-                Vertices =
-                [
-                    new(-122.4200, 37.7700, 0),
-                    new(-122.4198, 37.7700, 0),
-                    new(-122.4198, 37.7701, 0),
-                    new(-122.4199, 37.7701, 0),
-                    new(-122.4199, 37.7702, 0),
-                    new(-122.4200, 37.7702, 0)
-                ]
-            }
-        };
-
-        var concaveResult = I3sGeometryTranscoder.Transcode([lShape]);
+        var concaveResult = I3sGeometryTranscoder.Transcode([CreateLShapeFeature(10)]);
         concaveResult.VertexCount.Should().Be(12);
 
-        var outer = new List<SceneVertex>
-        {
-            new(-122.4200, 37.7700, 0),
-            new(-122.4200, 37.7710, 0),
-            new(-122.4190, 37.7710, 0),
-            new(-122.4190, 37.7700, 0)
-        };
-        var hole = new List<SceneVertex>
-        {
-            new(-122.4198, 37.7702, 0),
-            new(-122.4192, 37.7702, 0),
-            new(-122.4192, 37.7708, 0),
-            new(-122.4198, 37.7708, 0)
-        };
-        var holed = new SceneFeature
-        {
-            Id = 11,
-            Geometry = new SceneFeatureGeometry
-            {
-                Kind = SceneGeometryKind.Polygon,
-                Vertices = [.. outer, .. hole],
-                Parts = [outer, hole]
-            }
-        };
-
-        var holedResult = I3sGeometryTranscoder.Transcode([holed]);
+        var holedResult = I3sGeometryTranscoder.Transcode([CreateHoledSquareFeature(11)]);
         holedResult.VertexCount.Should().Be(24);
     }
 
     [UnitTest]
     public void Transcode_SameWindingHoleAndIsland_ComputesAreaAndParityCorrectly()
     {
-        // All three rings wound CW: outer (0.0010 x 0.0010), hole (0.0006 x 0.0006), island (0.0002 x 0.0002).
+        var (outer, sameWindingHole, island) = CreateCwNestedRings();
+        var solidArea = TotalTriangleArea(I3sGeometryTranscoder.Transcode([CreatePolygonFeature(20, outer)]));
+        var holed = I3sGeometryTranscoder.Transcode([CreatePolygonFeature(21, [.. outer, .. sameWindingHole], [outer, sameWindingHole])]);
+        var withIsland = I3sGeometryTranscoder.Transcode([CreatePolygonFeature(22, [.. outer, .. sameWindingHole, .. island], [outer, sameWindingHole, island])]);
+
+        holed.VertexCount.Should().Be(24);
+        TotalTriangleArea(holed).Should().BeApproximately(solidArea * 0.64, solidArea * 0.02);
+        withIsland.VertexCount.Should().Be(30);
+        TotalTriangleArea(withIsland).Should().BeApproximately(solidArea * 0.68, solidArea * 0.02);
+    }
+
+    private static SceneFeature CreateLShapeFeature(long id) => CreatePolygonFeature(id,
+    [
+        new(-122.4200, 37.7700, 0),
+        new(-122.4198, 37.7700, 0),
+        new(-122.4198, 37.7701, 0),
+        new(-122.4199, 37.7701, 0),
+        new(-122.4199, 37.7702, 0),
+        new(-122.4200, 37.7702, 0)
+    ]);
+
+    private static SceneFeature CreateHoledSquareFeature(long id)
+    {
         List<SceneVertex> outer =
         [
             new(-122.4200, 37.7700, 0),
@@ -262,7 +241,27 @@ public sealed class I3sGeometryTranscoderTests
             new(-122.4190, 37.7710, 0),
             new(-122.4190, 37.7700, 0)
         ];
-        List<SceneVertex> sameWindingHole =
+        List<SceneVertex> hole =
+        [
+            new(-122.4198, 37.7702, 0),
+            new(-122.4192, 37.7702, 0),
+            new(-122.4192, 37.7708, 0),
+            new(-122.4198, 37.7708, 0)
+        ];
+        return CreatePolygonFeature(id, [.. outer, .. hole], [outer, hole]);
+    }
+
+    // All three rings wound CW: outer (0.0010 x 0.0010), hole (0.0006 x 0.0006), island (0.0002 x 0.0002).
+    private static (List<SceneVertex> Outer, List<SceneVertex> Hole, List<SceneVertex> Island) CreateCwNestedRings()
+    {
+        List<SceneVertex> outer =
+        [
+            new(-122.4200, 37.7700, 0),
+            new(-122.4200, 37.7710, 0),
+            new(-122.4190, 37.7710, 0),
+            new(-122.4190, 37.7700, 0)
+        ];
+        List<SceneVertex> hole =
         [
             new(-122.4198, 37.7702, 0),
             new(-122.4198, 37.7708, 0),
@@ -276,28 +275,22 @@ public sealed class I3sGeometryTranscoderTests
             new(-122.4194, 37.7706, 0),
             new(-122.4194, 37.7704, 0)
         ];
-
-        var solidArea = TotalTriangleArea(I3sGeometryTranscoder.Transcode([new SceneFeature
-        {
-            Id = 20,
-            Geometry = new SceneFeatureGeometry { Kind = SceneGeometryKind.Polygon, Vertices = outer }
-        }]));
-        var holed = I3sGeometryTranscoder.Transcode([new SceneFeature
-        {
-            Id = 21,
-            Geometry = new SceneFeatureGeometry { Kind = SceneGeometryKind.Polygon, Vertices = [.. outer, .. sameWindingHole], Parts = [outer, sameWindingHole] }
-        }]);
-        var withIsland = I3sGeometryTranscoder.Transcode([new SceneFeature
-        {
-            Id = 22,
-            Geometry = new SceneFeatureGeometry { Kind = SceneGeometryKind.Polygon, Vertices = [.. outer, .. sameWindingHole, .. island], Parts = [outer, sameWindingHole, island] }
-        }]);
-
-        holed.VertexCount.Should().Be(24);
-        TotalTriangleArea(holed).Should().BeApproximately(solidArea * 0.64, solidArea * 0.02);
-        withIsland.VertexCount.Should().Be(30);
-        TotalTriangleArea(withIsland).Should().BeApproximately(solidArea * 0.68, solidArea * 0.02);
+        return (outer, hole, island);
     }
+
+    private static SceneFeature CreatePolygonFeature(
+        long id,
+        IReadOnlyList<SceneVertex> vertices,
+        IReadOnlyList<IReadOnlyList<SceneVertex>>? parts = null) => new()
+    {
+        Id = id,
+        Geometry = new SceneFeatureGeometry
+        {
+            Kind = SceneGeometryKind.Polygon,
+            Vertices = vertices,
+            Parts = parts
+        }
+    };
 
     [UnitTest]
     public void Transcode_BothInputWindings_ProduceOutwardRoofNormals()

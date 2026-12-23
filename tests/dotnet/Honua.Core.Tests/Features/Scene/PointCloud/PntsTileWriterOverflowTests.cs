@@ -10,13 +10,21 @@ public sealed class PntsTileWriterOverflowTests
 {
     [Trait("Tier", "Fast")]
     [Theory]
-    [InlineData(143_200_000, true)]
-    [InlineData(179_000_000, false)]
-    [InlineData(120_000_000, true)]
-    [InlineData(119_304_642, true)]
-    public void ComputeBinaryLengths_CountExceedingBufferLimit_ThrowsInvalidOperationException(int count, bool hasColor)
+    [InlineData(143_200_000)]
+    [InlineData(120_000_000)]
+    [InlineData(119_304_642)]
+    public void ComputeBinaryLengths_ColoredCountExceedingBufferLimit_ThrowsInvalidOperationException(int count)
     {
-        var act = () => PntsTileWriter.ComputeBinaryLengths(count, hasColor);
+        var act = () => PntsTileWriter.ComputeBinaryLengths(count, hasColor: true);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*maximum supported buffer size*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void ComputeBinaryLengths_UncoloredCountExceedingBufferLimit_ThrowsInvalidOperationException()
+    {
+        var act = () => PntsTileWriter.ComputeBinaryLengths(179_000_000, hasColor: false);
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*maximum supported buffer size*");
     }

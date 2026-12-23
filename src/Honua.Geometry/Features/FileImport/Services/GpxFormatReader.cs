@@ -105,7 +105,8 @@ internal static class GpxFormatReader
         using (var subtree = reader.ReadSubtree())
         {
             await subtree.ReadAsync();
-            elevation = await ReadWaypointContentAsync(subtree, gpxNamespace, attributes, cancellationToken);
+            var contentReader = new WaypointContentReader(subtree, gpxNamespace, attributes);
+            elevation = await contentReader.ReadElevationAsync(cancellationToken);
         }
 
         Coordinate coordinate = elevation.HasValue
@@ -114,83 +115,87 @@ internal static class GpxFormatReader
         return new Feature(factory.CreatePoint(coordinate), attributes);
     }
 
-    private static async Task<double?> ReadWaypointContentAsync(
+    private sealed class WaypointContentReader(
         XmlReader reader,
         string gpxNamespace,
-        AttributesTable attributes,
-        CancellationToken cancellationToken)
+        AttributesTable attributes)
     {
-        string? pendingName = null;
-        StringBuilder? pendingText = null;
-        var pendingIsDirectElevation = false;
-        double? elevation = null;
+        private string? _pendingName;
+        private StringBuilder? _pendingText;
+        private bool _pendingIsDirectElevation;
+        private double? _elevation;
 
-        while (await reader.ReadAsync())
+        public async Task<double?> ReadElevationAsync(CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            switch (reader.NodeType)
+            while (await reader.ReadAsync())
             {
-                case XmlNodeType.Element:
-                    if (pendingIsDirectElevation && !elevation.HasValue)
-                    {
-                        elevation = ParseElevation(pendingText?.ToString() ?? string.Empty);
-                    }
+                cancellationToken.ThrowIfCancellationRequested();
+                switch (reader.NodeType)
+                {
+                    case XmlNodeType.Element:
+                        HandleElementStart();
+                        break;
+                    case XmlNodeType.Text:
+                    case XmlNodeType.CDATA:
+                    case XmlNodeType.SignificantWhitespace:
+                        AppendPendingText();
+                        break;
+                    case XmlNodeType.EndElement:
+                        FlushPending();
+                        break;
+                }
+            }
 
-                    AddPendingAttribute(attributes, pendingName, pendingText);
-                    pendingName = null;
-                    pendingText = null;
-                    pendingIsDirectElevation = false;
+            return _elevation;
+        }
 
-                    var isDirectElevation = reader.Depth == 1
-                        && reader.NamespaceURI == gpxNamespace
-                        && reader.LocalName == "ele";
-                    if (reader.IsEmptyElement)
-                    {
-                        if (isDirectElevation && !elevation.HasValue)
-                        {
-                            elevation = ParseElevation(string.Empty);
-                        }
+        private void HandleElementStart()
+        {
+            FlushPending();
+            var isDirectElevation = reader.Depth == 1
+                && reader.NamespaceURI == gpxNamespace
+                && reader.LocalName == "ele";
 
-                        if (!IsContainerElement(reader.LocalName) && !attributes.Exists(reader.LocalName))
-                        {
-                            attributes.Add(reader.LocalName, string.Empty);
-                        }
-                    }
-                    else
-                    {
-                        pendingName = reader.LocalName;
-                        pendingIsDirectElevation = isDirectElevation;
-                    }
+            if (reader.IsEmptyElement)
+            {
+                if (isDirectElevation && !_elevation.HasValue)
+                {
+                    _elevation = ParseElevation(string.Empty);
+                }
 
-                    break;
+                if (!IsContainerElement(reader.LocalName) && !attributes.Exists(reader.LocalName))
+                {
+                    attributes.Add(reader.LocalName, string.Empty);
+                }
 
-                case XmlNodeType.Text:
-                case XmlNodeType.CDATA:
-                case XmlNodeType.SignificantWhitespace:
-                    if (pendingName != null)
-                    {
-                        pendingText ??= new StringBuilder();
-                        pendingText.Append(reader.Value);
-                    }
+                return;
+            }
 
-                    break;
+            _pendingName = reader.LocalName;
+            _pendingIsDirectElevation = isDirectElevation;
+        }
 
-                case XmlNodeType.EndElement:
-                    if (pendingIsDirectElevation && !elevation.HasValue)
-                    {
-                        elevation = ParseElevation(pendingText?.ToString() ?? string.Empty);
-                    }
-
-                    AddPendingAttribute(attributes, pendingName, pendingText);
-                    pendingName = null;
-                    pendingText = null;
-                    pendingIsDirectElevation = false;
-                    break;
+        private void AppendPendingText()
+        {
+            if (_pendingName != null)
+            {
+                _pendingText ??= new StringBuilder();
+                _pendingText.Append(reader.Value);
             }
         }
 
-        return elevation;
+        private void FlushPending()
+        {
+            if (_pendingIsDirectElevation && !_elevation.HasValue)
+            {
+                _elevation = ParseElevation(_pendingText?.ToString() ?? string.Empty);
+            }
+
+            AddPendingAttribute(attributes, _pendingName, _pendingText);
+            _pendingName = null;
+            _pendingText = null;
+            _pendingIsDirectElevation = false;
+        }
     }
 
     private static double ParseElevation(string text)

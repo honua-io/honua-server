@@ -117,43 +117,58 @@ public static class I3sGeometryTranscoder
 
     private static readonly GeometryFactory _geometryFactory = new();
 
+    private readonly record struct PreparedRing(
+        IReadOnlyList<SceneVertex> Vertices,
+        Polygon Polygon,
+        IPreparedGeometry Prepared)
+    {
+        public required double AbsArea { get; init; }
+    }
+
+    private readonly record struct ParsedRing(LinearRing Ring, double SignedArea);
+
+    private readonly record struct PolygonPartGroup(
+        IReadOnlyList<SceneVertex> Shell,
+        IReadOnlyList<IReadOnlyList<SceneVertex>> Holes);
+
+    private readonly record struct TranscodeContext(
+        SceneFeature Feature,
+        MetadataV2ExtrusionInfo? Extrusion,
+        List<double> Positions);
+
+    private readonly record struct FaceTarget(List<double> Positions, double? HeightOverride);
+
+    private readonly record struct HeightSpan(double BaseHeight, double TopZ);
+
     private static void AppendFeatureTriangles(
         SceneFeature feature,
         MetadataV2ExtrusionInfo? extrusion,
         List<double> positions)
     {
+        var context = new TranscodeContext(feature, extrusion, positions);
         if (feature.Geometry.Parts is { Count: > 0 } parts)
         {
             if (parts.Count == 1)
             {
-                AppendPolygonGroupTriangles(feature, parts[0], [], extrusion, positions);
+                AppendPolygonGroupTriangles(context, new PolygonPartGroup(parts[0], []));
                 return;
             }
 
-            foreach (var (shell, holes) in GroupShellsAndHoles(parts))
+            foreach (var group in GroupShellsAndHoles(parts))
             {
-                AppendPolygonGroupTriangles(feature, shell, holes, extrusion, positions);
+                AppendPolygonGroupTriangles(context, group);
             }
 
             return;
         }
 
-        AppendPolygonGroupTriangles(feature, feature.Geometry.Vertices, [], extrusion, positions);
+        AppendPolygonGroupTriangles(context, new PolygonPartGroup(feature.Geometry.Vertices, []));
     }
 
-    private static List<(IReadOnlyList<SceneVertex> Shell, List<IReadOnlyList<SceneVertex>> Holes)> GroupShellsAndHoles(
+    private static List<PolygonPartGroup> GroupShellsAndHoles(
         IReadOnlyList<IReadOnlyList<SceneVertex>> parts)
     {
-        var rings = new List<(IReadOnlyList<SceneVertex> Vertices, Polygon Polygon, IPreparedGeometry Prepared, double AbsArea)>();
-        foreach (var part in parts)
-        {
-            if (TryCreateLinearRing(part, out var ring, out var signedArea))
-            {
-                var polygon = _geometryFactory.CreatePolygon(ring);
-                rings.Add((part, polygon, PreparedGeometryFactory.Prepare(polygon), Math.Abs(signedArea)));
-            }
-        }
-
+        var rings = PrepareRings(parts);
         if (rings.Count == 0)
         {
             return [];
@@ -161,37 +176,70 @@ public static class I3sGeometryTranscoder
 
         // Determine containment hierarchy by smallest enclosing ring and classify
         // shells vs holes by nesting parity so same-winding holes and islands work.
-        var parent = new int[rings.Count];
-        Array.Fill(parent, -1);
-        for (var i = 0; i < rings.Count; i++)
+        var parent = AssignRingParents(rings);
+        return BuildShellHoleGroups(rings, parent);
+    }
+
+    private static List<PreparedRing> PrepareRings(IReadOnlyList<IReadOnlyList<SceneVertex>> parts)
+    {
+        var rings = new List<PreparedRing>(parts.Count);
+        foreach (var part in parts)
         {
-            var candidate = rings[i];
-            var candidateEnvelope = candidate.Polygon.EnvelopeInternal;
-            var bestParent = -1;
-            var smallestArea = double.PositiveInfinity;
-            for (var j = 0; j < rings.Count; j++)
+            if (ParseLinearRing(part) is { } parsed)
             {
-                if (i == j)
+                var polygon = _geometryFactory.CreatePolygon(parsed.Ring);
+                rings.Add(new PreparedRing(part, polygon, PreparedGeometryFactory.Prepare(polygon))
                 {
-                    continue;
-                }
-
-                var other = rings[j];
-                var strictlyLarger = other.AbsArea > candidate.AbsArea
-                    || (other.AbsArea.CompareTo(candidate.AbsArea) == 0 && j < i);
-                if (strictlyLarger
-                    && other.AbsArea < smallestArea
-                    && other.Polygon.EnvelopeInternal.Covers(candidateEnvelope)
-                    && other.Prepared.Covers(candidate.Polygon))
-                {
-                    bestParent = j;
-                    smallestArea = other.AbsArea;
-                }
+                    AbsArea = Math.Abs(parsed.SignedArea)
+                });
             }
-
-            parent[i] = bestParent;
         }
 
+        return rings;
+    }
+
+    private static int[] AssignRingParents(List<PreparedRing> rings)
+    {
+        var parent = new int[rings.Count];
+        for (var i = 0; i < rings.Count; i++)
+        {
+            parent[i] = FindSmallestEnclosingParent(rings, i);
+        }
+
+        return parent;
+    }
+
+    private static int FindSmallestEnclosingParent(List<PreparedRing> rings, int candidateIndex)
+    {
+        var candidate = rings[candidateIndex];
+        var candidateEnvelope = candidate.Polygon.EnvelopeInternal;
+        var bestParent = -1;
+        var smallestArea = double.PositiveInfinity;
+        for (var j = 0; j < rings.Count; j++)
+        {
+            if (candidateIndex == j)
+            {
+                continue;
+            }
+
+            var other = rings[j];
+            var strictlyLarger = other.AbsArea > candidate.AbsArea
+                || (other.AbsArea.CompareTo(candidate.AbsArea) == 0 && j < candidateIndex);
+            if (strictlyLarger
+                && other.AbsArea < smallestArea
+                && other.Polygon.EnvelopeInternal.Covers(candidateEnvelope)
+                && other.Prepared.Covers(candidate.Polygon))
+            {
+                bestParent = j;
+                smallestArea = other.AbsArea;
+            }
+        }
+
+        return bestParent;
+    }
+
+    private static List<PolygonPartGroup> BuildShellHoleGroups(List<PreparedRing> rings, int[] parent)
+    {
         var shellHoles = new Dictionary<int, List<IReadOnlyList<SceneVertex>>>();
         for (var i = 0; i < rings.Count; i++)
         {
@@ -204,43 +252,37 @@ public static class I3sGeometryTranscoder
             if ((depth & 1) == 0)
             {
                 shellHoles.TryAdd(i, []);
+                continue;
             }
-            else
-            {
-                var owner = parent[i];
-                if (!shellHoles.TryGetValue(owner, out var holes))
-                {
-                    holes = [];
-                    shellHoles[owner] = holes;
-                }
 
-                holes.Add(rings[i].Vertices);
+            var owner = parent[i];
+            if (!shellHoles.TryGetValue(owner, out var holes))
+            {
+                holes = [];
+                shellHoles[owner] = holes;
             }
+
+            holes.Add(rings[i].Vertices);
         }
 
-        var groups = new List<(IReadOnlyList<SceneVertex> Shell, List<IReadOnlyList<SceneVertex>> Holes)>(shellHoles.Count);
+        var groups = new List<PolygonPartGroup>(shellHoles.Count);
         for (var i = 0; i < rings.Count; i++)
         {
             if (shellHoles.TryGetValue(i, out var holes))
             {
-                groups.Add((rings[i].Vertices, holes));
+                groups.Add(new PolygonPartGroup(rings[i].Vertices, holes));
             }
         }
 
         return groups;
     }
 
-    private static bool TryCreateLinearRing(
-        IReadOnlyList<SceneVertex> rawRing,
-        out LinearRing ring,
-        out double signedArea)
+    private static ParsedRing? ParseLinearRing(IReadOnlyList<SceneVertex> rawRing)
     {
-        ring = null!;
-        signedArea = 0d;
         var ringCount = TrimClosingDuplicate(rawRing);
         if (ringCount < 3)
         {
-            return false;
+            return null;
         }
 
         var coords = new Coordinate[ringCount + 1];
@@ -256,9 +298,10 @@ public static class I3sGeometryTranscoder
         }
 
         coords[ringCount] = coords[0].Copy();
-        ring = _geometryFactory.CreateLinearRing(coords);
-        signedArea = ComputeSignedArea(rawRing, ringCount);
-        return Math.Abs(signedArea) > 0d;
+        var signedArea = ComputeSignedArea(rawRing, ringCount);
+        return Math.Abs(signedArea) > 0d
+            ? new ParsedRing(_geometryFactory.CreateLinearRing(coords), signedArea)
+            : null;
     }
 
     private static double ComputeSignedArea(IReadOnlyList<SceneVertex> ring, int ringCount)
@@ -276,12 +319,6 @@ public static class I3sGeometryTranscoder
         return areaSum * 0.5d;
     }
 
-    private readonly record struct WallRingSpec(
-        IReadOnlyList<SceneVertex> Ring,
-        double BaseHeight,
-        double TopZ,
-        bool IsHole);
-
     private static int TrimClosingDuplicate(IReadOnlyList<SceneVertex> ring)
     {
         var count = ring.Count;
@@ -293,107 +330,146 @@ public static class I3sGeometryTranscoder
         return count;
     }
 
-    private static void AppendPolygonGroupTriangles(
-        SceneFeature feature,
-        IReadOnlyList<SceneVertex> outerRing,
-        List<IReadOnlyList<SceneVertex>> holeRings,
-        MetadataV2ExtrusionInfo? extrusion,
-        List<double> positions)
+    private static void AppendPolygonGroupTriangles(TranscodeContext context, PolygonPartGroup group)
     {
-        if (!TryCreateLinearRing(outerRing, out var shell, out _))
+        if (ParseLinearRing(group.Shell) is not { } shell)
         {
             return;
         }
 
-        var holes = new List<LinearRing>(holeRings.Count);
-        var validHoleVertices = new List<IReadOnlyList<SceneVertex>>(holeRings.Count);
-        foreach (var holeRing in holeRings)
+        var holes = new List<LinearRing>(group.Holes.Count);
+        var validHoleVertices = new List<IReadOnlyList<SceneVertex>>(group.Holes.Count);
+        foreach (var holeRing in group.Holes)
         {
-            if (TryCreateLinearRing(holeRing, out var hole, out _))
+            if (ParseLinearRing(holeRing) is { } hole)
             {
-                holes.Add(hole);
+                holes.Add(hole.Ring);
                 validHoleVertices.Add(holeRing);
             }
         }
 
-        var polygon = _geometryFactory.CreatePolygon(shell, [.. holes]);
+        var polygon = _geometryFactory.CreatePolygon(shell.Ring, [.. holes]);
         var triangles = PolygonTriangulator.Triangulate(polygon);
-        if (extrusion is null)
+        if (context.Extrusion is null)
         {
-            AppendTriangulatedFace(triangles, heightOverride: null, reverseWinding: false, positions);
+            AppendUpwardTriangulatedFace(triangles, new FaceTarget(context.Positions, HeightOverride: null));
             return;
         }
 
-        var baseHeight = SceneExtrusionResolver.ResolveBaseHeightMeters(feature, extrusion);
-        var topZ = baseHeight + SceneExtrusionResolver.ResolveTopHeightMeters(feature, extrusion);
-        AppendTriangulatedFace(triangles, topZ, reverseWinding: false, positions);
-        AppendTriangulatedFace(triangles, baseHeight, reverseWinding: true, positions);
+        var baseHeight = SceneExtrusionResolver.ResolveBaseHeightMeters(context.Feature, context.Extrusion);
+        var topZ = baseHeight + SceneExtrusionResolver.ResolveTopHeightMeters(context.Feature, context.Extrusion);
+        var span = new HeightSpan(baseHeight, topZ);
+        AppendUpwardTriangulatedFace(triangles, new FaceTarget(context.Positions, topZ));
+        AppendDownwardTriangulatedFace(triangles, new FaceTarget(context.Positions, baseHeight));
 
-        AppendWallQuads(new WallRingSpec(outerRing, baseHeight, topZ, IsHole: false), positions);
+        AppendOuterWallQuads(group.Shell, span, context.Positions);
         foreach (var holeVertices in validHoleVertices)
         {
-            AppendWallQuads(new WallRingSpec(holeVertices, baseHeight, topZ, IsHole: true), positions);
+            AppendHoleWallQuads(holeVertices, span, context.Positions);
         }
     }
 
-    private static void AppendTriangulatedFace(
-        NtsGeometry triangles,
-        double? heightOverride,
-        bool reverseWinding,
-        List<double> positions)
+    private readonly record struct TriangleVertices(Coordinate C0, Coordinate C1, Coordinate C2);
+
+    private readonly record struct WallEdge(SceneVertex Current, SceneVertex Next);
+
+    private static void AppendUpwardTriangulatedFace(NtsGeometry triangles, FaceTarget target)
     {
         for (var i = 0; i < triangles.NumGeometries; i++)
         {
-            if (triangles.GetGeometryN(i) is not Polygon triangle)
+            if (TryGetTriangleVertices(triangles.GetGeometryN(i)) is not { } tri)
             {
                 continue;
             }
 
-            var coords = triangle.ExteriorRing.Coordinates;
-            if (coords.Length < 4)
-            {
-                continue;
-            }
-
-            var c0 = coords[0];
-            var c1 = coords[1];
-            var c2 = coords[2];
-            var cross = ((c1.X - c0.X) * (c2.Y - c0.Y)) - ((c2.X - c0.X) * (c1.Y - c0.Y));
-            if (reverseWinding ? cross > 0d : cross < 0d)
-            {
-                (c1, c2) = (c2, c1);
-            }
-
-            AppendVertex(new SceneVertex(c0.X, c0.Y, double.IsNaN(c0.Z) ? 0.0 : c0.Z), heightOverride, positions);
-            AppendVertex(new SceneVertex(c1.X, c1.Y, double.IsNaN(c1.Z) ? 0.0 : c1.Z), heightOverride, positions);
-            AppendVertex(new SceneVertex(c2.X, c2.Y, double.IsNaN(c2.Z) ? 0.0 : c2.Z), heightOverride, positions);
+            var oriented = SignedCross(tri.C0, tri.C1, tri.C2) < 0d
+                ? new TriangleVertices(tri.C0, tri.C2, tri.C1)
+                : tri;
+            AppendTriangle(oriented, target);
         }
     }
 
-    private static void AppendWallQuads(WallRingSpec wall, List<double> positions)
+    private static void AppendDownwardTriangulatedFace(NtsGeometry triangles, FaceTarget target)
     {
-        var ring = wall.Ring;
+        for (var i = 0; i < triangles.NumGeometries; i++)
+        {
+            if (TryGetTriangleVertices(triangles.GetGeometryN(i)) is not { } tri)
+            {
+                continue;
+            }
+
+            var oriented = SignedCross(tri.C0, tri.C1, tri.C2) > 0d
+                ? new TriangleVertices(tri.C0, tri.C2, tri.C1)
+                : tri;
+            AppendTriangle(oriented, target);
+        }
+    }
+
+    private static TriangleVertices? TryGetTriangleVertices(NtsGeometry geometry)
+    {
+        if (geometry is not Polygon triangle || triangle.ExteriorRing.Coordinates is not { Length: >= 4 } coords)
+        {
+            return null;
+        }
+
+        return new TriangleVertices(coords[0], coords[1], coords[2]);
+    }
+
+    private static double SignedCross(Coordinate c0, Coordinate c1, Coordinate c2)
+        => ((c1.X - c0.X) * (c2.Y - c0.Y)) - ((c2.X - c0.X) * (c1.Y - c0.Y));
+
+    private static void AppendTriangle(TriangleVertices tri, FaceTarget target)
+    {
+        AppendVertex(new SceneVertex(tri.C0.X, tri.C0.Y, double.IsNaN(tri.C0.Z) ? 0.0 : tri.C0.Z), target.HeightOverride, target.Positions);
+        AppendVertex(new SceneVertex(tri.C1.X, tri.C1.Y, double.IsNaN(tri.C1.Z) ? 0.0 : tri.C1.Z), target.HeightOverride, target.Positions);
+        AppendVertex(new SceneVertex(tri.C2.X, tri.C2.Y, double.IsNaN(tri.C2.Z) ? 0.0 : tri.C2.Z), target.HeightOverride, target.Positions);
+    }
+
+    // Outer shell walls walk CCW so (next - current) x up faces outward.
+    private static void AppendOuterWallQuads(IReadOnlyList<SceneVertex> ring, HeightSpan span, List<double> positions)
+    {
         var ringCount = TrimClosingDuplicate(ring);
         if (ringCount < 3)
         {
             return;
         }
 
-        var signedArea = ComputeSignedArea(ring, ringCount);
-        // Outer shell walls walk CCW; hole walls walk CW so (next - current) x up faces outward.
-        var reverse = wall.IsHole ? signedArea > 0d : signedArea < 0d;
+        var reverse = ComputeSignedArea(ring, ringCount) < 0d;
         for (var i = 0; i < ringCount; i++)
         {
             var current = reverse ? ring[(ringCount - i) % ringCount] : ring[i];
             var next = reverse ? ring[ringCount - 1 - i] : ring[(i + 1) % ringCount];
-            AppendVertex(current, wall.BaseHeight, positions);
-            AppendVertex(next, wall.BaseHeight, positions);
-            AppendVertex(next, wall.TopZ, positions);
-
-            AppendVertex(current, wall.BaseHeight, positions);
-            AppendVertex(next, wall.TopZ, positions);
-            AppendVertex(current, wall.TopZ, positions);
+            EmitWallQuad(new WallEdge(current, next), span, positions);
         }
+    }
+
+    // Hole walls walk CW so (next - current) x up faces into the hole.
+    private static void AppendHoleWallQuads(IReadOnlyList<SceneVertex> ring, HeightSpan span, List<double> positions)
+    {
+        var ringCount = TrimClosingDuplicate(ring);
+        if (ringCount < 3)
+        {
+            return;
+        }
+
+        var reverse = ComputeSignedArea(ring, ringCount) > 0d;
+        for (var i = 0; i < ringCount; i++)
+        {
+            var current = reverse ? ring[(ringCount - i) % ringCount] : ring[i];
+            var next = reverse ? ring[ringCount - 1 - i] : ring[(i + 1) % ringCount];
+            EmitWallQuad(new WallEdge(current, next), span, positions);
+        }
+    }
+
+    private static void EmitWallQuad(WallEdge edge, HeightSpan span, List<double> positions)
+    {
+        AppendVertex(edge.Current, span.BaseHeight, positions);
+        AppendVertex(edge.Next, span.BaseHeight, positions);
+        AppendVertex(edge.Next, span.TopZ, positions);
+
+        AppendVertex(edge.Current, span.BaseHeight, positions);
+        AppendVertex(edge.Next, span.TopZ, positions);
+        AppendVertex(edge.Current, span.TopZ, positions);
     }
 
     private static void AppendVertex(SceneVertex vertex, double? heightOverride, List<double> positions)

@@ -20,7 +20,13 @@ internal static class WkbFormatReader
     private const uint EwkbSridFlag = 0x20000000u;
     private const uint EwkbFlagMask = EwkbZFlag | EwkbMFlag | EwkbSridFlag;
 
-    private readonly record struct WkbReaderLimits(long MaxMemoryBytes, long MaxWkbSize, int MaxVertices, int MaxRings);
+    private sealed record WkbReaderLimits
+    {
+        public required long MaxMemoryBytes { get; init; }
+        public required long MaxWkbSize { get; init; }
+        public required int MaxVertices { get; init; }
+        public required int MaxRings { get; init; }
+    }
 
     internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
@@ -71,7 +77,13 @@ internal static class WkbFormatReader
         var maxWkbSize = effective.MaxWkbSize > 0 ? effective.MaxWkbSize : ImportLimits.Default.MaxWkbSize;
         var maxVertices = effective.MaxVertices > 0 ? effective.MaxVertices : ImportLimits.Default.MaxVertices;
         var maxRings = effective.MaxRings > 0 ? effective.MaxRings : ImportLimits.Default.MaxRings;
-        return new WkbReaderLimits(maxMemoryBytes, maxWkbSize, maxVertices, maxRings);
+        return new WkbReaderLimits
+        {
+            MaxMemoryBytes = maxMemoryBytes,
+            MaxWkbSize = maxWkbSize,
+            MaxVertices = maxVertices,
+            MaxRings = maxRings
+        };
     }
 
     private static (NtsGeometry? Geometry, bool Progressed) ReadNextGeometry(
@@ -83,8 +95,8 @@ internal static class WkbFormatReader
         if (buffer.TryGetBuffer(out var segment))
         {
             var remaining = segment.AsSpan((int)positionBefore);
-            var scanner = new WkbRecordScanner(remaining);
-            if (!scanner.TryScanSingle(limits))
+            var scanner = new WkbRecordScanner(remaining, limits);
+            if (!scanner.TryScanSingle())
             {
                 throw new InvalidDataException(scanner.ErrorMessage);
             }
@@ -119,37 +131,91 @@ internal static class WkbFormatReader
 
     // Scans one WKB/EWKB geometry directly on the byte buffer so size, vertex, ring, and
     // nesting limits reject oversized payloads before WKBReader allocates NTS objects.
-    private ref struct WkbRecordScanner(ReadOnlySpan<byte> data)
+    private ref struct WkbRecordScanner(ReadOnlySpan<byte> data, WkbReaderLimits limits)
     {
         private readonly ReadOnlySpan<byte> _data = data;
+        private readonly WkbReaderLimits _limits = limits;
         private int _offset;
         private long _vertices;
         private long _rings;
+        private bool _littleEndian;
+
+        private readonly record struct WkbHeader(uint BaseType, int Ordinates);
 
         public string ErrorMessage { get; private set; } = "WKB payload could not be parsed.";
 
-        public bool TryScanSingle(WkbReaderLimits limits)
+        public bool TryScanSingle()
         {
-            if (!ScanGeometry(expectedType: null, depth: 0, limits))
+            if (!ScanGeometry(expectedType: null, depth: 0))
             {
                 return false;
             }
 
-            if (_offset > limits.MaxWkbSize)
+            if (_offset > _limits.MaxWkbSize)
             {
-                return Fail($"WKB geometry size ({_offset:N0} bytes) exceeds maximum allowed ({limits.MaxWkbSize:N0} bytes).");
+                return Fail($"WKB geometry size ({_offset:N0} bytes) exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
             }
 
             return true;
         }
 
-        private bool ScanGeometry(uint? expectedType, int depth, WkbReaderLimits limits)
+        private bool ScanGeometry(uint? expectedType, int depth)
         {
             if (depth > BoundedGeometryNestingGuard.MaxWkbNestingDepth)
             {
                 return Fail($"WKB geometry exceeds the maximum nesting depth of {BoundedGeometryNestingGuard.MaxWkbNestingDepth}.");
             }
 
+            if (TryReadHeader(expectedType) is not { } header)
+            {
+                return false;
+            }
+
+            return header.BaseType switch
+            {
+                1 => ScanPoint(header.Ordinates),
+                2 => ScanSequence(header.Ordinates),
+                3 => ScanPolygon(header.Ordinates),
+                4 or 5 or 6 or 7 => ScanCollection(header.BaseType, depth),
+                _ => Fail("WKB payload contains an unsupported geometry type.")
+            };
+        }
+
+        private WkbHeader? TryReadHeader(uint? expectedType)
+        {
+            if (!TryReadByteOrder() || ReadUInt32OrNull() is not { } rawType)
+            {
+                return null;
+            }
+
+            var typeWithoutFlags = rawType & ~EwkbFlagMask;
+            var isoDimension = typeWithoutFlags / 1000;
+            var baseType = typeWithoutFlags % 1000;
+            if (isoDimension > 3 || baseType is < 1 or > 7 || (expectedType.HasValue && baseType != expectedType.Value))
+            {
+                Fail("WKB payload contains an unsupported geometry type.");
+                return null;
+            }
+
+            if ((rawType & EwkbSridFlag) != 0 && !TrySkipBytes(sizeof(int)))
+            {
+                Fail("WKB payload is truncated.");
+                return null;
+            }
+
+            if (_offset > _limits.MaxWkbSize)
+            {
+                Fail($"WKB geometry size exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
+                return null;
+            }
+
+            var hasZ = isoDimension == 0 ? (rawType & EwkbZFlag) != 0 : isoDimension is 1 or 3;
+            var hasM = isoDimension == 0 ? (rawType & EwkbMFlag) != 0 : isoDimension is 2 or 3;
+            return new WkbHeader(baseType, 2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0));
+        }
+
+        private bool TryReadByteOrder()
+        {
             if (_offset >= _data.Length)
             {
                 return Fail("WKB payload is truncated.");
@@ -161,57 +227,23 @@ internal static class WkbFormatReader
                 return Fail("WKB payload contains an invalid byte order.");
             }
 
-            var littleEndian = byteOrder == 1;
-            if (!TryReadUInt32(littleEndian, out var rawType))
-            {
-                return Fail("WKB payload is truncated.");
-            }
-
-            var typeWithoutFlags = rawType & ~EwkbFlagMask;
-            var isoDimension = typeWithoutFlags / 1000;
-            var baseType = typeWithoutFlags % 1000;
-            if (isoDimension > 3 || baseType is < 1 or > 7 || (expectedType.HasValue && baseType != expectedType.Value))
-            {
-                return Fail("WKB payload contains an unsupported geometry type.");
-            }
-
-            if ((rawType & EwkbSridFlag) != 0 && !TrySkipBytes(sizeof(int)))
-            {
-                return Fail("WKB payload is truncated.");
-            }
-
-            var hasZ = isoDimension == 0 ? (rawType & EwkbZFlag) != 0 : isoDimension is 1 or 3;
-            var hasM = isoDimension == 0 ? (rawType & EwkbMFlag) != 0 : isoDimension is 2 or 3;
-            var ordinates = 2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0);
-
-            if (_offset > limits.MaxWkbSize)
-            {
-                return Fail($"WKB geometry size exceeds maximum allowed ({limits.MaxWkbSize:N0} bytes).");
-            }
-
-            return baseType switch
-            {
-                1 => ScanPoint(ordinates, limits),
-                2 => ScanSequence(ordinates, littleEndian, limits),
-                3 => ScanPolygon(ordinates, littleEndian, limits),
-                4 or 5 or 6 or 7 => ScanCollection(baseType, depth, littleEndian, limits),
-                _ => Fail("WKB payload contains an unsupported geometry type.")
-            };
+            _littleEndian = byteOrder == 1;
+            return true;
         }
 
-        private bool ScanPoint(int ordinates, WkbReaderLimits limits)
+        private bool ScanPoint(int ordinates)
         {
             if (!TrySkipBytes(ordinates * sizeof(double)))
             {
                 return Fail("WKB payload is truncated.");
             }
 
-            return CheckVertexAndSize(1, limits);
+            return CheckVertexAndSize(1);
         }
 
-        private bool ScanSequence(int ordinates, bool littleEndian, WkbReaderLimits limits)
+        private bool ScanSequence(int ordinates)
         {
-            if (!TryReadUInt32(littleEndian, out var pointCount))
+            if (ReadUInt32OrNull() is not { } pointCount)
             {
                 return Fail("WKB payload is truncated.");
             }
@@ -222,19 +254,19 @@ internal static class WkbFormatReader
                 return Fail("WKB payload is truncated.");
             }
 
-            if (!CheckVertexAndSize(pointCount, limits))
+            if (!CheckVertexAndSize(pointCount))
             {
                 return false;
             }
 
             _offset += (int)byteCount;
-            return _offset <= limits.MaxWkbSize
-                || Fail($"WKB geometry size exceeds maximum allowed ({limits.MaxWkbSize:N0} bytes).");
+            return _offset <= _limits.MaxWkbSize
+                || Fail($"WKB geometry size exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
         }
 
-        private bool ScanPolygon(int ordinates, bool littleEndian, WkbReaderLimits limits)
+        private bool ScanPolygon(int ordinates)
         {
-            if (!TryReadUInt32(littleEndian, out var ringCount))
+            if (ReadUInt32OrNull() is not { } ringCount)
             {
                 return Fail("WKB payload is truncated.");
             }
@@ -244,15 +276,15 @@ internal static class WkbFormatReader
                 return Fail("WKB payload is truncated.");
             }
 
-            if (ringCount > limits.MaxRings - _rings)
+            if (ringCount > _limits.MaxRings - _rings)
             {
-                return Fail($"WKB geometry ring count exceeds maximum allowed ({limits.MaxRings:N0}).");
+                return Fail($"WKB geometry ring count exceeds maximum allowed ({_limits.MaxRings:N0}).");
             }
 
             _rings += ringCount;
             for (uint r = 0; r < ringCount; r++)
             {
-                if (!ScanSequence(ordinates, littleEndian, limits))
+                if (!ScanSequence(ordinates))
                 {
                     return false;
                 }
@@ -261,9 +293,9 @@ internal static class WkbFormatReader
             return true;
         }
 
-        private bool ScanCollection(uint baseType, int depth, bool littleEndian, WkbReaderLimits limits)
+        private bool ScanCollection(uint baseType, int depth)
         {
-            if (!TryReadUInt32(littleEndian, out var count)
+            if (ReadUInt32OrNull() is not { } count
                 || count > (uint)((_data.Length - _offset) / 5))
             {
                 return Fail("WKB payload is truncated.");
@@ -272,7 +304,7 @@ internal static class WkbFormatReader
             uint? childExpected = baseType == 7 ? null : baseType - 3;
             for (uint i = 0; i < count; i++)
             {
-                if (!ScanGeometry(childExpected, depth + 1, limits))
+                if (!ScanGeometry(childExpected, depth + 1))
                 {
                     return false;
                 }
@@ -281,32 +313,30 @@ internal static class WkbFormatReader
             return true;
         }
 
-        private bool CheckVertexAndSize(long addedVertices, WkbReaderLimits limits)
+        private bool CheckVertexAndSize(long addedVertices)
         {
-            if (addedVertices > limits.MaxVertices - _vertices)
+            if (addedVertices > _limits.MaxVertices - _vertices)
             {
-                return Fail($"WKB geometry vertex count exceeds maximum allowed ({limits.MaxVertices:N0}).");
+                return Fail($"WKB geometry vertex count exceeds maximum allowed ({_limits.MaxVertices:N0}).");
             }
 
             _vertices += addedVertices;
-            return _offset <= limits.MaxWkbSize
-                || Fail($"WKB geometry size exceeds maximum allowed ({limits.MaxWkbSize:N0} bytes).");
+            return _offset <= _limits.MaxWkbSize
+                || Fail($"WKB geometry size exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
         }
 
-        private bool TryReadUInt32(bool littleEndian, out uint value)
+        private uint? ReadUInt32OrNull()
         {
             if (_data.Length - _offset < sizeof(uint))
             {
-                value = 0;
-                return false;
+                return null;
             }
 
             var slice = _data.Slice(_offset, sizeof(uint));
             _offset += sizeof(uint);
-            value = littleEndian
+            return _littleEndian
                 ? BinaryPrimitives.ReadUInt32LittleEndian(slice)
                 : BinaryPrimitives.ReadUInt32BigEndian(slice);
-            return true;
         }
 
         private bool TrySkipBytes(int count)

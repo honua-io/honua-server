@@ -42,96 +42,128 @@ internal static class WktFormatReader
         using var reader = new StreamReader(stream, leaveOpen: true);
         var lineReader = new BoundedTextLineReader(reader, effectiveLimit);
 
-        var buffer = new StringBuilder();
-        long accumulatedBytes = 0;
-        var depth = 0;
-        var sawParen = false;
+        var accumulator = new WktRecordAccumulator();
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var remainingBytes = effectiveLimit - accumulatedBytes - (buffer.Length > 0 ? 1L : 0L);
-            var line = await ReadNextLineOrThrowAsync(lineReader, remainingBytes, cancellationToken).ConfigureAwait(false);
+            var line = await ReadNextLineOrThrowAsync(lineReader, accumulator.RemainingBytes(effectiveLimit), cancellationToken)
+                .ConfigureAwait(false);
             if (line == null)
             {
                 break;
             }
 
-            if (buffer.Length == 0 && string.IsNullOrWhiteSpace(line))
-                continue;
-
-            accumulatedBytes += AppendRecordLine(buffer, line);
-            if (line.IndexOfAny(['(', ')']) >= 0)
+            if (!accumulator.TryAppend(line))
             {
-                sawParen = true;
+                continue;
             }
 
-            depth += ParenDelta(line);
-
-            var shouldFlush = sawParen
-                ? depth <= 0
-                : !IsIncompleteWktPrefix(buffer);
-            if (shouldFlush)
+            if (accumulator.ShouldFlush())
             {
-                var feature = BuildFeature(buffer, wktReader, wkbReader, options.Diagnostics);
-                buffer.Clear();
-                accumulatedBytes = 0;
-                depth = 0;
-                sawParen = false;
+                var feature = accumulator.Flush(wktReader, wkbReader, options.Diagnostics);
                 if (feature != null)
+                {
                     yield return feature;
+                }
             }
         }
 
-        if (buffer.Length > 0 && BuildFeature(buffer, wktReader, wkbReader, options.Diagnostics) is { } trailing)
+        if (accumulator.HasBufferedText && accumulator.Flush(wktReader, wkbReader, options.Diagnostics) is { } trailing)
         {
             yield return trailing;
         }
     }
 
-    private static bool IsIncompleteWktPrefix(StringBuilder buffer)
+    private sealed class WktRecordAccumulator
     {
-        var text = buffer.ToString().Trim();
-        if (text.Length == 0)
-        {
-            return false;
-        }
+        private readonly StringBuilder _buffer = new();
+        private long _accumulatedBytes;
+        private int _depth;
+        private bool _sawParen;
 
-        // Strip optional EWKT SRID header line(s), e.g. "SRID=4326;\nPOINT".
-        if (text.StartsWith("SRID=", StringComparison.OrdinalIgnoreCase))
+        public bool HasBufferedText => _buffer.Length > 0;
+
+        public long RemainingBytes(long effectiveLimit)
+            => effectiveLimit - _accumulatedBytes - (_buffer.Length > 0 ? 1L : 0L);
+
+        public bool TryAppend(string line)
         {
-            var semicolon = text.IndexOf(';');
-            if (semicolon < 0)
+            if (_buffer.Length == 0 && string.IsNullOrWhiteSpace(line))
             {
                 return false;
             }
 
-            text = text[(semicolon + 1)..].Trim();
-            if (text.Length == 0)
+            _accumulatedBytes += AppendRecordLine(_buffer, line);
+            if (line.IndexOfAny(['(', ')']) >= 0)
             {
-                return true;
+                _sawParen = true;
             }
+
+            _depth += ParenDelta(line);
+            return true;
+        }
+
+        public bool ShouldFlush()
+            => _sawParen ? _depth <= 0 : !IsIncompleteWktPrefix(_buffer);
+
+        public Feature? Flush(WKTReader wktReader, WKBReader wkbReader, WktGeometryDiagnostics? diagnostics)
+        {
+            var feature = BuildFeature(_buffer, wktReader, wkbReader, diagnostics);
+            _buffer.Clear();
+            _accumulatedBytes = 0;
+            _depth = 0;
+            _sawParen = false;
+            return feature;
+        }
+    }
+
+    private static readonly HashSet<string> WktGeometryKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "POINT", "LINESTRING", "POLYGON", "MULTIPOINT",
+        "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION",
+        "CIRCULARSTRING", "COMPOUNDCURVE", "CURVEPOLYGON",
+        "MULTICURVE", "MULTISURFACE", "TRIANGLE", "TIN",
+        "POLYHEDRALSURFACE"
+    };
+
+    private static bool IsIncompleteWktPrefix(StringBuilder buffer)
+    {
+        var text = StripEwktSridPrefix(buffer.ToString().Trim());
+        if (text is null)
+        {
+            return false;
+        }
+
+        if (text.Length == 0)
+        {
+            return true;
         }
 
         var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length is < 1 or > 2)
+        if (parts.Length is < 1 or > 2 || !WktGeometryKeywords.Contains(parts[0]))
         {
             return false;
         }
 
-        var isKeyword = parts[0].ToUpperInvariant() is
-            "POINT" or "LINESTRING" or "POLYGON" or "MULTIPOINT" or
-            "MULTILINESTRING" or "MULTIPOLYGON" or "GEOMETRYCOLLECTION" or
-            "CIRCULARSTRING" or "COMPOUNDCURVE" or "CURVEPOLYGON" or
-            "MULTICURVE" or "MULTISURFACE" or "TRIANGLE" or "TIN" or
-            "POLYHEDRALSURFACE";
-        if (!isKeyword)
+        return parts.Length == 1 || parts[1].ToUpperInvariant() is "Z" or "M" or "ZM";
+    }
+
+    // Strips an optional EWKT SRID header, returning null when the input cannot be an incomplete prefix.
+    private static string? StripEwktSridPrefix(string text)
+    {
+        if (text.Length == 0)
         {
-            return false;
+            return null;
         }
 
-        return parts.Length == 1
-            || parts[1].ToUpperInvariant() is "Z" or "M" or "ZM";
+        if (!text.StartsWith("SRID=", StringComparison.OrdinalIgnoreCase))
+        {
+            return text;
+        }
+
+        var semicolon = text.IndexOf(';');
+        return semicolon < 0 ? null : text[(semicolon + 1)..].Trim();
     }
 
     private static async Task<string?> ReadNextLineOrThrowAsync(
