@@ -281,7 +281,19 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             "FORMATS_PASSED": "true",
             "SPATIAL_PASSED": "true",
         }
-        cases = {
+        for name, (overrides, expected_rc) in self._maps_gate_cases().items():
+            with self.subTest(case=name):
+                proc = subprocess.run(
+                    ["bash", "-c", gate_script],
+                    env={**base_env, **overrides},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(expected_rc, proc.returncode, proc.stdout + proc.stderr)
+
+    @staticmethod
+    def _maps_gate_cases() -> dict[str, tuple[dict[str, str], int]]:
+        return {
             "pass": ({}, 0),
             "crashed-runner": ({"RUN_EXIT_CODE": "1"}, 1),
             "missing-exit-code": ({"RUN_EXIT_CODE": ""}, 1),
@@ -298,15 +310,6 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             "spatial-class-missing": ({"SPATIAL_PASSED": "false"}, 1),
             "missing-class-env": ({"SPATIAL_PASSED": ""}, 1),
         }
-        for name, (overrides, expected_rc) in cases.items():
-            with self.subTest(case=name):
-                proc = subprocess.run(
-                    ["bash", "-c", gate_script],
-                    env={**base_env, **overrides},
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(expected_rc, proc.returncode, proc.stdout + proc.stderr)
 
     def test_maps_candidate_image_gate_fails_closed(self):
         steps = workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]

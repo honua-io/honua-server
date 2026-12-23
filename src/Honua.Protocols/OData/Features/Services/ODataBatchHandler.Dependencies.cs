@@ -285,11 +285,30 @@ internal sealed partial class ODataBatchHandler
         return true;
     }
 
-    private readonly record struct BodyValueResolution(bool Succeeded, bool Changed, object? Value, string? ErrorMessage)
+    private enum BodyValueResolutionStatus
     {
-        public static BodyValueResolution Unchanged(object? value) => new(true, false, value, null);
-        public static BodyValueResolution Resolved(object? value) => new(true, true, value, null);
-        public static BodyValueResolution Failed(string error) => new(false, false, null, error);
+        Unchanged,
+        Resolved,
+        Failed
+    }
+
+    private readonly record struct BodyValueResolution
+    {
+        public required BodyValueResolutionStatus Status { get; init; }
+        public object? Value { get; init; }
+        public string? ErrorMessage { get; init; }
+
+        public bool Succeeded => Status != BodyValueResolutionStatus.Failed;
+        public bool Changed => Status == BodyValueResolutionStatus.Resolved;
+
+        public static BodyValueResolution Unchanged(object? value)
+            => new() { Status = BodyValueResolutionStatus.Unchanged, Value = value };
+
+        public static BodyValueResolution Resolved(object? value)
+            => new() { Status = BodyValueResolutionStatus.Resolved, Value = value };
+
+        public static BodyValueResolution Failed(string error)
+            => new() { Status = BodyValueResolutionStatus.Failed, ErrorMessage = error };
     }
 
     private static bool IsODataContentIdReferenceProperty(string propertyName)

@@ -170,7 +170,13 @@ public sealed class ODataBatchContentIdResolutionTests
         publisher.PublishAsync(Arg.Do<FeatureChangeEventRequest>(published.Add), Arg.Any<CancellationToken>())
             .Returns(Task.CompletedTask);
 
-        var provider = BuildODataServiceProvider(graphProvider, reader, writer, publisher);
+        var provider = BuildODataServiceProvider(new TestHarnessDependencies
+        {
+            GraphProvider = graphProvider,
+            Reader = reader,
+            Writer = writer,
+            Publisher = publisher
+        });
         var deps = new ODataBatchDependencies(
             reader,
             writer,
@@ -188,30 +194,47 @@ public sealed class ODataBatchContentIdResolutionTests
         return (provider, new ODataBatchOperationHandler(deps, NullLogger<ODataBatchOperationHandler>.Instance));
     }
 
-    private static ServiceProvider BuildODataServiceProvider(
-        IMetadataV2GraphProvider graphProvider,
-        IFeatureReader reader,
-        IFeatureWriter writer,
-        IFeatureChangeEventPublisher publisher)
+    private sealed class TestHarnessDependencies
+    {
+        public required IMetadataV2GraphProvider GraphProvider { get; init; }
+        public required IFeatureReader Reader { get; init; }
+        public required IFeatureWriter Writer { get; init; }
+        public required IFeatureChangeEventPublisher Publisher { get; init; }
+    }
+
+    private static ServiceProvider BuildODataServiceProvider(TestHarnessDependencies harness)
     {
         var services = new ServiceCollection();
+        RegisterODataCoreServices(services, harness);
+        RegisterODataStubServices(services);
+        services.AddOData();
+        return services.BuildServiceProvider();
+    }
+
+    private static void RegisterODataCoreServices(ServiceCollection services, TestHarnessDependencies harness)
+    {
         services.AddLogging();
         services.AddValidationServices();
         services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(
             new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
-        services.AddSingleton(graphProvider);
+        services.AddSingleton(harness.GraphProvider);
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         var postgisProvider = Substitute.For<IFeatureDataProvider>();
         postgisProvider.ProviderName.Returns(DataProviderNames.Postgis);
         postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
-        postgisProvider.Reader.Returns(reader);
-        postgisProvider.Writer.Returns(writer);
+        postgisProvider.Reader.Returns(harness.Reader);
+        postgisProvider.Writer.Returns(harness.Writer);
         var router = new Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter(
             Substitute.For<ISecureConnectionRegistry>(),
             new Honua.Core.Features.FeatureStore.Services.FeatureDataProviderRegistry([postgisProvider]));
         services.AddSingleton(router);
-        services.AddSingleton(reader);
-        services.AddSingleton(writer);
+        services.AddSingleton(harness.Reader);
+        services.AddSingleton(harness.Writer);
+        services.AddSingleton(new FeatureMutationEventService(harness.Publisher));
+    }
+
+    private static void RegisterODataStubServices(ServiceCollection services)
+    {
         services.AddSingleton(Substitute.For<IRelationshipStore>());
         services.AddSingleton(Substitute.For<IStreamingFeatureStore>());
         services.AddSingleton(Substitute.For<IResponseCache>());
@@ -225,12 +248,9 @@ public sealed class ODataBatchContentIdResolutionTests
         services.AddSingleton(new FeatureMutationValidator(Substitute.For<IGeometryValidator>()));
         services.AddSingleton<IEditParameterAdapter<ODataEditRequest>>(new ODataEditParameterAdapter(NullLogger<ODataEditParameterAdapter>.Instance));
         services.AddSingleton<IEditProcessor>(new EditProcessor(NullLogger<EditProcessor>.Instance));
-        services.AddSingleton(new FeatureMutationEventService(publisher));
         services.AddSingleton(Options.Create(new RbacOptions { DataEditorRoles = ["editor"] }));
         services.AddSingleton(Options.Create(new LimitsOptions()));
         services.AddSingleton(Options.Create(new ODataOptions()));
-        services.AddOData();
-        return services.BuildServiceProvider();
     }
 
     private static DefaultHttpContext CreateBatchHttpContext(ServiceProvider provider, string batchJson)
