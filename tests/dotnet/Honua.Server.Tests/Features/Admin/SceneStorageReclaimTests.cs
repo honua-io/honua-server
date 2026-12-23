@@ -125,23 +125,68 @@ public sealed class SceneStorageReclaimTests : IAsyncLifetime
     }
 
     [IntegrationTest]
-    [Endpoint("GET /api/v1/admin/scenes/usage")]
-    public async Task Sweep_DeactivatedPublishedScene_KeepsItsObjectsForReactivation()
+    [Endpoint("DELETE /api/v1/admin/scenes/{id:guid}")]
+    public async Task Sweep_DeletedPublishedScene_DeletesItsObjectsAfterTheGrace()
     {
-        var reservation = Reservation();
-        await Ledger.ReserveCapacityAsync(reservation, Limits, CancellationToken.None);
-        var prefix = await StoreOutputAsync(reservation, "deactivated");
-        await RegisterAsync(reservation, "deactivated", prefix);
-        await Ledger.CloseAsync(new SceneJobClosure(reservation.JobId, SceneJobOutcome.Published, RunTime: null), CancellationToken.None);
-        await using (var scope = _fixture.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<ISceneRegistrationService>().DeactivateAsync(reservation.DatasetId);
-        }
+        var reservation = await StorePublishedSceneAsync("deleted");
+        var prefix = ScenePrefix(reservation, "deleted");
+        var grace = TimeSpan.FromHours(1);
+        using var deleted = await _client.DeleteAsync($"/api/v1/admin/scenes/{reservation.DatasetId}");
+        deleted.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await CreateReclaimer(grace).SweepAsync(CancellationToken.None)).Should().Be(0);
+        (await ListAsync(prefix)).Should().NotBeEmpty("a reader may have opened the scene just before it was deleted");
+        (await GetUsageAsync()).Storage.Superseded.Jobs.Should().Be(1);
+
+        await BackdateUnservedAsync(reservation.JobId);
+        (await CreateReclaimer(grace).SweepAsync(CancellationToken.None)).Should().Be(1);
+        (await ListAsync(prefix)).Should().BeEmpty();
+        var storage = (await GetUsageAsync()).Storage;
+        storage.Reclaimed.Jobs.Should().Be(1);
+        storage.StoredBytes.Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Sweep_PublishedSceneReactivatedWithinTheGrace_KeepsItsObjects()
+    {
+        var reservation = await StorePublishedSceneAsync("reactivated");
+        await UpdateStatusAsync(reservation.DatasetId, SceneDatasetStatus.Inactive);
+        (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(0);
+        (await IsTrackedAsUnservedAsync(reservation.JobId)).Should().BeTrue();
+
+        await UpdateStatusAsync(reservation.DatasetId, SceneDatasetStatus.Active);
+
+        (await CreateReclaimer().SweepAsync(CancellationToken.None)).Should().Be(0);
+        (await ListAsync(ScenePrefix(reservation, "reactivated"))).Should().NotBeEmpty();
+    }
+
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    [InlineData(SceneDatasetStatus.Active)]
+    [InlineData(SceneDatasetStatus.ValidationFailed)]
+    public async Task Sweep_PublishedSceneThatWasNotDeleted_KeepsItsObjects(SceneDatasetStatus status)
+    {
+        var reservation = await StorePublishedSceneAsync("kept");
+        await UpdateStatusAsync(reservation.DatasetId, status);
+
+        (await CreateReclaimer().SweepAsync(CancellationToken.None)).Should().Be(0);
+
+        (await ListAsync(ScenePrefix(reservation, "kept"))).Should().NotBeEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/scenes/usage")]
+    public async Task Sweep_DeletedSceneWhoseOutputAnotherSceneServes_KeepsItsObjects()
+    {
+        var reservation = await StorePublishedSceneAsync("shared");
+        var prefix = ScenePrefix(reservation, "shared");
+        await RegisterAsync(Reservation(), "shared-copy", prefix);
+        await UpdateStatusAsync(reservation.DatasetId, SceneDatasetStatus.Inactive);
 
         (await CreateReclaimer().SweepAsync(CancellationToken.None)).Should().Be(0);
 
         (await ListAsync(prefix)).Should().NotBeEmpty();
-        (await GetUsageAsync()).Storage.Superseded.Jobs.Should().Be(1);
     }
 
     [IntegrationTest]
@@ -209,9 +254,7 @@ public sealed class SceneStorageReclaimTests : IAsyncLifetime
         (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(0);
         (await ListAsync(prefix)).Should().NotBeEmpty();
 
-        await ExecuteSqlAsync(
-            "UPDATE honua.scene_job_ledger SET unserved_since = clock_timestamp() - interval '2 hours' WHERE job_id = @job_id",
-            reservation.JobId);
+        await BackdateUnservedAsync(reservation.JobId);
         (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(1);
         (await ListAsync(prefix)).Should().BeEmpty();
     }
@@ -223,9 +266,7 @@ public sealed class SceneStorageReclaimTests : IAsyncLifetime
         var reservation = await StoreCompensatedFailureAsync("served-again");
         (await CreateReclaimer(TimeSpan.FromHours(1)).SweepAsync(CancellationToken.None)).Should().Be(0);
         (await IsTrackedAsUnservedAsync(reservation.JobId)).Should().BeTrue();
-        await ExecuteSqlAsync(
-            "UPDATE honua.scene_job_ledger SET unserved_since = clock_timestamp() - interval '2 hours' WHERE job_id = @job_id",
-            reservation.JobId);
+        await BackdateUnservedAsync(reservation.JobId);
 
         await UpdateStatusAsync(reservation.DatasetId, SceneDatasetStatus.Active);
         (await IsTrackedAsUnservedAsync(reservation.JobId)).Should().BeFalse();
@@ -240,6 +281,20 @@ public sealed class SceneStorageReclaimTests : IAsyncLifetime
 
     private static string ScenePrefix(SceneJobReservation reservation, string sceneId)
         => $"scenes/{sceneId}/{reservation.DatasetId:N}";
+
+    private async Task<SceneJobReservation> StorePublishedSceneAsync(string sceneId)
+    {
+        var reservation = Reservation();
+        await Ledger.ReserveCapacityAsync(reservation, Limits, CancellationToken.None);
+        await RegisterAsync(reservation, sceneId, await StoreOutputAsync(reservation, sceneId));
+        await Ledger.CloseAsync(new SceneJobClosure(reservation.JobId, SceneJobOutcome.Published, RunTime: null), CancellationToken.None);
+        return reservation;
+    }
+
+    private async Task BackdateUnservedAsync(Guid jobId)
+        => await ExecuteSqlAsync(
+            "UPDATE honua.scene_job_ledger SET unserved_since = clock_timestamp() - interval '2 hours' WHERE job_id = @job_id",
+            jobId);
 
     // A job whose registration committed, was rolled back by deactivating the scene, and then failed.
     private async Task<SceneJobReservation> StoreCompensatedFailureAsync(string sceneId)
