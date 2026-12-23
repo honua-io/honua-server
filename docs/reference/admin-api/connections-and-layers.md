@@ -105,7 +105,7 @@ Run `GET /api/v1/admin/connections/primary-db/tables` in the explorer. Table dis
 | GET | `/api/v1/admin/connections/{id}/layers` | List one page of published layers (`page`, `pageSize` up to 100, `q`). The page includes `total`. |
 | POST | `/api/v1/admin/connections/{id}/layers` | Publish a layer from a table |
 | PUT | `/api/v1/admin/connections/{id}/layers/{layerId}/enabled` | Enable or disable one published layer |
-| PUT | `/api/v1/admin/connections/{id}/layers/enabled` | Enable or disable all layers on a connection (bulk) |
+| PUT | `/api/v1/admin/connections/{id}/layers/enabled` | Enable or disable all layers for a service on a connection (`serviceName`, defaults to `default`) |
 | GET, PUT | `/api/v1/admin/metadata/layers/{storageLayerId}/status` | Read or set a layer's lifecycle and operational state |
 | GET, PUT | `/api/v1/admin/metadata/layers/{storageLayerId}/extrusion` | Read or set a layer's 3D extrusion and 3D symbology |
 | POST | `/api/v1/admin/connections/{id}/layers/extents/refresh` | Recompute published layer extents from current data |

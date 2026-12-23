@@ -9835,10 +9835,12 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Maximum number of rows to stream.",
+            "description": "Maximum number of rows to stream (1 to 1000000). When omitted, exports up to 1000000 rows; the X-Audit-Export-Truncated response header (HTTP/1.x) or trailer (HTTP/2+) reports whether additional matching rows exist.",
             "schema": {
               "type": "integer",
-              "format": "int32"
+              "format": "int32",
+              "minimum": 1,
+              "maximum": 1000000
             }
           },
           {
@@ -35095,6 +35097,12 @@
             }
           },
           "acceptedIssuerSubjects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "customTrustAnchorCertificates": {
             "type": "array",
             "items": {
               "type": "string"
