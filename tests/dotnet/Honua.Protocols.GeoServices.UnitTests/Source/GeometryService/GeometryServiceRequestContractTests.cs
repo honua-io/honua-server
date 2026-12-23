@@ -21,7 +21,8 @@ using NSubstitute;
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService;
 
 // Every GeometryServer operation answers the sample requests below, each of their parameters missing, empty or
-// malformed, and each failure of the geometry engine, with the status and body recorded in GeometryServiceRequestContract.txt.
+// malformed, and each failure of the geometry engine, with the status and body recorded in GeometryServiceRequestContract.txt, where
+// an escaped quote is written plainly.
 [Protocol(TestProtocols.GeometryService)]
 public sealed partial class GeometryServiceRequestContractTests
 {
@@ -166,7 +167,7 @@ public sealed partial class GeometryServiceRequestContractTests
         var result = await operation.Handle(handler)(context, CancellationToken.None);
         await result.ExecuteAsync(context);
 
-        return $"{context.Response.StatusCode} {PerRequestDetails().Replace(Encoding.UTF8.GetString(body.ToArray()), "")}";
+        return $"{context.Response.StatusCode} {PerRequestDetails().Replace(Encoding.UTF8.GetString(body.ToArray()), "").Replace("\\u0027", "'", StringComparison.Ordinal)}";
     }
 
     [GeneratedRegex(",?\"(CorrelationId|Timestamp): [^\"]*\"")]
