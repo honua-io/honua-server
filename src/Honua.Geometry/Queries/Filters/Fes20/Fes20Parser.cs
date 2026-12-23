@@ -1022,11 +1022,6 @@ public static class Fes20Parser
 
     private static Literal InferLiteralType(string value, string? typeHint)
     {
-        if (string.IsNullOrEmpty(value))
-        {
-            return new Literal(null, LiteralType.Null);
-        }
-
         if (typeHint != null)
         {
             try
