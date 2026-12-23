@@ -170,7 +170,10 @@ internal sealed class SceneJobLease(SceneJobAdmissionControl control, SceneJobSo
         }
         finally
         {
-            await (_stagedSource?.DisposeAsync() ?? ValueTask.CompletedTask).ConfigureAwait(false);
+            if (_stagedSource is { } stagedSource)
+            {
+                await stagedSource.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 
