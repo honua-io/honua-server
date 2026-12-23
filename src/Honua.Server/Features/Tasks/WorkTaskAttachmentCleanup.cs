@@ -23,7 +23,7 @@ internal static class TaskEvidenceCleanup
         {
             try
             {
-                removed += await CleanItemAsync(storage, operations.MarkCleaned, item, cancellationToken).ConfigureAwait(false);
+                removed += await CleanItemAsync(storage, (operations.MarkCleaned, item), cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -45,19 +45,18 @@ internal static class TaskEvidenceCleanup
 
     private static async Task<int> CleanItemAsync(
         ICloudFileStorage storage,
-        Func<Guid, CancellationToken, Task> markCleaned,
-        ExpiredTaskBlob item,
+        (Func<Guid, CancellationToken, Task> MarkCleaned, ExpiredTaskBlob Item) target,
         CancellationToken cancellationToken)
     {
-        if (await storage.DeleteAsync(item.BlobKey, cancellationToken).ConfigureAwait(false))
+        if (await storage.DeleteAsync(target.Item.BlobKey, cancellationToken).ConfigureAwait(false))
         {
-            await markCleaned(item.Id, cancellationToken).ConfigureAwait(false);
+            await target.MarkCleaned(target.Item.Id, cancellationToken).ConfigureAwait(false);
             return 1;
         }
 
-        if (!await storage.ExistsAsync(item.BlobKey, cancellationToken).ConfigureAwait(false))
+        if (!await storage.ExistsAsync(target.Item.BlobKey, cancellationToken).ConfigureAwait(false))
         {
-            await markCleaned(item.Id, cancellationToken).ConfigureAwait(false);
+            await target.MarkCleaned(target.Item.Id, cancellationToken).ConfigureAwait(false);
         }
 
         return 0;
