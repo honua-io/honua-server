@@ -131,6 +131,32 @@ public sealed partial class CogWarpedTileReaderTests
     }
 
     [UnitTest]
+    public async Task ReadTileAsync_Float32WithNoDataTagRoundedToDecimal_MasksNoDataPixels()
+    {
+        var tile = new byte[256 * 256 * 4];
+        for (var i = 0; i < 256 * 256; i++)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(tile.AsSpan(i * 4, 4), -9999.9f);
+        }
+
+        var baseReg = NewGeographicRegistration(tile);
+        var registration = baseReg with
+        {
+            Metadata = baseReg.Metadata! with
+            {
+                PixelType = "float32",
+                BitsPerSample = 32,
+                NoData = "-9999.9",
+                OverviewLevels = [new CogOverviewLevel(0, 256, 256, 0, [0], [tile.Length])],
+            },
+        };
+
+        var block = await NewReader(tile).ReadTileAsync(registration, NewTileRequest(0, RasterResampling.Nearest), CancellationToken.None);
+
+        block!.Mask.Should().OnlyContain(static alpha => alpha == 0);
+    }
+
+    [UnitTest]
     public async Task ReadTileAsync_RgbWithZeroNoData_PreservesNonAllZeroPixels()
     {
         var tile = new byte[256 * 256 * 3];

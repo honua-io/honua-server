@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
-using System.Globalization;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
@@ -200,7 +199,9 @@ internal sealed partial class CogWarpedTileReader
             return null;
         }
 
-        var noData = prepared.Request.NoDataOverride ?? ParseNoData(prepared.Metadata.NoData);
+        var noData = prepared.Request.NoDataOverride is { } noDataOverride
+            ? CogNoData.AtSamplePrecision(prepared.Metadata, noDataOverride)
+            : CogNoData.ParseFinite(prepared.Metadata);
         var (resampledBands, mask) = ResampleSelectedBands(
             (prepared.Request.Resampling, selectedBands, noData),
             assembled,
@@ -306,7 +307,7 @@ internal sealed partial class CogWarpedTileReader
 
         for (var b = 0; b < bands.Count; b++)
         {
-            if (bands[b][index].CompareTo(code) != 0)
+            if (!CogNoData.Matches(bands[b][index], code))
             {
                 return false;
             }
@@ -368,9 +369,6 @@ internal sealed partial class CogWarpedTileReader
         (_, 64) => RasterSampleType.Floating64,
         _ => RasterSampleType.Unsigned8,
     };
-
-    private static double? ParseNoData(string? raw)
-        => double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
 
     private static byte ToByte(double value) => double.IsFinite(value) ? (byte)Math.Clamp(Math.Round(value), 0, 255) : (byte)0;
 }

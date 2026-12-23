@@ -16,10 +16,13 @@ public static class CogNoData
             return null;
         }
 
-        // Decoded float32 samples carry the tag rounded to float32 precision.
-        var narrowed = metadata.PixelType.Equals("float32", StringComparison.OrdinalIgnoreCase) ? (float)value : value;
+        var narrowed = AtSamplePrecision(metadata, value);
         return double.IsFinite(narrowed) ? narrowed : null;
     }
+
+    // Decoded float32 samples carry the value rounded to float32 precision.
+    public static double AtSamplePrecision(CogMetadata metadata, double value)
+        => metadata.PixelType.Equals("float32", StringComparison.OrdinalIgnoreCase) ? (float)value : value;
 
     public static bool Matches(double sample, double noData)
         => BitConverter.DoubleToInt64Bits(sample + 0d) == BitConverter.DoubleToInt64Bits(noData + 0d);
