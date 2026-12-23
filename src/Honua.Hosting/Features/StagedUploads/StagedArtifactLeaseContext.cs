@@ -9,14 +9,18 @@ using Microsoft.Extensions.Logging;
 namespace Honua.Infrastructure.StagedUploads;
 
 // A hold outlives the request that made it, so every call to the lease store opens its own scope.
-internal sealed partial record StagedArtifactLeaseContext(IServiceScopeFactory Scopes, TimeSpan Duration, ILogger Logger)
+internal sealed partial class StagedArtifactLeaseContext(IServiceScopeFactory scopes, TimeSpan duration, ILogger logger)
 {
     private static readonly TimeSpan _releaseTimeout = TimeSpan.FromSeconds(10);
 
-    public async Task UseAsync(Func<IStagedArtifactLeases, Task> use)
+    public TimeSpan Duration => duration;
+
+    public ILogger Logger => logger;
+
+    public async Task<T> UseAsync<T>(Func<IStagedArtifactLeases, Task<T>> use)
     {
-        await using var scope = Scopes.CreateAsyncScope();
-        await use(scope.ServiceProvider.GetRequiredService<IStagedArtifactLeases>()).ConfigureAwait(false);
+        await using var scope = scopes.CreateAsyncScope();
+        return await use(scope.ServiceProvider.GetRequiredService<IStagedArtifactLeases>()).ConfigureAwait(false);
     }
 
     // The job's outcome is already decided here, and an unreleased lease ends by itself.
@@ -25,11 +29,15 @@ internal sealed partial record StagedArtifactLeaseContext(IServiceScopeFactory S
         try
         {
             using var timeout = new CancellationTokenSource(_releaseTimeout);
-            await UseAsync(leases => leases.ReleaseAsync(claim, timeout.Token)).ConfigureAwait(false);
+            await UseAsync(async leases =>
+            {
+                await leases.ReleaseAsync(claim, timeout.Token).ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            LogReleaseFailed(Logger, claim.HolderId, exception.GetType().Name);
+            LogReleaseFailed(logger, claim.HolderId, exception.GetType().Name);
         }
     }
 

@@ -2,9 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
-using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.StagedUploads.Domain;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Honua.Infrastructure.StagedUploads;
@@ -35,10 +33,11 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
     public async Task<T> ReadAsync<T>(Func<Stream, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(read);
-        await using var scope = _context.Scopes.CreateAsyncScope();
-        await using var content = await scope.ServiceProvider.GetRequiredService<IStagedArtifactLeases>()
-            .OpenReadAsync(_claim, cancellationToken).ConfigureAwait(false);
-        return await read(content, cancellationToken).ConfigureAwait(false);
+        return await _context.UseAsync(async leases =>
+        {
+            await using var content = await leases.OpenReadAsync(_claim, cancellationToken).ConfigureAwait(false);
+            return await read(content, cancellationToken).ConfigureAwait(false);
+        }).ConfigureAwait(false);
     }
 
     // Stops the work when the lease is lost, because the artifact may then be removed under it.
@@ -107,8 +106,11 @@ internal sealed partial class HeldStagedArtifact : IAsyncDisposable
         attempt.CancelAfter(timeout);
         try
         {
-            await _context.UseAsync(leases => leases.RenewAsync(_claim, _context.Duration, attempt.Token)).ConfigureAwait(false);
-            return RenewalResult.Renewed;
+            return await _context.UseAsync(async leases =>
+            {
+                await leases.RenewAsync(_claim, _context.Duration, attempt.Token).ConfigureAwait(false);
+                return RenewalResult.Renewed;
+            }).ConfigureAwait(false);
         }
         catch (StagedUploadException exception) when (exception.Failure is StagedUploadFailure.LeaseNotHeld or StagedUploadFailure.NotFound)
         {
