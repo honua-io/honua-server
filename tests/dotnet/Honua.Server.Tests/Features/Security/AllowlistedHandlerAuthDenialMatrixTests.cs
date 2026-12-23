@@ -41,6 +41,12 @@ public sealed class AllowlistedHandlerAuthDenialMatrixTests : IAsyncLifetime
         ("POST", "/sharing/rest/community/groups/group-1/addUsers"),
         ("POST", "/sharing/rest/community/groups/group-1/removeUsers"),
         ("POST", "/sharing/rest/community/groups/group-1/delete"),
+        ("GET", "/api/geoprocessing/jobs/probe/artifacts/0/content"),
+        ("GET", "/api/geoprocessing/jobs/probe/custom-artifacts/probe"),
+        ("GET", "/api/v1/exports/probe/current.json"),
+        ("HEAD", "/api/v1/exports/probe/current.json"),
+        ("GET", "/api/v1/exports/probe/v1/collection.json"),
+        ("HEAD", "/api/v1/exports/probe/v1/collection.json"),
     ];
 
     private readonly WebAppFixture _fixture = new WebAppFixture()
@@ -64,6 +70,12 @@ public sealed class AllowlistedHandlerAuthDenialMatrixTests : IAsyncLifetime
     [IntegrationTest]
     [Endpoint("GET /scim/v2/Users/")]
     [Endpoint("POST /sharing/rest/community/createGroup")]
+    [Endpoint("GET /api/geoprocessing/jobs/{jobId}/artifacts/{artifactIndex}/content")]
+    [Endpoint("GET /api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}")]
+    [Endpoint("GET /api/v1/exports/{exportId}/current.json")]
+    [Endpoint("HEAD /api/v1/exports/{exportId}/current.json")]
+    [Endpoint("GET /api/v1/exports/{exportId}/{version}/{fileName}")]
+    [Endpoint("HEAD /api/v1/exports/{exportId}/{version}/{fileName}")]
     public async Task HandlerAuthedAllowlistedRoutes_AnonymousCaller_IsDenied()
     {
         using var client = _fixture.CreateClient(allowAutoRedirect: false);
@@ -106,6 +118,22 @@ public sealed class AllowlistedHandlerAuthDenialMatrixTests : IAsyncLifetime
         using var response = await client.PostAsync("/mcp", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /mcp")]
+    [Endpoint("DELETE /mcp")]
+    public async Task McpStreamAndTerminate_WhenRequireAuthForDiscoveryEnabled_AnonymousReturns401()
+    {
+        using var client = _fixture.CreateClient(allowAutoRedirect: false);
+        client.DefaultRequestHeaders.Clear();
+
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Delete })
+        {
+            using var request = new HttpRequestMessage(method, "/mcp");
+            using var response = await client.SendAsync(request);
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
     }
 
     [IntegrationTest]
