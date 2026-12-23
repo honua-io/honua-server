@@ -269,7 +269,7 @@ public sealed class GeometryServiceVertexBudgetTests
 
         byte[]? projectedSourceWkb = null;
         var operationService = Substitute.For<IGeometryOperationService>();
-        operationService.ProjectManyAsync(Arg.Any<IReadOnlyList<byte[]>>(), 3857, 4326, Arg.Any<CancellationToken>())
+        operationService.ProjectManyAsync(Arg.Any<IReadOnlyList<byte[]>>(), new ProjectionSrids(3857, 4326), Arg.Any<CancellationToken>())
             .Returns(callInfo =>
             {
                 var wkbs = callInfo.ArgAt<IReadOnlyList<byte[]>>(0);

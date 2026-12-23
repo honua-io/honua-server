@@ -197,7 +197,7 @@ public sealed partial class GeometryServiceRequestContractTests
         engine.SimplifyAsync(default!, default, default, default).ReturnsForAnyArgs(geometry);
         engine.ProjectAsync(default!, default, default, default(CancellationToken)).ReturnsForAnyArgs(geometry);
         engine.ProjectAsync(default!, default, default, default(DatumTransformationSelection), default).ReturnsForAnyArgs(geometry);
-        engine.ProjectManyAsync(default!, default, default, default).ReturnsForAnyArgs(call => EachItem(call, _ => geometry(call)));
+        engine.ProjectManyAsync(default!, default, default).ReturnsForAnyArgs(call => EachItem(call, _ => geometry(call)));
         engine.MakeValidAsync(default!, default, default).ReturnsForAnyArgs(geometry);
         engine.UnionAsync(default!, default, default).ReturnsForAnyArgs(geometry);
         engine.IntersectAsync(default!, default!, default, default).ReturnsForAnyArgs(geometry);

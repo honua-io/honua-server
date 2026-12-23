@@ -208,18 +208,17 @@ internal sealed class PostgresGeometryOperationService(
     }
 
     public async Task<byte[]> ProjectAsync(byte[] wkb, int fromSrid, int toSrid, CancellationToken ct = default)
-        => (await ProjectManyAsync([wkb], fromSrid, toSrid, ct).ConfigureAwait(false))[0];
+        => (await ProjectManyAsync([wkb], new ProjectionSrids(fromSrid, toSrid), ct).ConfigureAwait(false))[0];
 
     public async Task<IReadOnlyList<byte[]>> ProjectManyAsync(
         IReadOnlyList<byte[]> wkbs,
-        int fromSrid,
-        int toSrid,
+        ProjectionSrids srids,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wkbs);
 
         // Same-SRID no-op optimization
-        if (fromSrid == toSrid || wkbs.Count == 0)
+        if (srids.Source == srids.Target || wkbs.Count == 0)
         {
             return wkbs;
         }
@@ -229,10 +228,10 @@ internal sealed class PostgresGeometryOperationService(
         cmd.CommandText = SelectPerItem("ST_AsBinary(ST_Transform(ST_SetSRID(item.wkb::geometry, $2), $3))");
         cmd.Parameters.Add(new NpgsqlParameter
         {
-            Value = wkbs.Select(wkb => ClampSourceForWebMercator(wkb, fromSrid, toSrid)).ToArray()
+            Value = wkbs.Select(wkb => ClampSourceForWebMercator(wkb, srids.Source, srids.Target)).ToArray()
         });
-        cmd.Parameters.Add(new NpgsqlParameter { Value = fromSrid });
-        cmd.Parameters.Add(new NpgsqlParameter { Value = toSrid });
+        cmd.Parameters.Add(new NpgsqlParameter { Value = srids.Source });
+        cmd.Parameters.Add(new NpgsqlParameter { Value = srids.Target });
 
         return await ReadPerItemAsync<byte[]>(cmd, "project", ct).ConfigureAwait(false);
     }
@@ -474,27 +473,26 @@ internal sealed class PostgresGeometryOperationService(
         => (await AreaManyAsync([wkb], srid, ct).ConfigureAwait(false))[0];
 
     public Task<IReadOnlyList<double>> AreaManyAsync(IReadOnlyList<byte[]> wkbs, int srid, CancellationToken ct = default)
-        => MeasurePerItemAsync(wkbs, srid, _areaMeasure, ct);
+        => MeasurePerItemAsync(new PerItemMeasurement(_areaMeasure, wkbs, srid), ct);
 
     public async Task<double> LengthAsync(byte[] wkb, int srid, CancellationToken ct = default)
         => (await LengthManyAsync([wkb], srid, ct).ConfigureAwait(false))[0];
 
     public Task<IReadOnlyList<double>> LengthManyAsync(IReadOnlyList<byte[]> wkbs, int srid, CancellationToken ct = default)
-        => MeasurePerItemAsync(wkbs, srid, _lengthMeasure, ct);
+        => MeasurePerItemAsync(new PerItemMeasurement(_lengthMeasure, wkbs, srid), ct);
 
     private sealed record Measure(string Name, string SqlFunction, Func<double, double> UnitFactor);
+
+    private sealed record PerItemMeasurement(Measure Measure, IReadOnlyList<byte[]> Wkbs, int Srid);
 
     private static readonly Measure _areaMeasure = new(
         "area", "ST_Area", static metersPerUnit => metersPerUnit * metersPerUnit);
     private static readonly Measure _lengthMeasure = new(
         "length", "ST_Length", static metersPerUnit => metersPerUnit);
 
-    private async Task<IReadOnlyList<double>> MeasurePerItemAsync(
-        IReadOnlyList<byte[]> wkbs,
-        int srid,
-        Measure measure,
-        CancellationToken ct)
+    private async Task<IReadOnlyList<double>> MeasurePerItemAsync(PerItemMeasurement measurement, CancellationToken ct)
     {
+        var (measure, wkbs, srid) = measurement;
         ArgumentNullException.ThrowIfNull(wkbs);
         if (wkbs.Count == 0)
         {

@@ -31,7 +31,7 @@ public sealed class GeometryServiceMultiItemRequestTests
     private const int ProjectedSrid = 32631;
     private const double UnprojectableX = 777_777;
 
-    private readonly RecordingGeometryOperationService _database = new();
+    private readonly RecordingGeometryEngine _database = new();
 
     [UnitTest]
     [Operation(Operations.Length)]
@@ -226,7 +226,7 @@ public sealed class GeometryServiceMultiItemRequestTests
         using var body = new MemoryStream();
         context.Response.Body = body;
         var handler = new GeometryServiceHandler(
-            _database,
+            _database.Service,
             new GeometryConverter(),
             new SpatialReferenceResolver(Substitute.For<ICrsDetectionService>(), crsRegistry),
             NullLogger<GeometryServiceHandler>.Instance);
@@ -253,58 +253,38 @@ public sealed class GeometryServiceMultiItemRequestTests
     private sealed record Response(int Status, JsonElement Body);
 
     // Projection keeps coordinates and lengths and areas are planar, so every answer is known.
-    private sealed class RecordingGeometryOperationService : IGeometryOperationService
+    private sealed class RecordingGeometryEngine
     {
+        public RecordingGeometryEngine()
+        {
+            Service.ProjectAsync(default!, default, default, default(CancellationToken))
+                .ReturnsForAnyArgs(call => Answer(() => Project(call.ArgAt<byte[]>(0))));
+            Service.AreaAsync(default!, default, default)
+                .ReturnsForAnyArgs(call => Answer(() => Read(call.ArgAt<byte[]>(0)).Area));
+            Service.LengthAsync(default!, default, default)
+                .ReturnsForAnyArgs(call => Answer(() => Read(call.ArgAt<byte[]>(0)).Length));
+            Service.ProjectManyAsync(default!, default, default)
+                .ReturnsForAnyArgs(call => AnswerEach(call, Project));
+            Service.AreaManyAsync(default!, default, default)
+                .ReturnsForAnyArgs(call => AnswerEach(call, static wkb => Read(wkb).Area));
+            Service.LengthManyAsync(default!, default, default)
+                .ReturnsForAnyArgs(call => AnswerEach(call, static wkb => Read(wkb).Length));
+        }
+
+        public IGeometryOperationService Service { get; } = Substitute.For<IGeometryOperationService>();
+
         public int Calls { get; private set; }
 
         public bool RefusesWesternHemisphere { get; set; }
 
         public void Reset() => Calls = 0;
 
-        public Task<byte[]> ProjectAsync(byte[] wkb, int fromSrid, int toSrid, CancellationToken ct = default)
-            => Answer(() => Project(wkb));
+        private T[] AnswerEach<T>(NSubstitute.Core.CallInfo call, Func<byte[], T> answer)
+            => Answer(() => call.ArgAt<IReadOnlyList<byte[]>>(0).Select(answer).ToArray());
 
-        public Task<IReadOnlyList<byte[]>> ProjectManyAsync(
-            IReadOnlyList<byte[]> wkbs, int fromSrid, int toSrid, CancellationToken ct = default)
-            => Answer<IReadOnlyList<byte[]>>(() => wkbs.Select(Project).ToArray());
-
-        public Task<double> AreaAsync(byte[] wkb, int srid, CancellationToken ct = default)
-            => Answer(() => Read(wkb).Area);
-
-        public Task<IReadOnlyList<double>> AreaManyAsync(IReadOnlyList<byte[]> wkbs, int srid, CancellationToken ct = default)
-            => Answer<IReadOnlyList<double>>(() => wkbs.Select(static wkb => Read(wkb).Area).ToArray());
-
-        public Task<double> LengthAsync(byte[] wkb, int srid, CancellationToken ct = default)
-            => Answer(() => Read(wkb).Length);
-
-        public Task<IReadOnlyList<double>> LengthManyAsync(IReadOnlyList<byte[]> wkbs, int srid, CancellationToken ct = default)
-            => Answer<IReadOnlyList<double>>(() => wkbs.Select(static wkb => Read(wkb).Length).ToArray());
-
-        public Task<byte[]> BufferAsync(byte[] wkb, int srid, double distance, bool geodesic, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task<byte[]> SimplifyAsync(byte[] wkb, double tolerance, bool preserveTopology, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task<byte[]> MakeValidAsync(byte[] wkb, int srid, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task<byte[]> UnionAsync(byte[][] wkbs, int srid, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task<byte[]> IntersectAsync(byte[] targetWkb, byte[] intersectorWkb, int srid, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task<byte[]> ClipAsync(byte[] targetWkb, byte[] clipEnvelopeWkb, int srid, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task<byte[]> DifferenceAsync(byte[] targetWkb, byte[] eraserWkb, int srid, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        private async Task<T> Answer<T>(Func<T> answer)
+        private T Answer<T>(Func<T> answer)
         {
             Calls++;
-            await Task.Yield();
             return answer();
         }
 

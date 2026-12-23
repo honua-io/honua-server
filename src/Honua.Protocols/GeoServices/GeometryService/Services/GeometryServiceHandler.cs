@@ -1406,7 +1406,7 @@ internal sealed partial class GeometryServiceHandler(
         var strings = await GeometryServiceItemBatches.RunAsync(
             parameters.Coordinates.Length,
             index => WritePoint(parameters.Coordinates[index][0], parameters.Coordinates[index][1]),
-            async points => (await ProjectItemsAsync(points, parameters.SR, 4326, ct).ConfigureAwait(false))
+            async points => (await ProjectItemsAsync(points, new ProjectionSrids(parameters.SR, 4326), ct).ConfigureAwait(false))
                 .Select(point => FormatGridReference(ReadPoint(point), parameters))
                 .ToArray()).ConfigureAwait(false);
 
@@ -1431,7 +1431,7 @@ internal sealed partial class GeometryServiceHandler(
                 var (longitude, latitude) = MgrsConverter.FromMgrs(parameters.Strings[index], parameters.OldStyle);
                 return WritePoint(longitude, latitude);
             },
-            async points => (await ProjectItemsAsync(points, 4326, parameters.SR, ct).ConfigureAwait(false))
+            async points => (await ProjectItemsAsync(points, new ProjectionSrids(4326, parameters.SR), ct).ConfigureAwait(false))
                 .Select(static point => ReadPoint(point))
                 .Select(static point => new[] { point.X, point.Y })
                 .ToArray()).ConfigureAwait(false);
@@ -1463,12 +1463,11 @@ internal sealed partial class GeometryServiceHandler(
 
     private async Task<IReadOnlyList<byte[]>> ProjectItemsAsync(
         IReadOnlyList<byte[]> wkbs,
-        int fromSrid,
-        int toSrid,
+        ProjectionSrids srids,
         CancellationToken ct)
-        => fromSrid == toSrid
+        => srids.Source == srids.Target
             ? wkbs
-            : await _operationService.ProjectManyAsync(wkbs, fromSrid, toSrid, ct).ConfigureAwait(false);
+            : await _operationService.ProjectManyAsync(wkbs, srids, ct).ConfigureAwait(false);
 
     private static (string ConversionType, string? Error) ResolveGeoCoordinateConversionType(
         IReadOnlyDictionary<string, StringValues> values)
@@ -3213,7 +3212,7 @@ internal sealed partial class GeometryServiceHandler(
         MeasurementParameters parameters,
         CancellationToken ct)
     {
-        var projected = await ProjectItemsAsync(wkbs, parameters.SR, 4326, ct).ConfigureAwait(false);
+        var projected = await ProjectItemsAsync(wkbs, new ProjectionSrids(parameters.SR, 4326), ct).ConfigureAwait(false);
         var boundaries = projected
             .Select(static wkb => new WKBWriter().Write(new WKBReader().Read(wkb).Boundary))
             .ToArray();
@@ -3255,7 +3254,7 @@ internal sealed partial class GeometryServiceHandler(
                 index => PrepareForSpheroid(parameters.GeometryJsonStrings[index], parameters, spatialContext),
                 async wkbs =>
                 {
-                    var projected = await ProjectItemsAsync(wkbs, parameters.SR, 4326, ct).ConfigureAwait(false);
+                    var projected = await ProjectItemsAsync(wkbs, new ProjectionSrids(parameters.SR, 4326), ct).ConfigureAwait(false);
                     var lengths = await _operationService.LengthManyAsync(projected, 4326, ct).ConfigureAwait(false);
                     return lengths.Select(length => ConvertLengthFromMeters(length, parameters.LengthUnit)).ToArray();
                 }).ConfigureAwait(false);

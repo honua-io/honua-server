@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.GeometryService.Abstractions;
 using Honua.Db.Postgres.Features.GeometryService;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit;
@@ -32,7 +33,7 @@ public sealed class PostgresGeometryPerItemOperationsTests : IAsyncLifetime
     [Fact]
     public async Task ProjectManyAsync_ReturnsEachSingleResultInInputOrder()
     {
-        var projected = await _service.ProjectManyAsync(_squares, 4326, 3857);
+        var projected = await _service.ProjectManyAsync(_squares, new ProjectionSrids(4326, 3857));
 
         projected.Should().HaveCount(_squares.Length);
         for (var i = 0; i < _squares.Length; i++)
@@ -80,7 +81,7 @@ public sealed class PostgresGeometryPerItemOperationsTests : IAsyncLifetime
     [Fact]
     public async Task ManyOperations_WithoutItems_ReturnNothing()
     {
-        (await _service.ProjectManyAsync([], 4326, 3857)).Should().BeEmpty();
+        (await _service.ProjectManyAsync([], new ProjectionSrids(4326, 3857))).Should().BeEmpty();
         (await _service.AreaManyAsync([], 4326)).Should().BeEmpty();
         (await _service.LengthManyAsync([], 4326)).Should().BeEmpty();
     }
@@ -93,7 +94,7 @@ public sealed class PostgresGeometryPerItemOperationsTests : IAsyncLifetime
             .Should().ThrowAsync<PostgresException>();
 
         var together = await FluentActions
-            .Awaiting(() => _service.ProjectManyAsync([Square(1), unprojectable], 32631, 4326))
+            .Awaiting(() => _service.ProjectManyAsync([Square(1), unprojectable], new ProjectionSrids(32631, 4326)))
             .Should().ThrowAsync<PostgresException>();
 
         together.Which.SqlState.Should().Be(alone.Which.SqlState);

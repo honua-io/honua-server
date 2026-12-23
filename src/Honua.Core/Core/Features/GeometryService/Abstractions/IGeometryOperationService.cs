@@ -31,15 +31,14 @@ public interface IGeometryOperationService
     // The Many methods return one result per input, in input order, and fail as a whole when any input fails.
     async Task<IReadOnlyList<byte[]>> ProjectManyAsync(
         IReadOnlyList<byte[]> wkbs,
-        int fromSrid,
-        int toSrid,
+        ProjectionSrids srids,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(wkbs);
         var projected = new byte[wkbs.Count][];
         for (var i = 0; i < projected.Length; i++)
         {
-            projected[i] = await ProjectAsync(wkbs[i], fromSrid, toSrid, ct).ConfigureAwait(false);
+            projected[i] = await ProjectAsync(wkbs[i], srids.Source, srids.Target, ct).ConfigureAwait(false);
         }
 
         return projected;
