@@ -61,6 +61,7 @@ public class SnowflakeConnectionDriverTests
 
     [Theory]
     [InlineData("account=acme;\"host\"=other.example")]
+    [InlineData("account=acme;host=\"\"")]
     [InlineData("account=acme;host=acme.snowflakecomputing.com/other.example")]
     [InlineData("account=acme;host=acme.snowflakecomputing.com@other.example")]
     [InlineData("account=acme;host=acme.snowflakecomputing.com:8443")]
