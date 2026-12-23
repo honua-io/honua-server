@@ -2916,7 +2916,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         await AcquireBackfillLockAsync(connection, transaction, RasterStatisticsLockNamespace, HashLockKey(rasterId), cancellationToken).ConfigureAwait(false);
 
         // Another request may have computed and committed while we waited on the lock.
-        var persisted = await ReadPersistedRasterStatisticsAsync(connection, transaction, layerId, rasterId, cancellationToken).ConfigureAwait(false);
+        var lookup = new RasterStatisticsLookup(connection, transaction, layerId, rasterId);
+        var persisted = await ReadPersistedRasterStatisticsAsync(lookup, cancellationToken).ConfigureAwait(false);
         if (persisted.Count > 0)
         {
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
@@ -2947,7 +2948,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            var stats = await ReadPersistedRasterStatisticsAsync(connection, transaction, layerId, rasterId, cancellationToken).ConfigureAwait(false);
+            var stats = await ReadPersistedRasterStatisticsAsync(lookup, cancellationToken).ConfigureAwait(false);
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
             PostgresRasterLog.RasterStatisticsBackfilled(_logger, layerId, rasterId, stats.Count);
             return stats;
@@ -3056,15 +3057,18 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return computed;
     }
 
+    private readonly record struct RasterStatisticsLookup(
+        DbConnection Connection,
+        DbTransaction? Transaction,
+        int LayerId,
+        long RasterId);
+
     private async Task<List<RasterStatistics>> ReadPersistedRasterStatisticsAsync(
-        DbConnection connection,
-        DbTransaction? transaction,
-        int layerId,
-        long rasterId,
+        RasterStatisticsLookup lookup,
         CancellationToken cancellationToken)
     {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
+        await using var command = lookup.Connection.CreateCommand();
+        command.Transaction = lookup.Transaction;
         command.CommandText = $"""
             SELECT rs.band_number, rs.min_value, rs.max_value, rs.mean_value, rs.std_dev,
                    rs.valid_pixel_count, rs.nodata_pixel_count
@@ -3074,8 +3078,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
               AND rd.layer_id = @layerId
             ORDER BY rs.band_number
             """;
-        AddParameter(command, "@layerId", layerId);
-        AddParameter(command, "@rasterId", rasterId);
+        AddParameter(command, "@layerId", lookup.LayerId);
+        AddParameter(command, "@rasterId", lookup.RasterId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         return await ReadStatisticsRowsAsync(reader, cancellationToken).ConfigureAwait(false);

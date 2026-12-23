@@ -36,11 +36,11 @@ public sealed class ImageServerSoapRouteBindingTests
     [InlineData("""<GetCatalogItems xmlns="http://www.esri.com/schemas/ArcGIS/10.8"><QueryFilter><WhereClause>1=1</WhereClause></QueryFilter></GetCatalogItems>""")]
     public async Task SoapOperation_SecondaryPublicationWithStricterMasks_AppliesSecondaryMasks(string operationXml)
     {
-        var (graph, maskSource, rasterStore, resolver) = CreateSharedStorageLayerFixture();
-        var context = CreateSoapContext(operationXml, graph, maskSource, rasterStore, resolver);
+        var fixture = CreateSharedStorageLayerFixture();
+        var context = CreateSoapContext(operationXml, fixture);
 
         var result = await ImageServerSoapEndpoints.HandlePostSoapImageServer(
-            "svc-b", context, resolver, rasterStore, exportHandler: null!, NullLogger<ImageServerSoapLog>.Instance);
+            "svc-b", context, fixture.Resolver, fixture.RasterStore, exportHandler: null!, NullLogger<ImageServerSoapLog>.Instance);
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
@@ -54,12 +54,13 @@ public sealed class ImageServerSoapRouteBindingTests
         fieldNames.Should().NotContain("Name");
     }
 
-    private static (
+    private sealed record SoapRouteFixture(
         TestMetadataV2GraphProvider Graph,
         IFieldMaskSource MaskSource,
         IRasterStore RasterStore,
-        IImageServerLayerResolver Resolver)
-        CreateSharedStorageLayerFixture()
+        IImageServerLayerResolver Resolver);
+
+    private static SoapRouteFixture CreateSharedStorageLayerFixture()
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddResource("res-a", "layer-a", MetadataV2ObjectType.RasterDataset)
@@ -120,32 +121,27 @@ public sealed class ImageServerSoapRouteBindingTests
         resolver.ValidatePublicationAsync(default!, default!, default, default, default!, default, default)
             .ReturnsForAnyArgs(resolution);
 
-        return (graph, maskSource, rasterStore, resolver);
+        return new SoapRouteFixture(graph, maskSource, rasterStore, resolver);
     }
 
-    private static DefaultHttpContext CreateSoapContext(
-        string operationXml,
-        TestMetadataV2GraphProvider graph,
-        IFieldMaskSource maskSource,
-        IRasterStore rasterStore,
-        IImageServerLayerResolver resolver)
+    private static DefaultHttpContext CreateSoapContext(string operationXml, SoapRouteFixture fixture)
     {
         var catalogReader = new ImageServerCatalogReader(
-            rasterStore,
+            fixture.RasterStore,
             new ImageServerCatalogFilterEvaluator(),
             transformService: null);
         var catalogHandler = new ImageServerCatalogQueryHandler(
-            graph,
+            fixture.Graph,
             catalogReader,
-            maskSource,
+            fixture.MaskSource,
             NullLogger<ImageServerCatalogQueryHandler>.Instance);
 
         var context = ImageServerTestFixtures.CreateContext("/services/svc-b/ImageServer", services =>
         {
-            services.AddSingleton<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>(graph);
-            services.AddSingleton(maskSource);
-            services.AddSingleton(rasterStore);
-            services.AddSingleton(resolver);
+            services.AddSingleton<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>(fixture.Graph);
+            services.AddSingleton(fixture.MaskSource);
+            services.AddSingleton(fixture.RasterStore);
+            services.AddSingleton(fixture.Resolver);
             services.AddSingleton(catalogHandler);
         });
         context.User = new ClaimsPrincipal(new ClaimsIdentity("test"));

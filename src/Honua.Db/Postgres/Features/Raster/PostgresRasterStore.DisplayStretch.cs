@@ -112,7 +112,9 @@ internal sealed partial class PostgresRasterStore
         CancellationToken cancellationToken)
     {
         var rasterId = source.RasterIds[0];
-        var stats = await ReadPersistedRasterStatisticsAsync(source.Connection, transaction: null, source.LayerId, rasterId, cancellationToken)
+        var stats = await ReadPersistedRasterStatisticsAsync(
+                new RasterStatisticsLookup(source.Connection, Transaction: null, source.LayerId, rasterId),
+                cancellationToken)
             .ConfigureAwait(false);
         return stats.Count > 0
             ? stats
