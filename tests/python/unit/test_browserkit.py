@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "certification" / "bounded-roster" / "lib"))
 _playwright_mod = types.ModuleType("playwright")
 _playwright_sync = types.ModuleType("playwright.sync_api")
 _playwright_sync.sync_playwright = None
