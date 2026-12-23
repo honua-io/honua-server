@@ -1069,6 +1069,7 @@ jobs:
             echo "TMPDIR=${RUNNER_TEMP}"
             echo "TemporaryFiles__StorageDirectory=${RUNNER_TEMP}/honua-temp"
             echo "FileStorage__LocalStorage__BasePath=${RUNNER_TEMP}/honua-storage"
+            echo "SETUP_STARTED_EPOCH=$(date +%s)"
           } >> "${GITHUB_ENV}"
 
       - name: Load validated flaky-test quarantine
@@ -1117,15 +1118,17 @@ jobs:
 
       - name: Restore verified managed test outputs
         id: managed-consumer
+        timeout-minutes: 5
         uses: ./.github/actions/managed-test-artifacts
         with:
           mode: consume
           projects-file: artifacts/pr-gate/managed-projects.json
           producer-attempt: ${{ needs.server-test-producer.outputs.producer-attempt }}
           enabled: ${{ steps.consumer-plan.outputs.producer == 'server' && vars.HONUA_MANAGED_TEST_ARTIFACTS != 'false' && 'true' || 'false' }}
+          require-restore: 'true'
 
       - name: Build missing managed test outputs
-        timeout-minutes: 20
+        timeout-minutes: 8
         env:
           RESTORED_PROJECTS: ${{ steps.managed-consumer.outputs.restored-projects-file }}
         run: python3 scripts/ci/managed-test-build.py fallback --projects-file "artifacts/pr-gate/managed-projects.json" --restored-file "${RESTORED_PROJECTS}"
@@ -1159,6 +1162,26 @@ jobs:
           printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >&2 \
             || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
           scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
+
+      - name: Enforce setup time budget
+        env:
+          JOB_TIMEOUT_MINUTES: ${{ matrix.timeout_minutes }}
+          TEST_TIMEOUT_MINUTES: ${{ matrix.test_timeout_minutes }}
+        run: |
+          set -euo pipefail
+          now="$(date +%s)"
+          started="${SETUP_STARTED_EPOCH:-$now}"
+          elapsed=$((now - started))
+          budget_minutes=$((JOB_TIMEOUT_MINUTES - TEST_TIMEOUT_MINUTES))
+          if (( budget_minutes < 3 )); then
+            budget_minutes=3
+          fi
+          budget_seconds=$((budget_minutes * 60))
+          echo "Setup completed in ${elapsed}s (budget ${budget_seconds}s for job=${JOB_TIMEOUT_MINUTES}m, test=${TEST_TIMEOUT_MINUTES}m)."
+          if (( elapsed > budget_seconds )); then
+            echo "::error title=Setup time budget exceeded (environment failure)::Shard setup took ${elapsed}s (budget ${budget_seconds}s); failing as an environment timeout before tests run rather than cancelling mid-test."
+            exit 1
+          fi
 
       - name: Run affected shard
         id: shard
@@ -1253,6 +1276,7 @@ jobs:
             echo "TMPDIR=${RUNNER_TEMP}"
             echo "TemporaryFiles__StorageDirectory=${RUNNER_TEMP}/honua-temp"
             echo "FileStorage__LocalStorage__BasePath=${RUNNER_TEMP}/honua-storage"
+            echo "SETUP_STARTED_EPOCH=$(date +%s)"
           } >> "${GITHUB_ENV}"
 
       - name: Load validated flaky-test quarantine
@@ -1294,6 +1318,7 @@ jobs:
 
       - name: Restore verified managed test outputs
         id: managed-consumer
+        timeout-minutes: 5
         uses: ./.github/actions/managed-test-artifacts
         with:
           mode: consume
@@ -1302,7 +1327,7 @@ jobs:
           enabled: ${{ steps.consumer-plan.outputs.producer != 'none' && vars.HONUA_MANAGED_TEST_ARTIFACTS != 'false' && 'true' || 'false' }}
 
       - name: Build missing managed test outputs
-        timeout-minutes: 20
+        timeout-minutes: 8
         env:
           RESTORED_PROJECTS: ${{ steps.managed-consumer.outputs.restored-projects-file }}
         run: python3 scripts/ci/managed-test-build.py fallback --projects-file "artifacts/pr-gate/managed-projects.json" --restored-file "${RESTORED_PROJECTS}"
@@ -1336,6 +1361,26 @@ jobs:
           printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >&2 \
             || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
           scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
+
+      - name: Enforce setup time budget
+        env:
+          JOB_TIMEOUT_MINUTES: ${{ matrix.timeout_minutes }}
+          TEST_TIMEOUT_MINUTES: ${{ matrix.test_timeout_minutes }}
+        run: |
+          set -euo pipefail
+          now="$(date +%s)"
+          started="${SETUP_STARTED_EPOCH:-$now}"
+          elapsed=$((now - started))
+          budget_minutes=$((JOB_TIMEOUT_MINUTES - TEST_TIMEOUT_MINUTES))
+          if (( budget_minutes < 3 )); then
+            budget_minutes=3
+          fi
+          budget_seconds=$((budget_minutes * 60))
+          echo "Setup completed in ${elapsed}s (budget ${budget_seconds}s for job=${JOB_TIMEOUT_MINUTES}m, test=${TEST_TIMEOUT_MINUTES}m)."
+          if (( elapsed > budget_seconds )); then
+            echo "::error title=Setup time budget exceeded (environment failure)::Shard setup took ${elapsed}s (budget ${budget_seconds}s); failing as an environment timeout before tests run rather than cancelling mid-test."
+            exit 1
+          fi
 
       - name: Run affected shard
         id: shard
