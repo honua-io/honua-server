@@ -143,14 +143,13 @@ class SchedulingTests(unittest.TestCase):
                 self.assertTrue(samples['A'][0]['timing'].endswith('good.timing.json'))
 
     def test_pull_request_timings_of_protocol_shards_include_their_fast_tests(self):
-        catalog = {'projects': {PROJECT: {'role': 'mixed'}, plan.MONOLITH: {'role': 'mixed'}}}
         without_slow = 'FullyQualifiedName~Example.Heavy&Tier!=Slow'
         for project, expression in ((PROJECT, without_slow), (plan.MONOLITH, without_slow + '&Tier!=Fast')):
             shards = {'shards': [{**config()['shards'][0], 'csproj': project}]}
             with self.subTest(project=project), tempfile.TemporaryDirectory() as directory:
                 record = timing('A', filter=expression, project=project)
                 Path(directory, 'local.timing.json').write_text(json.dumps(record))
-                samples = plan.observations(shards, Path(directory), now=NOW, catalog=catalog, pull_request=True)
+                samples = plan.pull_request_observations(shards, Path(directory), NOW)
                 self.assertEqual(1, len(samples['A']))
 
     def test_cli_fallback_and_reject_unknown(self):

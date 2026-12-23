@@ -45,12 +45,10 @@ def _root_with_matrix(tmp: str, change) -> Path:
 
 class VerifyFixtureExpansionV2Tests(unittest.TestCase):
     def test_a_new_operation_at_a_known_maturity_is_no_drift(self) -> None:
-        def add_operation(maturity: dict) -> None:
-            for level in maturity:
-                maturity[level] += 1
-
         with tempfile.TemporaryDirectory() as tmp:
-            root = _root_with_matrix(tmp, add_operation)
+            root = _root_with_matrix(
+                tmp, lambda maturity: maturity.update({level: count + 1 for level, count in maturity.items()})
+            )
             self.assertEqual([], verifier.verify(_load_manifest(), root))
 
     def test_a_capability_with_another_maturity_is_drift(self) -> None:

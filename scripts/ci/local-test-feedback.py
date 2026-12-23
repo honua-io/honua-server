@@ -38,7 +38,7 @@ def order_shards(root, plan, timings):
     spec.loader.exec_module(module)
     config = json.loads((root / '.github/ci-shards.json').read_text())
     names = list(dict.fromkeys(s['name'] for s in plan['shards']))
-    ordered = module.order_names(names, config, module.observations(config, timings, pull_request=True))
+    ordered = module.order_names(names, config, module.pull_request_observations(config, timings))
     positions = {name: index for index, name in enumerate(ordered)}
     plan['shards'] = sorted(plan['shards'], key=lambda shard: positions[shard['name']])
     plan['ordering'] = {'changed': names != ordered, 'timingsDirectory': str(timings),

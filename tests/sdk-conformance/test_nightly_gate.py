@@ -25,11 +25,15 @@ NOW = datetime.now(timezone.utc)
 REPOSITORY, BRANCH, HEAD = "org/sdk", "trunk", "a" * 40
 
 
-def nightly(conclusion="success", age=timedelta(hours=1), repository=REPOSITORY, attempt=1):
+def nightly(conclusion="success", age=timedelta(hours=1), repository=REPOSITORY):
     """A run of the nightly workflow; one without a conclusion is still running."""
-    return {"status": "completed" if conclusion else "in_progress", "conclusion": conclusion, "run_attempt": attempt,
+    return {"status": "completed" if conclusion else "in_progress", "conclusion": conclusion, "run_attempt": 1,
             "created_at": (NOW - age).isoformat(), "html_url": f"https://example.test/{conclusion}",
             "head_repository": repository and {"full_name": repository}}
+
+
+def rerun(conclusion):
+    return {**nightly(conclusion), "run_attempt": 2}
 
 
 class NightlyProblemTests(unittest.TestCase):
@@ -66,7 +70,8 @@ class NightlyGateCommandTests(unittest.TestCase):
         self.addCleanup(self.api.shutdown)
 
     def gate(self, on_branch=(), on_head=(), head=HEAD):
-        self.api.runs.update(branch=[nightly(*run) for run in on_branch], head=[nightly(*run) for run in on_head])
+        branch, on_head_commit = ([run if isinstance(run, dict) else nightly(*run) for run in runs] for runs in (on_branch, on_head))
+        self.api.runs.update(branch=branch, head=on_head_commit)
         return subprocess.run(
             [sys.executable, SUITE_DIR / "nightly_gate.py", "--repository", REPOSITORY, "--workflow", "nightly.yml",
              "--branch", BRANCH, "--head-sha", head], capture_output=True, text=True,
@@ -93,11 +98,10 @@ class NightlyGateCommandTests(unittest.TestCase):
         self.assertIn("the last nightly run ended with cancelled", blocked.stdout)
 
     def test_a_nightly_run_that_is_run_again_blocks_until_it_succeeds(self):
-        again = (timedelta(hours=1), REPOSITORY, 2)
-        blocked = self.gate([(None, *again), ("success", timedelta(days=1))])
+        blocked = self.gate([rerun(None), ("success", timedelta(days=1))])
         self.assertEqual(blocked.returncode, 1, blocked.stderr)
         self.assertIn("the last nightly run is being run again", blocked.stdout)
-        self.assertEqual(self.gate([("success", *again), ("failure", timedelta(days=1))]).returncode, 0)
+        self.assertEqual(self.gate([rerun("success"), ("failure", timedelta(days=1))]).returncode, 0)
 
     def test_a_success_on_the_pull_request_itself_opens_the_gate(self):
         self.assertEqual(self.gate([("failure",)], on_head=[("success",)]).returncode, 0)
