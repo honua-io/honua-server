@@ -58,6 +58,69 @@ class PreviousImageCompatTests(unittest.TestCase):
         status, receipt = self.execute(lambda _, receipt: None)
         self.assertEqual((status, receipt["outcome"]), (1, "incompatible"))
 
+    def test_receipt_includes_contract_schema_identifier(self):
+        status, receipt = self.execute(lambda _, receipt: receipt.update(copy.deepcopy(PASSING)))
+        self.assertEqual(status, 0)
+        self.assertEqual(receipt.get("schema"), "honua.previous-image-compatibility/v1")
+
+    def test_nightly_fallback_marks_baseline_and_warns(self):
+        evidence = {
+            **copy.deepcopy(PASSING),
+            "previous": {"source": "nightly", "image": gate.NIGHTLY_IMAGE, "revision": "a" * 40},
+        }
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(gate, "gather_evidence", side_effect=lambda _, receipt: receipt.update(evidence)), \
+                mock.patch.object(gate, "git", return_value="0" * 40), contextlib.redirect_stdout(output):
+            status = gate.execute(argparse.Namespace(output=Path(directory), base_ref="HEAD^1"))
+            receipt = json.loads((Path(directory) / "receipt.json").read_text())
+        self.assertEqual(status, 0)
+        self.assertEqual(receipt.get("baseline"), "nightly-fallback")
+        self.assertIn("WARNING", output.getvalue())
+        self.assertIn("released-schemas.v1.json", output.getvalue())
+
+    def test_pull_previous_pins_tag_to_repo_digest_when_available(self):
+        digest = "ghcr.io/honua-io/honua-server@sha256:" + ("1" * 64)
+        built = json.dumps([{
+            "Config": {"Labels": {"org.opencontainers.image.revision": "a" * 40}},
+            "RepoDigests": [digest],
+        }])
+        with mock.patch.object(gate, "docker", return_value=built):
+            resolved = gate.pull_previous({"source": "nightly", "image": gate.NIGHTLY_IMAGE, "revision": None})
+        self.assertEqual(resolved["image"], digest)
+
+    def test_pull_previous_pins_registry_port_image_to_repo_digest(self):
+        digest = "localhost:5000/honua-server@sha256:" + ("2" * 64)
+        built = json.dumps([{
+            "Config": {"Labels": {"org.opencontainers.image.revision": "a" * 40}},
+            "RepoDigests": [digest],
+        }])
+        with mock.patch.object(gate, "docker", return_value=built):
+            resolved = gate.pull_previous({"source": "r1", "image": "localhost:5000/honua-server:v1", "revision": None})
+        self.assertEqual(resolved["image"], digest)
+
+    def test_gather_evidence_seeds_before_candidate_migration(self):
+        order = []
+        ok = mock.Mock(stdout="", stderr="", returncode=0)
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(gate, "added_migrations", return_value=["900_New.sql"]), \
+                mock.patch.object(gate, "pull_previous", return_value={"source": "r1", "image": "img", "revision": "a" * 40}), \
+                mock.patch.object(gate, "free_port", side_effect=[15432, 18080]), \
+                mock.patch.object(gate, "docker", return_value=""), \
+                mock.patch.object(gate, "run", return_value=ok), \
+                mock.patch.object(gate, "start_postgis", side_effect=lambda *a: order.append("postgis")), \
+                mock.patch.object(gate, "migrate_with_previous", side_effect=lambda *a: order.append("migrate-previous") or ok), \
+                mock.patch.object(gate, "psql", side_effect=lambda *a, **k: order.append("seed") or ""), \
+                mock.patch.object(gate, "migrate_with_candidate", side_effect=lambda *a: order.append("migrate-candidate")), \
+                mock.patch.object(gate, "journal_of", return_value=[]), \
+                mock.patch.object(gate, "start_previous", side_effect=lambda *a: order.append("start-previous")), \
+                mock.patch.object(gate, "wait_until_ready", return_value=True), \
+                mock.patch.object(gate, "smoke", return_value=PASSING["smoke"]):
+            receipt = {}
+            args = argparse.Namespace(base_ref="HEAD^1", candidate_dll=Path(directory) / "Honua.Server.dll", output=Path(directory))
+            gate.gather_evidence(args, receipt)
+        self.assertEqual(order, ["postgis", "migrate-previous", "seed", "migrate-candidate", "start-previous"])
+
     def test_missing_image_and_crashed_tools_fail(self):
         for error in (gate.Incompatible("no image"), subprocess.CalledProcessError(1, "docker", stderr="denied"),
                       subprocess.TimeoutExpired("docker", 5), FileNotFoundError("docker")):
