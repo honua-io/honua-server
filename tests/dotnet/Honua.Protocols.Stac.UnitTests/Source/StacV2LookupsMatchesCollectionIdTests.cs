@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security;
@@ -165,6 +166,63 @@ public sealed class StacV2LookupsMatchesCollectionIdTests
 
         selection.AmbiguityError.Should().BeNull();
         selection.Targets.Should().ContainSingle().Which.Publication.Metadata.Id.Should().Be("pub-b");
+    }
+
+    [UnitTest]
+    public async Task DatasetNumber_LayersWithDifferentFilters_SelectsTheEntryOfThePrimaryLayer()
+    {
+        var context = BuildTwoFilteredLayersContext(primaryService: "svc-b");
+
+        var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
+        var searched = SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("42"));
+        var read = await StacV2Lookups.ResolveStacPublicationResultAsync(context, "42", CancellationToken.None);
+
+        searched.Targets.Should().ContainSingle().Which.Publication.Metadata.Id.Should().Be("stac-b");
+        read.Publication!.Value.Publication.Metadata.Id.Should().Be("stac-b");
+        visible.Select(static collection => collection.CollectionId).Should().BeEquivalentTo("stac-a", "42");
+    }
+
+    [UnitTest]
+    public async Task DatasetNumber_LayersWithDifferentFiltersAndNoPrimary_IsRefused()
+    {
+        var context = BuildTwoFilteredLayersContext(primaryService: null);
+
+        var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(context, CancellationToken.None);
+        var search = () => SearchEndpoints.SelectRequestedCollections(visible, ImmutableArray.Create("42"));
+        var read = () => StacV2Lookups.ResolveStacPublicationResultAsync(context, "42", CancellationToken.None);
+
+        search.Should().Throw<PublishedLayerNotNamedException>();
+        await read.Should().ThrowAsync<PublishedLayerNotNamedException>();
+        visible.Select(static collection => collection.CollectionId).Should().BeEquivalentTo("stac-a", "stac-b");
+    }
+
+    private static DefaultHttpContext BuildTwoFilteredLayersContext(string? primaryService)
+    {
+        var anonymousAccess = new AccessPolicy { AllowAnonymous = true };
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-a", "svc-a", protocols: ["Stac"], accessPolicy: anonymousAccess)
+            .AddService("svc-b", "svc-b", protocols: ["Stac"], accessPolicy: anonymousAccess)
+            .AddResource("res-shared", "parcels")
+            .AddStorageBinding("bind-shared", "res-shared", "public.parcels", storageLayerId: 42)
+            .AddPublication("layer-a", "svc-a", "res-shared", null, 0, "bind-shared", isPrimary: primaryService == "svc-a")
+            .AddPublication("stac-a", "svc-a", "res-shared", null, 0, "bind-shared", null, MetadataV2LayerType.StacCollection)
+            .AddPublication("layer-b", "svc-b", "res-shared", null, 0, "bind-shared", isPrimary: primaryService == "svc-b")
+            .AddPublication("stac-b", "svc-b", "res-shared", null, 0, "bind-shared", null, MetadataV2LayerType.StacCollection)
+            .Build();
+        graph = graph with
+        {
+            Publications =
+            [
+                .. graph.Publications.Select(static layer => layer.Metadata.Id.StartsWith("layer-", StringComparison.Ordinal)
+                    ? layer with { PermanentFilter = new MetadataV2PermanentFilter { Expression = $"part = '{layer.Metadata.Id}'" } }
+                    : layer),
+            ],
+        };
+        var services = new ServiceCollection()
+            .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
+            .AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph))
+            .BuildServiceProvider();
+        return new DefaultHttpContext { RequestServices = services };
     }
 
     [UnitTest]

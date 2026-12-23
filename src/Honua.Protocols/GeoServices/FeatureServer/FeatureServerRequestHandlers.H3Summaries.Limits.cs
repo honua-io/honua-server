@@ -252,6 +252,7 @@ internal static partial class FeatureServerEndpoints
             .ToArray();
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<long> ResolveCategoryOtherCountAsync(
         CategoryOtherCountInput input,
         CancellationToken cancellationToken)

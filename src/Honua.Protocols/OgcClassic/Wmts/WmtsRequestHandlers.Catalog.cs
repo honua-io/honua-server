@@ -209,7 +209,7 @@ internal static partial class WmtsRequestHandlers
     private readonly record struct CatalogWmtsContentsInput(
         CatalogWmtsRenderInput Render,
         int MaxZoom,
-        Dictionary<int, MetadataV2TemporalRange> TemporalRanges);
+        Dictionary<string, MetadataV2TemporalRange> TemporalRanges);
 
     private static void AppendCatalogWmtsContents(
         StringBuilder sb,
@@ -220,7 +220,7 @@ internal static partial class WmtsRequestHandlers
         sb.AppendLine("  <Contents>");
         foreach (var item in contents.Render.Layers)
         {
-            contents.TemporalRanges.TryGetValue(item.Layer.StorageLayerId, out var layerTemporalRange);
+            contents.TemporalRanges.TryGetValue(item.Layer.Publication.Metadata.Id, out var layerTemporalRange);
             var entry = new CatalogWmtsLayerEntry
             {
                 Item = item,
@@ -237,7 +237,7 @@ internal static partial class WmtsRequestHandlers
         sb.AppendLine("  </Contents>");
     }
 
-    private static async Task<Dictionary<int, MetadataV2TemporalRange>> PrefetchCatalogWmtsTemporalRangesAsync(
+    private static async Task<Dictionary<string, MetadataV2TemporalRange>> PrefetchCatalogWmtsTemporalRangesAsync(
         HttpContext context,
         CatalogWmtsRenderInput input)
     {

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.MapTools;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -205,6 +206,68 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
             $"/odata/Features(0)?$filter=ObjectId eq {fixture.PublishedId}&$expand=TestRelationship");
 
         expanded.GetRawText().Should().Contain(PublishedLayerReadFixture.PublishedChild).And.NotContain(PublishedLayerReadFixture.OtherChild);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.ODataV4)]
+    [Operation(Operations.ODataExpand)]
+    [Endpoint("GET /odata/Features({layerId})")]
+    public async Task ODataExpand_RelatedDatasetHasNoPrimaryLayer_AsksWhichLayerIsMeant()
+        => await WithRelatedLayersAsync(
+            static layers => layers.Select(static layer => layer with { IsPrimary = false }),
+            async () =>
+            {
+                using var client = fixture.App.CreateAdminClient();
+                using var response = await client.GetAsync(
+                    $"/odata/Features(0)?$filter=ObjectId eq {fixture.PublishedId}&$expand=TestRelationship&$top=7");
+
+                response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            });
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.FeatureServer)]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryRelatedRecords")]
+    public async Task QueryRelatedRecords_ServiceListsAnotherLayerOfTheRelatedDatasetFirst_ReadsTheAdvertisedLayer()
+        => await WithRelatedLayersAsync(
+            static layers =>
+            {
+                var primary = layers.First(static layer => layer.ServiceId == "svc-test-feature");
+                return layers.Prepend(primary with
+                {
+                    Metadata = primary.Metadata with { Id = "pub-listed-first" },
+                    LayerIndex = 90,
+                    ServiceLocalId = "90",
+                    IsPrimary = false,
+                    PermanentFilter = new MetadataV2PermanentFilter { Expression = "name = 'no such row'" },
+                });
+            },
+            async () => (await fixture.App.Client.GetStringAsync(
+                    $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/0/queryRelatedRecords?f=json" +
+                    $"&objectIds={fixture.PublishedId}&relationshipId=1&outFields=name&returnGeometry=false&resultRecordCount=7"))
+                .Should().Contain(PublishedLayerReadFixture.PublishedChild));
+
+    private async Task WithRelatedLayersAsync(
+        Func<IReadOnlyList<MetadataV2Layer>, IEnumerable<MetadataV2Layer>> change,
+        Func<Task> assert)
+    {
+        MetadataV2Graph? previous = null;
+        fixture.App.MutateV2Graph(graph =>
+        {
+            previous = graph;
+            var datasetId = graph.Publications.First(static layer => layer.LayerIndex == PublishedLayerReadFixture.RelatedLayerId
+                && layer.ResourceId.StartsWith("res-layer-", StringComparison.Ordinal)).ResourceId;
+            var related = graph.Publications.Where(layer => layer.ResourceId == datasetId).ToArray();
+            return graph with { Publications = [.. change(related), .. graph.Publications.Except(related)] };
+        });
+        try
+        {
+            await assert();
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous!);
+        }
     }
 
     [IntegrationTheory]

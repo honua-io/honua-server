@@ -3,10 +3,12 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
@@ -22,15 +24,18 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<PostgresFieldProfilingService> _logger;
+    private readonly LayerReadSecurityResolver _readSecurity;
     private readonly string _featuresTable;
 
     public PostgresFieldProfilingService(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         ILogger<PostgresFieldProfilingService> logger,
+        LayerReadSecurityResolver readSecurity,
         string? schemaName = null)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _logger = logger;
+        _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _featuresTable = DatabaseSchema.GetFeaturesTableName(schemaName);
     }
 
@@ -45,12 +50,13 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
 
         var profiles = new List<FieldProfile>(fields.Count);
 
+        var rowFilter = await _readSecurity.ResolveEnforcedSqlFilterAsync(layerId, cancellationToken).ConfigureAwait(false);
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         foreach (var field in fields)
         {
             var profile = await ProfileSingleFieldAsync(
-                connection, layerId, field, sampleLimit, cancellationToken).ConfigureAwait(false);
+                connection, field, (layerId, sampleLimit, rowFilter), cancellationToken).ConfigureAwait(false);
             if (profile != null)
                 profiles.Add(profile);
         }
@@ -68,12 +74,12 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         if (!FeatureQueryBuilder.IsValidFieldName(fieldName))
             throw new ArgumentException($"Invalid field name: {fieldName}", nameof(fieldName));
 
-        var sql = BuildNumericValuesSql(_featuresTable, fieldName);
+        var rowFilter = await _readSecurity.ResolveEnforcedSqlFilterAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var sql = BuildNumericValuesSql(_featuresTable, fieldName, rowFilter);
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
-        _ = command.Parameters.AddWithValue("@layerId", layerId);
-        _ = command.Parameters.AddWithValue("@limit", limit);
+        BindSample(command, (layerId, limit, rowFilter));
 
         var values = new List<double>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -96,9 +102,8 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
 
     private async Task<FieldProfile?> ProfileSingleFieldAsync(
         NpgsqlConnection connection,
-        int layerId,
         MetadataV2Field field,
-        int sampleLimit,
+        (int LayerId, int Limit, SqlFragment? RowFilter) sample,
         CancellationToken cancellationToken)
     {
         if (!FeatureQueryBuilder.IsValidFieldName(field.Name))
@@ -108,11 +113,10 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         var isNumeric = field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
             or MetadataV2FieldType.Double or MetadataV2FieldType.Float or MetadataV2FieldType.Decimal;
 
-        var statsSql = BuildProfileStatsSql(_featuresTable, field.Name, isNumeric);
+        var statsSql = BuildProfileStatsSql(_featuresTable, field.Name, isNumeric, sample.RowFilter);
 
         await using var statsCmd = new NpgsqlCommand(statsSql, connection);
-        _ = statsCmd.Parameters.AddWithValue("@layerId", layerId);
-        _ = statsCmd.Parameters.AddWithValue("@sampleLimit", sampleLimit);
+        BindSample(statsCmd, sample);
 
         long totalCount = 0, nonNullCount = 0, distinctCount = 0;
         double? minVal = null, maxVal = null, meanVal = null, stddevVal = null;
@@ -140,21 +144,19 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
             WITH sampled AS (
                 SELECT {textPath} AS field_val
                 FROM {_featuresTable}
-                WHERE {DatabaseSchema.LayerIdColumn} = @layerId
-                LIMIT @sampleLimit
+                WHERE {SampledRowsSql(sample.RowFilter)}
+                LIMIT $2
             )
             SELECT field_val AS val, COUNT(*) AS freq
             FROM sampled
             WHERE field_val IS NOT NULL
             GROUP BY 1
             ORDER BY 2 DESC
-            LIMIT @outputLimit
+            LIMIT {MaxSampleValues}
             """;
 
         await using var sampleCmd = new NpgsqlCommand(sampleSql, connection);
-        _ = sampleCmd.Parameters.AddWithValue("@layerId", layerId);
-        _ = sampleCmd.Parameters.AddWithValue("@sampleLimit", sampleLimit);
-        _ = sampleCmd.Parameters.AddWithValue("@outputLimit", MaxSampleValues);
+        BindSample(sampleCmd, sample);
 
         var sampleValues = new List<SampleValue>();
         await using (var reader = await sampleCmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
@@ -185,7 +187,27 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         };
     }
 
-    internal static string BuildNumericValuesSql(string featuresTable, string fieldName)
+    // The filter's own parameters follow the storage layer and the limit.
+    private static string SampledRowsSql(SqlFragment? rowFilter)
+    {
+        var nextParameter = 3;
+        var ofLayer = $"{DatabaseSchema.LayerIdColumn} = $1";
+        return rowFilter is null
+            ? ofLayer
+            : $"{ofLayer} AND ({FeatureQueryBuilder.ConvertNamedParametersToPositional(rowFilter.Sql, ref nextParameter)})";
+    }
+
+    private static void BindSample(NpgsqlCommand command, (int LayerId, int Limit, SqlFragment? RowFilter) sample)
+    {
+        command.Parameters.Add(new NpgsqlParameter { Value = sample.LayerId });
+        command.Parameters.Add(new NpgsqlParameter { Value = sample.Limit });
+        foreach (var value in sample.RowFilter?.Parameters ?? [])
+        {
+            command.Parameters.Add(new NpgsqlParameter { Value = value ?? DBNull.Value });
+        }
+    }
+
+    internal static string BuildNumericValuesSql(string featuresTable, string fieldName, SqlFragment? rowFilter = null)
     {
         var textPath = DatabaseSchema.BuildJsonPath(fieldName);
         var jsonbPath = DatabaseSchema.BuildJsonbAccessor(fieldName);
@@ -199,14 +221,14 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         return $"""
             SELECT ({textPath})::double precision AS val
             FROM {featuresTable}
-            WHERE {DatabaseSchema.LayerIdColumn} = @layerId
+            WHERE {SampledRowsSql(rowFilter)}
               AND jsonb_typeof({jsonbPath}) = {JsonbNumberType}
               AND ({textPath})::double precision NOT IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)
-            LIMIT @limit
+            LIMIT $2
             """;
     }
 
-    internal static string BuildProfileStatsSql(string featuresTable, string fieldName, bool isNumeric)
+    internal static string BuildProfileStatsSql(string featuresTable, string fieldName, bool isNumeric, SqlFragment? rowFilter = null)
     {
         var textPath = DatabaseSchema.BuildJsonPath(fieldName);
         var jsonbPath = DatabaseSchema.BuildJsonbAccessor(fieldName);
@@ -232,8 +254,8 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
             WITH sampled AS (
                 SELECT {textPath} AS field_text, {jsonbPath} AS field_jsonb
                 FROM {featuresTable}
-                WHERE {DatabaseSchema.LayerIdColumn} = @layerId
-                LIMIT @sampleLimit
+                WHERE {SampledRowsSql(rowFilter)}
+                LIMIT $2
             )
             SELECT
                 COUNT(*) AS total_count,

@@ -1406,7 +1406,7 @@ internal static partial class TilesEndpoints
 
         if (string.IsNullOrWhiteSpace(collections))
         {
-            var accessibleLayersByResource = new Dictionary<string, TileRequestLayer>(StringComparer.Ordinal);
+            var accessibleLayersByView = new Dictionary<(string DatasetId, string Filters), TileRequestLayer>();
             var requiresAuth = false;
             var hasDenied = false;
 
@@ -1443,11 +1443,12 @@ internal static partial class TilesEndpoints
                         context, resource!, cancellationToken).ConfigureAwait(false) is { } callerResource)
                 {
                     var layer = CreateTileRequestLayer(snapshot, publication, service, callerResource);
+                    var view = LayerReadSecurityTarget.ViewOf(snapshot, callerResource, publication);
                     if (layer is not null &&
-                        (!accessibleLayersByResource.TryGetValue(callerResource.Metadata.Id, out var existing) ||
+                        (!accessibleLayersByView.TryGetValue(view, out var existing) ||
                          (publication.IsPrimary && !existing.Publication.IsPrimary)))
                     {
-                        accessibleLayersByResource[callerResource.Metadata.Id] = layer;
+                        accessibleLayersByView[view] = layer;
                     }
                     continue;
                 }
@@ -1459,7 +1460,7 @@ internal static partial class TilesEndpoints
                 }
             }
 
-            var accessibleLayersArray = accessibleLayersByResource.Values
+            var accessibleLayersArray = accessibleLayersByView.Values
                 .OrderBy(layer => layer.PublicLayerId)
                 .ThenBy(layer => layer.CollectionId, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -1588,8 +1589,17 @@ internal static partial class TilesEndpoints
             return new TileRequestLayerResolution(null, accessError);
         }
 
+        await LayerValidationHelpers.EnsureNameLeadsToAsync(
+            context, (snapshot, publication, AuthorizationOperation.Query), (collectionId, OgcApiTilesProtocol), cancellationToken).ConfigureAwait(false);
         SharedCacheResponse.UsePublication(context, service, publication);
-        var layer = CreateTileRequestLayer(snapshot, publication, service, resource);
+        if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken)
+                .ConfigureAwait(false) is not { } callerResource)
+        {
+            return new TileRequestLayerResolution(
+                null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage));
+        }
+
+        var layer = CreateTileRequestLayer(snapshot, publication, service, callerResource);
         if (layer is null)
         {
             return new TileRequestLayerResolution(
@@ -1621,7 +1631,14 @@ internal static partial class TilesEndpoints
             return new TileRequestLayerResolution(null, error);
         }
 
-        var layer = CreateTileRequestLayer(snapshot, validation.Publication!, validation.Service!, validation.Resource!);
+        if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, validation.Resource!, cancellationToken)
+                .ConfigureAwait(false) is not { } callerResource)
+        {
+            return new TileRequestLayerResolution(
+                null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage));
+        }
+
+        var layer = CreateTileRequestLayer(snapshot, validation.Publication!, validation.Service!, callerResource);
         return new TileRequestLayerResolution(layer, layer is null
             ? StandardErrorHelpers.CreateInternalServerError(context, $"Collection '{collectionId}' is not bound to a storage layer.")
             : null);

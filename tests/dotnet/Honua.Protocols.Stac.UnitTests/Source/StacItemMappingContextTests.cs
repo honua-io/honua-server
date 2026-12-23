@@ -22,13 +22,13 @@ public sealed class StacItemMappingContextTests
         {
             Resource = resource,
             Publication = publication,
-            LayerIndex = 0,
+            CollectionId = "0",
             BaseUrl = "https://example.test"
         });
 
         var item1 = StacMappingService.MapFeatureToItem(f1, context);
         var item2 = StacMappingService.MapFeatureToItem(f2, context);
-        var direct = StacMappingService.MapFeatureToItem(f1, resource, publication, 0, "https://example.test");
+        var direct = StacMappingService.MapFeatureToItem(f1, resource, publication, "0", "https://example.test");
 
         Assert.Equal(direct.Id, item1.Id);
         Assert.Equal(direct.Collection, item1.Collection);
@@ -51,7 +51,7 @@ public sealed class StacItemMappingContextTests
             Attributes = ImmutableDictionary<string, object?>.Empty.Add("name", null).Add("description", null),
         };
 
-        var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), 0, "https://example.test");
+        var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), "0", "https://example.test");
 
         Assert.True(item.Properties!.TryGetValue("name", out var name));
         Assert.Null(name);

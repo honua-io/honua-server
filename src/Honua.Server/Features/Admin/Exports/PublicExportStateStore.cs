@@ -28,6 +28,8 @@ internal sealed record PromotedExportRecord
 
     public required string ResourceId { get; init; }
 
+    public string? LayerId { get; init; }
+
     public int StorageLayerId { get; init; }
 
     public string? Title { get; init; }

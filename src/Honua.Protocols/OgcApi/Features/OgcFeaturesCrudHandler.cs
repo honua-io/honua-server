@@ -403,6 +403,7 @@ internal sealed partial class OgcFeaturesCrudHandler(
         }
     }
 
+    [RequiresPublishedLayerScope]
     internal async Task<FeatureEditResult> ExecuteEditAsync(
         HttpContext context,
         int layerId,

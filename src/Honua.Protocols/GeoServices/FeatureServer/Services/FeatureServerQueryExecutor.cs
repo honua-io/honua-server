@@ -17,6 +17,7 @@ using Honua.Protocols.GeoServices.FeatureServer.Models;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 
+[RequiresPublishedLayerScope]
 internal sealed partial class FeatureServerQueryExecutor
 {
     private const int FlushInterval = 64;

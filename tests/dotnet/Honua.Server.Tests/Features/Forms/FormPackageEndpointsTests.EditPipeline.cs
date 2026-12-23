@@ -170,9 +170,12 @@ public sealed partial class FormPackageEndpointsTests
     }
 
     private static FormPackageDocument CreateUpdateOnlyPackage(string title)
+        => CreatePackageThatAllows(title, FormSubmissionOperations.Update);
+
+    private static FormPackageDocument CreatePackageThatAllows(string title, string operation)
     {
         var package = JsonSerializer.SerializeToNode(CreatePackage(title), FormPackageJsonContext.Default.FormPackageDocument)!;
-        package["submitPolicy"]!["allowedOperations"] = new JsonArray(FormSubmissionOperations.Update);
+        package["submitPolicy"]!["allowedOperations"] = new JsonArray(operation);
         return package.Deserialize(FormPackageJsonContext.Default.FormPackageDocument)!;
     }
 

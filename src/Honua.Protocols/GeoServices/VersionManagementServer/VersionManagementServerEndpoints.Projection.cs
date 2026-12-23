@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
@@ -22,9 +23,40 @@ namespace Honua.Protocols.GeoServices.VersionManagementServer;
 
 public static partial class VersionManagementServerEndpoints
 {
-    private sealed record VmsLayerEntry(int PublicLayerId, int StorageLayerId, MetadataV2Object Resource);
+    private sealed record VmsLayerEntry(int PublicLayerId, int StorageLayerId, MetadataV2Object Resource)
+    {
+        public required MetadataV2Layer Publication { get; init; }
 
-    private sealed record VmsLayerMap(Dictionary<int, VmsLayerEntry> ByPublicId, Dictionary<int, VmsLayerEntry> ByStorageId);
+        // Layers of a dataset with the same view show the same rows.
+        public required (string DatasetId, string Filters) View { get; init; }
+
+        public bool HasFilter => !string.IsNullOrWhiteSpace(Publication.PermanentFilter?.Expression);
+    }
+
+    private sealed record VmsLayerMap(Dictionary<int, VmsLayerEntry> ByPublicId, Dictionary<int, VmsLayerEntry> ByStorageId)
+    {
+        public IEnumerable<MetadataV2Layer> Publications
+            => ByStorageId.Values.Select(static entry => entry.Publication).DistinctBy(static layer => layer.ResourceId);
+
+        // Versions store edits by dataset, so a dataset that the service publishes more than once is read through one of
+        // the layers asked for: one without a filter where there is one, because it shows every row the others do.
+        public VmsLayerMap ThroughLayers(IEnumerable<int>? publicIds)
+        {
+            var asked = publicIds is null
+                ? ByPublicId.Values
+                : publicIds.Distinct().Select(publicId => ByPublicId.GetValueOrDefault(publicId)).OfType<VmsLayerEntry>();
+            return this with
+            {
+                ByStorageId = asked.GroupBy(static entry => entry.StorageLayerId).ToDictionary(static layers => layers.Key, OnlyLayer)
+            };
+        }
+
+        private static VmsLayerEntry OnlyLayer(IGrouping<int, VmsLayerEntry> layers)
+            => layers.FirstOrDefault(static entry => !entry.HasFilter)
+                ?? (layers.DistinctBy(static entry => entry.View).Skip(1).Any()
+                    ? throw new PublishedLayerNotNamedException(layers.First().Resource.Metadata.Id)
+                    : layers.First());
+    }
 
     private static async Task<VmsLayerMap> ResolveAuthorizedLayerMapAsync(
         MetadataV2Service service,
@@ -66,8 +98,9 @@ public static partial class VersionManagementServerEndpoints
         foreach (var publication in snapshot.Graph.Publications)
         {
             if (!string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal)
+                || !snapshot.IsRoutable(publication, ServiceProtocols.FeatureServer)
                 || snapshot.ResolveResource(publication) is not { } resource
-                || !TenantScopeHelpers.IsTenantVisible(context, resource, service))
+                || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
             {
                 continue;
             }
@@ -78,29 +111,14 @@ public static partial class VersionManagementServerEndpoints
                 continue;
             }
 
-            entries.Add(new VmsLayerEntry(publication.LayerIndex ?? storageId.Value, storageId.Value, resource));
+            entries.Add(new VmsLayerEntry(publication.LayerIndex ?? storageId.Value, storageId.Value, resource)
+            {
+                Publication = publication,
+                View = LayerReadSecurityTarget.ViewOf(snapshot, resource, publication)
+            });
         }
 
         return entries;
-    }
-
-    private static int[] IntersectAuthorizedStorageLayerIds(VmsLayerMap map, IReadOnlyList<int>? requestedPublicIds)
-    {
-        if (requestedPublicIds is null)
-        {
-            return [.. map.ByStorageId.Keys];
-        }
-
-        var resolved = new HashSet<int>();
-        foreach (var publicId in requestedPublicIds)
-        {
-            if (map.ByPublicId.TryGetValue(publicId, out var entry))
-            {
-                resolved.Add(entry.StorageLayerId);
-            }
-        }
-
-        return [.. resolved];
     }
 
     private static async Task<(VersionRestoreRowsRequest Request, VmsLayerMap? LayerMap, IResult? Error)>
@@ -130,12 +148,22 @@ public static partial class VersionManagementServerEndpoints
             translated.Add(new VersionRowTarget(entry.StorageLayerId, row.ObjectId));
         }
 
+        var restoredThrough = parsed.Rows.Select(static row => row.LayerId).Distinct().ToArray();
+        if (restoredThrough
+            .Select(publicId => layerMap.ByPublicId[publicId])
+            .GroupBy(static entry => entry.StorageLayerId)
+            .Any(static layers => layers.DistinctBy(static entry => entry.View).Skip(1).Any()))
+        {
+            return (default, null, StandardErrorHelpers.CreateBadRequest(
+                call.Context, "Layers with different filters over one dataset cannot be restored together. Send one request for each layer."));
+        }
+
         var request = parsed with
         {
             Rows = translated,
             PublicObjectIdFieldsByLayer = publicOidFields.Count > 0 ? publicOidFields : null,
         };
-        return (request, layerMap, null);
+        return (request, layerMap.ThroughLayers(restoredThrough), null);
     }
 
     private static async Task<IResult?> EnsureUnmaskedOnceAsync(

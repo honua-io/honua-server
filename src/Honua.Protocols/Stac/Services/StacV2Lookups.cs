@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Validation;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.Stac.Services;
@@ -20,8 +22,42 @@ internal static class StacV2Lookups
     {
         public int? StorageLayerId => Snapshot.ResolveStorageLayerId(Publication, Resource);
 
-        // The advertised collection id: unique across services, unlike the per-service LayerIndex.
+        // Unique for each dataset, unlike the per-service LayerIndex.
         public int CollectionNumber => StorageLayerId ?? LayerIndex;
+
+        public string CollectionId => AdvertisedCollectionId(Snapshot, Publication, Resource);
+    }
+
+    // A collection is advertised by the number of its dataset while that number leads back to it, and otherwise by its own id.
+    internal static string AdvertisedCollectionId(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        MetadataV2Object resource)
+    {
+        if (snapshot.ResolveStorageLayerId(publication, resource) is not { } storageLayerId)
+        {
+            return (publication.LayerIndex ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        var collections = snapshot.PublicationsForStorageLayer(storageLayerId).Where(candidate => IsStacCollectionPublication(candidate)
+            && snapshot.Index.ServicesById.TryGetValue(candidate.ServiceId, out var service)
+            && StacProtocolConstants.IsEnabled(service, candidate));
+        return LayerValidationHelpers.LayerIdAlwaysLeadsTo(snapshot, publication, collections, storageLayerId)
+            ? storageLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : publication.Metadata.Id;
+    }
+
+    // The collection that a dataset number means among those the caller may read.
+    internal static ResolvedStacPublication SelectNumberedCollection(
+        MetadataV2GraphSnapshot snapshot,
+        ResolvedStacPublication[] readable,
+        int storageLayerId)
+    {
+        List<MetadataV2Layer> collections = [.. readable.Select(static item => item.Publication)];
+        LayerValidationHelpers.EnsureLayerIdNamesOneView(snapshot, collections, storageLayerId);
+        var numbered = LayerValidationHelpers.SelectTripleForLayerId(
+            snapshot, collections, storageLayerId, StacProtocolConstants.ProtocolName).Publication;
+        return readable.First(item => ReferenceEquals(item.Publication, numbered));
     }
 
     public static async Task<ResolvedStacPublication[]> ResolveVisibleStacPublicationsAsync(
@@ -122,7 +158,9 @@ internal static class StacV2Lookups
                 .ToArray();
             if (byStorage.Length > 0)
             {
-                return new StacPublicationResolution(byStorage[0], null);
+                var readable = await FilterReadableStacMatchesAsync(context, byStorage, cancellationToken).ConfigureAwait(false);
+                return new StacPublicationResolution(
+                    readable.Length > 0 ? SelectNumberedCollection(snapshot, readable, numericId.Value) : byStorage[0], null);
             }
         }
 

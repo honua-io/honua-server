@@ -950,6 +950,7 @@ internal sealed partial class Wfs20Handler
         PagedGetFeatureInput input,
         CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(input.Descriptor.Publication);
         var (descriptor, query, normalizedFormat, reader) = (input.Descriptor, input.Query, input.NormalizedFormat, input.Reader);
         if (string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Csv, StringComparison.OrdinalIgnoreCase))
         {

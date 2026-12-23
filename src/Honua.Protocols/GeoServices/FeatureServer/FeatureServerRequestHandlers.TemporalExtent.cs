@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
@@ -87,6 +88,7 @@ internal static partial class FeatureServerEndpoints
         {
             var featureReader = await ResolveAnalyticsFeatureReaderAsync(
                 context, snapshot, service, resource, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
+            using var layerScope = LayerDefinitionFilterScope.Push(publication);
             temporalRange = await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
                 resource,
                 storageLayerId.Value,

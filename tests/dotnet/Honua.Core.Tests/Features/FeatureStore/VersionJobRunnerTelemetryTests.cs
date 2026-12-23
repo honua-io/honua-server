@@ -102,7 +102,7 @@ public sealed class VersionJobRunnerTelemetryTests
             => throw new NotSupportedException();
 
         public Task<IReadOnlyList<VersionReconcileConflict>> GetPendingConflictsAsync(
-            Guid versionId, CancellationToken cancellationToken = default)
+            Guid versionId, IReadOnlyCollection<int>? layerIds = null, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public Task<VersionConflictResolutionResult> ResolveConflictsAsync(

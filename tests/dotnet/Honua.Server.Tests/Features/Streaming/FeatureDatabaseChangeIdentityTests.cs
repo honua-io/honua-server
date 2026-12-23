@@ -43,6 +43,52 @@ public sealed class FeatureDatabaseChangeIdentityTests
     }
 
     [UnitTest]
+    public async Task ResolveStreamLayer_LayerNumberEqualsTheStorageNumber_ChoosesTheLayerWithThatNumber()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("dataset", "Dataset")
+            .AddStorageBinding("storage", "dataset", "test.dataset", storageLayerId: 1)
+            .AddService("service", "Service")
+            .AddPublication("whole", "service", "dataset", layerIndex: 0, storageBindingId: "storage", isPrimary: true)
+            .AddPublication("part", "service", "dataset", layerIndex: 1, storageBindingId: "storage")
+            .Build();
+        graph = graph with
+        {
+            Publications =
+            [
+                .. graph.Publications.Select(static layer => layer.Metadata.Id == "part"
+                    ? layer with { PermanentFilter = new MetadataV2PermanentFilter { Expression = "name = 'shown'" } }
+                    : layer),
+            ],
+        };
+        var snapshot = await new TestMetadataV2GraphProvider(graph).GetCurrentAsync();
+        var service = snapshot.Index.ServicesById["service"];
+
+        var named = FeatureStreamEndpoints.ResolveStreamLayer(snapshot, service, 1)!;
+
+        Assert.Equal("part", named.Publication!.Metadata.Id);
+    }
+
+    [UnitTest]
+    public async Task ResolveRequestedStreamLayer_NumberIsTheStorageNumberOfAnotherDataset_ChoosesTheLayerOfTheService()
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("first", "First")
+            .AddStorageBinding("first-storage", "first", "test.first", storageLayerId: 1)
+            .AddResource("second", "Second")
+            .AddStorageBinding("second-storage", "second", "test.second", storageLayerId: 2)
+            .AddService("service", "Service")
+            .AddPublication("first-layer", "service", "first", layerIndex: 0, storageBindingId: "first-storage", isPrimary: true)
+            .AddPublication("second-layer", "service", "second", layerIndex: 1, storageBindingId: "second-storage", isPrimary: true)
+            .Build();
+        var snapshot = await new TestMetadataV2GraphProvider(graph).GetCurrentAsync();
+        var service = snapshot.Index.ServicesById["service"];
+
+        Assert.Equal("second-layer", FeatureStreamEndpoints.ResolveRequestedStreamLayer(snapshot, service, 1)!.Publication!.Metadata.Id);
+        Assert.Equal("second-layer", FeatureStreamEndpoints.ResolveRequestedStreamLayer(snapshot, service, 2)!.Publication!.Metadata.Id);
+    }
+
+    [UnitTest]
     public async Task LayerServiceIndex_PreservesPrimaryPublicationAndStorageIdPrecedence()
     {
         var graph = new TestMetadataV2GraphBuilder()

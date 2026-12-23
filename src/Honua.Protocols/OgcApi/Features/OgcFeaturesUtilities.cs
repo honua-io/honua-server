@@ -263,6 +263,7 @@ internal static class OgcFeaturesUtilities
         return error == null ? null : TypedResults.BadRequest(error);
     }
 
+    [RequiresPublishedLayerScope]
     public static Task<TemporalExtent?> BuildTemporalExtentAsync(
         MetadataV2Object resource,
         int layerIndex,

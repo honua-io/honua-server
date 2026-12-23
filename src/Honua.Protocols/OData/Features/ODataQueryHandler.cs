@@ -470,6 +470,8 @@ internal sealed partial class ODataQueryHandler(
             {
                 return layerValidation.ErrorResult!;
             }
+
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
             var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
                 context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
             var storageLayerId = ODataV2Lookups.ResolveStorageLayerId(
@@ -614,7 +616,6 @@ internal sealed partial class ODataQueryHandler(
             }
 
             // Execute query
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layerValidation.Publication);
             var queryResult = await featureReader.QueryAsync(storageLayerId.Value, featureQuery, effectiveToken);
 
             // The query fetched up to pagination.Limit + 1 rows as a continuation probe.
@@ -858,6 +859,7 @@ internal sealed partial class ODataQueryHandler(
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IResult> HandleEmptyFeaturesPageAsync(
         HttpContext context,
         Activity? featureActivity,

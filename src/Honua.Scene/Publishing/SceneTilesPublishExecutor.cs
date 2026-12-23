@@ -760,17 +760,11 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         }
 
         var parentPolicies = new List<AccessPolicy?>();
-        List<MetadataV2PermanentFilter> publishedLayerFilters = [];
         foreach (var publication in snapshot.Index.PublicationsByResource[resource.Metadata.Id])
         {
             if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service))
             {
                 parentPolicies.Add(service.AccessPolicy);
-            }
-
-            if (snapshot.IsRoutable(publication) && publication.PermanentFilter is { } layerFilter)
-            {
-                publishedLayerFilters.Add(layerFilter);
             }
         }
 
@@ -779,7 +773,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         {
             StorageBinding = binding,
             Snapshot = snapshot,
-            PublishedLayerFilters = publishedLayerFilters
+            PublishedLayer = RequireOnePublishedView(snapshot, resource)
         };
         return (source, parentPolicies);
     }

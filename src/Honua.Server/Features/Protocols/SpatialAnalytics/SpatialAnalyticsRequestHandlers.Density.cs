@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -102,6 +103,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
             cancellationToken);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IResult> HandleDensityCoreAsync(
         HttpContext context,
         IReadOnlyDictionary<string, StringValues> values,

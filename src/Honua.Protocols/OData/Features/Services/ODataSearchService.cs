@@ -542,7 +542,11 @@ internal sealed partial class ODataSearchService
             throw new ResourceNotFoundException($"Layer {layerId} not found");
         }
 
-        var selected = accessible[0];
+        var readableLayers = accessible.ConvertAll(static layer => layer.Publication);
+        LayerValidationHelpers.EnsureLayerIdNamesOneView(snapshot, readableLayers, layerId);
+        var (preferred, _, _, _) = LayerValidationHelpers.SelectTripleForLayerId(
+            snapshot, readableLayers, layerId, ServiceProtocols.OData);
+        var selected = accessible.First(layer => ReferenceEquals(layer.Publication, preferred));
         var reader = await _providerResolver.ResolveQueryReaderAsync(
             snapshot, snapshot.Index.ServicesById[selected.Publication.ServiceId], selected.Resource, selected.Publication, selected.StorageLayerId,
             requireCount, requireTextSearch, cancellationToken).ConfigureAwait(false);
@@ -630,11 +634,7 @@ internal sealed partial class ODataSearchService
                 .ToArray();
         }
 
-        var ordered = candidates
-            .OrderByDescending(p => p.IsPrimary)
-            .ThenBy(p => ResolveServiceName(snapshot, p), StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        return (ordered, matchedByLayerIndex);
+        return (candidates, matchedByLayerIndex);
     }
 
     private static string ResolveServiceName(
@@ -671,6 +671,7 @@ internal sealed partial class ODataSearchService
         public required MetadataV2Layer Publication { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
         string expand,
         MetadataV2Object resource,
@@ -686,6 +687,7 @@ internal sealed partial class ODataSearchService
             cancellationToken)
             .ConfigureAwait(false);
 
+    [RequiresPublishedLayerScope]
     public async Task<Dictionary<long, Dictionary<string, object?[]>>> ProcessExpandAsync(
         string expand,
         MetadataV2Object resource,

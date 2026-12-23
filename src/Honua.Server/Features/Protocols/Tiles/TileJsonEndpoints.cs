@@ -77,6 +77,7 @@ internal static class TileJsonEndpoints
         var maxZoom = Math.Max(minZoom, tileLimits.MaxTileZoom);
 
         var layerReader = await ResolveSourceReaderAsync(context, layerValidation.ToServiceLayer(), cancellationToken);
+        using var layerScope = LayerDefinitionFilterScope.Push(publication);
         var extent = layerReader is null
             ? await ResolveExtentAsync(resource, extentLayerId, featureReader, cancellationToken)
             : await layerReader.GetExtentAsync(extentLayerId, CreateExtentQuery(resource), cancellationToken);
@@ -146,6 +147,7 @@ internal static class TileJsonEndpoints
         return west > east ? [-180, south, 180, north] : [west, south, east, north];
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<FeatureExtent?> ResolveExtentAsync(
         MetadataV2Object resource,
         int layerId,

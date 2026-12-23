@@ -249,6 +249,14 @@ internal static class DataEnrichmentRequestHandlers
             return datasetValidation.ErrorResult!;
         }
 
+        // The rows must come from the layers that passed the access check. The requested number can also be the storage
+        // id of another layer, one that is not served.
+        if (ResolveValidatedStorageLayerId(sourceValidation) is not { } sourceStorageLayerId
+            || ResolveValidatedStorageLayerId(datasetValidation) is not { } datasetStorageLayerId)
+        {
+            return StandardErrorHelpers.CreateNotFound(context, "The requested layers are not available for data enrichment.");
+        }
+
         var (carryFields, fieldVisibilityError) = await ResolveEnrichmentFieldsAsync(
             context,
             new EnrichmentFieldSelection
@@ -293,7 +301,7 @@ internal static class DataEnrichmentRequestHandlers
 
         var joinQuery = new SpatialJoinQuery
         {
-            JoinLayerId = dataset.LayerId,
+            JoinLayerId = datasetStorageLayerId,
             JoinPublication = datasetValidation.Publication,
             JoinLayerSrid = joinLayerSrid,
             Predicate = predicate,
@@ -318,7 +326,7 @@ internal static class DataEnrichmentRequestHandlers
         ImmutableArray<IReadOnlyDictionary<string, object?>> rows;
         try
         {
-            rows = await reader.QuerySpatialJoinAsync(sourceLayerId, featureQuery.Value, joinQuery, cancellationToken);
+            rows = await reader.QuerySpatialJoinAsync(sourceStorageLayerId, featureQuery.Value, joinQuery, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -382,6 +390,11 @@ internal static class DataEnrichmentRequestHandlers
             SpatialAnalyticsJsonContext.Default.SpatialAnalyticsFeatureCollection,
             contentType: "application/geo+json");
     }
+
+    private static int? ResolveValidatedStorageLayerId(LayerValidationHelpers.MetadataV2ValidationResult validation)
+        => validation is { Snapshot: { } snapshot, Publication: { } publication }
+            ? snapshot.ResolveStorageLayerId(publication, validation.Resource)
+            : null;
 
     private readonly record struct EnrichFailureContext(HttpContext Context, Activity? Activity, ILogger? Logger);
 

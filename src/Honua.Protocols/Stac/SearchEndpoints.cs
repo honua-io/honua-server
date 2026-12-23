@@ -420,7 +420,7 @@ internal static partial class SearchEndpoints
                     candidate.Feature,
                     candidate.Target.Resource,
                     candidate.Target.Publication,
-                    candidate.Target.CollectionNumber,
+                    candidate.Target.CollectionId,
                     baseUrl,
                     candidate.Projection?.SelectedProperties,
                     geometrySrid: Wgs84Srid,
@@ -510,7 +510,7 @@ internal static partial class SearchEndpoints
                     geometryService,
                     filterProcessor,
                     defaultFilterLangIsText,
-                    target.CollectionNumber.ToString(CultureInfo.InvariantCulture),
+                    target.CollectionId,
                     isStorageBound,
                     crossCollectionResources,
                     cancellationToken);
@@ -539,6 +539,7 @@ internal static partial class SearchEndpoints
                 var projection = layerQueryResult.Projection;
                 var layerId = target.LayerIndex;
                 var collectionNumber = target.CollectionNumber;
+                var collectionId = target.CollectionId;
                 var resolvedOrder = query.OrderBy is { IsDefaultOrEmpty: false } orderBy
                     ? orderBy
                     : ImmutableArray<OrderByClause>.Empty;
@@ -601,7 +602,7 @@ internal static partial class SearchEndpoints
                         {
                             Resource = target.Resource,
                             Publication = target.Publication,
-                            LayerIndex = collectionNumber,
+                            CollectionId = collectionId,
                             BaseUrl = baseUrl,
                             SelectedProperties = projection?.SelectedProperties,
                             GeometrySrid = Wgs84Srid,
@@ -697,7 +698,7 @@ internal static partial class SearchEndpoints
                         {
                             Resource = target.Resource,
                             Publication = target.Publication,
-                            LayerIndex = collectionNumber,
+                            CollectionId = collectionId,
                             BaseUrl = baseUrl,
                             SelectedProperties = projection?.SelectedProperties,
                             GeometrySrid = Wgs84Srid,
@@ -770,7 +771,7 @@ internal static partial class SearchEndpoints
                         {
                             Resource = target.Resource,
                             Publication = target.Publication,
-                            LayerIndex = collectionNumber,
+                            CollectionId = collectionId,
                             BaseUrl = baseUrl,
                             SelectedProperties = projection?.SelectedProperties,
                             GeometrySrid = Wgs84Srid,
@@ -808,7 +809,7 @@ internal static partial class SearchEndpoints
                     {
                         Resource = target.Resource,
                         Publication = target.Publication,
-                        LayerIndex = collectionNumber,
+                        CollectionId = collectionId,
                         BaseUrl = baseUrl,
                         SelectedProperties = projection?.SelectedProperties,
                         GeometrySrid = Wgs84Srid,
@@ -833,7 +834,7 @@ internal static partial class SearchEndpoints
                     {
                         Resource = target.Resource,
                         Publication = target.Publication,
-                        LayerIndex = collectionNumber,
+                        CollectionId = collectionId,
                         BaseUrl = baseUrl,
                         SelectedProperties = projection?.SelectedProperties,
                         GeometrySrid = Wgs84Srid,
@@ -2258,6 +2259,7 @@ internal static partial class SearchEndpoints
         string? AmbiguityError);
 
     // A numeric id names a storage layer when one has it; otherwise it falls back to a layer index held by one collection only.
+    // Collections of one dataset share its number, so that number selects the one it leads to and those with the same rows.
     internal static RequestedCollectionSelection SelectRequestedCollections(
         StacV2Lookups.ResolvedStacPublication[] targets,
         ImmutableArray<string> requestedCollections)
@@ -2272,7 +2274,8 @@ internal static partial class SearchEndpoints
                 ? targets.Where(t => t.StorageLayerId == numericId.Value).ToArray()
                 : [];
             var matches = byStorage.Length > 0
-                ? byStorage
+                ? [.. byStorage.GroupBy(static t => t.Resource.Metadata.Id, StringComparer.Ordinal)
+                    .SelectMany(collections => WithTheRowsOfTheNumberedCollection([.. collections], numericId!.Value))]
                 : targets.Where(t => StacV2Lookups.MatchesCollectionId(t.Publication, requestedId, numericId)).ToArray();
             if (numericId.HasValue && byStorage.Length == 0
                 && matches.Select(static m => m.Resource.Metadata.Id).Distinct(StringComparer.Ordinal).Skip(1).Any())
@@ -2284,5 +2287,16 @@ internal static partial class SearchEndpoints
         }
 
         return new(targets.Where(selected.Contains).ToArray(), null);
+    }
+
+    private static IEnumerable<StacV2Lookups.ResolvedStacPublication> WithTheRowsOfTheNumberedCollection(
+        StacV2Lookups.ResolvedStacPublication[] collections,
+        int storageLayerId)
+    {
+        static (string, string) ViewOf(StacV2Lookups.ResolvedStacPublication collection)
+            => LayerReadSecurityTarget.ViewOf(collection.Snapshot, collection.Resource, collection.Publication);
+
+        var numbered = ViewOf(StacV2Lookups.SelectNumberedCollection(collections[0].Snapshot, collections, storageLayerId));
+        return collections.Where(collection => ViewOf(collection) == numbered);
     }
 }

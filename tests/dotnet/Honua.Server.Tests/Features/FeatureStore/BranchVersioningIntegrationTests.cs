@@ -523,7 +523,7 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         conflict.ConflictType.Should().Be(ReplicaConflictType.Attribute);
 
         // The by-object conflict is persisted and retrievable for manual resolution; post is blocked.
-        (await versionManager.GetPendingConflictsAsync(objectVersion.VersionId, CancellationToken.None))
+        (await versionManager.GetPendingConflictsAsync(objectVersion.VersionId, cancellationToken: CancellationToken.None))
             .Should().ContainSingle(c => c.ObjectId == byObjectFeature.Id);
         var blocked = await versionManager.PostAsync(objectVersion.VersionId, CancellationToken.None);
         blocked.BlockedByConflicts.Should().BeTrue();
@@ -564,7 +564,7 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         statusDiff.Version.Should().Contain("branch");
 
         // The pending conflict is persisted and retrievable for a manual-resolution UI.
-        var pending = await versionManager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None);
+        var pending = await versionManager.GetPendingConflictsAsync(version.VersionId, cancellationToken: CancellationToken.None);
         pending.Should().ContainSingle(c => c.ObjectId == feature.Id);
     }
 
@@ -639,7 +639,7 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         outcome.Remaining.Should().Be(0);
         outcome.CanPost.Should().BeTrue();
 
-        (await versionManager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None))
+        (await versionManager.GetPendingConflictsAsync(version.VersionId, cancellationToken: CancellationToken.None))
             .Should().BeEmpty();
 
         var post = await versionManager.PostAsync(version.VersionId, CancellationToken.None);
@@ -735,7 +735,7 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         post.Posted.Should().BeFalse();
         post.BlockedByConflicts.Should().BeTrue();
 
-        var pending = await versionManager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None);
+        var pending = await versionManager.GetPendingConflictsAsync(version.VersionId, cancellationToken: CancellationToken.None);
         pending.Should().Contain(conflict => conflict.ObjectId == feature.Id);
 
         var again = await versionManager.ReconcileAsync(version.VersionId, cancellationToken: CancellationToken.None);

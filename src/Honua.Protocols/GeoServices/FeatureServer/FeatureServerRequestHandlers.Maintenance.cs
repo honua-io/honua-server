@@ -1902,7 +1902,11 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        var (isValid, validationError) = ValidateServiceSql(filterService, sqlExpression, clauseType, resource);
+        var (isValid, validationError) = ValidateServiceSql(
+            filterService,
+            sqlExpression,
+            clauseType,
+            await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false));
         var response = new ValidateSqlResponse
         {
             IsValidSql = isValid,
@@ -2012,7 +2016,8 @@ internal static partial class FeatureServerEndpoints
         }
 
         // Validate against a representative accessible layer of the service.
-        var representativeResource = accessibleLayers[0].Resource;
+        var representativeResource = await HideMaskedFieldsAsync(
+            context, accessibleLayers[0].Resource, cancellationToken).ConfigureAwait(false);
         var (isValid, validationError) = ValidateServiceSql(
             context.RequestServices.GetRequiredService<IFilterExpressionService>(),
             sqlExpression,

@@ -23,7 +23,7 @@ public sealed class StacTemporalMappingTests
         };
         var feature = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("timestamp", "2024-01-01T00:00:00Z"));
 
-        var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), 0, "https://example.test");
+        var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), "0", "https://example.test");
 
         item.Properties.Should().NotBeNull();
         item.Properties!["honua:datetime_source"].Should().Be("unknown");
@@ -43,7 +43,7 @@ public sealed class StacTemporalMappingTests
         reader.GetTemporalExtentAsync(0, "TIMESTAMP", Arg.Any<TemporalPropertyType>(), Arg.Any<CancellationToken>())
             .Returns(TemporalExtentResult.Create(instant, instant));
 
-        var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), 0, "https://example.test");
+        var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), "0", "https://example.test");
         var filter = StacFilterHelpers.ParseDatetime("2024-01-01T00:00:00Z", resource);
         var publication = new MetadataV2Layer { LayerIndex = 0 };
         var service = new MetadataV2Service();
@@ -75,7 +75,7 @@ public sealed class StacTemporalMappingTests
         foreach (var bad in badValues)
         {
             var feature = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("timestamp", bad));
-            var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), 0, "https://example.test");
+            var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), "0", "https://example.test");
             item.Properties!["honua:datetime_source"].Should().Be("unknown");
         }
     }
