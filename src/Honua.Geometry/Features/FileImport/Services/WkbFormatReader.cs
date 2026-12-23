@@ -7,7 +7,6 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
-using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Honua.Core.Features.FileImport.Services;
 
 namespace Honua.Core.Features.FileImport.Services;
@@ -52,16 +51,7 @@ internal static class WkbFormatReader
         while (buffer.Position < buffer.Length)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (geometry, progressed) = ReadNextGeometry(buffer, reader, resolvedLimits);
-            if (!progressed)
-            {
-                break;
-            }
-
-            if (geometry != null)
-            {
-                yield return new Feature(geometry, new AttributesTable());
-            }
+            yield return ReadNextFeature(buffer, reader, new WkbRecord(recordIndex, resolvedLimits));
 
             if (++recordIndex % 256 == 0)
             {
@@ -86,26 +76,25 @@ internal static class WkbFormatReader
         };
     }
 
-    private static (NtsGeometry? Geometry, bool Progressed) ReadNextGeometry(
-        NonClosingMemoryStream buffer,
-        WKBReader reader,
-        WkbReaderLimits limits)
+    // A geometry over a limit has a known length, so only its own row is unreadable and reading continues after it.
+    private static IFeature ReadNextFeature(NonClosingMemoryStream buffer, WKBReader reader, WkbRecord record)
     {
-        var positionBefore = buffer.Position;
-        if (buffer.TryGetBuffer(out var segment))
+        var start = buffer.Position;
+        var scanner = new WkbRecordScanner(buffer.GetBuffer().AsSpan((int)start, (int)(buffer.Length - start)), record.Limits);
+        if (!scanner.TryScanSingle())
         {
-            var remaining = segment.AsSpan((int)positionBefore);
-            var scanner = new WkbRecordScanner(remaining, limits);
-            if (!scanner.TryScanSingle())
-            {
-                throw new InvalidDataException(scanner.ErrorMessage);
-            }
+            throw new InvalidDataException(scanner.ErrorMessage);
         }
 
-        NtsGeometry geometry;
+        if (scanner.LimitViolation is { } violation)
+        {
+            buffer.Position = start + scanner.Length;
+            return new UnreadableSourceFeature(record.Index, violation);
+        }
+
         try
         {
-            geometry = reader.Read(buffer);
+            return new Feature(reader.Read(buffer), new AttributesTable());
         }
         catch (Exception ex) when (ex is ParseException or FormatException or ArgumentException or EndOfStreamException or System.IO.IOException)
         {
@@ -113,24 +102,13 @@ internal static class WkbFormatReader
                 "WKB payload could not be parsed. Expected one or more concatenated WKB/EWKB geometries.",
                 ex);
         }
-
-        var geometryBytes = buffer.Position - positionBefore;
-        if (geometryBytes <= 0)
-        {
-            return (null, false);
-        }
-
-        if (geometryBytes > limits.MaxWkbSize)
-        {
-            throw new InvalidDataException(
-                $"WKB geometry size ({geometryBytes:N0} bytes) exceeds maximum allowed ({limits.MaxWkbSize:N0} bytes).");
-        }
-
-        return (geometry, true);
     }
 
+    private readonly record struct WkbRecord(int Index, WkbReaderLimits Limits);
+
     // Scans one WKB/EWKB geometry directly on the byte buffer so size, vertex, ring, and
-    // nesting limits reject oversized payloads before WKBReader allocates NTS objects.
+    // nesting limits reject oversized payloads before WKBReader allocates NTS objects. A size, vertex or
+    // ring limit is reported once the end of the geometry is known; anything else ends the scan.
     private ref struct WkbRecordScanner(ReadOnlySpan<byte> data, WkbReaderLimits limits)
     {
         private readonly ReadOnlySpan<byte> _data = data;
@@ -144,6 +122,10 @@ internal static class WkbFormatReader
 
         public string ErrorMessage { get; private set; } = "WKB payload could not be parsed.";
 
+        public string? LimitViolation { get; private set; }
+
+        public readonly int Length => _offset;
+
         public bool TryScanSingle()
         {
             if (!ScanGeometry(expectedType: null, depth: 0))
@@ -153,7 +135,7 @@ internal static class WkbFormatReader
 
             if (_offset > _limits.MaxWkbSize)
             {
-                return Fail($"WKB geometry size ({_offset:N0} bytes) exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
+                LimitViolation ??= $"WKB geometry size ({_offset:N0} bytes) exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).";
             }
 
             return true;
@@ -203,12 +185,6 @@ internal static class WkbFormatReader
                 return null;
             }
 
-            if (_offset > _limits.MaxWkbSize)
-            {
-                Fail($"WKB geometry size exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
-                return null;
-            }
-
             var hasZ = isoDimension == 0 ? (rawType & EwkbZFlag) != 0 : isoDimension is 1 or 3;
             var hasM = isoDimension == 0 ? (rawType & EwkbMFlag) != 0 : isoDimension is 2 or 3;
             return new WkbHeader(baseType, 2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0));
@@ -238,7 +214,8 @@ internal static class WkbFormatReader
                 return Fail("WKB payload is truncated.");
             }
 
-            return CheckVertexAndSize(1);
+            CountVertices(1);
+            return true;
         }
 
         private bool ScanSequence(int ordinates)
@@ -254,14 +231,9 @@ internal static class WkbFormatReader
                 return Fail("WKB payload is truncated.");
             }
 
-            if (!CheckVertexAndSize(pointCount))
-            {
-                return false;
-            }
-
+            CountVertices(pointCount);
             _offset += (int)byteCount;
-            return _offset <= _limits.MaxWkbSize
-                || Fail($"WKB geometry size exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
+            return true;
         }
 
         private bool ScanPolygon(int ordinates)
@@ -276,12 +248,12 @@ internal static class WkbFormatReader
                 return Fail("WKB payload is truncated.");
             }
 
-            if (ringCount > _limits.MaxRings - _rings)
+            _rings += ringCount;
+            if (_rings > _limits.MaxRings)
             {
-                return Fail($"WKB geometry ring count exceeds maximum allowed ({_limits.MaxRings:N0}).");
+                LimitViolation ??= $"WKB geometry ring count exceeds maximum allowed ({_limits.MaxRings:N0}).";
             }
 
-            _rings += ringCount;
             for (uint r = 0; r < ringCount; r++)
             {
                 if (!ScanSequence(ordinates))
@@ -313,16 +285,13 @@ internal static class WkbFormatReader
             return true;
         }
 
-        private bool CheckVertexAndSize(long addedVertices)
+        private void CountVertices(long addedVertices)
         {
-            if (addedVertices > _limits.MaxVertices - _vertices)
-            {
-                return Fail($"WKB geometry vertex count exceeds maximum allowed ({_limits.MaxVertices:N0}).");
-            }
-
             _vertices += addedVertices;
-            return _offset <= _limits.MaxWkbSize
-                || Fail($"WKB geometry size exceeds maximum allowed ({_limits.MaxWkbSize:N0} bytes).");
+            if (_vertices > _limits.MaxVertices)
+            {
+                LimitViolation ??= $"WKB geometry vertex count exceeds maximum allowed ({_limits.MaxVertices:N0}).";
+            }
         }
 
         private uint? ReadUInt32OrNull()
