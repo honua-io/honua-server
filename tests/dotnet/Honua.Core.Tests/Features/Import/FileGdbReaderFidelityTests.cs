@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.FileImport.Services.FileGdb;
 using Honua.TestKit.Attributes;
+using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Tests.Features.Import;
@@ -181,10 +182,10 @@ public sealed class FileGdbReaderFidelityTests
     public void ResolveImportLayer_SeveralFeatureClassesWithoutOrWithAnUnknownSourceLayer_SaysHowToChoose()
     {
         using var gdb = ExtractedGdb.Open();
-        var layers = FileGdbReader.DiscoverLayers(gdb.Path);
+        var discovery = FileGdbReader.Discover(gdb.Path);
 
-        var unchosen = () => FileGdbReader.ResolveImportLayer(layers, sourceLayer: null);
-        var unknown = () => FileGdbReader.ResolveImportLayer(layers, "roads");
+        var unchosen = () => FileGdbReader.ResolveImportLayer(discovery, sourceLayer: null);
+        var unknown = () => FileGdbReader.ResolveImportLayer(discovery, "roads");
 
         unchosen.Should().Throw<InvalidDataException>().WithMessage("*multiple feature classes (*point*); choose one with sourceLayer.");
         unknown.Should().Throw<InvalidDataException>().WithMessage("*no feature class named 'roads'*point*Choose one with sourceLayer.");
@@ -225,6 +226,46 @@ public sealed class FileGdbReaderFidelityTests
 
         geometryTypes.Should().Contain(type => type.EndsWith(nameof(LineString), StringComparison.Ordinal))
             .And.NotContain(nameof(MultiPoint));
+    }
+
+    [UnitTheory]
+    [InlineData("""PROJCS["Site grid",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["S",6378137,298.25]],AUTHORITY["EPSG",4326]],AUTHORITY["EPSG",32617]],VERTCS["NAVD88",VDATUM["NAVD88"],AUTHORITY["EPSG",5703]]""", 32617)]
+    [InlineData("""PROJCS["Site grid",GEOGCS["GCS_North_American_1983",DATUM["D_North_American_1983",SPHEROID["S",6378137,298.25]],AUTHORITY["EPSG",4269]],UNIT["Foot_US",0.3048]]""", 0)]
+    [InlineData("""PROJCS["Site grid",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["S",6378137,298.25]]],UNIT["Meter",1.0,AUTHORITY["EPSG",9001]]]""", 0)]
+    [InlineData("""GEOGCS["GCS_North_American_1983_HARN",DATUM["D_North_American_1983_HARN",SPHEROID["S",6378137,298.25]],UNIT["Degree",0.0174]]""", 0)]
+    [InlineData("""GEOGCS["GCS_WGS_1984_Major_Auxiliary_Sphere",DATUM["D_WGS_1984_Major_Auxiliary_Sphere",SPHEROID["S",6378137,0]],UNIT["Degree",0.0174]]""", 0)]
+    [InlineData("""GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["S",6378137,298.25]],UNIT["Degree",0.0174]]""", 4326)]
+    [InlineData("""GEOGCS["NAD83",DATUM["D",SPHEROID["S",6378137,298.25],AUTHORITY["EPSG","6269"]],AUTHORITY["EPSG","4269"]],VERTCS["NAVD88",AUTHORITY["EPSG",5703]]""", 4269)]
+    public void DetectSridFromWkt_TakesOnlyTheCodeOfTheHorizontalSystemItself(string wkt, int expectedSrid)
+        => GdbTableReader.DetectSridFromWkt(wkt).Should().Be(expectedSrid);
+
+    [UnitTheory]
+    [InlineData(null, "*can be imported (point)*could not be read (*linestring*choose one with sourceLayer*")]
+    [InlineData("linestring", "*linestring*could not be read*point*")]
+    public async Task ReadStreamingAsync_OneFeatureClassReadableAndOthersNot_AsksInsteadOfTakingTheReadableOne(
+        string? sourceLayer, string expectedMessage)
+    {
+        using var gdb = ExtractedGdb.Open();
+        foreach (var layer in FileGdbReader.DiscoverLayers(gdb.Path).Where(layer => layer.Name != "point"))
+        {
+            gdb.CorruptTable(layer.FileNumber);
+        }
+
+        var act = () => ReadAllAsync(gdb.Path, sourceLayer);
+
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage(expectedMessage);
+        (await ReadAllAsync(gdb.Path, "point")).Should().NotBeEmpty();
+    }
+
+    private static async Task<List<IFeature>> ReadAllAsync(string gdbPath, string? sourceLayer)
+    {
+        var features = new List<IFeature>();
+        await foreach (var feature in FileGdbReader.ReadStreamingAsync(gdbPath, sourceLayer, CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        return features;
     }
 
     [UnitTest]

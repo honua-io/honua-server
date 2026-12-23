@@ -372,7 +372,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 FileGdb.FileGdbReader.FileGdbLayerInfo layer;
                 try
                 {
-                    layer = FileGdb.FileGdbReader.ResolveImportLayer(discovery.Layers, request.SourceLayer);
+                    layer = FileGdb.FileGdbReader.ResolveImportLayer(discovery, request.SourceLayer);
                 }
                 catch (InvalidDataException ex)
                 {
