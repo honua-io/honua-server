@@ -3,6 +3,7 @@
 
 using System.ComponentModel.DataAnnotations;
 using Honua.Core.Features.AuditLog.Abstractions;
+using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Infrastructure.Monitoring;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -99,131 +100,19 @@ internal sealed record AutoRemediationAuditEntry
     public required DateTimeOffset Timestamp { get; init; }
 }
 
-internal sealed class AutoRemediationBudgetTracker
-{
-    private const int MaxCompletedSnapshots = 4096;
-    private static readonly TimeSpan LifetimeRetention = TimeSpan.FromHours(24);
-
-    private readonly Lock _gate = new();
-    private readonly Dictionary<string, DateTimeOffset> _completedSnapshots = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TargetAttemptState> _targetAttempts = new(StringComparer.Ordinal);
-    private readonly Queue<DateTimeOffset> _windowActions = new();
-
-    public string? CheckBudget(AutoRemediationBudgetRequest request)
-    {
-        lock (_gate)
-        {
-            Prune(request);
-            if (_completedSnapshots.ContainsKey(request.SnapshotKey))
-            {
-                return "already-acted-for-snapshot";
-            }
-
-            if (CountTargetAttempts(request) >= request.MaxPerTarget)
-            {
-                return "target-retry-limit-reached";
-            }
-
-            return _windowActions.Count >= request.MaxPerWindow ? "window-rate-limit-reached" : null;
-        }
-    }
-
-    public int RecordSuccess(AutoRemediationBudgetRequest request)
-    {
-        lock (_gate)
-        {
-            Prune(request);
-            TrackCompletedSnapshot(request.SnapshotKey, request.Now);
-            return RecordAttemptUnlocked(request);
-        }
-    }
-
-    public int RecordFailure(AutoRemediationBudgetRequest request)
-    {
-        lock (_gate)
-        {
-            Prune(request);
-            return RecordAttemptUnlocked(request);
-        }
-    }
-
-    private int RecordAttemptUnlocked(AutoRemediationBudgetRequest request)
-    {
-        if (!_targetAttempts.TryGetValue(request.TargetId, out var state))
-        {
-            state = new TargetAttemptState();
-            _targetAttempts[request.TargetId] = state;
-        }
-
-        state.Timestamps.Enqueue(request.Now);
-        state.LastAttemptAt = request.Now;
-        _windowActions.Enqueue(request.Now);
-        return state.Timestamps.Count;
-    }
-
-    private int CountTargetAttempts(AutoRemediationBudgetRequest request)
-        => _targetAttempts.TryGetValue(request.TargetId, out var state) ? state.Timestamps.Count : 0;
-
-    private void TrackCompletedSnapshot(string snapshotKey, DateTimeOffset now)
-    {
-        if (!_completedSnapshots.ContainsKey(snapshotKey) && _completedSnapshots.Count >= MaxCompletedSnapshots)
-        {
-            var oldest = _completedSnapshots.MinBy(static pair => pair.Value);
-            _completedSnapshots.Remove(oldest.Key);
-        }
-
-        _completedSnapshots[snapshotKey] = now;
-    }
-
-    private void Prune(AutoRemediationBudgetRequest request)
-    {
-        var windowCutoff = request.Now - request.Window;
-        var retentionCutoff = request.Now - (request.ResetTargetAttemptsPerWindow
-            ? request.Window
-            : MaxSpan(request.Window, LifetimeRetention));
-
-        while (_windowActions.Count > 0 && _windowActions.Peek() <= windowCutoff)
-        {
-            _windowActions.Dequeue();
-        }
-
-        foreach (var key in _completedSnapshots.Where(pair => pair.Value <= retentionCutoff).Select(static pair => pair.Key).ToArray())
-        {
-            _completedSnapshots.Remove(key);
-        }
-
-        var targetCutoff = request.ResetTargetAttemptsPerWindow ? windowCutoff : retentionCutoff;
-        foreach (var (targetId, state) in _targetAttempts.ToArray())
-        {
-            while (state.Timestamps.Count > 0 && state.Timestamps.Peek() <= targetCutoff)
-            {
-                state.Timestamps.Dequeue();
-            }
-
-            if (state.Timestamps.Count == 0 || state.LastAttemptAt <= retentionCutoff)
-            {
-                _targetAttempts.Remove(targetId);
-            }
-        }
-    }
-
-    private static TimeSpan MaxSpan(TimeSpan left, TimeSpan right) => left >= right ? left : right;
-
-    private sealed class TargetAttemptState
-    {
-        public Queue<DateTimeOffset> Timestamps { get; } = new();
-        public DateTimeOffset LastAttemptAt { get; set; }
-    }
-}
-
+// Wiring a candidate into a multi-replica hosted loop requires configuring LeaseStore
+// so only one replica acts on a target at a time.
 internal sealed partial class AutoRemediationGuard(
     IOptionsMonitor<AutoRemediationCandidateOptions> candidateOptions,
     IOptionsMonitor<OpsAutonomyOptions> autonomyOptions,
     TimeProvider timeProvider)
 {
     private const string ActorName = "system:ops-remediation-candidate";
+    private readonly string _leaseOwner = Guid.NewGuid().ToString("N");
 
     public IAuditLog? AuditLog { get; init; }
+
+    public IExecutionJobStore? LeaseStore { get; init; }
 
     public ILogger? Logger { get; init; }
 
@@ -267,19 +156,54 @@ internal sealed partial class AutoRemediationGuard(
         AutoRemediationExecution execution,
         CancellationToken cancellationToken)
     {
+        using var reservation = execution.Reservation;
+        var leaseKey = $"ops-remediate:{execution.Action}:{execution.ResourceId}";
+        if (LeaseStore is not null && !await LeaseStore.TryAcquireLeaseAsync(
+                leaseKey, _leaseOwner, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false))
+        {
+            return AutoRemediationOutcome.Refused(execution.ResourceId, "lease-held-by-peer");
+        }
+
+        try
+        {
+            return await ExecuteWithinLeaseAsync(execution, reservation, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (LeaseStore is not null)
+            {
+                await ReleaseLeaseBestEffortAsync(leaseKey).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<AutoRemediationOutcome> ExecuteWithinLeaseAsync(
+        AutoRemediationExecution execution,
+        AutoRemediationBudgetTracker.AutoRemediationBudgetReservation reservation,
+        CancellationToken cancellationToken)
+    {
         int affected;
         try
         {
             affected = await execution.RunAsync(cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            execution.RecordFailure();
-            await TryRecordFailureAuditAsync(execution, ex.GetType().Name, cancellationToken).ConfigureAwait(false);
+            reservation.RecordFailure();
+            await TryRecordFailureAuditAsync(execution, ex.GetType().Name).ConfigureAwait(false);
             throw;
         }
 
-        var attempt = execution.RecordSuccess();
+        if (affected <= 0)
+        {
+            return AutoRemediationOutcome.Refused(execution.ResourceId, "no-rows-affected");
+        }
+
+        var attempt = reservation.RecordSuccess();
         await RecordAuditAsync(execution.BuildAudit(AuditOutcome.Success, execution.FormatSuccessDetails(affected, attempt)), cancellationToken)
             .ConfigureAwait(false);
         return new AutoRemediationOutcome
@@ -293,14 +217,12 @@ internal sealed partial class AutoRemediationGuard(
         };
     }
 
-    private async Task TryRecordFailureAuditAsync(
-        AutoRemediationExecution execution,
-        string failureClass,
-        CancellationToken cancellationToken)
+    private async Task TryRecordFailureAuditAsync(AutoRemediationExecution execution, string failureClass)
     {
         try
         {
-            await RecordAuditAsync(execution.BuildAudit(AuditOutcome.Failure, failureClass), cancellationToken)
+            using var auditTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await RecordAuditAsync(execution.BuildAudit(AuditOutcome.Failure, failureClass), auditTimeout.Token)
                 .ConfigureAwait(false);
         }
         catch (Exception auditEx) when (auditEx is not OutOfMemoryException)
@@ -308,6 +230,22 @@ internal sealed partial class AutoRemediationGuard(
             if (Logger is not null)
             {
                 AuditFailureWriteFailed(Logger, execution.Action, auditEx.GetType().Name);
+            }
+        }
+    }
+
+    private async Task ReleaseLeaseBestEffortAsync(string leaseKey)
+    {
+        try
+        {
+            using var releaseTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await LeaseStore!.ReleaseLeaseAsync(leaseKey, _leaseOwner, releaseTimeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (Logger is not null)
+            {
+                LeaseReleaseFailed(Logger, leaseKey, ex.GetType().Name);
             }
         }
     }
@@ -328,6 +266,12 @@ internal sealed partial class AutoRemediationGuard(
         Level = LogLevel.Warning,
         Message = "Could not record failure audit for auto-remediation candidate {Action} ({FailureClass}).")]
     private static partial void AuditFailureWriteFailed(ILogger logger, string action, string failureClass);
+
+    [LoggerMessage(
+        EventId = 8436,
+        Level = LogLevel.Warning,
+        Message = "Could not release lease {LeaseKey} after auto-remediation candidate run ({FailureClass}).")]
+    private static partial void LeaseReleaseFailed(ILogger logger, string leaseKey, string failureClass);
 }
 
 internal sealed record AutoRemediationExecution
@@ -338,9 +282,8 @@ internal sealed record AutoRemediationExecution
     public required string CorrelationId { get; init; }
     public required string SuccessReason { get; init; }
     public required DateTimeOffset Timestamp { get; init; }
+    public required AutoRemediationBudgetTracker.AutoRemediationBudgetReservation Reservation { get; init; }
     public required Func<CancellationToken, Task<int>> RunAsync { get; init; }
-    public required Func<int> RecordSuccess { get; init; }
-    public required Func<int> RecordFailure { get; init; }
     public required Func<int, int, string> FormatSuccessDetails { get; init; }
 
     public AutoRemediationAuditEntry BuildAudit(AuditOutcome outcome, string details) => new()

@@ -82,6 +82,115 @@ public sealed class OpsHeartbeatHealthMetricsTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task SampleReadyAsync_AllSubsystemsHealthy_ReportsZeroFailuresAndHealthyFlags()
+    {
+        var now = new DateTimeOffset(2026, 12, 23, 5, 0, 0, TimeSpan.Zero);
+        var migrationState = new MigrationState();
+        var alertHealth = Substitute.For<IAlertDispatchHealth>();
+        alertHealth.IsDispatcherEnabled.Returns(true);
+        alertHealth.IsDispatcherRunning.Returns(true);
+        alertHealth.IsStoragePollFailing.Returns(false);
+        alertHealth.LastObservation.Returns(new AlertDispatchObservation(
+            new AlertDispatchBacklog { PendingCount = 0, DeadLetteredCount = 0 },
+            now));
+
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.ListActiveAsync(null, null, Arg.Any<CancellationToken>()).Returns([]);
+        jobStore.QueryAsync(Arg.Any<ExecutionJobQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new ExecutionJobPage { Items = [] });
+
+        var selfCheckSource = Substitute.For<IOpsSelfCheckSource>();
+        selfCheckSource.CurrentVersion.Returns("1.0.0");
+        using var selfChecks = new OpsSelfChecks(new FixedTimeProvider(now), selfCheckSource);
+        await selfChecks.EvaluateAsync(CancellationToken.None);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(migrationState);
+        services.AddSingleton(alertHealth);
+        services.AddSingleton(jobStore);
+        services.AddSingleton(selfChecks);
+        services.AddSingleton<IOptionsMonitor<OpsFindingsOptions>>(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()));
+        await using var provider = services.BuildServiceProvider();
+        var sampler = new OpsHeartbeatHealthMetricsSampler(
+            provider,
+            new FixedTimeProvider(now),
+            NullLogger<OpsHeartbeatHealthMetricsSampler>.Instance);
+
+        var metrics = await sampler.SampleReadyAsync(CancellationToken.None);
+
+        metrics.ReadinessHealthy.Should().BeTrue();
+        metrics.MigrationFailed.Should().BeFalse();
+        metrics.AlertDeliveryDegraded.Should().BeFalse();
+        metrics.AlertDeliveryFailedCount.Should().Be(0);
+        metrics.FailedJobsCount.Should().Be(0);
+        metrics.QueueBacklogDepth.Should().Be(0);
+        metrics.SelfCheckFailures.Should().Be(0);
+    }
+
+    [UnitTheory]
+    [InlineData(false, null)]
+    [InlineData(true, true)]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task SampleReadyAsync_AlertObservationMissing_ReportsNullUnlessPollFailing(
+        bool pollFailing,
+        bool? expectedDegraded)
+    {
+        var alertHealth = Substitute.For<IAlertDispatchHealth>();
+        alertHealth.IsDispatcherEnabled.Returns(true);
+        alertHealth.IsDispatcherRunning.Returns(true);
+        alertHealth.IsStoragePollFailing.Returns(pollFailing);
+        alertHealth.LastObservation.Returns((AlertDispatchObservation?)null);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(alertHealth);
+        await using var provider = services.BuildServiceProvider();
+        var sampler = new OpsHeartbeatHealthMetricsSampler(
+            provider,
+            TimeProvider.System,
+            NullLogger<OpsHeartbeatHealthMetricsSampler>.Instance);
+
+        var metrics = await sampler.SampleReadyAsync(CancellationToken.None);
+
+        metrics.AlertDeliveryDegraded.Should().Be(expectedDegraded);
+        metrics.AlertDeliveryFailedCount.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task SampleReadyAsync_SlowJobStoreTimesOut_OmitsOnlyJobMetrics()
+    {
+        var migrationState = new MigrationState();
+        var jobStore = Substitute.For<IExecutionJobStore>();
+        jobStore.ListActiveAsync(null, null, Arg.Any<CancellationToken>())
+            .Returns(async callInfo =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), callInfo.Arg<CancellationToken>());
+                return [];
+            });
+
+        var services = new ServiceCollection();
+        services.AddSingleton(migrationState);
+        services.AddSingleton(jobStore);
+        await using var provider = services.BuildServiceProvider();
+        var sampler = new OpsHeartbeatHealthMetricsSampler(
+            provider,
+            TimeProvider.System,
+            NullLogger<OpsHeartbeatHealthMetricsSampler>.Instance)
+        {
+            JobStoreSampleTimeout = TimeSpan.FromMilliseconds(50),
+        };
+
+        var metrics = await sampler.SampleReadyAsync(CancellationToken.None);
+
+        metrics.ReadinessHealthy.Should().BeTrue();
+        metrics.MigrationFailed.Should().BeFalse();
+        metrics.FailedJobsCount.Should().BeNull();
+        metrics.QueueBacklogDepth.Should().BeNull();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task Coordinator_WithSamplerAndNotReadyHost_PublishesHealthMetricsAndReleasesOnFailure()
     {
         var jobStore = Substitute.For<IExecutionJobStore>();

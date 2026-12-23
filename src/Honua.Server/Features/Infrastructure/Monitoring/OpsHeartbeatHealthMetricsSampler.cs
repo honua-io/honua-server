@@ -20,6 +20,8 @@ internal sealed partial class OpsHeartbeatHealthMetricsSampler(
     TimeProvider timeProvider,
     ILogger<OpsHeartbeatHealthMetricsSampler> logger)
 {
+    internal TimeSpan JobStoreSampleTimeout { get; init; } = TimeSpan.FromSeconds(3);
+
     public Task<OpsHeartbeatHealthMetrics> SampleReadyAsync(CancellationToken cancellationToken)
         => SampleAsync(OpsReadinessStatus.Ready, cancellationToken);
 
@@ -63,12 +65,19 @@ internal sealed partial class OpsHeartbeatHealthMetricsSampler(
         }
 
         var backlog = alertHealth.LastObservation?.Backlog;
-        var degraded = alertHealth.IsStoragePollFailing
-            || !alertHealth.IsDispatcherRunning
-            || (backlog is not null
-                && (backlog.DeadLetteredCount >= options.AlertDispatchDeadLetterThreshold
-                    || backlog.PendingCount >= options.AlertDispatchPendingBacklogThreshold));
-        return (degraded, backlog?.DeadLetteredCount);
+        if (alertHealth.IsStoragePollFailing || !alertHealth.IsDispatcherRunning)
+        {
+            return (true, backlog?.DeadLetteredCount);
+        }
+
+        if (backlog is null)
+        {
+            return (null, null);
+        }
+
+        var degraded = backlog.DeadLetteredCount >= options.AlertDispatchDeadLetterThreshold
+            || backlog.PendingCount >= options.AlertDispatchPendingBacklogThreshold;
+        return (degraded, backlog.DeadLetteredCount);
     }
 
     private async Task<(long? FailedJobsCount, long? QueueBacklogDepth)> SampleJobStoreAsync(
@@ -80,18 +89,31 @@ internal sealed partial class OpsHeartbeatHealthMetricsSampler(
             return (null, null);
         }
 
+        using var sampleTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        sampleTimeout.CancelAfter(JobStoreSampleTimeout);
+
         try
         {
-            var activeJobs = await jobStore.ListActiveAsync(kind: null, cancellationToken: cancellationToken)
+            var activeJobs = await jobStore.ListActiveAsync(kind: null, cancellationToken: sampleTimeout.Token)
                 .ConfigureAwait(false);
             var recentFailures = await OpsFindingsService
-                .QueryRecentFailedJobsAsync(jobStore, timeProvider.GetUtcNow(), cancellationToken)
+                .QueryRecentFailedJobsAsync(jobStore, timeProvider.GetUtcNow(), sampleTimeout.Token)
                 .ConfigureAwait(false);
+            if (recentFailures.HasUnreadPages)
+            {
+                JobStoreFailedCountTruncated(logger, recentFailures.Jobs.Count);
+            }
+
             return (recentFailures.Jobs.Count, activeJobs.Count);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (OperationCanceledException)
+        {
+            JobStoreMetricsUnavailable(logger, nameof(TimeoutException));
+            return (null, null);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -105,4 +127,10 @@ internal sealed partial class OpsHeartbeatHealthMetricsSampler(
         Level = LogLevel.Warning,
         Message = "Job store health metrics omitted from operations heartbeat ({FailureClass}).")]
     private static partial void JobStoreMetricsUnavailable(ILogger logger, string failureClass);
+
+    [LoggerMessage(
+        EventId = 8435,
+        Level = LogLevel.Warning,
+        Message = "FailedJobsCount heartbeat metric reached the scan cap after {Count} recent failed job(s); value is a lower bound.")]
+    private static partial void JobStoreFailedCountTruncated(ILogger logger, int count);
 }

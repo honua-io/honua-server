@@ -23,7 +23,7 @@ public sealed class AlertDispatchDrainRemediationTests
     {
         var health = CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime.AddSeconds(-30), Pending = 5, DeadLettered = 120 });
         var store = Substitute.For<IAlertDispatchStore>();
-        store.RedriveDeadLettersAsync(BaseTime, 50, Arg.Any<CancellationToken>()).Returns(42);
+        store.RedriveUnpausedDeadLettersAsync(BaseTime, 50, Arg.Any<CancellationToken>()).Returns(42);
         var auditLog = Substitute.For<IAuditLog>();
         var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions(), auditLog));
 
@@ -34,11 +34,57 @@ public sealed class AlertDispatchDrainRemediationTests
         first.AffectedCount.Should().Be(42);
         duplicate.Acted.Should().BeFalse();
         duplicate.Reason.Should().Be("already-acted-for-snapshot");
-        await store.Received(1).RedriveDeadLettersAsync(BaseTime, 50, Arg.Any<CancellationToken>());
+        await store.Received(1).RedriveUnpausedDeadLettersAsync(BaseTime, 50, Arg.Any<CancellationToken>());
         await auditLog.Received(1).RecordAsync(
             Arg.Is<AuditEvent>(e => e.Action == AlertDispatchBacklogDrainRemediationCandidate.ActionName
                 && e.Outcome == AuditOutcome.Success),
             Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AlertDispatchDrain_WhenConcurrentCallsRace_DrainsOnlyOnce()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var health = CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime.AddSeconds(-10), DeadLettered = 3 });
+        var store = Substitute.For<IAlertDispatchStore>();
+        store.RedriveUnpausedDeadLettersAsync(BaseTime, 3, Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                started.TrySetResult();
+                return release.Task;
+            });
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(
+            health, store, CreateGuard(EnabledAlertOptions(), Substitute.For<IAuditLog>()));
+
+        var firstTask = candidate.TryRemediateAsync();
+        await started.Task;
+        var second = await candidate.TryRemediateAsync();
+        release.SetResult(3);
+        var first = await firstTask;
+
+        first.Acted.Should().BeTrue();
+        second.Acted.Should().BeFalse();
+        second.Reason.Should().Be("target-action-in-flight");
+        await store.Received(1).RedriveUnpausedDeadLettersAsync(BaseTime, 3, Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task AlertDispatchDrain_WhenZeroRowsRedriven_ReportsRefusedWithoutSuccessAudit()
+    {
+        var health = CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime.AddSeconds(-10), DeadLettered = 3 });
+        var store = Substitute.For<IAlertDispatchStore>();
+        store.RedriveUnpausedDeadLettersAsync(BaseTime, 3, Arg.Any<CancellationToken>()).Returns(0);
+        var auditLog = Substitute.For<IAuditLog>();
+        var candidate = new AlertDispatchBacklogDrainRemediationCandidate(health, store, CreateGuard(EnabledAlertOptions(), auditLog));
+
+        var outcome = await candidate.TryRemediateAsync();
+
+        outcome.Acted.Should().BeFalse();
+        outcome.Reason.Should().Be("no-rows-affected");
+        await auditLog.DidNotReceiveWithAnyArgs().RecordAsync(default!, default);
     }
 
     [UnitTheory]
@@ -59,7 +105,7 @@ public sealed class AlertDispatchDrainRemediationTests
 
         outcome.Acted.Should().BeFalse();
         outcome.Reason.Should().Be(expectedReason);
-        await store.DidNotReceiveWithAnyArgs().RedriveDeadLettersAsync(default, default, default);
+        await store.DidNotReceiveWithAnyArgs().RedriveUnpausedDeadLettersAsync(default, default, default);
     }
 
     [UnitTheory]
@@ -82,7 +128,7 @@ public sealed class AlertDispatchDrainRemediationTests
 
         outcome.Acted.Should().BeFalse();
         outcome.Reason.Should().Be(expectedReason);
-        await store.DidNotReceiveWithAnyArgs().RedriveDeadLettersAsync(default, default, default);
+        await store.DidNotReceiveWithAnyArgs().RedriveUnpausedDeadLettersAsync(default, default, default);
     }
 
     [UnitTest]
@@ -92,7 +138,7 @@ public sealed class AlertDispatchDrainRemediationTests
         var clock = new MutableTimeProvider(BaseTime);
         var health = CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime.AddSeconds(-10), Pending = 0, DeadLettered = 2 });
         var store = Substitute.For<IAlertDispatchStore>();
-        store.RedriveDeadLettersAsync(Arg.Any<DateTimeOffset>(), 2, Arg.Any<CancellationToken>()).Returns(2);
+        store.RedriveUnpausedDeadLettersAsync(Arg.Any<DateTimeOffset>(), 2, Arg.Any<CancellationToken>()).Returns(2);
         var options = EnabledAlertOptions();
         options.AlertDrainMaxDrainsPerWindow = 1;
         var candidate = new AlertDispatchBacklogDrainRemediationCandidate(
@@ -131,7 +177,7 @@ public sealed class AlertDispatchDrainRemediationTests
     {
         var health = CreateAlertHealth(new AlertFixture { ObservedAt = BaseTime.AddSeconds(-10), Pending = 0, DeadLettered = 2 });
         var store = Substitute.For<IAlertDispatchStore>();
-        store.RedriveDeadLettersAsync(BaseTime, 2, Arg.Any<CancellationToken>())
+        store.RedriveUnpausedDeadLettersAsync(BaseTime, 2, Arg.Any<CancellationToken>())
             .ThrowsAsync(new InvalidOperationException("dispatch store unavailable"));
         var options = EnabledAlertOptions();
         options.AlertDrainMaxDrainsPerWindow = 1;
@@ -144,7 +190,7 @@ public sealed class AlertDispatchDrainRemediationTests
         var capped = await candidate.TryRemediateAsync();
         capped.Acted.Should().BeFalse();
         capped.Reason.Should().Be("target-retry-limit-reached");
-        await store.Received(1).RedriveDeadLettersAsync(BaseTime, 2, Arg.Any<CancellationToken>());
+        await store.Received(1).RedriveUnpausedDeadLettersAsync(BaseTime, 2, Arg.Any<CancellationToken>());
     }
 
     private static IAlertDispatchHealth CreateUnsafeAlertHealth(string scenario) => scenario switch

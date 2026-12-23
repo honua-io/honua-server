@@ -209,6 +209,46 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
         }
     }
 
+    public async Task<bool> TryRequeueIfStuckAsync(
+        string operationId,
+        long expectedVersion,
+        OperationPriority priority = OperationPriority.Normal,
+        CancellationToken cancellationToken = default)
+    {
+        var updated = await _database.ExecuteAsync(
+            async (connection, _, token) =>
+            {
+                await using var command = new NpgsqlCommand(
+                    $"""
+                    UPDATE {_jobs}
+                    SET queue_visible_at = now(), queue_priority = @queue_priority
+                    WHERE operation_id = @operation_id
+                      AND backend = '{ExecutionJobRow.LocalBackend}'
+                      AND status = '{nameof(ExecutionJobStatus.Queued)}'
+                      AND claimed_by IS NULL
+                      AND NOT cancellation_requested
+                      AND (next_retry_at IS NULL OR next_retry_at <= now())
+                      AND version = @expected_version
+                    """,
+                    connection);
+                command.Parameters.Add(new NpgsqlParameter("operation_id", NpgsqlDbType.Text) { Value = operationId });
+                command.Parameters.Add(new NpgsqlParameter("expected_version", NpgsqlDbType.Bigint) { Value = expectedVersion });
+                command.Parameters.Add(new NpgsqlParameter("queue_priority", NpgsqlDbType.Smallint) { Value = ExecutionJobRow.PriorityBand(priority) });
+                return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            },
+            StatementRepeat.SafeToRepeat,
+            cancellationToken).ConfigureAwait(false);
+
+        if (updated <= 0)
+        {
+            return false;
+        }
+
+        Log.JobRequeued(_logger, operationId);
+        _enqueued?.Wake();
+        return true;
+    }
+
     public async Task RemoveAsync(
         string operationId,
         CancellationToken cancellationToken = default)

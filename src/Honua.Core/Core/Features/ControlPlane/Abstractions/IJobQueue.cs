@@ -27,6 +27,13 @@ public interface IJobQueue
         TimeSpan? visibleAfter = null,
         CancellationToken cancellationToken = default);
 
+    Task<bool> TryRequeueIfStuckAsync(
+        string operationId,
+        long expectedVersion,
+        OperationPriority priority = OperationPriority.Normal,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
     Task RemoveAsync(
         string operationId,
         CancellationToken cancellationToken = default);

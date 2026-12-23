@@ -30,14 +30,15 @@ internal sealed class StuckJobRequeueRemediationCandidate(
         }
 
         var budgetRequest = BuildBudgetRequest(job!, options, now);
-        return _budget.CheckBudget(budgetRequest) is { } budgetDenial
+        return _budget.TryReserve(budgetRequest, out var reservation) is { } budgetDenial
             ? Task.FromResult(AutoRemediationOutcome.Refused(targetId, budgetDenial))
-            : ExecuteRequeueAsync(job!, budgetRequest, cancellationToken);
+            : ExecuteRequeueAsync(job!, budgetRequest, reservation!, cancellationToken);
     }
 
     private Task<AutoRemediationOutcome> ExecuteRequeueAsync(
         ExecutionJobRecord job,
         AutoRemediationBudgetRequest budgetRequest,
+        AutoRemediationBudgetTracker.AutoRemediationBudgetReservation reservation,
         CancellationToken cancellationToken)
         => guard.ExecuteAuditedAsync(new AutoRemediationExecution
         {
@@ -47,14 +48,10 @@ internal sealed class StuckJobRequeueRemediationCandidate(
             CorrelationId = $"remediate-job-{Guid.NewGuid():N}",
             SuccessReason = "requeued",
             Timestamp = budgetRequest.Now,
-            RunAsync = async ct =>
-            {
-                await jobQueue.RequeueAsync(job.OperationId, job.Priority, visibleAfter: null, ct)
-                    .ConfigureAwait(false);
-                return 1;
-            },
-            RecordSuccess = () => _budget.RecordSuccess(budgetRequest),
-            RecordFailure = () => _budget.RecordFailure(budgetRequest),
+            Reservation = reservation,
+            RunAsync = async ct => await jobQueue
+                .TryRequeueIfStuckAsync(job.OperationId, job.Version, job.Priority, ct)
+                .ConfigureAwait(false) ? 1 : 0,
             FormatSuccessDetails = (_, attempt) => $"Requeued stuck queued job (attempt {attempt}).",
         }, cancellationToken);
 
@@ -99,6 +96,16 @@ internal sealed class StuckJobRequeueRemediationCandidate(
             return "retry-backoff-active";
         }
 
+        if (job.RetryPolicy is { } retryPolicy && !retryPolicy.ShouldRetry(job.AttemptCount))
+        {
+            return "retry-attempts-exhausted";
+        }
+
+        if (!string.IsNullOrEmpty(job.ProviderOperationId))
+        {
+            return "provider-operation-exists";
+        }
+
         if (!string.Equals(job.Spec.Backend, LocalBatchComputeBackend.BackendId, StringComparison.Ordinal))
         {
             return "unsupported-backend";
@@ -129,18 +136,19 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
 
         var observation = alertHealth.LastObservation!;
         var budgetRequest = BuildBudgetRequest(observation, options, now);
-        if (_budget.CheckBudget(budgetRequest) is { } budgetDenial)
+        if (_budget.TryReserve(budgetRequest, out var reservation) is { } budgetDenial)
         {
             return Task.FromResult(AutoRemediationOutcome.Refused(TargetId, budgetDenial));
         }
 
         var batchSize = (int)Math.Clamp(observation.Backlog.DeadLetteredCount, 1, Math.Clamp(options.AlertDrainMaxBatchSize, 1, 500));
-        return ExecuteDrainAsync(batchSize, budgetRequest, cancellationToken);
+        return ExecuteDrainAsync(batchSize, budgetRequest, reservation!, cancellationToken);
     }
 
     private Task<AutoRemediationOutcome> ExecuteDrainAsync(
         int batchSize,
         AutoRemediationBudgetRequest budgetRequest,
+        AutoRemediationBudgetTracker.AutoRemediationBudgetReservation reservation,
         CancellationToken cancellationToken)
         => guard.ExecuteAuditedAsync(new AutoRemediationExecution
         {
@@ -150,9 +158,8 @@ internal sealed class AlertDispatchBacklogDrainRemediationCandidate(
             CorrelationId = $"remediate-alerts-{Guid.NewGuid():N}",
             SuccessReason = "drained",
             Timestamp = budgetRequest.Now,
-            RunAsync = ct => dispatchStore.RedriveDeadLettersAsync(budgetRequest.Now, batchSize, ct),
-            RecordSuccess = () => _budget.RecordSuccess(budgetRequest),
-            RecordFailure = () => _budget.RecordFailure(budgetRequest),
+            Reservation = reservation,
+            RunAsync = ct => dispatchStore.RedriveUnpausedDeadLettersAsync(budgetRequest.Now, batchSize, ct),
             FormatSuccessDetails = (redriven, _) => $"Redrove {redriven} dead-lettered alert dispatch row(s).",
         }, cancellationToken);
 
