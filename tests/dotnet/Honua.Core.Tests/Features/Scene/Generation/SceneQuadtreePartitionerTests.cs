@@ -131,6 +131,31 @@ public sealed class SceneQuadtreePartitionerTests
     }
 
     [UnitTest]
+    public void Partition_VertexLimit_BoundsLeavesAndSamplesAndGivesAnOversizedFeatureItsOwnLeaf()
+    {
+        const int maxVertices = 4;
+        SceneFeature[] features = [.. MakePointGrid(4, 4)];
+        var last = features[^1];
+        features[^1] = last with
+        {
+            Geometry = last.Geometry with { Vertices = [.. Enumerable.Repeat(last.Geometry.Vertices[0], 5 * maxVertices)] }
+        };
+        var options = new SceneLodOptions { MaxVerticesPerTile = maxVertices, MaxDepth = 8, InteriorSampleCount = 8 };
+
+        var tree = SceneQuadtreePartitioner.Partition(features, Bounds, 1000.0, options);
+
+        tree.Root.Features.Should().HaveCount(maxVertices);
+        var leaves = Leaves(tree.Root).ToArray();
+        leaves.SelectMany(static leaf => leaf.Features).Select(static feature => feature.Id).Should()
+            .BeEquivalentTo(features.Select(static feature => feature.Id));
+        leaves.Where(static leaf => leaf.Features.Sum(static feature => feature.Geometry.Vertices.Count) > maxVertices)
+            .Should().ContainSingle().Which.Features.Should().ContainSingle().Which.Id.Should().Be(last.Id);
+    }
+
+    private static IEnumerable<SceneTileNode> Leaves(SceneTileNode node)
+        => node.IsLeaf ? [node] : node.Children.SelectMany(Leaves);
+
+    [UnitTest]
     public void Partition_InteriorNodesCarryThinnedSample()
     {
         var features = MakePointGrid(50, 50); // 2500 features.
