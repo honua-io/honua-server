@@ -5,7 +5,6 @@ from urllib.parse import quote
 
 import qgiskit
 from cellkit import Cell, expect
-from fixturelayers import MAP_LAYER, MAP_PROTECTED_LAYER, WFS_PROTECTED_TYPE, WFS_TYPE
 from qgis.core import (
     Qgis,
     QgsFeature,
@@ -20,7 +19,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 from qgis.PyQt.QtCore import QVariant
-from rosterenv import url
+from rosterenv import MAP_LAYER, MAP_PROTECTED_LAYER, WFS_PROTECTED_TYPE, WFS_TYPE, url
 
 CLIENT_DETAIL = f"QGIS {Qgis.version()} (PyQGIS, qgis/qgis:3.44.13)"
 OAPIF = url("/ogc/features")

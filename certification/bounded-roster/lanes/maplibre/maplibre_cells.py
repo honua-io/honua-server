@@ -12,8 +12,15 @@ from xml.etree import ElementTree
 
 import browserkit
 from cellkit import Cell, expect
-from fixturelayers import MAP_LAYER, MAP_PROTECTED_LAYER
-from rosterenv import BASE_URL, EXPIRED_BEARER, WRONG_API_KEY, api_key_headers, bearer_headers
+from rosterenv import (
+    BASE_URL,
+    EXPIRED_BEARER,
+    MAP_LAYER,
+    MAP_PROTECTED_LAYER,
+    WRONG_API_KEY,
+    api_key_headers,
+    bearer_headers,
+)
 
 ALPHA = [-122.4194, 37.7749]          # browser_compat point pt-alpha
 TEST_ALPHA = [-122.49, 37.71]         # test_service point "alpha" (mirrored by protected collection 2011)

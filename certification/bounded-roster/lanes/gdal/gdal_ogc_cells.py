@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import gdalkit
 from cellkit import Cell, expect
-from fixturelayers import WFS_PROTECTED_TYPE, WFS_TYPE
 from osgeo import gdal, ogr, osr
 from rosterenv import (
+    WFS_PROTECTED_TYPE,
+    WFS_TYPE,
     EXPIRED_BEARER,
     WRONG_API_KEY,
     api_key_headers,

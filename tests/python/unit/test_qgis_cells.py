@@ -100,6 +100,10 @@ def _fake_harness_modules(gdal_state: dict) -> dict[str, types.ModuleType]:
 
     rosterenv_mod = types.ModuleType("rosterenv")
     rosterenv_mod.url = lambda path: "http://honua:5000" + path
+    rosterenv_mod.WFS_TYPE = "service:layer"
+    rosterenv_mod.WFS_PROTECTED_TYPE = "protected:layer"
+    rosterenv_mod.MAP_LAYER = "service:layer"
+    rosterenv_mod.MAP_PROTECTED_LAYER = "protected:layer"
     rosterenv_mod.EXPIRED_BEARER = {"Authorization": "Bearer expired"}
     rosterenv_mod.WRONG_API_KEY = {"X-API-Key": "wrong"}
     rosterenv_mod.api_key_headers = lambda: {"X-API-Key": "good"}
@@ -119,16 +123,14 @@ def _fake_harness_modules(gdal_state: dict) -> dict[str, types.ModuleType]:
 
 
 def _load_qgis_cells(modules: dict[str, types.ModuleType]):
-    roster_dir = Path(__file__).resolve().parents[3] / "certification" / "bounded-roster"
-    import_dirs = [str(roster_dir / "lanes" / "qgis"), str(roster_dir / "lib")]
+    lane_dir = str(Path(__file__).resolve().parents[3] / "certification" / "bounded-roster" / "lanes" / "qgis")
     with mock.patch.dict(sys.modules, modules):
         sys.modules.pop("qgis_cells", None)
-        sys.path[:0] = import_dirs
+        sys.path.insert(0, lane_dir)
         try:
             mod = importlib.import_module("qgis_cells")
         finally:
-            for directory in import_dirs:
-                sys.path.remove(directory)
+            sys.path.remove(lane_dir)
         mod._cell = lambda *_args: _FakeCell()
         return mod
 
