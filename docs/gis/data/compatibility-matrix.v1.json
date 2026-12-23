@@ -1,14 +1,14 @@
 {
   "schema": "honua.compatibility-matrix/v1",
   "generator": "scripts/client-compat/compatibility_matrix.py",
-  "asOf": "2026-12-21T18:12:58Z",
+  "asOf": "2026-12-22T15:04:18Z",
   "freshnessDays": 14,
   "sources": [
     {
       "workflow": "client-interop-nightly.yml",
-      "runId": 50848812280,
-      "url": "https://github.com/honua-io/honua-server/actions/runs/50848812280",
-      "headSha": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca"
+      "runId": 51087148707,
+      "url": "https://github.com/honua-io/honua-server/actions/runs/51087148707",
+      "headSha": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8"
     },
     {
       "workflow": "ci.yml",
@@ -108,8 +108,8 @@
       "cells": {
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.755197+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.920894+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -123,7 +123,7 @@
         },
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:29.827812+00:00",
+          "runDate": "2026-12-22T14:59:52.253841+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -151,7 +151,7 @@
       "cells": {
         "cli": {
           "clientLane": "cli",
-          "runDate": "2026-12-21T16:44:33.071859+00:00",
+          "runDate": "2026-12-22T14:58:23.284796+00:00",
           "serverCommit": null,
           "clientVersions": [
             "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
@@ -166,8 +166,8 @@
         },
         "desktop-qgis": {
           "clientLane": "desktop-qgis",
-          "runDate": "2026-12-21T16:45:50.596516+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:04:18.923012+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "3.44.14-Solothurn"
           ],
@@ -181,8 +181,8 @@
         },
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.755511+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.921233+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -196,7 +196,7 @@
         },
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:29.378910+00:00",
+          "runDate": "2026-12-22T14:59:51.810406+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -211,7 +211,7 @@
         },
         "js-leaflet-gsr": {
           "clientLane": "js-leaflet-gsr",
-          "runDate": "2026-12-21T16:45:17.852Z",
+          "runDate": "2026-12-22T14:59:07.605Z",
           "serverCommit": null,
           "clientVersions": [
             "3.0.19"
@@ -240,7 +240,7 @@
       "cells": {
         "cli": {
           "clientLane": "cli",
-          "runDate": "2026-12-21T16:44:33.071859+00:00",
+          "runDate": "2026-12-22T14:58:23.284796+00:00",
           "serverCommit": null,
           "clientVersions": [
             "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
@@ -255,8 +255,8 @@
         },
         "desktop-qgis": {
           "clientLane": "desktop-qgis",
-          "runDate": "2026-12-21T16:45:50.596674+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:04:18.923178+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "3.44.14-Solothurn"
           ],
@@ -270,8 +270,8 @@
         },
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.755737+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.921450+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -285,7 +285,7 @@
         },
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:29.474775+00:00",
+          "runDate": "2026-12-22T14:59:51.904767+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -300,7 +300,7 @@
         },
         "js": {
           "clientLane": "js",
-          "runDate": "2026-12-21T16:44:17.301Z",
+          "runDate": "2026-12-22T14:57:39.997Z",
           "serverCommit": null,
           "clientVersions": [
             "10.8.0"
@@ -315,7 +315,7 @@
         },
         "js-leaflet-gsr": {
           "clientLane": "js-leaflet-gsr",
-          "runDate": "2026-12-21T16:45:17.851Z",
+          "runDate": "2026-12-22T14:59:07.604Z",
           "serverCommit": null,
           "clientVersions": [
             "3.0.19"
@@ -341,7 +341,7 @@
       "cells": {
         "cli": {
           "clientLane": "cli",
-          "runDate": "2026-12-21T16:44:33.071859+00:00",
+          "runDate": "2026-12-22T14:58:23.284796+00:00",
           "serverCommit": null,
           "clientVersions": [
             "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
@@ -356,8 +356,8 @@
         },
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.755916+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.921623+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -371,7 +371,7 @@
         },
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:29.825252+00:00",
+          "runDate": "2026-12-22T14:59:52.251774+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -397,8 +397,8 @@
       "cells": {
         "desktop-qgis": {
           "clientLane": "desktop-qgis",
-          "runDate": "2026-12-21T16:45:50.596963+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:04:18.923413+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "3.44.14-Solothurn"
           ],
@@ -412,8 +412,8 @@
         },
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.756119+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.921845+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -427,7 +427,7 @@
         },
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:29.966405+00:00",
+          "runDate": "2026-12-22T14:59:52.384701+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -450,7 +450,7 @@
       "cells": {
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:29.719934+00:00",
+          "runDate": "2026-12-22T14:59:52.146899+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -473,7 +473,7 @@
       "cells": {
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:29.683741+00:00",
+          "runDate": "2026-12-22T14:59:52.110771+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -517,7 +517,7 @@
       "cells": {
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:30.062657+00:00",
+          "runDate": "2026-12-22T14:59:52.477286+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -540,7 +540,7 @@
       "cells": {
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:29.668900+00:00",
+          "runDate": "2026-12-22T14:59:52.095977+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -567,7 +567,7 @@
       "cells": {
         "geoservices-rest-stub": {
           "clientLane": "geoservices-rest-stub",
-          "runDate": "2026-12-21T16:43:29.668900+00:00",
+          "runDate": "2026-12-22T14:59:52.095977+00:00",
           "serverCommit": null,
           "clientVersions": [
             "stub-1.0"
@@ -599,7 +599,7 @@
       "cells": {
         "cli": {
           "clientLane": "cli",
-          "runDate": "2026-12-21T16:44:33.071859+00:00",
+          "runDate": "2026-12-22T14:58:23.284796+00:00",
           "serverCommit": null,
           "clientVersions": [
             "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
@@ -614,8 +614,8 @@
         },
         "desktop-qgis": {
           "clientLane": "desktop-qgis",
-          "runDate": "2026-12-21T16:45:50.595869+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:04:18.922185+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "3.44.14-Solothurn"
           ],
@@ -629,8 +629,8 @@
         },
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.756825+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.922526+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -644,8 +644,8 @@
         },
         "duckdb": {
           "clientLane": "duckdb",
-          "runDate": "2026-12-21T16:43:51.008896+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:55:41.383582+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "duckdb=1.5.5;spatial=eb1e57c"
           ],
@@ -659,7 +659,7 @@
         },
         "js": {
           "clientLane": "js",
-          "runDate": "2026-12-21T16:44:13.717Z",
+          "runDate": "2026-12-22T14:57:36.587Z",
           "serverCommit": null,
           "clientVersions": [
             "10.8.0"
@@ -674,8 +674,8 @@
         },
         "py-geopandas": {
           "clientLane": "py-geopandas",
-          "runDate": "2026-12-21T16:43:54.699616+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:00:20.112125+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "geopandas=1.1.2;pyogrio=0.10.0;fiona=1.10.1;GDAL=3.9.1"
           ],
@@ -689,8 +689,8 @@
         },
         "py-owslib": {
           "clientLane": "py-owslib",
-          "runDate": "2026-12-21T16:43:26.452547+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:57:04.429610+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "0.36.0"
           ],
@@ -704,8 +704,8 @@
         },
         "r-sf": {
           "clientLane": "r-sf",
-          "runDate": "2026-12-21T16:44:23.270412+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:01:47.851341+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "sf=1.1.2;ows4R=0.5;GDAL=3.8.4"
           ],
@@ -730,7 +730,7 @@
       "cells": {
         "js": {
           "clientLane": "js",
-          "runDate": "2026-12-21T16:44:13.493Z",
+          "runDate": "2026-12-22T14:57:36.396Z",
           "serverCommit": null,
           "clientVersions": [
             "10.8.0"
@@ -745,7 +745,7 @@
         },
         "js-cesium": {
           "clientLane": "js-cesium",
-          "runDate": "2026-12-21T16:44:00.755Z",
+          "runDate": "2026-12-22T14:55:47.248Z",
           "serverCommit": null,
           "clientVersions": [
             "1.142.0"
@@ -771,8 +771,8 @@
       "cells": {
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.756992+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.922721+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -786,7 +786,7 @@
         },
         "js-cesium": {
           "clientLane": "js-cesium",
-          "runDate": "2026-12-21T16:44:00.755Z",
+          "runDate": "2026-12-22T14:55:47.248Z",
           "serverCommit": null,
           "clientVersions": [
             "1.142.0"
@@ -811,8 +811,8 @@
       "cells": {
         "py-owslib": {
           "clientLane": "py-owslib",
-          "runDate": "2026-12-21T16:43:26.453057+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:57:04.430229+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "0.36.0"
           ],
@@ -842,7 +842,7 @@
       "cells": {
         "cli": {
           "clientLane": "cli",
-          "runDate": "2026-12-21T16:44:33.071859+00:00",
+          "runDate": "2026-12-22T14:58:23.284796+00:00",
           "serverCommit": null,
           "clientVersions": [
             "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
@@ -857,8 +857,8 @@
         },
         "desktop-qgis": {
           "clientLane": "desktop-qgis",
-          "runDate": "2026-12-21T16:45:50.596187+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:04:18.922579+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "3.44.14-Solothurn"
           ],
@@ -872,8 +872,8 @@
         },
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.756652+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.922356+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -887,7 +887,7 @@
         },
         "js": {
           "clientLane": "js",
-          "runDate": "2026-12-21T16:44:14.292Z",
+          "runDate": "2026-12-22T14:57:37.120Z",
           "serverCommit": null,
           "clientVersions": [
             "10.8.0"
@@ -902,8 +902,8 @@
         },
         "py-geopandas": {
           "clientLane": "py-geopandas",
-          "runDate": "2026-12-21T16:43:54.700208+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:00:20.112639+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "geopandas=1.1.2;pyogrio=0.10.0;fiona=1.10.1;GDAL=3.9.1"
           ],
@@ -917,8 +917,8 @@
         },
         "py-owslib": {
           "clientLane": "py-owslib",
-          "runDate": "2026-12-21T16:43:26.453304+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:57:04.430517+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "0.36.0"
           ],
@@ -932,8 +932,8 @@
         },
         "r-sf": {
           "clientLane": "r-sf",
-          "runDate": "2026-12-21T16:44:24.647950+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:01:49.190806+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "sf=1.1.2;ows4R=0.5;GDAL=3.8.4"
           ],
@@ -961,8 +961,8 @@
       "cells": {
         "desktop-qgis": {
           "clientLane": "desktop-qgis",
-          "runDate": "2026-12-21T16:45:50.597086+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:04:18.923520+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "3.44.14-Solothurn"
           ],
@@ -976,8 +976,8 @@
         },
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.756297+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.922019+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -991,7 +991,7 @@
         },
         "js": {
           "clientLane": "js",
-          "runDate": "2026-12-21T16:44:12.898Z",
+          "runDate": "2026-12-22T14:57:35.883Z",
           "serverCommit": null,
           "clientVersions": [
             "10.8.0"
@@ -1006,7 +1006,7 @@
         },
         "js-cesium": {
           "clientLane": "js-cesium",
-          "runDate": "2026-12-21T16:44:00.755Z",
+          "runDate": "2026-12-22T14:55:47.248Z",
           "serverCommit": null,
           "clientVersions": [
             "1.142.0"
@@ -1021,8 +1021,8 @@
         },
         "py-owslib": {
           "clientLane": "py-owslib",
-          "runDate": "2026-12-21T16:43:26.453627+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:57:04.430882+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "0.36.0"
           ],
@@ -1050,8 +1050,8 @@
       "cells": {
         "desktop-qgis": {
           "clientLane": "desktop-qgis",
-          "runDate": "2026-12-21T16:45:50.597209+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:04:18.923659+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "3.44.14-Solothurn"
           ],
@@ -1065,8 +1065,8 @@
         },
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.756472+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.922189+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -1080,7 +1080,7 @@
         },
         "js": {
           "clientLane": "js",
-          "runDate": "2026-12-21T16:44:11.778Z",
+          "runDate": "2026-12-22T14:57:34.754Z",
           "serverCommit": null,
           "clientVersions": [
             "10.8.0"
@@ -1095,7 +1095,7 @@
         },
         "js-cesium": {
           "clientLane": "js-cesium",
-          "runDate": "2026-12-21T16:44:00.755Z",
+          "runDate": "2026-12-22T14:55:47.248Z",
           "serverCommit": null,
           "clientVersions": [
             "1.142.0"
@@ -1110,8 +1110,8 @@
         },
         "py-owslib": {
           "clientLane": "py-owslib",
-          "runDate": "2026-12-21T16:43:26.453915+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:57:04.431208+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "0.36.0"
           ],
@@ -1135,7 +1135,7 @@
       "cells": {
         "cli": {
           "clientLane": "cli",
-          "runDate": "2026-12-21T16:44:33.071859+00:00",
+          "runDate": "2026-12-22T14:58:23.284796+00:00",
           "serverCommit": null,
           "clientVersions": [
             "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
@@ -1161,8 +1161,8 @@
       "cells": {
         "desktop-qgis": {
           "clientLane": "desktop-qgis",
-          "runDate": "2026-12-21T16:45:50.596828+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:04:18.923298+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "3.44.14-Solothurn"
           ],
@@ -1176,15 +1176,15 @@
         },
         "js": {
           "clientLane": "js",
-          "runDate": "2026-12-21T16:44:24.286Z",
+          "runDate": "2026-12-22T14:57:46.319Z",
           "serverCommit": null,
           "clientVersions": [
             "10.8.0",
             "6.9.0"
           ],
-          "passed": 14,
+          "passed": 15,
           "failed": 0,
-          "skipped": 20,
+          "skipped": 30,
           "protocols": [
             "mvt"
           ],
@@ -1202,8 +1202,8 @@
       "cells": {
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.757502+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.923209+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -1229,7 +1229,7 @@
       "cells": {
         "cli": {
           "clientLane": "cli",
-          "runDate": "2026-12-21T16:44:33.071859+00:00",
+          "runDate": "2026-12-22T14:58:23.284796+00:00",
           "serverCommit": null,
           "clientVersions": [
             "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
@@ -1244,8 +1244,8 @@
         },
         "desktop-qgis": {
           "clientLane": "desktop-qgis",
-          "runDate": "2026-12-21T16:45:50.596361+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T15:04:18.922841+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "3.44.14-Solothurn"
           ],
@@ -1259,8 +1259,8 @@
         },
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.757671+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.923393+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -1284,7 +1284,7 @@
       "cells": {
         "js-cesium": {
           "clientLane": "js-cesium",
-          "runDate": "2026-12-21T16:44:00.755Z",
+          "runDate": "2026-12-22T14:55:47.248Z",
           "serverCommit": null,
           "clientVersions": [
             "1.142.0"
@@ -1309,7 +1309,7 @@
       "cells": {
         "js-cesium": {
           "clientLane": "js-cesium",
-          "runDate": "2026-12-21T16:44:00.755Z",
+          "runDate": "2026-12-22T14:55:47.248Z",
           "serverCommit": null,
           "clientVersions": [
             "1.142.0"
@@ -1335,8 +1335,8 @@
       "cells": {
         "desktop-rustgis": {
           "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-21T16:43:32.757179+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:48.922889+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "rustgis=0.10.0"
           ],
@@ -1350,8 +1350,8 @@
         },
         "py-pystac": {
           "clientLane": "py-pystac",
-          "runDate": "2026-12-21T16:44:11.174436+00:00",
-          "serverCommit": "26dc945154b91b6850d6f89c3b2efd4cf34d08ca",
+          "runDate": "2026-12-22T14:59:33.964297+00:00",
+          "serverCommit": "b3b95664191b7e60ede5a4e12e77f8d66baf10e8",
           "clientVersions": [
             "pystac=1.15.2;pystac-client=0.9.0"
           ],

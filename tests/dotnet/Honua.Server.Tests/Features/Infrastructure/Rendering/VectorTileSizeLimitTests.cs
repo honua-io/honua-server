@@ -196,7 +196,7 @@ public sealed class VectorTileSizeLimitTests
 
     private static async Task<IReadOnlyList<ComposedTileLayer>> ComposedLayersAsync(HttpContext context, ITileProvider provider, int count)
     {
-        var query = await VectorTileQuery.ForLayerAsync(context, TileTestLayer.Resource, new FeatureQuery());
+        var query = await VectorTileQuery.ForLayerAsync(context, new TileLayerSource(TileTestLayer.Resource, null), new FeatureQuery());
         return Enumerable.Range(1, count)
             .Select(id => new ComposedTileLayer { Name = $"layer{id}", Provider = provider, StorageLayerId = id, Query = query })
             .ToList();
@@ -221,7 +221,7 @@ public sealed class VectorTileSizeLimitTests
             Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>()).Returns(_ => providerRejects
                 ? Task.FromException<byte[]?>(new TileSizeLimitExceededException())
                 : Task.FromResult<byte[]?>(new byte[bytes]));
-        var query = await VectorTileQuery.ForLayerAsync(context, TileTestLayer.Resource, new FeatureQuery());
+        var query = await VectorTileQuery.ForLayerAsync(context, new TileLayerSource(TileTestLayer.Resource, null), new FeatureQuery());
         return await VectorTileExecution.ExecuteAsync(context, provider, 1, 0, 0, 0, query,
             new TileOptions(), new TileLimits { MaxTileSize = budget }, CancellationToken.None);
     }

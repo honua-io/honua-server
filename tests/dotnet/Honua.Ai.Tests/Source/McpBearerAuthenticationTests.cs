@@ -65,6 +65,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
                 builder.UseSetting("Oidc:TokenValidation:SymmetricSigningKey", SigningKey);
                 builder.UseSetting("Oidc:TokenValidation:EnableTokenReplayProtection", "false");
                 builder.UseSetting("Oidc:TokenValidation:ValidIssuers:0", SecondIssuer);
+                builder.UseSetting("Oidc:TokenValidation:ValidAudiences:0", Audience);
                 builder.UseSetting("Oidc:Generic:Enabled", "true");
                 builder.UseSetting("Oidc:Generic:Authority", Issuer);
                 builder.UseSetting("Oidc:Generic:ClientId", Audience);

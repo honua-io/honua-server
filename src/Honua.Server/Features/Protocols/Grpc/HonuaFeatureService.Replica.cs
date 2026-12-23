@@ -30,6 +30,7 @@ internal sealed partial class HonuaFeatureService
         }
 
         var call = await PrepareReplicaCallAsync(request, context).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(call.Layer.Publication);
         var result = await call.Service.ReadPageAsync(call.Page, context.CancellationToken).ConfigureAwait(false);
         if (result is null)
         {
@@ -113,7 +114,8 @@ internal sealed partial class HonuaFeatureService
     {
         if (layer.Snapshot is null ||
             !FieldNames.ObjectId.Equals(layer.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase) ||
-            !string.IsNullOrWhiteSpace(layer.Resource.PermanentFilter?.Expression))
+            !string.IsNullOrWhiteSpace(layer.Resource.PermanentFilter?.Expression) ||
+            !string.IsNullOrWhiteSpace(layer.Publication.PermanentFilter?.Expression))
         {
             throw UnsupportedReplicaLayer();
         }

@@ -18,10 +18,20 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Validation;
+using Honua.Server.Features.Protocols.Zarr.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Protocols.Zarr;
+
+internal readonly record struct ZarrTileRouteTarget
+{
+    public required int LayerId { get; init; }
+    public required string TileMatrixSetId { get; init; }
+    public required int Z { get; init; }
+    public required int X { get; init; }
+    public required int Y { get; init; }
+}
 
 internal interface IZarrTileService
 {
@@ -33,13 +43,23 @@ internal interface IZarrTileService
         int x,
         int y,
         CancellationToken cancellationToken);
+
+    Task<IResult> HandleTilePlanAsync(
+        HttpContext context,
+        ZarrTileRouteTarget target,
+        CancellationToken cancellationToken);
+
+    Task<IResult> HandleWindowPlanAsync(
+        HttpContext context,
+        int layerId,
+        CancellationToken cancellationToken);
 }
 
-internal sealed class ZarrTileService : IZarrTileService
+internal sealed partial class ZarrTileService : IZarrTileService
 {
     private const long MaxTileSliceBytes = 4L * 1024L * 1024L;
     private static readonly TileLimits DefaultTileLimits = new();
-    private static readonly ZarrSubsetReadLimits TileSubsetLimits = new(
+    internal static readonly ZarrSubsetReadLimits TileSubsetLimits = new(
         MaxOutputBytes: MaxTileSliceBytes,
         MaxChunkBytes: 16L * 1024L * 1024L,
         MaxWorkingSetBytes: 32L * 1024L * 1024L);
@@ -102,10 +122,12 @@ internal sealed class ZarrTileService : IZarrTileService
         }
 
         var registrations = await _store.ListByLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
-        var servable = registrations.FirstOrDefault(candidate => candidate.Metadata is not null);
-        if (servable is null || servable.Metadata is null)
+        var storeResolution = ZarrTilePlanBuilder.SelectStore(registrations, GetQueryValue(context, "storeId"));
+        if (storeResolution.Selected is not { Metadata: not null } servable)
         {
-            return StandardErrorHelpers.CreateNotFound(context, "No servable Zarr coverage is registered for this layer.");
+            return StandardErrorHelpers.CreateNotFound(
+                context,
+                storeResolution.Refusal?.Message ?? "No servable Zarr coverage is registered for this layer.");
         }
 
         var metadata = servable.Metadata;
@@ -230,6 +252,7 @@ internal sealed class ZarrTileService : IZarrTileService
         // sentinels first can collapse an adjacent real sample onto the same double.
         var png = ZarrTileRenderer.RenderWithTypedFill(result, slice, ZarrTileRenderer.DefaultTileSize,
             colormap: null, fillValue: slice.Plan.Array.ServedFillValue);
+        context.Response.Headers[ZarrTilePlanConstants.StoreIdHeader] = ZarrTilePlanBuilder.FormatStoreId(servable.Id);
         ZarrLog.DatacubeTileRendered(_logger, layerId, result.Variable, z, x, y, png.Length);
         return Results.Bytes(png, "image/png");
     }

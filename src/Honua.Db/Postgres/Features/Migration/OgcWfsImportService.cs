@@ -635,7 +635,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
     {
         var hasGeometry = !string.IsNullOrWhiteSpace(declaredGeometryType);
         var columnNames = string.Join(", ", fields.Select(f => $"\"{SanitizeColumnName(f.Name)}\""));
-        var parameterPlaceholders = string.Join(", ", fields.Select((_, i) => $"@p{i}"));
+        var columns = fields.Select(WfsFieldColumn.For).ToArray();
+        var parameterPlaceholders = string.Join(", ", columns.Select((column, i) => column.ParameterExpression($"p{i}")));
 
         if (hasGeometry)
         {
@@ -656,7 +657,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
         for (var i = 0; i < fields.Length; i++)
         {
-            cmd.Parameters.AddWithValue($"p{i}", DBNull.Value);
+            cmd.Parameters.Add($"p{i}", columns[i].ParameterType).Value = DBNull.Value;
         }
 
         if (hasGeometry)
@@ -680,16 +681,10 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 feature.TryGetProperty("properties", out var properties);
                 for (var i = 0; i < fields.Length; i++)
                 {
-                    var field = fields[i];
-                    object? value = null;
-                    if (properties.ValueKind == JsonValueKind.Object &&
-                        properties.TryGetProperty(field.Name, out var jsonValue) &&
-                        jsonValue.ValueKind != JsonValueKind.Null)
-                    {
-                        value = ConvertJsonValue(jsonValue, field.FieldType);
-                    }
-
-                    cmd.Parameters[$"p{i}"].Value = value ?? DBNull.Value;
+                    cmd.Parameters[$"p{i}"].Value =
+                        properties.ValueKind == JsonValueKind.Object && properties.TryGetProperty(fields[i].Name, out var source)
+                            ? columns[i].ToParameterValue(source)
+                            : DBNull.Value;
                 }
 
                 if (hasGeometry)
@@ -732,26 +727,6 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         return (inserted, failed, mixed);
     }
 
-    private static object? ConvertJsonValue(JsonElement element, string sourceType)
-    {
-        var normalized = (sourceType ?? string.Empty).ToLowerInvariant();
-        return element.ValueKind switch
-        {
-            JsonValueKind.String when normalized.Contains("date") || normalized.Contains("time") =>
-                DateTimeOffset.TryParse(element.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dt)
-                    ? dt
-                    : element.GetString(),
-            JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number when normalized.Contains("int") =>
-                element.TryGetInt64(out var i) ? i : (object?)element.GetDouble(),
-            JsonValueKind.Number => element.GetDouble(),
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.Null => null,
-            _ => element.ToString()
-        };
-    }
-
     private async Task CreateTableAsync(
         NpgsqlConnection connection,
         string schemaName,
@@ -767,8 +742,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
         foreach (var field in fields)
         {
-            var pgType = MapFieldType(field.FieldType);
-            sb.AppendLine(CultureInfo.InvariantCulture, $"    , \"{SanitizeColumnName(field.Name)}\" {pgType}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"    , \"{SanitizeColumnName(field.Name)}\" {WfsFieldColumn.For(field).SqlType}");
         }
 
         if (!string.IsNullOrWhiteSpace(geometryType))
@@ -1083,22 +1057,6 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
     [GeneratedRegex("[^A-Za-z0-9_]+")]
     private static partial Regex WfsIdentifierPattern();
-
-    private static string MapFieldType(string sourceType)
-    {
-        var normalized = (sourceType ?? "string").ToLowerInvariant();
-        if (normalized.Contains("int")) return "BIGINT";
-        if (normalized.Contains("long")) return "BIGINT";
-        if (normalized.Contains("short")) return "INTEGER";
-        if (normalized.Contains("decimal")) return "NUMERIC";
-        if (normalized.Contains("double")) return "DOUBLE PRECISION";
-        if (normalized.Contains("float")) return "DOUBLE PRECISION";
-        if (normalized.Contains("bool")) return "BOOLEAN";
-        if (normalized.Contains("datetime") || normalized.Contains("timestamp")) return "TIMESTAMPTZ";
-        if (normalized.Contains("date")) return "DATE";
-        if (normalized.Contains("time")) return "TIME";
-        return "TEXT";
-    }
 
     private static string MapGeometryType(string sourceType)
     {

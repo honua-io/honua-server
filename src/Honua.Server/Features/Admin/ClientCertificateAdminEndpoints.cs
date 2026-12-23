@@ -571,6 +571,7 @@ internal static class ClientCertificateAdminEndpoints
         Enabled = profile.Enabled,
         AcceptedIssuerThumbprints = profile.AcceptedIssuerThumbprints.ToArray(),
         AcceptedIssuerSubjects = profile.AcceptedIssuerSubjects.ToArray(),
+        CustomTrustAnchorCertificates = profile.CustomTrustAnchorCertificates.ToArray(),
         AllowedSanTypes = profile.AllowedSanTypes.Select(ToApiIdentityType).ToArray(),
         AllowSubjectFallback = profile.AllowSubjectFallback,
         RequireClientAuthenticationEku = profile.RequireClientAuthenticationEku,

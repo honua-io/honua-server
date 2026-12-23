@@ -63,7 +63,7 @@ To set explicit values (for example `exportId: "maui-county-parcels"` and `ident
 
 A direct administrator call returns `202 Accepted` with the Export record (`status: "running"`, `jobId`) and a `Location` header pointing to `/api/v1/admin/exports/{exportId}`.
 
-If an AI agent submits `admin.exports.create`, Honua returns `AwaitingApproval` with a Proposal ID instead of starting the job. A human reviews and approves that exact Proposal in Console Approvals before the export job runs.
+If an AI agent submits `admin.exports.create`, Honua returns `AwaitingApproval` with a Proposal ID instead of starting the job. A human reviews and approves that exact Proposal in Console Approvals before the export job runs. Once approved, the Proposal stays `Submitted` while the job runs and then records the job's outcome.
 
 ## 3. Wait for the Version to finish
 

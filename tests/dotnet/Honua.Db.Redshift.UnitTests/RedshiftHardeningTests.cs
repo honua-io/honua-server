@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Redshift.Features.FeatureStore.Services;
 
@@ -45,5 +46,47 @@ public sealed class RedshiftHardeningTests
         Assert.Equal(0, ids.WhereParameters[0]);
         Assert.Contains("LIMIT @p0", stats.Sql, StringComparison.Ordinal);
         Assert.Equal(0, stats.WhereParameters[0]);
+    }
+
+    [Fact]
+    public void BuildStatistics_Avg_CastsColumnToDoublePrecision()
+    {
+        var stats = RedshiftFeatureQueryBuilder.BuildStatistics(
+            Mapping(),
+            new FeatureQuery
+            {
+                OutStatistics = [new StatisticDefinition { StatisticType = StatisticType.Avg, OnStatisticField = "area", OutStatisticFieldName = "avg_area" }],
+                Having =
+                [
+                    new HavingCondition
+                    {
+                        StatisticType = StatisticType.Avg,
+                        OnStatisticField = "area",
+                        Operator = HavingComparisonOperator.GreaterThan,
+                        Value = 1.5
+                    }
+                ]
+            },
+            _attributes);
+
+        Assert.Contains("AVG(CAST(\"area\" AS DOUBLE PRECISION)) AS \"avg_area\"", stats.Sql, StringComparison.Ordinal);
+        Assert.Contains("HAVING AVG(CAST(\"area\" AS DOUBLE PRECISION)) > @p0", stats.Sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildStatistics_PagedGroupByWithoutOrderBy_OrdersByAllGroupByColumns()
+    {
+        var stats = RedshiftFeatureQueryBuilder.BuildStatistics(
+            Mapping(),
+            new FeatureQuery
+            {
+                OutStatistics = [new StatisticDefinition { StatisticType = StatisticType.Count, OnStatisticField = "id", OutStatisticFieldName = "cnt" }],
+                GroupByFields = ImmutableArray.Create("name", "area"),
+                Limit = 10,
+                Offset = 20
+            },
+            _attributes);
+
+        Assert.Contains("ORDER BY \"name\", \"area\" LIMIT @p0 OFFSET @p1", stats.Sql, StringComparison.Ordinal);
     }
 }

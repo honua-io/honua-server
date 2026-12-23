@@ -676,6 +676,8 @@ builder.Services.Configure<FileUploadSecurityOptions>(
 builder.Services.AddScoped<Honua.Infrastructure.Attachments.AttachmentUploadContentVerifier>();
 builder.Services.AddScoped<Honua.Core.Features.Attachments.Abstractions.IAttachmentUploadPublisher,
     Honua.Infrastructure.Attachments.AttachmentUploadPublisher>();
+Honua.Infrastructure.StagedUploads.StagedUploadServiceCollectionExtensions.AddStagedUploads(
+    builder.Services, builder.Configuration);
 
 // Federated-query planning and source configuration.
 // Experimental gate (PA-001): federated query is off by default. Set
@@ -1738,6 +1740,12 @@ try
     await RunDatabaseMigrationsAsync();
 }
 catch (Exception ex) when (Honua.Server.Hosting.GatedBootShutdown.IsSchemaFloorRefusal(ex)
+    && !Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
+{
+    await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);
+    return;
+}
+catch (Exception ex) when (Honua.Server.Hosting.GatedBootShutdown.IsSchemaCompatibilityRefusal(ex)
     && !Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
 {
     await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);

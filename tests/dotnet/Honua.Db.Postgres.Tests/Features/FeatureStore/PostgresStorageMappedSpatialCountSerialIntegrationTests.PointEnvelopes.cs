@@ -28,7 +28,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
             }
         },
         CreateMapping(true) with { TableName = "points" },
-        connection: null, connectionEncryptionService: null,
+        connection: null, connectionEncryptionService: null, readSecurity: new(null, null, null, null),
         preferSerialBoundedSpatialReads: false, preferSerialSourceSpatialCounts: false);
 
     [IntegrationTest]

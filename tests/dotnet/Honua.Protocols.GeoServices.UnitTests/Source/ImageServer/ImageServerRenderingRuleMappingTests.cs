@@ -212,7 +212,7 @@ public sealed class ImageServerRenderingRuleMappingTests
     public void MapRenderingRule_BandArithmeticAndTerrainCombined_IsInvalid()
     {
         var document = Parse(
-            """{"rasterFunction":"Hillshade","rasterFunctionArguments":{"Raster":{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[0,1]}}}}""");
+            """{"rasterFunction":"Hillshade","rasterFunctionArguments":{"Raster":{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":"2 1"}}}}""");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
@@ -222,27 +222,26 @@ public sealed class ImageServerRenderingRuleMappingTests
     }
 
     [UnitTest]
-    public void MapRenderingRule_BandArithmeticNdwi_MapsGreenNirOrdering()
+    public void MapRenderingRule_BandArithmeticNdwi_MapsNirGreenOrdering()
     {
         var document = Parse(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":9,"BandIndexes":[1,3]}}""");
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":18,"BandIndexes":"4 2"}}""");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
         mapping.Supported.Should().BeTrue();
         var bandArithmetic = mapping.BandArithmetic!.Value;
         bandArithmetic.Method.Should().Be(RasterBandArithmeticMethod.Ndwi);
-        // NDWI: [green, NIR] -> green (index 1, 1-based 2) is InfraredBand (rast1),
-        // NIR (index 3, 1-based 4) is VisibleBand (rast2).
+        // "NIR Green": the formula subtracts NIR from green, so green is the first operand.
         bandArithmetic.InfraredBand.Should().Be(2);
         bandArithmetic.VisibleBand.Should().Be(4);
     }
 
     [UnitTest]
-    public void MapRenderingRule_BandArithmeticSavi_MapsVisibleInfraredOrdering()
+    public void MapRenderingRule_BandArithmeticSavi_MapsNirRedOrdering()
     {
         var document = Parse(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":5,"BandIndexes":[2,3]}}""");
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":2,"BandIndexes":"4 3 0.5"}}""");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
@@ -706,17 +705,16 @@ public sealed class ImageServerRenderingRuleMappingTests
     }
 
     [UnitTest]
-    public void MapRenderingRule_BandArithmeticNdvi_MapsToOneBasedBands()
+    public void MapRenderingRule_BandArithmeticNdvi_MapsNirRedOrdering()
     {
         var document = Parse(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[2,3]}}""");
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":"4 3"}}""");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
         mapping.Supported.Should().BeTrue();
         mapping.BandArithmetic.Should().NotBeNull();
         var bandArithmetic = mapping.BandArithmetic!.Value;
-        // 0-based [2,3] -> 1-based visible=3, infrared=4.
         bandArithmetic.VisibleBand.Should().Be(3);
         bandArithmetic.InfraredBand.Should().Be(4);
         bandArithmetic.Method.Should().Be(RasterBandArithmeticMethod.Ndvi);
@@ -726,7 +724,7 @@ public sealed class ImageServerRenderingRuleMappingTests
     public void MapRenderingRule_BandArithmeticDefaultsToNdviWhenMethodOmitted()
     {
         var document = Parse(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"BandIndexes":[0,1]}}""");
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"BandIndexes":"2 1"}}""");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
@@ -741,7 +739,7 @@ public sealed class ImageServerRenderingRuleMappingTests
     public void MapRenderingRule_BandArithmeticAcceptsBandIDsAlias()
     {
         var document = Parse(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIDs":[0,1]}}""");
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIDs":"2 1"}}""");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
@@ -749,15 +747,13 @@ public sealed class ImageServerRenderingRuleMappingTests
         mapping.BandArithmetic.Should().NotBeNull();
     }
 
-    [UnitTest]
-    public void MapRenderingRule_BandArithmeticUnsupportedMethod_IsNotImplemented()
+    [UnitTheory]
+    [InlineData("""{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":0,"BandIndexes":"(B1 + B2) / B3"}}""")]
+    [InlineData("""{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":"4 3 0.33 0.5 1.5"}}""")]
+    [InlineData("""{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":2,"BandIndexes":"4 3 0.33"}}""")]
+    public void MapRenderingRule_BandArithmeticFormulaTheStoreLacks_IsNotImplemented(string renderingRule)
     {
-        // Method 1 (e.g. simple band ratio / NDVI variants other than NDVI) is recognized
-        // but not implemented in the first cut.
-        var document = Parse(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":[0,1]}}""");
-
-        var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
+        var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(Parse(renderingRule));
 
         mapping.Supported.Should().BeFalse();
         mapping.IsNotImplemented.Should().BeTrue();
@@ -767,7 +763,7 @@ public sealed class ImageServerRenderingRuleMappingTests
     public void MapRenderingRule_BandArithmeticWithoutBandIndexes_IsInvalid()
     {
         var document = Parse(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3}}""");
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1}}""");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
@@ -779,7 +775,7 @@ public sealed class ImageServerRenderingRuleMappingTests
     public void MapRenderingRule_BandArithmeticWithWrongBandCount_IsInvalid()
     {
         var document = Parse(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[0,1,2]}}""");
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":"1 2 3"}}""");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
@@ -788,11 +784,18 @@ public sealed class ImageServerRenderingRuleMappingTests
         mapping.Reason.Should().Contain("exactly two");
     }
 
-    [UnitTest]
-    public void MapRenderingRule_BandArithmeticWithNegativeIndex_IsInvalid()
+    [UnitTheory]
+    [InlineData("\"-1 1\"")]
+    [InlineData("\"0 1\"")]
+    [InlineData("\"NIR Red\"")]
+    [InlineData("\"4 99999999999\"")]
+    [InlineData("\"\"")]
+    [InlineData("[4,3]")]
+    [InlineData("null")]
+    public void MapRenderingRule_BandArithmeticWithInvalidBandIndexes_IsInvalid(string bandIndexes)
     {
         var document = Parse(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[-1,1]}}""");
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":""" + bandIndexes + "}}");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
@@ -804,7 +807,7 @@ public sealed class ImageServerRenderingRuleMappingTests
     public void MapRenderingRule_StretchWrappingBandArithmetic_ResolvesBoth()
     {
         var document = Parse(
-            """{"rasterFunction":"Stretch","rasterFunctionArguments":{"StretchType":5,"Statistics":[[-1,1]],"Raster":{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[0,1]}}}}""");
+            """{"rasterFunction":"Stretch","rasterFunctionArguments":{"StretchType":5,"Statistics":[[-1,1]],"Raster":{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":"2 1"}}}}""");
 
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(document);
 
@@ -848,7 +851,7 @@ public sealed class ImageServerRenderingRuleMappingTests
     [InlineData(
         """{"rasterFunction":"Clip","rasterFunctionArguments":{"Extent":{"xmin":0,"ymin":0,"xmax":1,"ymax":1},"Raster":{"rasterFunction":"Clip","rasterFunctionArguments":{"Extent":{"xmin":0,"ymin":0,"xmax":5,"ymax":5}}}}}""")]
     [InlineData(
-        """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[0,1],"Raster":{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":5,"BandIndexes":[0,1]}}}}""")]
+        """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":"2 1","Raster":{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":2,"BandIndexes":"2 1"}}}}""")]
     public void MapRenderingRule_NestedStepThatCannotBeDropped_IsNotImplemented(string renderingRule)
     {
         var mapping = ImageServerRasterFunctionPlanner.MapRenderingRule(Parse(renderingRule));

@@ -74,6 +74,7 @@ internal sealed partial class HonuaFeatureService
     {
         var reader = await ResolveReaderAsync(layer, FeatureProviderReadOperation.Query,
             context.GetHttpContext().RequestServices, context.CancellationToken).ConfigureAwait(false);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var result = await reader.QueryAsync(layer.StorageLayerId, query, context.CancellationToken).ConfigureAwait(false);
         if (result.Features.Length != 1)
         {
@@ -109,6 +110,7 @@ internal sealed partial class HonuaFeatureService
         }
         if (layer.Resource.OwnerEditPolicy is { Enabled: true } policy)
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             var reader = await ResolveReaderAsync(layer, FeatureProviderReadOperation.Query,
                 context.GetHttpContext().RequestServices, context.CancellationToken).ConfigureAwait(false);
             var ownerDecision = await OwnerEditPolicyFieldAccess.AuthorizeAsync(

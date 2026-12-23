@@ -13,7 +13,7 @@ namespace Honua.Db.Postgres.Features.AuditLog;
 
 internal sealed class PostgresAuditLogExporter : IAuditLogExporter
 {
-    internal const int MaxExportRows = 1_000_000;
+    internal const int MaxExportRows = AuditExportLimits.MaxRows;
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly string _table;
@@ -24,11 +24,41 @@ internal sealed class PostgresAuditLogExporter : IAuditLogExporter
         _table = SchemaSearchPath.QualifyTable("audit_log", schemaName);
     }
 
+    public IAsyncEnumerable<AuditEventRecord> ExportAsync(
+        AuditExportFilter filter,
+        CancellationToken cancellationToken = default)
+        => ExportAsync(filter, new AuditExportStatus(), cancellationToken);
+
+    public async Task<bool?> CheckTruncatedAsync(
+        AuditExportFilter filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+
+        var limit = ClampLimit(filter.Limit);
+        var sql = new StringBuilder();
+        sql.Append("SELECT EXISTS (SELECT 1 FROM ").Append(_table).Append(" WHERE 1=1");
+
+        await using var connection = await _connectionProvider
+            .OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand { Connection = connection };
+
+        AppendFilterClauses(sql, command, filter);
+        sql.Append(" ORDER BY audit_id ASC OFFSET @limit LIMIT 1)");
+        command.Parameters.AddWithValue("limit", NpgsqlDbType.Bigint, (long)limit);
+        command.CommandText = sql.ToString();
+
+        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return result is true;
+    }
+
     public async IAsyncEnumerable<AuditEventRecord> ExportAsync(
         AuditExportFilter filter,
+        AuditExportStatus status,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(filter);
+        ArgumentNullException.ThrowIfNull(status);
 
         var limit = ClampLimit(filter.Limit);
 
@@ -41,6 +71,28 @@ internal sealed class PostgresAuditLogExporter : IAuditLogExporter
             .OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand { Connection = connection };
 
+        AppendFilterClauses(sql, command, filter);
+        sql.Append(" ORDER BY audit_id ASC LIMIT @limit");
+        command.Parameters.AddWithValue("limit", NpgsqlDbType.Bigint, (long)limit + 1);
+        command.CommandText = sql.ToString();
+
+        var emitted = 0;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (emitted >= limit)
+            {
+                status.Truncated = true;
+                yield break;
+            }
+
+            emitted++;
+            yield return ReadAuditRecord(reader);
+        }
+    }
+
+    private static void AppendFilterClauses(StringBuilder sql, NpgsqlCommand command, AuditExportFilter filter)
+    {
         if (filter.From is { } from)
         {
             sql.Append(" AND timestamp >= @from");
@@ -81,33 +133,25 @@ internal sealed class PostgresAuditLogExporter : IAuditLogExporter
             sql.Append(" AND action = @action");
             command.Parameters.AddWithValue("action", NpgsqlDbType.Text, filter.Action);
         }
-
-        sql.Append(" ORDER BY audit_id ASC LIMIT @limit");
-        command.Parameters.AddWithValue("limit", NpgsqlDbType.Integer, limit);
-        command.CommandText = sql.ToString();
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            yield return new AuditEventRecord
-            {
-                AuditId = reader.GetInt64(0),
-                Timestamp = reader.GetFieldValue<DateTimeOffset>(1),
-                EventType = ParseEnum(reader.GetString(2), AuditEventType.AdminAction),
-                Actor = reader.GetString(3),
-                ActorType = ParseEnum(reader.GetString(4), AuditActorType.Anonymous),
-                ResourceType = reader.GetString(5),
-                ResourceId = reader.IsDBNull(6) ? null : reader.GetString(6),
-                Action = reader.GetString(7),
-                Outcome = ParseEnum(reader.GetString(8), AuditOutcome.Failure),
-                CorrelationId = reader.GetString(9),
-                RemoteIp = reader.IsDBNull(10) ? null : reader.GetString(10),
-                UserAgent = reader.IsDBNull(11) ? null : reader.GetString(11),
-                Details = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
-                ActorAgent = reader.IsDBNull(13) ? null : reader.GetString(13),
-            };
-        }
     }
+
+    private static AuditEventRecord ReadAuditRecord(NpgsqlDataReader reader) => new()
+    {
+        AuditId = reader.GetInt64(0),
+        Timestamp = reader.GetFieldValue<DateTimeOffset>(1),
+        EventType = ParseEnum(reader.GetString(2), AuditEventType.AdminAction),
+        Actor = reader.GetString(3),
+        ActorType = ParseEnum(reader.GetString(4), AuditActorType.Anonymous),
+        ResourceType = reader.GetString(5),
+        ResourceId = reader.IsDBNull(6) ? null : reader.GetString(6),
+        Action = reader.GetString(7),
+        Outcome = ParseEnum(reader.GetString(8), AuditOutcome.Failure),
+        CorrelationId = reader.GetString(9),
+        RemoteIp = reader.IsDBNull(10) ? null : reader.GetString(10),
+        UserAgent = reader.IsDBNull(11) ? null : reader.GetString(11),
+        Details = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
+        ActorAgent = reader.IsDBNull(13) ? null : reader.GetString(13),
+    };
 
     internal static int ClampLimit(int? requested)
     {

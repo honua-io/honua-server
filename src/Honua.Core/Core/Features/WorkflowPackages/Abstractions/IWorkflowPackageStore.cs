@@ -47,6 +47,11 @@ public interface IWorkflowPackageStore
         string publicationId,
         CancellationToken cancellationToken = default);
 
+    // Deletes the publication this save stored, never a later one that uses the same id.
+    Task<bool> TryUndoSavePublicationAsync(
+        WorkflowPublication saved,
+        CancellationToken cancellationToken = default);
+
     Task<WorkflowPublication?> SetPublicationStatusAsync(
         string publicationId,
         WorkflowPublicationStatus status,

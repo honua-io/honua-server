@@ -366,6 +366,30 @@ public sealed class GeometryFormatConversionExecutionProofTests
         return ProcessPlanValidator.Validate(plan, new BuiltInProcessCatalog()).Violations;
     }
 
+    [UnitTest]
+    public async Task GeoJsonTarget_PreservesMultiPointAndMultiLineStringTypes()
+    {
+        var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(4326);
+        var multiPoint = factory.CreateMultiPointFromCoords([new Coordinate(1, 2), new Coordinate(3, 4)]);
+        var multiLine = factory.CreateMultiLineString(
+        [
+            factory.CreateLineString([new Coordinate(0, 0), new Coordinate(1, 1)]),
+            factory.CreateLineString([new Coordinate(2, 2), new Coordinate(3, 3)]),
+        ]);
+        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: true);
+
+        foreach (var geometry in new Geometry[] { multiPoint, multiLine })
+        {
+            var outcome = await ConvertAsync(Convert.ToBase64String(writer.Write(geometry)), "geojson");
+
+            outcome.Status.Should().Be(ExecutionJobStatus.Succeeded);
+            var envelope = outcome.Envelope!.Value;
+            envelope.GetProperty("geometryType").GetString().Should().Be(geometry.GeometryType);
+            using var doc = JsonDocument.Parse(envelope.GetProperty("value").GetString()!);
+            doc.RootElement.GetProperty("type").GetString().Should().Be(geometry.GeometryType);
+        }
+    }
+
     private sealed record ConversionOutcome(
         ExecutionJobStatus Status,
         string? ErrorMessage,

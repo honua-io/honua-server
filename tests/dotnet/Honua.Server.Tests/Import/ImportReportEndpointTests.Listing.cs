@@ -5,6 +5,7 @@ using System.Net;
 using FluentAssertions;
 using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Import;
 
@@ -41,5 +42,74 @@ public sealed partial class ImportReportEndpointTests
         using var outsider = await PermissionClientAsync(AdminApiKeyPermission.OpsRead);
         using var refused = await outsider.GetAsync($"/api/v1/admin/import/reports?table={table}");
         refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/import/attention")]
+    [Endpoint("POST /api/v1/admin/import/reports/{reportId}/acknowledge")]
+    public async Task Attention_AbandonedRunningReports_AppearAndCanBeAcknowledged()
+    {
+        var ids = new AbandonedFixtureIds
+        {
+            StaleId = $"stale-{Guid.NewGuid():N}",
+            DeadJobId = $"dead-{Guid.NewGuid():N}",
+            ActiveId = $"active-{Guid.NewGuid():N}",
+            Table = NewTable(),
+        };
+        await SeedAbandonedReportFixturesAsync(ids);
+
+        var attention = await AttentionReportIdsAsync();
+        attention.Should().Contain(ids.StaleId);
+        attention.Should().Contain(ids.DeadJobId);
+        attention.Should().NotContain(ids.ActiveId);
+
+        foreach (var id in new[] { ids.StaleId, ids.DeadJobId })
+        {
+            using var ack = await _admin.PostAsync($"{ReportsRoute}/{id}/acknowledge", null);
+            ack.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        var afterAck = await AttentionReportIdsAsync();
+        afterAck.Should().NotContain(ids.StaleId);
+        afterAck.Should().NotContain(ids.DeadJobId);
+    }
+
+    private sealed class AbandonedFixtureIds
+    {
+        public required string StaleId { get; init; }
+
+        public required string DeadJobId { get; init; }
+
+        public required string ActiveId { get; init; }
+
+        public required string Table { get; init; }
+    }
+
+    private async Task SeedAbandonedReportFixturesAsync(AbandonedFixtureIds ids)
+    {
+        var dataSource = _fixture.Services.GetRequiredService<Npgsql.NpgsqlDataSource>();
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var command = new Npgsql.NpgsqlCommand(
+            """
+            INSERT INTO honua.import_reports (report_id, dataset_table, source_name, source_kind, load_mode, outcome, started_at)
+            VALUES
+                (@staleId, @table, 'stale.csv', 'upload', 'CreateOnly', 'running', now() - interval '25 hours'),
+                (@deadJobId, @table, 'dead.csv', 'upload', 'CreateOnly', 'running', now() - interval '5 minutes'),
+                (@activeId, @table, 'active.csv', 'upload', 'CreateOnly', 'running', now() - interval '1 minute');
+            INSERT INTO honua.execution_jobs (
+                operation_id, version, status, attempt_count, updated_at, expires_at, record,
+                kind, runtime_profile, backend, priority, created_at, cancellation_requested,
+                heartbeat_timeout, max_duration, lookup_keys)
+            VALUES (
+                @deadJobId, 1, 'Failed', 1, now() - interval '1 minute', now() + interval '1 day', '{}'::json,
+                'FileImport', 'default', 'local', 0, now() - interval '5 minutes', false,
+                interval '5 minutes', interval '1 hour', '{}'::text[]);
+            """,
+            connection);
+        command.Parameters.AddWithValue("staleId", ids.StaleId);
+        command.Parameters.AddWithValue("deadJobId", ids.DeadJobId);
+        command.Parameters.AddWithValue("activeId", ids.ActiveId);
+        command.Parameters.AddWithValue("table", ids.Table);
+        await command.ExecuteNonQueryAsync();
     }
 }

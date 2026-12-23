@@ -20,7 +20,7 @@ The 2026.1 operational read surfaces add an `evidencePosture` object to their ex
 Two composite reads also publish the section sources they are built from, alongside the top-level id:
 
 - `honua_ops_health` covers `honua_ops_health.health_checks`, `honua_ops_health.serving_latency`, `honua_ops_health.gp_queue`, `honua_ops_health.alert_dispatch`, `honua_ops_health.deploy_release`, and `honua_ops_health.database_cache`.
-- `honua_ops_findings` covers `honua_ops_findings.alert_dispatch`, `honua_ops_findings.control_plane`, `honua_ops_findings.deploy_preflight`, `honua_ops_findings.gp_queue`, `honua_ops_findings.external_events`, `honua_ops_findings.workflow_operations`, `honua_ops_findings.serving_latency_rollup`, `honua_ops_findings.admission_pressure`, `honua_ops_findings.database_pressure`, `honua_ops_findings.batch_backends`, `honua_ops_findings.catalog_rollbacks`, and per-component `honua_ops_findings.self-check.<component>` sources.
+- `honua_ops_findings` covers `honua_ops_findings.alert_dispatch`, `honua_ops_findings.control_plane`, `honua_ops_findings.deploy_preflight`, `honua_ops_findings.gp_queue`, `honua_ops_findings.failed_jobs`, `honua_ops_findings.external_events`, `honua_ops_findings.workflow_operations`, `honua_ops_findings.serving_latency_rollup`, `honua_ops_findings.admission_pressure`, `honua_ops_findings.database_pressure`, `honua_ops_findings.batch_backends`, `honua_ops_findings.catalog_rollbacks`, and per-component `honua_ops_findings.self-check.<component>` sources.
 
 A composite source is `complete` only when every section it declares is individually actionable. Its `coverage.expectedComponentIds`/`coverage.includedComponentIds` name the sections it declared and the sections it actually covered, and its `observedAt` is no fresher than the oldest section it summarizes.
 
@@ -52,6 +52,10 @@ Durable proposal evidence stores bounded `evidence:<sourceId>:<observedAt>:<comp
 ## Compatibility
 
 `evidencePosture` is additive and nullable. Existing clients that do not read it are unaffected, and every legacy top-level field (`generatedAt`, `detectedAt`, `partialResult`, `sourceErrors`, `available`, `hasMore`, `nextCursor`, `clusterReplicaCount`) keeps its previous meaning and remains truthful during the transition.
+
+## Release events in the timeline
+
+Release events in `honua_operate_events` are kept in the memory of the server process that answers, so they start empty after a restart and never cover other replicas. A timeline read that could include them is therefore `partial`, with a `release` entry in `sourceErrors`. Request only the other event kinds for a read that release coverage does not limit, and read the deploy operations for release history.
 
 ## Alert backlog evidence
 

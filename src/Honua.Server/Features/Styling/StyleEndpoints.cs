@@ -39,8 +39,24 @@ internal static class StyleEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
 
+        endpoints.MapGet(StyleGlyphs.UrlTemplate, HandleGetGlyphRange)
+            .WithDisplayName("Get Style Glyph Range")
+            .WithName("GetStyleGlyphRange")
+            .WithSummary("Get a glyph range for a style's labels")
+            .WithDescription("Returns the glyph PBF that MapLibre styles name in glyphs. Every fontstack is drawn with the bundled sans-serif face; a range the face does not cover is an empty glyph stack.")
+            .WithTags("Styles")
+            .AllowAnonymous()
+            .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
+            .Produces(StatusCodes.Status200OK, contentType: BundledGlyphs.PbfContentType)
+            .Produces(StatusCodes.Status404NotFound);
+
         return endpoints;
     }
+
+    private static IResult HandleGetGlyphRange(HttpContext context, string fontstack, string range)
+        => BundledGlyphs.FindSubstituteGlyphPbf(fontstack, range) is { } glyphPbf
+            ? Results.Bytes(glyphPbf, BundledGlyphs.PbfContentType)
+            : StandardErrorHelpers.CreateNotFound(context, $"Glyph range '{range}' is not available.");
 
     private static async Task<IResult> HandleGetStyle(
         string layerId,

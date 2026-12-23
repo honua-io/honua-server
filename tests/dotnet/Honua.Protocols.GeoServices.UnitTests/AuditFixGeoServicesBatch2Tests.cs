@@ -113,49 +113,8 @@ public sealed class AuditFixGeoServicesBatch2Tests
     [UnitTest]
     public async Task VersionManagementServer_HandleInspectConflicts_ScopesToServiceAndCallerAcl_GADV01()
     {
-        var publicRes = new MetadataV2Object
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "res-pub", Name = "public_layer" },
-            SchemaFields =
-            [
-                new MetadataV2Field { Name = "title", Type = MetadataV2FieldType.String },
-                new MetadataV2Field { Name = "hidden_note", Type = MetadataV2FieldType.String, Hidden = true }
-            ]
-        };
-        var secretRes = new MetadataV2Object
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "res-sec", Name = "secret_layer" },
-            AccessPolicy = new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["clearance"] }
-        };
-        var publicSvc = new MetadataV2Service
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "svc-pub", Name = "public-map" },
-            Protocols = [ServiceProtocols.FeatureServer],
-            PublicationIds = ["pub-1"],
-            AccessPolicy = new AccessPolicy { AllowAnonymous = true }
-        };
-        var secretSvc = new MetadataV2Service
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "svc-sec", Name = "secret-svc" },
-            Protocols = [ServiceProtocols.FeatureServer],
-            PublicationIds = ["pub-2"],
-            AccessPolicy = new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["clearance"] }
-        };
-        var graph = new MetadataV2Graph
-        {
-            Resources = [publicRes, secretRes],
-            StorageBindings =
-            [
-                new MetadataV2StorageBinding { Metadata = new MetadataV2ObjectMetadata { Id = "b1", Name = "b1" }, ResourceId = "res-pub", StorageLayerId = 1 },
-                new MetadataV2StorageBinding { Metadata = new MetadataV2ObjectMetadata { Id = "b2", Name = "b2" }, ResourceId = "res-sec", StorageLayerId = 2 }
-            ],
-            Services = [publicSvc, secretSvc],
-            Publications =
-            [
-                new MetadataV2Layer { Metadata = new MetadataV2ObjectMetadata { Id = "pub-1", Name = "public_layer" }, ServiceId = "svc-pub", ResourceId = "res-pub", LayerIndex = 0, StorageBindingId = "b1" },
-                new MetadataV2Layer { Metadata = new MetadataV2ObjectMetadata { Id = "pub-2", Name = "secret_layer" }, ServiceId = "svc-sec", ResourceId = "res-sec", LayerIndex = 0, StorageBindingId = "b2" }
-            ]
-        };
+        var graph = InspectConflictsGraph();
+        var publicSvc = graph.Services.Single(service => service.Metadata.Id == "svc-pub");
         var graphProvider = new TestMetadataV2GraphProvider(graph);
         var resourceValidator = Substitute.For<IResourceValidator>();
         resourceValidator.ValidateServiceV2Async("public-map", ServiceProtocols.FeatureServer, Arg.Any<CancellationToken>())
@@ -191,7 +150,13 @@ public sealed class AuditFixGeoServicesBatch2Tests
                     ObjectId: 42,
                     ConflictType: ReplicaConflictType.Attribute,
                     DefaultAttributesJson: """{"classified":"SECRET-PAYLOAD"}""",
-                    VersionAttributesJson: """{"classified":"MODIFIED"}""")
+                    VersionAttributesJson: """{"classified":"MODIFIED"}"""),
+                new VersionReconcileConflict(
+                    LayerId: 3,
+                    ObjectId: 43,
+                    ConflictType: ReplicaConflictType.Attribute,
+                    DefaultAttributesJson: """{"plan":"DRAFT-PAYLOAD"}""",
+                    VersionAttributesJson: """{"plan":"DRAFT-EDIT"}""")
             ]);
 
         var services = new ServiceCollection();
@@ -214,9 +179,73 @@ public sealed class AuditFixGeoServicesBatch2Tests
         var body = Encoding.UTF8.GetString(((MemoryStream)ctx.Response.Body).ToArray());
 
         body.Should().NotContain("SECRET-PAYLOAD");
+        body.Should().NotContain("DRAFT-", "a draft layer is not served");
         body.Should().NotContain("TOP-SECRET-HIDDEN");
         body.Should().NotContain("MOD-HIDDEN");
         body.Should().Contain("\"layerId\":1");
+    }
+
+    // Two services over three layers: a public one, one only the clearance role may read, and a draft one.
+    private static MetadataV2Graph InspectConflictsGraph()
+    {
+        var publicSvc = new MetadataV2Service
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "svc-pub", Name = "public-map" },
+            Protocols = [ServiceProtocols.FeatureServer],
+            PublicationIds = ["pub-1", "pub-3"],
+            AccessPolicy = new AccessPolicy { AllowAnonymous = true }
+        };
+        var secretSvc = new MetadataV2Service
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "svc-sec", Name = "secret-svc" },
+            Protocols = [ServiceProtocols.FeatureServer],
+            PublicationIds = ["pub-2"],
+            AccessPolicy = new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["clearance"] }
+        };
+        var graph = new MetadataV2Graph
+        {
+            Resources = InspectConflictsResources(),
+            StorageBindings =
+            [
+                new MetadataV2StorageBinding { Metadata = new MetadataV2ObjectMetadata { Id = "b1", Name = "b1" }, ResourceId = "res-pub", StorageLayerId = 1 },
+                new MetadataV2StorageBinding { Metadata = new MetadataV2ObjectMetadata { Id = "b2", Name = "b2" }, ResourceId = "res-sec", StorageLayerId = 2 },
+                new MetadataV2StorageBinding { Metadata = new MetadataV2ObjectMetadata { Id = "b3", Name = "b3" }, ResourceId = "res-draft", StorageLayerId = 3 }
+            ],
+            Services = [publicSvc, secretSvc],
+            Publications =
+            [
+                new MetadataV2Layer { Metadata = new MetadataV2ObjectMetadata { Id = "pub-1", Name = "public_layer" }, ServiceId = "svc-pub", ResourceId = "res-pub", LayerIndex = 0, StorageBindingId = "b1" },
+                new MetadataV2Layer { Metadata = new MetadataV2ObjectMetadata { Id = "pub-2", Name = "secret_layer" }, ServiceId = "svc-sec", ResourceId = "res-sec", LayerIndex = 0, StorageBindingId = "b2" },
+                new MetadataV2Layer { Metadata = new MetadataV2ObjectMetadata { Id = "pub-3", Name = "draft_layer" }, ServiceId = "svc-pub", ResourceId = "res-draft", LayerIndex = 1, StorageBindingId = "b3" }
+            ]
+        };
+
+        return graph;
+    }
+
+    private static MetadataV2Object[] InspectConflictsResources()
+    {
+        var publicRes = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-pub", Name = "public_layer" },
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "title", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "hidden_note", Type = MetadataV2FieldType.String, Hidden = true }
+            ]
+        };
+        var secretRes = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-sec", Name = "secret_layer" },
+            AccessPolicy = new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["clearance"] }
+        };
+        var draftRes = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-draft", Name = "draft_layer" },
+            Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Draft }
+        };
+
+        return [publicRes, secretRes, draftRes];
     }
 
     [UnitTest]
@@ -508,10 +537,10 @@ public sealed class AuditFixGeoServicesBatch2Tests
         hillshadeMap.Supported.Should().BeFalse("BandId=int.MaxValue must not wrap around to int.MinValue");
 
         var bandArithDoc = JsonSerializer.Deserialize(
-            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":3,"BandIndexes":[0,2147483647]}}""",
+            """{"rasterFunction":"BandArithmetic","rasterFunctionArguments":{"Method":1,"BandIndexes":"2147483648 1"}}""",
             ImageServerJsonContext.Default.RasterFunctionDocument)!;
         var bandArithMap = ImageServerRasterFunctionPlanner.MapRenderingRule(bandArithDoc);
-        bandArithMap.Supported.Should().BeFalse("BandIndexes containing int.MaxValue must be rejected");
+        bandArithMap.Supported.Should().BeFalse("a band number past int.MaxValue must be rejected");
 
         var stretchDoc = JsonSerializer.Deserialize(
             """{"rasterFunction":"Stretch","rasterFunctionArguments":{"StretchType":3,"NumberOfStandardDeviations":"Infinity"}}""",

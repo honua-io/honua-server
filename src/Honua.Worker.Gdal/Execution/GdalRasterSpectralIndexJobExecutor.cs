@@ -19,6 +19,10 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
 
     private const string GeoTiffContentType = "image/tiff; application=geotiff";
 
+    // Matches GDAL's DefaultNDVLookup[GDT_Float32] so masked outputs stay finite
+    // when any input band declares a nodata value.
+    private const double DefaultFloat32NoData = -3.4028234663852886e+38;
+
     private static readonly IReadOnlySet<string> NativeProfileSet =
         new HashSet<string>(StringComparer.Ordinal) { RuntimeProfiles.Native };
 
@@ -109,6 +113,7 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
             // rooted and silently discard workspace.
             var outputPath = Path.Join(workspace, "output.tif");
             string? firstInputInfoJson = null;
+            var anyInputHasNoData = false;
             var args = new List<string>(roles.Count * 2 + 8);
             for (var i = 0; i < roles.Count; i++)
             {
@@ -135,6 +140,8 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
                     firstInputInfoJson = infoJson;
                 }
 
+                anyInputHasNoData |= GdalNoData.HasAnyBandNoData(infoJson);
+
                 args.Add($"-{letter}");
                 args.Add(inputPath);
             }
@@ -143,10 +150,16 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
             args.Add("Float32");
 
             // Propagate NoData: explicit override, else the first band-role raster's
-            // band NoData from post-open inspection. --hideNoData is never used.
+            // band NoData from post-open inspection. Non-finite --NoDataValue turns
+            // every masked output pixel to NaN in gdal_calc.py (NaN * 0 == NaN), so
+            // substitute a finite Float32 sentinel whenever any input declares nodata.
             var effectiveNoData = explicitNoData
                 ?? (firstInputInfoJson is null ? null : GdalNoData.ParseBandNoData(firstInputInfoJson))
                 ?? double.NaN;
+            if (!double.IsFinite(effectiveNoData) && anyInputHasNoData)
+            {
+                effectiveNoData = DefaultFloat32NoData;
+            }
             // Undefined indices must be invalid to raster consumers, not merely
             // NaN pixels tagged as valid under a different nodata sentinel.
             var noDataLiteral = GdalNoData.FormatNumpyCalcLiteral(effectiveNoData);

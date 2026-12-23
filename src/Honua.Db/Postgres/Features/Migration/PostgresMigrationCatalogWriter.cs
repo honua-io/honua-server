@@ -648,7 +648,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         // relationship_type ∈ {esriRelRoleOrigin, esriRelRoleDestination,
         // esriRelRoleAny}. Stable-hash the source identifier when the source did
         // not advertise an integer id so the row still satisfies the schema.
-        var relationshipId = request.GeoServicesRelationshipId ?? DeriveStableRelationshipId(request.SourceRelationshipId);
+        var relationshipId = ResolveRelationshipId(request);
         var relationshipType = NormalizeRelationshipRole(request.Role);
         var name = string.IsNullOrWhiteSpace(request.Name)
             ? $"rel-{relationshipId.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
@@ -679,7 +679,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             FROM honua.relationships
             WHERE layer_id = @layerId AND relationship_id = @relationshipId;
             """;
-        var relationshipId = request.GeoServicesRelationshipId ?? DeriveStableRelationshipId(request.SourceRelationshipId);
+        var relationshipId = ResolveRelationshipId(request);
         var expectedName = string.IsNullOrWhiteSpace(request.Name)
             ? $"rel-{relationshipId.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
             : request.Name!;
@@ -1014,6 +1014,11 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
 
         return "esriRelRoleOrigin";
     }
+
+    internal static int ResolveRelationshipId(MigrationRelationshipApplyRequest request)
+        => request.GeoServicesRelationshipId is int positiveId and > 0
+            ? positiveId
+            : DeriveStableRelationshipId(request.SourceRelationshipId);
 
     private static int DeriveStableRelationshipId(string sourceRelationshipId)
     {

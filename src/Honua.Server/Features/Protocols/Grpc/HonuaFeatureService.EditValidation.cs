@@ -42,6 +42,9 @@ internal sealed partial class HonuaFeatureService
         EnsureEditLimits(batch, _editLimits);
         // Dropped before the storability check, so a forged value of any wire type is ignored.
         batch = GrpcEditorTracking.OmitClientValues(layer.Resource, batch);
+        var masked = await MaskedFieldNamesAsync(
+            layer.Resource, call.Context.GetHttpContext().RequestServices, call.Context.CancellationToken).ConfigureAwait(false);
+        call = call with { HidesStoredValues = masked.Count > 0 || layer.HiddenFields.Count > 0 };
         (batch, var globalIds) = await PrepareGlobalIdsAsync(call, batch).ConfigureAwait(false);
         var validated = await ValidateGrpcMutationsAsync(call, batch).ConfigureAwait(false);
         if (layer.Snapshot is { } snapshot)
@@ -79,17 +82,19 @@ internal sealed partial class HonuaFeatureService
         // the RLS-enforced reader and fails closed when hidden.
         var visible = await EnsureEditTargetsVisibleAsync(edit, batch, call.Context.CancellationToken)
             .ConfigureAwait(false);
-        ValidateUniqueUpdateTargets(visible.Batch, edit.InvalidUpdates);
-        var rules = WithInvalidRows(ApplyEditRules(call, visible.Batch, visible.Stored), edit.InvalidRows);
+        var invalidRows = edit.InvalidRows.Concat(StoredSubtypeViolations(edit, visible.Batch, visible.Stored)).ToList();
+        var rules = WithInvalidRows(ApplyEditRules(call, visible.Batch, visible.Stored), invalidRows);
         requestBatch = CalculatedEventBatch(requestBatch, rules.Batch);
         var globalIds = edit.GlobalIds with
         {
             ExistingGlobalIds = StoredGlobalIds(visible.Stored, edit.GlobalIds.Field),
             UpdateObjectIds = [.. requestBatch.Updates.Select(static update => update.Id)],
         };
+        // Rows the stored subtype refuses are still checked for ownership, so a caller who may not edit a row learns nothing about it.
         var owned = await ApplyOwnerPolicyAsync(edit, rules.Batch).ConfigureAwait(false);
         // Change events carry the stamped tracking values, as GeoServices events do.
         var stamped = GrpcEditorTracking.Stamp(call.Layer.Resource, owned, stamp);
+        ValidateUniqueTargets(edit, rules with { Batch = stamped }, visible.Stored);
         var gate = await CheckEditGateAsync(call, rules with { Batch = stamped }, visible.Stored).ConfigureAwait(false);
         return edit with
         {
@@ -98,6 +103,18 @@ internal sealed partial class HonuaFeatureService
             GlobalIds = globalIds,
             RequestBatch = GrpcEditorTracking.Stamp(call.Layer.Resource, requestBatch, stamp),
         };
+    }
+
+    // A refused row is never written, so it does not count as a repeated target.
+    private static void ValidateUniqueTargets(
+        PreparedGrpcEdit edit, FeatureEditPreparation prepared, IReadOnlyDictionary<long, Feature> storedRows)
+    {
+        var snapshots = ValidationSnapshots(storedRows);
+        var outsideSubtypeDomain = FeatureEditGate.ValidateSubtypeDomains(
+            edit.Call.Layer.Resource, prepared.Batch, row => FeatureEditGate.EffectiveAttributes(row, snapshots));
+        var refused = RejectedRows(prepared.Rejections.Concat(outsideSubtypeDomain), FeatureEditOperationKind.Update);
+        ValidateUniqueGlobalIds(edit.GlobalIds.Request, refused);
+        ValidateUniqueUpdateTargets(prepared.Batch, refused);
     }
 
     // Rows rejected by validation are never written, so the owner check sees only the rows that are.
@@ -205,12 +222,49 @@ internal sealed partial class HonuaFeatureService
         {
             return ValidationResult<Feature>.Failure(readBack.ErrorMessage!);
         }
-        var attributes = validation.Validator.ValidateAttributes(resource, readBack.Value!,
-            ValidationExtensions.AttributeValidationMode.Strict, validation.Kind == FeatureEditOperationKind.Update);
+        var attributes = validation.Kind == FeatureEditOperationKind.Update
+            ? FeatureAttributeValidator.Validate(resource, readBack.Value!, UpdateOptions(
+            [
+                .. SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, readBack.Value!),
+                .. SubtypeDomainValidator.FieldsAwaitingStoredSubtype(resource, readBack.Value!),
+            ]))
+            : validation.Validator.ValidateAttributes(resource, readBack.Value!, ValidationExtensions.AttributeValidationMode.Strict);
         return attributes.IsValid
             ? ValidationResult<Feature>.Success(feature with { Geometry = geometry.Geometry, Attributes = attributes.Value ?? readBack.Value! })
             : ValidationResult<Feature>.Failure(attributes.ErrorMessage ?? "Invalid attributes.");
     }
+
+    // The stored row can use a subtype without its own domain for a field, so the field's own domain applies.
+    private static IEnumerable<FeatureEditHookRejection> StoredSubtypeViolations(
+        PreparedGrpcEdit edit, FeatureEditBatch batch, IReadOnlyDictionary<long, Feature> storedRows)
+    {
+        var resource = edit.Call.Layer.Resource;
+        var invalid = edit.InvalidUpdates;
+        for (var index = 0; index < batch.Updates.Length; index++)
+        {
+            var row = batch.Updates[index];
+            var awaiting = SubtypeDomainValidator.FieldsAwaitingStoredSubtype(resource, row.Attributes);
+            if (awaiting.Count == 0 || invalid.Contains(index) || !storedRows.TryGetValue(row.Id, out var stored))
+            {
+                continue;
+            }
+
+            var submitted = row.Attributes.Where(pair => awaiting.Contains(pair.Key)).ToImmutableDictionary();
+            var result = FeatureAttributeValidator.Validate(resource, submitted, UpdateOptions(
+                SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, FeatureEditGate.ValidationSnapshot(stored).Attributes)));
+            if (!result.IsValid)
+            {
+                var message = edit.Call.HidesStoredValues ? FeatureEditGate.UnreadableDomainMessage : result.ErrorMessage;
+                yield return new(FeatureEditOperationKind.Update, index, BoundEditValidationMessage(message, "Invalid feature data."));
+            }
+        }
+    }
+
+    private static AttributeValidationOptions UpdateOptions(IEnumerable<string> subtypeDomainFields)
+        => new(Operation: AttributeMutationOperation.Update)
+        {
+            SubtypeDomainFields = subtypeDomainFields.ToHashSet(StringComparer.OrdinalIgnoreCase),
+        };
 
     private static RpcException RejectedRowException(FeatureEditHookRejection rejection)
         => new(new Status(StatusCode.InvalidArgument, $"{RowLocation(rejection)}: {rejection.Message}"));
@@ -227,7 +281,7 @@ internal sealed partial class HonuaFeatureService
     }
 
     // Rows that failed input validation join the rule rejections, so the gate reports or rolls them back.
-    private static FeatureEditPreparation WithInvalidRows(FeatureEditPreparation rules, IReadOnlyList<FeatureEditHookRejection> invalidRows)
+    private static FeatureEditPreparation WithInvalidRows(FeatureEditPreparation rules, List<FeatureEditHookRejection> invalidRows)
         => invalidRows.Count == 0
             ? rules
             : rules with

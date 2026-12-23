@@ -45,6 +45,7 @@ internal sealed record PromotionScenario
 internal sealed class PromotionHarness
 {
     public required PublicExportPromoter Promoter { get; init; }
+    public required PublicExportRevocationService Revocation { get; init; }
     public IPublicPublicationDestination? Destination { get; init; }
     public required PublicExportPromotionInput Input { get; init; }
     public required InMemoryPublicExportStateStore StateStore { get; init; }
@@ -82,6 +83,7 @@ internal sealed class PromotionHarness
         return new PromotionHarness
         {
             Promoter = new PublicExportPromoter(deps, destination),
+            Revocation = revocation,
             Destination = destination,
             Input = input,
             StateStore = stateStore,
