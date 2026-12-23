@@ -85,13 +85,32 @@ public sealed class StagedUploadMetricsTests : IAsyncLifetime
             && after.Increase(before, "honua_staged_upload_cleanups_total", "kind=\"closed_session\"", "outcome=\"removed\"") >= 1);
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /metrics")]
+    public async Task Exporter_AfterTheOrphanAgeBecomesUnknown_StopsReportingIt()
+    {
+        const string series = "honua_staged_upload_oldest_orphan_age_seconds";
+        await EventuallyAsync(page => page.Value(series) is not null);
+
+        await EventuallyAsync(ForgetOrphanAge, page => page.Value(series) is null);
+
+        static Task ForgetOrphanAge()
+        {
+            StagedUploadMetrics.ReportOldestOrphanAge(null);
+            return Task.CompletedTask;
+        }
+    }
+
+    private Task EventuallyAsync(Func<Exposition, bool> isReported)
+        => EventuallyAsync(() => _fixture.GetService<StagedUploadMaintenance>().RunOnceAsync(), isReported);
+
     // The exporter caches its page briefly, and a sweep of another host in this process can report in between.
-    private async Task EventuallyAsync(Func<Exposition, bool> isReported)
+    private async Task EventuallyAsync(Func<Task> act, Func<Exposition, bool> isReported)
     {
         var page = Exposition.Empty;
         for (var attempt = 0; attempt < 20; attempt++)
         {
-            await _fixture.GetService<StagedUploadMaintenance>().RunOnceAsync();
+            await act();
             page = await ScrapeAsync();
             if (isReported(page))
             {

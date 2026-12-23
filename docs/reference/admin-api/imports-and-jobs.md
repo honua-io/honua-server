@@ -73,9 +73,11 @@ The result carries an opaque `reference` such as `honua-staged:v1:…`, which na
 
 The server refuses a new session, before it accepts any part, when too many sessions are open (`upload.session_limit`, HTTP 429 with `Retry-After`) or when the declared file size does not fit in the space allowed for staged uploads (`upload.staged_bytes_limit`, HTTP 507). Both limits count the uploads of every caller on every server that shares the database. An upload counts towards the space at its declared size from creation until its files are removed: a completed artifact until its retention and leases end, and an aborted or expired session until the next cleanup, which runs every 30 seconds. Repeating the request of an existing session is never refused by a limit.
 
+Only its owner can abort an unfinished session, and a completed artifact cannot be discarded before its retention ends. When other uploads use up a limit and you cannot wait for them, raise `StagedUploads__MaxOpenSessions` or `StagedUploads__MaxStagedBytes` and restart the server.
+
 | Setting | Default | Meaning |
 |---|---|---|
-| `StagedUploads__MaxFileBytes` | 50 GiB | Largest file. A file also cannot need more than 10,000 parts. |
+| `StagedUploads__MaxFileBytes` | 50 GiB | Largest file. A file also cannot need more than 10,000 parts. To raise it above `StagedUploads__MaxStagedBytes`, raise both; the server does not start otherwise. |
 | `StagedUploads__MaxOpenSessions` | 100 | Most unfinished, unexpired sessions at one time |
 | `StagedUploads__MaxStagedBytes` | 250 GiB | Most declared bytes of uploads whose files are still stored. It cannot be lower than `StagedUploads__MaxFileBytes`. |
 | `StagedUploads__PartBytes` | 8 MiB | Part size for new sessions, capped by `Limits__Edits__MaxPayloadSize` |
@@ -98,6 +100,8 @@ The server exports these metrics for uploads:
 | `honua_staged_upload_completion_duration_ms` | Time to join, verify and publish a file, by `outcome` (`published`, `rejected`, `failed`) |
 | `honua_staged_upload_cleanups_total` | Cleanups of stored files, by `kind` and `outcome` (`removed`, `failed`) |
 | `honua_staged_upload_oldest_orphan_age_seconds` | Age of the oldest files still waiting to be removed; absent when the last cleanup run failed. After you change `TombstoneRetention`, files closed under the old value show a wrong age until they are removed |
+
+The byte and completion metrics show trends, not exact totals: a part whose database confirmation is interrupted is not counted as accepted, and two servers that complete the same upload at once both record a completion.
 
 ### Upload sessions in S3
 

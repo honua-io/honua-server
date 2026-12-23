@@ -51,21 +51,30 @@ public sealed class StagedUploadMemoryTests : IAsyncLifetime
 
         for (var number = 1; number <= PartCount; number++)
         {
-            using var response = await client.PutPartAsync(id, number, new SyntheticPart(), partDigest);
-            await UploadSessionClient.ShouldSucceedAsync(response);
-            peak = Math.Max(peak, LiveBytes() - baseline);
+            var upload = client.PutPartAsync(id, number, new SyntheticPart(), partDigest);
+            peak = Math.Max(peak, await PeakLiveBytesAsync(upload) - baseline);
+            await UploadSessionClient.ShouldSucceedAsync(await upload);
         }
 
         var completion = client.CompleteSessionAsync(id);
-        while (!completion.IsCompleted)
-        {
-            peak = Math.Max(peak, LiveBytes() - baseline);
-            await Task.Delay(50);
-        }
+        peak = Math.Max(peak, await PeakLiveBytesAsync(completion) - baseline);
 
         (await completion).SizeBytes.Should().Be((long)PartBytes * PartCount);
         peak.Should().BeLessThan(MaxRetainedBytes, "the file is streamed, never held");
         (LiveBytes() - baseline).Should().BeLessThan(MaxRetainedBytes);
+    }
+
+    // Measured while the request runs, so a part or file held only for its own request is seen too.
+    private static async Task<long> PeakLiveBytesAsync(Task request)
+    {
+        var peak = LiveBytes();
+        while (!request.IsCompleted)
+        {
+            await Task.WhenAny(request, Task.Delay(TimeSpan.FromMilliseconds(5)));
+            peak = Math.Max(peak, LiveBytes());
+        }
+
+        return peak;
     }
 
     // Uncollected garbage depends on how many processors the machine has, so only what is still in use counts.
