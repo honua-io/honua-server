@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Results of one SDK's conformance run",
+  "type": "object",
+  "properties": {
+    "sdk": { "enum": ["dotnet", "python", "js", "mobile"] },
+    "suiteVersion": {
+      "description": "The version of the scenario list the runner read.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "description": "One run of one scenario on one transport with one combination of parameter values.",
+        "type": "object",
+        "properties": {
+          "scenario": { "type": "string", "minLength": 1 },
+          "transport": { "type": "string", "minLength": 1 },
+          "parameters": {
+            "description": "A value for every parameter of the scenario. Leave it out when the scenario has none.",
+            "type": "object"
+          },
+          "status": { "enum": ["passed", "failed", "skipped"] },
+          "observations": {
+            "description": "The observed values by name. The checker evaluates the assertions on them.",
+            "type": "object"
+          },
+          "durationSeconds": { "type": "number", "minimum": 0 },
+          "message": { "description": "Why the run failed or was skipped.", "type": "string" }
+        },
+        "required": ["scenario", "transport", "status", "observations", "durationSeconds"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["sdk", "suiteVersion", "results"],
+  "additionalProperties": false
+}
