@@ -92,38 +92,49 @@ public sealed class GdalNoDataTests
     }
 
     [UnitTheory]
-    [InlineData("Byte", "0", true)]
-    [InlineData("Byte", "255", true)]
-    [InlineData("Byte", "-9999", false)]
-    [InlineData("Byte", "256", false)]
-    [InlineData("Byte", "0.5", false)]
-    [InlineData("Byte", "\"NaN\"", false)]
-    [InlineData("Int8", "-128", true)]
-    [InlineData("Int8", "255", false)]
-    [InlineData("UInt16", "-1", false)]
-    [InlineData("Int16", "-32768", true)]
-    [InlineData("Int16", "-99999", false)]
-    [InlineData("UInt32", "4294967295", true)]
-    [InlineData("Int32", "-2147483648", true)]
-    [InlineData("Int32", "-3.4028234663852886e+38", false)]
-    [InlineData("Int64", "-9223372036854775808", true)]
-    [InlineData("UInt64", "-1", false)]
-    [InlineData("Float32", "-9999", true)]
-    [InlineData("Float32", "\"NaN\"", true)]
-    [InlineData("Float32", "-3.40282347e+38", true)]
-    [InlineData("Float32", "-1.7976931348623157e+308", false)]
-    [InlineData("Float64", "-1.7976931348623157e+308", true)]
-    [InlineData("CFloat32", "-9999", true)]
-    public void AppendWarpMaskArgs_NoDataTag_IsUsedOnlyWhenTheBandTypeCanHoldIt(string bandType, string noData, bool usable)
+    [InlineData("Byte", "0")]
+    [InlineData("Byte", "255")]
+    [InlineData("Int8", "-128")]
+    [InlineData("Int16", "-32768")]
+    [InlineData("UInt32", "4294967295")]
+    [InlineData("Int32", "-2147483648")]
+    [InlineData("Int64", "-9223372036854775808")]
+    [InlineData("Float32", "-9999")]
+    [InlineData("Float32", "\"NaN\"")]
+    [InlineData("Float32", "-3.40282347e+38")]
+    [InlineData("Float64", "-1.7976931348623157e+308")]
+    [InlineData("CFloat32", "-9999")]
+    public void AppendWarpMaskArgs_NoDataTagTheBandTypeCanHold_IsUsed(string bandType, string noData)
     {
         var args = new List<string>();
 
-        var addedAlpha = GdalNoData.AppendWarpMaskArgs(
-            args, $$"""{"bands":[{"band":1,"type":"{{bandType}}","noDataValue":{{noData}}}]}""");
+        GdalNoData.AppendWarpMaskArgs(args, BandInfo(bandType, noData)).Should().BeFalse();
 
-        addedAlpha.Should().Be(!usable);
-        args.Should().HaveCount(usable ? 2 : 1).And.HaveElementAt(0, usable ? "-dstnodata" : "-dstalpha");
+        args.Should().HaveCount(2).And.HaveElementAt(0, "-dstnodata");
     }
+
+    [UnitTheory]
+    [InlineData("Byte", "-9999")]
+    [InlineData("Byte", "256")]
+    [InlineData("Byte", "0.5")]
+    [InlineData("Byte", "\"NaN\"")]
+    [InlineData("Int8", "255")]
+    [InlineData("UInt16", "-1")]
+    [InlineData("Int16", "-99999")]
+    [InlineData("Int32", "-3.4028234663852886e+38")]
+    [InlineData("UInt64", "-1")]
+    [InlineData("Float32", "-1.7976931348623157e+308")]
+    public void AppendWarpMaskArgs_NoDataTagTheBandTypeCannotHold_IsReplacedByAnAlphaBand(string bandType, string noData)
+    {
+        var args = new List<string>();
+
+        GdalNoData.AppendWarpMaskArgs(args, BandInfo(bandType, noData)).Should().BeTrue();
+
+        args.Should().Equal("-dstalpha");
+    }
+
+    private static string BandInfo(string bandType, string noData)
+        => $$"""{"bands":[{"band":1,"type":"{{bandType}}","noDataValue":{{noData}}}]}""";
 
     [UnitTest]
     public void FormatCalcLiterals_NonFiniteValues_ProducesValidPythonTokens()

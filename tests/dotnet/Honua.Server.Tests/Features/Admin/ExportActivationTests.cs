@@ -141,19 +141,25 @@ public sealed class ExportActivationTests
         (await store.BeginOperationAsync("op-1", retryRun, CancellationToken.None)).Should().BeNull();
     }
 
-    [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task BeginOperation_PreviousAttemptKilledBeforeStoringItsVersion_LetsTheRetryReserve(bool otherVersionIsCurrent)
+    [UnitTest]
+    public async Task BeginOperation_FirstAttemptKilledBeforeStoringItsVersion_LetsTheRetryReserve()
+        => await AssertRetryReservesAfterKilledAttemptAsync(
+            ExportStore.Create(CreateConditionalStorage(), new CloudStorageOptions(), "test"));
+
+    [UnitTest]
+    public async Task BeginOperation_AttemptKilledWhileAnotherVersionIsCurrent_LetsTheRetryReserve()
     {
         var store = ExportStore.Create(CreateConditionalStorage(), new CloudStorageOptions(), "test");
+        await store.SwitchPointerAsync(
+            new ExportPointer("test", "v0", "v0/collection.json", DateTimeOffset.UtcNow), expectedETag: null, CancellationToken.None);
+
+        await AssertRetryReservesAfterKilledAttemptAsync(store);
+    }
+
+    private static async Task AssertRetryReservesAfterKilledAttemptAsync(ExportStore store)
+    {
         var killed = new ExportVersionRun("test", "v1", "cap-1", DateTimeOffset.UtcNow);
         var retry = new ExportVersionRun("test", "v2", "cap-2", DateTimeOffset.UtcNow.AddMinutes(2));
-        if (otherVersionIsCurrent)
-        {
-            await store.SwitchPointerAsync(
-                new ExportPointer("test", "v0", "v0/collection.json", killed.CapturedAt), expectedETag: null, CancellationToken.None);
-        }
 
         (await store.BeginOperationAsync("op-1", killed, CancellationToken.None)).Should().BeNull();
 

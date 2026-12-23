@@ -203,7 +203,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
                             GeometryColumn = geometryColumn,
                             TargetSrid = targetSrid,
                             ForceDimensionFunction = await ReadForceDimensionFunctionAsync(
-                                tx, new DatabaseTableName(schema, table), geometryColumn, cancellationToken).ConfigureAwait(false),
+                                tx, new DatabaseColumnName(new DatabaseTableName(schema, table), geometryColumn), cancellationToken).ConfigureAwait(false),
                             BatchSize = batchSize,
                             BatchId = batchId,
                             IdempotencyColumn = idempotencyColumn,
@@ -255,7 +255,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             CancellationToken.None).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
-        return JobExecutionResult.Succeeded(SinkBatchReplay.Warnings(replayed, batchId)) with
+        return JobExecutionResult.Succeeded(replayed ? [SinkBatchReplay.Warning(batchId)] : []) with
         {
             CompletedWithCommittedEffects = true,
         };
@@ -564,6 +564,8 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
 
     private readonly record struct ReceiptKey(string Schema, string Table, string BatchId);
 
+    private readonly record struct DatabaseColumnName(DatabaseTableName Table, string Column);
+
     private readonly record struct CommitReceipt(ReceiptKey Key, long Written, long Rejected);
 
     private static async Task AcquireTransactionLockAsync(
@@ -581,8 +583,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
 
     private static async Task<string?> ReadForceDimensionFunctionAsync(
         NpgsqlTransaction transaction,
-        DatabaseTableName table,
-        string geometryColumn,
+        DatabaseColumnName geometry,
         CancellationToken cancellationToken)
     {
         const string sql = $"""
@@ -593,9 +594,9 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             """;
 
         await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
-        command.Parameters.AddWithValue("schema", table.Schema);
-        command.Parameters.AddWithValue("table", table.Table);
-        command.Parameters.AddWithValue("column", geometryColumn);
+        command.Parameters.AddWithValue("schema", geometry.Table.Schema);
+        command.Parameters.AddWithValue("table", geometry.Table.Table);
+        command.Parameters.AddWithValue("column", geometry.Column);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
     }
 

@@ -112,25 +112,25 @@ public sealed class RemoteSourceIncompleteReadTests
 
         var executor = RemoteSourceExecutor.ForProcess(processId, provider.GetRequiredService<IServiceScopeFactory>(),
             options, NullLogger<RemoteSourceExecutor>.Instance);
-        return await executor.ExecuteAsync(
-            new ExecutionJobRecord
-            {
-                OperationId = "incomplete-read",
-                Status = ExecutionJobStatus.Running,
-                CreatedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow,
-                Spec = new ExecutionJobSpec
-                {
-                    Kind = ExecutionJobKind.Geoprocessing,
-                    TargetKind = BatchComputeTargetKind.KubernetesJob,
-                    Backend = "local",
-                    WorkloadName = "geoprocessing:test",
-                    Parameters = parameters,
-                },
-            },
-            Substitute.For<IJobExecutionContext>(),
-            CancellationToken.None);
+        return await executor.ExecuteAsync(RunningJob(parameters), Substitute.For<IJobExecutionContext>(), CancellationToken.None);
     }
+
+    private static ExecutionJobRecord RunningJob(Dictionary<string, string> parameters)
+        => new()
+        {
+            OperationId = "incomplete-read",
+            Status = ExecutionJobStatus.Running,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Spec = new ExecutionJobSpec
+            {
+                Kind = ExecutionJobKind.Geoprocessing,
+                TargetKind = BatchComputeTargetKind.KubernetesJob,
+                Backend = "local",
+                WorkloadName = "geoprocessing:test",
+                Parameters = parameters,
+            },
+        };
 
     private sealed class SamePageHandler(string? page) : HttpMessageHandler
     {

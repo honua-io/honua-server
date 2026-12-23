@@ -61,7 +61,7 @@ internal sealed class ExportStore
     public async Task<ExportPointer?> BeginOperationAsync(string operationId, ExportVersionRun run, CancellationToken cancellationToken)
     {
         var operationKey = OperationKey(operationId);
-        if (await TryReserveOperationAsync(operationKey, run, expectedETag: null, cancellationToken).ConfigureAwait(false))
+        if (await TryReserveOperationAsync(new MarkerRevision(operationKey, ETag: null), run, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
@@ -71,7 +71,7 @@ internal sealed class ExportStore
             ?? throw new ExportActivationUnknownException("The publication operation reservation is unknown; no artifacts were uploaded.");
         var takenOver = !string.IsNullOrWhiteSpace(metadata?.ETag)
             && await StoppedBeforeActivationAsync(reserved, run, cancellationToken).ConfigureAwait(false)
-            && await TryReserveOperationAsync(operationKey, run, metadata.ETag, cancellationToken).ConfigureAwait(false);
+            && await TryReserveOperationAsync(new MarkerRevision(operationKey, metadata.ETag), run, cancellationToken).ConfigureAwait(false);
         return takenOver ? null : reserved;
     }
 
@@ -82,8 +82,9 @@ internal sealed class ExportStore
             && await PointerStateAsync(reserved.Version).ConfigureAwait(false) == PointerState.NamesOther
             && !await _storage.ExistsAsync(VersionKey(reserved.Version, ExportCollectionDocument.FileName), cancellationToken).ConfigureAwait(false);
 
-    private async Task<bool> TryReserveOperationAsync(
-        string operationKey, ExportVersionRun run, string? expectedETag, CancellationToken cancellationToken)
+    private readonly record struct MarkerRevision(string Key, string? ETag);
+
+    private async Task<bool> TryReserveOperationAsync(MarkerRevision expected, ExportVersionRun run, CancellationToken cancellationToken)
     {
         var pointer = new ExportPointer(run.ExportId, run.Version,
             $"{run.Version}/{ExportCollectionDocument.FileName}", DateTimeOffset.UtcNow);
@@ -93,14 +94,14 @@ internal sealed class ExportStore
             var result = await _storage.UploadIfMatchAsync(new FileUploadRequest
             {
                 Content = content,
-                FileName = Path.GetFileName(operationKey),
+                FileName = Path.GetFileName(expected.Key),
                 ContentType = JsonContentType,
                 CachePolicy = StoredObjectCachePolicy.NotShared,
                 SizeBytes = content.Length,
                 TimeToLive = null,
-                ObjectKeyOverride = operationKey,
+                ObjectKeyOverride = expected.Key,
                 Metadata = ImmutableDictionary<string, string>.Empty
-            }, expectedETag, cancellationToken).ConfigureAwait(false);
+            }, expected.ETag, cancellationToken).ConfigureAwait(false);
             return result.Success;
         }
         catch (Exception)

@@ -234,7 +234,7 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         var refreshed = await RefreshPublishedLayersAsync(job.OperationId, outcome).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
-        string[] warnings = SinkBatchReplay.Warnings(outcome.Replayed, outcome.BatchId);
+        string[] warnings = outcome.Replayed ? [SinkBatchReplay.Warning(outcome.BatchId)] : [];
         return JobExecutionResult.Succeeded(refreshed ? warnings : [.. warnings, PublishedLayersNotRefreshedWarning]) with
         {
             CompletedWithCommittedEffects = true,

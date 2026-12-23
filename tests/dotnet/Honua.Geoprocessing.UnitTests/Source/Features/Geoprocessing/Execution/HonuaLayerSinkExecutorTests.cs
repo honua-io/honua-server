@@ -123,10 +123,25 @@ public sealed partial class HonuaLayerSinkExecutorTests
         package.Summary.Description.Should().Contain("committed");
     }
 
-    [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task HonuaLayerSink_BatchAlreadyLoaded_ReportsThatNothingWasWritten(bool replays)
+    [UnitTest]
+    public async Task HonuaLayerSink_BatchAlreadyLoaded_ReportsThatNothingWasWritten()
+    {
+        var (warnings, receipt) = await LoadNightlyBatchAsync(new CapturingLayerSink { Replays = true });
+
+        warnings.Should().Contain(warning => warning.Contains("wrote nothing", StringComparison.Ordinal));
+        receipt.TryGetProperty("replayed", out _).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task HonuaLayerSink_NewBatch_IsNotReportedAsAlreadyLoaded()
+    {
+        var (warnings, receipt) = await LoadNightlyBatchAsync(new CapturingLayerSink());
+
+        warnings.Should().NotContain(warning => warning.Contains("wrote nothing", StringComparison.Ordinal));
+        receipt.TryGetProperty("replayed", out _).Should().BeFalse();
+    }
+
+    private static async Task<(IReadOnlyList<string> Warnings, JsonElement Receipt)> LoadNightlyBatchAsync(CapturingLayerSink sink)
     {
         using var securityScope = BeginAdminSubmitterScope();
         var receipts = new List<JsonElement>();
@@ -134,7 +149,7 @@ public sealed partial class HonuaLayerSinkExecutorTests
         context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
             .Do(call => receipts.Add(DecodeDescriptor(call.Arg<string>())));
         var executor = new HonuaLayerSinkExecutor(
-            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, new CapturingLayerSink { Replays = replays }, EmptyCatalogScopeFactory());
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, sink, EmptyCatalogScopeFactory());
 
         var result = await executor.ExecuteAsync(
             GpGeometryAndLayerHardeningTests.CreateJob(
@@ -146,8 +161,7 @@ public sealed partial class HonuaLayerSinkExecutorTests
             CancellationToken.None);
 
         result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
-        result.Warnings.Any(warning => warning.Contains("wrote nothing", StringComparison.Ordinal)).Should().Be(replays);
-        receipts.Should().ContainSingle().Which.TryGetProperty("replayed", out _).Should().Be(replays);
+        return (result.Warnings, receipts.Should().ContainSingle().Which);
     }
 
     [UnitTest]
