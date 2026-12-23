@@ -644,6 +644,12 @@ class GitHubApiTests(unittest.TestCase):
         pr_gate = yaml.load((workflows_dir / 'pr-gate.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
         loader = pr_gate['jobs']['flake-quarantine']
         self.assertEqual({'contents': 'read', 'issues': 'read'}, loader['permissions'])
+        worst_case_seconds = (
+            publisher.API_READ_ATTEMPTS * publisher.API_TIMEOUT_SECONDS
+            + sum(min(publisher.API_RETRY_BACKOFF_SECONDS * (2 ** (i - 1)), publisher.API_MAX_RETRY_BACKOFF_SECONDS)
+                  for i in range(1, publisher.API_READ_ATTEMPTS))
+        )
+        self.assertGreaterEqual(int(loader['timeout-minutes']) * 60 - worst_case_seconds, 120)
         self.assertIn('quarantine-issues.py snapshot --allow-unavailable',
                       '\n'.join(s.get('run', '') for s in loader['steps']))
         self.assertIn('quarantine_json', loader['outputs'])

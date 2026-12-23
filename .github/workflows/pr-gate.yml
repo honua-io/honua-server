@@ -203,7 +203,7 @@ jobs:
     name: PR Gate / Flaky-test quarantine
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: read
@@ -1172,12 +1172,13 @@ jobs:
           now="$(date +%s)"
           started="${SETUP_STARTED_EPOCH:-$now}"
           elapsed=$((now - started))
-          budget_minutes=$((JOB_TIMEOUT_MINUTES - TEST_TIMEOUT_MINUTES))
-          if (( budget_minutes < 3 )); then
-            budget_minutes=3
+          reserve_minutes=3
+          budget_minutes=$((JOB_TIMEOUT_MINUTES - TEST_TIMEOUT_MINUTES - reserve_minutes))
+          if (( budget_minutes < 2 )); then
+            budget_minutes=2
           fi
           budget_seconds=$((budget_minutes * 60))
-          echo "Setup completed in ${elapsed}s (budget ${budget_seconds}s for job=${JOB_TIMEOUT_MINUTES}m, test=${TEST_TIMEOUT_MINUTES}m)."
+          echo "Setup completed in ${elapsed}s (budget ${budget_seconds}s for job=${JOB_TIMEOUT_MINUTES}m, test=${TEST_TIMEOUT_MINUTES}m, reserve=${reserve_minutes}m)."
           if (( elapsed > budget_seconds )); then
             echo "::error title=Setup time budget exceeded (environment failure)::Shard setup took ${elapsed}s (budget ${budget_seconds}s); failing as an environment timeout before tests run rather than cancelling mid-test."
             exit 1
@@ -1371,12 +1372,13 @@ jobs:
           now="$(date +%s)"
           started="${SETUP_STARTED_EPOCH:-$now}"
           elapsed=$((now - started))
-          budget_minutes=$((JOB_TIMEOUT_MINUTES - TEST_TIMEOUT_MINUTES))
-          if (( budget_minutes < 3 )); then
-            budget_minutes=3
+          reserve_minutes=3
+          budget_minutes=$((JOB_TIMEOUT_MINUTES - TEST_TIMEOUT_MINUTES - reserve_minutes))
+          if (( budget_minutes < 2 )); then
+            budget_minutes=2
           fi
           budget_seconds=$((budget_minutes * 60))
-          echo "Setup completed in ${elapsed}s (budget ${budget_seconds}s for job=${JOB_TIMEOUT_MINUTES}m, test=${TEST_TIMEOUT_MINUTES}m)."
+          echo "Setup completed in ${elapsed}s (budget ${budget_seconds}s for job=${JOB_TIMEOUT_MINUTES}m, test=${TEST_TIMEOUT_MINUTES}m, reserve=${reserve_minutes}m)."
           if (( elapsed > budget_seconds )); then
             echo "::error title=Setup time budget exceeded (environment failure)::Shard setup took ${elapsed}s (budget ${budget_seconds}s); failing as an environment timeout before tests run rather than cancelling mid-test."
             exit 1
