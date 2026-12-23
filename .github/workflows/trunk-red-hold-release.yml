@@ -60,7 +60,7 @@ jobs:
                   return candidate.head_repository?.full_name === repoFullName
                     && ['schedule', 'workflow_dispatch'].includes(candidate.event)
                     && (title.startsWith('CI full') || title.startsWith('CI routed '))
-                    && ['success', 'failure', 'timed_out'].includes(candidate.conclusion);
+                    && ['success', 'failure', 'timed_out', 'startup_failure'].includes(candidate.conclusion);
                 });
                 const newestIsGreen = !newest || newest.id === run.id || newest.conclusion === 'success';
                 const release = fullTrunkRun && newestIsGreen;
@@ -114,7 +114,7 @@ jobs:
         with:
           github-token: ${{ steps.bot.outputs.token }}
           script: |
-            const verdicts = ['success', 'failure', 'timed_out'];
+            const verdicts = ['success', 'failure', 'timed_out', 'startup_failure'];
             const repoFullName = `${context.repo.owner}/${context.repo.repo}`;
             const checks = [['ci.yml', ['CI full', 'CI routed ']]];
             if (process.env.CLIENT_INTEROP_BLOCKS_TRUNK === 'true') {
