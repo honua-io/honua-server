@@ -1,6 +1,8 @@
 """QGIS 3.44.13-Solothurn bounded-roster cells (lane ``desktop-qgis``)."""
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import qgiskit
 from cellkit import Cell, expect
 from qgis.core import (
@@ -22,9 +24,12 @@ from rosterenv import url
 CLIENT_DETAIL = f"QGIS {Qgis.version()} (PyQGIS, qgis/qgis:3.44.13)"
 OAPIF = url("/ogc/features")
 WFS = url("/wfs")
-# WFS type names are publication graph IDs: layer 0 and its protected mirror 2011.
-WFS_TYPE = "honua:pub-test-service-feature-0"
-WFS_PROTECTED_TYPE = "honua:pub-cert-auth-vector-feature-2011"
+# WFS type names are <service>:<layer>: layer 0 and its protected mirror 2011.
+WFS_TYPE = "test_service:Test_Layer"
+WFS_PROTECTED_TYPE = "cert_auth_vector:Authenticated_Test_Layer"
+# WMS and WMTS layer names are <service>:<layer>: layer 2000 and its protected mirror 2010.
+MAP_LAYER = "browser_compat:Browser_Points"
+MAP_PROTECTED_LAYER = "cert_auth_raster:Authenticated_Browser_Points"
 WMS = url("/rest/services/browser_compat/MapServer/WMS")
 WMS_PROTECTED = url("/rest/services/cert_auth_raster/MapServer/WMS")
 WMTS = url("/rest/services/browser_compat/MapServer/WMTS")
@@ -38,7 +43,8 @@ NAMES = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "
 LOCATIONS = {"alpha": (-122.49, 37.71), "gamma": (-122.46, 37.73), "iota": (-122.37, 37.79)}
 BROWSER_EXTENT_4326 = QgsRectangle(-122.45, 37.73, -122.38, 37.80)
 BROWSER_EXTENT_3857 = QgsRectangle(-13631000, 4543000, -13622000, 4552000)
-DENIED = ("anonymous", "wrong-api-key", "expired-bearer")
+UNAUTHENTICATED_CREDENTIALS = ("wrong-api-key", "expired-bearer")
+DENIED = ("anonymous", *UNAUTHENTICATED_CREDENTIALS)
 ADMITTED = ("api-key", "oidc-bearer")
 
 
@@ -85,11 +91,14 @@ def _oapif_auth(cell: Cell) -> None:
     with cell.check("auth", "protected collection 2011 through QGIS authcfg APIHeader configurations") as c:
         outcomes = {}
         for label in DENIED + ADMITTED:
+            # A credential that does not authenticate is refused on every route, so QGIS gets no
+            # further than the landing page. Without one, only the protected collection refuses.
+            fragment = "/ogc/features" if label in UNAUTHENTICATED_CREDENTIALS else "/collections/2011"
             with qgiskit.recording() as recorder:
                 layer = _oapif("2011", label)
                 outcomes[label] = (layer.featureCount() if layer.isValid() else "invalid",
-                                   sorted({status for _, status in _statuses(recorder, "/collections/2011")}))
-        expect(all(outcomes[label][0] == "invalid" and 401 in outcomes[label][1] for label in DENIED), outcomes)
+                                   sorted({status for _, status in _statuses(recorder, fragment)}))
+        expect(all(outcomes[label] == ("invalid", [401]) for label in DENIED), outcomes)
         expect(all(outcomes[label][0] == 10 for label in ADMITTED), outcomes)
         c.detail = f"(features, statuses) {outcomes}"
 
@@ -434,13 +443,12 @@ def wfs_service() -> None:
 # WMS 1.3.0 and WMTS 1.0.0
 # ---------------------------------------------------------------------------
 
-# WMS layer names are the layer IDs (2000 is Browser Points, 2010 its protected mirror).
-def _wms(label: str = "anonymous", layers: str = "2000", base: str = WMS, crs: str = "EPSG:4326") -> QgsRasterLayer:
+def _wms(label: str = "anonymous", layers: str = MAP_LAYER, base: str = WMS, crs: str = "EPSG:4326") -> QgsRasterLayer:
     auth = "" if label == "anonymous" else f"authcfg={qgiskit.AUTHCFG[label]}&"
     return QgsRasterLayer(f"{auth}crs={crs}&format=image/png&layers={layers}&styles=&url={base}", f"wms-{label}", "wms")
 
 
-def _wmts(label: str = "anonymous", layer: str = "2000") -> QgsRasterLayer:
+def _wmts(label: str = "anonymous", layer: str = MAP_LAYER) -> QgsRasterLayer:
     auth = "" if label == "anonymous" else f"authcfg={qgiskit.AUTHCFG[label]}&"
     return QgsRasterLayer(
         f"{auth}crs=EPSG:3857&format=image/png&layers={layer}&styles=default&tileMatrixSet=WebMercatorQuad"
@@ -503,7 +511,7 @@ def wms_operation() -> None:
         outcomes = {}
         for label in DENIED + ADMITTED:
             with qgiskit.recording() as recorder:
-                layer = _wms(label, layers="2010", base=WMS_PROTECTED)
+                layer = _wms(label, layers=MAP_PROTECTED_LAYER, base=WMS_PROTECTED)
                 painted = qgiskit.render(layer, BROWSER_EXTENT_4326, "EPSG:4326")[0] if layer.isValid() else "invalid"
             outcomes[label] = (painted, sorted({item.status for item in recorder.exchanges}))
         expect(all(outcomes[label][0] in ("invalid", 0) for label in DENIED), outcomes)
@@ -538,7 +546,7 @@ def _wmts_positive(cell: Cell) -> None:
             layer = _wmts()
             expect(layer.isValid(), layer.error().summary())
             painted, colours = qgiskit.render(layer, BROWSER_EXTENT_3857, "EPSG:3857")
-        tiles = [item for item in recorder.matching("") if "/WMTS/2000/" in item.url or "REQUEST=GetTile" in item.url]
+        tiles = [item for item in recorder.matching("") if f"/WMTS/{quote(MAP_LAYER, safe='')}/" in item.url or "REQUEST=GetTile" in item.url]
         expect(painted > 0 and any(item.status == 200 for item in tiles), f"painted {painted}; {recorder.summary(8)}")
         c.detail = f"painted {painted} px in {colours} colours from {len(tiles)} tile requests"
 
@@ -568,7 +576,7 @@ def wmts_operation() -> None:
             auth = "" if label == "anonymous" else f"authcfg={qgiskit.AUTHCFG[label]}&"
             with qgiskit.recording() as recorder:
                 layer = QgsRasterLayer(
-                    f"{auth}crs=EPSG:3857&format=image/png&layers=2010&styles=default&tileMatrixSet=WebMercatorQuad"
+                    f"{auth}crs=EPSG:3857&format=image/png&layers={MAP_PROTECTED_LAYER}&styles=default&tileMatrixSet=WebMercatorQuad"
                     f"&url={url('/rest/services/cert_auth_raster/MapServer/WMTS')}?SERVICE%3DWMTS%26REQUEST%3DGetCapabilities",
                     "wmts-auth", "wms")
                 painted = qgiskit.render(layer, BROWSER_EXTENT_3857, "EPSG:3857")[0] if layer.isValid() else "invalid"
