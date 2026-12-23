@@ -20,31 +20,30 @@ public sealed class OutStatisticsJsonParserTests
     [InlineData("""[{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":""}]""")]
     [InlineData("""[{"statisticType":"count","onStatisticField":"objectid"}]""")]
     [InlineData("""[{"statisticType":"median","onStatisticField":"objectid","outStatisticFieldName":"n"}]""")]
-    public void TryParse_InvalidPayload_ReturnsFalse(string json)
+    public void Parse_InvalidPayload_ReturnsFalse(string json)
     {
-        var ok = OutStatisticsJsonParser.TryParse(json, out _, out var error);
+        var parsed = OutStatisticsJsonParser.Parse(json);
 
-        ok.Should().BeFalse();
-        error.Should().NotBeNullOrWhiteSpace();
+        parsed.Succeeded.Should().BeFalse();
+        parsed.Error.Should().NotBeNullOrWhiteSpace();
     }
 
     [UnitTest]
-    public void TryParse_InvalidJson_UsesCanonicalMessage()
+    public void Parse_InvalidJson_UsesCanonicalMessage()
     {
-        var ok = OutStatisticsJsonParser.TryParse("not-json", out _, out var error);
+        var parsed = OutStatisticsJsonParser.Parse("not-json");
 
-        ok.Should().BeFalse();
-        error.Should().Be(OutStatisticsJsonParser.InvalidJsonMessage);
+        parsed.Succeeded.Should().BeFalse();
+        parsed.Error.Should().Be(OutStatisticsJsonParser.InvalidJsonMessage);
     }
 
     [UnitTest]
-    public void TryParse_EmptyArray_RespectsRequireNonEmpty()
+    public void Parse_EmptyArray_SucceedsWithNoDefinitions()
     {
-        OutStatisticsJsonParser.TryParse("[]", out var empty, out var error).Should().BeTrue(error);
-        empty.Should().BeEmpty();
+        var parsed = OutStatisticsJsonParser.Parse("[]");
 
-        OutStatisticsJsonParser.TryParse("[]", out _, out var nonEmptyError, requireNonEmpty: true).Should().BeFalse();
-        nonEmptyError.Should().NotBeNullOrWhiteSpace();
+        parsed.Succeeded.Should().BeTrue(parsed.Error);
+        parsed.Definitions.Should().BeEmpty();
     }
 
     [UnitTheory]
@@ -53,15 +52,15 @@ public sealed class OutStatisticsJsonParserTests
     [InlineData("count\"; --")]
     [InlineData("a_name_that_is_exactly_sixty_four_characters_long_for_postgresql")]
     [InlineData("cnt\r\n[ERR] FORGED_ALIAS")]
-    public void TryParse_InvalidOutStatisticFieldName_RejectsWithoutEchoing(string alias)
+    public void Parse_InvalidOutStatisticFieldName_RejectsWithoutEchoing(string alias)
     {
         var json = $$"""[{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":{{JsonSerializer.Serialize(alias)}}}]""";
 
-        var ok = OutStatisticsJsonParser.TryParse(json, out _, out var error);
+        var parsed = OutStatisticsJsonParser.Parse(json);
 
-        ok.Should().BeFalse();
-        error.Should().Contain("outStatisticFieldName");
-        error.Should().NotContain("FORGED_ALIAS");
+        parsed.Succeeded.Should().BeFalse();
+        parsed.Error.Should().Contain("outStatisticFieldName");
+        parsed.Error.Should().NotContain("FORGED_ALIAS");
     }
 
     [UnitTheory]
@@ -72,31 +71,30 @@ public sealed class OutStatisticsJsonParserTests
     [InlineData("avg", StatisticType.Avg)]
     [InlineData("stddev", StatisticType.Stddev)]
     [InlineData("VAR", StatisticType.Var)]
-    public void TryParse_SupportedStatisticTypes_ParsesCaseInsensitively(string type, StatisticType expected)
+    public void Parse_SupportedStatisticTypes_ParsesCaseInsensitively(string type, StatisticType expected)
     {
         var json = $$"""[{"statisticType":"{{type}}","onStatisticField":"pop","outStatisticFieldName":"件数"}]""";
 
-        var ok = OutStatisticsJsonParser.TryParse(json, out var defs, out var error);
+        var parsed = OutStatisticsJsonParser.Parse(json);
 
-        ok.Should().BeTrue(error);
+        parsed.Succeeded.Should().BeTrue(parsed.Error);
+        var defs = parsed.Definitions;
         defs.Should().ContainSingle();
         defs[0].StatisticType.Should().Be(expected);
         defs[0].OnStatisticField.Should().Be("pop");
         defs[0].OutStatisticFieldName.Should().Be("件数");
     }
 
-    [UnitTest]
-    public void TryParse_CustomFieldValidators_AreApplied()
+    [UnitTheory]
+    [InlineData("a-b", "cnt")]
+    [InlineData("pop", "件数")]
+    public void Parse_DisallowedFieldName_ReturnsError(string onField, string alias)
     {
-        const string badOnField = """[{"statisticType":"count","onStatisticField":"a-b","outStatisticFieldName":"cnt"}]""";
-        OutStatisticsJsonParser.TryParse(
-            badOnField, out _, out _, validateOnStatisticField: static f => !f.Contains('-'))
-            .Should().BeFalse();
+        var json = $$"""[{"statisticType":"count","onStatisticField":"{{onField}}","outStatisticFieldName":"{{alias}}"}]""";
 
-        const string badOutField = """[{"statisticType":"count","onStatisticField":"pop","outStatisticFieldName":"件数"}]""";
-        OutStatisticsJsonParser.TryParse(
-            badOutField, out _, out var error, validateOutStatisticFieldName: static f => f.All(char.IsAscii))
-            .Should().BeFalse();
-        error.Should().Contain("outStatisticFieldName");
+        var parsed = OutStatisticsJsonParser.Parse(json, static name => name.All(char.IsAsciiLetter));
+
+        parsed.Succeeded.Should().BeFalse();
+        parsed.Error.Should().Be("Each outStatistics field name must be a valid identifier.");
     }
 }

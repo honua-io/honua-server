@@ -122,12 +122,12 @@ internal static partial class SpatialAnalyticsRequestHandlers
 
     internal static bool TryParseOutStatisticsJson(
         string json, out ImmutableArray<StatisticDefinition> outStats, out string? error)
-        => OutStatisticsJsonParser.TryParse(
-            json,
-            out outStats,
-            out error,
-            validateOnStatisticField: IsValidAnalyticsFieldName,
-            validateOutStatisticFieldName: IsValidAnalyticsFieldName);
+    {
+        var parsed = OutStatisticsJsonParser.Parse(json, IsValidAnalyticsFieldName);
+        outStats = parsed.Definitions;
+        error = parsed.Error;
+        return parsed.Succeeded;
+    }
 
     private static string? GetValueString(IReadOnlyDictionary<string, StringValues> values, string key)
         => values.TryGetValue(key, out var raw) ? raw.ToString() : null;

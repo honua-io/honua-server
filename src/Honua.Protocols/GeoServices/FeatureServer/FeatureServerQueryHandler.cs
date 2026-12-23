@@ -2862,16 +2862,16 @@ internal sealed partial class FeatureServerQueryHandler(
     {
         definitions = default;
 
-        if (!OutStatisticsJsonParser.TryParse(
-                outStatisticsJson,
-                out var parsedDefinitions,
-                out error,
-                requireNonEmpty: true))
+        var parsedStatistics = OutStatisticsJsonParser.Parse(outStatisticsJson);
+        error = parsedStatistics.Definitions.IsEmpty
+            ? parsedStatistics.Error ?? "outStatistics array must not be empty."
+            : null;
+        if (error is not null)
         {
             return false;
         }
 
-        var defs = new List<StatisticDefinition>(parsedDefinitions.Length);
+        var defs = new List<StatisticDefinition>(parsedStatistics.Definitions.Length);
         var fieldNames = new HashSet<string>(
             resource.VisibleSchemaFields().Select(f => f.Name),
             StringComparer.OrdinalIgnoreCase);
@@ -2887,7 +2887,7 @@ internal sealed partial class FeatureServerQueryHandler(
             fieldNames.Add(aggregatableObjectId);
         }
 
-        foreach (var parsed in parsedDefinitions)
+        foreach (var parsed in parsedStatistics.Definitions)
         {
             var statisticType = parsed.StatisticType;
             var onField = parsed.OnStatisticField;

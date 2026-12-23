@@ -10,132 +10,95 @@ using Honua.Core.Serialization;
 
 namespace Honua.Core.Features.FeatureStore.Services;
 
+public sealed record OutStatisticsParse
+{
+    public ImmutableArray<StatisticDefinition> Definitions { get; init; } = [];
+
+    public string? Error { get; init; }
+
+    public bool Succeeded => Error is null;
+}
+
 public static class OutStatisticsJsonParser
 {
     public const string InvalidJsonMessage = "outStatistics must be a valid JSON array.";
 
-    public static bool TryParse(
-        string json,
-        out ImmutableArray<StatisticDefinition> definitions,
-        out string? error,
-        bool requireNonEmpty = false,
-        Func<string, bool>? validateOnStatisticField = null,
-        Func<string, bool>? validateOutStatisticFieldName = null)
-    {
-        definitions = ImmutableArray<StatisticDefinition>.Empty;
-        error = null;
+    private const string RequiredMembersMessage =
+        "Each outStatistics entry requires statisticType, onStatisticField, and outStatisticFieldName.";
 
+    public static OutStatisticsParse Parse(string json, Func<string, bool>? isAllowedFieldName = null)
+    {
         try
         {
             using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Array)
-            {
-                error = "outStatistics must be a JSON array.";
-                return false;
-            }
-
-            var builder = ImmutableArray.CreateBuilder<StatisticDefinition>();
-            foreach (var element in root.EnumerateArray())
-            {
-                if (!TryParseEntry(
-                        element,
-                        validateOnStatisticField,
-                        validateOutStatisticFieldName,
-                        out var definition,
-                        out error))
-                {
-                    return false;
-                }
-
-                builder.Add(definition);
-            }
-
-            if (requireNonEmpty && builder.Count == 0)
-            {
-                error = "outStatistics array must not be empty.";
-                return false;
-            }
-
-            definitions = builder.ToImmutable();
-            return true;
+            return document.RootElement.ValueKind == JsonValueKind.Array
+                ? ParseEntries(document.RootElement, isAllowedFieldName ?? (static _ => true))
+                : Failure("outStatistics must be a JSON array.");
         }
         catch (JsonException)
         {
-            error = InvalidJsonMessage;
-            return false;
+            return Failure(InvalidJsonMessage);
         }
     }
 
-    private static bool TryParseEntry(
-        JsonElement element,
-        Func<string, bool>? validateOnStatisticField,
-        Func<string, bool>? validateOutStatisticFieldName,
-        out StatisticDefinition definition,
-        out string? error)
+    private static OutStatisticsParse Failure(string error) => new() { Error = error };
+
+    private static OutStatisticsParse ParseEntries(JsonElement entries, Func<string, bool> isAllowedFieldName)
     {
-        definition = default;
-        error = null;
-
-        if (element.ValueKind != JsonValueKind.Object)
+        var definitions = ImmutableArray.CreateBuilder<StatisticDefinition>(entries.GetArrayLength());
+        foreach (var entry in entries.EnumerateArray())
         {
-            error = "Each outStatistics entry must be a JSON object.";
-            return false;
+            var (definition, error) = ParseEntry(entry, isAllowedFieldName);
+            if (error is not null)
+            {
+                return Failure(error);
+            }
+
+            definitions.Add(definition);
         }
 
-        // Fields must be JSON strings — JsonElement.GetString() throws
-        // InvalidOperationException for numeric/boolean/object tokens, so
-        // read through JsonElementHelpers to report a client error instead.
-        var statisticTypeProp = JsonElementHelpers.ReadStringProperty(element, "statisticType");
-        var onFieldProp = JsonElementHelpers.ReadStringProperty(element, "onStatisticField");
-        var outFieldNameProp = JsonElementHelpers.ReadStringProperty(element, "outStatisticFieldName");
-        if (!statisticTypeProp.IsValid || !onFieldProp.IsValid || !outFieldNameProp.IsValid)
+        return new OutStatisticsParse { Definitions = definitions.ToImmutable() };
+    }
+
+    private static (StatisticDefinition Definition, string? Error) ParseEntry(
+        JsonElement entry,
+        Func<string, bool> isAllowedFieldName)
+    {
+        if (entry.ValueKind != JsonValueKind.Object)
         {
-            error = "Each outStatistics entry requires statisticType, onStatisticField, and outStatisticFieldName.";
-            return false;
+            return (default, "Each outStatistics entry must be a JSON object.");
         }
 
-        var statisticType = statisticTypeProp.Value;
-        var onField = onFieldProp.Value;
-        var outFieldName = outFieldNameProp.Value;
-        if (string.IsNullOrWhiteSpace(statisticType) ||
-            string.IsNullOrWhiteSpace(onField) ||
-            string.IsNullOrWhiteSpace(outFieldName))
+        if (ReadRequiredString(entry, "statisticType") is not { } statisticType ||
+            ReadRequiredString(entry, "onStatisticField") is not { } onField ||
+            ReadRequiredString(entry, "outStatisticFieldName") is not { } outFieldName)
         {
-            error = "Each outStatistics entry requires statisticType, onStatisticField, and outStatisticFieldName.";
-            return false;
+            return (default, RequiredMembersMessage);
         }
 
         if (!SqlIdentifier.IsUnicodeIdentifier(outFieldName))
         {
-            error = "outStatisticFieldName must start with a letter or underscore and contain only letters, combining marks, digits and underscores, at most 63 bytes.";
-            return false;
+            return (default, "outStatisticFieldName must start with a letter or underscore and contain only letters, combining marks, digits and underscores, at most 63 bytes.");
         }
 
-        if (validateOutStatisticFieldName is not null && !validateOutStatisticFieldName(outFieldName))
+        if (!isAllowedFieldName(onField) || !isAllowedFieldName(outFieldName))
         {
-            error = "outStatisticFieldName must be a valid identifier.";
-            return false;
+            return (default, "Each outStatistics field name must be a valid identifier.");
         }
 
-        if (validateOnStatisticField is not null && !validateOnStatisticField(onField))
-        {
-            error = "Each outStatistics field name must be a valid identifier.";
-            return false;
-        }
+        return StatisticTypeParser.TryParse(statisticType) is { } parsedType
+            ? (new StatisticDefinition
+            {
+                StatisticType = parsedType,
+                OnStatisticField = onField,
+                OutStatisticFieldName = outFieldName
+            }, null)
+            : (default, $"Unsupported statisticType: '{LogValueRedactor.SanitizeForLog(statisticType, 64)}'. Supported types: count, sum, min, max, avg, stddev, var.");
+    }
 
-        if (StatisticTypeParser.TryParse(statisticType) is not { } parsedType)
-        {
-            error = $"Unsupported statisticType: '{LogValueRedactor.SanitizeForLog(statisticType, 64)}'. Supported types: count, sum, min, max, avg, stddev, var.";
-            return false;
-        }
-
-        definition = new StatisticDefinition
-        {
-            StatisticType = parsedType,
-            OnStatisticField = onField,
-            OutStatisticFieldName = outFieldName
-        };
-        return true;
+    private static string? ReadRequiredString(JsonElement entry, string member)
+    {
+        var property = JsonElementHelpers.ReadStringProperty(entry, member);
+        return property.IsValid && !string.IsNullOrWhiteSpace(property.Value) ? property.Value : null;
     }
 }

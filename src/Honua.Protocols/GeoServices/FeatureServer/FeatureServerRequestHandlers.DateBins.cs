@@ -449,5 +449,10 @@ internal static partial class FeatureServerEndpoints
     }
 
     internal static bool TryParseOutStatistics(string json, out ImmutableArray<StatisticDefinition> outStats, out string? error)
-        => OutStatisticsJsonParser.TryParse(json, out outStats, out error);
+    {
+        var parsed = OutStatisticsJsonParser.Parse(json);
+        outStats = parsed.Definitions;
+        error = parsed.Error;
+        return parsed.Succeeded;
+    }
 }
