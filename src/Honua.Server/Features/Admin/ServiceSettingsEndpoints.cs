@@ -220,24 +220,7 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             var mutated = await MutateServicesByNameAsync(
-                new ServiceMutation(
-                    graphStore,
-                    serviceName,
-                    svc => svc with { Protocols = normalizedProtocols },
-                    svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
-                {
-#if !HONUA_EXCLUDE_GEOSERVICES
-                    Validate = (current, candidate) =>
-                    {
-                        var serviceIds = candidate.Graph.Services
-                            .Where(svc => string.Equals(svc.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase)
-                                && ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
-                            .Select(static svc => svc.Metadata.Id)
-                            .ToHashSet(StringComparer.Ordinal);
-                        return ServiceRelationshipIdRule.DescribeIntroducedProtocolClash(current, candidate, serviceIds);
-                    }
-#endif
-                },
+                BuildProtocolMutation(context, graphStore, serviceName, normalizedProtocols),
                 context.RequestAborted).ConfigureAwait(false);
             if (!mutated)
             {
@@ -265,6 +248,30 @@ internal static partial class ServiceSettingsEndpoints
                 statusCode: StatusCodes.Status500InternalServerError);
         }
     }
+
+    private static ServiceMutation BuildProtocolMutation(
+        HttpContext context,
+        IMetadataV2GraphStore graphStore,
+        string serviceName,
+        string[] normalizedProtocols)
+        => new(
+            graphStore,
+            serviceName,
+            svc => svc with { Protocols = normalizedProtocols },
+            svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
+        {
+#if !HONUA_EXCLUDE_GEOSERVICES
+            Validate = (current, candidate) =>
+            {
+                var serviceIds = candidate.Graph.Services
+                    .Where(svc => string.Equals(svc.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase)
+                        && ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
+                    .Select(static svc => svc.Metadata.Id)
+                    .ToHashSet(StringComparer.Ordinal);
+                return ServiceRelationshipIdRule.DescribeIntroducedProtocolClash(current, candidate, serviceIds);
+            }
+#endif
+        };
 
     private static Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>>
         HandleUpdateMapServerSettings(

@@ -191,6 +191,84 @@ public sealed class QueryOnlyCompositeRelationshipApplyTests
     }
 
     [UnitTest]
+    public void PlanCompositeRelationships_ReplayWithClashingExistingId_RejectsInsteadOfRetaining()
+    {
+        var graph = SharedServiceGraph(10, 11, 20, 21, 30, 31);
+        var seeded = graph with
+        {
+            Resources = graph.Resources.Select(resource => resource.Metadata.Id switch
+            {
+                "res-layer-10" => resource with
+                {
+                    Relationships = [Relationship("rel-10-0", "res-layer-11", "esriRelRoleOrigin", 0)]
+                },
+                "res-layer-20" => resource with
+                {
+                    Relationships = [Relationship("rel-20-0", "res-layer-21", "esriRelRoleOrigin", 1)]
+                },
+                "res-layer-21" => resource with
+                {
+                    Relationships = [Relationship("rel-21-0", "res-layer-20", "esriRelRoleDestination", 1)]
+                },
+                "res-layer-30" => resource with
+                {
+                    Relationships = [Relationship("rel-30-1", "res-layer-31", "esriRelRoleOrigin", 1)]
+                },
+                _ => resource
+            }).ToArray()
+        };
+
+        var replay = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            seeded,
+            [Request("0", 20, 21, "esriRelRoleOrigin")]);
+
+        replay.Changed.Should().BeFalse();
+        replay.Accepted.Should().BeEmpty();
+        replay.Rejected.Should().ContainSingle().Which.Deferred.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void PlanCompositeRelationships_SingleSidedReplayWithFreeRequestedId_RejectsInsteadOfRetaining()
+    {
+        var graph = SharedServiceGraph(10, 11);
+        var seeded = graph with
+        {
+            Resources = graph.Resources.Select(resource => resource.Metadata.Id == "res-layer-10"
+                ? resource with
+                {
+                    Relationships = [Relationship("rel-10-0", "res-layer-11", "esriRelRoleOrigin", 1)]
+                }
+                : resource).ToArray()
+        };
+
+        var replay = PostgresMigrationCatalogWriter.PlanCompositeRelationships(
+            seeded,
+            [Request("0", 10, 11, "esriRelRoleOrigin")]);
+
+        replay.Changed.Should().BeFalse();
+        replay.Accepted.Should().BeEmpty();
+        replay.Rejected.Should().ContainSingle().Which.Deferred.Should().BeTrue();
+    }
+
+    private static MetadataV2Relationship Relationship(
+        string id,
+        string relatedResourceId,
+        string role,
+        int geoServicesRelationshipId)
+        => new()
+        {
+            Id = id,
+            Name = "Summary",
+            RelatedResourceId = relatedResourceId,
+            Role = role,
+            OriginField = "Join_ID",
+            DestinationField = "Join_ID",
+            Cardinality = "one-to-many",
+            Composite = true,
+            GeoServicesRelationshipId = geoServicesRelationshipId
+        };
+
+    [UnitTest]
     public async Task ApplyRelationshipGraphPatchAsync_SimpleTwoSourceServicesIntoOneTargetService_AssignsFreeServiceWideIds()
     {
         var graph = SharedServiceGraph(10, 11, 20, 21);

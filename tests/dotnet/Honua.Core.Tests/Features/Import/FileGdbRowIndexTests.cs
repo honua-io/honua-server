@@ -200,6 +200,22 @@ public sealed class FileGdbRowIndexTests
         after.Warnings.Should().ContainSingle().Which.Should().Contain("point");
     }
 
+    [UnitTest]
+    public void Discover_TableWithRowsAndTruncatedBlockMapIndex_ReportsTableAsUnreadable()
+    {
+        using var gdb = GdbCopy.Open();
+        var point = FileGdbReader.Discover(gdb.Path).Layers.Single(layer => layer.Name == "point");
+        gdb.OmitBlocksBeforeTheRows(point.FileNumber, version: 3);
+        gdb.TruncateIndexToTrailerLength(point.FileNumber, trailerLength: 17);
+
+        var after = FileGdbReader.Discover(gdb.Path);
+
+        after.Layers.Should().NotContain(layer => layer.Name == "point")
+            .And.Contain(layer => layer.Name == "multipoint");
+        after.UnreadableTables.Should().Contain("point");
+        after.Warnings.Should().ContainSingle().Which.Should().Contain("point");
+    }
+
     [UnitTheory]
     [InlineData(true)]
     [InlineData(false)]

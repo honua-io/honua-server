@@ -252,6 +252,12 @@ public sealed class PostgresOgcApiFeaturesCollectionSinkTests : IAsyncLifetime
         await sink.RecordScopeSignatureAsync(roadsTarget, "s=aaaa|f=type='primary'|b=|d=", CancellationToken.None);
         (await sink.GetLastScopeSignatureAsync(roadsTarget, CancellationToken.None)).Should().Be("s=aaaa|f=type='primary'|b=|d=");
 
+        await FluentActions
+            .Awaiting(() => sink.RecordScopeSignatureAsync(roadsTarget, "f=type='unprefixed'|b=|d=", CancellationToken.None))
+            .Should()
+            .ThrowAsync<Honua.Core.Features.Migration.Domain.OgcApiFeaturesTargetSourceConflictException>();
+        (await sink.GetLastScopeSignatureAsync(roadsTarget, CancellationToken.None)).Should().Be("s=aaaa|f=type='primary'|b=|d=");
+
         var legacyTarget = new OgcApiFeaturesSinkTarget
         {
             Schema = _schema!,

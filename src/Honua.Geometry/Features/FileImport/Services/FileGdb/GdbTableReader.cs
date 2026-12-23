@@ -141,34 +141,17 @@ internal sealed class GdbTableReader : IDisposable
             return;
         }
 
-        var indexPath = Path.ChangeExtension(_tablePath, ".gdbtablx");
-        if (!File.Exists(indexPath))
+        if (ValidateRowIndexPath() is not { } indexPath)
         {
-            throw GdbRowIndex.Missing();
+            return;
         }
 
-        if (new FileInfo(indexPath).Length < GdbRowIndex.HeaderLength)
-        {
-            throw GdbRowIndex.EndsTooEarly();
-        }
+        using var indexStream = OpenRowIndexStream(indexPath);
+        _ = GdbRowIndex.Read(indexStream, Version, maxEntries: null);
     }
 
-    public IEnumerable<Dictionary<string, object?>> ReadRows(
-        int? maxEntries = null,
-        CancellationToken cancellationToken = default)
-    {
-        var indexPath = Path.ChangeExtension(_tablePath, ".gdbtablx");
-        if (!File.Exists(indexPath))
-        {
-            if (RowCount == 0)
-            {
-                yield break;
-            }
-
-            throw GdbRowIndex.Missing();
-        }
-
-        using var indexStream = new FileStream(indexPath, new FileStreamOptions
+    private static FileStream OpenRowIndexStream(string indexPath)
+        => new(indexPath, new FileStreamOptions
         {
             Mode = FileMode.Open,
             Access = FileAccess.Read,
@@ -176,15 +159,33 @@ internal sealed class GdbTableReader : IDisposable
             BufferSize = 4096,
             Options = FileOptions.SequentialScan
         });
-        if (indexStream.Length < GdbRowIndex.HeaderLength)
-        {
-            if (RowCount == 0)
-            {
-                yield break;
-            }
 
-            throw GdbRowIndex.EndsTooEarly();
+    private string? ValidateRowIndexPath()
+    {
+        var indexPath = Path.ChangeExtension(_tablePath, ".gdbtablx");
+        if (!File.Exists(indexPath))
+        {
+            return RowCount == 0 ? null : throw GdbRowIndex.Missing();
         }
+
+        if (new FileInfo(indexPath).Length < GdbRowIndex.HeaderLength)
+        {
+            return RowCount == 0 ? null : throw GdbRowIndex.EndsTooEarly();
+        }
+
+        return indexPath;
+    }
+
+    public IEnumerable<Dictionary<string, object?>> ReadRows(
+        int? maxEntries = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (ValidateRowIndexPath() is not { } indexPath)
+        {
+            yield break;
+        }
+
+        using var indexStream = OpenRowIndexStream(indexPath);
 
         var index = GdbRowIndex.Read(indexStream, Version, maxEntries);
         var entrySize = index.OffsetSize;

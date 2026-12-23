@@ -77,12 +77,8 @@ internal sealed class ServiceRelationshipIdAllocator
 
         foreach (var serviceId in services)
         {
-            if (!_stateByService.TryGetValue(serviceId, out var state) || !state.UsedIds.Contains(candidateId))
-            {
-                continue;
-            }
-
-            if (state.FindReciprocalId(entry) != candidateId)
+            if (_stateByService.TryGetValue(serviceId, out var state)
+                && state.IsUsedByAnotherClass(entry.Key, candidateId))
             {
                 return true;
             }
@@ -129,16 +125,38 @@ internal sealed class ServiceRelationshipIdAllocator
 
     private int? FindReciprocalId(HashSet<string> services, RelationshipEntry entry)
     {
+        int? matched = null;
+        foreach (var serviceId in services)
+        {
+            if (!_stateByService.TryGetValue(serviceId, out var state)
+                || state.FindReciprocalId(entry) is not { } reciprocalId)
+            {
+                continue;
+            }
+
+            if (matched.HasValue && matched.Value != reciprocalId)
+            {
+                return null;
+            }
+
+            matched = reciprocalId;
+        }
+
+        if (!matched.HasValue)
+        {
+            return null;
+        }
+
         foreach (var serviceId in services)
         {
             if (_stateByService.TryGetValue(serviceId, out var state)
-                && state.FindReciprocalId(entry) is { } reciprocalId)
+                && state.IsUsedByAnotherClass(entry.Key, matched.Value))
             {
-                return reciprocalId;
+                return null;
             }
         }
 
-        return null;
+        return matched;
     }
 
     private void Record(HashSet<string> services, RelationshipEntry entry, int assignedId)
@@ -169,7 +187,13 @@ internal sealed class ServiceRelationshipIdAllocator
             ? (relationship.RelatedResourceId, localResourceId, relationship.DestinationField, relationship.OriginField)
             : (localResourceId, relationship.RelatedResourceId, relationship.OriginField, relationship.DestinationField);
         return new RelationshipEntry(
-            new RelationshipClassKey(originRes, destRes, originKey, destKey, relationship.Cardinality, relationship.Composite),
+            new RelationshipClassKey(
+                originRes,
+                destRes,
+                originKey.ToUpperInvariant(),
+                destKey.ToUpperInvariant(),
+                relationship.Cardinality.ToUpperInvariant(),
+                relationship.Composite),
             side);
     }
 
@@ -180,7 +204,13 @@ internal sealed class ServiceRelationshipIdAllocator
             ? (allocation.RelatedResourceId, allocation.OriginResourceId, allocation.DestinationKeyField, allocation.OriginKeyField)
             : (allocation.OriginResourceId, allocation.RelatedResourceId, allocation.OriginKeyField, allocation.DestinationKeyField);
         return new RelationshipEntry(
-            new RelationshipClassKey(originRes, destRes, originKey, destKey, allocation.CardinalityV2, allocation.Composite),
+            new RelationshipClassKey(
+                originRes,
+                destRes,
+                originKey.ToUpperInvariant(),
+                destKey.ToUpperInvariant(),
+                allocation.CardinalityV2.ToUpperInvariant(),
+                allocation.Composite),
             side);
     }
 
@@ -231,13 +261,27 @@ internal sealed class ServiceRelationshipIdAllocator
         public HashSet<int> UsedIds { get; } = [];
 
         private readonly Dictionary<RelationshipClassKey, (RelationshipSide Side, int Id)> _byClass = new();
+        private readonly Dictionary<int, HashSet<RelationshipClassKey>> _classesById = new();
 
         public void Register(RelationshipEntry entry, int id)
-            => _byClass.TryAdd(entry.Key, (entry.Side, id));
+        {
+            _byClass.TryAdd(entry.Key, (entry.Side, id));
+            if (!_classesById.TryGetValue(id, out var classes))
+            {
+                classes = [];
+                _classesById[id] = classes;
+            }
+
+            classes.Add(entry.Key);
+        }
 
         public int? FindReciprocalId(RelationshipEntry entry)
             => _byClass.TryGetValue(entry.Key, out var existing) && existing.Side != entry.Side
                 ? existing.Id
                 : null;
+
+        public bool IsUsedByAnotherClass(RelationshipClassKey key, int id)
+            => _classesById.TryGetValue(id, out var classes)
+               && classes.Any(other => other != key);
     }
 }

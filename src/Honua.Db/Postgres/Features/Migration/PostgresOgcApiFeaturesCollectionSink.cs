@@ -206,8 +206,7 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
                    AND split_part({schema}.ogc_api_features_import_scopes.scope_signature, '|', 1)
                        = split_part(EXCLUDED.scope_signature, '|', 1))
                OR ({schema}.ogc_api_features_import_scopes.scope_signature NOT LIKE 's=%'
-                   AND {schema}.ogc_api_features_import_scopes.collection_id = EXCLUDED.collection_id)
-               OR EXCLUDED.scope_signature NOT LIKE 's=%';
+                   AND {schema}.ogc_api_features_import_scopes.collection_id = EXCLUDED.collection_id);
             """;
 
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);

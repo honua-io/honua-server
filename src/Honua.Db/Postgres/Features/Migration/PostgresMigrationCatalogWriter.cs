@@ -989,10 +989,24 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             return false;
         }
 
-        return !request.GeoServicesRelationshipId.HasValue
-            || existing.GeoServicesRelationshipId == request.GeoServicesRelationshipId
-            || (existing.GeoServicesRelationshipId is >= 0
-                && idAllocator.IsIdUsedByAnotherClass(allocation, request.GeoServicesRelationshipId.Value));
+        if (!request.GeoServicesRelationshipId.HasValue)
+        {
+            return true;
+        }
+
+        var requestedId = request.GeoServicesRelationshipId.Value;
+        if (existing.GeoServicesRelationshipId is not { } existingId || existingId < 0)
+        {
+            return false;
+        }
+
+        if (idAllocator.IsIdUsedByAnotherClass(allocation, existingId))
+        {
+            return false;
+        }
+
+        // Accept a reallocated id only when the requested id is still held by another class.
+        return existingId == requestedId || idAllocator.IsIdUsedByAnotherClass(allocation, requestedId);
     }
 
     private static string BuildRelationshipId(MigrationRelationshipApplyRequest request)
