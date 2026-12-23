@@ -161,49 +161,20 @@ internal sealed class SceneAccessEnvelopeService
             return EnvelopeValidationResult.Tampered;
         }
 
-        // Split at the last '.' so the base64url payload (which never
-        // contains '.') is preserved exactly.
-        var separatorIndex = rawToken.LastIndexOf('.');
-        if (separatorIndex <= 0 || separatorIndex >= rawToken.Length - 1)
-        {
-            return EnvelopeValidationResult.Tampered;
-        }
-
-        var payloadSegment = rawToken.AsSpan(0, separatorIndex);
-        var signatureSegment = rawToken.AsSpan(separatorIndex + 1);
-
-        if (!TryDecodeBase64Url(payloadSegment, out var payloadBytes))
-        {
-            return EnvelopeValidationResult.Tampered;
-        }
-
-        SceneAccessTokenPayload? payload;
-        try
-        {
-            payload = JsonSerializer.Deserialize(
-                payloadBytes,
-                SceneAccessEnvelopeJsonContext.Default.SceneAccessTokenPayload);
-        }
-        catch (JsonException)
-        {
-            return EnvelopeValidationResult.Tampered;
-        }
-
-        if (payload is null || string.IsNullOrEmpty(payload.SceneId))
+        if (!TryParseEnvelope(rawToken, out var payload, out var providedHash))
         {
             return EnvelopeValidationResult.Tampered;
         }
 
         // Verify HMAC before checking expiry or scene id so we never reveal
         // anything about a forged payload via a status-code oracle.
-        if (!TryDecodeHexLower(signatureSegment, out var providedHash))
-        {
-            return EnvelopeValidationResult.Tampered;
-        }
-
         var expectedPolicyFingerprint = ComputePolicyFingerprint(currentAccessPolicy);
+        var signatureInput = new EnvelopeSignatureInput(
+            payload.SceneId,
+            payload.ExpiresAtUnixSeconds,
+            expectedPolicyFingerprint);
         Span<byte> expectedHash = stackalloc byte[32];
-        if (!TryComputeHash(payload.SceneId, payload.ExpiresAtUnixSeconds, expectedPolicyFingerprint, signingKey, expectedHash))
+        if (!TryComputeHash(signatureInput, signingKey, expectedHash))
         {
             return EnvelopeValidationResult.Tampered;
         }
@@ -233,6 +204,57 @@ internal sealed class SceneAccessEnvelopeService
         return EnvelopeValidationResult.Allowed;
     }
 
+    private static bool TryParseEnvelope(
+        string rawToken,
+        out SceneAccessTokenPayload payload,
+        out byte[] providedHash)
+    {
+        payload = null!;
+        providedHash = [];
+
+        // Split at the last '.' so the base64url payload (which never
+        // contains '.') is preserved exactly.
+        var separatorIndex = rawToken.LastIndexOf('.');
+        if (separatorIndex <= 0 || separatorIndex >= rawToken.Length - 1)
+        {
+            return false;
+        }
+
+        var payloadSegment = rawToken.AsSpan(0, separatorIndex);
+        var signatureSegment = rawToken.AsSpan(separatorIndex + 1);
+
+        if (!TryDecodeBase64Url(payloadSegment, out var payloadBytes))
+        {
+            return false;
+        }
+
+        SceneAccessTokenPayload? deserialized;
+        try
+        {
+            deserialized = JsonSerializer.Deserialize(
+                payloadBytes,
+                SceneAccessEnvelopeJsonContext.Default.SceneAccessTokenPayload);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (deserialized is null || string.IsNullOrEmpty(deserialized.SceneId))
+        {
+            return false;
+        }
+
+        if (!TryDecodeHexLower(signatureSegment, out var decodedHash))
+        {
+            return false;
+        }
+
+        payload = deserialized;
+        providedHash = decodedHash;
+        return true;
+    }
+
     private string SignToken(
         string sceneId,
         long expiresAtUnixSeconds,
@@ -246,8 +268,9 @@ internal sealed class SceneAccessEnvelopeService
 
         var encodedPayload = EncodeBase64Url(payloadBytes);
 
+        var signatureInput = new EnvelopeSignatureInput(sceneId, expiresAtUnixSeconds, policyFingerprint);
         Span<byte> hash = stackalloc byte[32];
-        if (!TryComputeHash(sceneId, expiresAtUnixSeconds, policyFingerprint, signingKey, hash))
+        if (!TryComputeHash(signatureInput, signingKey, hash))
         {
             // Cannot happen: the signing string fits inside the inline
             // buffers and HMACSHA256 always produces 32 bytes.
@@ -265,32 +288,35 @@ internal sealed class SceneAccessEnvelopeService
             });
     }
 
+    private readonly record struct EnvelopeSignatureInput(
+        string SceneId,
+        long ExpiresAtUnixSeconds,
+        string PolicyFingerprint);
+
     private static bool TryComputeHash(
-        string sceneId,
-        long expiresAtUnixSeconds,
-        string policyFingerprint,
+        EnvelopeSignatureInput input,
         byte[] signingKey,
         Span<byte> destination)
     {
         // Canonical signing string: "{sceneId}\n{expires}\n{policyFingerprint}".
-        var sceneIdByteCount = Encoding.UTF8.GetByteCount(sceneId);
-        var policyByteCount = Encoding.UTF8.GetByteCount(policyFingerprint);
+        var sceneIdByteCount = Encoding.UTF8.GetByteCount(input.SceneId);
+        var policyByteCount = Encoding.UTF8.GetByteCount(input.PolicyFingerprint);
         var maxLength = sceneIdByteCount + 1 + 20 + 1 + policyByteCount;
         Span<byte> messageBuffer = maxLength <= 512
             ? stackalloc byte[512]
             : new byte[maxLength];
 
-        var written = Encoding.UTF8.GetBytes(sceneId, messageBuffer);
+        var written = Encoding.UTF8.GetBytes(input.SceneId, messageBuffer);
         messageBuffer[written++] = (byte)'\n';
 
-        if (!Utf8Formatter.TryFormat(expiresAtUnixSeconds, messageBuffer[written..], out var expiresWritten))
+        if (!Utf8Formatter.TryFormat(input.ExpiresAtUnixSeconds, messageBuffer[written..], out var expiresWritten))
         {
             return false;
         }
 
         written += expiresWritten;
         messageBuffer[written++] = (byte)'\n';
-        written += Encoding.UTF8.GetBytes(policyFingerprint, messageBuffer[written..]);
+        written += Encoding.UTF8.GetBytes(input.PolicyFingerprint, messageBuffer[written..]);
 
         return HMACSHA256.TryHashData(signingKey, messageBuffer[..written], destination, out _);
     }

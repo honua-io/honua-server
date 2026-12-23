@@ -144,28 +144,42 @@ internal static class McpBearerAuthenticationEndpointExtensions
             return await next(context).ConfigureAwait(false);
         }
 
-        var result = await httpContext
-            .AuthenticateAsync(authenticationScheme)
-            .ConfigureAwait(false);
-
-        if (result.Succeeded && result.Principal is not null)
+        if (await TryAuthenticateBearerAsync(httpContext, authenticationScheme).ConfigureAwait(false))
         {
-            // Bind the validated principal to the request so the JSON-RPC handler and the
-            // per-tool grant checks observe the same claim shape the X-API-Key path
-            // produces.
-            var trustedPrincipal = CreateTrustedBearerPrincipal(result);
-            if (trustedPrincipal is not null)
-            {
-                httpContext.User = trustedPrincipal;
-                AgentPrincipal.MarkRequestPrincipal(httpContext);
-                return await next(context).ConfigureAwait(false);
-            }
+            return await next(context).ConfigureAwait(false);
         }
 
         // A presented-but-invalid token is an RFC 6750 invalid_token rejection. Answer 401
         // with the MCP-structured error envelope; the RFC 9728 WWW-Authenticate challenge is
         // stamped by the response hook the transport arms on every MCP route.
         return BuildInvalidTokenResult();
+    }
+
+    private static async Task<bool> TryAuthenticateBearerAsync(
+        HttpContext httpContext,
+        string authenticationScheme)
+    {
+        var result = await httpContext
+            .AuthenticateAsync(authenticationScheme)
+            .ConfigureAwait(false);
+
+        if (!result.Succeeded || result.Principal is null)
+        {
+            return false;
+        }
+
+        // Bind the validated principal to the request so the JSON-RPC handler and the
+        // per-tool grant checks observe the same claim shape the X-API-Key path
+        // produces.
+        var trustedPrincipal = CreateTrustedBearerPrincipal(result);
+        if (trustedPrincipal is null)
+        {
+            return false;
+        }
+
+        httpContext.User = trustedPrincipal;
+        AgentPrincipal.MarkRequestPrincipal(httpContext);
+        return true;
     }
 
     public static ValueTask<object?> RequireDiscoveryAuthenticationAsync(
