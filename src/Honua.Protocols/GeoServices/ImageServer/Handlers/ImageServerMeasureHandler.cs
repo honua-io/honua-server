@@ -23,6 +23,12 @@ namespace Honua.Protocols.GeoServices.ImageServer.Handlers;
 
 internal sealed class ImageServerMeasureHandler
 {
+    internal const string OperationPoint = "esriMensurationPoint";
+    internal const string OperationDistanceAndAngle = "esriMensurationDistanceAndAngle";
+    internal const string OperationAreaAndPerimeter = "esriMensurationAreaAndPerimeter";
+    internal const string OperationCentroid = "esriMensurationCentroid";
+    internal const string OperationHeightFromBaseAndTopShadow = "esriMensurationHeightFromBaseAndTopShadow";
+
     private readonly IRasterStore _rasterStore;
     private readonly ILogger<ImageServerMeasureHandler> _logger;
     private readonly IElevationService? _elevationService;
@@ -106,8 +112,8 @@ internal sealed class ImageServerMeasureHandler
             // measured ground shadow length and the sun elevation modeled on the raster. Both the
             // base-and-top-shadow and top-and-top-shadow variants use height = shadowLength ·
             // tan(sunElevation); they return an honest 501 when no sun geometry is modeled.
-            if (normalizedOperation is "esrimensurationheightfrombaseandtopshadow" or
-                    "esrimensurationheightfromtopandtopshadow"
+            if ((string.Equals(operation, OperationHeightFromBaseAndTopShadow, StringComparison.OrdinalIgnoreCase) ||
+                    normalizedOperation == "esrimensurationheightfromtopandtopshadow")
                 && toGeometry is not null)
             {
                 return await MeasureShadowHeightAsync(
@@ -126,14 +132,14 @@ internal sealed class ImageServerMeasureHandler
             var angularUnit = ImageServerRequestValues.GetString(values, "angularUnit") ?? "esriDUDecimalDegrees";
             var areaUnit = ImageServerRequestValues.GetString(values, "areaUnit") ?? "esriSquareMeters";
 
-            var (response, operationError) = operation.ToLowerInvariant() switch
+            var (response, operationError) = operation switch
             {
-                "esrimensurationpoint" => (BuildPointResponse(rasterName, fromGeometry.Points[0]), (string?)null),
-                "esrimensurationdistanceandangle" => await BuildDistanceResponseAsync(
+                _ when string.Equals(operation, OperationPoint, StringComparison.OrdinalIgnoreCase) => (BuildPointResponse(rasterName, fromGeometry.Points[0]), (string?)null),
+                _ when string.Equals(operation, OperationDistanceAndAngle, StringComparison.OrdinalIgnoreCase) => await BuildDistanceResponseAsync(
                     rasterName, fromGeometry.Points[0], toGeometry!.Value.Points[0], linearUnit, angularUnit, cancellationToken).ConfigureAwait(false),
-                "esrimensurationareaandperimeter" => (await BuildAreaResponseAsync(
+                _ when string.Equals(operation, OperationAreaAndPerimeter, StringComparison.OrdinalIgnoreCase) => (await BuildAreaResponseAsync(
                     rasterName, fromGeometry, linearUnit, areaUnit, cancellationToken).ConfigureAwait(false), (string?)null),
-                "esrimensurationcentroid" => (BuildPointResponse(
+                _ when string.Equals(operation, OperationCentroid, StringComparison.OrdinalIgnoreCase) => (BuildPointResponse(
                     rasterName,
                     CalculateCentroid(
                         fromGeometry,
@@ -210,10 +216,11 @@ internal sealed class ImageServerMeasureHandler
         fromGeometry = fromResult.Geometry;
 
         var normalizedOperation = operation.ToLowerInvariant();
-        var requiresToGeometry = normalizedOperation is "esrimensurationdistanceandangle" or
-            "esrimensurationdistanceandangle3d" or
+        var requiresToGeometry =
+            string.Equals(operation, OperationDistanceAndAngle, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(operation, OperationHeightFromBaseAndTopShadow, StringComparison.OrdinalIgnoreCase) ||
+            normalizedOperation is "esrimensurationdistanceandangle3d" or
             "esrimensurationheightfrombaseandtop" or
-            "esrimensurationheightfrombaseandtopshadow" or
             "esrimensurationheightfromtopandtopshadow";
         if (requiresToGeometry)
         {
@@ -242,16 +249,18 @@ internal sealed class ImageServerMeasureHandler
         string geometryType,
         out string? error)
     {
-        if ((normalizedOperation is "esrimensurationpoint" or "esrimensurationpoint3d" or
-             "esrimensurationdistanceandangle" or "esrimensurationdistanceandangle3d") &&
+        if ((string.Equals(normalizedOperation, OperationPoint, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(normalizedOperation, OperationDistanceAndAngle, StringComparison.OrdinalIgnoreCase) ||
+             normalizedOperation is "esrimensurationpoint3d" or "esrimensurationdistanceandangle3d") &&
             !string.Equals(geometryType, "esriGeometryPoint", StringComparison.OrdinalIgnoreCase))
         {
             error = "Point mensuration operations require geometryType=esriGeometryPoint.";
             return false;
         }
 
-        if ((normalizedOperation is "esrimensurationareaandperimeter" or "esrimensurationareaandperimeter3d" or
-             "esrimensurationcentroid" or "esrimensurationcentroid3d") &&
+        if ((string.Equals(normalizedOperation, OperationAreaAndPerimeter, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(normalizedOperation, OperationCentroid, StringComparison.OrdinalIgnoreCase) ||
+             normalizedOperation is "esrimensurationareaandperimeter3d" or "esrimensurationcentroid3d") &&
             string.Equals(geometryType, "esriGeometryPoint", StringComparison.OrdinalIgnoreCase))
         {
             error = "Area, perimeter, and centroid mensuration require polygon or envelope geometry.";

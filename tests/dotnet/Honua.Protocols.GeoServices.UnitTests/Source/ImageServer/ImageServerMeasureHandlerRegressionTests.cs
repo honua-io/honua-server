@@ -37,7 +37,7 @@ public sealed class ImageServerMeasureHandlerRegressionTests
         var context = CreateMeasureContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
-            ["measureOperation"] = "esriMensurationAreaAndPerimeter",
+            ["measureOperation"] = ImageServerMeasureHandler.OperationAreaAndPerimeter,
             ["geometryType"] = "esriGeometryPolygon",
             ["fromGeometry"] = fromGeometry,
         };
@@ -64,8 +64,8 @@ public sealed class ImageServerMeasureHandlerRegressionTests
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
             ["measureOperation"] = geometryType == "esriGeometryPoint"
-                ? "esriMensurationPoint"
-                : "esriMensurationAreaAndPerimeter",
+                ? ImageServerMeasureHandler.OperationPoint
+                : ImageServerMeasureHandler.OperationAreaAndPerimeter,
             ["geometryType"] = geometryType,
             ["fromGeometry"] = fromGeometry,
         };
@@ -88,7 +88,7 @@ public sealed class ImageServerMeasureHandlerRegressionTests
         var context = CreateMeasureContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
-            ["measureOperation"] = "esriMensurationCentroid",
+            ["measureOperation"] = ImageServerMeasureHandler.OperationCentroid,
             ["geometryType"] = "esriGeometryPolygon",
             ["fromGeometry"] = """
             {
@@ -120,7 +120,7 @@ public sealed class ImageServerMeasureHandlerRegressionTests
         var context = CreateMeasureContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
-            ["measureOperation"] = "esriMensurationCentroid",
+            ["measureOperation"] = ImageServerMeasureHandler.OperationCentroid,
             ["geometryType"] = "esriGeometryPolygon",
             ["fromGeometry"] = """
             {
@@ -160,7 +160,7 @@ public sealed class ImageServerMeasureHandlerRegressionTests
         var context = CreateMeasureContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
-            ["measureOperation"] = "esriMensurationDistanceAndAngle",
+            ["measureOperation"] = ImageServerMeasureHandler.OperationDistanceAndAngle,
             ["geometryType"] = "esriGeometryPoint",
             ["fromGeometry"] = fromGeometry,
             ["toGeometry"] = toGeometry,
@@ -189,7 +189,7 @@ public sealed class ImageServerMeasureHandlerRegressionTests
         var context = CreateMeasureContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
-            ["measureOperation"] = "esriMensurationHeightFromBaseAndTopShadow",
+            ["measureOperation"] = ImageServerMeasureHandler.OperationHeightFromBaseAndTopShadow,
             ["geometryType"] = "esriGeometryPoint",
             ["fromGeometry"] = """{"x":500000,"y":4000000,"spatialReference":{"wkid":32618}}""",
             ["toGeometry"] = """{"x":-74.0,"y":40.7,"spatialReference":{"wkid":4326}}""",
@@ -221,7 +221,7 @@ public sealed class ImageServerMeasureHandlerRegressionTests
         var context = CreateMeasureContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
-            ["measureOperation"] = "esriMensurationDistanceAndAngle",
+            ["measureOperation"] = ImageServerMeasureHandler.OperationDistanceAndAngle,
             ["geometryType"] = "esriGeometryPoint",
             ["fromGeometry"] = """{"x":500000,"y":4000000,"spatialReference":{"wkid":32618}}""",
             ["toGeometry"] = """{"x":500100,"y":4000000,"spatialReference":{"wkid":32618}}""",
@@ -247,7 +247,7 @@ public sealed class ImageServerMeasureHandlerRegressionTests
         var context = CreateMeasureContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
-            ["measureOperation"] = "esriMensurationAreaAndPerimeter",
+            ["measureOperation"] = ImageServerMeasureHandler.OperationAreaAndPerimeter,
             ["geometryType"] = "esriGeometryPolygon",
             ["fromGeometry"] = """
             {

@@ -258,13 +258,21 @@ internal static class ImageServerMeasureGeometryParser
     }
 
     private static string? NormalizeGeometryType(string value)
-        => value.ToLowerInvariant() switch
+    {
+        if (string.Equals(value, "esriGeometryPoint", StringComparison.OrdinalIgnoreCase))
         {
-            "esrigeometrypoint" => "esriGeometryPoint",
-            "esrigeometrypolygon" => "esriGeometryPolygon",
-            "esrigeometryenvelope" => "esriGeometryEnvelope",
-            _ => null
-        };
+            return "esriGeometryPoint";
+        }
+
+        if (string.Equals(value, "esriGeometryPolygon", StringComparison.OrdinalIgnoreCase))
+        {
+            return "esriGeometryPolygon";
+        }
+
+        return string.Equals(value, "esriGeometryEnvelope", StringComparison.OrdinalIgnoreCase)
+            ? "esriGeometryEnvelope"
+            : null;
+    }
 
     private static double? ReadFiniteJsonDouble(JsonElement element, string propertyName)
         => element.TryGetProperty(propertyName, out var property) &&
