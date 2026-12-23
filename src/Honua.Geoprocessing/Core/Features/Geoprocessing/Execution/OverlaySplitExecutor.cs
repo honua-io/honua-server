@@ -32,7 +32,7 @@ internal sealed class OverlaySplitExecutor(
             var splitLayer = await OverlayExecutorSupport.ReadLayerAsync(
                 inputs, "split", opts.MaxArtifactBytes, opts.OutputRootDirectory, context, cancellationToken).ConfigureAwait(false);
             OverlayExecutorSupport.AlignToInputSrid(splitLayer, source);
-            return SplitByFeatures(new SplitRequest(source, splitLayer, splitField), cancellationToken);
+            return SplitByFeatures(new SplitRequest(source, splitLayer, splitField), budget: null, cancellationToken);
         }
 
         if (string.IsNullOrWhiteSpace(splitField))
@@ -46,9 +46,10 @@ internal sealed class OverlaySplitExecutor(
 
     internal static List<IFeature> SplitByFeatures(
         SplitRequest request,
+        SpatialCandidateBudget? budget,
         CancellationToken cancellationToken)
     {
-        var budget = request.Budget ?? new SpatialCandidateBudget(HandledProcessId);
+        budget ??= new SpatialCandidateBudget(HandledProcessId);
         var sourceIndex = SpatialCandidateBudget.BuildIndexedOrdinals(request.Source, cancellationToken);
         var output = new List<IFeature>();
         for (var zoneIndex = 0; zoneIndex < request.SplitLayer.Count; zoneIndex++)
@@ -63,7 +64,8 @@ internal sealed class OverlaySplitExecutor(
             var zoneKey = ResolveZoneKey(zone, request.SplitField, zoneIndex);
             var candidateIndices = sourceIndex.Query(zoneGeometry.EnvelopeInternal);
             budget.ChargeCandidates(candidateIndices.Count);
-            AppendZoneSplits(output, new ZoneSplitContext(request.Source, zoneGeometry, zoneKey), candidateIndices, cancellationToken);
+            var context = new ZoneSplitContext(zoneGeometry, zoneKey, new ZoneSplitTarget(request.Source, candidateIndices));
+            AppendZoneSplits(output, context, cancellationToken);
         }
 
         return output;
@@ -72,13 +74,12 @@ internal sealed class OverlaySplitExecutor(
     private static void AppendZoneSplits(
         List<IFeature> output,
         ZoneSplitContext context,
-        IList<int> candidateIndices,
         CancellationToken cancellationToken)
     {
-        foreach (var sourceIndexOrdinal in candidateIndices.Order())
+        foreach (var sourceIndexOrdinal in context.Target.CandidateIndices.Order())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var feature = context.Source[sourceIndexOrdinal];
+            var feature = context.Target.Source[sourceIndexOrdinal];
             var geometry = feature.Geometry;
             if (geometry is null || geometry.IsEmpty || !geometry.Intersects(context.ZoneGeometry))
             {
@@ -100,13 +101,14 @@ internal sealed class OverlaySplitExecutor(
     internal sealed record SplitRequest(
         FeatureCollection Source,
         FeatureCollection SplitLayer,
-        string SplitField,
-        SpatialCandidateBudget? Budget = null);
+        string SplitField);
+
+    private sealed record ZoneSplitTarget(FeatureCollection Source, IList<int> CandidateIndices);
 
     private sealed record ZoneSplitContext(
-        FeatureCollection Source,
         NetTopologySuite.Geometries.Geometry ZoneGeometry,
-        string ZoneKey);
+        string ZoneKey,
+        ZoneSplitTarget Target);
 
     private static List<IFeature> SplitByField(
         FeatureCollection source,

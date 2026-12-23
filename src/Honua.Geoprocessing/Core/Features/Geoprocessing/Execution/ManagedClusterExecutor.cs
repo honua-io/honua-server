@@ -114,7 +114,7 @@ internal sealed class ManagedClusterExecutor(
         var index = BuildIndex(points, cancellationToken);
         var budget = new SpatialCandidateBudget(HandledProcessId);
 
-        var query = new NeighborQueryContext(index, points, eps, budget);
+        var query = new NeighborQueryContext(new PointIndex(index, points), eps, budget);
         var queue = new Queue<int>();
         var nextClusterId = 0;
         for (var i = 0; i < points.Count; i++)
@@ -293,15 +293,16 @@ internal sealed class ManagedClusterExecutor(
         int origin,
         CancellationToken cancellationToken = default)
     {
-        var envelope = EnvelopeAround(context.Points[origin], context.Eps);
-        var candidates = context.Index.Query(envelope);
+        var points = context.Indexed.Points;
+        var envelope = EnvelopeAround(points[origin], context.Eps);
+        var candidates = context.Indexed.Index.Query(envelope);
         var neighbors = new List<int>(candidates.Count);
         foreach (var candidate in candidates)
         {
             cancellationToken.ThrowIfCancellationRequested();
             context.Budget?.ChargeCandidate();
-            var dx = context.Points[candidate].X - context.Points[origin].X;
-            var dy = context.Points[candidate].Y - context.Points[origin].Y;
+            var dx = points[candidate].X - points[origin].X;
+            var dy = points[candidate].Y - points[origin].Y;
             if (ManagedDistance.IsWithin(dx, dy, context.Eps))
             {
                 neighbors.Add(candidate);
@@ -311,9 +312,10 @@ internal sealed class ManagedClusterExecutor(
         return neighbors;
     }
 
+    internal sealed record PointIndex(STRtree<int> Index, List<MaterializedPoint> Points);
+
     internal sealed record NeighborQueryContext(
-        STRtree<int> Index,
-        List<MaterializedPoint> Points,
+        PointIndex Indexed,
         double Eps,
         SpatialCandidateBudget? Budget = null);
 

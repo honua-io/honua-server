@@ -40,7 +40,7 @@ internal sealed class ManagedSpatialJoinExecutor(
         var index = BuildIndex(joinFeatures, cancellationToken);
         var budget = new SpatialCandidateBudget(HandledProcessId);
 
-        var summarize = new SummarizeContext(index, predicate, stats, budget);
+        var summarize = new SummarizeContext(new JoinIndex(index, budget), predicate, stats);
         var output = new List<IFeature>(source.Count);
         foreach (var target in source)
         {
@@ -88,10 +88,10 @@ internal sealed class ManagedSpatialJoinExecutor(
         var geometry = target.Geometry;
         if (geometry is not null && !geometry.IsEmpty)
         {
-            foreach (var candidate in context.Index.Query(geometry.EnvelopeInternal))
+            foreach (var candidate in context.Indexed.Index.Query(geometry.EnvelopeInternal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                context.Budget?.ChargeCandidate();
+                context.Indexed.Budget?.ChargeCandidate();
                 if (!Matches(candidate.Geometry, geometry, context.Predicate))
                 {
                     continue;
@@ -198,11 +198,12 @@ internal sealed class ManagedSpatialJoinExecutor(
         _ => field,
     };
 
+    internal sealed record JoinIndex(STRtree<IFeature> Index, SpatialCandidateBudget? Budget = null);
+
     internal sealed record SummarizeContext(
-        STRtree<IFeature> Index,
+        JoinIndex Indexed,
         SpatialJoinPredicate Predicate,
-        IReadOnlyList<StatSpec> Stats,
-        SpatialCandidateBudget? Budget = null);
+        IReadOnlyList<StatSpec> Stats);
 
     internal enum StatKind
     {

@@ -68,7 +68,10 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         var budget = new SpatialCandidateBudget(ManagedClusterExecutor.HandledProcessId, limit: 1);
 
         var neighbors = ManagedClusterExecutor.QueryNeighbors(
-            new ManagedClusterExecutor.NeighborQueryContext(index, points, Eps: 10, budget),
+            new ManagedClusterExecutor.NeighborQueryContext(
+                new ManagedClusterExecutor.PointIndex(index, points),
+                Eps: 10,
+                budget),
             origin: 0);
 
         neighbors.Should().ContainSingle().Which.Should().Be(0);
@@ -84,7 +87,10 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
 
         var budget = new SpatialCandidateBudget(ManagedClusterExecutor.HandledProcessId, limit: 2);
         var actBudget = () => ManagedClusterExecutor.QueryNeighbors(
-            new ManagedClusterExecutor.NeighborQueryContext(index, points, Eps: 10, budget),
+            new ManagedClusterExecutor.NeighborQueryContext(
+                new ManagedClusterExecutor.PointIndex(index, points),
+                Eps: 10,
+                budget),
             origin: 0);
         actBudget.Should().Throw<TransformInputException>()
             .WithMessage($"*{ManagedClusterExecutor.HandledProcessId}*candidate budget*");
@@ -92,7 +98,9 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         var actCancel = () => ManagedClusterExecutor.QueryNeighbors(
-            new ManagedClusterExecutor.NeighborQueryContext(index, points, Eps: 10),
+            new ManagedClusterExecutor.NeighborQueryContext(
+                new ManagedClusterExecutor.PointIndex(index, points),
+                Eps: 10),
             origin: 0,
             cancellationToken: cts.Token);
         actCancel.Should().Throw<OperationCanceledException>();
@@ -110,7 +118,10 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         var budget = new SpatialCandidateBudget(ManagedSpatialJoinExecutor.HandledProcessId, limit: 2);
         var actBudget = () => ManagedSpatialJoinExecutor.Summarize(
             target,
-            new ManagedSpatialJoinExecutor.SummarizeContext(index, SpatialJoinPredicate.Intersects, [], budget));
+            new ManagedSpatialJoinExecutor.SummarizeContext(
+                new ManagedSpatialJoinExecutor.JoinIndex(index, budget),
+                SpatialJoinPredicate.Intersects,
+                []));
         actBudget.Should().Throw<TransformInputException>()
             .WithMessage($"*{ManagedSpatialJoinExecutor.HandledProcessId}*candidate budget*");
 
@@ -118,7 +129,10 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         cts.Cancel();
         var actCancel = () => ManagedSpatialJoinExecutor.Summarize(
             target,
-            new ManagedSpatialJoinExecutor.SummarizeContext(index, SpatialJoinPredicate.Intersects, []),
+            new ManagedSpatialJoinExecutor.SummarizeContext(
+                new ManagedSpatialJoinExecutor.JoinIndex(index),
+                SpatialJoinPredicate.Intersects,
+                []),
             cancellationToken: cts.Token);
         actCancel.Should().Throw<OperationCanceledException>();
     }
@@ -185,7 +199,8 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         var budget = new SpatialCandidateBudget(OverlaySplitExecutor.HandledProcessId, limit: 2);
 
         var actBudget = () => OverlaySplitExecutor.SplitByFeatures(
-            new OverlaySplitExecutor.SplitRequest(source, split, "zone", budget),
+            new OverlaySplitExecutor.SplitRequest(source, split, "zone"),
+            budget,
             CancellationToken.None);
         actBudget.Should().Throw<TransformInputException>()
             .WithMessage($"*{OverlaySplitExecutor.HandledProcessId}*candidate budget*");
@@ -194,6 +209,7 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
         cts.Cancel();
         var actCancel = () => OverlaySplitExecutor.SplitByFeatures(
             new OverlaySplitExecutor.SplitRequest(source, split, "zone"),
+            budget: null,
             cts.Token);
         actCancel.Should().Throw<OperationCanceledException>();
     }
@@ -210,11 +226,8 @@ public sealed class SpatialExecutorBudgetTests : ManagedExecutorTestBase
 
         var split = new FeatureCollection { Feature(Box(-1, -1, 11), ("zone", "all")) };
         var output = OverlaySplitExecutor.SplitByFeatures(
-            new OverlaySplitExecutor.SplitRequest(
-                source,
-                split,
-                "zone",
-                new SpatialCandidateBudget(OverlaySplitExecutor.HandledProcessId, limit: expectedIds.Length)),
+            new OverlaySplitExecutor.SplitRequest(source, split, "zone"),
+            new SpatialCandidateBudget(OverlaySplitExecutor.HandledProcessId, limit: expectedIds.Length),
             CancellationToken.None);
 
         output.Select(f => f.Attributes.GetOptionalValue("id")).Should().Equal(expectedIds.Cast<object>());
