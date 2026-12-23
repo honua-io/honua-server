@@ -2151,7 +2151,8 @@ async Task RunPostGisPreflightCheckAsync()
 
     var errorMessage = result.ErrorMessage ?? "Database compatibility check failed.";
 
-    if (failOnDatabaseStartupFailure)
+    if (failOnDatabaseStartupFailure
+        || result.Error is Honua.Core.Features.Infrastructure.Domain.DatabaseUpgradeNotSupportedException)
     {
         Honua.Infrastructure.Logging.Log.PostGisPreflightCheckFailedCritical(
             app.Logger,

@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Server.Hosting;
+using Honua.Server.Hosting.MigrateOnly;
 using Honua.Server.Startup;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -35,10 +36,12 @@ public sealed class SchemaFloorRefusalExitTests
         [OlderJournalScript, ServerCoreSchemaMigrations.Manifest.UpgradeFloor!.Migration];
 
     [IntegrationTheory]
-    [InlineData("false")]
-    [InlineData("true")]
+    [InlineData("Production", "false")]
+    [InlineData("Production", "true")]
+    [InlineData("Development", "true")]
     [Operation(Operations.ContractTesting)]
-    public async Task Startup_DatabaseOlderThanTheUpgradeFloor_RefusesTheUpgradeBeforeCheckingItsKeys(string skipMigrations)
+    public async Task Startup_DatabaseOlderThanTheUpgradeFloor_RefusesTheUpgradeBeforeCheckingItsKeys(
+        string environment, string skipMigrations)
     {
         await using var container = CreateDatabaseContainer();
         await container.StartAsync();
@@ -46,6 +49,7 @@ public sealed class SchemaFloorRefusalExitTests
         await SeedUnmatchedRasterBaselineAsync(connectionString, [OlderJournalScript]);
         var start = RefusedBootRun.ProductionServer(connectionString, InheritedKeysToRemove);
         RefusedBootRun.ConfigureManagedKeys(start);
+        start.Environment["ASPNETCORE_ENVIRONMENT"] = environment;
         start.Environment["HONUA_SKIP_MIGRATIONS"] = skipMigrations;
         start.Environment["HONUA_ADMIN_PASSWORD"] = "SchemaFloor-Refusal-1a";
 
@@ -56,6 +60,26 @@ public sealed class SchemaFloorRefusalExitTests
         run.Output.Should().Contain(DatabaseUpgradeNotSupportedException.ErrorCode);
         run.Output.Should().NotContain("Managed-key startup validation", "an older database holds keys this release cannot read");
         run.Output.Should().NotContain("Now listening on:", "a refused boot must never start serving");
+        await AssertJournalUnchangedAsync(connectionString, [OlderJournalScript]);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ContractTesting)]
+    public async Task MigrateOnly_DatabaseOlderThanTheUpgradeFloor_ReportsAnIncompatibleDatabase()
+    {
+        await using var container = CreateDatabaseContainer();
+        await container.StartAsync();
+        var connectionString = container.GetConnectionString();
+        await SeedUnmatchedRasterBaselineAsync(connectionString, [OlderJournalScript]);
+        var start = RefusedBootRun.ProductionServer(connectionString, InheritedKeysToRemove);
+        RefusedBootRun.ConfigureManagedKeys(start);
+        start.Environment["HONUA_MIGRATE_ONLY"] = "true";
+
+        var run = await RefusedBootRun.RunAsync(start, TimeSpan.FromMinutes(4));
+
+        run.ExitCode.Should().Be(MigrateOnlyOutcome.DatabaseIncompatible.ExitCode, run.Tail);
+        run.Output.Should().Contain("database-incompatible").And.Contain(DatabaseUpgradeNotSupportedException.ErrorCode);
+        run.Output.Should().NotContain("PostGIS preflight failed", "the extension is not what is wrong");
         await AssertJournalUnchangedAsync(connectionString, [OlderJournalScript]);
     }
 

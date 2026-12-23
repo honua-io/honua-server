@@ -19,7 +19,7 @@ That covers one release back. It does not cover going back more than one release
 
 ### Releases that cannot be upgraded
 
-A newer server refuses a database last written by 2026.1-rc.2 or earlier. It stops before it changes anything, whether it starts normally or in migrate-only mode, and migrate-only mode exits with code `4`. The error is `schema_upgrade_unsupported`. A development build older than 2026.1-rc.3 is refused in the same way. The database is unchanged, so the release that created it still runs on it.
+A newer server refuses a database last written by 2026.1-rc.2 or earlier. It stops before it changes anything, whether it starts normally or in migrate-only mode, and migrate-only mode exits with code `4`. The error is `schema_upgrade_unsupported`. A database last written by a development build from before migration `287_CreateMigrationFeatureCopies.sql` is refused in the same way. The database is unchanged, so the release that created it still runs on it.
 
 There is no migration tool and no supported way to convert such a database. To move to a current release:
 
@@ -322,7 +322,7 @@ Standard output carries one JSON line; logs go to standard error. The summary (`
 | `0` | `completed` | The journal is current. Start or roll the serving replicas. |
 | `2` | `invalid-configuration` | Fix the configuration or launch mode reported in the summary. Check the PostgreSQL connection, managed wrapping-key settings and key access. |
 | `3` | `database-unavailable` | The database refused, timed out or ran out of connection slots. Retry once it is reachable. |
-| `4` | `database-incompatible` | PostGIS is missing or unsupported. Install or upgrade the extension. |
+| `4` | `database-incompatible` | PostGIS is missing or unsupported: install or upgrade the extension. With `schema_upgrade_unsupported`, the database is too old to upgrade: see [Releases that cannot be upgraded](#releases-that-cannot-be-upgraded). |
 | `5` | `contract-approval-required` | Review the scripts in `pendingScripts`, then re-run with `HONUA_APPROVE_CONTRACT_MIGRATIONS=<contractApproval.nonce>`. Unset it afterwards. |
 | `6` | `unannotated-contract-migration` | A contract-phase script lacks its compatibility review. Do not override `Enforce` to get past it; use an image whose scripts are reviewed. |
 | `7` | `backup-failed` | The backup command failed, so nothing was applied. Fix the backup and re-run. |

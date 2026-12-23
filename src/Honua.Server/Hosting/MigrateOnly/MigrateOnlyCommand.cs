@@ -203,7 +203,9 @@ internal static class MigrateOnlyCommand
         if (!compatibility.IsCompatible)
         {
             summary.Finish(MigrateOnlyOutcome.DatabaseIncompatible,
-                "PostGIS preflight failed: " + (compatibility.ErrorMessage ?? "the database is not compatible."));
+                compatibility.Error is DatabaseUpgradeNotSupportedException refusal
+                    ? refusal.Message
+                    : "PostGIS preflight failed: " + (compatibility.ErrorMessage ?? "the database is not compatible."));
             return;
         }
 
