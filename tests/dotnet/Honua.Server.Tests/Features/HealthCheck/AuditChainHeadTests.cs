@@ -317,6 +317,19 @@ public sealed class AuditChainHeadTests
         report.Verified.Should().BeFalse();
         report.FirstBrokenAuditId.Should().Be(2);
         report.FailureReason.Should().Contain("no chain_seq");
+        report.FailureReason.Should().Contain("AuditLog:ChainVerification:Key");
+    }
+
+    [Fact]
+    public void KeyedUnnumberedRow_AfterKeyedNumberedRow_DuringRollingUpdate_Verifies()
+    {
+        var numbered = ToLink(1, Input(previous: null) with { ChainSequence = 1 }, KeyedHash);
+        var unnumbered = ToLink(2, Input(numbered.EntryHash), KeyedHash);
+
+        var report = Walk(new AuditChainVerificationContext(), numbered, unnumbered);
+
+        report.Verified.Should().BeTrue(report.FailureReason);
+        report.Head.Should().Be(new AuditChainHead(1, 2, unnumbered.EntryHash!));
     }
 
     [Fact]

@@ -243,6 +243,7 @@ public sealed class VerticalSliceIsolationTests
         var observed = new HashSet<string>(StringComparer.Ordinal);
         AccumulateSubAreaNames(infraServerPath, observed);
         AccumulateSubAreaNames(infraHostingPath, observed);
+        observed.Should().NotBeEmpty("Infrastructure sub-area scan must discover at least one directory");
 
         var stowaways = observed
             .Where(name => !_infrastructureAllowedSubAreas.Contains(name))
@@ -283,6 +284,8 @@ public sealed class VerticalSliceIsolationTests
             .Select(dir => new DirectoryInfo(dir).Name)
             .ToArray();
 
+        var checkedDirectories = 0;
+
         // Verify each feature has proper structure
         foreach (var featureDir in featureDirectories)
         {
@@ -294,6 +297,8 @@ public sealed class VerticalSliceIsolationTests
                 featureDir.Equals("Protocols", StringComparison.OrdinalIgnoreCase) ||
                 featureDir.Equals("Mobile", StringComparison.OrdinalIgnoreCase))
                 continue;
+
+            checkedDirectories++;
 
             // Each feature should have at least one of these files to be considered a proper vertical slice
             var expectedFiles = new[]
@@ -321,6 +326,8 @@ public sealed class VerticalSliceIsolationTests
                 $"Feature '{featureDir}' should follow vertical slice pattern with endpoints and/or handlers. " +
                 $"Expected to find files like {string.Join(", ", expectedFiles)} in {featurePath}");
         }
+
+        checkedDirectories.Should().BeGreaterThan(0, "vertical slice structure scan must inspect at least one feature directory");
     }
 
     [ArchitectureTest]
@@ -391,6 +398,7 @@ public sealed class VerticalSliceIsolationTests
             .Where(type => type.Namespace?.Contains("Features") == true)
             .Where(type => !string.IsNullOrEmpty(type.Namespace))
             .ToArray();
+        typesInFeatures.Should().NotBeEmpty("Honua.Server must contain feature types to validate");
 
         foreach (var type in typesInFeatures)
         {

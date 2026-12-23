@@ -26,6 +26,7 @@ public sealed class InfrastructureMisfileRatchetTests
         var serverAssembly = ArchitectureTestHelpers.ServerAssembly;
 
         var allTypes = ArchitectureTestHelpers.GetTypesSafely(serverAssembly).ToList();
+        allTypes.Should().NotBeEmpty("Honua.Server must yield types to validate");
 
         foreach (var bannedNamespace in RelocatedInfrastructureSubAreas)
         {

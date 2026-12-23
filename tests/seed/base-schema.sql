@@ -1,5 +1,5 @@
 -- Shared seed data for CI integration tests.
--- Used by: js-integration-tests, mcp-certification, mcp-llm-smoke.
+-- Used by: js-integration-tests, mcp-certification.
 -- Idempotent: safe to re-run (ON CONFLICT / NOT EXISTS guards).
 --
 -- Apply this only to a database the server has already migrated: the server owns every

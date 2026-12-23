@@ -21,11 +21,6 @@ inputs:
     required: false
     default: 'trunk'
 
-  smoke-only:
-    description: Skip heavy setup unless the selected SDK provides test:llm-smoke
-    required: false
-    default: 'false'
-
 outputs:
   cert-available:
     description: 'true when test:certification exists in the SDK'
@@ -33,9 +28,6 @@ outputs:
   cert-artifact-available:
     description: 'true when test:certification:artifact exists in the SDK'
     value: ${{ steps.check-scripts.outputs.artifact }}
-  smoke-available:
-    description: 'true when test:llm-smoke exists in the SDK'
-    value: ${{ steps.check-scripts.outputs.smoke }}
 
 runs:
   using: 'composite'
@@ -61,7 +53,6 @@ runs:
         if [ ! -f "$PKG" ]; then
           echo "cert=false"    >> "$GITHUB_OUTPUT"
           echo "artifact=false" >> "$GITHUB_OUTPUT"
-          echo "smoke=false"   >> "$GITHUB_OUTPUT"
           echo "::warning::honua-sdk-js/mcp/package.json not found — all MCP tests skipped"
           exit 0
         fi
@@ -71,30 +62,27 @@ runs:
         jq -e '.scripts["test:certification:artifact"]' "$PKG" > /dev/null 2>&1 \
           && echo "artifact=true" >> "$GITHUB_OUTPUT" \
           || echo "artifact=false" >> "$GITHUB_OUTPUT"
-        jq -e '.scripts["test:llm-smoke"]' "$PKG" > /dev/null 2>&1 \
-          && echo "smoke=true" >> "$GITHUB_OUTPUT" \
-          || echo "smoke=false" >> "$GITHUB_OUTPUT"
 
     - name: Setup Python
-      if: steps.check-scripts.outputs.smoke == 'true' || (inputs.smoke-only != 'true' && steps.check-scripts.outputs.cert == 'true')
+      if: steps.check-scripts.outputs.cert == 'true'
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: ${{ inputs.python-version }}
 
     - name: Install pyyaml
-      if: steps.check-scripts.outputs.smoke == 'true' || (inputs.smoke-only != 'true' && steps.check-scripts.outputs.cert == 'true')
+      if: steps.check-scripts.outputs.cert == 'true'
       shell: bash
       run: python -m pip install 'pyyaml>=6,<7'
 
     - name: Setup Honua Server
-      if: steps.check-scripts.outputs.smoke == 'true' || (inputs.smoke-only != 'true' && steps.check-scripts.outputs.cert == 'true')
+      if: steps.check-scripts.outputs.cert == 'true'
       uses: ./.github/actions/setup-honua-server
       with:
         dotnet-version: ${{ inputs.dotnet-version }}
         post-seed-yaml: tests/seed/mcp.yaml
 
     - name: Setup Node.js
-      if: steps.check-scripts.outputs.smoke == 'true' || (inputs.smoke-only != 'true' && steps.check-scripts.outputs.cert == 'true')
+      if: steps.check-scripts.outputs.cert == 'true'
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ inputs.node-version }}
@@ -102,7 +90,7 @@ runs:
         cache-dependency-path: honua-sdk-js/mcp/package-lock.json
 
     - name: Build the selected SDK source for the MCP file peer
-      if: steps.check-scripts.outputs.smoke == 'true' || (inputs.smoke-only != 'true' && steps.check-scripts.outputs.cert == 'true')
+      if: steps.check-scripts.outputs.cert == 'true'
       shell: bash
       working-directory: honua-sdk-js
       env:
@@ -114,7 +102,7 @@ runs:
         npm run build
 
     - name: Install MCP test dependencies
-      if: steps.check-scripts.outputs.smoke == 'true' || (inputs.smoke-only != 'true' && steps.check-scripts.outputs.cert == 'true')
+      if: steps.check-scripts.outputs.cert == 'true'
       shell: bash
       run: npm ci
       working-directory: honua-sdk-js/mcp

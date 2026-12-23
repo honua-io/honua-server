@@ -1288,7 +1288,7 @@ internal sealed partial class FeatureServerQueryHandler(
 
             return StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter);
         }
-        catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
+        catch (ResourceAccessDeniedException ex)
         {
             RecordQueryFailure(new(serviceId, layerId, featureActivity), ex);
             if (context.Response.HasStarted)
@@ -1298,7 +1298,7 @@ internal sealed partial class FeatureServerQueryHandler(
 
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (ResourceAccessDeniedException ex)
+        catch (Exception ex) when (ExceptionMapper.IsDataException(ex))
         {
             RecordQueryFailure(new(serviceId, layerId, featureActivity), ex);
             if (context.Response.HasStarted)

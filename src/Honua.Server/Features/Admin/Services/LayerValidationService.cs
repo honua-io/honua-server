@@ -402,15 +402,16 @@ internal sealed class LayerValidationService(
                 continue;
             }
 
-            if (FindColumn(input.Table, field.Name) != null)
+            var sourceColumn = string.IsNullOrWhiteSpace(field.SourceColumn) ? field.Name : field.SourceColumn;
+            if (FindColumn(input.Table, sourceColumn) != null)
             {
-                checks.Add(Pass("declared-field", $"Declared field '{field.Name}' exists.", field.Name, field.Name));
+                checks.Add(Pass("declared-field", $"Declared field '{field.Name}' exists.", sourceColumn, sourceColumn));
                 continue;
             }
 
             checks.Add(hasAttributesColumn
-                ? Pass("declared-field", $"Declared field '{field.Name}' is stored in '{input.Mapping.AttributesColumn}'.", field.Name, input.Mapping.AttributesColumn)
-                : Error("declared-field", $"Declared field '{field.Name}' is missing from the storage table.", field.Name, null));
+                ? Pass("declared-field", $"Declared field '{field.Name}' is stored in '{input.Mapping.AttributesColumn}'.", sourceColumn, input.Mapping.AttributesColumn)
+                : Error("declared-field", $"Declared field '{field.Name}' is missing from the storage table.", sourceColumn, null));
         }
     }
 

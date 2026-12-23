@@ -4,6 +4,7 @@
 using System;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -11,7 +12,9 @@ namespace Honua.Analyzers;
 
 internal static class RefusedLayerBroadCatchAnalysis
 {
-    private const string MapsAttributeName = "MapsResourceAccessDenied";
+    private static readonly SymbolDisplayFormat FullTypeNameFormat = new(
+        globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces);
 
     public static void AnalyzeCatchClause(SyntaxNodeAnalysisContext context)
     {
@@ -40,6 +43,62 @@ internal static class RefusedLayerBroadCatchAnalysis
                 memberName));
     }
 
+    internal static bool IsErrorReturnExpression(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
+    {
+        var type = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
+        if (IsErrorResponseType(type))
+        {
+            return true;
+        }
+
+        if (expression is not InvocationExpressionSyntax invocation)
+        {
+            return false;
+        }
+
+        var receiverName = RefusedLayerSyntaxHelpers.GetReceiverTypeOrIdentifierName(invocation);
+        var methodName = RefusedLayerSyntaxHelpers.GetInvokedMethodName(invocation);
+        return string.Equals(receiverName, "Results", StringComparison.Ordinal)
+            || string.Equals(receiverName, "TypedResults", StringComparison.Ordinal)
+            || string.Equals(methodName, "CreateErrorResponse", StringComparison.Ordinal)
+            || string.Equals(methodName, "CreateInternalServerError", StringComparison.Ordinal);
+    }
+
+    internal static bool IsRpcExceptionExpression(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
+    {
+        var type = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
+        while (type is not null)
+        {
+            if (string.Equals(type.ToDisplayString(FullTypeNameFormat), "Grpc.Core.RpcException", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            type = type.BaseType;
+        }
+
+        return false;
+    }
+
+    internal static bool IsStatusCodeWrite(AssignmentExpressionSyntax assignment, SyntaxNodeAnalysisContext context)
+    {
+        if (assignment.Left is not MemberAccessExpressionSyntax memberAccess
+            || !string.Equals(memberAccess.Name.Identifier.Text, "StatusCode", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var receiverType = context.SemanticModel.GetTypeInfo(memberAccess.Expression, context.CancellationToken).Type;
+        if (string.Equals(receiverType?.ToDisplayString(), "Microsoft.AspNetCore.Http.HttpResponse", StringComparison.Ordinal)
+            || string.Equals(receiverType?.Name, "HttpResponse", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return memberAccess.Expression is MemberAccessExpressionSyntax inner
+            && string.Equals(inner.Name.Identifier.Text, "Response", StringComparison.Ordinal);
+    }
+
     private static bool ShouldReportBroadCatch(in CatchAnalysisScope scope)
     {
         if (!IsBroadExceptionCatch(scope.CatchClause, scope.Context))
@@ -60,7 +119,7 @@ internal static class RefusedLayerBroadCatchAnalysis
         }
 
         if (!ReturnsErrorResponse(scope.CatchClause, scope.Context)
-            || DelegatesToCanonicalMapper(scope.CatchClause, scope.Context))
+            || RefusedLayerMapperPropagationAnalysis.DelegatesToCanonicalMapper(scope.CatchClause, scope.Context))
         {
             return false;
         }
@@ -124,30 +183,15 @@ internal static class RefusedLayerBroadCatchAnalysis
             {
                 return true;
             }
+
+            if (node is InvocationExpressionSyntax call
+                && RefusedLayerMapperPropagationAnalysis.IsIResultExecuteAsync(call, context))
+            {
+                return true;
+            }
         }
 
         return false;
-    }
-
-    private static bool IsErrorReturnExpression(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
-    {
-        var type = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
-        if (IsErrorResponseType(type))
-        {
-            return true;
-        }
-
-        if (expression is not InvocationExpressionSyntax invocation)
-        {
-            return false;
-        }
-
-        var receiverName = RefusedLayerSyntaxHelpers.GetReceiverTypeOrIdentifierName(invocation);
-        var methodName = RefusedLayerSyntaxHelpers.GetInvokedMethodName(invocation);
-        return string.Equals(receiverName, "Results", StringComparison.Ordinal)
-            || string.Equals(receiverName, "TypedResults", StringComparison.Ordinal)
-            || string.Equals(methodName, "CreateErrorResponse", StringComparison.Ordinal)
-            || string.Equals(methodName, "CreateInternalServerError", StringComparison.Ordinal);
     }
 
     private static bool IsErrorResponseType(ITypeSymbol? type)
@@ -166,107 +210,6 @@ internal static class RefusedLayerBroadCatchAnalysis
         => string.Equals(type.ToDisplayString(), "Microsoft.AspNetCore.Http.IResult", StringComparison.Ordinal)
             || string.Equals(type.Name, "IResult", StringComparison.Ordinal)
             || string.Equals(type.Name, "ODataBatchResponseItem", StringComparison.Ordinal);
-
-    private static bool IsRpcExceptionExpression(ExpressionSyntax expression, SyntaxNodeAnalysisContext context)
-    {
-        var type = context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type;
-        while (type is not null)
-        {
-            if (string.Equals(type.Name, "RpcException", StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            type = type.BaseType;
-        }
-
-        return false;
-    }
-
-    private static bool IsStatusCodeWrite(AssignmentExpressionSyntax assignment, SyntaxNodeAnalysisContext context)
-    {
-        if (assignment.Left is not MemberAccessExpressionSyntax memberAccess
-            || !string.Equals(memberAccess.Name.Identifier.Text, "StatusCode", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var receiverType = context.SemanticModel.GetTypeInfo(memberAccess.Expression, context.CancellationToken).Type;
-        if (string.Equals(receiverType?.ToDisplayString(), "Microsoft.AspNetCore.Http.HttpResponse", StringComparison.Ordinal)
-            || string.Equals(receiverType?.Name, "HttpResponse", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        return memberAccess.Expression is MemberAccessExpressionSyntax inner
-            && string.Equals(inner.Name.Identifier.Text, "Response", StringComparison.Ordinal);
-    }
-
-    private static bool DelegatesToCanonicalMapper(CatchClauseSyntax catchClause, SyntaxNodeAnalysisContext context)
-    {
-        var exceptionSymbol = catchClause.Declaration is null
-            ? null
-            : context.SemanticModel.GetDeclaredSymbol(catchClause.Declaration, context.CancellationToken);
-
-        foreach (var node in catchClause.Block.DescendantNodes(RefusedLayerSyntaxHelpers.IsUnconditionalCatchNode))
-        {
-            if (node is not InvocationExpressionSyntax invocation)
-            {
-                continue;
-            }
-
-            var method = context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol as IMethodSymbol;
-            if (!IsCanonicalMapperCall(invocation, method))
-            {
-                continue;
-            }
-
-            if (exceptionSymbol is null || InvocationPassesSymbol(invocation, exceptionSymbol, context))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsCanonicalMapperCall(InvocationExpressionSyntax invocation, IMethodSymbol? method)
-    {
-        if (method is not null && RefusedLayerSyntaxHelpers.HasAttributeNamed(method, MapsAttributeName))
-        {
-            return true;
-        }
-
-        var methodName = method?.Name ?? RefusedLayerSyntaxHelpers.GetInvokedMethodName(invocation);
-        var typeName = method?.ContainingType?.Name ?? RefusedLayerSyntaxHelpers.GetReceiverTypeOrIdentifierName(invocation);
-        return methodName is not null && IsCanonicalTypeAndMethod(typeName, methodName);
-    }
-
-    private static bool IsCanonicalTypeAndMethod(string? typeName, string methodName)
-        => (string.Equals(typeName, "StandardErrorHelpers", StringComparison.Ordinal)
-                && (string.Equals(methodName, "CreateFromException", StringComparison.Ordinal)
-                    || string.Equals(methodName, "CreateQueryFailure", StringComparison.Ordinal)))
-            || (string.Equals(typeName, "ODataUtilityService", StringComparison.Ordinal)
-                && string.Equals(methodName, "CreateODataFailure", StringComparison.Ordinal))
-            || (string.Equals(typeName, "ExceptionMapper", StringComparison.Ordinal)
-                && string.Equals(methodName, "Map", StringComparison.Ordinal));
-
-    private static bool InvocationPassesSymbol(
-        InvocationExpressionSyntax invocation,
-        ISymbol targetSymbol,
-        SyntaxNodeAnalysisContext context)
-    {
-        foreach (var argument in invocation.ArgumentList.Arguments)
-        {
-            var argSymbol = context.SemanticModel.GetSymbolInfo(argument.Expression, context.CancellationToken).Symbol;
-            if (SymbolEqualityComparer.Default.Equals(argSymbol, targetSymbol))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     private readonly struct CatchAnalysisScope
     {

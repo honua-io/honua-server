@@ -23,9 +23,14 @@ public sealed class CapabilityKeyStatusDriftTests
     {
         var statusByKey = CapabilityKeyCatalog.All.ToDictionary(
             static key => key.Key, static key => key.Status, StringComparer.Ordinal);
+        statusByKey.Should().NotBeEmpty("CapabilityKeyCatalog must declare capability keys");
 
-        var drifted = new CapabilityRegistry().All
+        var preRelease = new CapabilityRegistry().All
             .Where(static descriptor => StatusByMaturity.ContainsKey(descriptor.Maturity))
+            .ToArray();
+        preRelease.Should().NotBeEmpty("CapabilityRegistry must contain pre-release capabilities to validate");
+
+        var drifted = preRelease
             .SelectMany(descriptor => CatalogKeysOf(descriptor, statusByKey)
                 .Where(key => statusByKey[key] != StatusByMaturity[descriptor.Maturity])
                 .Select(key => $"{descriptor.Id} ({descriptor.Maturity}) -> {key} status '{statusByKey[key] ?? "ga"}'"))
@@ -41,9 +46,14 @@ public sealed class CapabilityKeyStatusDriftTests
     {
         var statusByKey = CapabilityKeyCatalog.All.ToDictionary(
             static key => key.Key, static key => key.Status, StringComparer.Ordinal);
+        statusByKey.Should().NotBeEmpty("CapabilityKeyCatalog must declare capability keys");
 
-        var unkeyed = new CapabilityRegistry().All
+        var preRelease = new CapabilityRegistry().All
             .Where(static descriptor => StatusByMaturity.ContainsKey(descriptor.Maturity))
+            .ToArray();
+        preRelease.Should().NotBeEmpty("CapabilityRegistry must contain pre-release capabilities to validate");
+
+        var unkeyed = preRelease
             .Where(descriptor => !CatalogKeysOf(descriptor, statusByKey).Any())
             .Select(static descriptor => descriptor.Id)
             .ToArray();
