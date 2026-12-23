@@ -19,6 +19,10 @@ public static class CogTileEncoder
            && ((metadata.BandCount == 1 && metadata.PhotometricInterpretation is 0 or 1)
                || (metadata.BandCount == 3 && metadata.PhotometricInterpretation == 2));
 
+    // 8-bit samples are display values already; deeper samples are stretched over their valid range.
+    public static bool DrawsSamplesUnchanged(CogMetadata metadata)
+        => metadata.BitsPerSample == 8;
+
     public static byte[]? EncodePng(byte[] samples, CogMetadata metadata)
     {
         if (!CanEncodeDisplaySamples(metadata))
@@ -82,7 +86,7 @@ public static class CogTileEncoder
     // Bands share one range so RGB keeps its colour balance. 8-bit samples pass through unchanged.
     private static DisplayRange ResolveDisplayRange(ReadOnlySpan<byte> samples, CogMetadata metadata, int? noData)
     {
-        if (metadata.BitsPerSample == 8)
+        if (DrawsSamplesUnchanged(metadata))
         {
             return new DisplayRange(0, byte.MaxValue);
         }

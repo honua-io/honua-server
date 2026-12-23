@@ -27,7 +27,11 @@ internal sealed record ImageServerCogStatisticsRequest(ImageServerCogLayer Layer
 }
 
 // Per-band statistics and histograms in band order, or the refusal the request gets instead.
-internal sealed record ImageServerCogStatisticsResult(RasterStatistics[] Statistics, RasterHistogram[] Histograms, IResult? Refusal);
+internal sealed record ImageServerCogStatisticsResult(RasterStatistics[] Statistics, RasterHistogram[] Histograms, IResult? Refusal)
+{
+    // The layout of the COG drawn on top, which decides how the default picture shows its samples.
+    public CogMetadata? TopCog { get; init; }
+}
 
 // Computes statistics of a layer whose imagery is only registered cloud COGs from each COG's
 // coarsest grid-aligned overview, read through the same pinned tile decoder the tile route uses.
@@ -73,7 +77,7 @@ internal static class ImageServerCogStatistics
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(ImageServerCogStatistics).FullName!) ?? NullLogger.Instance;
         var source = new ImageServerCogExport.CogTileSource(resolver!, logger) { Format = RasterFormat.Raw };
         var blocks = await ReadBlocksAsync(source, registrations, cancellationToken).ConfigureAwait(false);
-        var result = Compute(blocks, bands, request.BinCount);
+        var result = Compute(blocks, bands, request.BinCount) with { TopCog = registrations[0].Metadata };
         if (blocks.Count == registrations.Sum(registration => OverviewTiles(registration).Count))
         {
             cache?.Set(key, result, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = CacheLifetime, Size = 1 });

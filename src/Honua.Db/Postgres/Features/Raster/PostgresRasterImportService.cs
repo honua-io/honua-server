@@ -9,6 +9,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -828,7 +829,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                 });
             }
         }
-        var stretchBounds = PostgresRasterStore.BuildAutoTileStretchBounds([.. statistics]);
+        var stretchBounds = DefaultDisplayStretch.Resolve([.. statistics]);
         await RasterTileExecution.DisableJitAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
 
         foreach (var zoom in zoomLevels)

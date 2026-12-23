@@ -143,6 +143,34 @@ public class ImageServerLegendHandlerTests
         }
     }
 
+    [UnitTheory]
+    [InlineData(40, 120, new byte[] { 40, 60, 80, 100, 120 })]
+    [InlineData(0, 1, new byte[] { 0, 0, 0, 1, 1 })]
+    [InlineData(-100, 1000, new byte[] { 0, 64, 128, 191, 255 })]
+    [Operation(Operations.Metadata)]
+    public async Task GetLegendAsync_SingleBand_SwatchesShowTheGreysTheDefaultImageDraws(double min, double max, byte[] expectedGreys)
+    {
+        SetupSuccessfulLegend(min, max);
+
+        var legend = await ReadLegendLayerAsync();
+
+        legend.Legend.Select(ReadSwatchColor).Should().Equal(expectedGreys.Select(grey => new SKColor(grey, grey, grey)));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task GetLegendAsync_ColorRaster_NamesTheBandOfEachDisplayChannel()
+    {
+        SetupSuccessfulLegend(min: 0, max: 255, bandCount: 3);
+
+        var legend = await ReadLegendLayerAsync();
+
+        legend.LegendType.Should().Be("RGB Composite");
+        legend.Legend.Select(entry => entry.Label).Should().Equal("Red: Band_1", "Green: Band_2", "Blue: Band_3");
+        legend.Legend.Select(ReadSwatchColor).Should().Equal(
+            new SKColor(255, 0, 0), new SKColor(0, 255, 0), new SKColor(0, 0, 255));
+    }
+
     // the GSR legend layer names its renderer in legendType.
     [UnitTest]
     [Operation(Operations.Metadata)]
@@ -179,7 +207,7 @@ public class ImageServerLegendHandlerTests
     {
         _rasterStore.ListRastersAsync(default, default)
             .ReturnsForAnyArgs([CreateTestRasterInfo()]);
-        _rasterStore.GetStatisticsAsync(1, 100, null, Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>())
+        _rasterStore.GetDefaultDisplayStatisticsAsync(1, Arg.Is<long[]>(ids => ids.SequenceEqual(new long[] { 100 })), Arg.Any<CancellationToken>())
             .Returns(Array.Empty<RasterStatistics>());
 
         var context = CreateImageServerContext();
@@ -236,24 +264,33 @@ public class ImageServerLegendHandlerTests
         }
     }
 
-    private void SetupSuccessfulLegend(double min, double max)
+    private async Task<LegendLayer> ReadLegendLayerAsync()
+    {
+        var result = await _handler.GetLegendAsync(CreateImageServerContext(), 1, CancellationToken.None);
+        return result.Should().BeOfType<JsonHttpResult<LegendResponse>>().Which.Value!.Layers.Single();
+    }
+
+    private static SKColor ReadSwatchColor(LegendEntry entry)
+    {
+        using var bitmap = SKBitmap.Decode(Convert.FromBase64String(entry.ImageData));
+        return bitmap.GetPixel(bitmap.Width / 2, bitmap.Height / 2);
+    }
+
+    private void SetupSuccessfulLegend(double min, double max, int bandCount = 1)
     {
         _rasterStore.ListRastersAsync(default, default)
             .ReturnsForAnyArgs([CreateTestRasterInfo()]);
-        _rasterStore.GetStatisticsAsync(1, 100, null, Arg.Any<RasterIdentifyRendering?>(), Arg.Any<CancellationToken>())
-            .Returns(new[]
+        _rasterStore.GetDefaultDisplayStatisticsAsync(1, Arg.Is<long[]>(ids => ids.SequenceEqual(new long[] { 100 })), Arg.Any<CancellationToken>())
+            .Returns(Enumerable.Range(1, bandCount).Select(band => new RasterStatistics
             {
-                new RasterStatistics
-                {
-                    Band = 1,
-                    MinValue = min,
-                    MaxValue = max,
-                    MeanValue = (min + max) / 2,
-                    StandardDeviation = 1,
-                    ValidPixelCount = 1024,
-                    NoDataPixelCount = 0,
-                }
-            });
+                Band = band,
+                MinValue = min,
+                MaxValue = max,
+                MeanValue = (min + max) / 2,
+                StandardDeviation = 1,
+                ValidPixelCount = 1024,
+                NoDataPixelCount = 0,
+            }).ToArray());
     }
 
     private static DefaultHttpContext CreateImageServerContext()

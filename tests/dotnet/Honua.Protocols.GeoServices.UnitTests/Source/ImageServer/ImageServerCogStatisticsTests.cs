@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
+using SkiaSharp;
 using static Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerCogStatisticsData;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
@@ -219,18 +220,57 @@ public sealed class ImageServerCogStatisticsTests
     [Operation(Operations.Metadata)]
     public async Task Legend_CogOnlyLayer_StretchesOverTheCogBandOneRange()
     {
+        var legend = await GetLegendAsync();
+
+        legend.LegendType.Should().Be("Stretched");
+        legend.Legend.First().Values.Should().Equal(10, 14);
+        legend.Legend.Last().Values.Should().Equal(26, 30);
+    }
+
+    [UnitTheory]
+    [InlineData(1, new byte[] { 10, 15, 20, 25, 30 })]
+    [InlineData(0, new byte[] { 245, 240, 235, 230, 225 })]
+    [Operation(Operations.Metadata)]
+    public async Task Legend_EightBitCog_ShowsTheStoredGreysAsTheTilesDo(int photometric, byte[] expected)
+    {
+        var registration = Registration();
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(
+            [registration with { Metadata = registration.Metadata! with { PhotometricInterpretation = photometric } }]);
+
+        var legend = await GetLegendAsync();
+
+        legend.Legend.Select(ReadSwatch).Should().Equal(expected.Select(static grey => new SKColor(grey, grey, grey)));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task Legend_RgbCog_NamesTheBandOfEachDisplayChannel()
+    {
+        var registration = Registration();
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(
+            [registration with { Metadata = registration.Metadata! with { PhotometricInterpretation = 2 } }]);
+
+        var legend = await GetLegendAsync();
+
+        legend.LegendType.Should().Be("RGB Composite");
+        legend.Legend.Select(static entry => entry.Label).Should().Equal("Red: Band_1", "Green: Band_2", "Blue: Band_3");
+    }
+
+    private async Task<LegendLayer> GetLegendAsync()
+    {
         var handler = new ImageServerLegendHandler(
             ImageServerTestFixtures.BuildGraphWithLayer(1),
             _rasterStore,
             new ImageServerLegendSwatchBuilder(),
             NullLogger<ImageServerLegendHandler>.Instance);
-
         var result = await handler.GetLegendAsync(CreateContext(), 1, CancellationToken.None, renderingRule: string.Empty);
+        return result.Should().BeOfType<JsonHttpResult<LegendResponse>>().Which.Value!.Layers.Single();
+    }
 
-        var legend = result.Should().BeOfType<JsonHttpResult<LegendResponse>>().Which.Value!.Layers.Single();
-        legend.LegendType.Should().Be("Stretched");
-        legend.Legend.First().Values.Should().Equal(10, 14);
-        legend.Legend.Last().Values.Should().Equal(26, 30);
+    private static SKColor ReadSwatch(LegendEntry entry)
+    {
+        using var bitmap = SKBitmap.Decode(Convert.FromBase64String(entry.ImageData));
+        return bitmap.GetPixel(bitmap.Width / 2, bitmap.Height / 2);
     }
 
     [UnitTest]

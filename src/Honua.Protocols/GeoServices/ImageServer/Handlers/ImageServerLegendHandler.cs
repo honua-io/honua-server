@@ -4,7 +4,9 @@
 using System.Globalization;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.Protocols.GeoServices.ImageServer.Models;
@@ -20,15 +22,11 @@ internal sealed class ImageServerLegendHandler
 {
     private const int DefaultClassCount = 5;
 
-    // Export applies a per-band linear stretch with no color ramp, so the default
-    // band-1 stretched legend uses a matching monotonic grayscale ramp.
-    private static readonly SKColor[] DefaultColorRamp =
+    private static readonly (string Channel, SKColor Color)[] DisplayChannels =
     [
-        new SKColor(0, 0, 0),
-        new SKColor(64, 64, 64),
-        new SKColor(128, 128, 128),
-        new SKColor(191, 191, 191),
-        new SKColor(255, 255, 255),
+        ("Red", new SKColor(255, 0, 0)),
+        ("Green", new SKColor(0, 255, 0)),
+        ("Blue", new SKColor(0, 0, 255)),
     ];
 
     private readonly IMetadataV2GraphProvider _graphProvider;
@@ -84,14 +82,12 @@ internal sealed class ImageServerLegendHandler
                 return StandardErrorHelpers.CreateNotFound(context, "No rasters found for layer.");
             }
 
-            var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule: null);
-
             // When a renderingRule supplies a Colormap, the legend reflects that colormap so
-            // it matches the rendered image; otherwise fall back to the default class breaks.
+            // it matches the rendered image; otherwise it shows what the default image draws.
             // The renderingRule arrives via the query string on GET and via the merged
             // form/query values on POST; callers pass the resolved value in.
             LegendEntry[] swatches;
-            var legendType = "Stretched";
+            string legendType;
             if (TryGetColormap(renderingRuleValue, out var colormap))
             {
                 legendType = "Colormap";
@@ -99,15 +95,13 @@ internal sealed class ImageServerLegendHandler
             }
             else
             {
-                var statistics = cogs?.Statistics ?? (rasters.Length == 1
-                    ? await _rasterStore.GetStatisticsAsync(layerId, rasters[0].Id, bands: null, cancellationToken: cancellationToken)
-                    : await _rasterStore.GetMosaicStatisticsAsync(
-                        layerId,
-                        rasters.Select(r => r.Id).ToArray(),
-                        mergeStrategy,
-                        bands: null,
-                        cancellationToken: cancellationToken));
-                swatches = BuildSwatches(statistics);
+                var picture = cogs is not null
+                    ? DescribeCogPicture(cogs)
+                    : DescribeRasterPicture(await _rasterStore.GetDefaultDisplayStatisticsAsync(
+                        layerId, rasters.Select(static raster => raster.Id).ToArray(), cancellationToken));
+                (legendType, swatches) = picture.IsColor
+                    ? ("RGB Composite", BuildCompositeSwatches())
+                    : ("Stretched", BuildGreySwatches(picture));
             }
 
             var response = new LegendResponse
@@ -215,41 +209,47 @@ internal sealed class ImageServerLegendHandler
         for (var i = 0; i < sorted.Length; i++)
         {
             var entry = sorted[i];
-            var swatch = _swatchBuilder.Render(new SKColor(entry.Red, entry.Green, entry.Blue, entry.Alpha));
-            entries[i] = new LegendEntry
-            {
-                Label = FormattableString.Invariant($"{entry.Value:0.##}"),
-                ImageData = swatch.Base64Png,
-                Width = swatch.Width,
-                Height = swatch.Height,
-                Values = [entry.Value, entry.Value],
-            };
+            entries[i] = BuildEntry(
+                FormattableString.Invariant($"{entry.Value:0.##}"),
+                new SKColor(entry.Red, entry.Green, entry.Blue, entry.Alpha),
+                [entry.Value, entry.Value]);
         }
 
         return entries;
     }
 
-    private LegendEntry[] BuildSwatches(RasterStatistics[] statistics)
+    private static DefaultPicture DescribeRasterPicture(RasterStatistics[] displayedBands)
+        => new(displayedBands.FirstOrDefault(), DefaultDisplayStretch.Resolve(displayedBands)?[0] ?? StretchBounds.Byte)
+        {
+            IsColor = displayedBands.Length >= DefaultDisplayStretch.ColorBands,
+        };
+
+    private static DefaultPicture DescribeCogPicture(ImageServerCogStatisticsResult cogs)
     {
-        // Use band 1 stats when available so the swatches reflect actual pixel ranges.
-        var firstBand = statistics.Length > 0 ? statistics[0] : default;
-        var min = firstBand.MinValue ?? 0;
-        var max = firstBand.MaxValue ?? 255;
+        var band = cogs.Statistics.FirstOrDefault();
+        var layout = cogs.TopCog;
+        var stretch = layout is null || CogTileEncoder.DrawsSamplesUnchanged(layout)
+            ? StretchBounds.Byte
+            : StretchBounds.Normalize(band.MinValue ?? 0, band.MaxValue ?? ushort.MaxValue);
+        return new DefaultPicture(band, stretch)
+        {
+            IsColor = layout is { BandCount: DefaultDisplayStretch.ColorBands } && CogTileEncoder.CanEncodeDisplaySamples(layout),
+            IsWhiteLow = layout is { PhotometricInterpretation: 0 },
+        };
+    }
+
+    private LegendEntry[] BuildCompositeSwatches()
+        => DisplayChannels
+            .Select((channel, index) => BuildEntry(FormattableString.Invariant($"{channel.Channel}: Band_{index + 1}"), channel.Color, values: null))
+            .ToArray();
+
+    private LegendEntry[] BuildGreySwatches(DefaultPicture picture)
+    {
+        var min = picture.Band.MinValue ?? 0;
+        var max = picture.Band.MaxValue ?? 255;
         if (max <= min)
         {
-            // Avoid divide-by-zero on uniform rasters by collapsing to a single class.
-            var swatch = _swatchBuilder.Render(DefaultColorRamp[0]);
-            return
-            [
-                new LegendEntry
-                {
-                    Label = FormattableString.Invariant($"{min:0.##}"),
-                    ImageData = swatch.Base64Png,
-                    Width = swatch.Width,
-                    Height = swatch.Height,
-                    Values = [min, min],
-                },
-            ];
+            return [BuildEntry(FormattableString.Invariant($"{min:0.##}"), picture.ColorOf(min), [min, min])];
         }
 
         var step = (max - min) / DefaultClassCount;
@@ -258,18 +258,41 @@ internal sealed class ImageServerLegendHandler
         {
             var classMin = min + step * i;
             var classMax = i == DefaultClassCount - 1 ? max : min + step * (i + 1);
-            var color = DefaultColorRamp[i % DefaultColorRamp.Length];
-            var swatch = _swatchBuilder.Render(color);
-            entries[i] = new LegendEntry
-            {
-                Label = FormattableString.Invariant($"{classMin:0.##} – {classMax:0.##}"),
-                ImageData = swatch.Base64Png,
-                Width = swatch.Width,
-                Height = swatch.Height,
-                Values = [classMin, classMax],
-            };
+
+            // Sampling end to end, one sample per class, shows both the darkest and the lightest grey.
+            var sample = min + ((max - min) * i / (DefaultClassCount - 1));
+            entries[i] = BuildEntry(
+                FormattableString.Invariant($"{classMin:0.##} – {classMax:0.##}"), picture.ColorOf(sample), [classMin, classMax]);
         }
 
         return entries;
+    }
+
+    private LegendEntry BuildEntry(string label, SKColor color, double[]? values)
+    {
+        var swatch = _swatchBuilder.Render(color);
+        return new LegendEntry
+        {
+            Label = label,
+            ImageData = swatch.Base64Png,
+            Width = swatch.Width,
+            Height = swatch.Height,
+            Values = values,
+        };
+    }
+
+    // How the default image shows a layer: three bands as colour, or band 1 as greys.
+    private sealed record DefaultPicture(RasterStatistics Band, StretchBounds Stretch)
+    {
+        public bool IsColor { get; init; }
+
+        public bool IsWhiteLow { get; init; }
+
+        public SKColor ColorOf(double sample)
+        {
+            var grey = Stretch.ToDisplayByte(sample);
+            var shown = IsWhiteLow ? (byte)(byte.MaxValue - grey) : grey;
+            return new SKColor(shown, shown, shown);
+        }
     }
 }

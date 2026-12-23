@@ -12,14 +12,13 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Raster;
-
-internal readonly record struct StretchBounds(double Lo, double Hi);
 
 // TileCtes defines tile_bounds (the tile envelope) and tile_ref (its output grid).
 internal sealed record ImageTileCommand(string TileCtes, RasterFormat Format, IReadOnlyList<StretchBounds>? StretchBounds)
@@ -782,9 +781,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // the envelope in the output SRID at the exact requested size.
         var frameClipExtent = ShouldFrameClipExtent(query, hasOutputDimensions);
 
-        var displayBounds = BuildAutoTileStretchBounds(displayStats);
+        var displayBounds = DefaultDisplayStretch.Resolve(displayStats);
         // Byte-range pixels need the same explicit alpha mask as stretched pixels.
-        var grayRange = displayBounds?[0] ?? new StretchBounds(0, byte.MaxValue);
+        var grayRange = displayBounds?[0] ?? StretchBounds.Byte;
         var framedGray = frameClipExtent && CanFrameGrayPng(query, displayStats, grayRange);
         if (framedGray)
         {
@@ -1767,7 +1766,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         if (stretch.StatisticsMin is { } explicitMin && stretch.StatisticsMax is { } explicitMax &&
             bandIndex < explicitMin.Length && bandIndex < explicitMax.Length)
         {
-            return NormalizeBounds(explicitMin[bandIndex], explicitMax[bandIndex]);
+            return StretchBounds.Normalize(explicitMin[bandIndex], explicitMax[bandIndex]);
         }
 
         var min = stat.MinValue;
@@ -1791,19 +1790,19 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                         hi = Math.Min(hi, mx);
                     }
 
-                    return NormalizeBounds(lo, hi);
+                    return StretchBounds.Normalize(lo, hi);
                 }
 
             case RasterStretchType.PercentClip when histogram is { } h && h.BinCount > 0 && h.Counts.Length > 0:
                 {
                     var lo = PercentileFromLow(h, stretch.MinPercent);
                     var hi = PercentileFromHigh(h, stretch.MaxPercent);
-                    return NormalizeBounds(lo, hi);
+                    return StretchBounds.Normalize(lo, hi);
                 }
 
             // MinMax, or PercentClip without a usable histogram, fall back to min/max.
             default:
-                return NormalizeBounds(min ?? 0, max ?? 255);
+                return StretchBounds.Normalize(min ?? 0, max ?? 255);
         }
     }
 
@@ -1864,21 +1863,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return total;
     }
 
-    private static StretchBounds NormalizeBounds(double lo, double hi)
-    {
-        if (!double.IsFinite(lo) || !double.IsFinite(hi))
-        {
-            return new StretchBounds(0, 255);
-        }
-
-        if (hi <= lo)
-        {
-            hi = lo + 1;
-        }
-
-        return new StretchBounds(lo, hi);
-    }
-
     private static async Task<RasterHistogram[]?> ResolveStretchHistogramsAsync(
         RasterStretch stretch,
         Func<Task<RasterHistogram[]>> histogramFactory)
@@ -1887,23 +1871,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             (stretch.StatisticsMin is null || stretch.StatisticsMax is null);
         return needsHistogram ? await histogramFactory().ConfigureAwait(false) : null;
     }
-
-    // Dynamic tiles carry no per-request renderingRule, so non-8-bit source rasters
-    // (elevation, analytic, float reflectance) would otherwise render near-black.
-    // Apply an automatic MinMax stretch only when the band statistics fall outside
-    // the 8-bit display range, leaving display-ready 8-bit rasters untouched.
-    internal static IReadOnlyList<StretchBounds>? BuildAutoTileStretchBounds(RasterStatistics[] stats)
-    {
-        if (stats.Length == 0 || !RequiresAutoTileStretch(stats))
-        {
-            return null;
-        }
-
-        return BuildStretchBounds(new RasterStretch { StretchType = RasterStretchType.MinMax }, stats, null);
-    }
-
-    private static bool RequiresAutoTileStretch(RasterStatistics[] stats)
-        => stats.Any(static s => (s.MinValue is { } min && min < 0) || (s.MaxValue is { } max && max > 255));
 
     private const int StretchHistogramBins = 256;
 
@@ -2461,7 +2428,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead { LayerId = layerId, RasterId = rasterId }, cancellationToken).ConfigureAwait(false);
-        var tileStretchBounds = BuildAutoTileStretchBounds(tileStats);
+        var tileStretchBounds = DefaultDisplayStretch.Resolve(tileStats);
 
         await using var dynCommand = connection.CreateCommand();
         dynCommand.CommandText = BuildImageTileCommandText(new ImageTileCommand(WebMercatorTileCtes, format, tileStretchBounds)
@@ -2530,7 +2497,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             TileFormat = tileFormat,
             TileCreationOptions = tileCreationOptions,
             TileExpression = RasterCorrectedNearestSql.RestoreAfterMosaic("rast", "(SELECT rast FROM tile_metadata)"),
-            StretchBounds = BuildAutoTileStretchBounds(stats),
+            StretchBounds = DefaultDisplayStretch.Resolve(stats),
         };
     }
 
@@ -2651,7 +2618,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         var tileStats = await GetStatisticsOnConnectionAsync(connection, new SingleRasterStatsRead { LayerId = layerId, RasterId = rasterId }, cancellationToken).ConfigureAwait(false);
-        var tileStretchBounds = BuildAutoTileStretchBounds(tileStats);
+        var tileStretchBounds = DefaultDisplayStretch.Resolve(tileStats);
 
         // The tile reference raster is aligned to the gridset window bounds in the gridset SRID, so
         // ST_Transform uses that reference directly to reproject into the gridset CRS and register the

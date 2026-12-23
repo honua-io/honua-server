@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -134,6 +135,38 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
             band.Min.Should().BeLessThan(40d, "the lowest stored value maps to the dark end of the display range");
             band.Max.Should().BeGreaterThan(215d, "the highest stored value maps to the bright end of the display range");
             band.SaturatedPixels.Should().Be(1, "a stretch keeps intermediate values distinct, where clamping saturates them");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTheory]
+    [InlineData("8BUI", 40, 120)]
+    [InlineData("16BUI", 40, 120)]
+    [InlineData("16BUI", 0, 10000)]
+    [InlineData("16BSI", -500, 3000)]
+    [InlineData("32BF", 0, 1)]
+    [InlineData("32BF", -10.5, 1500.25)]
+    public async Task GetDefaultDisplayStatisticsAsync_SingleBand_PredictsTheGreysOfTheDefaultPng(
+        string pixelType, double low, double high)
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var values = FormattableString.Invariant($"ARRAY[ARRAY[{low}, {low}], ARRAY[{high}, {high}]]::double precision[][]");
+            var rasterId = await InsertGridRasterAsync(
+                schemaName, $"greys-{pixelType}", new RasterGrid($"'{pixelType}'::text, 0, NULL", values));
+            var store = CreateStore(schemaName);
+
+            var bands = await store.GetDefaultDisplayStatisticsAsync(LayerId, [rasterId]);
+            var exported = await store.ExportImageAsync(LayerId, rasterId, new RasterQuery { OutputFormat = RasterFormat.PNG });
+
+            var stretch = DefaultDisplayStretch.Resolve(bands)?[0] ?? StretchBounds.Byte;
+            var drawn = await ReadBandDistributionAsync(schemaName, exported.Data);
+            drawn.Min.Should().Be(stretch.ToDisplayByte(low));
+            drawn.Max.Should().Be(stretch.ToDisplayByte(high));
         }
         finally
         {
