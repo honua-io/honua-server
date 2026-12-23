@@ -58,9 +58,11 @@ class AlternativeOutcomeTests(unittest.TestCase):
 
     def test_read_past_one_hundred_pages(self):
         complete = {"errorKind": "none", "rowCount": 100500, "idsSha256": "all", "invalidRowCount": 0,
-                    "distinctIdCount": 100500, "reportedPartial": False}
+                    "distinctIdCount": 100500, "reportedPartial": False, "outlastedTimeout": False}
         for mode in ("default", "slow-stream"):
-            self.assert_outcomes("R03", OutcomeExpectation({"mode": mode, "pageSize": 100}, complete, [
+            finished = {**complete, "outlastedTimeout": mode == "slow-stream"}
+            self.assert_outcomes("R03", OutcomeExpectation({"mode": mode, "pageSize": 100}, finished, [
+                ("outlastedTimeout", mode != "slow-stream"),
                 ("rowCount", 100100), ("distinctIdCount", 100100), ("idsSha256", "some"), ("errorKind", "other"),
                 ("reportedPartial", True), ("invalidRowCount", 1)]))
         stopped = {**complete, "errorKind": "limit", "rowCount": 0, "distinctIdCount": 0,
@@ -173,8 +175,16 @@ class AlternativeOutcomeTests(unittest.TestCase):
     def test_repeated_work_has_a_limit(self):
         synchronized = {"localReadCount": 120, "olderValueCount": 0, "pendingAtCompletion": 0, "serverEditedCount": 60}
         self.assert_outcomes("W06", OutcomeExpectation({}, synchronized, [("localReadCount", 119), ("localReadCount", 999999)]))
-        recovered = {"serverEditedCount": 10, "appliedEditCount": 10, "unreportedFailureCount": 0, "backgroundRunCount": 1}
-        self.assert_outcomes("W07", OutcomeExpectation({}, recovered, [("backgroundRunCount", 0), ("backgroundRunCount", 999999)]))
+        recovered = {"serverEditedCount": 10, "appliedEditCount": 10, "unreportedFailureCount": 0, "backgroundRunCount": 1,
+                     "refusedConnectionCount": 24, "unauthorizedReplyCount": 1}
+        self.assert_outcomes("W07", OutcomeExpectation({}, recovered, [
+            ("backgroundRunCount", 0), ("backgroundRunCount", 999999), ("refusedConnectionCount", 0),
+            ("refusedConnectionCount", 999999), ("unauthorizedReplyCount", 0), ("unauthorizedReplyCount", 2)]))
+
+    def test_a_retry_that_met_no_refusal_proves_nothing(self):
+        ordered = {"finalStatus": "second", "pendingCount": 0, "refusedEditCount": 1}
+        self.assert_outcomes("W03", OutcomeExpectation({}, ordered, [
+            ("finalStatus", "first"), ("pendingCount", 1), ("refusedEditCount", 0), ("refusedEditCount", 2)]))
 
     def test_a_missing_or_mistyped_observation_fails(self):
         reported = {"newRowCount": 1, "requestCount": 1, "distinctKeyCount": 0, "outcome": "unknown"}

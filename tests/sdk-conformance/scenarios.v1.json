@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -143,9 +143,16 @@
           "description": "Rows the caller received at any time, before an error included, that repeat an id or have an id outside layers.points_100k.firstId to lastId"
         },
         "errorKind": {"type": "string", "description": "none, limit when the SDK's typed error says that a page or row limit stopped the read, or other"},
-        "reportedPartial": {"type": "boolean", "description": "True when the finished result says that more rows exist"}
+        "reportedPartial": {"type": "boolean", "description": "True when the finished result says that more rows exist"},
+        "outlastedTimeout": {
+          "type": "boolean",
+          "description": "True when the proxy delayed pages, as its list of faults shows, and the read took longer than the request timeout"
+        }
       },
       "assertions": [
+        {"actual": "outlastedTimeout", "operator": "equals", "expected": {"value": false}, "when": {"mode": "default"}},
+        {"actual": "outlastedTimeout", "operator": "equals", "expected": {"value": false}, "when": {"mode": "caller-cap"}},
+        {"actual": "outlastedTimeout", "operator": "equals", "expected": {"value": true}, "when": {"mode": "slow-stream"}},
         {
           "anyOf": [
             [
@@ -943,10 +950,15 @@
         "Drain the queue through a proxy that refuses the first request once with status 503.",
         "Drain until the queue is empty and read the row back."
       ],
-      "observations": {"finalStatus": {"type": "string", "description": "status on the server"}, "pendingCount": {"type": "integer", "description": "Edits still queued"}},
+      "observations": {
+        "finalStatus": {"type": "string", "description": "status on the server"},
+        "pendingCount": {"type": "integer", "description": "Edits still queued"},
+        "refusedEditCount": {"type": "integer", "description": "Edit requests that the proxy answered with the 503, as its list of faults shows"}
+      },
       "assertions": [
         {"actual": "finalStatus", "operator": "equals", "expected": {"value": "second"}},
-        {"actual": "pendingCount", "operator": "equals", "expected": {"value": 0}}
+        {"actual": "pendingCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "refusedEditCount", "operator": "equals", "expected": {"value": 1}}
       ]
     },
     {
@@ -1062,14 +1074,19 @@
         "serverEditedCount": {"type": "integer", "description": "Rows with status outage-edit on the server"},
         "appliedEditCount": {"type": "integer", "description": "Committed server changes that set outage-edit"},
         "unreportedFailureCount": {"type": "integer", "description": "Edits marked failed that raised no event or are missing from the failed list"},
-        "backgroundRunCount": {"type": "integer", "description": "Synchronizations started by the SDK itself"}
+        "backgroundRunCount": {"type": "integer", "description": "Synchronizations started by the SDK itself"},
+        "refusedConnectionCount": {"type": "integer", "description": "Connections that the proxy refused during the outage, as its list of faults shows"},
+        "unauthorizedReplyCount": {"type": "integer", "description": "Requests that the proxy answered with the 401, as its list of faults shows"}
       },
       "assertions": [
         {"actual": "serverEditedCount", "operator": "equals", "expected": {"value": 10}},
         {"actual": "appliedEditCount", "operator": "equals", "expected": {"value": 10}},
         {"actual": "unreportedFailureCount", "operator": "equals", "expected": {"value": 0}},
         {"actual": "backgroundRunCount", "operator": "atLeast", "expected": {"value": 1}},
-        {"actual": "backgroundRunCount", "operator": "atMost", "expected": {"value": 1500}}
+        {"actual": "backgroundRunCount", "operator": "atMost", "expected": {"value": 1500}},
+        {"actual": "refusedConnectionCount", "operator": "atLeast", "expected": {"value": 1}},
+        {"actual": "refusedConnectionCount", "operator": "atMost", "expected": {"value": 15000}},
+        {"actual": "unauthorizedReplyCount", "operator": "equals", "expected": {"value": 1}}
       ]
     },
     {

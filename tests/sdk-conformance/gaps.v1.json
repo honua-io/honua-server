@@ -128,7 +128,9 @@
       "sdk": "dotnet",
       "scenario": "W07",
       "transport": "replica-sync",
-      "observations": ["backgroundRunCount", "serverEditedCount", "appliedEditCount"],
+      "observations": [
+        "backgroundRunCount", "serverEditedCount", "appliedEditCount", "refusedConnectionCount", "unauthorizedReplyCount"
+      ],
       "cause": "sdk",
       "ticket": "https://github.com/honua-io/honua-sdk-dotnet/issues/834",
       "added": "2026-12-23",
