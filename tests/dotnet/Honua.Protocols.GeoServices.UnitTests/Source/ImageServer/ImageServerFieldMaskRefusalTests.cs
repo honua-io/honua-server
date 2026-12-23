@@ -93,6 +93,18 @@ public sealed class ImageServerFieldMaskRefusalTests
         await AssertGeoServicesErrorAsync(_context, result, StatusCodes.Status403Forbidden);
     }
 
+    [UnitTest]
+    public async Task ValidateMosaicAndTimeAsync_FieldMaskRefusesLayer_ReturnsForbidden()
+    {
+        var snapshot = await _graphProvider.GetCurrentAsync(CancellationToken.None);
+        var layer = ImageServerV2Lookups.FindByStorageLayerId(snapshot, 1, _context)!.Value;
+
+        var result = await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+            _context, layer.Resource, default, "masked", CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(_context, result!, StatusCodes.Status403Forbidden);
+    }
+
     private static Dictionary<string, StringValues> PointValues(string geometryParameter)
         => new(StringComparer.OrdinalIgnoreCase)
         {
