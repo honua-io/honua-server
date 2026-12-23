@@ -65,6 +65,34 @@ class WorkflowEnvBindingTests(unittest.TestCase):
         promote_step = step_by_name(jobs["promote"], "Publish SDKs (real) and retag the RC image as release")
         self.assertIn("RELEASE_BUNDLE_TOKEN", str((promote_step.get("env") or {}).get("GH_TOKEN", "")))
 
+    def test_release_bundle_fails_closed_on_steps_artifacts_and_aggregate(self) -> None:
+        jobs = load_workflow("release-bundle.yml")["jobs"]
+        for job_name in ("integration", "sdk-cut"):
+            for step in jobs[job_name].get("steps", []):
+                with self.subTest(job=job_name, step=step.get("name")):
+                    self.assertNotIn("|| true", step.get("run") or "")
+                    self.assertFalse(step.get("continue-on-error"))
+
+        integ_upload = step_by_name(jobs["integration"], "Upload integration evidence")
+        sdk_upload = step_by_name(jobs["sdk-cut"], "Upload SDK evidence")
+        self.assertEqual((integ_upload.get("with") or {}).get("if-no-files-found"), "error")
+        self.assertEqual((sdk_upload.get("with") or {}).get("if-no-files-found"), "error")
+
+        aggregate = jobs["aggregate"]
+        aggregate_if = str(aggregate.get("if") or "")
+        self.assertIn("needs.integration.result == 'success'", aggregate_if)
+        self.assertIn("needs.sdk-cut.result == 'success'", aggregate_if)
+        self.assertIn("github.event.inputs.run_integration == 'false' && needs.integration.result == 'skipped'", aggregate_if)
+        self.assertIn("github.event.inputs.run_sdk == 'false' && needs.sdk-cut.result == 'skipped'", aggregate_if)
+
+        for step_name, expected_if in (
+            ("Download integration evidence", "needs.integration.result == 'success'"),
+            ("Download SDK evidence", "needs.sdk-cut.result == 'success'"),
+        ):
+            step = step_by_name(aggregate, step_name)
+            self.assertFalse(step.get("continue-on-error"))
+            self.assertIn(expected_if, str(step.get("if") or ""))
+
     def test_nuget_publish_binds_and_validates_version(self) -> None:
         wf = load_workflow("nuget-publish.yml")
         step = step_by_name(wf["jobs"]["package-smoke"], "Resolve package version")
