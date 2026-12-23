@@ -33,17 +33,8 @@ internal sealed class OpsNotificationReminderRunner(
             await schedules.ObserveAsync(new("finding", finding.Id, finding.Severity), now, cancellationToken)
                 .ConfigureAwait(false);
         }
-        // Absence resolves an episode only after every configured source was successfully read.
-        // The aggregate posture includes unconfigured sources, so inspect the individual sources instead.
-        var sources = evaluation.IndividualSources.ToArray();
         var actionableSubjects = actionable.Keys.ToArray();
-        if (sources.Length > 0 && sources.All(source =>
-            source.Completeness == EvidencePostureVocabulary.Completeness.NotConfigured ||
-            EvidencePostureFactory.IsActionable(EvidencePostureFactory.Validate(source, now))))
-        {
-            await schedules.CloseMissingFindingsAsync(actionableSubjects, now, cancellationToken)
-                .ConfigureAwait(false);
-        }
+        await CloseResolvedFindingsAsync(evaluation, actionableSubjects, cancellationToken).ConfigureAwait(false);
         await schedules.ObserveAwaitingAsync(100, cancellationToken).ConfigureAwait(false);
         var due = await schedules.ListDueForDispatchAsync(new(now, 100, actionableSubjects), cancellationToken)
             .ConfigureAwait(false);
@@ -51,6 +42,22 @@ internal sealed class OpsNotificationReminderRunner(
         {
             await DispatchAsync(schedule, actionable, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    // The aggregate posture includes unconfigured sources, so inspect the individual sources instead.
+    private async Task CloseResolvedFindingsAsync(OpsFindingsEvaluation evaluation,
+        string[] actionableSubjects, CancellationToken cancellationToken)
+    {
+        if (!evaluation.IndividualSources.Any())
+        {
+            return;
+        }
+
+        var now = timeProvider.GetUtcNow();
+        var missing = await schedules.ListMissingFindingsAsync(actionableSubjects, now, cancellationToken).ConfigureAwait(false);
+        var unconfirmed = missing.Where(findingId => !OpsFindingAbsence.IsConfirmed(findingId, evaluation, now));
+        await schedules.CloseMissingFindingsAsync([.. actionableSubjects, .. unconfirmed], now, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task DispatchAsync(OpsNotificationSchedule schedule,

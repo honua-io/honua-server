@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from edr_ets_catalog import (  # noqa: E402
     AUTH_POLICY_REVISION, CAPABILITY_KEY, CLASS_MAPPINGS, CONFORMANCE_CLASS,
     CUBE_CLASS, DEFAULT_MAX_AGE_SECONDS, ETS_COMMIT, ETS_SOURCE, ETS_VERSION,
-    FIXTURE_REVISION, MANDATORY_ETS_CLASSES, MANDATORY_VERDICT_CLASSES,
+    EXECUTED_QUERY_METHODS, FIXTURE_REVISION, MANDATORY_ETS_CLASSES, MANDATORY_VERDICT_CLASSES,
     MANDATORY_VERDICT_METHODS, METHOD_SCENARIO_FACETS, POSITION_CLASS,
     REQUIRED_CONFIGURATION_METHODS, SUITE_NAME, SUITE_PRECONDITIONS_CLASS,
     SURFACE,
@@ -167,6 +167,9 @@ def _check_completeness(collected: dict) -> list[str]:
         errors.append("ETS omitted pinned configuration methods: " + ", ".join(f"{c}#{m}" for c, m in missing_c))
     if missing_v := sorted(MANDATORY_VERDICT_CLASSES - collected["class_totals"].keys()):
         errors.append("ETS omitted mandatory verdict classes: " + ", ".join(missing_v))
+    executed = {(o["className"], o["methodName"]) for o in collected["observations"] if o["result"] in {"pass", "fail"}}
+    if unexecuted := sorted(EXECUTED_QUERY_METHODS - executed):
+        errors.append("ETS did not execute required query methods: " + ", ".join(f"{c}#{m}" for c, m in unexecuted))
     return errors
 
 

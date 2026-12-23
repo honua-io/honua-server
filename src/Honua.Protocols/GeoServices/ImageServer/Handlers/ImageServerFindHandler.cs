@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -114,6 +115,10 @@ internal sealed class ImageServerFindHandler
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
@@ -351,7 +356,7 @@ internal sealed class ImageServerFindHandler
 
         return new ImageServerFindImage
         {
-            Id = item.ObjectId,
+            Id = ImageServerCatalogSecurity.IsMasked(maskedFields, "OBJECTID") ? null : item.ObjectId,
             Uri = ImageServerCatalogSecurity.IsMasked(maskedFields, "Name") ? null : item.Name,
             AcquisitionDate = ImageServerCatalogSecurity.IsMasked(maskedFields, "AcquisitionDate")
                 ? null : item.AcquisitionDate?.ToUnixTimeMilliseconds(),

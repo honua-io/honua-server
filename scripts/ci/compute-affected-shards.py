@@ -51,9 +51,9 @@ ORDERING ("largest-impact first")
          shard runner asks, so a shard with a hit here is a shard that will
          literally execute the test the diff touched.
 
-         Scored against the EFFECTIVE runner filter. run-server-test-shard.sh
-         composes integration filters with `&Tier!=Slow&Tier!=Fast`, so a
-         changed class whose tests are all Fast or all Slow is run by none of
+         Scored against the EFFECTIVE runner filter. The Honua.Server.Tests
+         shards run with `&Tier!=Slow&Tier!=Fast`, so a changed class of
+         theirs whose tests are all Fast or all Slow is run by none of
          the shard families and must credit none of them -- otherwise the shard
          claiming it by name receives the top-priority ranking signal for tests
          it never runs, and under a capped run_all answer that spends a slot a
@@ -177,18 +177,11 @@ TIER_ATTRIBUTE_DIRS = (
 # Retained for fixture/API compatibility; policy comes from the catalog.
 ODATA_UNIT_PROJECT = "tests/dotnet/Honua.Protocols.OData.UnitTests/Honua.Protocols.OData.UnitTests.csproj"
 
-def catalog_unit_project(root: Path, project: str) -> bool:
-    catalog = json.loads((root / ".github/test-projects.json").read_text())
-    return catalog["projects"].get(project, {}).get("role") in {"unit", "component"}
-
-
-# Default exclusions for integration shards. The independent OData unit project
-# owns Fast cases as well (see runnable_methods and the runner project override).
-# It composes the shard's own `filter` with `&Tier!=Slow` and then `&Tier!=Fast`
-# (HONUA_SERVER_TEST_EXCLUDE_SLOW / _EXCLUDE_FAST, both defaulting to true, and
-# pr-gate.yml sets neither), so a changed test carrying one of these tiers is
-# executed by NO shard this lane can select -- Fast runs once per CI run in
-# dotnet-foundation-tests, Slow runs nightly.
+# Tiers the Honua.Server.Tests shards leave out: run-server-test-shard.sh composes
+# their `filter` with `&Tier!=Slow&Tier!=Fast`, so a changed test carrying one of
+# these tiers is executed by NO shard this lane can select. PR Gate runs their Fast
+# tests in its server-fast group; Slow runs nightly. The shards of every other
+# project run their own Fast tests on a pull request and leave out only Slow.
 #
 # This has to be resolved from the SOURCE, not by handing the composed filter
 # to `coverage.shard_claims`. That evaluator returns neutral-true for every
@@ -439,9 +432,7 @@ def runnable_methods(root: Path, fqn: str, entry: dict[str, Any]) -> list[str]:
     A method with no Tier trait at all survives `Tier!=X`, which is why the
     untiered majority is unaffected.
     """
-    # Catalogued isolated unit shards own Fast tests too; foundation
-    # jobs still exclude Fast from every existing integration shard.
-    excluded_tiers = EXCLUDED_TIERS - {"Fast"} if catalog_unit_project(root, entry.get("csproj", "")) else EXCLUDED_TIERS
+    excluded_tiers = EXCLUDED_TIERS if entry.get("csproj", DEFAULT_TEST_PROJECT) == DEFAULT_TEST_PROJECT else {"Slow"}
     fqn = entry.get("fqn", fqn)
     simple = fqn.rsplit(".", 1)[-1]
     class_tiers: set[str] = set()
@@ -487,7 +478,7 @@ def count_test_class_hits(
     hits: dict[str, int] = {}
     try:
         # Restricted to the methods a selectable shard would ACTUALLY execute.
-        # run-server-test-shard.sh composes integration shard filters with
+        # The Honua.Server.Tests shards run with
         # `&Tier!=Slow&Tier!=Fast`, so a changed class whose tests are all Fast
         # -- the class-level `[Trait("Tier", "Fast")]` on
         # ServingObservabilityContractTests is the shape -- is run by none of

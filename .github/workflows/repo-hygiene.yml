@@ -199,8 +199,9 @@ jobs:
     uses: honua-io/.github/.github/workflows/repo-hygiene.yml@6e11b43c973d7fbbd0345282ec4fb3fd474019e4 # three-ticket bundle rule, publisher branches exempt
   repo-hygiene:
     name: repo-hygiene / Repository hygiene
-    # A superseded run must cancel rather than run a failing aggregate.
-    if: ${{ !cancelled() && !contains(needs.*.result, 'cancelled') }}
+    # A superseded run cancels as a whole. A single job that reaches its timeout also reports
+    # cancelled, and the aggregate must run then: GitHub counts a skipped required job as passed.
+    if: ${{ !cancelled() }}
     needs: [evidence-paths, migration-numbers, retired-cache-mentions, generated-file-ownership, shard-identities, surface-vocabulary, shared-hygiene]
     runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
     steps:

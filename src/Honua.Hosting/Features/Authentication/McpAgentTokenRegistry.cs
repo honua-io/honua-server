@@ -10,7 +10,7 @@ namespace Honua.Infrastructure.Authentication;
 
 // Tracks SHA-256 fingerprints of authenticated credentials (bearer tokens and API keys) presented
 // on the MCP transport so replaying the same credential directly on REST/admin/data routes via any
-// transport (Authorization, X-API-Key, GeoServices authorization header, X-Honua-Token, or ?token=)
+// transport (Authorization, X-API-Key, GeoServices authorization header, X-Honua-Token, ?token=, or a form token)
 // preserves agent classification even when replay protection is disabled or no MCP audience is bound.
 internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
 {
@@ -191,6 +191,11 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
             yield return bearer;
         }
 
+        foreach (var apiKey in ExtractAuthorizationApiKeys(headers.Authorization))
+        {
+            yield return apiKey;
+        }
+
         foreach (var bearer in ExtractBearerValues(headers[PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader]))
         {
             yield return bearer;
@@ -210,7 +215,18 @@ internal sealed class McpAgentTokenRegistry(TimeProvider? clock = null)
         {
             yield return queryToken;
         }
+
+        if (context.Features.Get<PresentedFormToken>() is { } form)
+        {
+            yield return form.Token;
+        }
     }
+
+    private static IEnumerable<string> ExtractAuthorizationApiKeys(Microsoft.Extensions.Primitives.StringValues values)
+        => values
+            .Select(static value => ApiKeyAuthenticationFailure.ReadAuthorizationSchemeApiKey(value)
+                ?? ApiKeyAuthenticationFailure.ReadBasicAuthorizationPassword(value))
+            .OfType<string>();
 
     private static IEnumerable<string> ExtractBearerValues(Microsoft.Extensions.Primitives.StringValues values)
     {

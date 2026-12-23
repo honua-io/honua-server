@@ -2,6 +2,8 @@
 """Pin required PR producer/consumer semantics without .NET or GitHub access."""
 import os
 import importlib.util
+import json
+import sys
 import tempfile
 from pathlib import Path
 import re
@@ -286,6 +288,22 @@ class PrManagedBuildTests(unittest.TestCase):
         self.assertIn('needs: [affected-shards-select, pr-gate, server-test-producer, flake-quarantine]', held)
         self.assertIn('needs.pr-gate.outputs.producer-attempt', held)
         self.assertIn('needs.server-test-producer.outputs.producer-attempt', held)
+
+    def test_fast_tests_run_once_on_a_pull_request(self):
+        excludes_fast = "HONUA_SERVER_TEST_EXCLUDE_FAST"
+        self.assertIn(excludes_fast + ": 'false'", job('affected-shard-held'))
+        self.assertNotIn(excludes_fast, job('affected-shard'))
+        self.assertIn('test-group: [server-fast, server-governance]', job('fast-server-tests'))
+        path = ROOT / 'scripts/ci/compute-affected-shards.py'
+        spec = importlib.util.spec_from_file_location('affected_shards', path)
+        selector = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = selector
+        spec.loader.exec_module(selector)
+        config = json.loads((ROOT / '.github/ci-shards.json').read_text())
+        shards = selector.matrix_include({'shards': [shard['name'] for shard in config['shards']]}, config)
+        for lane, runs_server_tests in zip(selector.partition_producer_matrices(shards), (True, False)):
+            self.assertEqual({runs_server_tests}, {
+                selector.DEFAULT_TEST_PROJECT in selector.shard_projects(shard) for shard in lane})
 
     def test_local_only_projects_wired_in_pr_gate(self):
         producer = job('pr-gate')

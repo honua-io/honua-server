@@ -91,6 +91,17 @@ class FeedbackTests(unittest.TestCase):
         self.assertFalse(result['validatesPullRequest'])
         self.assertTrue(result['fullGatesRequired'])
 
+    def test_a_shard_runs_the_fast_tests_that_no_other_feedback_step_runs(self):
+        protocol = 'tests/dotnet/Protocol.Tests/Protocol.Tests.csproj'
+        self.catalog['projects'][protocol] = {'role': 'mixed', 'isolated': False, 'resources': []}
+        self.registry['shards'].append({'shard_name': 'Protocol', 'csproj': protocol, 'filter': 'FullyQualifiedName~Protocol'})
+        for shard in self.plan(routed=['Protocol', 'Mixed'])['shards']:
+            leaves_out_fast = shard['project'] == self.mixed
+            with self.subTest(shard=shard['name']):
+                self.assertEqual(leaves_out_fast, 'Tier!=Fast' in shard['effectiveFilter'])
+                environment = feedback.shard_environment({}, shard, Path('results'))
+                self.assertEqual(str(leaves_out_fast).lower(), environment['HONUA_SERVER_TEST_EXCLUDE_FAST'])
+
     def test_router_broadening_keeps_all_shards_without_private_mapping(self):
         result = self.plan(all_shards=True)
         self.assertEqual(len(result['shards']), 3)

@@ -88,6 +88,43 @@ public sealed class ElevationAuthorizationTests : IAsyncLifetime
         json.RootElement.GetProperty("elevation").GetDouble().Should().BeApproximately(321, 0.01);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /elevation/{datasetId}/profile")]
+    public async Task GetElevationProfile_LineExceedingMaxVertices_ReturnsUnprocessableEntity()
+    {
+        const int maxVertices = 10;
+        var fixture = new WebAppFixture().ConfigureWebHost(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+            builder.UseSetting("Limits:Geometry:MaxVerticesPerGeometry", maxVertices.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        });
+        await fixture.InitializeAsync();
+        try
+        {
+            await using var heldRasters = await TerrainTestRasters.HoldFullWorldAsync(fixture, 321);
+            fixture.UpdateV2ServiceMetadata(
+                WebAppFixture.TestServiceId,
+                accessPolicy: new AccessPolicy { AllowAnonymous = true });
+            using var client = fixture.CreateClient();
+            var points = Enumerable.Range(0, maxVertices + 1)
+                .Select(i => $"{i.ToString(System.Globalization.CultureInfo.InvariantCulture)} 0");
+            var wkt = $"LINESTRING({string.Join(",", points)})";
+
+            var response = await client.GetAsync($"/elevation/0/profile?line={Uri.EscapeDataString(wkt)}&sampleCount=5");
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+            body.Should().Contain($"exceeds the configured maximum of {maxVertices}");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     private void RestrictService()
         => _fixture.UpdateV2ServiceMetadata(
             WebAppFixture.TestServiceId,

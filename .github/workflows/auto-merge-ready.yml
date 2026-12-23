@@ -68,12 +68,17 @@ jobs:
             // Affected runs and lane-subset interop runs verify selectively, and a cancelled or skipped
             // full or routed run was superseded; none says whether trunk is red. A routed run carries a
             // full verdict.
-            const verdicts = ['success', 'failure', 'timed_out'];
+            const verdicts = ['success', 'failure', 'timed_out', 'startup_failure'];
             const newestFull = async (workflow_id, titles) => {
-              const { data } = await github.rest.actions.listWorkflowRuns({
-                ...context.repo, workflow_id, branch: 'trunk', status: 'completed', per_page: 50 });
-              return data.workflow_runs.find(run =>
-                titles.some(prefix => run.display_title.startsWith(prefix)) && verdicts.includes(run.conclusion));
+              for (let page = 1; page <= 20; page++) {
+                const response = await github.rest.actions.listWorkflowRuns({
+                  ...context.repo, workflow_id, branch: 'trunk', status: 'completed', per_page: 100, page });
+                const match = response.data.workflow_runs.find(run =>
+                  titles.some(prefix => (run.display_title || '').startsWith(prefix)) && verdicts.includes(run.conclusion));
+                if (match) return match;
+                if (!/;\s*rel="next"/.test(response.headers?.link ?? '')) break;
+              }
+              return undefined;
             };
             const runs = [await newestFull('ci.yml', ['CI full', 'CI routed '])];
             if (process.env.CLIENT_INTEROP_BLOCKS_TRUNK === 'true') {
@@ -162,7 +167,7 @@ jobs:
               return;
             }
             const labelled = name => pr.labels.nodes.some(label => label.name === name);
-            const trunkRed = ['failure', 'timed_out'].includes(process.env.TRUNK_FULL_RUN_CONCLUSION);
+            const trunkRed = ['failure', 'timed_out', 'startup_failure'].includes(process.env.TRUNK_FULL_RUN_CONCLUSION);
             if (trunkRed && !labelled('trunk-fix') && !switchToMerge) {
               if (!labelled('trunk-red-hold')) {
                 await github.rest.issues.addLabels({ ...context.repo, issue_number: prNumber,

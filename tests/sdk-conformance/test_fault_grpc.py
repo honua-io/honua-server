@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import socket
 import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 import grpc
 
@@ -18,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fault_test_case import SECRET, WAIT_SECONDS, ProxyTestCase, origin_of  # noqa: E402
 from grpc_messages import EMPTY_MESSAGE  # noqa: E402
-from http2 import Call, serve_http2  # noqa: E402
+from http2 import CLIENT_SIDE, Call, Http2Connection, serve_http2  # noqa: E402
+from http2_proxy import Http2ExchangeHandler  # noqa: E402
 from request_log import QuietHandler, QuietServer, ReceivedRequest, serve_in_background  # noqa: E402
 
 SERVICE = "/geospatial.v1.FeatureService"
@@ -97,11 +100,6 @@ class GrpcFaultTests(ProxyTestCase):
         self.assertEqual(raised.exception.code(), code, raised.exception)
         return raised.exception
 
-    def await_until(self, happened):
-        deadline = time.monotonic() + WAIT_SECONDS
-        while not happened() and time.monotonic() < deadline:
-            time.sleep(0.01)
-
     def outcomes(self):
         return [entry["outcome"] for entry in self.logged()]
 
@@ -152,6 +150,8 @@ class GrpcFaultTests(ProxyTestCase):
         self.assertEqual(self.assert_fails(grpc.StatusCode.INTERNAL, self.read).details(), "no such field")
         self.arm(kind="respond", status=200, headers={"content-type": "application/grpc"})
         self.assertEqual(self.raw_call().response.fields, [("content-type", "application/grpc")])
+        self.arm(kind="respond", status=503, body="not now")
+        self.assertEqual(b"".join(self.raw_call().chunks), b"not now")
         self.arm(kind="respond", status=200, body={"error": {"message": "not a message"}})
         self.assert_fails(grpc.StatusCode.UNKNOWN, self.read)
         self.assertEqual(self.service.methods, [])
@@ -182,6 +182,20 @@ class GrpcFaultTests(ProxyTestCase):
             self.assertGreaterEqual(time.monotonic() - started, shortest)
             self.assertEqual(self.fired(), ["slow"])
 
+    def test_only_a_delay_waits_for_the_client(self):
+        self.arm(kind="delay", milliseconds=1500, match={"path": STREAM})
+        self.arm(kind="hold", match={"path": READ}, releaseAfter={"path": "/never"}, timeoutSeconds=0.01)
+        waits = []
+
+        def is_lost(_, stream, within_seconds=0):
+            waits.append(within_seconds)
+            return stream.is_reset
+
+        with mock.patch("http2.Http2Connection.is_lost", is_lost):
+            list(self.stream())
+            self.read()
+        self.assertEqual(waits, [1.5] * PAGE_COUNT + [0])
+
     def test_a_slow_stream_can_outlast_a_deadline(self):
         self.arm(kind="delay", milliseconds=150)
         self.assert_fails(grpc.StatusCode.DEADLINE_EXCEEDED, lambda: list(self.stream(timeout=0.4)))
@@ -209,7 +223,8 @@ class GrpcFaultTests(ProxyTestCase):
                 held.cancel()
                 self.send("GET", "/item")
                 self.await_until(lambda: "client-gone" in self.outcomes())
-                self.assertEqual(self.outcomes().count("client-gone"), 1)
+                self.assertEqual(
+                    [entry["fault"]["kind"] for entry in self.logged() if entry["outcome"] == "client-gone"], ["hold"])
                 self.call(self.control, "DELETE", "/log")
 
     def test_cut_ends_a_stream_after_the_set_number_of_bytes(self):
@@ -233,6 +248,15 @@ class GrpcFaultTests(ProxyTestCase):
         self.await_until(self.outcomes)
         self.assertEqual(self.outcomes(), ["client-gone"])
         self.assertEqual(self.read(), b"rows")
+
+    def test_a_cut_stays_armed_when_the_client_leaves_before_it(self):
+        self.arm(kind="cut", afterBytes=2 ** 40)
+        pages = self.stream(b"endless")
+        next(pages)
+        pages.cancel()
+        self.await_until(self.outcomes)
+        self.assertEqual([(entry["outcome"], entry["fault"]) for entry in self.logged()], [("client-gone", None)])
+        self.assertEqual([(fault["fired"], fault["remaining"]) for fault in self.armed()], [(0, 1)])
 
     def test_a_connection_that_the_client_drops_counts_as_a_client_that_left(self):
         call = self.raw_call(STREAM)
@@ -321,6 +345,45 @@ class FailingServerTests(ProxyTestCase):
                     list(self.call_through_proxy().chunks)
                 self.assertEqual([(entry["outcome"], entry["fault"]) for entry in self.logged()], [("upstream-failed", None)] * number)
                 self.assertEqual(self.armed()[0]["remaining"], 1)
+
+    def test_a_fault_stays_armed_when_the_server_breaks_off_before_it_acts(self):
+        self.finish = lambda connection, http2, stream: http2.reset_stream(stream)
+        delay = {"kind": "delay", "milliseconds": 0}
+        for fault in ({"kind": "drop-response"}, {"kind": "hold", "releaseAfter": {"path": "/never"}}, delay):
+            with self.subTest(**fault):
+                self.arm(**fault)
+                with self.assertRaises(ConnectionResetError):
+                    list(self.call_through_proxy().chunks)
+                self.assertEqual([entry["outcome"] for entry in self.logged()], ["upstream-failed"])
+                self.assertEqual((self.fired() != [], self.armed()[0]["fired"]), (fault is delay, int(fault is delay)))
+                self.call(self.control, "DELETE", "/log")
+                self.call(self.control, "DELETE", "/faults")
+
+    def test_a_server_that_breaks_off_after_the_client_left_still_failed(self):
+        handlers = []
+        forward = Http2ExchangeHandler.forward
+
+        def remember_and_forward(handler, exchange):
+            handlers.append(handler)
+            forward(handler, exchange)
+
+        def reset_once_the_client_left(connection, http2, stream):
+            client.close()
+            proxy_side = handlers[-1]
+            self.assertTrue(proxy_side._http2.is_lost(proxy_side._stream, WAIT_SECONDS))
+            http2.reset_stream(stream)
+
+        self.finish = reset_once_the_client_left
+        for fault in ({"kind": "drop-response"}, {"kind": "hold", "releaseAfter": {"path": "/never"}}):
+            with self.subTest(**fault), mock.patch.object(Http2ExchangeHandler, "forward", remember_and_forward):
+                self.arm(**fault)
+                client = Http2Connection(socket.create_connection(self.proxy.server_address), CLIENT_SIDE)
+                client.open_stream([(":method", "POST"), (":scheme", "http"), (":authority", "test"), (":path", READ)], b"")
+                self.await_until(self.logged)
+                self.assertEqual([(entry["outcome"], entry["fault"]) for entry in self.logged()], [("upstream-failed", None)])
+                self.assertEqual([(armed["fired"], armed["remaining"]) for armed in self.armed()], [(0, 1)])
+                self.call(self.control, "DELETE", "/log")
+                self.call(self.control, "DELETE", "/faults")
 
     def test_a_reply_without_trailers_ends(self):
         self.finish = lambda connection, http2, stream: http2.end_stream(stream, [])

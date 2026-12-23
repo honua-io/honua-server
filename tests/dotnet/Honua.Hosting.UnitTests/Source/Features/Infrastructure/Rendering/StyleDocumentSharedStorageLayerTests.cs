@@ -39,11 +39,12 @@ public sealed class StyleDocumentSharedStorageLayerTests
             """;
         using var services = CreateServices(first, second);
 
-        var served = await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(
+        var stylesheet = await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(
             new DefaultHttpContext { RequestServices = services },
             styleId,
             new OgcStylesheet(style, "application/json", OgcStyleEncoding.GlStyle));
 
+        var served = stylesheet.Content;
         served.Should().Contain("circle-radius").And.Contain("{name}");
         served.Should().NotContain("notes").And.NotContain("Confidential");
     }

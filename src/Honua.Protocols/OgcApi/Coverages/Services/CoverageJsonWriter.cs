@@ -4,6 +4,8 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Services;
 
 namespace Honua.Protocols.Ogc.Api.Coverages.Services;
 
@@ -14,9 +16,7 @@ internal static class CoverageJsonWriter
     public static byte[] Write(
         ZarrSubsetResult result,
         IReadOnlyList<CoverageJsonAxis> axes,
-        string? xAxisName,
-        string? yAxisName,
-        int srid)
+        string? crs)
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(axes);
@@ -27,7 +27,7 @@ internal static class CoverageJsonWriter
             writer.WriteStartObject();
             writer.WriteString("type", "Coverage");
 
-            WriteDomain(writer, axes, xAxisName, yAxisName, srid);
+            WriteDomain(writer, axes, crs);
             WriteParameters(writer, result.Variable);
             WriteRanges(writer, result, axes);
 
@@ -40,13 +40,17 @@ internal static class CoverageJsonWriter
     private static void WriteDomain(
         Utf8JsonWriter writer,
         IReadOnlyList<CoverageJsonAxis> axes,
-        string? xAxisName,
-        string? yAxisName,
-        int srid)
+        string? crs)
     {
         writer.WriteStartObject("domain");
         writer.WriteString("type", "Domain");
-        writer.WriteString("domainType", "Grid");
+        var hasSpatialAxes = axes.Any(static axis => axis.Name == "x") && axes.Any(static axis => axis.Name == "y");
+
+        // A Grid may add only z and t, with referenced heights and times; other axes here are grid indices.
+        if (hasSpatialAxes && axes.Count == 2)
+        {
+            writer.WriteString("domainType", "Grid");
+        }
 
         writer.WriteStartObject("axes");
         foreach (var axis in axes)
@@ -59,23 +63,31 @@ internal static class CoverageJsonWriter
         }
         writer.WriteEndObject();
 
-        if (srid > 0 && xAxisName is not null && yAxisName is not null)
+        if (hasSpatialAxes && SpatialReferenceHelpers.TryParseCrsDefinition(crs, out var definition))
         {
-            writer.WriteStartArray("referencing");
-            writer.WriteStartObject();
-            writer.WriteStartArray("coordinates");
-            writer.WriteStringValue(xAxisName);
-            writer.WriteStringValue(yAxisName);
-            writer.WriteEndArray();
-            writer.WriteStartObject("system");
-            writer.WriteString("type", srid == 4326 ? "GeographicCRS" : "ProjectedCRS");
-            writer.WriteString("id", FormattableString.Invariant($"http://www.opengis.net/def/crs/EPSG/0/{srid}"));
-            writer.WriteEndObject();
-            writer.WriteEndObject();
-            writer.WriteEndArray();
+            WriteReferencing(writer, definition);
         }
 
         writer.WriteEndObject();
+    }
+
+    private static void WriteReferencing(Utf8JsonWriter writer, CrsDefinition crs)
+    {
+        string[] coordinates = crs.AxisOrder == AxisOrder.NorthEast ? ["y", "x"] : ["x", "y"];
+        writer.WriteStartArray("referencing");
+        writer.WriteStartObject();
+        writer.WriteStartArray("coordinates");
+        foreach (var coordinate in coordinates)
+        {
+            writer.WriteStringValue(coordinate);
+        }
+        writer.WriteEndArray();
+        writer.WriteStartObject("system");
+        writer.WriteString("type", crs.IsGeographic ? "GeographicCRS" : "ProjectedCRS");
+        writer.WriteString("id", crs.Uri);
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+        writer.WriteEndArray();
     }
 
     private static void WriteParameters(Utf8JsonWriter writer, string variable)
