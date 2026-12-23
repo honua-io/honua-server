@@ -80,13 +80,13 @@ def unconstrained_observations(scenario):
     return found
 
 
-def undeclared_override_conditions(scenario):
-    """Conditions of tier overrides that no combination of the scenario can meet."""
+def undeclared_conditions(scenario):
+    """Conditions of tier overrides and exceptions that no combination of the scenario can meet."""
     declared = {**scenario.get("parameters", {}), "transport": scenario["appliesTo"]["transports"]}
     return [
         (name, value)
-        for override in scenario.get("tierOverrides", [])
-        for name, value in override["when"].items()
+        for entry in (*scenario.get("tierOverrides", []), *scenario.get("exceptions", []))
+        for name, value in entry["when"].items()
         if canonical(value) not in map(canonical, declared.get(name, []))]
 
 
@@ -216,15 +216,21 @@ class ScenarioListTests(unittest.TestCase):
                 next(a for a in broken["assertions"] if a["actual"] == "rowCount")["operator"] = operator
                 self.assertEqual({"rowCount"}, {name for name, _, _ in unconstrained_observations(broken)})
 
-    def test_tier_overrides_use_declared_parameters_and_transports(self):
+    def test_tier_overrides_and_exceptions_use_declared_parameters_and_transports(self):
         for scenario in SCENARIOS["scenarios"]:
             with self.subTest(scenario=scenario["id"]):
-                self.assertEqual([], undeclared_override_conditions(scenario))
+                self.assertEqual([], undeclared_conditions(scenario))
 
-    def test_an_undeclared_override_condition_is_reported(self):
-        broken = copy.deepcopy(scenario_by_id("R03"))
-        del broken["parameters"]["pageSize"]
-        self.assertEqual([("pageSize", 100)], undeclared_override_conditions(broken))
+    def test_an_undeclared_condition_is_reported(self):
+        for scenario_id, parameter, reported in (("R03", "pageSize", [100]), ("W02", "key", ["absent"])):
+            broken = copy.deepcopy(scenario_by_id(scenario_id))
+            del broken["parameters"][parameter]
+            self.assertEqual([(parameter, value) for value in reported], undeclared_conditions(broken))
+
+    def test_an_exception_without_a_reason_is_refused(self):
+        broken = copy.deepcopy(SCENARIOS)
+        del next(scenario for scenario in broken["scenarios"] if scenario["id"] == "W02")["exceptions"][0]["reason"]
+        self.assertTrue(list(schema_errors(broken, SCHEMA)))
 
     def test_schema_rejects_invalid_values(self):
         for name, damage in invalid_value_cases().items():

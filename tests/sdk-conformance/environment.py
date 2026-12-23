@@ -30,6 +30,7 @@ SUITE_DIR = Path(__file__).resolve().parent
 REPOSITORY_ROOT = SUITE_DIR.parents[1]
 sys.path.insert(0, str(REPOSITORY_ROOT / "tests/python"))
 
+from cases import TIERS  # noqa: E402
 from shared.process_ports import resolve_port  # noqa: E402
 
 LOCK_PATH = SUITE_DIR / "server.lock.json"
@@ -37,7 +38,6 @@ OWNED_SERVER = REPOSITORY_ROOT / "scripts/ci/owned-server.py"
 DEVELOPMENT_SETTINGS = REPOSITORY_ROOT / "src/Honua.Server/appsettings.Development.json"
 SERVER_REPOSITORY = "ghcr.io/honua-io/honua-server"
 IMMUTABLE_IMAGE = re.compile(r"[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}")
-TIERS = ("pr", "nightly", "candidate")
 PATH_PREFIX = "/gis"
 DATABASE = {"POSTGRES_USER": "honua", "POSTGRES_PASSWORD": "honua", "POSTGRES_DB": "honua_test"}
 SERVER_READY_SECONDS = 120

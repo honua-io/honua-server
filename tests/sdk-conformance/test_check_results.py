@@ -17,8 +17,8 @@ import unittest
 SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
-from check_results import (  # noqa: E402
-    READ_PATH_PARAMETERS, SDKS, Exam, Suite, cases_for, gap_list_problems, is_required, not_provided, read)
+from cases import READ_PATH_PARAMETERS, SDKS, Suite, cases_for, is_required  # noqa: E402
+from check_results import Exam, gap_list_problems, not_provided, read  # noqa: E402
 
 TODAY = date(2030, 3, 15)
 ANSWER_KEY = {"layers": {"points": {"count": 7}}}
@@ -185,6 +185,16 @@ class CheckResultsTests(unittest.TestCase):
         applied = [(case.transport, case.parameters) for case in cases_for(Suite(scenarios, support, []), "js")
                    if case.scenario["id"] == "R01"]
         self.assertEqual(applied, [("rest", {"path": "read", "source": "live", "size": 5})])
+
+    def test_an_excepted_combination_applies_to_no_sdk(self):
+        scenarios = copy.deepcopy(SCENARIOS)
+        scenarios["scenarios"][0]["exceptions"] = [{"when": {"transport": "odata", "size": 5}, "reason": "no pages"}]
+        suite = Suite(scenarios, SUPPORT, [])
+        for sdk in ("js", "python"):
+            self.assertEqual(
+                [(case.transport, case.parameters["size"]) for case in cases_for(suite, sdk) if case.scenario["id"] == "R01"],
+                [("rest", 5), ("rest", 100), ("odata", 100)])
+        self.assert_one_problem(Exam(suite, "js", "pr", ANSWER_KEY, TODAY).problems_in(passing_run()), "does not apply to js")
 
     def test_what_the_harness_cannot_provide_needs_a_harness_gap(self):
         scenarios = copy.deepcopy(SCENARIOS)

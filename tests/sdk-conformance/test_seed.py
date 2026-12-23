@@ -169,6 +169,28 @@ class SeededDatabaseTests(unittest.TestCase):
             cursor.execute("UPDATE honua.features SET attributes = attributes || '{\"status\": \"logged\"}' WHERE objectid = 726000001")
             self.assertEqual(before + 1, self.fetch("SELECT count(*) FROM honua.feature_changes WHERE layer_id = 72006"))
 
+    def test_every_part_of_the_file_query_changes_its_answer(self):
+        def ordered_ids(filters, order="(attributes ->> 'amount')::int, objectid DESC"):
+            return self.fetch(f"SELECT array_agg(objectid ORDER BY {order}) FROM honua.features "
+                              f"WHERE layer_id = 72008 AND {' AND '.join(filters)}")
+
+        query = self.answer_key["queries"]["combinedInFile"]
+        west, south, east, north = query["bbox"]
+        observed = "(attributes ->> 'observed_at')::timestamptz"
+        filters = [query["where"].replace("category", "attributes ->> 'category'"),
+                   f"ST_X(geometry) >= {west}", f"ST_X(geometry) <= {east}",
+                   f"ST_Y(geometry) >= {south}", f"ST_Y(geometry) <= {north}",
+                   f"{observed} >= '{query['timeFrom']}'", f"{observed} <= '{query['timeTo']}'"]
+        answer = ordered_ids(filters)
+        self.assertEqual(query["count"], len(answer))
+        self.assertEqual(query["orderedIdsSha256"], hashlib.sha256(",".join(map(str, answer)).encode()).hexdigest())
+        others = [ordered_ids(filters[:index] + filters[index + 1:]) for index in range(len(filters))]
+        others += [ordered_ids([*filters, f"{observed} <> '{query[bound]}'"]) for bound in ("timeFrom", "timeTo")]
+        others += [ordered_ids(filters, order) for order in ("objectid DESC", "(attributes ->> 'amount')::int, objectid")]
+        for index, other in enumerate(others):
+            with self.subTest(index):
+                self.assertNotEqual(answer, other)
+
     def test_vertices_leave_out_the_closing_vertex(self):
         for sample in self.answer_key["layers"]["zones_utm"]["samples"]:
             for name in ("epsg4326", "epsg3857", "epsg26904"):
@@ -185,7 +207,7 @@ class SeededDatabaseTests(unittest.TestCase):
         self.assertEqual(seed.render(self.answer_key), seed.render(seed.seed(self.connection, SCENARIOS)))
 
     def test_bulk_rows_write_no_change_log_and_synchronized_rows_do(self):
-        self.assertEqual(0, self.fetch("SELECT count(*) FROM honua.feature_changes WHERE layer_id BETWEEN 72001 AND 72005"))
+        self.assertEqual(0, self.fetch("SELECT count(*) FROM honua.feature_changes WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id = 72008"))
         for layer_id, row_count in ((72006, 100), (72007, 2500)):
             self.assertGreaterEqual(
                 self.fetch(f"SELECT count(*) FROM honua.feature_changes WHERE layer_id = {layer_id}"), row_count)
