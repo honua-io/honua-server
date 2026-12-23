@@ -73,12 +73,12 @@ public sealed class StagedUploadManagedUserTests : IAsyncLifetime
         using var uploader = await SignInAsAdminAsync(user);
         var id = await BeginWithFirstPartAsync(uploader);
 
-        await SetActiveAsync(user, active: false);
+        await PatchUserAsync(user, new { op = "replace", path = "active", value = false });
         (await uploader.GetAsync(id)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         // The browser's request token belonged to the signed-in user, so a write is refused before its session is read.
         await ShouldRefuseEveryWriteAsync(uploader, id, HttpStatusCode.BadRequest);
 
-        await SetActiveAsync(user, active: true);
+        await PatchUserAsync(user, new { op = "replace", path = "active", value = true });
         await SetRolesAsync(user, ["admin"]);
         using var returned = await SignInAsync(user);
         await ShouldStillHoldOnlyTheFirstPartAsync(returned, id);
@@ -137,13 +137,10 @@ public sealed class StagedUploadManagedUserTests : IAsyncLifetime
         await ShouldSucceedAsync(await admin.PutAsJsonAsync($"/api/v1/admin/users/{user}/roles", new UpdateUserRolesRequest { Roles = roles }));
     }
 
-    private async Task SetActiveAsync(string user, bool active)
+    private async Task PatchUserAsync(string user, object operation)
     {
         using var scim = CreateScimClient();
-        await ShouldSucceedAsync(await scim.PatchAsync($"/scim/v2/Users/{user}", JsonContent.Create(new
-        {
-            Operations = new[] { new { op = "replace", path = "active", value = active } },
-        })));
+        await ShouldSucceedAsync(await scim.PatchAsync($"/scim/v2/Users/{user}", JsonContent.Create(new { Operations = new[] { operation } })));
     }
 
     private HttpClient CreateScimClient()

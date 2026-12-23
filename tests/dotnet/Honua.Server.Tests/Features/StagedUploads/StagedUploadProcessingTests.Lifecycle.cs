@@ -100,7 +100,23 @@ public abstract partial class StagedUploadProcessingTests
 
     private sealed record LifecycleContract(int ContractVersion, IReadOnlyList<LifecycleScenario> Scenarios);
 
-    private sealed record LifecycleScenario(string Name, bool Completed, IReadOnlyList<LifecycleStep> Steps);
+    private sealed record LifecycleScenario
+    {
+        public required string Name { get; init; }
 
-    private sealed record LifecycleStep(string Do, string? Holder, string? Expect, bool? Stored);
+        public required bool Completed { get; init; }
+
+        public required IReadOnlyList<LifecycleStep> Steps { get; init; }
+    }
+
+    private sealed record LifecycleStep
+    {
+        public required string Do { get; init; }
+
+        public string? Holder { get; init; }
+
+        public string? Expect { get; init; }
+
+        public bool? Stored { get; init; }
+    }
 }

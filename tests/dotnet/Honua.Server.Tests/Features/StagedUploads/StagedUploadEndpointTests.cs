@@ -63,7 +63,7 @@ public sealed class StagedUploadEndpointTests(StagedUploadEndpointTests.SmallPar
             return (await response.Content.ReadFromJsonAsync<ApiResponse<AdminApiKeySecretResponse>>())!.Data!;
         }
 
-        // Reads the store directly, for sessions whose owner can no longer ask.
+        // Reads the store directly, for sessions whose owner may not ask.
         public async Task<IReadOnlyList<(int Number, string State)>> StoredPartsAsync(Guid sessionId)
         {
             await using var scope = Fixture.Services.CreateAsyncScope();

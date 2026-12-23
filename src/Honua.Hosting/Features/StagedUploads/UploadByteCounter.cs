@@ -26,9 +26,6 @@ internal sealed class UploadByteCounter(Stream source) : Stream
 
     public override int Read(Span<byte> buffer) => Count(source.Read(buffer));
 
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         => Count(await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false));
 
