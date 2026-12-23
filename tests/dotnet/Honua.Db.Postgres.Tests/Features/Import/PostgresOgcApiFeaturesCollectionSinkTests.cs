@@ -232,6 +232,46 @@ public sealed class PostgresOgcApiFeaturesCollectionSinkTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RecordScopeSignatureAsync_DifferentSourceOrCollection_ThrowsTargetSourceConflict()
+    {
+        var sink = CreateSink();
+        var roadsTarget = new OgcApiFeaturesSinkTarget
+        {
+            Schema = _schema!,
+            Table = "roads_conflict",
+            CollectionId = "roads"
+        };
+        await sink.EnsureTargetAsync(roadsTarget, CancellationToken.None);
+        await sink.RecordScopeSignatureAsync(roadsTarget, "s=aaaa|f=|b=|d=", CancellationToken.None);
+
+        await FluentActions
+            .Awaiting(() => sink.RecordScopeSignatureAsync(roadsTarget, "s=bbbb|f=|b=|d=", CancellationToken.None))
+            .Should()
+            .ThrowAsync<Honua.Core.Features.Migration.Domain.OgcApiFeaturesTargetSourceConflictException>();
+
+        await sink.RecordScopeSignatureAsync(roadsTarget, "s=aaaa|f=type='primary'|b=|d=", CancellationToken.None);
+        (await sink.GetLastScopeSignatureAsync(roadsTarget, CancellationToken.None)).Should().Be("s=aaaa|f=type='primary'|b=|d=");
+
+        var legacyTarget = new OgcApiFeaturesSinkTarget
+        {
+            Schema = _schema!,
+            Table = "roads_legacy",
+            CollectionId = "roads"
+        };
+        await sink.EnsureTargetAsync(legacyTarget, CancellationToken.None);
+        await sink.RecordScopeSignatureAsync(legacyTarget, "f=|b=|d=", CancellationToken.None);
+
+        var otherCollectionTarget = legacyTarget with { CollectionId = "trails" };
+        await FluentActions
+            .Awaiting(() => sink.RecordScopeSignatureAsync(otherCollectionTarget, "s=cccc|f=|b=|d=", CancellationToken.None))
+            .Should()
+            .ThrowAsync<Honua.Core.Features.Migration.Domain.OgcApiFeaturesTargetSourceConflictException>();
+
+        await sink.RecordScopeSignatureAsync(legacyTarget, "s=aaaa|f=|b=|d=", CancellationToken.None);
+        (await sink.GetLastScopeSignatureAsync(legacyTarget, CancellationToken.None)).Should().Be("s=aaaa|f=|b=|d=");
+    }
+
+    [Fact]
     public async Task EnsureTargetAsync_RejectsIdentifiersWithUnsafeCharacters()
     {
         var sink = CreateSink();

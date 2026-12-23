@@ -200,7 +200,14 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
             ON CONFLICT (table_name) DO UPDATE SET
                 collection_id = EXCLUDED.collection_id,
                 scope_signature = EXCLUDED.scope_signature,
-                recorded_at = EXCLUDED.recorded_at;
+                recorded_at = EXCLUDED.recorded_at
+            WHERE ({schema}.ogc_api_features_import_scopes.scope_signature LIKE 's=%'
+                   AND EXCLUDED.scope_signature LIKE 's=%'
+                   AND split_part({schema}.ogc_api_features_import_scopes.scope_signature, '|', 1)
+                       = split_part(EXCLUDED.scope_signature, '|', 1))
+               OR ({schema}.ogc_api_features_import_scopes.scope_signature NOT LIKE 's=%'
+                   AND {schema}.ogc_api_features_import_scopes.collection_id = EXCLUDED.collection_id)
+               OR EXCLUDED.scope_signature NOT LIKE 's=%';
             """;
 
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -209,7 +216,11 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
         command.Parameters.Add(new NpgsqlParameter("@collectionId", NpgsqlDbType.Text) { Value = target.CollectionId });
         command.Parameters.Add(new NpgsqlParameter("@scopeSignature", NpgsqlDbType.Text) { Value = scopeSignature });
 
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        var updated = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        if (updated == 0)
+        {
+            throw new OgcApiFeaturesTargetSourceConflictException(schemaName, target.Table);
+        }
     }
 
     public async Task<IReadOnlyList<OgcApiFeaturesSinkColumn>> GetTargetColumnsAsync(

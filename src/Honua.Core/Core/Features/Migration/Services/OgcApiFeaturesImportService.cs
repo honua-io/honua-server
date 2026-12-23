@@ -213,20 +213,34 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             var schemaDocument = schemaDocumentHandle?.RootElement;
             IReadOnlyList<OgcApiFeaturesSchemaMappingDiagnostic> mappingDiagnostics = [];
 
-            var scopeSignature = ComputeScopeSignature(normalizedFilter, normalizedBbox, normalizedDatetime);
+            var sourceKey = OgcApiFeaturesSourceScope.ComputeSourceKey(serviceUri, request.CollectionId);
+            var filterScope = ComputeScopeSignature(normalizedFilter, normalizedBbox, normalizedDatetime);
+            var scopeSignature = OgcApiFeaturesSourceScope.Encode(sourceKey, filterScope);
             var scopeDriftDetected = false;
             string? manualReviewReason = null;
             try
             {
                 var priorScope = await _sink.GetLastScopeSignatureAsync(target, timeout.Token).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(priorScope) &&
-                    !string.Equals(priorScope, scopeSignature, StringComparison.Ordinal))
+                if (OgcApiFeaturesSourceScope.TryParse(priorScope, out var priorSourceKey, out var priorFilterScope)
+                    && !string.Equals(priorSourceKey, sourceKey, StringComparison.Ordinal))
+                {
+                    return Failure(
+                        request,
+                        OgcApiFeaturesTargetSourceConflictException.CreateSafeMessage($"{schema}.{table}"),
+                        OgcApiFeaturesImportErrorCodes.TargetSourceConflict,
+                        stopwatch.Elapsed,
+                        target: $"{schema}.{table}",
+                        warnings: warnings);
+                }
+
+                if (!string.IsNullOrEmpty(priorFilterScope) &&
+                    !string.Equals(priorFilterScope, filterScope, StringComparison.Ordinal))
                 {
                     scopeDriftDetected = true;
                     manualReviewReason =
                         "OGC API Features import scope changed since the previous run; previously-imported rows that fall outside the new filter/bbox/datetime were NOT deleted and require manual reconciliation.";
                     warnings.Add(manualReviewReason);
-                    Log.ScopeDriftDetected(_logger, request.CollectionId, $"{schema}.{table}", priorScope, scopeSignature);
+                    Log.ScopeDriftDetected(_logger, request.CollectionId, $"{schema}.{table}", priorFilterScope, filterScope);
                 }
 
                 await _sink.RecordScopeSignatureAsync(target, scopeSignature, timeout.Token).ConfigureAwait(false);
@@ -402,6 +416,11 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
         {
             return Failure(request, ImportTableOwnershipException.CreateSafeMessage($"{schema}.{table}"),
                 ImportTableOwnershipException.Code, stopwatch.Elapsed, target: $"{schema}.{table}", warnings: warnings);
+        }
+        catch (OgcApiFeaturesTargetSourceConflictException)
+        {
+            return Failure(request, OgcApiFeaturesTargetSourceConflictException.CreateSafeMessage($"{schema}.{table}"),
+                OgcApiFeaturesImportErrorCodes.TargetSourceConflict, stopwatch.Elapsed, target: $"{schema}.{table}", warnings: warnings);
         }
         catch (Exception ex) when (IsSinkFailure(ex))
         {
