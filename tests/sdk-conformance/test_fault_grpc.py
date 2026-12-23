@@ -234,6 +234,15 @@ class GrpcFaultTests(ProxyTestCase):
         self.assertEqual(self.outcomes(), ["client-gone"])
         self.assertEqual(self.read(), b"rows")
 
+    def test_a_cut_stays_armed_when_the_client_leaves_before_it(self):
+        self.arm(kind="cut", afterBytes=2 ** 40)
+        pages = self.stream(b"endless")
+        next(pages)
+        pages.cancel()
+        self.await_until(self.outcomes)
+        self.assertEqual([(entry["outcome"], entry["fault"]) for entry in self.logged()], [("client-gone", None)])
+        self.assertEqual([(fault["fired"], fault["remaining"]) for fault in self.armed()], [(0, 1)])
+
     def test_a_connection_that_the_client_drops_counts_as_a_client_that_left(self):
         call = self.raw_call(STREAM)
         self.arm(kind="delay", milliseconds=50, times="until-cleared")
@@ -321,6 +330,19 @@ class FailingServerTests(ProxyTestCase):
                     list(self.call_through_proxy().chunks)
                 self.assertEqual([(entry["outcome"], entry["fault"]) for entry in self.logged()], [("upstream-failed", None)] * number)
                 self.assertEqual(self.armed()[0]["remaining"], 1)
+
+    def test_a_fault_stays_armed_when_the_server_breaks_off_before_it_acts(self):
+        self.finish = lambda connection, http2, stream: http2.reset_stream(stream)
+        delay = {"kind": "delay", "milliseconds": 0}
+        for fault in ({"kind": "drop-response"}, {"kind": "hold", "releaseAfter": {"path": "/never"}}, delay):
+            with self.subTest(**fault):
+                self.arm(**fault)
+                with self.assertRaises(ConnectionResetError):
+                    list(self.call_through_proxy().chunks)
+                self.assertEqual([entry["outcome"] for entry in self.logged()], ["upstream-failed"])
+                self.assertEqual((self.fired() != [], self.armed()[0]["fired"]), (fault is delay, int(fault is delay)))
+                self.call(self.control, "DELETE", "/log")
+                self.call(self.control, "DELETE", "/faults")
 
     def test_a_reply_without_trailers_ends(self):
         self.finish = lambda connection, http2, stream: http2.end_stream(stream, [])

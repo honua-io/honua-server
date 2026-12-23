@@ -114,6 +114,12 @@ class ExchangeHandler(ABC):
         self.record(exchange, "upstream-failed", status=502)
         self.send_whole(502, [], f"The server did not answer: {type(error).__name__}".encode("utf-8"))
 
+    def record_loss(self, exchange: Exchange, outcome: str, upstream_status: int) -> None:
+        """Log a reply that did not arrive whole. A fault that did not act stays armed."""
+        if exchange.kind == "cut" or outcome == "upstream-failed" and exchange.kind != "delay":
+            self.withdraw_fault(exchange)
+        self.record(exchange, outcome, upstreamStatus=upstream_status)
+
     def finish_exchange(self, exchange: Exchange, status: int, details: dict[str, Any]) -> None:
         if exchange.kind == "cut":
             self.withdraw_fault(exchange)

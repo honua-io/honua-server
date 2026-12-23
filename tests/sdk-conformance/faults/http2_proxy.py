@@ -69,9 +69,7 @@ class Http2ExchangeHandler(ExchangeHandler):
 
     def _give_up(self, exchange: Exchange, call: Call) -> None:
         is_client_gone = self._http2.is_lost(self._stream)
-        if exchange.kind == "cut":
-            self.withdraw_fault(exchange)
-        self.record(exchange, "client-gone" if is_client_gone else "upstream-failed", upstreamStatus=call.status)
+        self.record_loss(exchange, "client-gone" if is_client_gone else "upstream-failed", call.status)
         if not is_client_gone:
             self._http2.reset_stream(self._stream)
 

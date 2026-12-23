@@ -208,7 +208,8 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
 - `match` and `releaseAfter` hold a `method` and regular expressions for `path`, `query` and `body`, the last two
   after percent-decoding. The path is without the prefix. A preflight takes a fault only when `method` is `OPTIONS`.
 - A request takes the first armed fault that matches. A `next-link` without a next link, or a `cut` that lies beyond the
-  end, does not count. A response that was cut does not release a held one.
+  end, does not count. Neither does a fault other than `delay` on a reply that the server breaks off. A response that
+  was cut does not release a held one.
 - The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
 
 Native gRPC uses the same address, faults and log. A client that opens the connection with the HTTP/2 preface gets HTTP/2

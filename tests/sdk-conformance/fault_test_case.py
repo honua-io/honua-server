@@ -70,6 +70,7 @@ class ProxyTestCase(unittest.TestCase):
     """Runs a proxy in front of the small server, a second origin and the control port."""
 
     grpc_upstream = "http://127.0.0.1:1"
+    upstream_handler = SmallServer
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -78,7 +79,7 @@ class ProxyTestCase(unittest.TestCase):
         self.log = RequestLog(self.log_path, Credentials([SECRET]))
         self.second_log = RequestLog(Path(directory.name) / "second-origin.jsonl", Credentials([SECRET]))
         self.faults = Faults()
-        self.upstream = QuietServer(("127.0.0.1", 0), SmallServer)
+        self.upstream = QuietServer(("127.0.0.1", 0), self.upstream_handler)
         self.upstream.seen, self.upstream.commits = [], []
         self.second_origin = second_origin_server(("127.0.0.1", 0), self.second_log)
         self.upstream.public_origin = "http://public.test:5000"

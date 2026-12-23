@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+from functools import partial
 import http.client
 import json
 import os
@@ -68,6 +69,17 @@ def has_links(response: http.client.HTTPResponse) -> bool:
     return LINKED_CONTENT.search(response.getheader("Content-Type", "")) is not None
 
 
+class ServerLost(http.client.HTTPException):
+    """The connection to the server ended inside its reply, which says nothing about the client."""
+
+
+def read_from_server(read: Callable[[], bytes]) -> bytes:
+    try:
+        return read()
+    except OSError as error:
+        raise ServerLost from error
+
+
 class ProxyHandler(QuietHandler, ExchangeHandler):
     def handle(self) -> None:
         if opens_with_http2(self.connection):
@@ -118,7 +130,7 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
     def act_on_response(self, exchange: Exchange, response: http.client.HTTPResponse) -> None:
         try:
             if exchange.kind == "drop-response":
-                response.read()
+                read_from_server(response.read)
                 self.record(exchange, "response-dropped", upstreamStatus=response.status)
                 self.reset_connection()
                 return
@@ -127,10 +139,8 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
             self.send(exchange, self.reply_to(exchange, response))
         except (ConnectionError, http.client.HTTPException) as error:
             self.close_connection = True
-            if exchange.kind == "cut":
-                self.withdraw_fault(exchange)
             outcome = "client-gone" if isinstance(error, ConnectionError) else "upstream-failed"
-            self.record(exchange, outcome, upstreamStatus=response.status)
+            self.record_loss(exchange, outcome, response.status)
 
     def reply_to(self, exchange: Exchange, response: http.client.HTTPResponse) -> Reply:
         headers = [(name, value) for name, value in response.getheaders() if name.lower() not in CONNECTION_HEADERS]
@@ -138,14 +148,14 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
             headers = self.context.settings.prefix.add_to_headers(headers)
         if exchange.kind in ("hold", "next-link") or exchange.is_under_prefix and has_links(response):
             return self.whole_reply(exchange, response, headers)
-        chunks = iter(lambda: response.read1(READ_SIZE), b"")
+        chunks = iter(lambda: read_from_server(partial(response.read1, READ_SIZE)), b"")
         if self.command == "HEAD":
             return Reply(response.status, headers, chunks, None)
         return Reply(response.status, without_length(headers), chunks, response.length)
 
     def whole_reply(self, exchange: Exchange, response: http.client.HTTPResponse, headers: Headers) -> Reply:
         """A reply that is read to its end first, because its body changes or because it has to wait."""
-        content = Content(headers, response.read())
+        content = Content(headers, read_from_server(response.read))
         if exchange.is_under_prefix and has_links(response):
             content = Content(headers, self.context.settings.prefix.add_to_body(content.body))
         if exchange.kind == "next-link":
