@@ -87,6 +87,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture ci-summarize-arm64-gc-benchmark "${PYTHON_BIN}" scripts/ci/test-summarize-arm64-gc-benchmark.py
   run_fixture ci-aot-container-fixture "${PYTHON_BIN}" -m unittest discover -s scripts/ci -p 'test_aot_container_fixture.py' -v
   run_fixture ci-gp-devkit-publication "${PYTHON_BIN}" scripts/ci/test_gp_devkit_publication.py
+  run_fixture ci-feature-response-checks "${PYTHON_BIN}" scripts/ci/test_feature_response_checks.py
   run_fixture ci-run-aot-soak "${PYTHON_BIN}" scripts/ci/test_run_aot_soak.py
   run_fixture ci-verify-aot-runtime-parity "${PYTHON_BIN}" scripts/ci/test_verify_aot_runtime_parity.py
   run_fixture ci-check-retired-terms "${PYTHON_BIN}" -m unittest discover -s scripts/ci/tests -p 'test_check_retired_terms.py' -v

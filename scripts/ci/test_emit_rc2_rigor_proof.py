@@ -25,11 +25,11 @@ ARM64_DIGEST = "sha256:" + "2" * 64
 OBSERVED = "2026-11-26T01:45:00Z"
 
 
-def _passing_parity_scorecard() -> dict:
-    probe_names = sorted({name for names in emitter.AOT_PROBE_FLAG_MAP.values() for name in names})
+def _passing_parity_scorecard(platform_digest: str) -> dict:
     return {
-        "summary": {"passed": True, "reflection_error_count": 0},
-        "probes": [{"name": name, "passed": True} for name in probe_names],
+        "target": {"image": f"ghcr.io/honua-io/honua-server@{platform_digest}"},
+        "summary": {"passed": True, "reflection_error_count": 0, "unhandled_exceptions": 0},
+        "probes": [{"name": name, "passed": True} for name in emitter.EXPECTED_AOT_PROBES],
     }
 
 
@@ -62,8 +62,8 @@ class EmitRc2RigorProofTests(unittest.TestCase):
     def test_aot_multiarch_proof_emits_valid_schema(self) -> None:
         proof = emitter.build_aot_multiarch_proof(
             self.identity,
-            (_passing_parity_scorecard(), AMD64_DIGEST),
-            (_passing_parity_scorecard(), ARM64_DIGEST),
+            (_passing_parity_scorecard(AMD64_DIGEST), AMD64_DIGEST),
+            (_passing_parity_scorecard(ARM64_DIGEST), ARM64_DIGEST),
         )
         self.assertEqual(proof["serverSha"], SHA)
         self.assertEqual(proof["imageDigest"], INDEX_DIGEST)
@@ -73,18 +73,46 @@ class EmitRc2RigorProofTests(unittest.TestCase):
             self.assertTrue(proof["architectures"]["amd64"][flag])
 
     def test_aot_multiarch_rejects_missing_probe_or_identical_digests(self) -> None:
-        broken = _passing_parity_scorecard()
-        broken["probes"] = [p for p in broken["probes"] if p["name"] != "wms_get_map"]
-        with self.assertRaises(ValueError):
-            emitter.build_aot_multiarch_proof(
-                self.identity, (broken, AMD64_DIGEST), (_passing_parity_scorecard(), ARM64_DIGEST)
-            )
+        broken = _passing_parity_scorecard(AMD64_DIGEST)
+        broken["probes"] = [p for p in broken["probes"] if p["name"] != "stac_search"]
+        for scorecard in (broken, _passing_parity_scorecard(ARM64_DIGEST)):
+            with self.assertRaises(ValueError):
+                emitter.build_aot_multiarch_proof(
+                    self.identity, (scorecard, AMD64_DIGEST), (_passing_parity_scorecard(ARM64_DIGEST), ARM64_DIGEST)
+                )
         with self.assertRaises(ValueError):
             emitter.build_aot_multiarch_proof(
                 self.identity,
-                (_passing_parity_scorecard(), AMD64_DIGEST),
-                (_passing_parity_scorecard(), AMD64_DIGEST),
+                (_passing_parity_scorecard(AMD64_DIGEST), AMD64_DIGEST),
+                (_passing_parity_scorecard(AMD64_DIGEST), AMD64_DIGEST),
             )
+
+    def test_aot_multiarch_rejects_a_failed_uncounted_or_faulted_scorecard(self) -> None:
+        for change in (
+            {"unhandled_exceptions": 1},
+            {"unhandled_exceptions": None},
+            {"reflection_error_count": 1},
+            {"reflection_error_count": None},
+            {"passed": False},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                broken = _passing_parity_scorecard(AMD64_DIGEST)
+                broken["summary"].update(change)
+                emitter.build_aot_multiarch_proof(
+                    self.identity, (broken, AMD64_DIGEST), (_passing_parity_scorecard(ARM64_DIGEST), ARM64_DIGEST)
+                )
+        uncounted = _passing_parity_scorecard(AMD64_DIGEST)
+        del uncounted["summary"]["unhandled_exceptions"]
+        with self.assertRaisesRegex(ValueError, "unhandled_exceptions"):
+            emitter.build_aot_multiarch_proof(
+                self.identity, (uncounted, AMD64_DIGEST), (_passing_parity_scorecard(ARM64_DIGEST), ARM64_DIGEST)
+            )
+
+    def test_aot_soak_proof_rejects_a_workload_that_answered_errors(self) -> None:
+        faulted = _passing_soak_scorecard()
+        faulted["summary"]["per_route"]["featureserver_pbf"]["errors"] = 1
+        with self.assertRaisesRegex(ValueError, "featureserver-pbf|required workloads"):
+            emitter.build_aot_soak_proof(self.identity, faulted, _soak_run())
 
     def test_aot_soak_proof_emits_valid_schema_and_fails_on_missing_workload(self) -> None:
         proof = emitter.build_aot_soak_proof(self.identity, _passing_soak_scorecard(), _soak_run())
@@ -100,8 +128,8 @@ class EmitRc2RigorProofTests(unittest.TestCase):
     def test_aot_soak_proof_names_the_soaked_platform_as_the_regression_proof_does(self) -> None:
         regression = emitter.build_aot_multiarch_proof(
             self.identity,
-            (_passing_parity_scorecard(), AMD64_DIGEST),
-            (_passing_parity_scorecard(), ARM64_DIGEST),
+            (_passing_parity_scorecard(AMD64_DIGEST), AMD64_DIGEST),
+            (_passing_parity_scorecard(ARM64_DIGEST), ARM64_DIGEST),
         )
         for architecture, digest in (("arm64", ARM64_DIGEST), ("amd64", AMD64_DIGEST)):
             with self.subTest(architecture=architecture):
