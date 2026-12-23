@@ -121,7 +121,7 @@ public sealed class ExternalPostgisSinkExecutorTests : IAsyncLifetime
             Substitute.For<IJobExecutionContext>(),
             CancellationToken.None);
 
-        Assert.Equal(ExecutionJobStatus.Succeeded, result.Status);
+        Assert.True(result.Status == ExecutionJobStatus.Succeeded, result.ErrorMessage ?? "no error message");
         const double earthRadius = 6378137.0;
         var expectedX = earthRadius * 13.405 * Math.PI / 180.0;
         var expectedY = earthRadius * Math.Log(Math.Tan(Math.PI / 4.0 + 52.52 * Math.PI / 360.0));
@@ -207,7 +207,7 @@ public sealed class ExternalPostgisSinkExecutorTests : IAsyncLifetime
                 ("idempotencyColumn", "row_key"), ("idempotencyConstraint", "unique_row_key"),
                 ("idempotencyKey", "same-logical-write")),
                 Substitute.For<IJobExecutionContext>(), CancellationToken.None);
-            Assert.Equal(ExecutionJobStatus.Succeeded, result.Status);
+            Assert.True(result.Status == ExecutionJobStatus.Succeeded, result.ErrorMessage ?? "no error message");
             await using var rows = new NpgsqlCommand($"SELECT row_key FROM \"{_schemaName}\".idempotent_output ORDER BY row_key", connection);
             await using var reader = await rows.ExecuteReaderAsync();
             var keys = new List<string>();
@@ -272,6 +272,83 @@ public sealed class ExternalPostgisSinkExecutorTests : IAsyncLifetime
         await using var sridCommand = new NpgsqlCommand(
             $"SELECT DISTINCT ST_SRID(geom) FROM \"{_schemaName}\".external_out", connection);
         Assert.Equal(4326, (int)(await sridCommand.ExecuteScalarAsync())!);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_ThreeDimensionalGeometry_PreservesZInDatabase()
+    {
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync("external-target", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(_fixture.ConnectionString));
+        var executor = new ExternalPostgisSinkExecutor(Options(), resolver);
+        var pointZ = new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new CoordinateZ(13.405, 52.52, 42.5));
+        var inputPayload = FeatureCollectionArtifact.WriteFeatureCollection(
+            [new Feature(pointZ, new AttributesTable { { "name", "elevated" } })], "source.test");
+        var input = FeatureCollectionArtifact.BuildDataUri(inputPayload);
+
+        var result = await executor.ExecuteAsync(
+            Record(("input", input), ("connectionName", "external-target"), ("schema", _schemaName),
+                ("table", "external_z_out"), ("targetSrid", "4326")),
+            Substitute.For<IJobExecutionContext>(),
+            CancellationToken.None);
+
+        Assert.True(result.Status == ExecutionJobStatus.Succeeded, result.ErrorMessage ?? "no error message");
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var read = new NpgsqlCommand(
+            $"SELECT ST_Zmflag(geom), ST_Z(geom) FROM \"{_schemaName}\".external_z_out", connection);
+        await using var reader = await read.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(2, reader.GetInt16(0));
+        Assert.Equal(42.5, reader.GetDouble(1), 1e-6);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_ReplayedBatchIdWithoutIdempotencyColumn_DoesNotDuplicateRows()
+    {
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync("external-target", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(_fixture.ConnectionString));
+        var executor = new ExternalPostgisSinkExecutor(Options(), resolver);
+        var input = BuildInputUri(new Feature(
+            new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new Coordinate(1, 2)),
+            new AttributesTable { { "name", "once" } }));
+        var job = Record(("input", input), ("connectionName", "external-target"), ("schema", _schemaName),
+            ("table", "external_replay_out"), ("targetSrid", "4326"), ("batchId", "replay-batch-1"));
+
+        var first = await executor.ExecuteAsync(job, Substitute.For<IJobExecutionContext>(), CancellationToken.None);
+        var second = await executor.ExecuteAsync(job, Substitute.For<IJobExecutionContext>(), CancellationToken.None);
+
+        Assert.Equal(ExecutionJobStatus.Succeeded, first.Status);
+        Assert.Equal(ExecutionJobStatus.Succeeded, second.Status);
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var count = new NpgsqlCommand($"SELECT COUNT(*) FROM \"{_schemaName}\".external_replay_out", connection);
+        Assert.Equal(1L, (long)(await count.ExecuteScalarAsync())!);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task ExecuteAsync_ConcurrentSameBatchId_InsertsRowsOnce()
+    {
+        var resolver = Substitute.For<ISecureConnectionResolver>();
+        resolver.ResolveConnectionStringAsync("external-target", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(_fixture.ConnectionString));
+        var executor = new ExternalPostgisSinkExecutor(Options(), resolver);
+        var input = BuildInputUri(new Feature(
+            new GeometryFactory(new PrecisionModel(), 4326).CreatePoint(new Coordinate(1, 2)),
+            new AttributesTable { { "name", "concurrent" } }));
+        var job = Record(("input", input), ("connectionName", "external-target"), ("schema", _schemaName),
+            ("table", "external_concurrent_out"), ("targetSrid", "4326"), ("batchId", "concurrent-batch-1"));
+
+        var results = await Task.WhenAll(
+            executor.ExecuteAsync(job, Substitute.For<IJobExecutionContext>(), CancellationToken.None),
+            executor.ExecuteAsync(job, Substitute.For<IJobExecutionContext>(), CancellationToken.None));
+
+        Assert.All(results, r => Assert.True(r.Status == ExecutionJobStatus.Succeeded, r.ErrorMessage ?? "no error message"));
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var count = new NpgsqlCommand($"SELECT COUNT(*) FROM \"{_schemaName}\".external_concurrent_out", connection);
+        Assert.Equal(1L, (long)(await count.ExecuteScalarAsync())!);
     }
 
     [Fact]

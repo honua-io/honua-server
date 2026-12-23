@@ -20,13 +20,15 @@ internal sealed class ImageServerLegendHandler
 {
     private const int DefaultClassCount = 5;
 
+    // Export applies a per-band linear stretch with no color ramp, so the default
+    // band-1 stretched legend uses a matching monotonic grayscale ramp.
     private static readonly SKColor[] DefaultColorRamp =
     [
-        new SKColor(68, 1, 84),
-        new SKColor(59, 82, 139),
-        new SKColor(33, 144, 140),
-        new SKColor(94, 201, 98),
-        new SKColor(253, 231, 37),
+        new SKColor(0, 0, 0),
+        new SKColor(64, 64, 64),
+        new SKColor(128, 128, 128),
+        new SKColor(191, 191, 191),
+        new SKColor(255, 255, 255),
     ];
 
     private readonly IMetadataV2GraphProvider _graphProvider;

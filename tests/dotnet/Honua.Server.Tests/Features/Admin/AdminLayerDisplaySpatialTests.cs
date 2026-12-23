@@ -2,10 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
@@ -13,7 +11,6 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
-using Microsoft.AspNetCore.Hosting;
 
 namespace Honua.Server.Tests.Features.Admin;
 
@@ -21,12 +18,12 @@ namespace Honua.Server.Tests.Features.Admin;
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Metadata)]
 public sealed class AdminLayerDisplaySpatialTests
-    : IClassFixture<AdminLayerDisplaySpatialTests.SeededHost>, IAsyncLifetime
+    : IClassFixture<AdminLayerConfigurationHost>, IAsyncLifetime
 {
-    private readonly SeededHost _host;
+    private readonly AdminLayerConfigurationHost _host;
     private readonly WebAppFixture _fixture;
 
-    public AdminLayerDisplaySpatialTests(SeededHost host)
+    public AdminLayerDisplaySpatialTests(AdminLayerConfigurationHost host)
     {
         _host = host;
         _fixture = host.Application;
@@ -35,11 +32,6 @@ public sealed class AdminLayerDisplaySpatialTests
     public Task InitializeAsync() => _host.RestoreSeededStateAsync();
 
     public Task DisposeAsync() => Task.CompletedTask;
-
-    public sealed class SeededHost() : SeededMetadataHost(new WebAppFixture()
-        .ConfigureWebHost(builder => builder.UseEnvironment("Test")
-            .UseSetting("HONUA_DEV_AUTH", "false")
-            .UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword)));
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/display")]
@@ -50,11 +42,11 @@ public sealed class AdminLayerDisplaySpatialTests
     {
         using var client = _fixture.CreateAdminClient();
         const string path = "/api/v1/admin/metadata/layers/0/display";
-        using var response = await PutAsync(client, path,
+        using var response = await client.PutJsonAsync(path,
             """{"minScale":12000,"maxScale":500,"displayField":"name","defaultVisibility":false,"queryable":false,"hasZ":true,"hasM":true}""");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var saved = await ReadAsync(client, path);
+        var saved = await client.ReadDataAsync(path);
         saved.TryGetProperty("layerId", out _).Should().BeFalse();
         saved.GetProperty("storageLayerId").GetInt32().Should().Be(0);
         saved.GetProperty("minScale").GetDouble().Should().Be(12000);
@@ -90,14 +82,14 @@ public sealed class AdminLayerDisplaySpatialTests
     {
         using var client = _fixture.CreateAdminClient();
         const string path = "/api/v1/admin/metadata/layers/0/display";
-        using var seeded = await PutAsync(client, path,
+        using var seeded = await client.PutJsonAsync(path,
             """{"minScale":12000,"maxScale":500,"displayField":"name","queryable":false}""");
         seeded.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        using var partial = await PutAsync(client, path, """{"minScale":20000}""");
+        using var partial = await client.PutJsonAsync(path, """{"minScale":20000}""");
         partial.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var saved = await ReadAsync(client, path);
+        var saved = await client.ReadDataAsync(path);
         saved.GetProperty("minScale").GetDouble().Should().Be(20000);
         saved.GetProperty("maxScale").GetDouble().Should().Be(500);
         saved.GetProperty("displayField").GetString().Should().Be("name");
@@ -112,11 +104,11 @@ public sealed class AdminLayerDisplaySpatialTests
         using var client = _fixture.CreateAdminClient();
         var before = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[0];
         const string path = "/api/v1/admin/metadata/layers/0/spatial";
-        using var response = await PutAsync(client, path,
+        using var response = await client.PutJsonAsync(path,
             """{"geometryType":"multipoint","supportedCrs":[{"srid":26910,"crs":"EPSG:26910"}],"storageCrs":{"srid":4326,"crs":"EPSG:4326"},"storageCrsCoordinateEpoch":2020.5}""");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var saved = await ReadAsync(client, path);
+        var saved = await client.ReadDataAsync(path);
         saved.TryGetProperty("layerId", out _).Should().BeFalse();
         saved.GetProperty("storageLayerId").GetInt32().Should().Be(0);
         saved.GetProperty("supportedCrs")[0].GetProperty("srid").GetInt32().Should().Be(26910);
@@ -126,10 +118,10 @@ public sealed class AdminLayerDisplaySpatialTests
         var after = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[0];
         after.Should().BeEquivalentTo(before with { Spatial = after.Spatial });
         after.Spatial!.SpatialReference.Should().BeEquivalentTo(before.Spatial!.SpatialReference);
-        using var clear = await PutAsync(client, path,
+        using var clear = await client.PutJsonAsync(path,
             """{"supportedCrs":[],"clearStorageCrsCoordinateEpoch":true}""");
         clear.StatusCode.Should().Be(HttpStatusCode.OK);
-        var cleared = await ReadAsync(client, path);
+        var cleared = await client.ReadDataAsync(path);
         cleared.GetProperty("supportedCrs").GetArrayLength().Should().Be(0);
         cleared.GetProperty("storageCrs").GetProperty("srid").GetInt32().Should().Be(4326);
         cleared.GetProperty("storageCrsCoordinateEpoch").ValueKind.Should().Be(JsonValueKind.Null);
@@ -143,14 +135,14 @@ public sealed class AdminLayerDisplaySpatialTests
     {
         using var client = _fixture.CreateAdminClient();
         const string path = "/api/v1/admin/metadata/layers/0/spatial";
-        using var recorded = await PutAsync(client, path, """{"storageCrs":{"srid":4326,"crs":"EPSG:4326"}}""");
+        using var recorded = await client.PutJsonAsync(path, """{"storageCrs":{"srid":4326,"crs":"EPSG:4326"}}""");
         recorded.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        using var response = await PutAsync(client, path, body);
+        using var response = await client.PutJsonAsync(path, body);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("reproject or re-import");
-        var saved = await ReadAsync(client, path);
+        var saved = await client.ReadDataAsync(path);
         saved.GetProperty("storageCrs").GetProperty("srid").GetInt32().Should().Be(4326);
     }
 
@@ -161,10 +153,10 @@ public sealed class AdminLayerDisplaySpatialTests
     {
         using var client = _fixture.CreateAdminClient();
         const string path = "/api/v1/admin/services/test/layers/0/metadata";
-        using var updated = await PutAsync(client, path,
+        using var updated = await client.PutJsonAsync(path,
             """{"license":"MIT","publisher":"Survey team","attribution":"Survey credit","licenseUrl":"https://example.com/license","sourceUrl":"https://example.com/data"}""");
         updated.StatusCode.Should().Be(HttpStatusCode.OK);
-        var saved = await ReadAsync(client, path);
+        var saved = await client.ReadDataAsync(path);
         saved.GetProperty("license").GetString().Should().Be("MIT");
         saved.GetProperty("publisher").GetString().Should().Be("Survey team");
         saved.GetProperty("sourceUrl").GetString().Should().Be("https://example.com/data");
@@ -183,49 +175,9 @@ public sealed class AdminLayerDisplaySpatialTests
     {
         using var client = _fixture.CreateAdminClient();
         var before = _fixture.GetCurrentV2GraphSnapshot().Etag;
-        using var response = await PutAsync(client, $"/api/v1/admin/metadata/layers/0/{section}", json);
+        using var response = await client.PutJsonAsync($"/api/v1/admin/metadata/layers/0/{section}", json);
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         _fixture.GetCurrentV2GraphSnapshot().Etag.Should().Be(before);
-    }
-
-    [IntegrationTheory]
-    [InlineData("/api/v1/admin/metadata/layers/0/display")]
-    [InlineData("/api/v1/admin/metadata/layers/0/spatial")]
-    [InlineData("/api/v1/admin/services/test/layers/0/metadata")]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/display")]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
-    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata")]
-    public async Task Get_AnonymousCaller_RequiresAuthentication(string path)
-    {
-        using var client = _fixture.CreateClient();
-        using var response = await client.GetAsync(path);
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [IntegrationTheory]
-    [InlineData("/api/v1/admin/metadata/layers/0/display")]
-    [InlineData("/api/v1/admin/metadata/layers/0/spatial")]
-    [InlineData("/api/v1/admin/services/test/layers/0/metadata")]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/display")]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
-    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata")]
-    public async Task Metadata_AuthenticatedReader_IsForbidden(string path)
-    {
-        using var client = await CreateReaderClientAsync();
-        using var read = await client.GetAsync(path);
-        read.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-    }
-
-    [IntegrationTheory]
-    [InlineData("display")]
-    [InlineData("spatial")]
-    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/display")]
-    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
-    public async Task Update_AuthenticatedReader_IsForbidden(string section)
-    {
-        using var client = await CreateReaderClientAsync();
-        using var response = await PutAsync(client, $"/api/v1/admin/metadata/layers/0/{section}", "{}");
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [IntegrationTheory]
@@ -237,29 +189,9 @@ public sealed class AdminLayerDisplaySpatialTests
     {
         using var client = _fixture.CreateAdminClient();
         const string path = "/api/v1/admin/metadata/layers/0/display";
-        using var response = await PutAsync(client, path, JsonSerializer.Serialize(new { displayField = input }));
+        using var response = await client.PutJsonAsync(path, JsonSerializer.Serialize(new { displayField = input }));
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await ReadAsync(client, path)).GetProperty("displayField").GetString().Should().Be(expected);
-    }
-
-    [IntegrationTheory]
-    [InlineData("GET", "/api/v1/admin/metadata/layers/999999/display")]
-    [InlineData("GET", "/api/v1/admin/metadata/layers/999999/spatial")]
-    [InlineData("GET", "/api/v1/admin/services/test/layers/999999/metadata")]
-    [InlineData("PUT", "/api/v1/admin/metadata/layers/999999/display")]
-    [InlineData("PUT", "/api/v1/admin/metadata/layers/999999/spatial")]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/display")]
-    [Endpoint("GET /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
-    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata")]
-    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/display")]
-    [Endpoint("PUT /api/v1/admin/metadata/layers/{storageLayerId}/spatial")]
-    public async Task LayerConfiguration_UnpublishedLayer_ReturnsNotFoundWithoutMutation(string method, string path)
-    {
-        using var client = _fixture.CreateAdminClient();
-        var before = _fixture.GetCurrentV2GraphSnapshot().Etag;
-        using var response = method == "GET" ? await client.GetAsync(path) : await PutAsync(client, path, "{}");
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        _fixture.GetCurrentV2GraphSnapshot().Etag.Should().Be(before);
+        (await client.ReadDataAsync(path)).GetProperty("displayField").GetString().Should().Be(expected);
     }
 
     [IntegrationTheory]
@@ -278,7 +210,7 @@ public sealed class AdminLayerDisplaySpatialTests
         SeedAmbiguousLayer();
         using var client = _fixture.CreateAdminClient();
         var before = _fixture.GetCurrentV2GraphSnapshot().Etag;
-        using var response = method == "GET" ? await client.GetAsync(path) : await PutAsync(client, path, "{}");
+        using var response = method == "GET" ? await client.GetAsync(path) : await client.PutJsonAsync(path, "{}");
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         _fixture.GetCurrentV2GraphSnapshot().Etag.Should().Be(before);
     }
@@ -308,26 +240,5 @@ public sealed class AdminLayerDisplaySpatialTests
                 ? binding with { StorageLayerId = 0 }
                 : binding).ToArray()
         }, schema: _fixture.CurrentSchema);
-    }
-
-    private async Task<HttpClient> CreateReaderClientAsync()
-    {
-        var key = await _fixture.GetService<IAdminApiKeyStore>().CreateAsync(
-            $"metadata-reader-{Guid.NewGuid():N}", ["studio:enduser"], null, null, default);
-        return _fixture.CreateClient(client => client.DefaultRequestHeaders.Add("X-API-Key", key.Key));
-    }
-
-    private static async Task<JsonElement> ReadAsync(HttpClient client, string path)
-    {
-        using var response = await client.GetAsync(path);
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return document.RootElement.GetProperty("data").Clone();
-    }
-
-    private static async Task<HttpResponseMessage> PutAsync(HttpClient client, string path, string json)
-    {
-        using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        return await client.PutAsync(path, content);
     }
 }

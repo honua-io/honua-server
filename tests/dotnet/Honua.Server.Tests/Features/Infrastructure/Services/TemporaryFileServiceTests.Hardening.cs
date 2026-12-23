@@ -37,6 +37,21 @@ public sealed partial class TemporaryFileServiceTests
 
         await AssertOwnershipIsolationAsync(localService);
         await AssertOwnershipIsolationAsync(cloudService);
+        await AssertOwnedReadNeedsARecordedOwnerAsync(localService);
+        await AssertOwnedReadNeedsARecordedOwnerAsync(cloudService);
+    }
+
+    private static async Task AssertOwnedReadNeedsARecordedOwnerAsync(ITemporaryFileService service)
+    {
+        var owner = CreateManagedAdminApiKeyPrincipal(Guid.NewGuid());
+        var other = CreateManagedAdminApiKeyPrincipal(Guid.NewGuid());
+        var owned = Path.GetFileName(await service.StoreTemporaryFileAsync([1, 2], "image/png", principal: owner));
+        var unowned = Path.GetFileName(await service.StoreTemporaryFileAsync([3, 4], "image/png"));
+
+        (await service.GetOwnedTemporaryFileAsync(owned, owner))!.Value.data.Should().Equal(1, 2);
+        (await service.GetOwnedTemporaryFileAsync(owned, other)).Should().BeNull();
+        (await service.GetOwnedTemporaryFileAsync(unowned, owner)).Should().BeNull("no owner was recorded");
+        (await service.GetTemporaryFileAsync(unowned, owner)).Should().NotBeNull();
     }
 
     private static async Task AssertOwnershipIsolationAsync(ITemporaryFileService service)

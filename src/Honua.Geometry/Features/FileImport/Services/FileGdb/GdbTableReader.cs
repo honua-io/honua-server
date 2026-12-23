@@ -68,15 +68,18 @@ internal sealed class GdbTableReader : IDisposable
                 throw new InvalidDataException($"Unsupported FileGDB table version: {Version}. Expected 3 or 4.");
             }
 
-            RowCount = _reader.ReadInt32(); // bytes 4-7: numValidRows
-            if (RowCount < 0)
+            var version3RowCount = _reader.ReadInt32(); // bytes 4-7: numValidRows in version 3, a flag in version 4
+            _reader.ReadBytes(8); // bytes 8-15
+            var version4RowCount = _reader.ReadInt64(); // bytes 16-23: numValidRows in version 4
+            _reader.ReadBytes(8); // bytes 24-31: file size
+            var rowCount = Version == 4 ? version4RowCount : version3RowCount;
+            if (rowCount is < 0 or > int.MaxValue)
             {
                 throw new InvalidDataException(
-                    $"FileGDB table has an invalid numValidRows value ({RowCount}). The file is malformed.");
+                    $"FileGDB table has an invalid numValidRows value ({rowCount}). The file is malformed.");
             }
 
-            // Skip bytes 8-31 (header metadata we don't need).
-            _reader.ReadBytes(24);
+            RowCount = (int)rowCount;
 
             var fieldDescOffset = _reader.ReadInt64(); // bytes 32-39
 
@@ -149,59 +152,26 @@ internal sealed class GdbTableReader : IDisposable
             BufferSize = 4096,
             Options = FileOptions.SequentialScan
         });
-        if (indexStream.Length < 16)
+        if (indexStream.Length < GdbRowIndex.HeaderLength)
         {
             yield break;
         }
 
-        using var indexReader = new BinaryReader(indexStream, Encoding.UTF8, leaveOpen: true);
-
-        // Index header: 16 bytes (signature, n1024Blocks, nFeatures, entrySize).
-        indexStream.Seek(4, SeekOrigin.Begin);
-        var n1024Blocks = indexReader.ReadInt32();
-        var nFeatures = indexReader.ReadInt32();
-        var entrySize = indexReader.ReadInt32();
-        if (entrySize is < 4 or > 6)
-        {
-            entrySize = 5; // Default to 5 bytes per entry.
-        }
-
-        var rawNumEntries = (indexStream.Length - 16) / entrySize;
-        long numEntries;
-        if (n1024Blocks > 0)
-        {
-            numEntries = Math.Min(rawNumEntries, (long)n1024Blocks * 1024L);
-        }
-        else if (n1024Blocks == 0 && nFeatures == 0 && indexStream.Length <= 32)
-        {
-            yield break;
-        }
-        else
-        {
-            numEntries = rawNumEntries;
-        }
-
-        if (maxEntries.HasValue && numEntries > maxEntries.Value)
-        {
-            throw new InvalidDataException(
-                $"FileGDB table index entry count ({numEntries}) exceeds the supported limit ({maxEntries.Value}).");
-        }
-
-        indexStream.Seek(16, SeekOrigin.Begin);
+        var index = GdbRowIndex.Read(indexStream, Version, maxEntries);
+        var entrySize = index.OffsetSize;
+        indexStream.Seek(GdbRowIndex.HeaderLength, SeekOrigin.Begin);
         var tableStream = _reader.BaseStream;
         var tableLength = tableStream.Length;
         var deletedSentinel = (1L << (entrySize * 8)) - 1;
         var seenOffsets = new HashSet<long>();
         long totalRowBytesRead = 0;
         var entryBuffer = new byte[6];
-        var objectId = 0;
 
-        for (long i = 0; i < numEntries; i++)
+        foreach (var objectId in index.StoredObjectIds())
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            objectId++;
-            if (indexStream.Read(entryBuffer, 0, entrySize) < entrySize)
+            if (!TryReadExact(indexStream, entryBuffer.AsSpan(0, entrySize)))
             {
                 yield break;
             }

@@ -457,6 +457,8 @@ public sealed record WorkflowOperationRecord
 
     public required DateTimeOffset CreatedAt { get; init; }
 
+    public DateTimeOffset? SubmittedAt { get; init; }
+
     public required DateTimeOffset UpdatedAt { get; init; }
 
     public DateTimeOffset? CompletedAt { get; init; }
@@ -486,6 +488,9 @@ public sealed record WorkflowOperationRecord
     public CoordinatedReleaseContext? CoordinatedRelease { get; init; }
 
     public PreMigrationRestoreContext? PreMigrationRestore { get; init; }
+
+    // Start of the current streak of transient release-reconciliation failures; null once a pass completes.
+    public DateTimeOffset? TransientFailureSince { get; init; }
 }
 
 public sealed record PreMigrationRestoreContext
@@ -699,6 +704,9 @@ public sealed record DeployObservation
     public bool PromotionRecommended { get; init; }
 
     public bool RollbackRecommended { get; init; }
+
+    // Set by deploy backends when an operation did not complete due to a transient provider error and should be retried.
+    public bool IsTransientFailure { get; init; }
 
     // Provider bookkeeping carried to the next observation; null leaves the deploy parameters unchanged.
     public IReadOnlyDictionary<string, string>? UpdatedDeployParameters { get; init; }

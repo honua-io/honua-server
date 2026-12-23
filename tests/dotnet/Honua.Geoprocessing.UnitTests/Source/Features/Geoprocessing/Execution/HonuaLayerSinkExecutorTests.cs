@@ -33,7 +33,7 @@ using NSubstitute.ExceptionExtensions;
 
 namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
-public sealed class HonuaLayerSinkExecutorTests
+public sealed partial class HonuaLayerSinkExecutorTests
 {
     private const string DataUriPrefix = "data:application/geo+json;base64,";
 
@@ -385,62 +385,62 @@ public sealed class HonuaLayerSinkExecutorTests
     }
 
     [UnitTest]
-    public void FindExistingLayerId_MatchingSchemaAndTable_ReturnsStorageLayerId()
+    public void FindExistingLayerIds_MatchingSchemaAndTable_ReturnsStorageLayerId()
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "parcels").Should().Be(42);
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels").Should().Equal(42);
     }
 
     [UnitTest]
-    public void FindExistingLayerId_DifferentTable_DoesNotMatch()
+    public void FindExistingLayerIds_DifferentTable_DoesNotMatch()
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "other_table")
-            .Should().BeNull("a different table name must never resolve to another layer's identity");
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "other_table")
+            .Should().BeEmpty("a different table name must never resolve to another layer's identity");
     }
 
     [UnitTest]
-    public void FindExistingLayerId_DifferentSchema_DoesNotMatch()
+    public void FindExistingLayerIds_DifferentSchema_DoesNotMatch()
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "other_schema", "parcels")
-            .Should().BeNull("a same-named table in a different schema must never resolve to another tenant's layer");
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "other_schema", "parcels")
+            .Should().BeEmpty("a same-named table in a different schema must never resolve to another tenant's layer");
     }
 
     [UnitTest]
-    public void FindExistingLayerId_CaseMismatch_DoesNotMatch()
+    public void FindExistingLayerIds_CaseMismatch_DoesNotMatch()
     {
         // Postgres identifiers here are always double-quoted (case-sensitive literal); a
         // case-mismatched request must not be treated as the same destination.
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "ETL", "Parcels").Should().BeNull();
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "ETL", "Parcels").Should().BeEmpty();
     }
 
     [UnitTest]
-    public void FindExistingLayerId_LayerReadThroughAView_DoesNotMatch()
+    public void FindExistingLayerIds_LayerReadThroughAView_DoesNotMatch()
     {
         var snapshot = CatalogSnapshot(new CatalogLayer(42, "etl.parcels", MetadataV2StorageType.SqlView));
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "parcels")
-            .Should().BeNull("a load into a view-backed name stays admin-only, as for any destination without a table layer");
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels")
+            .Should().BeEmpty("a load into a view-backed name stays admin-only, as for any destination without a table layer");
     }
 
     [UnitTest]
-    public void FindExistingLayerId_EmptyCatalog_ReturnsNull()
+    public void FindExistingLayerIds_EmptyCatalog_ReturnsEmpty()
     {
         var snapshot = new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = 1 }, "\"empty\"", DateTimeOffset.UnixEpoch);
 
-        CatalogLayerWriteAccess.FindExistingLayerId(snapshot, "etl", "parcels").Should().BeNull();
+        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels").Should().BeEmpty();
     }
 
     [Theory]
     [InlineData("append", new[] { AuthorizationOperation.Insert })]
     [InlineData("replace", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Delete })]
-    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update, AuthorizationOperation.Delete })]
+    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update })]
     [Trait("Tier", "Fast")]
     public async Task HonuaLayerSink_ExistingLayerGrantCoversTheLoadMode_Loads(string loadMode, AuthorizationOperation[] granted)
     {
@@ -453,7 +453,7 @@ public sealed class HonuaLayerSinkExecutorTests
     [Theory]
     [InlineData("replace", new[] { AuthorizationOperation.Insert })]
     [InlineData("upsert", new[] { AuthorizationOperation.Insert })]
-    [InlineData("upsert", new[] { AuthorizationOperation.Insert, AuthorizationOperation.Update })]
+    [InlineData("upsert", new[] { AuthorizationOperation.Update })]
     [InlineData("append", new[] { AuthorizationOperation.Update, AuthorizationOperation.Delete })]
     [Trait("Tier", "Fast")]
     public async Task HonuaLayerSink_ExistingLayerGrantMissesAnOperationOfTheLoadMode_Refuses(
@@ -697,6 +697,42 @@ public sealed class HonuaLayerSinkExecutorTests
         var record = CreateRecord(inputs);
         var result = await executor.ExecuteAsync(record, context, CancellationToken.None);
         return (result.Status, publishedUri, result.ErrorMessage ?? string.Empty);
+    }
+
+    [UnitTest]
+    public async Task HonuaLayerSink_ThreeDimensionalGeometry_PreservesZInEncodedWkb()
+    {
+        using var securityScope = BeginAdminSubmitterScope();
+        IReadOnlyList<HonuaLayerSinkRow>? capturedRows = null;
+        var sink = Substitute.For<IHonuaLayerSink>();
+        sink.LoadAsync(Arg.Any<HonuaLayerSinkRequest>(), Arg.Any<IReadOnlyList<HonuaLayerSinkRow>>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                capturedRows = call.Arg<IReadOnlyList<HonuaLayerSinkRow>>();
+                var req = call.Arg<HonuaLayerSinkRequest>();
+                return new HonuaLayerSinkOutcome(capturedRows.Count, req.Schema, req.Table, req.BatchId);
+            });
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, sink, EmptyCatalogScopeFactory());
+        var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(4326);
+        var pointZ = factory.CreatePoint(new CoordinateZ(10.5, 20.5, 123.5));
+        var point2d = factory.CreatePoint(new Coordinate(1.0, 2.0));
+
+        var inputPayload = FeatureCollectionArtifact.WriteFeatureCollection(
+            [Feature(pointZ), Feature(point2d)], "source.test");
+        var (status, _, message) = await RunAsync(
+            executor,
+            ("input", FeatureCollectionArtifact.BuildDataUri(inputPayload)),
+            ("layer", "parcels_z"),
+            ("targetSrid", "4326"));
+
+        status.Should().Be(ExecutionJobStatus.Succeeded, message);
+        capturedRows.Should().HaveCount(2);
+        var reader = new WKBReader();
+        var writtenZ = reader.Read(capturedRows![0].WellKnownBinary);
+        writtenZ.Coordinate.Z.Should().Be(123.5);
+        var written2d = reader.Read(capturedRows[1].WellKnownBinary);
+        double.IsNaN(written2d.Coordinate.Z).Should().BeTrue();
     }
     private static ExecutionJobRecord CreateRecord(params (string Name, string Value)[] inputs)
     {

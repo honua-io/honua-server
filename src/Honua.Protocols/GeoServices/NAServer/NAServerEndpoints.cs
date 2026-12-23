@@ -312,6 +312,10 @@ internal static class NAServerEndpoints
                 DirectionsLengthUnit = NAServerParameterTranslation.ParseDirectionsLengthUnits(parameters),
             };
 
+            request = request with
+            {
+                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+            };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
             if (capabilityError is not null)
@@ -391,6 +395,10 @@ internal static class NAServerEndpoints
                     "NAServer travelDirection unsupported by provider");
             }
 
+            request = request with
+            {
+                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+            };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
             if (capabilityError is not null)
@@ -506,6 +514,10 @@ internal static class NAServerEndpoints
                 DirectionsLengthUnit = NAServerParameterTranslation.ParseDirectionsLengthUnits(parameters),
             };
 
+            request = request with
+            {
+                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+            };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
             if (capabilityError is not null)
@@ -583,6 +595,10 @@ internal static class NAServerEndpoints
                     "NAServer OD straight lines unsupported by provider");
             }
 
+            request = request with
+            {
+                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+            };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
             if (capabilityError is not null)
@@ -658,6 +674,10 @@ internal static class NAServerEndpoints
                     "NAServer location-allocation problem type unsupported by provider");
             }
 
+            request = request with
+            {
+                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+            };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
             if (capabilityError is not null)

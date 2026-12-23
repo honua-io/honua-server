@@ -176,7 +176,10 @@ internal static partial class FeatureServerEndpoints
         // Serve /replicas from the live registry (IReplicaStore) rather than a lagging cached snapshot, so
         // the enumeration reflects createReplica / unRegisterReplica immediately.
         var replicaStore = context.RequestServices.GetRequiredService<IReplicaStore>();
-        var replicas = await replicaStore.ListByServiceAsync(serviceId, cancellationToken).ConfigureAwait(false);
+        var replicas = await ReplicasOf(serviceValidationResult.Service!, context).ListAsync(
+            address => replicaStore.ListByServiceAsync(address, cancellationToken),
+            static replica => replica.ServiceId,
+            cancellationToken).ConfigureAwait(false);
 
         var response = replicas
             .Where(record => IsReplicaOwnerOrAdmin(context, record.OwnerId))
@@ -227,7 +230,7 @@ internal static partial class FeatureServerEndpoints
         var snapshot = serviceValidationResult.Snapshot!;
         var replicaRepository = context.RequestServices.GetRequiredService<IReplicaRepository>();
         var record = await replicaRepository.GetAsync(replicaId, cancellationToken).ConfigureAwait(false);
-        if (record == null || !string.Equals(record.Value.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+        if (record == null || !await ReplicasOf(service, context).IncludeAsync(record.Value.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -609,7 +612,7 @@ internal static partial class FeatureServerEndpoints
                 $"Replica '{replicaId}' not found.");
         }
 
-        if (!string.Equals(replica.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+        if (!await ReplicasOf(service, context).IncludeAsync(replica.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -704,6 +707,7 @@ internal static partial class FeatureServerEndpoints
         int pageSize,
         CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var candidateIds = changes
             .Where(change => change.Operation is FeatureChangeOperation.Insert or FeatureChangeOperation.Update)
             .Select(change => change.ObjectId)
@@ -714,6 +718,7 @@ internal static partial class FeatureServerEndpoints
 
         var rlsSource = context.RequestServices.GetService<IRowLevelSecurityFilterSource>();
         var hasVisibilityPolicy = !string.IsNullOrWhiteSpace(layer.Resource.PermanentFilter?.Expression) ||
+                                  !string.IsNullOrWhiteSpace(layer.Publication.PermanentFilter?.Expression) ||
                                   rlsSource is not null &&
                                   await rlsSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false) is not null;
         var isScoped = layerScope.SqlFilter is not null || layerScope.SpatialFilter is not null;
@@ -1031,7 +1036,7 @@ internal static partial class FeatureServerEndpoints
                 $"Replica '{replicaId}' not found.");
         }
 
-        if (!string.Equals(replica.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+        if (!await ReplicasOf(service, context).IncludeAsync(replica.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -1497,18 +1502,22 @@ internal static partial class FeatureServerEndpoints
                 $"Replica '{replicaId}' was synchronized by a concurrent request. Re-run extractChanges and retry the synchronization from the new server generation.");
         }
 
+        // The stored cursor can be past what this client holds when it repeats a request whose response was lost.
+        var reachedGeneration = isDownloadDirection
+            ? downloadThroughGen
+            : Math.Min(acknowledgedServerGen ?? long.MaxValue, updated.LastSyncGeneration);
         var isPerLayer = string.Equals(replica.SyncModel, "perLayer", StringComparison.OrdinalIgnoreCase);
         var response = new SynchronizeReplicaResponse
         {
             Success = true,
             ReplicaId = replicaId,
             SyncDirection = syncDirection,
-            ServerGen = isPerLayer ? null : updated.LastSyncGeneration,
+            ServerGen = isPerLayer ? null : reachedGeneration,
             Edits = downloadEdits,
             LayerServerGens = isPerLayer
                 ? (downloadLayerServerGens ?? BuildLayerServerGens(
                     replicaLayers.Select(static layer => layer.PublicLayerId),
-                    updated.LastSyncGeneration))
+                    reachedGeneration))
                 : null,
             AppliedAdds = appliedAdds,
             AppliedUpdates = appliedUpdates,
@@ -1560,10 +1569,10 @@ internal static partial class FeatureServerEndpoints
     {
         var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
         var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var resourcesByPublicLayerId = replicaLayers
+        var layersByPublicLayerId = replicaLayers
             .DistinctBy(static layer => layer.PublicLayerId)
-            .ToDictionary(static layer => layer.PublicLayerId, static layer => layer.Resource);
-        return new FeatureServerReplicaServerStateCapturer(featureReader, filterExpressionService, resourcesByPublicLayerId);
+            .ToDictionary(static layer => layer.PublicLayerId, static layer => (layer.Resource, (MetadataV2Layer?)layer.Publication));
+        return new FeatureServerReplicaServerStateCapturer(featureReader, filterExpressionService, layersByPublicLayerId);
     }
 
     // Never regress a replica's stored sync watermark backwards when an older replicaServerGen retry is windowed.
@@ -2172,7 +2181,7 @@ internal static partial class FeatureServerEndpoints
 
         var replica = await replicaStore.GetAsync(replicaId, cancellationToken);
         if (replica == null ||
-            !string.Equals(replica.ServiceId, serviceId, StringComparison.OrdinalIgnoreCase))
+            !await ReplicasOf(service, context).IncludeAsync(replica.ServiceId, cancellationToken).ConfigureAwait(false))
         {
             return ReplicaNotFound(context, replicaId);
         }
@@ -2237,6 +2246,9 @@ internal static partial class FeatureServerEndpoints
                 + "or read it through FeatureServer query or OGC API Features.")
             : null;
 
+    private static ServiceReplicas ReplicasOf(MetadataV2Service service, HttpContext context)
+        => new(context.RequestServices.GetRequiredService<IResourceValidator>(), service);
+
     private static async Task<ReplicationServiceValidationResult> ValidateReplicationServiceV2Async(
         string serviceId,
         HttpContext context,
@@ -2267,7 +2279,7 @@ internal static partial class FeatureServerEndpoints
         return
         [
             ..snapshot.PublicationsForService(service.Metadata.Id)
-                .Where(snapshot.IsRoutable)
+                .Where(publication => snapshot.IsRoutable(publication, ServiceProtocols.FeatureServer))
                 .Where(publication => TenantScopeHelpers.IsPublicationVisible(
                     context, publication, snapshot.ResolveResource(publication), service))
                 .Select(publication =>

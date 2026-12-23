@@ -185,7 +185,8 @@ Use the capability manifest when Console, MCP, QGIS plugins, native hosts, or SD
 > return `status: "ResyncRequired"` with `resyncFloorGeneration`. Retention
 > and paging bounds are configured under `FieldCollection:ChangeFeed`:
 > `RetentionGenerations` (default `10000`), `DefaultPageSize` (default `100`),
-> and `MaxPageSize` (default `1000`).
+> and `MaxPageSize` (default `1000`). `MaxPageSize` also caps the default
+> page size.
 
 ## Forms API
 

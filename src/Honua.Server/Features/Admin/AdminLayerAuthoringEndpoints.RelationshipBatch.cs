@@ -97,6 +97,14 @@ internal static partial class AdminLayerAuthoringEndpoints
                     "The relationship batch violates canonical metadata rules. Composite relationships require reciprocal declarations and read-only resources."));
             }
 
+#if !HONUA_EXCLUDE_GEOSERVICES
+            if (ServiceRelationshipIdRule.DescribeIntroducedClash(
+                snapshot, new MetadataV2GraphSnapshot(candidate, snapshot.Etag, snapshot.LoadedAt), replacements.Keys) is { } clash)
+            {
+                return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, clash));
+            }
+#endif
+
             MetadataV2GraphSnapshot saved;
             try
             {

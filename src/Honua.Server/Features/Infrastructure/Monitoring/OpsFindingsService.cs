@@ -94,6 +94,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         _databasePressureSignal = extendedSignals?.DatabasePressureSignal;
         _admissionGate = extendedSignals?.AdmissionGate;
         _catalogActivationWatches = extendedSignals?.CatalogActivationWatches;
+        _layerSourceDriftProbe = extendedSignals?.LayerSourceDriftProbe;
         _rollupStore = extendedSignals?.RollupStore;
         _externalEventStore = extendedSignals?.ExternalEventStore;
         _collectionLedger = extendedSignals?.CollectionLedger ?? new OpsFindingsCollectionLedger();
@@ -131,7 +132,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         EvaluateAnonymousAdmissionPressure(now, findings);
         await EvaluatePendingContractMigrationsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateGpQueueDepthAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
-        await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
+        var failedJobSource = await EvaluateFailedJobsAsync(now, findings, cancellationToken).ConfigureAwait(false);
         await EvaluateDeployManualInterventionAsync(now, findings, workflowCollection, cancellationToken).ConfigureAwait(false);
         var rollupDegraded = await EvaluateServingLatencySloAsync(now, options, findings, cancellationToken).ConfigureAwait(false);
         await EvaluatePlatformReleaseRuntimeDivergenceAsync(now, findings, workflowCollection, managedTargets, cancellationToken).ConfigureAwait(false);
@@ -143,13 +144,14 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
         }
         var cacheSource = await EvaluateCacheSignalsAsync(new CacheEvaluationContext(now, options, findings), cancellationToken).ConfigureAwait(false);
         var catalogSource = await EvaluateCatalogRollbacksAsync(findings, cancellationToken).ConfigureAwait(false);
+        var layerSourceDriftSource = await EvaluateLayerSourceDriftAsync(now, findings, cancellationToken).ConfigureAwait(false);
         var workflowSource = workflowCollection?.Publish(_collectionLedger, SignalValidity)
             ?? EvidencePostureFactory.NotConfigured(
                 EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
                 EvidencePostureVocabulary.BackendKinds.DurableStore,
                 WorkflowOperationStoreBackendId);
 
-        var storeSources = new List<EvidenceSourceEnvelope> { workflowSource, catalogSource };
+        var storeSources = new List<EvidenceSourceEnvelope> { failedJobSource, workflowSource, catalogSource, layerSourceDriftSource };
         if (cacheSource is not null) storeSources.Add(cacheSource);
         if (selfCheckEvaluation is not null)
         {
@@ -204,7 +206,7 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 SignalValidity),
             BuildStoreSource(
                 EvidencePostureVocabulary.SourceIds.FindingsGpQueue,
-                "execution-job-store",
+                JobStoreBackendId,
                 _jobStore is not null,
                 now),
             .. storeSources,
@@ -347,6 +349,16 @@ internal sealed partial class OpsFindingsService : IOpsFindingsEvidenceSource
                 RequestedTo = now,
             });
     }
+
+    // A read that stopped at its row limit cannot show that a condition is absent.
+    private static EvidenceSourceEnvelope BuildTruncatedStoreSource(string sourceId, string backendId, DateTimeOffset now)
+        => EvidencePostureFactory.Partial(
+            sourceId,
+            EvidencePostureVocabulary.BackendKinds.DurableStore,
+            backendId,
+            now,
+            SignalValidity,
+            EvidencePostureVocabulary.ReasonCodes.PartialResult);
 
     private static EvidenceSourceEnvelope BuildStoreSource(
         string sourceId,

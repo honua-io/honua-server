@@ -300,6 +300,11 @@ internal sealed partial class StreamingGeoJsonReader
             }
 
             AddDocumentStructureIssues(validation);
+            if (validation.ExceedsFeatureLimit)
+            {
+                validation.Issues.Add(ImportValidationIssue.Create(
+                    ImportValidationErrorCodes.FeatureLimitExceeded, FeatureLimitMessage(_limits.MaxFeaturesPerFile), field: "features"));
+            }
         }
         catch (JsonException)
         {
@@ -317,6 +322,10 @@ internal sealed partial class StreamingGeoJsonReader
             RootShapeWarning = validation.IsFeatureArray ? RootShapeWarning(GeoJsonRootShape.FeatureArray) : null
         };
     }
+
+    internal static string FeatureLimitMessage(int maxFeatures)
+        => string.Create(CultureInfo.InvariantCulture,
+            $"The file holds more than {maxFeatures} features, the most this server imports from one file. Split the file, or ask the server's operator to raise the limit.");
 
     private sealed class ValidationState
     {
@@ -343,6 +352,7 @@ internal sealed partial class StreamingGeoJsonReader
             }
         }
         public int FeatureCount { get; set; }
+        public bool ExceedsFeatureLimit { get; set; }
         public bool IsFeatureCollection { get; set; }
         public bool IsFeatureArray { get; set; }
         public bool HasNonObjectEntry { get; set; }
@@ -378,7 +388,11 @@ internal sealed partial class StreamingGeoJsonReader
                 }
                 using (feature)
                 {
-                    if (_limits.MaxFeaturesPerFile <= 0 || validation.FeatureCount < _limits.MaxFeaturesPerFile)
+                    if (_limits.MaxFeaturesPerFile > 0 && validation.FeatureCount >= _limits.MaxFeaturesPerFile)
+                    {
+                        validation.ExceedsFeatureLimit = true;
+                    }
+                    else
                     {
                         validation.FeatureCount++;
                         validation.HasNonObjectEntry |= feature.RootElement.ValueKind != JsonValueKind.Object;

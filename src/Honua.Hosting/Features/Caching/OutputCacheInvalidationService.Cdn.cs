@@ -137,6 +137,12 @@ internal sealed partial class OutputCacheInvalidationService
     private Task InvalidateCdnForAdministrativeChangeAsync(CancellationToken cancellationToken)
         => _cdnInvalidation?.InvalidateNowAsync(CdnPaths.Everything, cancellationToken) ?? Task.CompletedTask;
 
+    // A tag reaches every cached spelling of an address, so it is also safe for a change that reduces access.
+    private Task InvalidateCdnForSceneAsync(string? sceneId, CancellationToken cancellationToken)
+        => _cdnInvalidation is { TagsEnabled: true } && !string.IsNullOrWhiteSpace(sceneId)
+            ? _cdnInvalidation.InvalidateNowAsync(CdnCacheTags.InvalidationsForScene(sceneId), cancellationToken)
+            : InvalidateCdnForAdministrativeChangeAsync(cancellationToken);
+
     private async Task<string[]> CdnPathsForEditedLayerAsync(string? serviceId, int layerId, CancellationToken cancellationToken)
     {
         var (catalogServices, servicePaths, storageLayerIds) = await ResolveCatalogEditTargetsAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);

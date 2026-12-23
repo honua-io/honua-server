@@ -63,7 +63,7 @@ internal abstract class ScriptedRoutingSqlSession : IDatabaseSession
         await Task.CompletedTask;
     }
 
-    public Task<IDatabaseSession> BeginTransactionAsync(
+    public virtual Task<IDatabaseSession> BeginTransactionAsync(
         IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException();

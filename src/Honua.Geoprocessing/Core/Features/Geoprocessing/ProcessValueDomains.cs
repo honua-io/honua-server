@@ -90,9 +90,8 @@ internal static class ProcessValueDomains
 
     internal static readonly IReadOnlyList<string> SpatialFilterPredicate = ["intersects", "within"];
 
-    // Not published as AllowedValues, because the executor also accepts op=expression, which this set omits.
     internal static readonly IReadOnlyList<string> ComputedFieldOp =
-        ["concat", "add", "subtract", "multiply", "divide", "const"];
+        ["concat", "add", "subtract", "multiply", "divide", "const", "expression"];
 
     internal static readonly IReadOnlyList<string> ComputeTier = ["auto", "cpu", "gpu"];
 }

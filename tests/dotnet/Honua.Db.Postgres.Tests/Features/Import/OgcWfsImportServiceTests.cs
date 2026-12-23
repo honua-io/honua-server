@@ -22,7 +22,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
 [Collection("Database")]
-public sealed class OgcWfsImportServiceTests(PostgresFixture fixture)
+public sealed partial class OgcWfsImportServiceTests(PostgresFixture fixture)
 {
     private const string DefaultServiceUrl = "https://example.com/geoserver/wfs";
     private const string DefaultFeatureType = "demo:cities";

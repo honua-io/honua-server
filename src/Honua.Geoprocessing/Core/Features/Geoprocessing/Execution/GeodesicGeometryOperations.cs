@@ -24,6 +24,9 @@ internal static class GeodesicGeometryOperations
     private const double VincentyTolerance = 1e-12;
     private const int MaxWrapBands = 16;
 
+    // About 0.1 m at the equator: reprojected world extents rarely land on exactly +/-180.
+    private const double FullCircleToleranceDegrees = 1e-6;
+
     private static readonly double[] GaussNodes =
     [
         -0.8611363115940526,
@@ -451,21 +454,80 @@ internal static class GeodesicGeometryOperations
 
     private static double ComputeRingAreaSquareMeters(CoordinateSequence ring)
     {
-        var count = ring.Count;
-        if (count < 4)
+        if (ring.Count < 4)
         {
             return 0.0;
         }
 
-        var signedArea = 0.0;
-        for (var i = 0; i < count - 1; i++)
+        if (IsWorldWideMapRing(ring))
         {
-            var lon1 = ring.GetX(i) * DegreesToRadians;
+            return Math.Abs(IntegrateRingSignedArea(ring, static delta => delta));
+        }
+
+        // Edges run the short way around the globe, as they do for length and buffer, so a ring that
+        // crosses the antimeridian keeps its true width.
+        var signedArea = IntegrateRingSignedArea(ring, WrapLongitudeDeltaDegrees);
+        return Math.Abs(CountPoleWindings(ring)) switch
+        {
+            0 => Math.Abs(signedArea),
+            1 => ResolvePolarAreaSquareMeters(signedArea),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(ring),
+                "Geodesic area does not support rings that wrap a pole more than once.")
+        };
+    }
+
+    private static int CountPoleWindings(CoordinateSequence ring)
+    {
+        var eastDegrees = Enumerable.Range(0, ring.Count - 1)
+            .Sum(edge => WrapLongitudeDeltaDegrees(ring.GetX(edge + 1) - ring.GetX(edge)));
+        return double.IsFinite(eastDegrees) ? (int)Math.Round(eastDegrees / 360.0) : 0;
+    }
+
+    // Whether the ring is laid out from one side of the world map to the other, so its longitudes must not
+    // wrap. Read that way, a ring that only crosses the antimeridian intersects itself or has another edge
+    // longer than half the globe, which runs the short way.
+    private static bool IsWorldWideMapRing(CoordinateSequence ring)
+    {
+        var hasWorldEdge = false;
+        for (var edge = 0; edge < ring.Count - 1; edge++)
+        {
+            if (IsWorldEdge(ring, edge))
+            {
+                hasWorldEdge = true;
+            }
+            else if (Math.Abs(ring.GetX(edge + 1) - ring.GetX(edge)) > 180.0 + FullCircleToleranceDegrees)
+            {
+                return false;
+            }
+        }
+
+        return hasWorldEdge && new LinearRing(ring, GeometryFactory.Default).IsSimple;
+    }
+
+    // An edge from -180 to 180 is the top or bottom of the map when the ring turns up or down the side of
+    // the map next to it. Otherwise it only steps over the antimeridian and has no length.
+    private static bool IsWorldEdge(CoordinateSequence ring, int edge)
+    {
+        var edgeCount = ring.Count - 1;
+        return Math.Abs(Math.Abs(ring.GetX(edge + 1) - ring.GetX(edge)) - 360.0) <= FullCircleToleranceDegrees
+            && (RunsAlongMeridian(ring, (edge + 1) % edgeCount)
+                || RunsAlongMeridian(ring, (edge + edgeCount - 1) % edgeCount));
+    }
+
+    private static bool RunsAlongMeridian(CoordinateSequence ring, int edge)
+        => Math.Abs(ring.GetX(edge + 1) - ring.GetX(edge)) <= FullCircleToleranceDegrees
+            && Math.Abs(ring.GetY(edge + 1) - ring.GetY(edge)) > FullCircleToleranceDegrees;
+
+    private static double IntegrateRingSignedArea(CoordinateSequence ring, Func<double, double> resolveDeltaDegrees)
+    {
+        var signedArea = 0.0;
+        for (var i = 0; i < ring.Count - 1; i++)
+        {
             var lat1 = Math.Clamp(ring.GetY(i), -90.0, 90.0) * DegreesToRadians;
-            var lon2 = ring.GetX(i + 1) * DegreesToRadians;
             var lat2 = Math.Clamp(ring.GetY(i + 1), -90.0, 90.0) * DegreesToRadians;
-            var dLon = NormalizeLongitudeRadians(lon2 - lon1);
-            if (Math.Abs(dLon) < 1e-18)
+            var dLon = resolveDeltaDegrees(ring.GetX(i + 1) - ring.GetX(i)) * DegreesToRadians;
+            if (!double.IsFinite(dLon) || Math.Abs(dLon) < 1e-18)
             {
                 continue;
             }
@@ -475,14 +537,27 @@ internal static class GeodesicGeometryOperations
             var segmentIntegral = 0.0;
             for (var q = 0; q < GaussNodes.Length; q++)
             {
-                var lat = midLat + (halfDLat * GaussNodes[q]);
-                segmentIntegral += GaussWeights[q] * EllipsoidalAreaLatitudePrimitive(lat);
+                segmentIntegral += GaussWeights[q] * EllipsoidalAreaLatitudePrimitive(midLat + (halfDLat * GaussNodes[q]));
             }
 
             signedArea += 0.5 * dLon * segmentIntegral;
         }
 
-        return Math.Abs(signedArea);
+        return signedArea;
+    }
+
+    // The integral measures from the equator; around a pole the ring encloses the rest of the hemisphere.
+    private static double ResolvePolarAreaSquareMeters(double signedArea)
+    {
+        var hemisphereArea = 2.0 * Math.PI * EllipsoidalAreaLatitudePrimitive(0.5 * Math.PI);
+        var totalArea = 2.0 * hemisphereArea;
+        var polarArea = (hemisphereArea - signedArea) % totalArea;
+        if (polarArea < 0.0)
+        {
+            polarArea += totalArea;
+        }
+
+        return Math.Min(polarArea, totalArea - polarArea);
     }
 
     private static double EllipsoidalAreaLatitudePrimitive(double latRad)

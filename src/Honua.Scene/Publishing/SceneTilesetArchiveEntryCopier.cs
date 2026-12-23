@@ -8,7 +8,7 @@ using Honua.Core.Features.Scene.Generation;
 
 namespace Honua.Infrastructure.Scene;
 
-internal sealed class ArchiveCopyContext
+internal sealed record ArchiveCopyContext
 {
     public required Stream EntryStream { get; init; }
 
@@ -18,9 +18,13 @@ internal sealed class ArchiveCopyContext
 
     public required string DestinationPath { get; init; }
 
+    public required int FileCount { get; init; }
+
     public required long TotalBytes { get; init; }
 
     public required SceneTilesetArchiveImportOptions Limits { get; init; }
+
+    public required SceneJobLease Job { get; init; }
 
     public required byte[] Buffer { get; init; }
 }
@@ -112,10 +116,6 @@ internal static class SceneTilesetArchiveEntryCopier
                 $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive entry '{context.RelativePath}' exceeds the {context.Limits.MaxSingleEntryBytes}-byte uncompressed entry cap.");
         }
 
-        if (totalBytes > context.Limits.MaxUncompressedBytes)
-        {
-            throw new ValidationException(
-                $"{SceneGenerationErrorCodes.OptionsInvalid}: Archive exceeds the {context.Limits.MaxUncompressedBytes}-byte uncompressed byte budget.");
-        }
+        context.Job.EnsureOutputFits(new SceneOutputSize(totalBytes, context.FileCount));
     }
 }

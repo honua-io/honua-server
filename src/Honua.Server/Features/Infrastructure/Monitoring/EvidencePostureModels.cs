@@ -141,6 +141,7 @@ public static class EvidencePostureVocabulary
         public const string FindingsControlPlane = "honua_ops_findings.control_plane";
         public const string FindingsDeployPreflight = "honua_ops_findings.deploy_preflight";
         public const string FindingsGpQueue = "honua_ops_findings.gp_queue";
+        public const string FindingsFailedJobs = "honua_ops_findings.failed_jobs";
         public const string FindingsExternalEvents = "honua_ops_findings.external_events";
         public const string FindingsWorkflowOperations = "honua_ops_findings.workflow_operations";
         public const string FindingsServingLatencyRollup = "honua_ops_findings.serving_latency_rollup";
@@ -150,6 +151,7 @@ public static class EvidencePostureVocabulary
         public const string FindingsBatchBackends = "honua_ops_findings.batch_backends";
         public const string FindingsCatalogRollbacks = "honua_ops_findings.catalog_rollbacks";
         public const string FindingsCacheObservability = "honua_ops_findings.cache_observability";
+        public const string FindingsLayerSourceDrift = "honua_ops_findings.layer_source_drift";
         public const string AlertEvents = "honua_alert_events";
         public const string OperateEvents = "honua_operate_events";
         public const string PlatformReleaseStatus = "honua_platform_release_status";

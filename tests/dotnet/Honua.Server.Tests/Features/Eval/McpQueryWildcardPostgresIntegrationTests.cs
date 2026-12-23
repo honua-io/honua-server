@@ -90,7 +90,7 @@ public sealed class McpQueryWildcardPostgresIntegrationTests(DatabaseFixtureAdap
                 GeometryColumn: null),
             connection: null,
             connectionEncryptionService: null,
-            fieldMaskSource: masks);
+            readSecurity: new(null, null, null, masks));
 
         var services = new ServiceCollection();
         services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));

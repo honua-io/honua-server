@@ -267,7 +267,7 @@ internal static partial class RedshiftFeatureQueryBuilder
             StatisticType.Sum => $"SUM({fieldExpr})",
             StatisticType.Min => $"MIN({fieldExpr})",
             StatisticType.Max => $"MAX({fieldExpr})",
-            StatisticType.Avg => $"AVG({fieldExpr})",
+            StatisticType.Avg => $"AVG(CAST({fieldExpr} AS DOUBLE PRECISION))",
             StatisticType.Stddev => $"STDDEV_SAMP({fieldExpr})",
             StatisticType.Var => $"VAR_SAMP({fieldExpr})",
             _ => throw new NotSupportedException(

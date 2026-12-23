@@ -60,6 +60,22 @@ internal sealed record TileOperationProgress : IOperationProgress, ICancellableO
             CurrentPhase = currentPhase ?? "Cancelled"
         };
 
+    public TileOperationProgress AwaitingRetry(string? currentPhase)
+        => this with
+        {
+            Status = OperationStatus.Queued,
+            TotalTiles = 0,
+            ProcessedTiles = 0,
+            SuccessfulTiles = 0,
+            FailedTiles = 0,
+            TileCacheId = null,
+            TileMatrixSetId = null,
+            CompletedAt = null,
+            ErrorMessage = null,
+            Warnings = [],
+            CurrentPhase = currentPhase ?? CurrentPhase
+        };
+
     public static TileOperationProgress CreateInitial(
         string jobId,
         string operation,

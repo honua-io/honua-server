@@ -295,9 +295,7 @@ public static partial class OgcMapsEndpoints
             return resolution.Error;
         }
 
-        var layerId = resolution.LayerId!.Value;
-
-        return await handler.RenderCollectionMapAsync(layerId, request, context: context, cancellationToken);
+        return await handler.RenderCollectionMapAsync(resolution.Collection, request, context: context, cancellationToken);
     }
 
     private static async Task<(Extent? Extent, ImmutableArray<string>? Crs, string? StorageCrs)> BuildDatasetMetadataAsync(
@@ -401,7 +399,7 @@ public static partial class OgcMapsEndpoints
         CancellationToken cancellationToken = default)
     {
         cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        var selectedLayerIds = Array.Empty<int>();
+        RequestedMapCollection[] selectedCollections = [];
         if (request.Collections is not null)
         {
             if (HasEmptyCommaSeparatedToken(request.Collections))
@@ -422,14 +420,14 @@ public static partial class OgcMapsEndpoints
                     $"A maximum of {OgcMapsLimits.MaxCollectionsPerDatasetMapRequest} collections can be requested at once.");
             }
 
-            var collectionIds = new List<int>(collectionTokens.Length);
+            var collections = new List<RequestedMapCollection>(collectionTokens.Length);
             var invalidCollections = new List<string>();
             foreach (var token in collectionTokens)
             {
                 var resolution = await ResolveCollectionAsync(context, token, cancellationToken);
                 if (resolution.Error is null)
                 {
-                    collectionIds.Add(resolution.LayerId!.Value);
+                    collections.Add(resolution.Collection);
                 }
                 else
                 {
@@ -442,13 +440,13 @@ public static partial class OgcMapsEndpoints
                 return StandardErrorHelpers.CreateNotFound(context, $"Collections not found: {string.Join(", ", invalidCollections)}");
             }
 
-            if (collectionIds.Count == 0)
+            if (collections.Count == 0)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, "Valid collection IDs are required");
             }
 
-            selectedLayerIds = collectionIds.Distinct().ToArray();
-            if (selectedLayerIds.Length > OgcMapsLimits.MaxCollectionsPerDatasetMapRequest)
+            selectedCollections = [.. collections.DistinctBy(static collection => collection.Source?.Publication.Metadata.Id)];
+            if (selectedCollections.Length > OgcMapsLimits.MaxCollectionsPerDatasetMapRequest)
             {
                 return StandardErrorHelpers.CreateBadRequest(
                     context,
@@ -456,7 +454,7 @@ public static partial class OgcMapsEndpoints
             }
         }
 
-        return await handler.RenderDatasetMapAsync(selectedLayerIds, request, context: context, cancellationToken);
+        return await handler.RenderDatasetMapAsync(selectedCollections, request, context: context, cancellationToken);
     }
 
     private static async Task<IResult> GetStyledCollectionMap(
@@ -474,9 +472,7 @@ public static partial class OgcMapsEndpoints
             return resolution.Error;
         }
 
-        var layerId = resolution.LayerId!.Value;
-
-        return await handler.RenderStyledMapAsync(layerId, styleId, request, context: context, cancellationToken);
+        return await handler.RenderStyledMapAsync(resolution.Collection, styleId, request, context: context, cancellationToken);
     }
 
     private static async Task<IResult> GetCollectionMapTileSets(
@@ -492,7 +488,7 @@ public static partial class OgcMapsEndpoints
             return resolution.Error;
         }
 
-        var layerId = resolution.LayerId!.Value;
+        var layerId = resolution.Collection.LayerId;
 
         return await handler.GetMapTileSetsAsync(layerId, context: context, cancellationToken);
     }
@@ -511,16 +507,17 @@ public static partial class OgcMapsEndpoints
             return resolution.Error;
         }
 
-        var layerId = resolution.LayerId!.Value;
+        var layerId = resolution.Collection.LayerId;
 
         return await handler.GetMapTileSetAsync(layerId, tileMatrixSetId, context: context, cancellationToken);
     }
 
-    private readonly record struct MapsCollectionResolution(
-        MetadataV2Layer? Publication,
-        MetadataV2Object? Resource,
-        int? LayerId,
-        IResult? Error);
+    private readonly record struct MapsCollectionResolution(RequestedMapCollection Collection, IResult? Error)
+    {
+        public MetadataV2Layer? Publication => Collection.Source?.Publication;
+
+        public MetadataV2Object? Resource => Collection.Source?.Resource;
+    }
 
     private static Task<MapsCollectionResolution> ResolveCollectionAsync(
         HttpContext context,
@@ -557,25 +554,20 @@ public static partial class OgcMapsEndpoints
         // authenticate instead of concluding the collection does not exist.
         if (!validation.IsValid && validation.ErrorResult is { } accessError && IsAccessRefusal(accessError))
         {
-            return new MapsCollectionResolution(null, null, null, accessError);
+            return new MapsCollectionResolution(default, accessError);
         }
 
         if (!validation.IsValid || validation.Publication is null || validation.Resource is null)
         {
             return new MapsCollectionResolution(
-                null,
-                null,
-                null,
+                default,
                 StandardErrorHelpers.CreateNotFound(context, $"Collection '{value}' not found."));
         }
 
-        var layerId = snapshot.ResolveStorageLayerId(validation.Publication, validation.Resource);
-        return layerId.HasValue
-            ? new MapsCollectionResolution(validation.Publication, validation.Resource, layerId, null)
+        return validation.ToServiceLayer() is { StorageLayerId: { } layerId } source
+            ? new MapsCollectionResolution(new RequestedMapCollection(layerId, source), null)
             : new MapsCollectionResolution(
-                null,
-                null,
-                null,
+                default,
                 StandardErrorHelpers.CreateNotFound(context, $"Collection '{value}' not found."));
     }
 

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Grpc.Core;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Microsoft.Extensions.DependencyInjection;
 using Proto = Geospatial.V1;
@@ -33,6 +34,7 @@ internal sealed partial class HonuaFeatureService
         var stamp = CallerEditStamp(context);
         for (var index = 0; index < edits.Length; index++)
         {
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(edits[index].Call.Layer.Publication);
             edits[index] = await PrepareGrpcTargetsAsync(edits[index], stamp).ConfigureAwait(false);
         }
         return await ExecuteServiceEditsAsync(new ServiceEditExecution(
@@ -57,6 +59,7 @@ internal sealed partial class HonuaFeatureService
             var edit = ServiceLayerRequest(request.ServiceId, request.Edits[index]);
             var layer = await ValidateGrpcLayerAsync(request.ServiceId, edit.LayerId, context.CancellationToken)
                 .ConfigureAwait(false);
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             result[index] = await PrepareGrpcEditAsync(new EditCall(edit, layer, context)).ConfigureAwait(false);
             creates.AddRange(result[index].Batch.Creates);
             updates.AddRange(result[index].Batch.Updates);

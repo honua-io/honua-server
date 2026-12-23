@@ -23,6 +23,27 @@ from conftest import (
     assert_geojson_feature,
 )
 
+ALL_SEEDED_NAMES = {
+    "alpha",
+    "beta",
+    "gamma",
+    "delta",
+    "epsilon",
+    "zeta",
+    "eta",
+    "theta",
+    "iota",
+    "lambda",
+}
+
+
+def _assert_matched_names(response: httpx.Response, expected: set[str]) -> list[dict]:
+    data = assert_geojson_feature_collection(response)
+    features = data["features"]
+    actual = [feature["properties"]["name"] for feature in features]
+    assert len(actual) == len(expected) and set(actual) == expected, (expected, actual)
+    return features
+
 
 class TestItemsBasic:
     """Basic tests for the items endpoint."""
@@ -59,13 +80,13 @@ class TestItemsBasic:
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items"
         )
-        data = response.json()
-        features = data.get("features", [])
+        data = assert_geojson_feature_collection(response)
+        features = data["features"]
+        assert len(features) > 0, data
 
         for feature in features:
             assert_geojson_feature(feature)
-            # Features should have an ID
-            assert "id" in feature or "properties" in feature
+            assert "id" in feature and feature["id"] is not None, feature
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -132,9 +153,9 @@ class TestItemsPagination:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"limit": 2},
         )
-        data = response.json()
-        features = data.get("features", [])
-        assert len(features) <= 2
+        data = assert_geojson_feature_collection(response)
+        features = data["features"]
+        assert len(features) == 2, data
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -147,21 +168,20 @@ class TestItemsPagination:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"limit": 2},
         )
-        page1 = response1.json()
+        page1 = assert_geojson_feature_collection(response1)
 
         # Get second page with offset
         response2 = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"limit": 2, "offset": 2},
         )
-        page2 = response2.json()
+        page2 = assert_geojson_feature_collection(response2)
 
-        # Features should be different (if enough data exists)
-        if len(page1.get("features", [])) > 0 and len(page2.get("features", [])) > 0:
-            page1_ids = {f.get("id") for f in page1["features"]}
-            page2_ids = {f.get("id") for f in page2["features"]}
-            # Pages should not overlap
-            assert page1_ids.isdisjoint(page2_ids)
+        assert len(page1["features"]) == 2, page1
+        assert len(page2["features"]) == 2, page2
+        page1_ids = {f.get("id") for f in page1["features"]}
+        page2_ids = {f.get("id") for f in page2["features"]}
+        assert page1_ids.isdisjoint(page2_ids), (page1_ids, page2_ids)
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -233,10 +253,9 @@ class TestItemsFiltering:
         """Filter with equality comparison."""
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={"filter": "name = 'test'"},
+            params={"filter": "name = 'alpha'"},
         )
-        # Should return 200 (with matching features) or 200 with empty results
-        assert response.status_code == 200
+        _assert_matched_names(response, {"alpha"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -246,9 +265,9 @@ class TestItemsFiltering:
         """Filter with not-equals comparison."""
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={"filter": "name <> 'excluded'"},
+            params={"filter": "name <> 'alpha'"},
         )
-        assert response.status_code == 200
+        _assert_matched_names(response, ALL_SEEDED_NAMES - {"alpha"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -258,9 +277,9 @@ class TestItemsFiltering:
         """Filter with LIKE pattern matching."""
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={"filter": "name LIKE 'test%'"},
+            params={"filter": "name LIKE 'alp%'"},
         )
-        assert response.status_code == 200
+        _assert_matched_names(response, {"alpha"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -270,9 +289,9 @@ class TestItemsFiltering:
         """Filter with IN operator."""
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={"filter": "name IN ('test1', 'test2', 'test3')"},
+            params={"filter": "name IN ('alpha', 'beta', 'gamma')"},
         )
-        assert response.status_code == 200
+        _assert_matched_names(response, {"alpha", "beta", "gamma"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -282,9 +301,9 @@ class TestItemsFiltering:
         """Filter with BETWEEN operator."""
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={"filter": "count BETWEEN 1 AND 100"},
+            params={"filter": "count BETWEEN 1 AND 5"},
         )
-        assert response.status_code == 200
+        _assert_matched_names(response, {"alpha", "beta", "gamma", "delta", "epsilon"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -296,7 +315,7 @@ class TestItemsFiltering:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"filter": "description IS NULL"},
         )
-        assert response.status_code == 200
+        _assert_matched_names(response, {"alpha", "delta", "eta", "lambda"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -306,9 +325,9 @@ class TestItemsFiltering:
         """Filter with AND logical operator."""
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={"filter": "name = 'test' AND count > 0"},
+            params={"filter": "name = 'alpha' AND count > 0"},
         )
-        assert response.status_code == 200
+        _assert_matched_names(response, {"alpha"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -318,9 +337,9 @@ class TestItemsFiltering:
         """Filter with OR logical operator."""
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={"filter": "name = 'test1' OR name = 'test2'"},
+            params={"filter": "name = 'alpha' OR name = 'beta'"},
         )
-        assert response.status_code == 200
+        _assert_matched_names(response, {"alpha", "beta"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -330,9 +349,9 @@ class TestItemsFiltering:
         """Filter with NOT logical operator."""
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={"filter": "NOT (name = 'excluded')"},
+            params={"filter": "NOT (name = 'alpha')"},
         )
-        assert response.status_code == 200
+        _assert_matched_names(response, ALL_SEEDED_NAMES - {"alpha"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -342,9 +361,9 @@ class TestItemsFiltering:
         """Filter with nested parentheses."""
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
-            params={"filter": "(name = 'a' OR name = 'b') AND count > 0"},
+            params={"filter": "(name = 'alpha' OR name = 'beta') AND count > 1"},
         )
-        assert response.status_code == 200
+        _assert_matched_names(response, {"beta"})
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -368,9 +387,10 @@ class TestItemsFiltering:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"filter": "count > 0", "limit": 5},
         )
-        assert response.status_code == 200
-        data = response.json()
-        assert len(data.get("features", [])) <= 5
+        data = assert_geojson_feature_collection(response)
+        features = data["features"]
+        assert len(features) == 5, data
+        assert all(feature["properties"]["count"] > 0 for feature in features), features
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -378,11 +398,24 @@ class TestItemsFiltering:
         self, http_client: httpx.Client, test_collection_id: str
     ):
         """Filter combined with offset."""
+        first_page = http_client.get(
+            f"/ogc/features/collections/{test_collection_id}/items",
+            params={"filter": "count > 0", "limit": 2},
+        )
+        first_data = assert_geojson_feature_collection(first_page)
+        assert len(first_data["features"]) == 2, first_data
+
         response = http_client.get(
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"filter": "count > 0", "offset": 2, "limit": 5},
         )
-        assert response.status_code == 200
+        data = assert_geojson_feature_collection(response)
+        features = data["features"]
+        assert len(features) == 5, data
+        assert all(feature["properties"]["count"] > 0 for feature in features), features
+        first_ids = {feature["id"] for feature in first_data["features"]}
+        page_ids = {feature["id"] for feature in features}
+        assert first_ids.isdisjoint(page_ids), (first_ids, page_ids)
 
 
 class TestItemsGeometry:
@@ -399,15 +432,18 @@ class TestItemsGeometry:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"limit": 50},
         )
-        data = response.json()
-        features = data.get("features", [])
+        data = assert_geojson_feature_collection(response)
+        features = data["features"]
+        assert len(features) > 0, data
 
+        non_null_count = 0
         for feature in features:
             geometry = feature.get("geometry")
             if geometry is not None:
-                # Validate with shapely
+                non_null_count += 1
                 geom = shape(geometry)
                 assert geom.is_valid, f"Invalid geometry: {geometry}"
+        assert non_null_count > 0, data
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -420,16 +456,21 @@ class TestItemsGeometry:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"limit": 100},
         )
-        data = response.json()
-        features = data.get("features", [])
+        data = assert_geojson_feature_collection(response)
+        features = data["features"]
+        assert len(features) > 0, data
 
-        # Just verify we can handle null geometries without error
+        null_count = 0
+        non_null_count = 0
         for feature in features:
             geometry = feature.get("geometry")
-            # geometry can be None (null) - this is valid; otherwise it must
-            # be a well-formed GeoJSON geometry object
-            if geometry is not None:
-                assert "type" in geometry
+            if geometry is None:
+                null_count += 1
+            else:
+                non_null_count += 1
+                assert "type" in geometry, feature
+        assert null_count > 0, data
+        assert non_null_count > 0, data
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -442,8 +483,9 @@ class TestItemsGeometry:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"limit": 100},
         )
-        data = response.json()
-        features = data.get("features", [])
+        data = assert_geojson_feature_collection(response)
+        features = data["features"]
+        assert len(features) > 0, data
 
         valid_types = {
             "Point", "MultiPoint",
@@ -452,8 +494,11 @@ class TestItemsGeometry:
             "GeometryCollection",
         }
 
+        seen_types = set()
         for feature in features:
             geometry = feature.get("geometry")
             if geometry is not None:
                 geom_type = geometry.get("type")
                 assert geom_type in valid_types, f"Unexpected geometry type: {geom_type}"
+                seen_types.add(geom_type)
+        assert seen_types, data

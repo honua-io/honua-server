@@ -13,6 +13,7 @@ namespace Honua.Server.Features.Identity.Saml;
 internal static class SamlSignatureVerifier
 {
     private const string DsigNs = "http://www.w3.org/2000/09/xmldsig#";
+    private const string ExcC14nNs = "http://www.w3.org/2001/10/xml-exc-c14n#";
 
     internal readonly record struct VerificationResult(bool Verified, string? Reason)
     {
@@ -268,7 +269,8 @@ internal static class SamlSignatureVerifier
         // PrefixList="..."/> child. Collect prefixes from any such descendant.
         var prefixes = new List<string>();
         foreach (var list in signedElementParent.Descendants()
-                     .Where(e => e.Name.LocalName == "InclusiveNamespaces")
+                     .Where(e => e.Name.LocalName == "InclusiveNamespaces" &&
+                                 string.Equals(e.Name.NamespaceName, ExcC14nNs, StringComparison.Ordinal))
                      .Select(e => e.Attribute("PrefixList")?.Value)
                      .Where(list => !string.IsNullOrWhiteSpace(list)))
         {

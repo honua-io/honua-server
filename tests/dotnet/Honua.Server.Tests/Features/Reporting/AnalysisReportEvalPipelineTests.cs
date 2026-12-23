@@ -16,7 +16,7 @@ public sealed class AnalysisReportEvalPipelineTests
 {
     [IntegrationTest]
     [Operation(Operations.ContractTesting)]
-    public async Task AnalysisBufferPlacesScenario_ProducesReportArtifactFromResultPackage()
+    public void AnalysisBufferPlacesScenario_ProducesReportArtifactFromResultPackage()
     {
         var scenario = EvalScenarioLoader.LoadById("analysis-buffer-places");
         scenario.Intent.RequestedOutputs.Should().Contain(ArtifactKind.Report,
@@ -26,10 +26,7 @@ public sealed class AnalysisReportEvalPipelineTests
         var package = SynthesizeResultPackageFromScenario(scenario);
         var builder = ReportingFixtures.CreateBuilder();
 
-        var report = await builder.BuildAsync(
-            jobId: "eval-analysis-buffer-places",
-            package,
-            CancellationToken.None);
+        var report = builder.Build("eval-analysis-buffer-places", package);
 
         report.ReportContractVersion.Should().Be(ReportingConstants.ContractVersionV1);
         report.ProcessId.Should().Be("analytics.buffer-aggregate");
@@ -43,16 +40,13 @@ public sealed class AnalysisReportEvalPipelineTests
 
     [IntegrationTest]
     [Operation(Operations.ContractTesting)]
-    public async Task AnalysisBufferPlacesScenario_MarkdownRendersOfflineSafeHtml()
+    public void AnalysisBufferPlacesScenario_MarkdownRendersOfflineSafeHtml()
     {
         var scenario = EvalScenarioLoader.LoadById("analysis-buffer-places");
         var package = SynthesizeResultPackageFromScenario(scenario);
         var builder = ReportingFixtures.CreateBuilder();
 
-        var report = await builder.BuildAsync(
-            jobId: "eval-analysis-buffer-places",
-            package,
-            CancellationToken.None);
+        var report = builder.Build("eval-analysis-buffer-places", package);
 
         var html = new HtmlReportRenderer().Render(report);
         html.Should().NotContain("http://");

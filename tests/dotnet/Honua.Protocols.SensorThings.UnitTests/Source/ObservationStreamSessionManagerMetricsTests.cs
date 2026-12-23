@@ -16,7 +16,6 @@ public sealed class ObservationStreamSessionManagerMetricsTests
     public async Task FullBuffer_DisconnectsAndExportsOneDropUntilDisposed()
     {
         var samples = new List<(long Value, Dictionary<string, object?> Tags)>();
-        using var listener = CaptureDropSamples(samples);
         var provider = Substitute.For<IRealtimeFanoutProvider>();
         RealtimeSubscriptionRequest? request = null;
         provider.Subscribe(Arg.Do<RealtimeSubscriptionRequest>(value => request = value))
@@ -24,6 +23,7 @@ public sealed class ObservationStreamSessionManagerMetricsTests
         await using var manager = new ObservationStreamSessionManager(
             NullLogger<ObservationStreamSessionManager>.Instance, provider,
             new ObservationStreamOptions { MaxBufferPerConnection = 1 });
+        using var listener = CaptureDropSamples(manager, samples);
         var session = manager.TryCreateSession(new("SSE", 7, new("a", null)) { PrincipalId = "alice" }, out _)!;
         Assert.True(request!.Writer.TryWrite(RealtimeDelivery.Heartbeat.Instance));
         Assert.False(request.Writer.TryWrite(RealtimeDelivery.Heartbeat.Instance));
@@ -38,13 +38,16 @@ public sealed class ObservationStreamSessionManagerMetricsTests
         Assert.Equal(ObservationStreamDisconnectReason.SlowConsumer, session.DisconnectReason);
     }
 
-    private static MeterListener CaptureDropSamples(List<(long Value, Dictionary<string, object?> Tags)> samples)
+    // Listens to this manager's meter only: tests in other classes run in parallel and drop consumers too.
+    private static MeterListener CaptureDropSamples(
+        ObservationStreamSessionManager manager,
+        List<(long Value, Dictionary<string, object?> Tags)> samples)
     {
         var listener = new MeterListener
         {
             InstrumentPublished = (instrument, current) =>
             {
-                if (instrument.Meter.Name == ObservationStreamSessionManager.MeterName
+                if (ReferenceEquals(instrument.Meter, manager.Meter)
                     && instrument.Name == "honua_sensorthings_observation_stream_drops_total")
                 {
                     current.EnableMeasurementEvents(instrument);

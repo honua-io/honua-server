@@ -1,0 +1,187 @@
+name: SDK Conformance Suite
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    branches: [trunk]
+    paths:
+      - 'tests/sdk-conformance/**'
+      - 'src/Honua.Server/Migrations/**'
+      - '.github/actions/setup-honua-server/**'
+      - '.github/actions/sdk-conformance/**'
+      - 'scripts/ci/owned-server.py'
+      - 'tests/python/shared/process_ports.py'
+      - 'src/Honua.Server/appsettings.Development.json'
+      - 'tests/seed/base-schema.sql'
+      - '.github/workflows/sdk-conformance-suite.yml'
+  push:
+    branches: [trunk]
+    paths:
+      - 'tests/sdk-conformance/**'
+      - 'src/Honua.Server/Migrations/**'
+      - '.github/actions/setup-honua-server/**'
+      - '.github/actions/sdk-conformance/**'
+      - 'scripts/ci/owned-server.py'
+      - 'tests/python/shared/process_ports.py'
+      - 'src/Honua.Server/appsettings.Development.json'
+      - 'tests/seed/base-schema.sql'
+      - '.github/workflows/sdk-conformance-suite.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-conformance-suite-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_VERSION: '11.0.x'
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  scenario-list:
+    name: Scenario list, fault proxy and result checker
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Check the scenario list against its schema
+        run: python3 -m unittest discover -s tests/sdk-conformance -p 'test_scenario*.py' -v
+
+      - name: Test the fault proxy and the second origin
+        run: python3 -m unittest discover -s tests/sdk-conformance -p 'test_fault*.py' -v
+
+      - name: Test the result checker and the gap list
+        run: python3 -m unittest discover -s tests/sdk-conformance -p test_check_results.py -v
+
+      - name: Test the environment script
+        run: python3 -m unittest discover -s tests/sdk-conformance -p test_environment.py -v
+
+  seed:
+    name: Seed and answer key
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      SDK_CONFORMANCE_DSN: host=localhost port=5432 user=honua password=honua dbname=honua_test
+      SEED_SECONDS_LIMIT: '60'
+    services:
+      postgres:
+        image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+        env:
+          POSTGRES_USER: honua
+          POSTGRES_PASSWORD: honua
+          POSTGRES_DB: honua_test
+          POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install test dependencies
+        run: python3 -m pip install -r tests/sdk-conformance/requirements.txt
+
+      - name: Migrate the database by starting the server
+        uses: ./.github/actions/setup-honua-server
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Seed twice within the time limit and compare the answer keys
+        run: |
+          for run in first second; do
+            timeout "${SEED_SECONDS_LIMIT}" python3 tests/sdk-conformance/seed.py seed \
+              --dsn "${SDK_CONFORMANCE_DSN}" --expected-out "${RUNNER_TEMP}/expected-${run}.json" || {
+              echo "::error::The ${run} seed failed or took longer than ${SEED_SECONDS_LIMIT} seconds"
+              exit 1
+            }
+          done
+          cmp "${RUNNER_TEMP}/expected-first.json" "${RUNNER_TEMP}/expected-second.json"
+
+      - name: Test the seed against the database without skips
+        run: |
+          python3 -m pytest tests/sdk-conformance/test_seed.py -v -rs | tee "${RUNNER_TEMP}/seed-tests.log"
+          if grep -q SKIPPED "${RUNNER_TEMP}/seed-tests.log"; then
+            echo '::error::A seed test was skipped'
+            exit 1
+          fi
+        shell: bash
+
+  environment:
+    name: Environment action
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out beside the workspace root, where a consumer has no suite files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: suite
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Start the environment
+        id: conformance
+        uses: ./suite/.github/actions/sdk-conformance
+
+      - name: Check the running environment over HTTP
+        run: python3 -m unittest discover -s suite/tests/sdk-conformance -p live_environment.py -v
+        env:
+          SDK_CONFORMANCE_ENVIRONMENT: ${{ steps.conformance.outputs.environment-path }}
+
+      - name: Write a results file without results
+        run: |
+          version="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$SCENARIOS_PATH")"
+          printf '{"sdk":"python","suiteVersion":"%s","results":[]}' "$version" > "$RUNNER_TEMP/results.json"
+        env:
+          SCENARIOS_PATH: ${{ steps.conformance.outputs.scenarios-path }}
+
+      - name: Verify the results file
+        id: verify
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: ./suite/.github/actions/sdk-conformance/verify
+        with:
+          sdk: python
+          tier: ${{ steps.conformance.outputs.tier }}
+          results-path: ${{ runner.temp }}/results.json
+          expected-path: ${{ steps.conformance.outputs.expected-path }}
+
+      - name: Require that a run without results was refused
+        if: ${{ steps.verify.outcome != 'failure' }}
+        run: |
+          echo '::error::The verify action accepted a run without results'
+          exit 1
+
+      - name: Require that the environment was stopped
+        if: ${{ always() }}
+        run: |
+          left="$(docker ps --all --quiet --filter name=sdk-conformance-; pgrep --full 'sdk-conformance/faults/' || true)"
+          if [ -n "$left" ]; then
+            echo '::error::The verify action left a container or a helper process running'
+            exit 1
+          fi
