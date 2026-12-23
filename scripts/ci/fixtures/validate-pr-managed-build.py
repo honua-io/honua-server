@@ -287,6 +287,12 @@ class PrManagedBuildTests(unittest.TestCase):
         self.assertIn('needs.pr-gate.outputs.producer-attempt', held)
         self.assertIn('needs.server-test-producer.outputs.producer-attempt', held)
 
+    def test_fast_tests_run_once_on_a_pull_request(self):
+        excludes_fast = "HONUA_SERVER_TEST_EXCLUDE_FAST"
+        self.assertIn(excludes_fast + ": 'false'", job('affected-shard-held'))
+        self.assertNotIn(excludes_fast, job('affected-shard'))
+        self.assertIn('test-group: [server-fast, server-governance]', job('fast-server-tests'))
+
     def test_local_only_projects_wired_in_pr_gate(self):
         producer = job('pr-gate')
         self.assertIn('partition-managed-producer.py local-only-projects', producer)

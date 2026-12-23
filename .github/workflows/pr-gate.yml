@@ -1401,6 +1401,8 @@ jobs:
           HONUA_SERVER_TEST_CONFIGURATION: Release
           HONUA_SERVER_TEST_CSPROJ: ${{ matrix.csproj }}
           HONUA_SERVER_TEST_CSPROJS: ${{ toJSON(matrix.csprojs) }}
+          # Only Honua.Server.Tests has its Fast tests in another PR Gate job (server-fast).
+          HONUA_SERVER_TEST_EXCLUDE_FAST: 'false'
         run: scripts/ci/run-server-test-shard.sh
 
       # The timing artifact run-server-test-shard.sh writes is what the

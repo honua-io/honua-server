@@ -100,7 +100,7 @@ default mapping. The mapping is documented in
 
 | Event           | Workflow                              | What runs                                                                                             |
 |-----------------|---------------------------------------|-------------------------------------------------------------------------------------------------------|
-| Pull Request    | `ci.yml`                              | Build + format + Architecture tests + Tier=Fast across all projects + targeted shards (`server-tests`) composed as `(matrix.filter)&Tier!=Slow&Tier!=Fast` so Slow-tagged tests stay out of the PR lane and Fast tests run only once. |
+| Pull Request    | `ci.yml`                              | Build + format + Architecture tests + Tier=Fast of `Honua.Server.Tests` and the isolated unit projects + targeted shards composed as `(matrix.filter)&Tier!=Slow`, which run the Fast tests of the other projects. `Honua.Server.Tests` shards also exclude Fast. |
 | Merge to trunk  | `trunk-sanity.yml`                    | Restore and build only. Heavy integration coverage comes from PR gates plus scheduled/manual full integration runs. |
 | Full integration | `ci.yml` (schedule / workflow_dispatch / PR label `ci/full`) | Full configured `server-tests` matrix, full-CI interop/certification lanes, and the expanded Postgres compat matrix. The `&Tier!=Slow&Tier!=Fast` exclusion still applies — Slow remains nightly-only and Fast remains in the foundation lane. |
 | Nightly (slow)  | `nightly-slow-tier.yml`               | `Tier=Slow&Category=Emulator` (LocalStack S3 + Azurite + Postgres). Scale/Cloud/External slow subfamilies need additional fixtures and are tracked as separate workflows. |
@@ -289,13 +289,12 @@ every configured shard entry appears in `matrix_include` and runs.
 file. There is no separate parity check because there is no second source
 of truth to drift from.
 
-In addition to selecting shards, the **PR Fast tier always runs** regardless
-of which shards are selected: the foundation lane invokes
-`dotnet test --filter "Tier=Fast"` against `Honua.Server.Tests` (alongside the
-unfiltered Core / LoadTests / Architecture projects whose contents are
-already Fast-tier). This honours the "Tier=Fast across all projects on every
-PR" contract and prevents a PR with no matching shard from skipping the fast
-server unit tests.
+In addition to selecting shards, the **Fast tier of `Honua.Server.Tests` and of
+the isolated unit projects** runs on every PR that changes code they depend on,
+regardless of which shards are selected. The other mixed projects
+(`Honua.Protocols.*.Tests`, `Honua.Ai.Tests`) run their Fast tests on a PR inside
+the shards selected for them, so a PR that defers such a shard defers those Fast
+tests too. The full CI run executes them in the foundation lane.
 
 Since #3567 that lane is not one job but four parallel FAMILIES —
 `.NET Foundation Tests (Core | Server | Protocols | Providers)`, job id
@@ -313,15 +312,17 @@ un-run. Splitting was worth it because the lane was a serial ~39-minute
 critical path the merge train waited on; the families are the pre-split steps
 regrouped, not a change to which tests run.
 
-**Slow and Fast tests stay out of PR shards.** `scripts/ci/run-server-test-shard.sh`
-composes the matrix-supplied filter as `(matrix.filter)&Tier!=Slow&Tier!=Fast` before
-invoking `dotnet test`. The `ci-shards.json` `filter` field expresses pure
+**Slow tests stay out of every shard; Fast tests stay out where another job runs
+them.** `scripts/ci/run-server-test-shard.sh` composes the matrix-supplied filter as
+`(matrix.filter)&Tier!=Slow&Tier!=Fast` before invoking `dotnet test`. PR Gate sets
+`HONUA_SERVER_TEST_EXCLUDE_FAST: 'false'` for the shards of every project other than
+`Honua.Server.Tests`. The `ci-shards.json` `filter` field expresses pure
 FQN→shard routing; the Tier exclusions are layered in at a single, reviewable
 test-invocation entry point shared by CI and `scripts/ci/pre-pr-check.sh`.
 This prevents `[EmulatorTest]`
 / `[ScaleTest]` / `[ExternalServiceTest]` / `[CloudTest]` methods sitting in
 a shard's namespace (e.g. `Honua.Server.Tests.Import.*`) from running on
-PRs, and prevents Fast tests from rerunning after the foundation lane. As a
+PRs, and prevents Fast tests from running twice. As a
 consequence, PR shards never need LocalStack/Azurite emulators —
 the Slow-only `[EmulatorTest]` tests that drive `EmulatorFixture` cannot
 fire — so `server-tests` does not provision them. Emulator provisioning
