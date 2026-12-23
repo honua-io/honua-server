@@ -2,7 +2,7 @@
 # Copyright (c) Honua Geo Inc. All rights reserved.
 # Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-"""An HTTP/1.1 reverse proxy that breaks chosen requests a set number of times.
+"""A reverse proxy that breaks chosen requests a set number of times, over HTTP/1.1 and over HTTP/2 without TLS.
 
 A test arms faults with POST /faults on the control port. The README lists the kinds and their parameters.
 Credentials to look for come from the environment variable CONFORMANCE_CREDENTIALS, a JSON list of texts.
@@ -17,51 +17,23 @@ import json
 import os
 from pathlib import Path
 import socket
-import struct
 import threading
 import time
 from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
-from content import (
-    LINKED_CONTENT, Content, Headers, PathPrefix, StreamCut, cut_after_bytes, cut_after_events, lead_to_origin, on_origin)
-from fault_rules import Fault, Faults, Request
+from content import LINKED_CONTENT, Content, Headers, PathPrefix, StreamCut, lead_to_origin
+from exchange import Exchange, ExchangeHandler, ProxyContext, ProxySettings, cut_chunks
+from fault_rules import Faults
+from http2 import opens_with_http2, serve_http2
+from http2_proxy import Http2ExchangeHandler
 from request_log import (
-    METHODS, Address, Credentials, QuietHandler, QuietServer, RequestLog, control_server, serve_in_background)
+    METHODS, READ_SIZE, Address, Credentials, QuietHandler, QuietServer, RequestLog, control_server, reset_socket,
+    serve_in_background)
 
 CONNECTION_HEADERS = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer",
     "transfer-encoding", "upgrade", "expect"}
-READ_SIZE = 65536
-
-
-@dataclass(frozen=True)
-class ProxySettings:
-    upstream: str
-    second_origin: str
-    prefix: PathPrefix
-
-
-@dataclass(frozen=True)
-class ProxyContext:
-    settings: ProxySettings
-    faults: Faults
-    log: RequestLog
-
-
-@dataclass
-class Exchange:
-    """One request on its way through the proxy, and the fault that took it."""
-
-    request: Request
-    fault: Fault | None = None
-    is_under_prefix: bool = False
-    is_recorded: bool = False
-    sent_bytes: int = 0
-
-    @property
-    def kind(self) -> str | None:
-        return self.fault.kind if self.fault else None
 
 
 @dataclass
@@ -96,54 +68,20 @@ def has_links(response: http.client.HTTPResponse) -> bool:
     return LINKED_CONTENT.search(response.getheader("Content-Type", "")) is not None
 
 
-class ProxyHandler(QuietHandler):
-    context: ProxyContext
+class ProxyHandler(QuietHandler, ExchangeHandler):
+    def handle(self) -> None:
+        if opens_with_http2(self.connection):
+            serve_http2(self.connection, lambda http2, stream: Http2ExchangeHandler(
+                self.context, http2, stream).handle_exchange(stream.request))
+        else:
+            super().handle()
 
     def proxy(self) -> None:
-        exchange = self.begin()
-        if self.headers.get("Upgrade"):
-            self.answer(exchange, 501, Content([], b"The conformance proxy does not carry upgraded connections"))
-            return
-        exchange.fault = self.context.faults.take(exchange.request)
-        actions = {"refuse": self.refuse, "respond": self.respond, "redirect": self.redirect}
-        try:
-            actions.get(exchange.kind, self.forward)(exchange)
-        finally:
-            self.context.faults.finished(exchange.request)
-
-    def begin(self) -> Exchange:
         received = self.receive()
-        prefix = self.context.settings.prefix
-        is_under_prefix = prefix.is_on(received.path)
-        path = (received.path.removeprefix(prefix.path) or "/") if is_under_prefix else received.path
-        return Exchange(Request(received, path, self.context.log.request(received)), is_under_prefix=is_under_prefix)
-
-    def refuse(self, exchange: Exchange) -> None:
-        self.record(exchange, "connection-refused")
-        self.reset_connection()
-
-    def respond(self, exchange: Exchange) -> None:
-        document = exchange.fault.parameter("body", "")
-        is_text = isinstance(document, str)
-        headers = {
-            "Content-Type": "text/plain" if is_text else "application/json",
-            **exchange.fault.parameter("headers", {})}
-        body = (document if is_text else json.dumps(document)).encode("utf-8")
-        self.answer(exchange, exchange.fault.parameter("status"), Content(list(headers.items()), body))
-
-    def redirect(self, exchange: Exchange) -> None:
-        request, origin = exchange.request, self.context.settings.second_origin
-        location = on_origin(request.path, origin, origin) + (f"?{request.query}" if request.query else "")
-        self.answer(exchange, exchange.fault.parameter("status", 307), Content([("Location", location)], b""))
-
-    def answer(self, exchange: Exchange, status: int, content: Content) -> None:
-        """Reply without the server. A browser needs the cross-origin headers to show the reply to the page."""
-        origin = self.headers.get("Origin")
-        allowed = [] if origin is None else [
-            ("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Credentials", "true")]
-        self.record(exchange, "answered-by-proxy", status=status)
-        self.send_whole(status, [*content.headers, *allowed], content.body)
-        self.context.faults.delivered(exchange.request)
+        if self.headers.get("Upgrade"):
+            self.answer(self.begin(received), 501, Content([], b"The conformance proxy does not carry upgraded connections"))
+        else:
+            self.handle_exchange(received)
 
     def forward(self, exchange: Exchange) -> None:
         upstream = urlsplit(self.context.settings.upstream)
@@ -160,9 +98,7 @@ class ProxyHandler(QuietHandler):
             self.send_upstream(connection, exchange)
             return connection.getresponse()
         except (OSError, http.client.HTTPException) as error:
-            self.withdraw_fault(exchange)
-            self.record(exchange, "upstream-failed", status=502)
-            self.send_whole(502, [], f"The server did not answer: {type(error).__name__}".encode("utf-8"))
+            self.upstream_failed(exchange, error)
             return None
 
     def send_upstream(self, connection: http.client.HTTPConnection, exchange: Exchange) -> None:
@@ -170,9 +106,7 @@ class ProxyHandler(QuietHandler):
         dropped = CONNECTION_HEADERS | {"content-length"}
         if exchange.is_under_prefix or exchange.kind in ("next-link", "cut"):
             dropped = dropped | {"accept-encoding"}
-        connection.putrequest(
-            request.method, request.path + (f"?{request.query}" if request.query else ""),
-            skip_host=True, skip_accept_encoding=True)
+        connection.putrequest(request.method, request.target, skip_host=True, skip_accept_encoding=True)
         for name, value in request.received.headers:
             if name.lower() not in dropped:
                 connection.putheader(name, value)
@@ -258,7 +192,7 @@ class ProxyHandler(QuietHandler):
         for name, value in [*reply.headers, *([framing.header] if framing else [])]:
             self.send_header(name, value)
         if framing is None or reply.length == 0:
-            self.finish_exchange(exchange, reply)
+            self.finish_exchange(exchange, reply.status, reply.details)
         self.end_headers()
         if framing is None or self.send_body(exchange, reply, framing):
             self.context.faults.delivered(exchange.request)
@@ -269,7 +203,7 @@ class ProxyHandler(QuietHandler):
             for chunk in filter(None, self.chunks_to_send(exchange, reply)):
                 exchange.sent_bytes += len(chunk)
                 if exchange.sent_bytes == reply.length and exchange.kind != "cut":
-                    self.finish_exchange(exchange, reply)
+                    self.finish_exchange(exchange, reply.status, reply.details)
                 self.wfile.write(framing.encode(chunk))
         except StreamCut:
             self.close_connection = True
@@ -278,43 +212,18 @@ class ProxyHandler(QuietHandler):
             return False
         if reply.length is not None and exchange.sent_bytes < reply.length:
             raise http.client.IncompleteRead(b"", reply.length - exchange.sent_bytes)
-        self.finish_exchange(exchange, reply)
+        self.finish_exchange(exchange, reply.status, reply.details)
         self.wfile.write(framing.ending)
         return True
 
     def chunks_to_send(self, exchange: Exchange, reply: Reply) -> Iterator[bytes]:
         if exchange.kind != "cut":
             return reply.chunks
-        fault = exchange.fault
-        if "afterBytes" in fault.document:
-            return cut_after_bytes(reply.chunks, fault.parameter("afterBytes"))
-        text = fault.parameter("eventText", "").encode("utf-8")
-        return cut_after_events(reply.chunks, text, fault.parameter("afterEvents"))
-
-    def finish_exchange(self, exchange: Exchange, reply: Reply) -> None:
-        if exchange.kind == "cut":
-            self.withdraw_fault(exchange)
-        self.record(exchange, "forwarded", status=reply.status, upstreamStatus=reply.status, **reply.details)
-
-    def withdraw_fault(self, exchange: Exchange) -> None:
-        """The fault did not act on this exchange, so it stays armed for another."""
-        if exchange.fault:
-            self.context.faults.give_back(exchange.fault)
-            exchange.fault = None
+        return cut_chunks(exchange.fault, reply.chunks)
 
     def reset_connection(self) -> None:
         self.close_connection = True
-        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-        os.close(self.connection.detach())
-
-    def record(self, exchange: Exchange, outcome: str, **details: Any) -> None:
-        """Log how the exchange ended, once: a client that leaves with the last byte changes nothing."""
-        if exchange.is_recorded:
-            return
-        exchange.is_recorded = True
-        self.context.log.response(exchange.request.entry, **{
-            "status": None, "upstreamStatus": None, "outcome": outcome,
-            "fault": exchange.fault.label if exchange.fault else None, **details})
+        reset_socket(self.connection)
 
 
 for http_method in METHODS:
@@ -343,6 +252,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--control-port", type=int, required=True)
     parser.add_argument("--upstream", required=True, help="origin of the server, for example http://127.0.0.1:8080")
+    parser.add_argument("--grpc-upstream", required=True, help="origin of the server for HTTP/2, for example http://127.0.0.1:8081")
     parser.add_argument("--public-origin", required=True, help="origin the server puts in links; clients reach this proxy by it")
     parser.add_argument("--second-origin", required=True, help="origin that redirects and changed next links lead to")
     parser.add_argument("--path-prefix", default="/gis", help="path the same API is also served under")
@@ -351,7 +261,7 @@ def main() -> None:
     log = RequestLog(options.log, Credentials(json.loads(os.environ.get("CONFORMANCE_CREDENTIALS", "[]"))))
     faults = Faults()
     settings = ProxySettings(
-        options.upstream, options.second_origin, PathPrefix(options.public_origin, options.path_prefix))
+        options.upstream, options.grpc_upstream, options.second_origin, PathPrefix(options.public_origin, options.path_prefix))
     serve_in_background(
         proxy_server((options.host, options.port), ProxyContext(settings, faults, log)),
         control_server((options.host, options.control_port), log, fault_routes(faults)))

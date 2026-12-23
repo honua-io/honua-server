@@ -113,9 +113,10 @@
           },
           "additionalProperties": false
         },
-        "http2Transports": {
-          "description": "The transports that need HTTP/2 and so cannot pass through the fault proxy.",
+        "pagesByOffset": {
+          "description": "The transports whose replies hold a next link that the SDK ignores, because it asks for the next page by offset.",
           "type": "array",
+          "minItems": 1,
           "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/transport"
@@ -125,8 +126,7 @@
       "required": [
         "repository",
         "requiredCases",
-        "readPaths",
-        "http2Transports"
+        "readPaths"
       ],
       "additionalProperties": false
     },
