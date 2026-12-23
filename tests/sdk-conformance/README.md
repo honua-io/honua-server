@@ -226,7 +226,7 @@ without TLS, and its calls go to the gRPC endpoint of the server. There:
 
 | Control request | Effect |
 |---|---|
-| `POST /faults`, `GET /faults`, `DELETE /faults` | Arm one, list all with `fired` and `remaining`, or clear all and release held replies |
+| `POST /faults`, `GET /faults`, `DELETE /faults` | Arm one, list all with `fired` and `remaining`, or clear all, their counts included, and release held replies |
 | `GET /log`, `DELETE /log` | Read the request log, or start it afresh. The file keeps everything |
 | `PUT /credentials` with `{"values": [...]}` | Replace the secrets to look for, for example after a client obtained a token |
 | `GET /health` | Answers when ready |

@@ -947,7 +947,7 @@
       "requires": ["fault-proxy"],
       "steps": [
         "Queue status first and then status second for layers.editable.firstRow.id.",
-        "Drain the queue through a proxy that refuses the first request once with status 503.",
+        "Drain the queue through a proxy that answers the first edit request, and no other request, with status 503.",
         "Drain until the queue is empty and read the row back."
       ],
       "observations": {
