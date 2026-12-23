@@ -20,8 +20,19 @@ public static class CogTileEncoder
                || (metadata.BandCount == 3 && metadata.PhotometricInterpretation == 2));
 
     // 8-bit samples are display values already; deeper samples are stretched over their valid range.
-    public static bool DrawsSamplesUnchanged(CogMetadata metadata)
+    private static bool DrawsSamplesUnchanged(CogMetadata metadata)
         => metadata.BitsPerSample == 8;
+
+    // The grey a sample gets in a tile whose valid samples span the given range.
+    public static byte ToDisplayGrey(CogMetadata metadata, double sample, (double Low, double High) range)
+    {
+        var low = NormalizeSample((int)Math.Round(range.Low), metadata);
+        var high = NormalizeSample((int)Math.Round(range.High), metadata);
+        var display = DrawsSamplesUnchanged(metadata)
+            ? new DisplayRange(0, byte.MaxValue)
+            : new DisplayRange(Math.Min(low, high), Math.Max(low, high));
+        return display.ToByte(NormalizeSample((int)Math.Round(sample), metadata));
+    }
 
     public static byte[]? EncodePng(byte[] samples, CogMetadata metadata)
     {

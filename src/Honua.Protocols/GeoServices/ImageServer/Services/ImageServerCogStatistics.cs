@@ -29,7 +29,7 @@ internal sealed record ImageServerCogStatisticsRequest(ImageServerCogLayer Layer
 // Per-band statistics and histograms in band order, or the refusal the request gets instead.
 internal sealed record ImageServerCogStatisticsResult(RasterStatistics[] Statistics, RasterHistogram[] Histograms, IResult? Refusal)
 {
-    // The layout of the COG drawn on top, which decides how the default picture shows its samples.
+    // The first COG the default picture can draw, which it draws on top of the others.
     public CogMetadata? TopCog { get; init; }
 }
 
@@ -50,16 +50,16 @@ internal static class ImageServerCogStatistics
         HttpContext context, ImageServerCogStatisticsRequest request, CancellationToken cancellationToken)
     {
         var resolver = context.RequestServices.GetService<ICogTileResolver>();
-        var registrations = resolver is null
+        var scanned = resolver is null
             ? []
-            : (await ImageServerCogRasters.ListCogOnlyAsync(context, request.Layer, cancellationToken).ConfigureAwait(false))
-                .Where(IsReadable)
-                .ToArray();
+            : await ImageServerCogRasters.ListCogOnlyAsync(context, request.Layer, cancellationToken).ConfigureAwait(false);
+        var registrations = scanned.Where(IsReadable).ToArray();
         if (registrations.Length == 0)
         {
             return null;
         }
 
+        var topCog = scanned.FirstOrDefault(static registration => ImageServerCogExport.CanDraw(registration.Metadata!))?.Metadata;
         var bands = SelectBands(request.Bands, registrations);
         var selection = new CogSelection(registrations, bands);
         if (Refuse(context, request, selection) is { } refusal)
@@ -71,18 +71,18 @@ internal static class ImageServerCogStatistics
         var key = CacheKey(context, selection, request.BinCount);
         if (cache?.TryGetValue(key, out ImageServerCogStatisticsResult? cached) == true && cached is not null)
         {
-            return cached;
+            return cached with { TopCog = topCog };
         }
 
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(ImageServerCogStatistics).FullName!) ?? NullLogger.Instance;
         var source = new ImageServerCogExport.CogTileSource(resolver!, logger) { Format = RasterFormat.Raw };
         var blocks = await ReadBlocksAsync(source, registrations, cancellationToken).ConfigureAwait(false);
-        var result = Compute(blocks, bands, request.BinCount) with { TopCog = registrations[0].Metadata };
+        var result = Compute(blocks, bands, request.BinCount);
         if (blocks.Count == registrations.Sum(registration => OverviewTiles(registration).Count))
         {
             cache?.Set(key, result, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = CacheLifetime, Size = 1 });
         }
-        return result;
+        return result with { TopCog = topCog };
     }
 
     // The tile decoder serves chunky EPSG:3857 COGs with lossless samples on the grid, as identify reads them.

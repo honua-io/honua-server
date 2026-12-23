@@ -31,8 +31,26 @@ internal sealed partial class PostgresRasterStore
         CancellationToken cancellationToken)
     {
         var stats = await ReadDisplayStatisticsAsync(source, cancellationToken).ConfigureAwait(false);
-        var bounds = DefaultDisplayStretch.Resolve(stats);
-        return bounds is { Count: > 0 } ? BuildStretchedDisplayExpression(rasterExpr, bounds) : rasterExpr;
+        return BuildDefaultDisplayExpression(rasterExpr, stats);
+    }
+
+    // An encoder reads samples of a deeper type on that type's scale, where a 16-bit 120 is nearly
+    // black, so samples already inside the 8-bit range still have to be stored as bytes.
+    private static string BuildDefaultDisplayExpression(string rasterExpression, RasterStatistics[] stats)
+    {
+        if (stats.Length == 0)
+        {
+            return rasterExpression;
+        }
+
+        if (DefaultDisplayStretch.Resolve(stats) is { } bounds)
+        {
+            return BuildStretchedDisplayExpression(rasterExpression, bounds);
+        }
+
+        var asBytes = BuildStretchedDisplayExpression("unstretched.rast", [.. stats.Select(static _ => StretchBounds.Byte)]);
+        return $"(WITH unstretched AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
+            + $"SELECT CASE WHEN ST_BandPixelType(rast, 1) = '8BUI' THEN rast ELSE {asBytes} END FROM unstretched)";
     }
 
     public async Task<RasterStatistics[]> GetDefaultDisplayStatisticsAsync(

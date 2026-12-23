@@ -845,9 +845,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             }
         }
 
-        if (!framedGray && displayBounds is { Count: > 0 })
+        if (!framedGray)
         {
-            rasterExpr = BuildStretchedDisplayExpression(rasterExpr, displayBounds);
+            rasterExpr = BuildDefaultDisplayExpression(rasterExpr, displayStats);
         }
 
         // 1c. Apply pseudocolour colormap (renderingRule Colormap) to band 1.

@@ -156,17 +156,27 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         try
         {
             var values = FormattableString.Invariant($"ARRAY[ARRAY[{low}, {low}], ARRAY[{high}, {high}]]::double precision[][]");
-            var rasterId = await InsertGridRasterAsync(
-                schemaName, $"greys-{pixelType}", new RasterGrid($"'{pixelType}'::text, 0, NULL", values));
+            var grid = new RasterGrid($"'{pixelType}'::text, 0, NULL", values);
+            long[] rasterIds =
+            [
+                await InsertGridRasterAsync(schemaName, $"greys-{pixelType}", grid),
+                await InsertGridRasterAsync(schemaName, $"more-greys-{pixelType}", grid),
+            ];
             var store = CreateStore(schemaName);
+            var query = new RasterQuery { OutputFormat = RasterFormat.PNG };
 
-            var bands = await store.GetDefaultDisplayStatisticsAsync(LayerId, [rasterId]);
-            var exported = await store.ExportImageAsync(LayerId, rasterId, new RasterQuery { OutputFormat = RasterFormat.PNG });
+            var bands = await store.GetDefaultDisplayStatisticsAsync(LayerId, rasterIds);
+            var single = await store.ExportImageAsync(LayerId, rasterIds[0], query);
+            var mosaic = await store.ExportMosaicAsync(LayerId, rasterIds, RasterMergeStrategy.Newest, query);
 
             var stretch = DefaultDisplayStretch.Resolve(bands)?[0] ?? StretchBounds.Byte;
-            var drawn = await ReadBandDistributionAsync(schemaName, exported.Data);
-            drawn.Min.Should().Be(stretch.ToDisplayByte(low));
-            drawn.Max.Should().Be(stretch.ToDisplayByte(high));
+            foreach (var exported in new[] { single, mosaic })
+            {
+                var drawn = await ReadBandDistributionAsync(schemaName, exported.Data);
+                drawn.PixelType.Should().Be("8BUI");
+                drawn.Min.Should().Be(stretch.ToDisplayByte(low));
+                drawn.Max.Should().Be(stretch.ToDisplayByte(high));
+            }
         }
         finally
         {

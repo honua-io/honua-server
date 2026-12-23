@@ -219,22 +219,28 @@ internal sealed class ImageServerLegendHandler
     }
 
     private static DefaultPicture DescribeRasterPicture(RasterStatistics[] displayedBands)
-        => new(displayedBands.FirstOrDefault(), DefaultDisplayStretch.Resolve(displayedBands)?[0] ?? StretchBounds.Byte)
+    {
+        var stretch = DefaultDisplayStretch.Resolve(displayedBands)?[0] ?? StretchBounds.Byte;
+        return new DefaultPicture(displayedBands.FirstOrDefault(), stretch.ToDisplayByte)
         {
             IsColor = displayedBands.Length >= DefaultDisplayStretch.ColorBands,
         };
+    }
 
+    // Each tile of a 16-bit COG is stretched over its own samples, so over several tiles the greys
+    // of the whole layer's range are the closest single legend.
     private static DefaultPicture DescribeCogPicture(ImageServerCogStatisticsResult cogs)
     {
         var band = cogs.Statistics.FirstOrDefault();
-        var layout = cogs.TopCog;
-        var stretch = layout is null || CogTileEncoder.DrawsSamplesUnchanged(layout)
-            ? StretchBounds.Byte
-            : StretchBounds.Normalize(band.MinValue ?? 0, band.MaxValue ?? ushort.MaxValue);
-        return new DefaultPicture(band, stretch)
+        if (cogs.TopCog is not { } layout)
         {
-            IsColor = layout is { BandCount: DefaultDisplayStretch.ColorBands } && CogTileEncoder.CanEncodeDisplaySamples(layout),
-            IsWhiteLow = layout is { PhotometricInterpretation: 0 },
+            return new DefaultPicture(band, StretchBounds.Byte.ToDisplayByte);
+        }
+
+        var range = (band.MinValue ?? 0, band.MaxValue ?? 0);
+        return new DefaultPicture(band, sample => CogTileEncoder.ToDisplayGrey(layout, sample, range))
+        {
+            IsColor = layout.BandCount == DefaultDisplayStretch.ColorBands,
         };
     }
 
@@ -282,17 +288,14 @@ internal sealed class ImageServerLegendHandler
     }
 
     // How the default image shows a layer: three bands as colour, or band 1 as greys.
-    private sealed record DefaultPicture(RasterStatistics Band, StretchBounds Stretch)
+    private sealed record DefaultPicture(RasterStatistics Band, Func<double, byte> ToGrey)
     {
         public bool IsColor { get; init; }
 
-        public bool IsWhiteLow { get; init; }
-
         public SKColor ColorOf(double sample)
         {
-            var grey = Stretch.ToDisplayByte(sample);
-            var shown = IsWhiteLow ? (byte)(byte.MaxValue - grey) : grey;
-            return new SKColor(shown, shown, shown);
+            var grey = ToGrey(sample);
+            return new SKColor(grey, grey, grey);
         }
     }
 }
