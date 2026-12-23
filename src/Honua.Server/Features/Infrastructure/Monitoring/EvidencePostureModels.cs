@@ -151,6 +151,7 @@ public static class EvidencePostureVocabulary
         public const string FindingsBatchBackends = "honua_ops_findings.batch_backends";
         public const string FindingsCatalogRollbacks = "honua_ops_findings.catalog_rollbacks";
         public const string FindingsCacheObservability = "honua_ops_findings.cache_observability";
+        public const string FindingsLayerSourceDrift = "honua_ops_findings.layer_source_drift";
         public const string AlertEvents = "honua_alert_events";
         public const string OperateEvents = "honua_operate_events";
         public const string PlatformReleaseStatus = "honua_platform_release_status";
