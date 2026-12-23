@@ -74,6 +74,8 @@ public sealed partial class DatabaseMigrationTests
         var result = await CheckDatabaseWithJournalAsync(journal);
 
         result.IsCompatible.Should().BeTrue(result.ErrorMessage);
+        result.IsTransientFailure.Should().BeFalse();
+        (result.Error is DatabaseUpgradeNotSupportedException).Should().BeFalse();
     }
 
     [IntegrationTest]
@@ -82,7 +84,7 @@ public sealed partial class DatabaseMigrationTests
     {
         var result = await CheckDatabaseWithJournalAsync("Honua.Server.Migrations.001_CreateHonuaSchema.sql");
 
-        result.IsCompatible.Should().BeFalse();
+        result.IsCompatible.Should().BeFalse(result.ErrorMessage);
         result.IsTransientFailure.Should().BeFalse();
         result.Error.Should().BeOfType<DatabaseUpgradeNotSupportedException>();
     }
