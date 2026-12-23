@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import sys
 import time
@@ -22,7 +23,7 @@ from aot_container_fixture import (
 )
 from aot_parity_probes import (
     BINARY_VALIDATORS,
-    CONDITIONAL_VALIDATORS,
+    CONDITIONAL_BODY_CHECKS,
     SCHEMA_VERSION,
     HttpReply,
     ParityConfig,
@@ -30,12 +31,14 @@ from aot_parity_probes import (
     ProbeSpec,
     build_probes,
     scan_reflection_errors,
+    scan_unhandled_exceptions,
     validate_reply,
 )
 
 
 HTTP_OK = 200
 HTTP_NOT_MODIFIED = 304
+MAX_REPORTED_EXCEPTION_LINES = 20
 PARITY_ENVIRONMENT = (
     "Oidc__Enabled=true",
     "Oidc__AzureAd__Enabled=true",
@@ -49,11 +52,12 @@ PARITY_ENVIRONMENT = (
 
 @dataclass(frozen=True)
 class ParityRunResult:
-    """Aggregated probe outcomes and reflection errors for scorecard building."""
+    """Aggregated probe outcomes and logged faults; unhandled_exceptions is None when no log was read."""
 
     base_url: str
     results: list[ProbeResult]
     reflection_errors: list[str]
+    unhandled_exceptions: list[str] | None
 
 
 def send_probe(base_url: str, spec: ProbeSpec, cfg: ParityConfig) -> HttpReply:
@@ -71,7 +75,7 @@ def send_probe(base_url: str, spec: ProbeSpec, cfg: ParityConfig) -> HttpReply:
     except urllib.error.HTTPError as exc:
         hdrs = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
         return HttpReply(exc.code, hdrs, exc.read(), _elapsed_ms(start))
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (http.client.HTTPException, OSError) as exc:
         return HttpReply(0, {}, b"", _elapsed_ms(start), error=str(exc))
 
 
@@ -79,20 +83,23 @@ def _elapsed_ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000.0, 2)
 
 
-def collect_logs(cfg: ParityConfig, session_logs: str) -> str:
-    """Gather stderr/stdout logs from ephemeral session, named container, or log file."""
-    chunks = [session_logs]
+def collect_logs(cfg: ParityConfig, session_logs: str | None) -> str | None:
+    """Join the logs of every named source, or return None when there is no source or one is empty."""
+    sources = [] if session_logs is None else [session_logs]
     if cfg.container_name:
-        chunks.append(read_container_logs(cfg.container_name))
-    if cfg.log_file and cfg.log_file.exists():
-        chunks.append(cfg.log_file.read_text(encoding="utf-8", errors="replace"))
-    return "\n".join(chunks)
+        sources.append(read_container_logs(cfg.container_name))
+    if cfg.log_file:
+        exists = cfg.log_file.exists()
+        sources.append(cfg.log_file.read_text(encoding="utf-8", errors="replace") if exists else "")
+    if not sources or not all(source.strip() for source in sources):
+        return None
+    return "\n".join(sources)
 
 
 def run_parity_suite(cfg: ParityConfig) -> dict[str, object]:
     """Run all parity probes and return the structured scorecard payload."""
     session: DockerSession | None = None
-    session_logs = ""
+    session_logs: str | None = None
     base_url = cfg.base_url
     try:
         if cfg.image and not base_url:
@@ -106,8 +113,10 @@ def run_parity_suite(cfg: ParityConfig) -> dict[str, object]:
     finally:
         if session is not None:
             session_logs = stop_container_stack(session)
-    log_errors = scan_reflection_errors(collect_logs(cfg, session_logs))
-    run = ParityRunResult(base_url, results, list(dict.fromkeys(body_errors + log_errors)))
+    logs = collect_logs(cfg, session_logs)
+    log_errors = scan_reflection_errors(logs or "")
+    unhandled = None if logs is None else scan_unhandled_exceptions(logs)
+    run = ParityRunResult(base_url, results, list(dict.fromkeys(body_errors + log_errors)), unhandled)
     return build_scorecard(cfg, run)
 
 
@@ -118,6 +127,9 @@ def _run_conditional_probe(
     if first.error or first.status != HTTP_OK:
         detail = first.error or f"initial GET expected HTTP {HTTP_OK}, got {first.status}"
         return first, False, detail
+    served, detail = CONDITIONAL_BODY_CHECKS[spec.validator](first.headers.get("content-type", ""), first.body)
+    if not served:
+        return first, False, f"initial GET: {detail}"
     etag = first.headers.get("etag", "").strip()
     if not etag:
         return first, False, "initial GET response missing ETag header"
@@ -139,7 +151,7 @@ def _execute_probes(base_url: str, cfg: ParityConfig) -> tuple[list[ProbeResult]
     results: list[ProbeResult] = []
     body_errors: list[str] = []
     for spec in build_probes(cfg):
-        if spec.validator in CONDITIONAL_VALIDATORS:
+        if spec.validator in CONDITIONAL_BODY_CHECKS:
             reply, passed, detail = _run_conditional_probe(base_url, spec, cfg)
         else:
             reply = send_probe(base_url, spec, cfg)
@@ -162,6 +174,7 @@ def build_scorecard(cfg: ParityConfig, run: ParityRunResult) -> dict[str, object
     failed_count = total - passed_count
     all_probes_passed = total > 0 and failed_count == 0
     zero_reflection = len(run.reflection_errors) == 0
+    zero_unhandled = run.unhandled_exceptions == []
     return {
         "schema": SCHEMA_VERSION,
         "timestamp_utc": datetime.now(UTC).isoformat(),
@@ -172,11 +185,17 @@ def build_scorecard(cfg: ParityConfig, run: ParityRunResult) -> dict[str, object
             "failed_probes": failed_count,
             "pass_rate_pct": round((passed_count / total) * 100.0, 2) if total else 0.0,
             "reflection_error_count": len(run.reflection_errors),
-            "passed": all_probes_passed and zero_reflection,
+            "unhandled_exceptions": None if run.unhandled_exceptions is None else len(run.unhandled_exceptions),
+            "passed": all_probes_passed and zero_reflection and zero_unhandled,
         },
-        "gates": {"all_probes_passed": all_probes_passed, "zero_reflection_errors": zero_reflection},
+        "gates": {
+            "all_probes_passed": all_probes_passed,
+            "zero_reflection_errors": zero_reflection,
+            "zero_unhandled_exceptions": zero_unhandled,
+        },
         "probes": [item.__dict__ for item in run.results],
         "reflection_errors": run.reflection_errors,
+        "unhandled_exception_lines": (run.unhandled_exceptions or [])[:MAX_REPORTED_EXCEPTION_LINES],
     }
 
 
@@ -190,6 +209,7 @@ def parse_args(argv: list[str] | None = None) -> ParityConfig:
     parser.add_argument("--service-id", default="cng")
     parser.add_argument("--map-service-id", default="cng-map")
     parser.add_argument("--layer-id", default="1000")
+    parser.add_argument("--wms-layer-name", default="cng-map:cng-features")
     parser.add_argument("--timeout", type=float, default=15.0)
     parser.add_argument("--boot-timeout", type=float, default=120.0)
     parser.add_argument("--postgis-image", default="postgis/postgis:16-3.4")
@@ -198,6 +218,8 @@ def parse_args(argv: list[str] | None = None) -> ParityConfig:
     ns = parser.parse_args(argv)
     if not ns.base_url and not ns.image:
         parser.error("one of --base-url or --image is required")
+    if ns.base_url and not ns.container_name and not ns.log_file:
+        parser.error("--base-url needs --container-name or --log-file to count unhandled exceptions")
     return ParityConfig(**vars(ns))
 
 
