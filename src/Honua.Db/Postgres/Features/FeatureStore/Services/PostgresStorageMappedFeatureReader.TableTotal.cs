@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Data;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -66,8 +67,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return BuildFeatureSource(query, probe) == _qualifiedTableName && BuildFilterConditions(probe, query) is [] or ["TRUE"];
     }
 
-    // Bound with the counted relation when the statement is analysed, so both always name one table.
-    private string TableOid => $"'{_qualifiedTableName.Replace("'", "''", StringComparison.Ordinal)}'::pg_catalog.regclass::pg_catalog.oid";
+    private string TableNameLiteral => $"'{_qualifiedTableName.Replace("'", "''", StringComparison.Ordinal)}'";
+
+    private string TableOid => $"{TableNameLiteral}::pg_catalog.regclass::pg_catalog.oid";
+
+    // A rename that commits while the statement is analysed can leave this identifier and the scan
+    // naming different tables. When the statement runs, the name then resolves to another identifier.
+    private string TableKeepsItsName => $"pg_catalog.to_regclass({TableNameLiteral})::pg_catalog.oid = {TableOid}";
 
     // Null unless this session counted the table under the snapshot of the running statement.
     // Only functions that leave the scan free to run in parallel belong here.
@@ -75,6 +81,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         (SELECT CASE
             WHEN pg_catalog.split_part(remembered.total, ' ', 1) = pg_catalog.pg_backend_pid()::pg_catalog.text
              AND pg_catalog.split_part(remembered.total, ' ', 2) = pg_catalog.pg_current_snapshot()::pg_catalog.text
+             AND {TableKeepsItsName}
             THEN pg_catalog.split_part(remembered.total, ' ', 3)::pg_catalog.int8 END
          FROM (SELECT pg_catalog.current_setting(pg_catalog.concat('{TableTotalSetting}', {TableOid}), true) AS total) AS remembered)
         """;
@@ -101,13 +108,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                           AND storage.amname = 'heap'
                           AND pg_catalog.pg_relation_size(r.oid::pg_catalog.regclass) >= {MinRememberedTableBytes})
                  AND NOT pg_catalog.pg_is_in_recovery()
+                 AND {TableKeepsItsName}
                  AND {RememberedTableTotalSql} IS NULL
                 THEN pg_catalog.concat({TableOid}, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS {TotalBasisColumn}
             """);
         sql.ProjectsTotalBasis = true;
     }
 
-    // The total is already known, so failing to remember it must not fail the read.
+    // The total is already known, so failing to remember it must not fail the read. A caller that
+    // goes on to use a broken session still has to learn why it broke.
     private async Task RememberTableTotalAsync(
         NpgsqlConnectionLease connection, CountedTable counted, CancellationToken cancellationToken)
     {
@@ -124,7 +133,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             command.Parameters.AddWithValue(string.Create(CultureInfo.InvariantCulture, $"{session} {counted.Total}"));
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (NpgsqlException error) when (!cancellationToken.IsCancellationRequested)
+        catch (NpgsqlException error) when (
+            !cancellationToken.IsCancellationRequested && connection.Connection.FullState == ConnectionState.Open)
         {
             LogTableTotalNotRemembered(_logger, error, _qualifiedTableName);
         }

@@ -23,6 +23,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
         sql.Should().Contain("pg_catalog.pg_backend_pid()").And.Contain("pg_catalog.pg_current_snapshot()");
         sql.Should().Contain("(SELECT COUNT(*)::bigint FROM \"secure_features\"))");
         sql.Should().Contain("AS __honua_total_basis");
+        sql.Should().Contain("pg_catalog.to_regclass('\"secure_features\"')::pg_catalog.oid = '\"secure_features\"'::pg_catalog.regclass::pg_catalog.oid");
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
