@@ -173,7 +173,24 @@ class FlakeHuntPlanTests(unittest.TestCase):
                        GITHUB_STEP_SUMMARY=str(Path(temp) / "summary"))
             result = subprocess.run(["bash", "-c", script], cwd=root, env=env,
                                     capture_output=True, text=True)
-            values = dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
+            values = {}
+            if output.exists():
+                lines = output.read_text().splitlines()
+                idx = 0
+                while idx < len(lines):
+                    line = lines[idx]
+                    if "<<" in line and ("=" not in line or line.index("<<") < line.index("=")):
+                        key, delim = line.split("<<", 1)
+                        idx += 1
+                        body = []
+                        while idx < len(lines) and lines[idx] != delim:
+                            body.append(lines[idx])
+                            idx += 1
+                        values[key] = "\n".join(body)
+                    else:
+                        key, value = line.split("=", 1)
+                        values[key] = value
+                    idx += 1
             return result, values
 
     @staticmethod

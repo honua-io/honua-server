@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Alerts;
 using Honua.TestKit.Attributes;
@@ -117,6 +118,39 @@ public sealed class AwsSqsAlertDeliverySinkTests
         Assert.True(publisher.LastAttributes.ContainsKey("X-Honua-Alert-Event"));
         Assert.True(publisher.LastAttributes.ContainsKey("X-Honua-Trigger-Type"));
         Assert.True(publisher.LastAttributes.ContainsKey("X-Honua-Severity"));
+    }
+
+    [UnitTest]
+    public async Task CheckAsync_WithInvalidQueueUrl_RefusesWithoutCallingAwsOrSending()
+    {
+        var publisher = new FakeSqsPublisher();
+        var sink = new AwsSqsAlertDeliverySink(
+            publisher,
+            Options.Create(CreateOptionsWithSqs("http://insecure.example.com/queue")),
+            NullLogger<AwsSqsAlertDeliverySink>.Instance);
+
+        var result = await sink.CheckAsync();
+
+        Assert.Equal(AlertSinkCheckStatus.Misconfigured, result.Status);
+        Assert.Equal(0, publisher.ProbeCallCount);
+        Assert.Equal(0, publisher.SendCallCount);
+        Assert.DoesNotContain("insecure.example.com", result.Summary, StringComparison.Ordinal);
+    }
+
+    [UnitTest]
+    public async Task CheckAsync_WithValidQueueUrl_ProbesWithoutSendingTestMessage()
+    {
+        var publisher = new FakeSqsPublisher();
+        var sink = new AwsSqsAlertDeliverySink(
+            publisher,
+            Options.Create(CreateOptionsWithSqs()),
+            NullLogger<AwsSqsAlertDeliverySink>.Instance);
+
+        var result = await sink.CheckAsync();
+
+        Assert.Equal(AlertSinkCheckStatus.Healthy, result.Status);
+        Assert.Equal(1, publisher.ProbeCallCount);
+        Assert.Equal(0, publisher.SendCallCount);
     }
 
     [UnitTest]

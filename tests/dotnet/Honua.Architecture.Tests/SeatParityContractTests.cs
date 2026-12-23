@@ -54,6 +54,8 @@ public sealed class SeatParityContractTests
             .Select(endpoint => $"{endpoint.Method.ToUpperInvariant()} {endpoint.Path}")
             .OrderBy(route => route, StringComparer.Ordinal)
             .ToArray();
+        expectedRoutes.Should().NotBeEmpty("ops parity route filter must match registered routes");
+        parityMap.Should().NotBeEmpty("ops parity map must declare route entries");
 
         parityMap.Keys.OrderBy(route => route, StringComparer.Ordinal)
             .Should().BeEquivalentTo(
@@ -128,8 +130,12 @@ public sealed class SeatParityContractTests
                 || string.Equals(type, "LoggingAdminConfigChangeApplier", StringComparison.Ordinal),
             "a logging/no-op admin config applier silently drops approved actions");
 
-        var loggingAppliers = ArchitectureTestHelpers.GetTypesSafely(ArchitectureTestHelpers.ServerAssembly)
+        var applierTypes = ArchitectureTestHelpers.GetTypesSafely(ArchitectureTestHelpers.ServerAssembly)
             .Where(type => typeof(IAdminConfigChangeApplier).IsAssignableFrom(type))
+            .ToArray();
+        applierTypes.Should().NotBeEmpty("Server assembly must contain at least one IAdminConfigChangeApplier type");
+
+        var loggingAppliers = applierTypes
             .Where(type => type.Name.Contains("Logging", StringComparison.Ordinal))
             .Select(type => type.FullName)
             .ToArray();
@@ -168,14 +174,18 @@ public sealed class SeatParityContractTests
             .Distinct(StringComparer.Ordinal)
             .OrderBy(method => method, StringComparer.Ordinal)
             .ToArray();
+        builderMethods.Should().NotBeEmpty("AdminConfigChange findings must invoke ops-action payload builders");
 
         var actionNamesByField = LoadOpsActionNameConstants();
+        actionNamesByField.Should().NotBeEmpty("OpsActionNames must declare action constants");
         var registeredActions = LoadRegisteredOpsActions();
+        registeredActions.Should().NotBeEmpty("OpsActionCatalog must declare registered actions");
         var emittedActions = builderMethods
             .Select(method => ExtractOpsActionNameFromBuilder(actionModelSource, method))
             .Select(field => actionNamesByField[field])
             .OrderBy(action => action, StringComparer.Ordinal)
             .ToArray();
+        emittedActions.Should().NotBeEmpty("payload builders must resolve to at least one emitted ops action");
 
         emittedActions.Should().OnlyContain(
             action => registeredActions.Contains(action),

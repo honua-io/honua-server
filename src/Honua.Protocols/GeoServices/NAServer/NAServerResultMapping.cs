@@ -236,6 +236,7 @@ internal static class NAServerResultMapping
     {
         ArgumentNullException.ThrowIfNull(result);
 
+        var spatialReference = BuildSpatialReference(outSrid);
         var features = new NAServerOdLineFeature[result.Lines.Count];
         for (var i = 0; i < result.Lines.Count; i++)
         {
@@ -252,6 +253,7 @@ internal static class NAServerResultMapping
                 geometry = new NAServerPolylineGeometry
                 {
                     Paths = GeoJsonToEsri.ToPaths(line.GeometryGeoJson),
+                    SpatialReference = spatialReference,
                 };
             }
 
@@ -289,7 +291,7 @@ internal static class NAServerResultMapping
             {
                 GeometryType = outputType == OdLineOutputType.StraightLines ? "esriGeometryPolyline" : null,
                 SpatialReference = outputType == OdLineOutputType.StraightLines
-                    ? new NAServerSpatialReference { Wkid = outSrid }
+                    ? spatialReference
                     : null,
                 Features = features,
             },

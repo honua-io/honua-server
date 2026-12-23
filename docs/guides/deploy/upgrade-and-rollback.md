@@ -264,6 +264,8 @@ Single-instance Docker is not zero-downtime: pull the new tag, stop the old cont
 
 Run the target image once with `HONUA_MIGRATE_ONLY=true` before the serving replicas start, then serve with `HONUA_SKIP_MIGRATIONS=true`. The serving replicas verify the journal against their binary at startup and never migrate themselves, so a rolling update cannot race migrations. Servers of the previous release may keep running while the migrations apply. Drain and stop anything older first, because startup checks cannot protect processes that are already running. Migrate-only records the compatibility declarations that let the previous image start again after a rollback. The same switch is accepted on the command line as `--HONUA_MIGRATE_ONLY=true`.
 
+If audit-chain verification is enabled, configure `AuditLog__ChainVerification__Key` before starting a rolling update. With a chain key set, correctly linked unnumbered rows written by the previous release during rollout overlap verify cleanly. Without a key, such a row after numbered rows is reported as a break, retention pruning stops, and gap attestation refuses because verification and attestation require a configured key. See [Verify the audit trail](../secure/compliance.md#verify-the-audit-trail).
+
 Give the migration workload the deployment's PostgreSQL connection, both managed
 wrapping-key identifiers and a workload identity authorized to use both keys.
 For a manual Compose install, set the target image and use the same `dc`

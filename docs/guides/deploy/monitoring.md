@@ -27,6 +27,55 @@ You'll wire up health probes, Prometheus metrics, OpenTelemetry export, and the 
 | `GET /api/v1/admin/observability/{errors,telemetry,events,migrations}` | admin | Error history, tracing status, Operate events, migration state |
 | `GET /api/v1/operate/status` | ops-reader or admin | **Server-authoritative aggregated status** — one server-computed verdict, per-domain rollups, and an explicitly sourced SLO posture |
 
+## Readiness probe contract
+
+Use `GET /healthz/ready` for load-balancer target-group health checks, deployment
+gating, and post-rollout synthetic probes. Keep container restart checks on
+`GET /healthz/live`, which returns `200 Healthy` without touching dependencies so a
+transient outage does not trigger cascading restarts.
+
+- **Method and access:** `GET` only (`405 Method Not Allowed` with `Allow: GET` for
+  `POST`, `PUT`, `DELETE`, and `PATCH`). Anonymous and tenant-independent.
+- **Caching:** Output caching is disabled and every response sends
+  `Cache-Control: no-store`. Configure any CDN or proxy in front of the origin not
+  to cache `/healthz/ready`.
+- **Response semantics:**
+  - Ready: HTTP `200`, `text/plain; charset=utf-8`, body `Ready`, no
+    `X-Honua-Readiness-Reason` header.
+  - Not ready: HTTP `503`, `text/plain; charset=utf-8`, body `Not Ready`, and
+    `X-Honua-Readiness-Reason` carrying a typed reason code.
+- **Non-sensitive guarantee:** Readiness responses never include exception messages,
+  SQL, connection strings, secrets, or stack traces. Diagnostic detail stays in
+  server logs.
+- **Coalescing and timeout budgets:**
+  - Dependency probes (`database`, `cache`) are coalesced across concurrent callers
+    with a `1 s` result cache TTL and a `15 s` probe timeout so bursts cannot
+    exhaust the database connection pool.
+  - Inline startup recovery on Lambda uses a `10 s` budget before returning `503`.
+  - Local checks (drain state, startup/migration state, alert heartbeats,
+    feature-change event storage, and output-store attestation) run live on every
+    request.
+- **Target-group and synthetic-probe settings:** Configure load-balancer health
+  checks for HTTP `200` on `/healthz/ready` with a timeout of `5 s`–`10 s` and an
+  interval of `15 s`–`30 s` (and `>= 2` consecutive failures to mark unhealthy).
+  Post-rollout synthetic probes should require HTTP `200` with body `Ready` and
+  record `X-Honua-Readiness-Reason` on non-`200` responses.
+
+| `X-Honua-Readiness-Reason` | Meaning |
+| --- | --- |
+| `draining` | Instance is draining realtime streams and should stop receiving traffic. |
+| `database-startup-degraded` | Database was unreachable during degraded startup; recovery is retrying. |
+| `schema-floor` | Database schema is behind this build while degraded startup waits for migrations. |
+| `migrations-failed` | Startup migrations failed. |
+| `migrations-in-progress` | Startup migrations are currently running. |
+| `migrations-not-completed` | Startup migrations have not completed yet. |
+| `database-unavailable` | Database connectivity check failed or timed out. |
+| `cache-unavailable` | Configured cache health check failed (fallback mode still returns `Ready`). |
+| `feature-change-event-storage-unavailable` | Feature-change event store cannot persist events (in-memory fallback still returns `Ready`). |
+| `alert-dispatch-stalled` | Alert dispatcher heartbeat is stale. |
+| `alert-evaluation-stalled` | Alert evaluator has no active leader or its leader heartbeat is stale. |
+| `gp-output-store-attestation-unavailable` | Referenced geoprocessing output store attestation failed. |
+
 ## External watchdog probe
 
 Use `/healthz/deep` as the external watchdog's explicit `DEEP_PATH`. Each GET checks

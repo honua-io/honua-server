@@ -151,6 +151,19 @@ already-verified head), `ci.yml` runs every lane, Build & Format Check,
 .NET Foundation Tests and Python Integration Tests included. Pull requests still
 skip by path.
 
+## Release candidate full-ci receipts
+
+Dispatch `ci.yml` on `trunk` with `full_ci=true`, `candidate_id=<sha256 of platform-lock.json>`, and
+`candidate_server_digest=<sha256:...>` before trunk moves past the candidate source commit. GitHub
+Actions dispatches `workflow_dispatch` runs only on a branch or tag ref, and `release-promise-receipt`
+requires `github.ref == 'refs/heads/trunk'` so a non-trunk ref cannot mint a `full-ci` receipt. Lock
+and dispatch the candidate before trunk moves; once trunk advances, a fresh candidate must be cut at
+the new commit or a hold must pause merges until the candidate dispatch starts.
+
+Each run dispatched with `candidate_id` runs in its own concurrency group keyed by both
+`candidate_id` and `github.run_id`, so a scheduled full run, another candidate, or a repeated dispatch
+for the same candidate never cancels or replaces it while it waits.
+
 ## Routed full runs
 
 A merge range that changes only CI scripts (`scripts/ci/`) or Python tests (`tests/python/`)

@@ -66,6 +66,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture hygiene-cancellation "${PYTHON_BIN}" scripts/ci/fixtures/test-repo-hygiene-cancellation.py
   run_fixture workflow-env-binding "${PYTHON_BIN}" scripts/ci/test_workflow_env_binding.py
   run_fixture cert-verify-fixture-manifest "${PYTHON_BIN}" scripts/certification/test_verify_fixture_manifest.py
+  run_fixture cert-verify-fixture-expansion-v2 "${PYTHON_BIN}" scripts/certification/test_verify_fixture_expansion_v2.py
   run_fixture cert-verify-terminal-error-receipts "${PYTHON_BIN}" scripts/certification/test_verify_terminal_error_receipts.py
   run_fixture ci-cut-rootfs-retry "${PYTHON_BIN}" scripts/ci/cut-rootfs-retry.test.py
   run_fixture ci-fixture-agent-notes "${PYTHON_BIN}" scripts/ci/fixtures/generate_agent_notes.py
@@ -1743,6 +1744,7 @@ echo "Checking flake-hunt report contract..."
 # what counts as a flake candidate and whether the evidence is complete enough to
 # report at all. Untested, it silently emits an empty green report.
 run_fixture scripts/ci/summarize-flaky-detection.test.py "${PYTHON_BIN}" scripts/ci/summarize-flaky-detection.test.py
+run_fixture scripts/ci/test-workflow-input-hardening.py "${PYTHON_BIN}" scripts/ci/test-workflow-input-hardening.py
 
 echo "Checking shard headroom audit and its drain guard..."
 # #3204: the audit decides whether a shard still has room, and its

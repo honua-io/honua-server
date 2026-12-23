@@ -14,9 +14,13 @@ public sealed class ApiSurfaceCoverageTests
     [ArchitectureTest]
     public void AllRegisteredEndpoints_HaveIntegrationTests()
     {
-        var testedEndpoints = CollectIntegrationTestEndpoints();
+        var endpoints = EndpointRegistry.All;
+        endpoints.Should().NotBeEmpty("EndpointRegistry must expose registered endpoints");
 
-        var missing = EndpointRegistry.All
+        var testedEndpoints = CollectIntegrationTestEndpoints();
+        testedEndpoints.Should().NotBeEmpty("integration tests must declare at least one [Endpoint] attribute");
+
+        var missing = endpoints
             .Where(endpoint => !IsCovered(endpoint, testedEndpoints))
             .Select(endpoint => FormatKey(endpoint.Method, endpoint.Path))
             .OrderBy(key => key)

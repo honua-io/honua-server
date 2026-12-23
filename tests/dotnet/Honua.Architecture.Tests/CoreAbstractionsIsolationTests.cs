@@ -106,10 +106,14 @@ public sealed class CoreAbstractionsIsolationTests
         var abstractionsAssembly =
             typeof(Honua.Core.Features.Infrastructure.Events.Outbox.IFeatureChangeOutboxRepository).Assembly;
 
-        var unapprovedTypes = abstractionsAssembly.GetExportedTypes()
+        var infrastructureTypes = abstractionsAssembly.GetExportedTypes()
             .Where(type => type.Namespace?.StartsWith(
                 "Honua.Core.Features.Infrastructure",
                 StringComparison.Ordinal) is true)
+            .ToArray();
+        infrastructureTypes.Should().NotBeEmpty("Honua.Core.Abstractions must expose infrastructure contracts to validate");
+
+        var unapprovedTypes = infrastructureTypes
             .Where(type => !type.IsInterface && !typeof(Delegate).IsAssignableFrom(type))
             .Select(type => type.FullName!)
             .Except(ApprovedConcreteInfrastructureContracts, StringComparer.Ordinal)
@@ -133,7 +137,9 @@ public sealed class CoreAbstractionsIsolationTests
         };
 
         var leakyMembers = new List<string>();
-        foreach (var method in providerInterface.GetMethods(BindingFlags.Public | BindingFlags.Instance))
+        var methods = providerInterface.GetMethods(BindingFlags.Public | BindingFlags.Instance);
+        methods.Should().NotBeEmpty("IDatabaseConnectionProvider must expose methods to validate");
+        foreach (var method in methods)
         {
             if (MentionsAny(method.ReturnType, bannedTypes))
             {

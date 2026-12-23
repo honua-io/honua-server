@@ -72,14 +72,16 @@ internal static class StandardErrorHelpers
 
     // Request-boundary mapping for a failed feature query: a caller error raised below the
     // handler (a field the caller's policy hides, a layer the caller is refused, a filter value
-    // the database cannot evaluate), backpressure or a source schema mismatch keeps its own status;
-    // anything else is a generic 500 with the given detail.
+    // the database cannot evaluate), an unsupported provider capability, backpressure, or a
+    // source schema mismatch keeps its own status; anything else is a generic 500 with the given detail.
     internal static IResult CreateQueryFailure(HttpContext context, Exception exception, string internalErrorDetail)
-        => exception is ServiceUnavailableException or MaskedFieldReferenceException or ResourceAccessDeniedException
-            || ExceptionMapper.IsLayerSourceRefusal(exception)
-            || ExceptionMapper.IsDataException(exception)
-            ? CreateFromException(context, exception)
-            : CreateInternalServerError(context, internalErrorDetail);
+        => exception switch
+        {
+            NotSupportedException => CreateNotImplemented(context, "The requested query operation is not supported by this data provider."),
+            ServiceUnavailableException or MaskedFieldReferenceException or ResourceAccessDeniedException => CreateFromException(context, exception),
+            _ when ExceptionMapper.IsLayerSourceRefusal(exception) || ExceptionMapper.IsDataException(exception) => CreateFromException(context, exception),
+            _ => CreateInternalServerError(context, internalErrorDetail)
+        };
 
     // A retryable outage, a refused layer, or a layer source refusal keeps its own status and message; anything else is a generic 500.
     internal static IResult CreateReadFailure(HttpContext context, Exception exception, string internalErrorDetail)

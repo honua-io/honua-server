@@ -67,40 +67,23 @@ test.describe('DynamicMapLayer — MapServer Consumption', () => {
 
   test('[EL-EXT-04] Identify returns attributes at point', async ({ page, staticUrl, config }) => {
     const { baseUrl, serviceId } = config;
-    await initDynamicMapLayer(page, staticUrl, { baseUrl, serviceId, layerId: 0 });
+    // Center on the seeded 'alpha' point (lat 37.71, lon -122.49) so identify hits a feature.
+    await initDynamicMapLayer(page, staticUrl, {
+      baseUrl,
+      serviceId,
+      layerId: 0,
+      mapOptions: { center: [37.71, -122.49], zoom: 12 },
+    });
     await waitForMapIdle(page);
 
-    const result = await page.evaluate(({ baseUrl, serviceId }) => {
-      return new Promise((resolve) => {
-        const layer = (window as any).__dynamicMapLayer;
-        if (!layer) { resolve({ error: 'No dynamic map layer' }); return; }
-
-        // Identify at the center of the map (San Francisco area)
-        const map = (window as any).__map;
-        const center = map.getCenter();
-
-        layer.identify()
-          .at(center)
-          .on(map)
-          .run((error: any, featureCollection: any) => {
-            if (error) {
-              resolve({ error: error.message ?? String(error) });
-              return;
-            }
-            resolve({
-              type: featureCollection?.type,
-              featureCount: featureCollection?.features?.length ?? 0,
-              firstFeatureProperties: featureCollection?.features?.[0]?.properties ?? null,
-            });
-          });
-      });
-    }, { baseUrl, serviceId });
-
-    const r = result as any;
+    const r = await identifyAtMapCenter(page);
     expect(r.error, 'MapServer identify error').toBeFalsy();
 
-    // Identify must return a GeoJSON FeatureCollection
+    // Identify must return a GeoJSON FeatureCollection with at least one feature and attributes
     expect(r).toHaveProperty('type', 'FeatureCollection');
+    expect(r.featureCount, 'MapServer identify should return at least one feature').toBeGreaterThan(0);
+    expect(r.firstFeatureProperties, 'Identified feature must include attributes').toBeTruthy();
+    expect(Object.keys(r.firstFeatureProperties).length).toBeGreaterThan(0);
   });
 
   test('[CERT-RNDR-02] Data refresh preserves map state', async ({ page, staticUrl, config }) => {
@@ -139,3 +122,26 @@ test.describe('DynamicMapLayer — MapServer Consumption', () => {
     expect(stateAfter.zoom).toBe(stateBefore.zoom);
   });
 });
+
+async function identifyAtMapCenter(page: import('@playwright/test').Page): Promise<any> {
+  return page.evaluate(() => new Promise((resolve) => {
+    const layer = (window as any).__dynamicMapLayer;
+    if (!layer) { resolve({ error: 'No dynamic map layer' }); return; }
+
+    const map = (window as any).__map;
+    layer.identify()
+      .at(map.getCenter())
+      .on(map)
+      .run((error: any, featureCollection: any) => {
+        if (error) {
+          resolve({ error: error.message ?? String(error) });
+          return;
+        }
+        resolve({
+          type: featureCollection?.type,
+          featureCount: featureCollection?.features?.length ?? 0,
+          firstFeatureProperties: featureCollection?.features?.[0]?.properties ?? null,
+        });
+      });
+  }));
+}
