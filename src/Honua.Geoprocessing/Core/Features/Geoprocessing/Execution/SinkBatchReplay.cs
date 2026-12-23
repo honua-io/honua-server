@@ -8,7 +8,7 @@ internal static class SinkBatchReplay
 {
     public static string[] Warnings(bool replayed, string batchId)
         => replayed
-            ? [$"Batch '{batchId}' is already loaded, so this run wrote nothing and reports the counts of that load. Use a new batchId to load different features."]
+            ? [$"Batch '{batchId}' is already loaded, so this run wrote nothing and reports how many features that load wrote. Use a new batchId to load different features."]
             : [];
 
     public static (string Name, object Value)[] MarkReceipt((string Name, object Value)[] members)

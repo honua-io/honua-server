@@ -241,7 +241,6 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         };
     }
 
-    // The receipt of an earlier load does not record how many features that load rejected.
     private static (string Name, object Value)[] ReceiptMembers(HonuaLayerSinkOutcome outcome, HonuaLayerLoadMode loadMode, long rejected)
     {
         (string Name, object Value)[] load =
@@ -252,8 +251,9 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
             ("batchId", outcome.BatchId),
             ("committed", true),
             ("featuresWritten", outcome.FeaturesWritten),
+            ("featuresRejected", rejected),
         ];
-        return outcome.Replayed ? SinkBatchReplay.MarkReceipt(load) : [.. load, ("featuresRejected", rejected)];
+        return outcome.Replayed ? SinkBatchReplay.MarkReceipt(load) : load;
     }
 
     private async Task<bool> RefreshPublishedLayersAsync(string operationId, HonuaLayerSinkOutcome outcome)
