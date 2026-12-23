@@ -306,6 +306,7 @@ usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
 | `Raster__DynamicTiling__MaxSourceTilesPerOutputTile` | `16` | Most stored COG tiles one reprojected tile may read (1 to 64). A request over it means the file lacks an overview for that zoom. |
 | `Raster__DynamicTiling__MaxCompressedBytesPerOutputTile` | `33554432` (32 MiB) | Most bytes one reprojected tile may read from object storage (1 MiB to 1 GiB). |
 | `Raster__DynamicTiling__MaxDecodedBytesPerOutputTile` | `67108864` (64 MiB) | Most memory the decoded samples of one reprojected tile may use (1 MiB to 1 GiB). |
+| `GeoServices__ImageServer__TileMatrixSets__Enabled__<n>` | empty | Registered grid ids that ImageServer WMTS serves next to `WebMercatorQuad`; the settings above do not reach it. See [ImageServer WMTS](tile-matrix-sets.md#imageserver-wmts). |
 | `Limits__Analytics__MaxInputFeatures` | `100000` | Max input features for spatial analytics queries. |
 | `Limits__Analytics__MaxInputBytes` | `536870912` | Max cumulative serialized geometry and attribute bytes a layer-sourced geoprocessing job streams from one layer before computing; exceeding it fails the job with a resource-limit message. |
 | `Limits__Elevation__MaxSampleCount` | `500` | Max samples per elevation profile request. |
