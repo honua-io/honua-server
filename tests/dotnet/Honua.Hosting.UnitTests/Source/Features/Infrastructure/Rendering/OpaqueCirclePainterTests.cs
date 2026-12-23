@@ -23,34 +23,69 @@ public class OpaqueCirclePainterTests
         const int phases = 256;
         const int columns = 32;
         const int spacing = 12;
-        const int side = columns * spacing;
-        using var surfaces = new SurfacePair(new SKSizeI(side, 8 * spacing), SKColors.Transparent);
+        const int width = columns * spacing + 4;
+        using var surfaces = new SurfacePair(new SKSizeI(width, 8 * spacing), SKColors.Transparent);
         for (var y = 0; y < phases; y++)
         {
             var points = Enumerable.Range(0, phases).Select(x => new SKPoint(
                 x % columns * spacing + 6 + x / (float)phases,
                 x / columns * spacing + 6 + y / (float)phases)).ToArray();
-            surfaces.AssertSameAfterDrawing(points, new ResolvedCircleStyle { Radius = radius, FillColor = Color });
+            surfaces.AssertSameAfterDrawing(points, new ResolvedCircleStyle { Radius = radius, FillColor = Color })
+                .Should().Be(points.Length - 1, "only the first circle needs a native draw");
         }
     }
 
+    public static IEnumerable<object[]> OverlapCases =>
+        from radius in new[] { 1, 2, 3, 4 }
+        from fill in new[] { "#2D69A5", "#000000", "#FFFFFF" }
+        from background in new[] { "#00000000", "#80402010", "#01FFFFFF", "#FF000000", "#FFFFFFFF", "#FFC08040" }
+        select new object[] { radius, fill, background };
+
     [UnitTheory]
-    [InlineData(1, "#FFFFFFFF")]
-    [InlineData(2, "#00000000")]
-    [InlineData(3, "#00000000")]
-    [InlineData(3, "#FFFFFFFF")]
-    [InlineData(3, "#80402010")]
-    [InlineData(4, "#00000000")]
-    public void TryDraw_OverlappingAndClippedCircles_MatchesSkia(int radius, string background)
+    [MemberData(nameof(OverlapCases))]
+    public void TryDraw_OverlappingAndClippedCircles_MatchesSkia(int radius, string fill, string background)
     {
         using var surfaces = new SurfacePair(new SKSizeI(257, 131), SKColor.Parse(background));
         var random = new Random(radius);
         var points = Enumerable.Range(0, 20_000).Select(_ => new SKPoint(
             (float)(random.NextDouble() * 275 - 9), (float)(random.NextDouble() * 149 - 9))).ToArray();
-        for (var count = 6; count <= points.Length; count *= 5)
+        for (var count = 30; count <= points.Length; count *= 5)
         {
-            surfaces.AssertSameAfterDrawing(points[..count], new ResolvedCircleStyle { Radius = radius, FillColor = Color });
+            surfaces.AssertSameAfterDrawing(points[..count], new ResolvedCircleStyle { Radius = radius, FillColor = SKColor.Parse(fill) })
+                .Should().BeGreaterThan(count / 2);
         }
+    }
+
+    [UnitTheory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void TryDraw_CirclesThatTouchTopAndBottom_MatchesSkia(int radius)
+    {
+        const int height = 40;
+        using var surfaces = new SurfacePair(new SKSizeI(256, height), SKColors.Transparent);
+        SKPoint[] points = [.. Enumerable.Range(0, 80).Select(i =>
+            new SKPoint(8 + i * 3 + i / 256f, i % 2 == 0 ? radius : height - radius))];
+
+        surfaces.AssertSameAfterDrawing(points, new ResolvedCircleStyle { Radius = radius, FillColor = Color })
+            .Should().Be(points.Length - 1);
+    }
+
+    [UnitTheory]
+    [InlineData(1, 4)]
+    [InlineData(2, 8)]
+    [InlineData(3, 8)]
+    [InlineData(4, 12)]
+    public void TryDraw_ImageNarrowerThanBlendWindow_LeavesCirclesToSkia(int radius, int window)
+    {
+        SKPoint[] points = [.. Enumerable.Range(0, 20).Select(i => new SKPoint(radius + 1, radius + i))];
+        var style = new ResolvedCircleStyle { Radius = radius, FillColor = Color };
+        using var narrow = new SurfacePair(new SKSizeI(window - 1, 40), SKColors.Transparent);
+        using var exact = new SurfacePair(new SKSizeI(window, 40), SKColors.Transparent);
+
+        narrow.AssertSameAfterDrawing(points, style).Should().Be(0);
+        exact.AssertSameAfterDrawing(points, style).Should().Be(points.Length - 1);
     }
 
     [UnitTheory]
@@ -74,7 +109,8 @@ public class OpaqueCirclePainterTests
 
         for (var start = 0; start < rounded.Count; start += 100)
         {
-            surfaces.AssertSameAfterDrawing([.. rounded[start..(start + 100)]], new ResolvedCircleStyle { Radius = radius, FillColor = Color });
+            surfaces.AssertSameAfterDrawing([.. rounded[start..(start + 100)]], new ResolvedCircleStyle { Radius = radius, FillColor = Color })
+                .Should().Be(0);
         }
     }
 
@@ -119,19 +155,23 @@ public class OpaqueCirclePainterTests
         for (var value = 0; value < 256; value++)
         {
             var fill = new SKColor((byte)value, (byte)(255 - value), (byte)(value * 7));
-            surfaces.AssertSameAfterDrawing(points, new ResolvedCircleStyle { Radius = 3, FillColor = fill });
+            surfaces.AssertSameAfterDrawing(points, new ResolvedCircleStyle { Radius = 3, FillColor = fill })
+                .Should().BeGreaterThan(points.Length / 2);
         }
     }
 
-    [UnitTest]
-    public void TryDraw_SurfaceWithSnapshot_LeavesSnapshotUnchanged()
+    [UnitTheory]
+    [InlineData(10, 20)]
+    [InlineData(-100, -100)]
+    [InlineData(-1, 300)]
+    public void TryDraw_SurfaceWithSnapshot_LeavesSnapshotUnchanged(float firstX, float firstY)
     {
         using var surfaces = new SurfacePair(new SKSizeI(64, 64), SKColors.White);
         using var snapshot = surfaces.Actual.Snapshot();
         using var before = SKBitmap.FromImage(snapshot);
 
-        OpaqueCirclePainter.TryDraw(surfaces.Actual.Canvas, [new SKPoint(20, 20), new SKPoint(40, 40)],
-            new ResolvedCircleStyle { Radius = 3, FillColor = Color }).Should().BeTrue();
+        OpaqueCirclePainter.TryDraw(surfaces.Actual.Canvas, [new SKPoint(firstX, firstY), new SKPoint(40, 40), new SKPoint(50, 20)],
+            new ResolvedCircleStyle { Radius = 3, FillColor = Color }).Should().BePositive();
 
         using var after = SKBitmap.FromImage(snapshot);
         Assert.Equal(before.Pixels, after.Pixels);
@@ -148,7 +188,7 @@ public class OpaqueCirclePainterTests
         surface.Canvas.Scale(scale);
         var style = new ResolvedCircleStyle { Radius = radius, FillColor = Color.WithAlpha(alpha) };
 
-        OpaqueCirclePainter.TryDraw(surface.Canvas, [new SKPoint(20, 20)], style).Should().BeFalse();
+        OpaqueCirclePainter.TryDraw(surface.Canvas, [new SKPoint(20, 20)], style).Should().BeNull();
     }
 
     [UnitTest]
@@ -162,9 +202,21 @@ public class OpaqueCirclePainterTests
         layered.Canvas.SaveLayer();
         clipped.Canvas.ClipRect(new SKRect(0, 0, 32, 64));
 
-        OpaqueCirclePainter.TryDraw(bgra.Canvas, points, style).Should().BeFalse();
-        OpaqueCirclePainter.TryDraw(layered.Canvas, points, style).Should().BeFalse();
-        OpaqueCirclePainter.TryDraw(clipped.Canvas, points, style).Should().BeFalse();
+        OpaqueCirclePainter.TryDraw(bgra.Canvas, points, style).Should().BeNull();
+        OpaqueCirclePainter.TryDraw(layered.Canvas, points, style).Should().BeNull();
+        OpaqueCirclePainter.TryDraw(clipped.Canvas, points, style).Should().BeNull();
+    }
+
+    [UnitTheory]
+    [InlineData(8191, 16, true)]
+    [InlineData(8192, 16, false)]
+    [InlineData(16, 8192, false)]
+    public void TryDraw_ImageThatSkiaDrawsInTiles_LeavesCanvasToSkia(int width, int height, bool painted)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        var style = new ResolvedCircleStyle { Radius = 3, FillColor = Color };
+
+        OpaqueCirclePainter.TryDraw(surface.Canvas, [new SKPoint(8, 8)], style).HasValue.Should().Be(painted);
     }
 
     private sealed class SurfacePair : IDisposable
@@ -182,18 +234,20 @@ public class OpaqueCirclePainterTests
 
         internal SKSurface Actual { get; }
 
-        internal void AssertSameAfterDrawing(SKPoint[] points, ResolvedCircleStyle style)
+        internal int AssertSameAfterDrawing(SKPoint[] points, ResolvedCircleStyle style)
         {
             _expected.Canvas.Clear(_background);
             Actual.Canvas.Clear(_background);
             using var paint = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, style.Radius * 2);
             _expected.Canvas.DrawPoints(SKPointMode.Points, points, paint);
 
-            OpaqueCirclePainter.TryDraw(Actual.Canvas, points, style).Should().BeTrue();
+            var painted = OpaqueCirclePainter.TryDraw(Actual.Canvas, points, style);
 
             using var expected = _expected.PeekPixels();
             using var actual = Actual.PeekPixels();
             Assert.True(expected.GetPixelSpan().SequenceEqual(actual.GetPixelSpan()));
+            Assert.NotNull(painted);
+            return painted.Value;
         }
 
         public void Dispose()

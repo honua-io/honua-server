@@ -1,5 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+// Portions ported from Skia (SkEdge.cpp, SkEdge.h, SkFDot6.h), Copyright 2006 The Android Open Source Project.
+// Those portions are under the BSD 3-Clause license in THIRD-PARTY-NOTICES.md.
 
 namespace Honua.Infrastructure.Rendering;
 
@@ -47,15 +49,17 @@ internal sealed class CircleCoverageTable
         var firstRow = RoundToSample(top);
         foreach (var side in (ReadOnlySpan<int>)[-radius, radius])
         {
-            foreach (var arc in (ReadOnlySpan<Arc>)
-                [new((0, top), (side, top), (side, middle)), new((side, middle), (side, bottom), (0, bottom))])
-            {
-                foreach (var (row, x) in arc.Trace())
-                {
-                    ref var edge = ref edges[row - firstRow];
-                    edge = side < 0 ? (x, edge.Right) : (edge.Left, x);
-                }
-            }
+            StoreEdges(new Arc((0, top), (side, top), (side, middle)), edges, firstRow);
+            StoreEdges(new Arc((side, middle), (side, bottom), (0, bottom)), edges, firstRow);
+        }
+    }
+
+    private static void StoreEdges(Arc arc, Span<(int Left, int Right)> edges, int firstRow)
+    {
+        foreach (var (row, x) in arc.Trace())
+        {
+            ref var edge = ref edges[row - firstRow];
+            edge = arc.Control.X < 0 ? (x, edge.Right) : (edge.Left, x);
         }
     }
 

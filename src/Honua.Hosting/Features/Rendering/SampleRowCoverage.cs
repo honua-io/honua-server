@@ -1,5 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+// Portions follow Skia (SkScan_SAAPath.cpp), Copyright 2023 Google LLC.
+// Those portions are under the BSD 3-Clause license in THIRD-PARTY-NOTICES.md.
 
 using System.Runtime.Intrinsics;
 

@@ -12,8 +12,9 @@ namespace Honua.Infrastructure.Rendering;
 internal readonly ref struct OpaqueCirclePainter
 {
     private const int LanesPerBlend = 4;
-    private static readonly Lazy<CircleCoverageTable?>[] Tables = [.. Enumerable.Range(1, CircleCoverageTable.MaxRadius)
-        .Select(static radius => new Lazy<CircleCoverageTable?>(() => BuildVerified(radius)))];
+
+    // Skia draws a larger image in tiles and clips each circle at the tile edges.
+    private const int MaxUntiledSide = 8191;
 
     private readonly CircleCoverageTable _table;
     private readonly Span<uint> _pixels;
@@ -31,48 +32,78 @@ internal readonly ref struct OpaqueCirclePainter
     // One more pixel on each side than the diameter, rounded up to whole blends.
     private int WindowWidth => (2 * _table.Radius + 2 + LanesPerBlend - 1) / LanesPerBlend * LanesPerBlend;
 
-    internal static bool TryDraw(SKCanvas canvas, ReadOnlySpan<SKPoint> points, ResolvedCircleStyle style)
-        => points.Length > 0 && CanPaint(style) && Tables[(int)style.Radius - 1].Value is { } table &&
-            TryDraw(canvas, points, (table, style.FillColor));
+    // Returns the number of circles painted without a native call, or null when the caller has to draw them all.
+    internal static int? TryDraw(SKCanvas canvas, ReadOnlySpan<SKPoint> points, ResolvedCircleStyle style)
+        => TryDraw(canvas, points, (VerifiedCircleTables.Shared, style));
 
-    private static bool TryDraw(SKCanvas canvas, ReadOnlySpan<SKPoint> points, (CircleCoverageTable Table, SKColor Color) symbol)
+    internal static int? TryDraw(
+        SKCanvas canvas, ReadOnlySpan<SKPoint> points, (VerifiedCircleTables Tables, ResolvedCircleStyle Style) symbol)
+        => points.Length > 0 && CanPaint(symbol.Style) && symbol.Tables.ForRadius((int)symbol.Style.Radius) is { } table
+            ? TryDraw(canvas, points, (table, symbol.Style.FillColor))
+            : null;
+
+    private static int? TryDraw(SKCanvas canvas, ReadOnlySpan<SKPoint> points, (CircleCoverageTable Table, SKColor Color) symbol)
     {
         if (canvas.SaveCount != 1 || !canvas.TotalMatrix.IsIdentity || !canvas.IsClipRect || canvas.Surface is not { } surface)
         {
-            return false;
+            return null;
         }
 
         using var probe = surface.PeekPixels();
         if (probe is null || !HasSupportedLayout(probe.Info, probe.RowBytes) || canvas.DeviceClipBounds != probe.Rect)
         {
-            return false;
+            return null;
         }
 
-        // A native draw detaches the surface from any earlier snapshot before its pixels are written directly.
+        var visible = SkipInvisible(canvas, points, symbol.Table.Radius);
+        return visible.IsEmpty ? 0 : DrawVisible((canvas, surface), visible, symbol);
+    }
+
+    private static ReadOnlySpan<SKPoint> SkipInvisible(SKCanvas canvas, ReadOnlySpan<SKPoint> points, int radius)
+    {
+        while (!points.IsEmpty && canvas.QuickReject(new SKRect(
+            points[0].X - radius, points[0].Y - radius, points[0].X + radius, points[0].Y + radius)))
+        {
+            points = points[1..];
+        }
+
+        return points;
+    }
+
+    // A native draw detaches the surface from earlier snapshots before its pixels are written directly.
+    // Skia skips that step for a circle outside the canvas, so the first point has to be a visible one.
+    private static int DrawVisible(
+        (SKCanvas Canvas, SKSurface Surface) target, ReadOnlySpan<SKPoint> points, (CircleCoverageTable Table, SKColor Color) symbol)
+    {
         using var paint = SkiaFeatureDrawing.CreateBatchedCirclePaint(symbol.Color, symbol.Table.Radius * 2);
         var single = new[] { points[0] };
-        canvas.DrawPoints(SKPointMode.Points, single, paint);
-        using var pixmap = surface.PeekPixels();
+        target.Canvas.DrawPoints(SKPointMode.Points, single, paint);
+        using var pixmap = target.Surface.PeekPixels();
         var painter = new OpaqueCirclePainter(symbol.Table, pixmap, symbol.Color);
+        var painted = 0;
         foreach (var point in points[1..])
         {
-            if (!painter.TryPaint(point))
+            if (painter.TryPaint(point))
             {
-                single[0] = point;
-                canvas.DrawPoints(SKPointMode.Points, single, paint);
+                painted++;
+                continue;
             }
+
+            single[0] = point;
+            target.Canvas.DrawPoints(SKPointMode.Points, single, paint);
         }
 
-        return true;
+        return painted;
     }
 
     private static bool CanPaint(ResolvedCircleStyle style) =>
+        BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated &&
         style.FillColor.Alpha == byte.MaxValue && (style.StrokeColor is null || style.StrokeWidth <= 0) &&
         style.Radius is >= 1 and <= CircleCoverageTable.MaxRadius && float.IsInteger(style.Radius);
 
     private static bool HasSupportedLayout(SKImageInfo info, int rowBytes) =>
-        BitConverter.IsLittleEndian && Vector128.IsHardwareAccelerated && info.ColorType == SKColorType.Rgba8888 &&
-        info.AlphaType == SKAlphaType.Premul && info.ColorSpace is null && rowBytes == info.RowBytes;
+        info.ColorType == SKColorType.Rgba8888 && info.AlphaType == SKAlphaType.Premul && info.ColorSpace is null &&
+        rowBytes == info.RowBytes && info.Width <= MaxUntiledSide && info.Height <= MaxUntiledSide;
 
     // Skia clips the path itself when a circle crosses the image edge. Leave those circles to it.
     private bool TryPaint(SKPoint center)
@@ -159,15 +190,11 @@ internal readonly ref struct OpaqueCirclePainter
         return (_color * alpha + background * (full - alpha) + full) >>> 8;
     }
 
-    // Another Skia build or processor can round differently. Compare overlapping circles
-    // with the installed library once, and leave drawing to Skia if any pixel differs.
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1508:Avoid dead conditional code",
-        Justification = "SkiaSharp native factories can return null on allocation failure despite managed annotations.")]
-    private static CircleCoverageTable? BuildVerified(int radius)
+    // Skia blends black, white and other colors in separate stages. Drawing them over each
+    // other also covers empty, translucent and opaque backgrounds.
+    internal static bool MatchesSkia(CircleCoverageTable table)
     {
         const int side = 128;
-        var table = new CircleCoverageTable(radius);
-        var color = new SKColor(45, 105, 165);
         var points = new SKPoint[512];
         for (var i = 0; i < points.Length; i++)
         {
@@ -175,17 +202,26 @@ internal readonly ref struct OpaqueCirclePainter
         }
 
         var info = new SKImageInfo(side, side, SKColorType.Rgba8888, SKAlphaType.Premul);
-        using var expected = SKSurface.Create(info);
-        using var actual = SKSurface.Create(info);
-        if (expected is null || actual is null || !TryDraw(actual.Canvas, points, (table, color)))
-        {
-            return null;
-        }
-
-        using var paint = SkiaFeatureDrawing.CreateBatchedCirclePaint(color, radius * 2);
-        expected.Canvas.DrawPoints(SKPointMode.Points, points, paint);
+        using var expected = CreateSurface(info);
+        using var actual = CreateSurface(info);
         using var expectedPixels = expected.PeekPixels();
         using var actualPixels = actual.PeekPixels();
-        return expectedPixels.GetPixelSpan().SequenceEqual(actualPixels.GetPixelSpan()) ? table : null;
+        foreach (var color in (ReadOnlySpan<SKColor>)[new(45, 105, 165), SKColors.Black, SKColors.White])
+        {
+            using var paint = SkiaFeatureDrawing.CreateBatchedCirclePaint(color, table.Radius * 2);
+            expected.Canvas.DrawPoints(SKPointMode.Points, points, paint);
+            if (TryDraw(actual.Canvas, points, (table, color)) is not > 0 ||
+                !expectedPixels.GetPixelSpan().SequenceEqual(actualPixels.GetPixelSpan()))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1508:Avoid dead conditional code",
+        Justification = "SkiaSharp native factories can return null on allocation failure despite managed annotations.")]
+    private static SKSurface CreateSurface(SKImageInfo info) =>
+        SKSurface.Create(info) ?? throw new InvalidOperationException("Skia could not allocate a surface to verify circles.");
 }

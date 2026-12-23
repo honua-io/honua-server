@@ -124,7 +124,7 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
         using var paint = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, style.Radius * 2f);
         var groupSize = points.Length >= 32 ? 32 : SmallestPooledGroup;
         var grouped = points.Length - points.Length % groupSize;
-        points = OpaqueCirclePainter.TryDraw(canvas, points[..grouped], style)
+        points = OpaqueCirclePainter.TryDraw(canvas, points[..grouped], style) is not null
             ? points[grouped..]
             : DrawFullGroups(points, groupSize, (canvas, paint));
         paint.Style = SKPaintStyle.Fill;
@@ -136,7 +136,7 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
 
     private static void DrawBatchedCircles(SKCanvas canvas, ArraySegment<SKPoint> drawable, ResolvedCircleStyle style)
     {
-        if (OpaqueCirclePainter.TryDraw(canvas, drawable, style))
+        if (OpaqueCirclePainter.TryDraw(canvas, drawable, style) is not null)
         {
             return;
         }

@@ -138,6 +138,47 @@ Notes:
 | DejaVu fonts | serving image (`fonts-dejavu-core`) | Bitstream Vera / DejaVu license (permissive) |
 | MIT Kerberos (libgssapi-krb5-2), libatomic, tzdata, ca-certificates | serving image base packages | MIT; GPL-3.0 with GCC Runtime Library Exception; public domain; Mozilla Public License 2.0 |
 
+## Source code derived from other projects
+
+### Skia
+
+`src/Honua.Hosting/Features/Rendering/CircleCoverageTable.cs` ports the edge arithmetic of Skia's `SkEdge.cpp`, `SkEdge.h` and `SkFDot6.h`. `SampleRowCoverage.cs` in the same directory follows the supersampling in `SkScan_SAAPath.cpp`. The Skia source files carry these copyright lines:
+
+- `SkEdge.cpp`, `SkEdge.h`, `SkFDot6.h`: Copyright 2006 The Android Open Source Project
+- `SkScan_SAAPath.cpp`: Copyright 2023 Google LLC
+
+Skia is distributed under this license:
+
+```text
+Copyright (c) 2011 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Worker images (GDAL, Python custom code, .NET custom code)
 
 The worker images are built on `ghcr.io/osgeo/gdal:ubuntu-full`, published by OSGeo. Honua's worker processes invoke GDAL command-line tools as separate processes, or expose GDAL to user-authored tools in process. The image carries GDAL and the libraries it links, among them:
