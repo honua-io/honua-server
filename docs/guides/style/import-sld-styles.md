@@ -26,7 +26,7 @@ The conversion is best-effort and never silent: everything that cannot be transl
 
 > Use the [API explorer](../../reference/openapi-and-explorer.md) for `GET /api/v1/admin/metadata/layers/{storageLayerId}/style/export-sld`.
 
-   The `X-Sld-Diagnostic-Count` response header reports how many export diagnostics were emitted (`X-Sld-Diagnostics` carries them as JSON when non-zero). A 422 means the stored style has no SLD-expressible layers (for example only background layers, or symbol layers whose `icon-image` is data-driven and that have no text).
+   The `X-Sld-Diagnostic-Count` response header reports how many export diagnostics were emitted (`X-Sld-Diagnostics` carries them as JSON when non-zero, up to 4 KiB, so a large style can list fewer than the count). A 422 means the stored style has no SLD-expressible layers (for example only background layers, or symbol layers whose `icon-image` is data-driven and that have no text).
 
 ## Supported symbolizers
 
@@ -38,14 +38,14 @@ The conversion is best-effort and never silent: everything that cannot be transl
 | `PolygonSymbolizer` | `fill` + separate `line` outline | Outline lives on a dedicated line layer to avoid double-stroking. |
 | `TextSymbolizer` | stored `symbol` `text-field` | An `<ogc:PropertyName>` label is stored as `{field}`; `LabelPlacement` maps to `symbol-placement`, `text-anchor`, `text-offset`, and `text-rotate`. The server does not draw it, and this import does not emit FeatureServer `labelingInfo`. An author-supplied `drawingInfo` can still carry `labelingInfo`. See [Feature labeling is not served](style-maps.md#feature-labeling-is-not-served). |
 | `Min`/`MaxScaleDenominator` | `minzoom` / `maxzoom` | Web Mercator approximation. |
-| Comparison filters, `PropertyIsLike`, `ElseFilter`, `And`/`Or`/`Not` | MapLibre filter expressions | `PropertyIsBetween` decomposes into `>= AND <=`; `PropertyIsLike` compiles wildcard patterns into string expressions; `ElseFilter` negates sibling rules in the same `FeatureTypeStyle`. |
+| Comparison filters, `PropertyIsLike`, `ElseFilter`, `And`/`Or`/`Not` | MapLibre filter expressions | Equality with a number such as `12` matches the attribute whether it holds text or a number; a spelling such as `12.0` matches numbers only and warns. `PropertyIsBetween` decomposes into `>= AND <=`; `PropertyIsLike` compiles wildcard patterns into string expressions; `ElseFilter` negates sibling rules in the same `FeatureTypeStyle`. |
 | `Recode`, `Categorize`, `Interpolate` | `match`, `step`, `interpolate` | Supported as both SE 1.1 elements and OGC `Function` elements on paint and layout parameters. |
 
 ## Unsupported constructs (warning, omitted)
 
 `RasterSymbolizer`, `GraphicFill`/`GraphicStroke` (pattern fills), non-categorization OGC `Function` expressions, spatial/temporal predicates (`BBOX`, `Intersects`, `DWithin`, …), `PropertyIsNull`, mixed `%` + `_` `PropertyIsLike` patterns, `VendorOption` and GeoServer extensions, `Transformation`, `UserLayer`/`NamedStyle`. Rules whose filter uses an unsupported predicate are omitted instead of rendering unfiltered; unsupported symbolizer properties are omitted with a warning.
 
-On export, data-driven MapLibre expressions (`match`, `step`, `interpolate`, `case`) cannot be expressed in plain SLD 1.0 — each warns and the property is omitted. Export always targets the SLD 1.0 namespace; SE 1.1 export is not implemented.
+On export, data-driven MapLibre expressions (`match`, `step`, `interpolate`, `case`) cannot be expressed in plain SLD 1.0 — each warns and the property is omitted. Colors are written as `#rrggbb`, with any transparency in the matching opacity parameter. Export always targets the SLD 1.0 namespace; SE 1.1 export is not implemented.
 
 ## Verify
 

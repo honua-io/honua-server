@@ -552,7 +552,7 @@ internal static class SldToMapLibreConverter
             SldFilterNot not => BuildFilterExpression(not.Operand, context) is { } inner
                 ? SldExpressionConverter.Expr("!", inner)
                 : null,
-            SldFilterComparison comparison => BuildComparison(comparison),
+            SldFilterComparison comparison => BuildComparison(comparison, context),
             SldFilterLike like => SldLikeFilterConverter.Convert(like, context),
             SldFilterUnsupported => null,
             _ => null
@@ -584,7 +584,7 @@ internal static class SldToMapLibreConverter
         return new MapLibreExpression(operands.ToArray());
     }
 
-    private static MapLibreExpression BuildComparison(SldFilterComparison comparison)
+    private static MapLibreExpression BuildComparison(SldFilterComparison comparison, SldDiagnosticContext context)
     {
         var op = comparison.Operator switch
         {
@@ -597,10 +597,28 @@ internal static class SldToMapLibreConverter
             _ => "=="
         };
 
-        return SldExpressionConverter.Expr(
-            op,
-            SldExpressionConverter.Expr("get", new MapLibreExpression(comparison.PropertyName)),
-            SldExpressionConverter.ParseLiteralExpression(comparison.Literal));
+        var property = SldExpressionConverter.Expr("get", new MapLibreExpression(comparison.PropertyName));
+        var literal = SldExpressionConverter.ParseLiteralExpression(comparison.Literal);
+        var isEquality = comparison.Operator is SldFilterComparisonOperator.Equal or SldFilterComparisonOperator.NotEqual;
+        if (!isEquality || literal.Kind != MapLibreExpressionKind.Number)
+        {
+            return SldExpressionConverter.Expr(op, property, literal);
+        }
+
+        // SLD does not say whether the attribute holds text or a number, and MapLibre never equates the two.
+        var literalText = comparison.Literal.Trim();
+        if (SldExpressionConverter.IsNumberText(literalText))
+        {
+            return SldExpressionConverter.Expr(
+                op,
+                SldExpressionConverter.Expr("to-string", property),
+                new MapLibreExpression(literalText));
+        }
+
+        context.Warn(
+            "Literal",
+            $"Filter literal '{literalText}' is compared as a number; attribute '{comparison.PropertyName}' does not match it when it holds text.");
+        return SldExpressionConverter.Expr(op, property, literal);
     }
 
     private static MapLibreStyleLayer CreateLayer(SymbolizerSlot slot, LayerSpec spec)

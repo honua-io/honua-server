@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Infrastructure.Rendering;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Styling.Sld;
 using Honua.TestKit.Attributes;
 
@@ -116,4 +118,135 @@ public sealed class SldFidelityRegressionTests
         cssParams["fill"].Should().Be("#ff0000");
         double.Parse(cssParams["fill-opacity"], CultureInfo.InvariantCulture).Should().BeApproximately(0.5d, 0.01d);
     }
+
+    [UnitTheory]
+    [InlineData("PropertyIsEqualTo", "==")]
+    [InlineData("PropertyIsNotEqualTo", "!=")]
+    public void SldToMapLibre_EqualityWithNumberText_ComparesTextSoBothStoredTypesMatch(string predicate, string expectedOperator)
+    {
+        var filter = ConvertFilter(predicate, "12").Layers.Should().ContainSingle().Subject.Filter!.Value;
+
+        filter.Items![0].StringValue.Should().Be(expectedOperator);
+        filter.Items[1].Items![0].StringValue.Should().Be("to-string");
+        filter.Items[1].Items![1].Items![1].StringValue.Should().Be("code");
+        filter.Items[2].Kind.Should().Be(MapLibreExpressionKind.String);
+        filter.Items[2].StringValue.Should().Be("12");
+    }
+
+    [UnitTest]
+    public void SldToMapLibre_EqualityWithOtherNumberSpelling_ComparesNumbersAndWarns()
+    {
+        var conversion = ConvertFilter("PropertyIsEqualTo", "12.0");
+
+        conversion.Layers.Should().ContainSingle().Subject.Filter!.Value.Items![2].NumberValue.Should().Be(12d);
+        conversion.Diagnostics.Should().ContainSingle(d => d.Construct == "Literal" && d.Message.Contains("12.0"));
+    }
+
+    [UnitTheory]
+    [InlineData("PropertyIsEqualTo")]
+    [InlineData("PropertyIsNotEqualTo")]
+    public void SldRoundTrip_EqualityWithNumberText_KeepsTheFilter(string predicate)
+    {
+        var export = MapLibreToSldConverter.Export([.. ConvertFilter(predicate, "12").Layers], "parcels");
+
+        export.Diagnostics.Should().BeEmpty();
+        var ogc = XNamespace.Get("http://www.opengis.net/ogc");
+        var comparison = XDocument.Parse(export.SldXml).Descendants(ogc + predicate).Should().ContainSingle().Subject;
+        comparison.Element(ogc + "PropertyName")!.Value.Should().Be("code");
+        comparison.Element(ogc + "Literal")!.Value.Should().Be("12");
+    }
+
+    [UnitTest]
+    public void SldToMapLibre_RecodeWithNumberTextLabels_MatchesOnText()
+    {
+        const string xml = """
+        <StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc">
+          <NamedLayer><Name>parcels</Name><UserStyle><FeatureTypeStyle><Rule><Name>codes</Name>
+            <PolygonSymbolizer><Fill><CssParameter name="fill"><ogc:Function name="Recode"><ogc:PropertyName>code</ogc:PropertyName><ogc:Literal>12</ogc:Literal><ogc:Literal>#ff0000</ogc:Literal><ogc:Literal>13</ogc:Literal><ogc:Literal>#00ff00</ogc:Literal></ogc:Function></CssParameter></Fill></PolygonSymbolizer>
+          </Rule></FeatureTypeStyle></UserStyle></NamedLayer>
+        </StyledLayerDescriptor>
+        """;
+
+        var match = SldToMapLibreConverter.Convert(SldParser.Parse(xml))
+            .Layers.Should().ContainSingle().Subject.Paint!["fill-color"].Items!;
+
+        match[1].Items![0].StringValue.Should().Be("to-string");
+        match[2].Kind.Should().Be(MapLibreExpressionKind.String);
+        match[2].StringValue.Should().Be("12");
+    }
+
+    [UnitTheory]
+    [InlineData("<ogc:PropertyName>name</ogc:PropertyName><ogc:Literal> Rd</ogc:Literal>", "TextSymbolizer.Label")]
+    [InlineData("<ogc:Add><ogc:Literal>1</ogc:Literal><ogc:Literal>2</ogc:Literal></ogc:Add>", "Add")]
+    public void SldToMapLibre_LabelPartThatIsNotConverted_EmitsDiagnostic(string label, string expectedConstruct)
+    {
+        var xml = $"""
+        <StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc">
+          <NamedLayer><Name>roads</Name><UserStyle><FeatureTypeStyle><Rule><Name>labels</Name>
+            <TextSymbolizer><Label>{label}</Label></TextSymbolizer>
+          </Rule></FeatureTypeStyle></UserStyle></NamedLayer>
+        </StyledLayerDescriptor>
+        """;
+
+        var conversion = SldToMapLibreConverter.Convert(SldParser.Parse(xml));
+
+        conversion.Diagnostics.Should().ContainSingle(d => d.Construct == expectedConstruct);
+    }
+
+    [UnitTheory]
+    [InlineData("red", "#ff0000")]
+    [InlineData("#f00", "#ff0000")]
+    [InlineData("#FF8800", "#FF8800")]
+    public void MapLibreToSld_ColorSpellings_ExportSixDigitHex(string color, string expected)
+    {
+        var export = ExportFill(color);
+
+        export.Diagnostics.Should().BeEmpty();
+        FillOf(export).Should().Be(expected);
+    }
+
+    [UnitTest]
+    public void MapLibreToSld_UnreadableColor_IsOmittedWithDiagnostic()
+    {
+        var export = ExportFill("not-a-color");
+
+        export.Diagnostics.Should().ContainSingle(d => d.Construct == "fill-color");
+        FillOf(export).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void ExportDiagnosticHeader_MoreThanAHeaderCanCarry_HoldsTheFirstEntriesAsValidJson()
+    {
+        var layers = Enumerable.Range(0, 400).Select(index => new MapLibreStyleLayer
+        {
+            Id = $"layer-{index}",
+            Type = "fill",
+            Paint = new Dictionary<string, MapLibreExpression> { ["fill-color"] = new(5d) }
+        }).ToArray();
+        var diagnostics = MapLibreToSldConverter.Export(layers, "parcels").Diagnostics;
+
+        var header = AdminSldStyleEndpoints.FormatDiagnosticHeader(diagnostics);
+
+        header.Length.Should().BeLessThan(5 * 1024);
+        using var entries = JsonDocument.Parse(header);
+        entries.RootElement[0].GetProperty("ruleName").GetString().Should().Be("layer-0");
+        entries.RootElement.GetArrayLength().Should().BeInRange(1, diagnostics.Length - 1);
+    }
+
+    private static SldConversionResult ConvertFilter(string predicate, string literal) => SldToMapLibreConverter.Convert(SldParser.Parse($"""
+        <StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc">
+          <NamedLayer><Name>parcels</Name><UserStyle><FeatureTypeStyle><Rule><Name>class</Name>
+            <ogc:Filter><ogc:{predicate}><ogc:PropertyName>code</ogc:PropertyName><ogc:Literal>{literal}</ogc:Literal></ogc:{predicate}></ogc:Filter>
+            <PolygonSymbolizer><Fill><CssParameter name="fill">#ff0000</CssParameter></Fill></PolygonSymbolizer>
+          </Rule></FeatureTypeStyle></UserStyle></NamedLayer>
+        </StyledLayerDescriptor>
+        """));
+
+    private static SldExportResult ExportFill(string color) => MapLibreToSldConverter.Export(
+        [new MapLibreStyleLayer { Id = "p", Type = "fill", Paint = new Dictionary<string, MapLibreExpression> { ["fill-color"] = new(color) } }],
+        "parcels");
+
+    private static string? FillOf(SldExportResult export)
+        => XDocument.Parse(export.SldXml).Descendants(XNamespace.Get("http://www.opengis.net/sld") + "CssParameter")
+            .SingleOrDefault(parameter => parameter.Attribute("name")!.Value == "fill")?.Value;
 }
