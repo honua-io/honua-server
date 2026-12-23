@@ -70,7 +70,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         FeatureQuery query,
         CountExecutionOptions options)
     {
-        var sql = BuildCountSql(query, CanReuseTableTotal(connection));
+        var sql = CanReuseTableTotal(connection) ? BuildSessionTotalCountSql(query) : BuildCountSql(query);
 
         // A caller-owned transaction would retain SET LOCAL beyond this count.
         if (connection.Transaction is null && ResolveCountPlan(query, options.Scope) is { } plan)

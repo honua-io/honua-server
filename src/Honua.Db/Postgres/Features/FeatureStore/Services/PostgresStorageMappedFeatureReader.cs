@@ -309,9 +309,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return await CountCoreAsync(query, isAssociatedFeatureRead: false, cancellationToken).ConfigureAwait(false);
     }
 
-    private SqlBuilder BuildCountSql(FeatureQuery query, bool reusesTableTotal)
+    private SqlBuilder BuildCountSql(FeatureQuery query) => AppendCount(new SqlBuilder(), query);
+
+    private SqlBuilder BuildSessionTotalCountSql(FeatureQuery query) =>
+        AppendCount(new SqlBuilder { ReusesTableTotal = true }, query);
+
+    private SqlBuilder AppendCount(SqlBuilder sql, FeatureQuery query)
     {
-        var sql = new SqlBuilder { ReusesTableTotal = reusesTableTotal };
         if (!query.Distinct)
         {
             AppendFilteredCount(sql, query);
@@ -700,11 +704,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         => BuildFeatureSelectCore(query, (FeatureSelectProjection.Default, probeLimit), TryGetSmallintComparison(query));
 
     private SqlBuilder BuildFeatureSelectCore(
-        FeatureQuery query, (FeatureSelectProjection Projection, bool ProbeLimit) selection, SmallintComparison? comparison,
-        bool reusesTableTotal = false)
+        FeatureQuery query, (FeatureSelectProjection Projection, bool ProbeLimit) selection, SmallintComparison? comparison)
+        => AppendFeatureSelect(CreateFeatureSelectBuilder(selection, comparison), query, selection);
+
+    private SqlBuilder AppendFeatureSelect(
+        SqlBuilder sql, FeatureQuery query, (FeatureSelectProjection Projection, bool ProbeLimit) selection)
     {
         var (projection, probeLimit) = selection;
-        var sql = CreateFeatureSelectBuilder(selection, comparison, reusesTableTotal);
         if (probeLimit && projection is FeatureSelectProjection.Default or FeatureSelectProjection.Json)
         {
             GuardOffsetProbeProjection(sql, query);
@@ -803,13 +809,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     private static SqlBuilder CreateFeatureSelectBuilder(
-        (FeatureSelectProjection Projection, bool ProbeLimit) selection, SmallintComparison? comparison, bool reusesTableTotal = false)
+        (FeatureSelectProjection Projection, bool ProbeLimit) selection, SmallintComparison? comparison)
         => new()
         {
             SmallintComparison = comparison,
             ProbesNextPage = selection.ProbeLimit,
             ProjectsMatchedTotal = selection.Projection == FeatureSelectProjection.PageWithTotal,
-            ReusesTableTotal = reusesTableTotal && selection.Projection == FeatureSelectProjection.PageWithTotal,
             IsFeaturePage = selection.Projection is FeatureSelectProjection.Default or FeatureSelectProjection.PageWithTotal or
                 FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints
         };

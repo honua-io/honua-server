@@ -51,7 +51,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         public bool ProjectsMatchedTotal { get; init; }
 
-        public bool ReusesTableTotal { get; init; }
+        public bool ReusesTableTotal { get; set; }
 
         public bool ReadsTableTotal { get; set; }
 

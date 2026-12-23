@@ -143,6 +143,27 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         return seen;
     }
 
+    private SqlBuilder BuildPageWithTotalSelect(FeatureQuery query, NpgsqlConnectionLease? connection)
+    {
+        var selection = (FeatureSelectProjection.PageWithTotal, ProbeLimit: false);
+        var sql = CreateFeatureSelectBuilder(selection, comparison: null);
+        sql.ReusesTableTotal = connection is { } lease && CanReuseTableTotal(lease);
+        return AppendFeatureSelect(sql, query, selection);
+    }
+
+    private async Task RememberPageTotalAsync(
+        FeatureReadSession session, NpgsqlConnectionLease connection, CancellationToken cancellationToken)
+    {
+        if (session.TotalBasis is not { } basis)
+        {
+            return;
+        }
+
+        await session.DisposeQueryAsync().ConfigureAwait(false);
+        await RememberTableTotalAsync(
+            connection, new CountedTable(basis, session.MatchedTotal.GetValueOrDefault()), cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<long> ReadTableTotalAsync(
         NpgsqlConnectionLease connection, CachedPlanReadRequest request, CancellationToken cancellationToken)
     {

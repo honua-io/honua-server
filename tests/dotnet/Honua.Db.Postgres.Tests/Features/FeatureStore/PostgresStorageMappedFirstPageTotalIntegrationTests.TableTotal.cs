@@ -278,19 +278,19 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     private async Task PlantRememberedTotalAsync(string table, int backendOffset = 0)
     {
         await using var connection = await _source.OpenConnectionAsync();
-        await PlantTotalAsync(QualifiedName(table), connection, transaction: null, backendOffset);
+        await PlantTotalAsync(QualifiedName(table), connection, backendOffset);
     }
 
     // Claims a total for the snapshot of this moment, as the named backend would have stored it.
     private static async Task PlantTotalAsync(
-        string qualifiedTable, NpgsqlConnection connection, NpgsqlTransaction? transaction, int backendOffset = 0)
+        string qualifiedTable, NpgsqlConnection connection, int backendOffset)
     {
         await using var command = new NpgsqlCommand(
             """
             SELECT set_config('honua.table_total_' || to_regclass($1)::oid::text,
                 (pg_backend_pid() + $2)::text || ' ' || pg_current_snapshot()::text || ' ' || $3::text, false)
             """,
-            connection, transaction);
+            connection);
         command.Parameters.AddWithValue(qualifiedTable);
         command.Parameters.AddWithValue(backendOffset);
         command.Parameters.AddWithValue(PlantedTotal);

@@ -200,14 +200,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
             ReportOmittedGeometries(session.OmittedGeometryCount, query);
             var page = QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), (long)offset + rows.Count < total);
-            if (session.TotalBasis is { } basis)
-            {
-                await session.DisposeQueryAsync().ConfigureAwait(false);
-                await RememberTableTotalAsync(
-                    connection, new CountedTable(basis, session.MatchedTotal.GetValueOrDefault()), cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
+            await RememberPageTotalAsync(session, connection, cancellationToken).ConfigureAwait(false);
             return page;
         }
         catch (PostgresException exception) when (
@@ -263,9 +256,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private SqlBuilder BuildSessionSelect(FeatureQuery query, FeatureReadOpenOptions options) =>
         options.PagingMode == FeatureReadPagingMode.PageWithTotal
-            ? BuildFeatureSelectCore(
-                query, (FeatureSelectProjection.PageWithTotal, ProbeLimit: false), comparison: null,
-                reusesTableTotal: options.BorrowedConnection is { } connection && CanReuseTableTotal(connection))
+            ? BuildPageWithTotalSelect(query, options.BorrowedConnection)
             : BuildFeatureSelect(query, options.PagingMode == FeatureReadPagingMode.ProbeNextPage);
 
     private readonly record struct PagedSourceColumns(IReadOnlyList<string> Columns, IReadOnlyList<string> OuterOrder);
