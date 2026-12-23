@@ -259,7 +259,7 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
         attributes.GetProperty("featureCount").GetInt64().Should().Be(1L);
     }
 
-    public sealed class Fixture : IAsyncLifetime
+    public sealed partial class Fixture : IAsyncLifetime
     {
         private readonly Guid _connectionId = Guid.NewGuid();
 
@@ -302,6 +302,7 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
                     Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Is<H3AggregationQuery>(query => query.Resolution == 6), Arg.Any<CancellationToken>())
                 .Returns(Task.FromException<ImmutableArray<IReadOnlyDictionary<string, object?>>>(
                     new NotSupportedException("provider-secret")));
+            ConfigureCrowdedH3Resolutions();
 
             ConnectionRegistry.GetConnectionAsync("routed-connection", Arg.Any<CancellationToken>())
                 .Returns(CreateConnection(_connectionId));
@@ -337,6 +338,7 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
                 {
                     services.RemoveAll<IMetadataV2GraphProvider>();
                     services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
+                    services.PostConfigure<LimitsOptions>(static limits => limits.Query.MaxH3CellsPerQuery = MaxH3Cells);
                 });
         }
 
