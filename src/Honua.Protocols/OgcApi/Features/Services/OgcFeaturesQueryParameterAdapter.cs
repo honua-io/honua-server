@@ -27,6 +27,8 @@ internal readonly record struct OgcFeaturesQueryParameters
 
     public int? Offset { get; init; }
 
+    public long? Cursor { get; init; }
+
     public string? Bbox { get; init; }
 
     public string? Datetime { get; init; }
@@ -96,6 +98,19 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             }
 
             var maxOffset = _queryValidator.QueryLimits.MaxOffset;
+            if (parameters.Cursor.HasValue)
+            {
+                if (parameters.Offset is > 0)
+                {
+                    return QueryAdapterResult.Failure("cursor cannot be combined with offset.");
+                }
+
+                if (!string.IsNullOrWhiteSpace(parameters.Sortby))
+                {
+                    return QueryAdapterResult.Failure("cursor cannot be combined with sortby.");
+                }
+            }
+
             if (parameters.Offset > maxOffset)
             {
                 return QueryAdapterResult.Failure(
@@ -136,8 +151,27 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             var selectedProperties = propertiesResult.Value;
             var orderBy = sortByResult.Value;
 
+            SqlFragment? cursorSqlFilter = null;
+            if (parameters.Cursor is { } afterObjectId)
+            {
+                var idField = resource.FindPrimaryIdField();
+                if (idField is null || idField.Type is not (MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger))
+                {
+                    return QueryAdapterResult.Failure("cursor paging requires an integer primary identifier.");
+                }
+
+                cursorSqlFilter = _filterExpressionTranslator.Translate(
+                    new BinaryExpression(
+                        new PropertyReference(idField.Name),
+                        BinaryOperator.GreaterThan,
+                        new Literal(afterObjectId, LiteralType.Number)),
+                    resource);
+            }
+
             QueryFilter? queryFilter = null;
-            var sqlFilter = SqlFragmentHelpers.CombineSqlFilters(filterResult.SqlFilter, idsSqlFilter);
+            var sqlFilter = SqlFragmentHelpers.CombineSqlFilters(
+                SqlFragmentHelpers.CombineSqlFilters(filterResult.SqlFilter, idsSqlFilter),
+                cursorSqlFilter);
             if (sqlFilter != null)
             {
                 queryFilter = QueryFilter.FromSql(sqlFilter);

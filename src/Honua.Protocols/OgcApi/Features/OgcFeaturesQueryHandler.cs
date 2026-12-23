@@ -122,6 +122,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return OgcCommonUtilities.CreateFormatError(context, formatError);
             }
 
+            if (!TryParseCursorParameter(request.Query, out var cursor, out var cursorError))
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, cursorError ?? "Invalid cursor parameter.");
+            }
+
             var exposedFields = OgcExposedFieldMapping.For(callerResource, publication.FieldAliases);
             var queryAdapterResult = await _queryParameterAdapter.ConvertAsync(
                 new OgcFeaturesQueryParameters
@@ -131,6 +136,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     Filter = filter,
                     Limit = limit,
                     Offset = offset,
+                    Cursor = cursor,
                     Bbox = bbox,
                     Datetime = datetime,
                     Ids = ids,
@@ -174,7 +180,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var effectiveLimit = query.Limit ?? 0;
             var effectiveOffset = query.Offset ?? 0;
-            SignalOffsetCap(context.Response, effectiveOffset, effectiveLimit);
+            var canUseKeysetCursor = CanUseKeysetCursor(resource, sortby);
             var projectedProperties = query.OutFields?.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
             query = EnsureGmlOutFields(WidenOutFieldsForComputed(query, exposedFields), callerResource, outputFormat);
             var hiddenFields = GetHiddenFields(resource);
@@ -282,7 +288,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                             hiddenFields,
                             layerId,
                             query,
-                            snapshotCount, // advisory snapshot estimate; see comment above
+                            cursor.HasValue ? null : snapshotCount, // advisory snapshot estimate; see comment above
                             outputCrsUri,
                             outputAxisOrder,
                             streamGmlSchemaUrl,
@@ -293,7 +299,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
                             _maxOffset,
                             cancellationToken)
                         {
-                            Publication = publication
+                            Publication = publication,
+                            CanUseKeysetCursor = canUseKeysetCursor,
+                            AfterCursor = cursor
                         };
                     }
 
@@ -312,11 +320,13 @@ internal sealed partial class OgcFeaturesQueryHandler(
                         effectiveOffset,
                         _maxOffset,
                         _ogcFeaturesOptions.IncludeFeatureLinks,
-                        snapshotCount, // advisory snapshot estimate; see comment above
+                        cursor.HasValue ? null : snapshotCount, // advisory snapshot estimate; see comment above
                         outputCrsUri,
                         cancellationToken)
                     {
-                        Publication = publication
+                        Publication = publication,
+                        CanUseKeysetCursor = canUseKeysetCursor,
+                        AfterCursor = cursor
                     };
                 }
             }
@@ -455,7 +465,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             // SQL Server, Oracle, Redshift, and Snowflake report the page length as TotalCount.
             // numberMatched must be the match count or be omitted, never the page size.
-            if (queryTotalCount is long reportedTotal
+            if (cursor.HasValue)
+            {
+                queryTotalCount = null;
+            }
+            else if (queryTotalCount is long reportedTotal
                 && IsPageSizedTotal(reportedTotal, numberReturned, queryHasMoreResults, effectiveOffset))
             {
                 queryTotalCount = omitExactNumberMatched
@@ -470,15 +484,26 @@ internal sealed partial class OgcFeaturesQueryHandler(
             var collectionSegment = Uri.EscapeDataString(collectionId);
             var basePath = $"{baseUrl}/ogc/features/collections/{collectionSegment}/items";
 
+            var nextCursor = canUseKeysetCursor
+                ? ResolveLastObjectId(pagedRawPointResult, pagedRawResult, pagedEncodedResult, pagedFeatureResult, encodedResult, featureResult, gmlResult)
+                : null;
+            var paging = new ItemsPagingState
+            {
+                Limit = effectiveLimit,
+                Offset = effectiveOffset,
+                MaxOffset = _maxOffset,
+                HasMoreResults = queryHasMoreResults,
+                NextCursor = nextCursor,
+                AfterCursor = cursor
+            };
+            SignalOffsetCap(context.Response, paging);
+
             var links = BuildItemsLinks(
                 request,
                 collectionId,
                 basePath,
                 outputFormat,
-                effectiveLimit,
-                effectiveOffset,
-                _maxOffset,
-                queryHasMoreResults);
+                paging);
 
             context.Response.Headers["Content-Crs"] = FormatContentCrs(outputCrsUri);
 
@@ -907,19 +932,79 @@ internal sealed partial class OgcFeaturesQueryHandler(
     }
 
     internal const string OffsetCapHeader = "Honua-Paging-Limit";
+    internal const string CursorQueryParameter = "cursor";
 
-    // No next link is advertised past Limits:Query:MaxOffset, so the last reachable page says why
-    // paging stops there; numberMatched still reports the full total.
-    private void SignalOffsetCap(HttpResponse response, int offset, int limit)
+    private readonly record struct ItemsPagingState
     {
-        if ((long)offset + limit <= _maxOffset)
+        public int Limit { get; init; }
+        public int Offset { get; init; }
+        public int MaxOffset { get; init; }
+        public bool HasMoreResults { get; init; }
+        public long? NextCursor { get; init; }
+        public long? AfterCursor { get; init; }
+
+        public bool ContinuesWithCursor
+            => HasMoreResults && NextCursor.HasValue && (AfterCursor.HasValue || (long)Offset + Limit > MaxOffset);
+
+        public bool StoppedAtOffsetCap
+            => HasMoreResults && !AfterCursor.HasValue && (long)Offset + Limit > MaxOffset && !NextCursor.HasValue;
+    }
+
+    private static bool CanUseKeysetCursor(MetadataV2Object resource, string? sortby)
+        => string.IsNullOrWhiteSpace(sortby)
+            && resource.FindPrimaryIdField() is { Type: MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger };
+
+    private static bool TryParseCursorParameter(IQueryCollection query, out long? cursor, out string? error)
+    {
+        cursor = null;
+        error = null;
+        if (!query.TryGetValue(CursorQueryParameter, out var raw))
+        {
+            return true;
+        }
+
+        var text = raw.ToString();
+        if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed >= 0)
+        {
+            cursor = parsed;
+            return true;
+        }
+
+        error = "cursor must be a non-negative integer.";
+        return false;
+    }
+
+    private static long? ResolveLastObjectId(
+        PagedQueryResult<RawGeoServicesFeature>? rawPoints,
+        PagedQueryResult<RawGeoJsonFeature>? rawGeoJson,
+        PagedQueryResult<EncodedGeoJsonFeature>? pagedEncoded,
+        PagedQueryResult<Feature>? pagedFeatures,
+        QueryResult<EncodedGeoJsonFeature>? encoded,
+        QueryResult<Feature>? features,
+        QueryResult<GmlFeature>? gml)
+    {
+        if (rawPoints is { Items.Length: > 0 } rp) return rp.Items[^1].Id;
+        if (rawGeoJson is { Items.Length: > 0 } rg) return rg.Items[^1].Id;
+        if (pagedEncoded is { Items.Length: > 0 } pe) return pe.Items[^1].Id;
+        if (pagedFeatures is { Items.Length: > 0 } pf) return pf.Items[^1].Id;
+        if (encoded is { Items.Length: > 0 } e) return e.Items[^1].Id;
+        if (features is { Items.Length: > 0 } f) return f.Items[^1].Id;
+        if (gml is { Items.Length: > 0 } g) return g.Items[^1].Id;
+        return null;
+    }
+
+    // No next link is advertised past Limits:Query:MaxOffset when cursor continuation cannot be used,
+    // so the last reachable page says why paging stops there.
+    private static void SignalOffsetCap(HttpResponse response, ItemsPagingState paging)
+    {
+        if (!paging.StoppedAtOffsetCap)
         {
             return;
         }
 
         response.Headers[OffsetCapHeader] = string.Create(
             CultureInfo.InvariantCulture,
-            $"Limits:Query:MaxOffset={_maxOffset}; no page beyond this offset is served. Narrow with bbox, datetime or filter, or export the collection.");
+            $"Limits:Query:MaxOffset={paging.MaxOffset}; no page beyond this offset is served. Narrow with bbox, datetime or filter, or export the collection.");
     }
 
     private static ImmutableArray<Link> BuildItemsLinks(
@@ -927,10 +1012,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
         string collectionId,
         string basePath,
         string outputFormat,
-        int limit,
-        int? offset,
-        int maxOffset,
-        bool hasMoreResults)
+        ItemsPagingState paging)
     {
         var links = OgcCommonUtilities.BuildFormatLinks(
             request,
@@ -939,21 +1021,29 @@ internal sealed partial class OgcFeaturesQueryHandler(
             OgcFeaturesUtilities.FeatureFormats,
             "Items").ToBuilder();
 
-        if (offset.HasValue && offset.Value > 0)
+        if (!paging.AfterCursor.HasValue && paging.Offset > 0)
         {
-            var prevOffset = Math.Max(0, offset.Value - limit);
+            var prevOffset = Math.Max(0, paging.Offset - paging.Limit);
             links.Add(Link.Create(
-                href: BuildPagedUrl(request, basePath, outputFormat, limit, prevOffset),
+                href: BuildPagedUrl(request, basePath, outputFormat, paging.Limit, prevOffset),
                 rel: RelationTypes.Prev,
                 type: outputFormat,
                 title: "Previous page"));
         }
 
-        var nextOffset = (long)(offset ?? 0) + limit;
-        if (hasMoreResults && nextOffset <= maxOffset)
+        var nextOffset = (long)paging.Offset + paging.Limit;
+        if (paging.HasMoreResults && !paging.AfterCursor.HasValue && nextOffset <= paging.MaxOffset)
         {
             links.Add(Link.Create(
-                href: BuildPagedUrl(request, basePath, outputFormat, limit, (int)nextOffset),
+                href: BuildPagedUrl(request, basePath, outputFormat, paging.Limit, (int)nextOffset),
+                rel: RelationTypes.Next,
+                type: outputFormat,
+                title: "Next page"));
+        }
+        else if (paging.ContinuesWithCursor)
+        {
+            links.Add(Link.Create(
+                href: BuildCursorPagedUrl(request, basePath, outputFormat, (paging.Limit, paging.NextCursor!.Value)),
                 rel: RelationTypes.Next,
                 type: outputFormat,
                 title: "Next page"));
@@ -969,12 +1059,27 @@ internal sealed partial class OgcFeaturesQueryHandler(
         return links.ToImmutable();
     }
 
+    private static string BuildCursorPagedUrl(
+        HttpRequest request,
+        string basePath,
+        string outputFormat,
+        (int Limit, long Cursor) paging)
+        => BuildItemsUrl(request, basePath, outputFormat, paging.Limit, (null, paging.Cursor));
+
     private static string BuildPagedUrl(
         HttpRequest request,
         string basePath,
         string outputFormat,
         int limit,
         int offset)
+        => BuildItemsUrl(request, basePath, outputFormat, limit, (offset, null));
+
+    private static string BuildItemsUrl(
+        HttpRequest request,
+        string basePath,
+        string outputFormat,
+        int limit,
+        (int? Offset, long? Cursor) paging)
     {
         // Use QueryHelpers.AddQueryString so that both keys and values are properly
         // percent-encoded.  IQueryCollection exposes URL-decoded keys; writing them
@@ -986,6 +1091,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
         foreach (var (key, value) in request.Query)
         {
             if (string.Equals(key, "offset", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(key, CursorQueryParameter, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(key, "limit", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(key, "f", StringComparison.OrdinalIgnoreCase))
             {
@@ -999,7 +1105,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
 
         query["limit"] = limit.ToString(CultureInfo.InvariantCulture);
-        query["offset"] = offset.ToString(CultureInfo.InvariantCulture);
+        if (paging.Offset is { } offset)
+        {
+            query["offset"] = offset.ToString(CultureInfo.InvariantCulture);
+        }
+        else if (paging.Cursor is { } cursor)
+        {
+            query[CursorQueryParameter] = cursor.ToString(CultureInfo.InvariantCulture);
+        }
 
         var formatValue = outputFormat switch
         {
@@ -1343,9 +1456,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
         ImmutableHashSet<string>? projectedProperties,
         string outputFormat,
         int maxFeatures,
-        Func<bool, ImmutableArray<Link>> buildLinks,
+        Func<bool, long?, ImmutableArray<Link>> buildLinks,
         bool includeFeatureLinks,
-        long numberMatched,
+        long? numberMatched,
         CancellationToken cancellationToken)
     {
         // Do not commit a FeatureCollection prefix until source admission succeeds.
@@ -1364,6 +1477,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
         var numberReturned = 0;
         var hasMoreResults = false;
+        long? lastObjectId = null;
         var featuresSinceFlush = 0;
         GeoJsonFeatureBaseBuilder.PreparedSchema? featureSchema = null;
         var linkTemplate = includeFeatureLinks
@@ -1379,6 +1493,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 break;
             }
 
+            lastObjectId = feature.Id;
             ImmutableArray<Link>? featureLinks = linkTemplate?.Build(
                 OgcFeatureIdentifierResolver.FormatPublicId(feature, resource));
             var ogcFeature = ToOgcFeature(feature, new OgcFeatureProjection
@@ -1404,10 +1519,13 @@ internal sealed partial class OgcFeaturesQueryHandler(
         }
 
         writer.WriteEndArray();
-        writer.WriteNumber("numberMatched", numberMatched);
+        if (numberMatched.HasValue)
+        {
+            writer.WriteNumber("numberMatched", numberMatched.Value);
+        }
         writer.WriteNumber("numberReturned", numberReturned);
         writer.WritePropertyName("links");
-        var links = buildLinks(hasMoreResults);
+        var links = buildLinks(hasMoreResults, lastObjectId);
         JsonSerializer.Serialize(writer, links, OgcJsonContext.Default.ImmutableArrayLink);
 
         writer.WriteString("timeStamp", OgcTimestampFormatter.Format(DateTimeOffset.UtcNow));
@@ -1445,12 +1563,14 @@ internal sealed partial class OgcFeaturesQueryHandler(
         private readonly int _maxOffset;
         private readonly bool _includeFeatureLinks;
         private readonly ImmutableHashSet<string>? _projectedProperties;
-        private readonly long _numberMatched;
+        private readonly long? _numberMatched;
         private readonly string _crsUri;
         private readonly OgcFeaturesGeometryServices _geometryServices;
         private readonly CancellationToken _requestCancellationToken;
 
         public MetadataV2Layer? Publication { get; init; }
+        public bool CanUseKeysetCursor { get; init; }
+        public long? AfterCursor { get; init; }
 
         public StreamingItemsResult(
             IStreamingFeatureStore streamingFeatureStore,
@@ -1467,7 +1587,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             int effectiveOffset,
             int maxOffset,
             bool includeFeatureLinks,
-            long numberMatched,
+            long? numberMatched,
             string crsUri,
             CancellationToken requestCancellationToken)
         {
@@ -1521,7 +1641,15 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 _projectedProperties,
                 _outputFormat,
                 _effectiveLimit,
-                hasMore => BuildItemsLinks(httpContext.Request, _collectionId, _streamBasePath, _outputFormat, _effectiveLimit, _effectiveOffset, _maxOffset, hasMore),
+                (hasMore, lastObjectId) => BuildItemsLinks(httpContext.Request, _collectionId, _streamBasePath, _outputFormat, new ItemsPagingState
+                {
+                    Limit = _effectiveLimit,
+                    Offset = _effectiveOffset,
+                    MaxOffset = _maxOffset,
+                    HasMoreResults = hasMore,
+                    NextCursor = CanUseKeysetCursor ? lastObjectId : null,
+                    AfterCursor = AfterCursor
+                }),
                 _includeFeatureLinks,
                 _numberMatched,
                 cancellationToken);
@@ -1540,7 +1668,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
         private readonly IReadOnlySet<string> _hiddenFields;
         private readonly int _storageLayerId;
         private readonly FeatureQuery _query;
-        private readonly long _numberMatched;
+        private readonly long? _numberMatched;
         private readonly string _crsUri;
         private readonly AxisOrder _axisOrder;
         private readonly string _gmlApplicationSchemaUrl;
@@ -1552,13 +1680,15 @@ internal sealed partial class OgcFeaturesQueryHandler(
         private readonly CancellationToken _requestCancellationToken;
 
         public MetadataV2Layer? Publication { get; init; }
+        public bool CanUseKeysetCursor { get; init; }
+        public long? AfterCursor { get; init; }
 
         public StreamingGmlItemsResult(
             IStreamingFeatureStore streamingFeatureStore,
             IReadOnlySet<string> hiddenFields,
             int storageLayerId,
             FeatureQuery query,
-            long numberMatched,
+            long? numberMatched,
             string crsUri,
             AxisOrder axisOrder,
             string gmlApplicationSchemaUrl,
@@ -1626,13 +1756,23 @@ internal sealed partial class OgcFeaturesQueryHandler(
             // by OgcResponseFormatter.StreamGmlFeatureCollectionAsync, which is
             // the spec-compliant location.
 
-            var links = BuildItemsLinks(httpContext.Request, _collectionId, _streamBasePath, MediaTypes.Gml, _effectiveLimit, _effectiveOffset, _maxOffset, hasMoreResults);
+            var paging = new ItemsPagingState
+            {
+                Limit = _effectiveLimit,
+                Offset = _effectiveOffset,
+                MaxOffset = _maxOffset,
+                HasMoreResults = hasMoreResults,
+                NextCursor = CanUseKeysetCursor && buffered.Count > 0 ? buffered[^1].Id : null,
+                AfterCursor = AfterCursor
+            };
+            SignalOffsetCap(httpContext.Response, paging);
+            var links = BuildItemsLinks(httpContext.Request, _collectionId, _streamBasePath, MediaTypes.Gml, paging);
             AppendLinkHeaders(httpContext, links);
 
             await OgcResponseFormatter.StreamGmlFeatureCollectionAsync(
                 buffered,
                 httpContext.Response.BodyWriter,
-                _numberMatched,
+                _numberMatched ?? 0,
                 DateTimeOffset.UtcNow,
                 _gmlApplicationSchemaUrl,
                 _crsUri,

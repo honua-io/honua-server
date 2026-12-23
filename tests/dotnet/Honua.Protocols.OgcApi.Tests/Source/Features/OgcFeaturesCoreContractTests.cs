@@ -52,7 +52,7 @@ public sealed class OgcFeaturesCoreContractTests : IAsyncLifetime
     public async Task GetItems_AtMaximumOffset_DoesNotAdvertiseUnreachableNextLink()
     {
         var response = await _fixture.Client.GetAsync(
-            $"/ogc/features/collections/{TestLayerId}/items?limit=1&offset=1");
+            $"/ogc/features/collections/{TestLayerId}/items?limit=1&offset=1&sortby=name");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -64,10 +64,43 @@ public sealed class OgcFeaturesCoreContractTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_FollowingNextLinksPastMaximumOffset_ReachesEveryMatchedFeature()
+    {
+        var seenIds = new List<string>();
+        long? numberMatched = null;
+        string? nextUrl = $"/ogc/features/collections/{TestLayerId}/items?limit=1";
+
+        for (var page = 0; page < 20 && nextUrl is not null; page++)
+        {
+            var response = await _fixture.Client.GetAsync(nextUrl);
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            using var json = JsonDocument.Parse(body);
+            numberMatched ??= json.RootElement.GetProperty("numberMatched").GetInt64();
+            seenIds.AddRange(json.RootElement.GetProperty("features").EnumerateArray()
+                .Select(feature => feature.GetProperty("id").ToString()));
+            nextUrl = json.RootElement.GetProperty("links").EnumerateArray()
+                .FirstOrDefault(link => link.GetProperty("rel").GetString() == RelationTypes.Next)
+                .ValueKind == JsonValueKind.Object
+                    ? json.RootElement.GetProperty("links").EnumerateArray()
+                        .First(link => link.GetProperty("rel").GetString() == RelationTypes.Next)
+                        .GetProperty("href").GetString()
+                    : null;
+        }
+
+        numberMatched.Should().BeGreaterThan(2);
+        nextUrl.Should().BeNull();
+        seenIds.Should().OnlyHaveUniqueItems();
+        seenIds.Should().HaveCount((int)numberMatched!.Value);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_AtMaximumOffset_SignalsTheOffsetCap()
     {
         var response = await _fixture.Client.GetAsync(
-            $"/ogc/features/collections/{TestLayerId}/items?limit=1&offset=1");
+            $"/ogc/features/collections/{TestLayerId}/items?limit=1&offset=1&sortby=name");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.TryGetValues(OgcFeaturesQueryHandler.OffsetCapHeader, out var values).Should().BeTrue();
