@@ -243,25 +243,25 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     [Endpoint("GET /odata/Features({layerId})")]
     [Endpoint("GET /stac/collections/{collectionId}/items")]
-    [InlineData(Rest + "/query?where=1%3D1&outFields=name&f=json")]
-    [InlineData("/rest/services/{service}/MapServer/{layer}/query?where=1%3D1&outFields=name&f=json")]
-    [InlineData("/rest/services/{service}/MapServer/identify?f=json&tolerance=40&layers=all:{layer}&" + MapExtent)]
-    [InlineData(Items + "&f=json")]
-    [InlineData("/odata/Features({layer})?$top=1000")]
-    [InlineData("/stac/collections/pub-stac-0{suffix}/items?limit=1000")]
-    [InlineData(Wfs)]
-    [InlineData("/ogc/services/{service}/wms?LAYERS={service}:Test_Layer&QUERY_LAYERS={service}:Test_Layer&" + FeatureInfo)]
-    [InlineData("/ogc/services/{service}/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0")]
-    [InlineData("/ogc/tiles/collections/pub-layer-0{suffix}/tiles/WebMercatorQuad/8/99/40?f=mvt")]
-    public async Task Layer_CallerMayReadOnlyTheOtherLayer_IsRefusedAndTheOtherLayerIsServed(string url)
+    [InlineData(Rest + "/query?where=1%3D1&outFields=name&f=json", PublishedLayerScopeMatrixFixture.ShownRow)]
+    [InlineData("/rest/services/{service}/MapServer/{layer}/query?where=1%3D1&outFields=name&f=json", PublishedLayerScopeMatrixFixture.ShownRow)]
+    [InlineData("/rest/services/{service}/MapServer/identify?f=json&tolerance=40&layers=all:{layer}&" + MapExtent, PublishedLayerScopeMatrixFixture.ShownRow)]
+    [InlineData(Items + "&f=json", PublishedLayerScopeMatrixFixture.ShownRow)]
+    [InlineData("/odata/Features({layer})?$top=1000", PublishedLayerScopeMatrixFixture.ShownRow)]
+    [InlineData("/stac/collections/pub-stac-0{suffix}/items?limit=1000", PublishedLayerScopeMatrixFixture.ShownRow)]
+    [InlineData(Wfs, PublishedLayerScopeMatrixFixture.ShownRow)]
+    [InlineData("/ogc/services/{service}/wms?LAYERS={service}:Test_Layer&QUERY_LAYERS={service}:Test_Layer&" + FeatureInfo, PublishedLayerScopeMatrixFixture.ShownRow)]
+    [InlineData("/ogc/services/{service}/wmts?SERVICE=WMTS&REQUEST=GetCapabilities&VERSION=1.0.0", "TileMatrixSetLink")]
+    [InlineData("/ogc/tiles/collections/pub-layer-0{suffix}/tiles/WebMercatorQuad/8/99/40?f=mvt", PublishedLayerScopeMatrixFixture.ShownRow)]
+    public async Task Layer_CallerMayReadOnlyTheOtherLayer_IsRefusedAndTheOtherLayerIsServed(string url, string served)
     {
         var previous = fixture.ShowOnlyTheFilteredLayerToEveryone();
         try
         {
             using var owner = fixture.App.CreateAdminClient();
             using var visitor = fixture.App.CreateClient();
-            using var served = await owner.GetAsync(fixture.Address(url, LayerView.Unfiltered));
-            served.IsSuccessStatusCode.Should().BeTrue("the owner may read the layer and fills any cache first");
+            using var ownersAnswer = await owner.GetAsync(fixture.Address(url, LayerView.Unfiltered));
+            ownersAnswer.IsSuccessStatusCode.Should().BeTrue("the owner may read the layer and fills any cache first");
 
             using var refused = await visitor.GetAsync(fixture.Address(url, LayerView.Unfiltered));
             using var other = await visitor.GetAsync(fixture.Address(url, LayerView.Filtered));
@@ -269,10 +269,9 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
             var answer = await refused.Content.ReadAsStringAsync();
             (refused.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound
                 || answer.Contains("\"code\":499", StringComparison.Ordinal)
-                || answer.Contains("ExceptionReport", StringComparison.Ordinal)).Should().BeTrue("{0}: {1}", refused.StatusCode, answer);
+                || answer.Contains("AccessDenied", StringComparison.Ordinal)).Should().BeTrue("{0}: {1}", refused.StatusCode, answer);
             answer.Should().NotContain(PublishedLayerScopeMatrixFixture.ShownRow).And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
-            (await PublishedLayerScopeMatrixFixture.ReadBodyAsync(other)).Should().NotContain("\"error\"")
-                .And.NotContain("ExceptionReport").And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
+            (await PublishedLayerScopeMatrixFixture.ReadBodyAsync(other)).Should().Contain(served).And.NotContain(PublishedLayerScopeMatrixFixture.HiddenRow);
         }
         finally
         {
