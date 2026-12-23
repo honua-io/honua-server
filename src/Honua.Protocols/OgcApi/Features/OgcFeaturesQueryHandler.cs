@@ -1414,7 +1414,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 _projectedProperties,
                 _outputFormat,
                 _effectiveLimit,
-                (hasMore, lastObjectId) => BuildItemsLinks(target, CreatePostStreamPagingState(hasMore, lastObjectId)),
+                (hasMore, lastObjectId) => BuildItemsLinks(
+                    target,
+                    hasMore ? CreateMoreResultsPagingState(lastObjectId) : CreateFinalPagePagingState()),
                 _includeFeatureLinks,
                 _numberMatched,
                 linkedCts.Token);
@@ -1430,13 +1432,22 @@ internal sealed partial class OgcFeaturesQueryHandler(
             AfterCursor = AfterCursor
         };
 
-        private ItemsPagingState CreatePostStreamPagingState(bool hasMore, long? lastObjectId) => new()
+        private ItemsPagingState CreateMoreResultsPagingState(long? lastObjectId) => new()
         {
             Limit = _effectiveLimit,
             Offset = _effectiveOffset,
             MaxOffset = _maxOffset,
-            HasMoreResults = hasMore,
+            HasMoreResults = true,
             NextCursor = CanUseKeysetCursor ? lastObjectId : null,
+            AfterCursor = AfterCursor
+        };
+
+        private ItemsPagingState CreateFinalPagePagingState() => new()
+        {
+            Limit = _effectiveLimit,
+            Offset = _effectiveOffset,
+            MaxOffset = _maxOffset,
+            HasMoreResults = false,
             AfterCursor = AfterCursor
         };
     }
