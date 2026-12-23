@@ -61,6 +61,7 @@ for arg in "$@"; do
   if [ "$prev" = "--configfile" ]; then cfg="$arg"; fi
   prev="$arg"
 done
+echo "umask=$(umask)" >> "{record}"
 "{sys.executable}" - "$cfg" "{record}" <<'PY'
 import os, stat, sys
 cfg, record = sys.argv[1], sys.argv[2]
@@ -90,7 +91,7 @@ class RestoreDotnetScriptTests(unittest.TestCase):
             fake_bin.mkdir()
             _write_fake_dotnet(fake_bin, record)
             proc = subprocess.run(
-                ["sh", str(script), "dummy.csproj"],
+                ["sh", "-c", f'umask 022 && exec sh "{script}" dummy.csproj'],
                 cwd=work,
                 env={
                     **os.environ,
@@ -111,6 +112,7 @@ class RestoreDotnetScriptTests(unittest.TestCase):
             self.assertEqual([], list(temp_root.iterdir()))
             self.assertIn("dirmode=700", recorded)
             self.assertIn("mode=600", recorded)
+            self.assertIn("umask=0022", recorded)
 
 
 class FetchGridsScriptTests(unittest.TestCase):
