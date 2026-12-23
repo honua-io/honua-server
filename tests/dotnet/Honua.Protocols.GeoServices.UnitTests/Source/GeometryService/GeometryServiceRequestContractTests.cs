@@ -20,8 +20,8 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.GeometryService;
 
-// Every GeometryServer operation answers each missing, empty and malformed parameter, and each failure of the
-// geometry engine, with the status and body recorded in GeometryServiceRequestContract.txt.
+// Every GeometryServer operation answers the sample requests below, each of their parameters missing, empty or
+// malformed, and each failure of the geometry engine, with the status and body recorded in GeometryServiceRequestContract.txt.
 [Protocol(TestProtocols.GeometryService)]
 public sealed partial class GeometryServiceRequestContractTests
 {
@@ -39,12 +39,19 @@ public sealed partial class GeometryServiceRequestContractTests
         ("engine fails", new InvalidOperationException("engine detail that clients must not see")),
     ];
 
-    // Requests whose parameters are each valid but are refused together.
-    private static readonly (string Operation, string Name, Dictionary<string, string> Parameters)[] RefusedCombinations =
+    // Requests that reach a limit, a rule or a branch that varying one parameter at a time does not.
+    private static readonly (string Operation, string Name, Dictionary<string, string> Parameters)[] ParticularRequests =
     [
         ("buffer", "too many geometries times distances", new() { ["geometries"] = Repeated(Square, 2), ["distances"] = Repeated("5", 600) }),
         ("buffer", "geodesic in another bufferSR", new() { ["inSR"] = "4326", ["geodesic"] = "true" }),
         ("relation", "too many pairs", new() { ["geometries1"] = Repeated(Square, 400), ["geometries2"] = Repeated(Square, 400) }),
+        ("relation", "relation pattern without its parameter", new() { ["relation"] = "esriGeometryRelationRelation" }),
+        ("densify", "planar", new() { ["maxSegmentLength"] = "5", ["geodesic"] = "false" }),
+        ("offset", "bevel ratio of one", new() { ["bevelRatio"] = "1" }),
+        ("findTransformations", "all results", new() { ["numOfResults"] = "-1" }),
+        ("findTransformations", "zero results", new() { ["numOfResults"] = "0" }),
+        ("findTransformations", "negative results", new() { ["numOfResults"] = "-2" }),
+        ("toGeoCoordinateString", "unknown conversion mode", new() { ["conversionMode"] = "unknown" }),
     ];
 
     private static readonly GeometryOperation[] GeometryOperations =
@@ -125,9 +132,9 @@ public sealed partial class GeometryServiceRequestContractTests
             yield return ($"{parameter} oversized number", With(operation.Parameters, parameter, "1e308"));
         }
 
-        foreach (var refused in RefusedCombinations.Where(refused => refused.Operation == operation.Name))
+        foreach (var particular in ParticularRequests.Where(particular => particular.Operation == operation.Name))
         {
-            yield return (refused.Name, operation.Parameters.Concat(refused.Parameters).GroupBy(entry => entry.Key).ToDictionary(entries => entries.Key, entries => entries.Last().Value));
+            yield return (particular.Name, operation.Parameters.Concat(particular.Parameters).GroupBy(entry => entry.Key).ToDictionary(entries => entries.Key, entries => entries.Last().Value));
         }
     }
 
