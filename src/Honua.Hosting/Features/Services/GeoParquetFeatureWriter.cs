@@ -550,11 +550,7 @@ public static partial class GeoParquetFeatureWriter
             MetadataV2FieldType.Integer => "INTEGER",
             MetadataV2FieldType.BigInteger => "BIGINT",
             MetadataV2FieldType.Double => "DOUBLE PRECISION",
-            MetadataV2FieldType.Decimal => field.Precision is { } precision
-                ? (field.Scale is { } scale
-                    ? string.Create(CultureInfo.InvariantCulture, $"NUMERIC({precision},{scale})")
-                    : string.Create(CultureInfo.InvariantCulture, $"NUMERIC({precision})"))
-                : "NUMERIC",
+            MetadataV2FieldType.Decimal => FormatDecimalSqlType(field),
             MetadataV2FieldType.Float => "REAL",
             MetadataV2FieldType.Boolean => "BOOLEAN",
             MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => "TIMESTAMP WITH TIME ZONE",
@@ -919,9 +915,7 @@ public static partial class GeoParquetFeatureWriter
             "date" => BuildDate32AttributeArray(features, fieldName, logger),
             "time" => BuildTime64AttributeArray(features, fieldName, logger),
             "timestamp" or "timestamptz" or "timestamp with time zone" or "timestamp without time zone" => BuildTimestampAttributeArray(features, fieldName, logger),
-            var resolved when IsNumericSqlType(resolved) => MapNumericArrowType(resolved) is Decimal128Type decimalType
-                ? BuildDecimal128AttributeArray(features, (fieldName, decimalType), logger)
-                : BuildNumericTextAttributeArray(features, fieldName, logger),
+            var resolved when IsNumericSqlType(resolved) => BuildNumericAttributeArray(features, (fieldName, resolved), logger),
             _ => BuildStringAttributeArray(features, fieldName, logger)
         };
     }
@@ -984,118 +978,6 @@ public static partial class GeoParquetFeatureWriter
         var builder = new FloatArray.Builder();
         ForEachAttribute(features, fieldName, v => builder.Append(Convert.ToSingle(v, CultureInfo.InvariantCulture)), () => builder.AppendNull(), logger);
         return builder.Build();
-    }
-
-    private static bool IsNumericSqlType(string sqlType)
-        => sqlType.StartsWith("numeric", StringComparison.OrdinalIgnoreCase)
-            || sqlType.StartsWith("decimal", StringComparison.OrdinalIgnoreCase);
-
-    private static IArrowType MapNumericArrowType(string sqlType)
-        => TryParseNumericPrecisionAndScale(sqlType, out var precision, out var scale)
-            && precision is >= 1 and <= 28
-            && scale >= 0
-            && scale <= precision
-            ? new Decimal128Type(precision, scale)
-            : new StringType();
-
-    private static bool TryParseNumericPrecisionAndScale(string sqlType, out int precision, out int scale)
-    {
-        precision = 0;
-        scale = 0;
-        var open = sqlType.IndexOf('(');
-        var close = sqlType.IndexOf(')');
-        if (open < 0 || close <= open + 1)
-        {
-            return false;
-        }
-
-        var args = sqlType.AsSpan(open + 1, close - open - 1).Trim();
-        var comma = args.IndexOf(',');
-        if (comma < 0)
-        {
-            return int.TryParse(args, NumberStyles.Integer, CultureInfo.InvariantCulture, out precision);
-        }
-
-        return int.TryParse(args[..comma].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out precision)
-            && int.TryParse(args[(comma + 1)..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out scale);
-    }
-
-    private static Decimal128Array BuildDecimal128AttributeArray(
-        ImmutableArray<Feature> features,
-        (string FieldName, Decimal128Type Type) column,
-        ILogger? logger = null)
-    {
-        var builder = new Decimal128Array.Builder(column.Type);
-        ForEachAttribute(
-            features,
-            column.FieldName,
-            v =>
-            {
-                if (TryConvertToDecimal(v, out var parsed))
-                {
-                    builder.Append(parsed);
-                }
-                else
-                {
-                    builder.AppendNull();
-                }
-            },
-            () => builder.AppendNull(),
-            logger);
-        return builder.Build();
-    }
-
-    private static StringArray BuildNumericTextAttributeArray(
-        ImmutableArray<Feature> features,
-        string fieldName,
-        ILogger? logger = null)
-    {
-        var builder = new StringArray.Builder();
-        ForEachAttribute(
-            features,
-            fieldName,
-            v => builder.Append(v switch
-            {
-                string text => text,
-                JsonElement { ValueKind: JsonValueKind.String } element => element.GetString() ?? string.Empty,
-                JsonElement { ValueKind: JsonValueKind.Number } element => element.GetRawText(),
-                IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-                _ => v.ToString() ?? string.Empty
-            }),
-            () => builder.AppendNull(),
-            logger);
-        return builder.Build();
-    }
-
-    private static bool TryConvertToDecimal(object value, out decimal result)
-    {
-        switch (value)
-        {
-            case decimal m:
-                result = m;
-                return true;
-            case long l:
-                result = l;
-                return true;
-            case ulong ul:
-                result = ul;
-                return true;
-            case int i:
-                result = i;
-                return true;
-            case short s:
-                result = s;
-                return true;
-            case string text:
-                return decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out result);
-            case JsonElement { ValueKind: JsonValueKind.String } element:
-                return decimal.TryParse(element.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
-            case JsonElement { ValueKind: JsonValueKind.Number } element:
-                return decimal.TryParse(element.GetRawText(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
-            default:
-                result = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
-                return true;
-        }
     }
 
     private static DoubleArray BuildDoubleAttributeArray(ImmutableArray<Feature> features, string fieldName, ILogger? logger = null)

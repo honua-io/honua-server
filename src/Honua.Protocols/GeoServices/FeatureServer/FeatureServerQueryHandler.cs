@@ -1636,21 +1636,11 @@ internal sealed partial class FeatureServerQueryHandler(
         var useObjectIdsFastPath = ShouldUseInternalObjectIdsFastPath(resource);
         if (validatedParams.ObjectIds is { Length: 0 })
         {
-            var matchNothing = new BinaryExpression(
-                new Literal(1, LiteralType.Number),
-                BinaryOperator.Equal,
-                new Literal(0, LiteralType.Number));
-            filterExpression = filterExpression is null
-                ? matchNothing
-                : new BinaryExpression(filterExpression, BinaryOperator.And, matchNothing);
+            filterExpression = BuildEmptyObjectIdsFilter(filterExpression);
         }
-        else if (!useObjectIdsFastPath &&
-                 validatedParams.ObjectIds is { Length: > 0 } objectIds &&
-                 TryCreateObjectIdsExpression(resource, objectIds, out var objectIdsExpression))
+        else if (!useObjectIdsFastPath && validatedParams.ObjectIds is { Length: > 0 } objectIds)
         {
-            filterExpression = filterExpression is null
-                ? objectIdsExpression
-                : new BinaryExpression(filterExpression, BinaryOperator.And, objectIdsExpression);
+            filterExpression = ApplyExplicitObjectIdsFilter(resource, objectIds, filterExpression);
         }
 
         if (RefuseHiddenWhereField(context, resource, callerWhere) is { } hiddenFieldRefusal)
@@ -2836,12 +2826,7 @@ internal sealed partial class FeatureServerQueryHandler(
         var features = rows.Select(row =>
         {
             var attributes = row.Where(pair => fieldIndices.ContainsKey(pair.Key))
-                .ToDictionary(
-                    pair => pair.Key,
-                    pair => stringSumFields.Contains(pair.Key) && pair.Value is not null
-                        ? Convert.ToString(pair.Value, CultureInfo.InvariantCulture)
-                        : GeoServicesAttributeValue(pair.Value),
-                    StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(pair => pair.Key, pair => ResolveStatisticsAttributeValue(pair, stringSumFields), StringComparer.OrdinalIgnoreCase);
             GeoServicesFieldConventions.CoerceDateAttributes(attributes, dateFields);
             return new GeoServicesFeature { Attributes = attributes, IncludeGeometry = false };
         }).ToArray();
@@ -2864,47 +2849,6 @@ internal sealed partial class FeatureServerQueryHandler(
                 fields.Add(field);
             }
         }
-    }
-
-    private const decimal MaxExactDoubleInteger = 9_007_199_254_740_992m;
-
-    private static MetadataV2FieldType ResolveIntegralSumFieldType(
-        IReadOnlyList<IReadOnlyDictionary<string, object?>> rows,
-        string fieldName,
-        HashSet<string> stringSumFields)
-    {
-        var exceedsSafeDouble = false;
-        var exceedsInt64 = false;
-        foreach (var row in rows)
-        {
-            if (!row.TryGetValue(fieldName, out var value) || value is null)
-            {
-                continue;
-            }
-
-            var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
-            if (number != decimal.Truncate(number))
-            {
-                return MetadataV2FieldType.Double;
-            }
-
-            if (number is < long.MinValue or > long.MaxValue)
-            {
-                exceedsInt64 = true;
-            }
-            else if (Math.Abs(number) > MaxExactDoubleInteger)
-            {
-                exceedsSafeDouble = true;
-            }
-        }
-
-        if (exceedsInt64)
-        {
-            stringSumFields.Add(fieldName);
-            return MetadataV2FieldType.String;
-        }
-
-        return exceedsSafeDouble ? MetadataV2FieldType.BigInteger : MetadataV2FieldType.Double;
     }
 
     // Statistics rows and ordinary feature rows share one GSR projection. The

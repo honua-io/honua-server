@@ -1,0 +1,137 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Json;
+using Apache.Arrow;
+using Apache.Arrow.Types;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Microsoft.Extensions.Logging;
+
+namespace Honua.Infrastructure.Services;
+
+public static partial class GeoParquetFeatureWriter
+{
+    private static bool IsNumericSqlType(string sqlType)
+        => sqlType.StartsWith("numeric", StringComparison.OrdinalIgnoreCase)
+            || sqlType.StartsWith("decimal", StringComparison.OrdinalIgnoreCase);
+
+    private static string FormatDecimalSqlType(MetadataV2Field field)
+        => field.Precision is { } precision
+            ? (field.Scale is { } scale
+                ? string.Create(CultureInfo.InvariantCulture, $"NUMERIC({precision},{scale})")
+                : string.Create(CultureInfo.InvariantCulture, $"NUMERIC({precision})"))
+            : "NUMERIC";
+
+    private static IArrowType MapNumericArrowType(string sqlType)
+        => TryParseNumericPrecisionAndScale(sqlType, out var precision, out var scale)
+            && precision is >= 1 and <= 28
+            && scale >= 0
+            && scale <= precision
+            ? new Decimal128Type(precision, scale)
+            : new StringType();
+
+    private static bool TryParseNumericPrecisionAndScale(string sqlType, out int precision, out int scale)
+    {
+        precision = 0;
+        scale = 0;
+        var open = sqlType.IndexOf('(');
+        var close = sqlType.IndexOf(')');
+        if (open < 0 || close <= open + 1)
+        {
+            return false;
+        }
+
+        var args = sqlType.AsSpan(open + 1, close - open - 1).Trim();
+        var comma = args.IndexOf(',');
+        if (comma < 0)
+        {
+            return int.TryParse(args, NumberStyles.Integer, CultureInfo.InvariantCulture, out precision);
+        }
+
+        return int.TryParse(args[..comma].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out precision)
+            && int.TryParse(args[(comma + 1)..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out scale);
+    }
+
+    private static IArrowArray BuildNumericAttributeArray(
+        ImmutableArray<Feature> features,
+        (string FieldName, string SqlType) column,
+        ILogger? logger = null)
+        => MapNumericArrowType(column.SqlType) is Decimal128Type decimalType
+            ? BuildDecimal128AttributeArray(features, (column.FieldName, decimalType), logger)
+            : BuildNumericTextAttributeArray(features, column.FieldName, logger);
+
+    private static Decimal128Array BuildDecimal128AttributeArray(
+        ImmutableArray<Feature> features,
+        (string FieldName, Decimal128Type Type) column,
+        ILogger? logger = null)
+    {
+        var builder = new Decimal128Array.Builder(column.Type);
+        ForEachAttribute(features, column.FieldName, v => AppendDecimalValue(builder, v), builder.AppendNull, logger);
+        return builder.Build();
+    }
+
+    private static void AppendDecimalValue(Decimal128Array.Builder builder, object value)
+    {
+        if (TryConvertToDecimal(value, out var parsed))
+        {
+            builder.Append(parsed);
+        }
+        else
+        {
+            builder.AppendNull();
+        }
+    }
+
+    private static StringArray BuildNumericTextAttributeArray(
+        ImmutableArray<Feature> features,
+        string fieldName,
+        ILogger? logger = null)
+    {
+        var builder = new StringArray.Builder();
+        ForEachAttribute(features, fieldName, v => builder.Append(FormatNumericText(v)), builder.AppendNull, logger);
+        return builder.Build();
+    }
+
+    private static string FormatNumericText(object value) => value switch
+    {
+        string text => text,
+        JsonElement { ValueKind: JsonValueKind.String } element => element.GetString() ?? string.Empty,
+        JsonElement { ValueKind: JsonValueKind.Number } element => element.GetRawText(),
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? string.Empty
+    };
+
+    private static bool TryConvertToDecimal(object value, out decimal result)
+    {
+        switch (value)
+        {
+            case decimal m:
+                result = m;
+                return true;
+            case long l:
+                result = l;
+                return true;
+            case ulong ul:
+                result = ul;
+                return true;
+            case int i:
+                result = i;
+                return true;
+            case short s:
+                result = s;
+                return true;
+            case string text:
+                return decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out result);
+            case JsonElement { ValueKind: JsonValueKind.String } element:
+                return decimal.TryParse(element.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
+            case JsonElement { ValueKind: JsonValueKind.Number } element:
+                return decimal.TryParse(element.GetRawText(), NumberStyles.Number, CultureInfo.InvariantCulture, out result);
+            default:
+                result = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+                return true;
+        }
+    }
+}
