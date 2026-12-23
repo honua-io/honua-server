@@ -145,49 +145,72 @@ internal static class StacV2Lookups
                 ? parsed
                 : null;
 
-        var visibleStac = CollectVisibleStacPublications(context, snapshot);
-        if (numericId.HasValue)
+        var visible = CollectVisibleStacPublications(context, snapshot);
+        if (numericId is not { } number)
         {
-            var byStorage = visibleStac
-                .Where(item => snapshot.ResolveStorageLayerId(item.Publication, item.Resource) == numericId.Value)
-                .ToArray();
-            if (byStorage.Length > 0)
-            {
-                var number = SharedLayerName.ForStorageNumber(snapshot, numericId.Value);
-                var meant = number.MeantAmong(byStorage.Select(static item => item.Publication)).ToHashSet();
-                var numbered = Array.FindAll(byStorage, item => meant.Contains(item.Publication));
-                if (numbered.Length == 0)
-                {
-                    return default;
-                }
-
-                var readable = await FilterReadableStacMatchesAsync(context, numbered, cancellationToken).ConfigureAwait(false);
-                number.EnsureDecidedFor(readable.Select(static item => item.Publication));
-                return new StacPublicationResolution(
-                    readable.Length > 0 ? SelectNumberedCollection(snapshot, readable, numericId.Value) : numbered[0], null);
-            }
+            return await ResolveByNameAsync(context, visible, collectionId, cancellationToken).ConfigureAwait(false);
         }
 
-        var matches = visibleStac
-            .Where(item => MatchesCollectionId(item.Publication, collectionId, numericId))
-            .ToArray();
-        if (!numericId.HasValue)
-        {
-            var named = MeantByName(snapshot, matches, collectionId);
-            if (named.Length > 0)
-            {
-                return new StacPublicationResolution(named[0], null);
-            }
+        var numbered = visible.FindAll(item => item.StorageLayerId == number).ToArray();
+        return numbered.Length > 0
+            ? await ResolveByStorageNumberAsync(context, numbered, number, cancellationToken).ConfigureAwait(false)
+            : await ResolveByLayerIndexAsync(context, visible, (collectionId, number), cancellationToken).ConfigureAwait(false);
+    }
 
-            EnsureNameLeadsToOneOf(
-                snapshot, await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false), collectionId);
+    private static async Task<StacPublicationResolution> ResolveByStorageNumberAsync(
+        HttpContext context, ResolvedStacPublication[] numbered, int storageLayerId, CancellationToken cancellationToken)
+    {
+        var snapshot = numbered[0].Snapshot;
+        var number = SharedLayerName.ForStorageNumber(snapshot, storageLayerId);
+        var meant = AmongMeant(number, numbered);
+        if (meant.Length == 0)
+        {
             return default;
         }
 
-        var index = LayerIndexName(snapshot, numericId.Value);
-        var meantByIndex = index.MeantAmong(matches.Select(static item => item.Publication)).ToHashSet();
-        matches = Array.FindAll(matches, item => meantByIndex.Contains(item.Publication));
-        if (index.IsUndecidedFor(meantByIndex))
+        var readable = await FilterReadableStacMatchesAsync(context, meant, cancellationToken).ConfigureAwait(false);
+        number.EnsureDecidedFor(readable.Select(static item => item.Publication));
+        return new StacPublicationResolution(
+            readable.Length > 0 ? SelectNumberedCollection(snapshot, readable, storageLayerId) : meant[0], null);
+    }
+
+    private static async Task<StacPublicationResolution> ResolveByNameAsync(
+        HttpContext context, List<ResolvedStacPublication> visible, string collectionId, CancellationToken cancellationToken)
+    {
+        var matches = visible.FindAll(item => MatchesCollectionId(item.Publication, collectionId, null)).ToArray();
+        if (matches.Length == 0)
+        {
+            return default;
+        }
+
+        var snapshot = matches[0].Snapshot;
+        var named = MeantByName(snapshot, matches, collectionId);
+        if (named.Length > 0)
+        {
+            return new StacPublicationResolution(named[0], null);
+        }
+
+        EnsureNameLeadsToOneOf(
+            snapshot, await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false), collectionId);
+        return default;
+    }
+
+    private static async Task<StacPublicationResolution> ResolveByLayerIndexAsync(
+        HttpContext context,
+        List<ResolvedStacPublication> visible,
+        (string CollectionId, int LayerIndex) requested,
+        CancellationToken cancellationToken)
+    {
+        var (collectionId, layerIndex) = requested;
+        var matches = visible.FindAll(item => MatchesCollectionId(item.Publication, collectionId, layerIndex)).ToArray();
+        if (matches.Length == 0)
+        {
+            return default;
+        }
+
+        var index = LayerIndexName(matches[0].Snapshot, layerIndex);
+        matches = AmongMeant(index, matches);
+        if (index.IsUndecidedFor(matches.Select(static item => item.Publication)))
         {
             matches = await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false);
             index.EnsureDecidedFor(matches.Select(static item => item.Publication));
@@ -198,6 +221,12 @@ internal static class StacV2Lookups
             ? await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false)
             : matches;
         return SelectNumericStacResolution(readableMatches, collectionId);
+    }
+
+    private static ResolvedStacPublication[] AmongMeant(SharedLayerName name, ResolvedStacPublication[] matches)
+    {
+        var meant = name.MeantAmong(matches.Select(static item => item.Publication)).ToHashSet();
+        return Array.FindAll(matches, item => meant.Contains(item.Publication));
     }
 
     internal static SharedLayerName LayerIndexName(MetadataV2GraphSnapshot snapshot, int layerIndex)

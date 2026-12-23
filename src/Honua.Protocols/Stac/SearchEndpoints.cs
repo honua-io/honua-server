@@ -557,6 +557,41 @@ internal static partial class SearchEndpoints
                 var storageLayerId = readerResolution.StorageLayerId;
                 using var definitionFilterScope = LayerDefinitionFilterScope.Push(target.Publication);
 
+                async Task AddMatchesToPageAsync(ImmutableArray<Feature> matchedFeatures)
+                {
+                    totalMatched += matchedFeatures.Length;
+
+                    if (remainingSkip >= matchedFeatures.Length)
+                    {
+                        remainingSkip -= matchedFeatures.Length;
+                        return;
+                    }
+
+                    var remaining = pageLimit - allItems.Count;
+                    if (remaining > 0)
+                    {
+                        var matchedCog = await CogForLayerAsync(collectionNumber, cancellationToken);
+                        var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
+                        {
+                            Resource = target.Resource,
+                            Publication = target.Publication,
+                            CollectionId = collectionId,
+                            BaseUrl = baseUrl,
+                            SelectedProperties = projection?.SelectedProperties,
+                            GeometrySrid = Wgs84Srid,
+                            CogArtifact = matchedCog
+                        });
+                        var takeEnd = Math.Min(matchedFeatures.Length, remainingSkip + remaining);
+                        for (var i = remainingSkip; i < takeEnd; i++)
+                        {
+                            allItems.Add(ApplyFieldProjection(
+                                StacMappingService.MapFeatureToItem(matchedFeatures[i], mappingContext), projection));
+                        }
+                    }
+
+                    remainingSkip = 0;
+                }
+
                 if (isStorageBound && requestedItemIds is { Length: > 0 } boundItemIds)
                 {
                     var matchedFeatures = await StacBoundItemQueryExecutor.QueryAsync(
@@ -584,37 +619,7 @@ internal static partial class SearchEndpoints
                         continue;
                     }
 
-                    totalMatched += matchedFeatures.Length;
-
-                    if (remainingSkip >= matchedFeatures.Length)
-                    {
-                        remainingSkip -= matchedFeatures.Length;
-                        continue;
-                    }
-
-                    var remaining = pageLimit - allItems.Count;
-                    if (remaining > 0)
-                    {
-                        var matchedCog = await CogForLayerAsync(collectionNumber, cancellationToken);
-                        var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
-                        {
-                            Resource = target.Resource,
-                            Publication = target.Publication,
-                            CollectionId = collectionId,
-                            BaseUrl = baseUrl,
-                            SelectedProperties = projection?.SelectedProperties,
-                            GeometrySrid = Wgs84Srid,
-                            CogArtifact = matchedCog
-                        });
-                        var takeEnd = Math.Min(matchedFeatures.Length, remainingSkip + remaining);
-                        for (var i = remainingSkip; i < takeEnd; i++)
-                        {
-                            allItems.Add(ApplyFieldProjection(
-                                StacMappingService.MapFeatureToItem(matchedFeatures[i], mappingContext), projection));
-                        }
-                    }
-
-                    remainingSkip = 0;
+                    await AddMatchesToPageAsync(matchedFeatures).ConfigureAwait(false);
                     continue;
                 }
 
@@ -680,37 +685,7 @@ internal static partial class SearchEndpoints
                         matchedFeatures = FeatureOrdering.Apply(matchedFeatures, unboundOrderBy, target.Resource);
                     }
 
-                    totalMatched += matchedFeatures.Length;
-
-                    if (remainingSkip >= matchedFeatures.Length)
-                    {
-                        remainingSkip -= matchedFeatures.Length;
-                        continue;
-                    }
-
-                    var remaining = pageLimit - allItems.Count;
-                    if (remaining > 0)
-                    {
-                        var matchedCog = await CogForLayerAsync(collectionNumber, cancellationToken);
-                        var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
-                        {
-                            Resource = target.Resource,
-                            Publication = target.Publication,
-                            CollectionId = collectionId,
-                            BaseUrl = baseUrl,
-                            SelectedProperties = projection?.SelectedProperties,
-                            GeometrySrid = Wgs84Srid,
-                            CogArtifact = matchedCog
-                        });
-                        var takeEnd = Math.Min(matchedFeatures.Length, remainingSkip + remaining);
-                        for (var i = remainingSkip; i < takeEnd; i++)
-                        {
-                            allItems.Add(ApplyFieldProjection(
-                                StacMappingService.MapFeatureToItem(matchedFeatures[i], mappingContext), projection));
-                        }
-                    }
-
-                    remainingSkip = 0;
+                    await AddMatchesToPageAsync(matchedFeatures).ConfigureAwait(false);
                     continue;
                 }
 
