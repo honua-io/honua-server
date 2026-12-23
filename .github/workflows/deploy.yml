@@ -133,7 +133,7 @@ jobs:
 
       - name: Configure AWS credentials for ECR
         if: ${{ env.AWS_ECR_REGION != '' }}
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           role-to-assume: arn:aws:iam::585192672263:role/honua-server-gha-ecr-publish
           aws-region: ${{ env.AWS_ECR_REGION }}
@@ -375,7 +375,7 @@ jobs:
             "$SCAN_LOCAL"
 
       - name: Upload Trivy scan results to GitHub Security
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && hashFiles(format('{0}-{1}.sarif', matrix.sarif_output, matrix.arch)) != ''
         with:
           sarif_file: ${{ matrix.sarif_output }}-${{ matrix.arch }}.sarif
@@ -425,7 +425,7 @@ jobs:
 
       - name: Configure AWS credentials for ECR
         if: ${{ env.AWS_ECR_REGION != '' }}
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           role-to-assume: arn:aws:iam::585192672263:role/honua-server-gha-ecr-publish
           aws-region: ${{ env.AWS_ECR_REGION }}

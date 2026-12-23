@@ -17,6 +17,7 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
 from assertions import applies, parameter_combinations  # noqa: E402
+from cases import as_variant  # noqa: E402
 from json_schema import canonical, load_json, schema_errors  # noqa: E402
 
 SCENARIOS = load_json((SUITE_DIR / "scenarios.v1.json").read_text(encoding="utf-8"))
@@ -29,6 +30,12 @@ EXPECTED_IDS = (
 
 def scenario_by_id(scenario_id):
     return next(scenario for scenario in SCENARIOS["scenarios"] if scenario["id"] == scenario_id)
+
+
+def scenarios_and_variants():
+    for scenario in SCENARIOS["scenarios"]:
+        yield scenario
+        yield from (as_variant(scenario, variant) for variant in scenario.get("variants", []))
 
 
 def checks_with_conditions(scenario):
@@ -85,7 +92,7 @@ def undeclared_conditions(scenario):
     declared = {**scenario.get("parameters", {}), "transport": scenario["appliesTo"]["transports"]}
     return [
         (name, value)
-        for entry in (*scenario.get("tierOverrides", []), *scenario.get("exceptions", []))
+        for entry in (*scenario.get("tierOverrides", []), *scenario.get("exceptions", []), *scenario.get("variants", []))
         for name, value in entry["when"].items()
         if canonical(value) not in map(canonical, declared.get(name, []))]
 
@@ -163,7 +170,7 @@ class ScenarioListTests(unittest.TestCase):
         self.assertEqual(["R01 names no_such_layer"], undeclared_layers(broken))
 
     def test_assertions_use_declared_observations_and_parameters(self):
-        for scenario in SCENARIOS["scenarios"]:
+        for scenario in scenarios_and_variants():
             with self.subTest(scenario=scenario["id"]):
                 used = set()
                 for check, condition in checks_with_conditions(scenario):
@@ -175,7 +182,7 @@ class ScenarioListTests(unittest.TestCase):
                 self.assertEqual(set(scenario["observations"]), used)
 
     def test_every_observation_is_constrained_in_every_mode_and_alternative(self):
-        for scenario in SCENARIOS["scenarios"]:
+        for scenario in scenarios_and_variants():
             with self.subTest(scenario=scenario["id"]):
                 self.assertEqual([], unconstrained_observations(scenario))
 
