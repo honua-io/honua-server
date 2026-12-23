@@ -42005,7 +42005,7 @@
             "type": "string",
             "format": "uri",
             "nullable": true,
-            "description": "The earlier address of this service, when it has moved. With overwriteExisting, each feature type then replaces the table filled from that address. The address is not contacted. Without it, a feature type whose table name is held by another address is imported into a table of its own and the result carries a warning."
+            "description": "The earlier address of this service, when it has moved. Requires overwriteExisting=true: each feature type replaces the table filled from that address. The address is not contacted. Without it, a feature type whose table name is held by another address is imported into a table of its own and the result carries a warning."
           },
           "dryRun": {
             "type": "boolean",
@@ -42169,7 +42169,7 @@
           "errorCode": {
             "type": "string",
             "nullable": true,
-            "description": "Stable failure code. IMPORT_TARGET_NOT_OWNED means an unmarked target or staging table was refused without modifying that table."
+            "description": "Stable failure code. IMPORT_TARGET_NOT_OWNED means an unmarked target or staging table was refused without modifying that table. ogc_wfs.target_table_taken means another import filled the table from a different source first; run the import again."
           }
         }
       },

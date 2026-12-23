@@ -145,4 +145,19 @@ public sealed partial class OgcApiFeaturesImportServiceTests
         accepted.Warnings.Should().Contain(warning => warning.Contains("another address", StringComparison.Ordinal));
         afterwards.Success.Should().BeTrue(afterwards.ErrorMessage);
     }
+
+    [UnitTest]
+    public async Task ImportCollectionAsync_TableHoldsAnotherCollection_DoesNotAdviseAcceptingAMove()
+    {
+        using var httpClient = new HttpClient(new StubItemsHandler(_ => FeaturePage(["road.1"])));
+        var sink = new RecordingSink
+        {
+            RecordFailure = OgcApiFeaturesTargetSourceConflictException.ForAnotherCollection("test_schema", "roads"),
+        };
+
+        var result = await CreateService(httpClient, sink).ImportCollectionAsync(NewRequest() with { AcceptMovedSource = true });
+
+        result.ErrorCode.Should().Be(OgcApiFeaturesImportErrorCodes.TargetSourceConflict);
+        result.ErrorMessage.Should().Contain("different collection").And.NotContain("acceptMovedSource");
+    }
 }

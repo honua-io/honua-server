@@ -109,6 +109,13 @@ internal static partial class OgcWfsImportEndpoints
             return;
         }
 
+        if (!string.IsNullOrWhiteSpace(request.MovedFromServiceUrl) && request.OverwriteExisting != true)
+        {
+            await AdminResponseWriter.WriteErrorAsync(
+                context, "movedFromServiceUrl requires overwriteExisting=true, because it replaces the tables filled from that address.", StatusCodes.Status400BadRequest);
+            return;
+        }
+
         var importService = context.RequestServices.GetRequiredService<IOgcWfsImportService>();
 
         OgcWfsImportResult result;

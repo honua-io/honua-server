@@ -411,9 +411,9 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             return Failure(request, ImportTableOwnershipException.CreateSafeMessage($"{schema}.{table}"),
                 ImportTableOwnershipException.Code, stopwatch.Elapsed, target: $"{schema}.{table}", tally: tally, warnings: warnings);
         }
-        catch (OgcApiFeaturesTargetSourceConflictException)
+        catch (OgcApiFeaturesTargetSourceConflictException ex)
         {
-            return Failure(request, OgcApiFeaturesTargetSourceConflictException.CreateSafeMessage($"{schema}.{table}"),
+            return Failure(request, ex.Message,
                 OgcApiFeaturesImportErrorCodes.TargetSourceConflict, stopwatch.Elapsed, target: $"{schema}.{table}", tally: tally, warnings: warnings);
         }
         catch (Exception ex) when (IsSinkFailure(ex))

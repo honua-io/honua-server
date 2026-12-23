@@ -112,7 +112,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var unpublished = FindUnpublishedSourceColumns(request.Table, request.PublishedSourceColumns, request.GeometryColumn);
         var columns = new List<ColumnInfo>();
         var refused = new List<string>();
-        foreach (var name in request.Names.Distinct(StringComparer.OrdinalIgnoreCase))
+        var fieldNames = new HashSet<string>(request.PublicFieldNames, StringComparer.OrdinalIgnoreCase);
+        foreach (var name in request.Names.Distinct(StringComparer.Ordinal))
         {
             var inTable = request.Table.Columns.Any(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase));
             if (inTable && request.PublishedSourceColumns.TryGetValue(name, out var published))
@@ -127,7 +128,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
             var column = unpublished.FirstOrDefault(candidate => candidate.Name == name)
                 ?? unpublished.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (column is null || request.PublicFieldNames.Contains(name))
+            if (column is not null && columns.Contains(column))
+            {
+                continue;
+            }
+
+            if (column is null || !fieldNames.Add(name))
             {
                 refused.Add(name);
             }

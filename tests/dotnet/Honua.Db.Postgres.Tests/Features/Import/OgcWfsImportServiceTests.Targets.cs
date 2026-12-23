@@ -161,6 +161,8 @@ public sealed partial class OgcWfsImportServiceTests
 
         moved.Success.Should().BeTrue(moved.ErrorMessage);
         TableOf(moved, "demo:parcels").Should().NotBe(TableOf(unrelated, "demo:parcels"));
+        moved.FeatureTypes.Single(type => type.SourceName == "demo:parcels").Warnings.Should().Contain(
+            warning => warning.StartsWith("No table is recorded", StringComparison.Ordinal));
         (await ReadCityRowsAsync(schema.Name, TableOf(unrelated, "demo:parcels"))).Should().ContainSingle().Which.Name.Should().Be("unrelated");
     }
 

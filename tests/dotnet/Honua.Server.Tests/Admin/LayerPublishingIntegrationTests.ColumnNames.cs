@@ -107,7 +107,7 @@ public sealed partial class LayerPublishingIntegrationTests
         using var accepted = await _client.PostAsync(syncPath, publishedColumn);
         accepted.StatusCode.Should().Be(HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
 
-        using var otherColumn = JsonBody("""{"addFields":["NAME"]}""");
+        using var otherColumn = JsonBody("""{"addFields":["name","NAME"]}""");
         using var refused = await _client.PostAsync(syncPath, otherColumn);
         var body = await refused.Content.ReadAsStringAsync();
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);

@@ -36,26 +36,31 @@ internal sealed class WfsTargetTables(Uri serviceUri, IReadOnlyDictionary<string
         var sourceKey = SourceKeyAt(serviceUri, featureType);
         var signature = OgcApiFeaturesSourceScope.Encode(sourceKey, FeatureTypeScope);
         var own = recorded.FirstOrDefault(scope => scope.Signature == signature);
-        if (FindMovedTable(featureType, recorded) is { } moved && moved != own)
+        var moved = FindMovedTable(featureType, recorded);
+        if (moved is not null && moved != own)
         {
             return Target(moved.Table) with { Warning = DescribeMove(moved, own) };
         }
 
+        var unmatchedMove = FormerServiceUri is not null && moved is null
+            ? "No table is recorded for this feature type at the earlier service address."
+            : null;
         if (own is not null)
         {
-            return Target(own.Table);
+            return Target(own.Table) with { Warning = unmatchedMove };
         }
 
         var name = DefaultName(featureType);
         if (recorded.All(scope => scope.Table != name))
         {
-            return Target(name);
+            return Target(name) with { Warning = unmatchedMove };
         }
 
         var separate = WfsTargetTableNames.Qualify(name, sourceKey);
         return Target(separate) with
         {
-            Warning = $"Table '{name}' holds a feature type from another source, so this one is imported into '{separate}'. If the same service "
+            Warning = (unmatchedMove is null ? string.Empty : $"{unmatchedMove} ")
+                + $"Table '{name}' holds a feature type from another source, so this one is imported into '{separate}'. If the same service "
                 + "moved to a new address, import again with movedFromServiceUrl set to its earlier address and overwriteExisting=true.",
         };
 
