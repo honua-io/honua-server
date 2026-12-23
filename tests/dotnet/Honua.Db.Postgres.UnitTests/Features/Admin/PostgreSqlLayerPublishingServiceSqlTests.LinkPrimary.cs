@@ -89,6 +89,23 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
+    public void BuildLinkedLayerMetadataV2Graph_ExistingLayerNamesNoStorage_KeepsItsFilterAndPrimaryRole()
+    {
+        var filter = new MetadataV2PermanentFilter { Expression = "zone = 'R1'", Language = "geoservices-sql" };
+        var graph = CreateLinkPrimaryGraph(MetadataV2LayerType.EsriFeatureLayer);
+        graph = graph with
+        {
+            Publications = graph.Publications
+                .Select(p => p with { StorageBindingId = null, PermanentFilter = filter }).ToArray(),
+        };
+
+        var linked = LinkedPublication(LinkIntoService(graph, "alpha"), "alpha");
+
+        linked.PermanentFilter.Should().Be(filter);
+        linked.IsPrimary.Should().BeTrue();
+    }
+
+    [UnitTest]
     public void BuildLinkedLayerMetadataV2Graph_PrimaryOtherProtocolInSameService_LinksAsSecondary()
     {
         var graph = CreateLinkPrimaryGraph(MetadataV2LayerType.OgcCollection);

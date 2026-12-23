@@ -563,10 +563,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             service = service with { ConnectionId = scopeConnectionId.ToString("D") };
         }
+        var bindingLookup = PublicationBindingLookup.For(graph);
         var existingFeaturePublication = graph.Publications.FirstOrDefault(publication =>
             string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal) &&
             string.Equals(publication.ResourceId, resource.Metadata.Id, StringComparison.Ordinal) &&
-            string.Equals(publication.StorageBindingId, binding.Metadata.Id, StringComparison.Ordinal) &&
+            string.Equals(bindingLookup.Resolve(publication), binding.Metadata.Id, StringComparison.Ordinal) &&
             publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer);
         MetadataV2Layer featurePublication;
         if (existingFeaturePublication is not null)
@@ -607,7 +608,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .Distinct(StringComparer.Ordinal)
                 .ToArray()
         };
-        var bindingLookup = PublicationBindingLookup.For(graph);
         var targetServiceId = service.Metadata.Id;
         var bindingId = binding.Metadata.Id;
         var publications = UpsertPublication(
