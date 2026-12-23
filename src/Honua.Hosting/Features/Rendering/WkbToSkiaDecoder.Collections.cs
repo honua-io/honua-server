@@ -126,28 +126,19 @@ internal ref partial struct WkbToSkiaDecoder
                 state.Points.Add(_transform(x, y));
                 return;
             case WkbLineString:
-                AppendLineStringToPath(state.CombinedPath, header.Dimensions);
-                state.IsPoint = false;
+                AppendLineStringChild(state, header);
                 return;
             case WkbPolygon:
-                if (AppendPolygonToPath(state.CombinedPath, header.Dimensions))
-                {
-                    state.IsPolygon = true;
-                }
-
-                state.IsPoint = false;
+                AppendPolygonChild(state, header);
                 return;
             case WkbMultiPoint:
                 AppendMultiPointToList(state.Points, ReadElementCount(), depth + 1);
                 return;
             case WkbMultiLineString:
-                AppendMultiLineStringChildren(state.CombinedPath, depth + 1);
-                state.IsPoint = false;
+                AppendMultiLineStringChild(state, depth + 1);
                 return;
             case WkbMultiPolygon:
-                AppendMultiPolygonChildren(state.CombinedPath, depth + 1);
-                state.IsPolygon = true;
-                state.IsPoint = false;
+                AppendMultiPolygonChild(state, depth + 1);
                 return;
             default:
                 MergeFallbackChild(state, header, depth + 1);
@@ -155,29 +146,70 @@ internal ref partial struct WkbToSkiaDecoder
         }
     }
 
+    private void AppendLineStringChild(CollectionAccumulator state, WkbGeometryHeader header)
+    {
+        var pointsBefore = state.CombinedPath.PointCount;
+        AppendLineStringToPath(state.CombinedPath, header.Dimensions);
+        if (state.CombinedPath.PointCount > pointsBefore)
+        {
+            state.IsPoint = false;
+        }
+    }
+
+    private void AppendPolygonChild(CollectionAccumulator state, WkbGeometryHeader header)
+    {
+        var pointsBefore = state.CombinedPath.PointCount;
+        if (AppendPolygonToPath(state.CombinedPath, header.Dimensions)
+            && state.CombinedPath.PointCount > pointsBefore)
+        {
+            state.IsPolygon = true;
+            state.IsPoint = false;
+        }
+    }
+
+    private void AppendMultiLineStringChild(CollectionAccumulator state, int depth)
+    {
+        var pointsBefore = state.CombinedPath.PointCount;
+        AppendMultiLineStringChildren(state.CombinedPath, depth);
+        if (state.CombinedPath.PointCount > pointsBefore)
+        {
+            state.IsPoint = false;
+        }
+    }
+
+    private void AppendMultiPolygonChild(CollectionAccumulator state, int depth)
+    {
+        var pointsBefore = state.CombinedPath.PointCount;
+        AppendMultiPolygonChildren(state.CombinedPath, depth);
+        if (state.CombinedPath.PointCount > pointsBefore)
+        {
+            state.IsPolygon = true;
+            state.IsPoint = false;
+        }
+    }
+
     private void MergeFallbackChild(CollectionAccumulator state, WkbGeometryHeader header, int depth)
     {
         var result = ReadGeometryBody(header, depth);
         using var resultPath = result.Path;
-        if (resultPath != null)
+        if (resultPath is { PointCount: > 0 })
         {
             state.CombinedPath.AddPath(resultPath);
             state.IsPoint = false;
         }
 
-        if (result.Points != null)
+        if (result.Points is { Length: > 0 })
         {
             state.Points.AddRange(result.Points);
+            if (!result.IsPoint)
+            {
+                state.IsPoint = false;
+            }
         }
 
-        if (result.IsPolygon)
+        if (result.IsPolygon && resultPath is { PointCount: > 0 })
         {
             state.IsPolygon = true;
-        }
-
-        if (!result.IsPoint)
-        {
-            state.IsPoint = false;
         }
     }
 
