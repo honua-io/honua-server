@@ -285,8 +285,7 @@
                 "equals",
                 "atLeast",
                 "atMost",
-                "lessThan",
-                "growsAbove"
+                "lessThan"
               ]
             },
             "expected": {
@@ -332,6 +331,62 @@
             "operator",
             "expected",
             "tolerance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "actual": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operator": {
+              "const": "backsOff"
+            },
+            "expected": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "object",
+                  "properties": {
+                    "lower": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "upper": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "required": [
+                    "lower",
+                    "upper"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "actual",
+            "operator",
+            "expected"
           ],
           "additionalProperties": false
         }

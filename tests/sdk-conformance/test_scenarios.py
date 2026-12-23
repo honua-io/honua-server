@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 import hashlib
 from itertools import product
-import json
+import math
 from pathlib import Path
 import sys
 import unittest
@@ -17,10 +17,10 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
 from assertions import OPERATORS, applies, failures, parameter_combinations  # noqa: E402
-from json_schema import canonical, schema_errors  # noqa: E402
+from json_schema import canonical, load_json, schema_errors  # noqa: E402
 
-SCENARIOS = json.loads((SUITE_DIR / "scenarios.v1.json").read_text(encoding="utf-8"))
-SCHEMA = json.loads((SUITE_DIR / "scenarios.schema.json").read_text(encoding="utf-8"))
+SCENARIOS = load_json((SUITE_DIR / "scenarios.v1.json").read_text(encoding="utf-8"))
+SCHEMA = load_json((SUITE_DIR / "scenarios.schema.json").read_text(encoding="utf-8"))
 EXPECTED_IDS = (
     [f"R{number:02}" for number in range(1, 18)]
     + [f"U{number:02}" for number in range(1, 4)]
@@ -47,11 +47,31 @@ def checks_with_conditions(scenario):
                 yield check, condition
 
 
-def is_constraint(check, constrained):
-    """Whether the check ties its observation to something this run cannot choose freely."""
-    if "observation" in check["expected"]:
-        return check["expected"]["observation"] in constrained
-    return not (check["operator"] == "atLeast" and check["expected"].get("value", 1) <= 0)
+def bounds_set_by(check, constrained):
+    """The sides, lower and upper, on which the check ties its observation to something the run cannot choose."""
+    (source, reference), = check["expected"].items()
+    if source == "observation" and reference not in constrained:
+        return set()
+    if check["operator"] == "atLeast":
+        return {"lower"} if source == "value" and reference > 0 else set()
+    if check["operator"] in ("atMost", "lessThan"):
+        return {"upper"}
+    if check["operator"] == "backsOff" and not (reference["lower"] and reference["upper"]):
+        return set()
+    return {"lower", "upper"}
+
+
+def bounded_on_both_sides(checks):
+    """The observations these checks hold together, following references from one observation to another."""
+    constrained = set()
+    while True:
+        sides = {}
+        for check in checks:
+            sides.setdefault(check["actual"], set()).update(bounds_set_by(check, constrained))
+        bounded = {name for name, found in sides.items() if found == {"lower", "upper"}}
+        if bounded == constrained:
+            return constrained
+        constrained = bounded
 
 
 def unconstrained_observations(scenario):
@@ -63,9 +83,7 @@ def unconstrained_observations(scenario):
             checks = [
                 check for assertion, index in zip(applicable, choice)
                 for check in assertion.get("anyOf", [[assertion]])[index]]
-            constrained = set()
-            while newly := {check["actual"] for check in checks if is_constraint(check, constrained)} - constrained:
-                constrained |= newly
+            constrained = bounded_on_both_sides(checks)
             found += [(name, parameters, choice) for name in scenario["observations"] if name not in constrained]
     return found
 
@@ -147,10 +165,26 @@ class ScenarioListTests(unittest.TestCase):
         self.assertEqual({"largeDrawnCount", "loadedRowCount"}, without(
             "U02", lambda check, _: check["actual"] == "loadedRowCount" and check["operator"] != "equals"))
 
-    def test_a_lower_bound_of_zero_or_a_free_observation_constrains_nothing(self):
-        self.assertFalse(is_constraint({"operator": "atLeast", "expected": {"value": 0}}, set()))
-        self.assertFalse(is_constraint({"operator": "equals", "expected": {"observation": "free"}}, set()))
-        self.assertTrue(is_constraint({"operator": "equals", "expected": {"observation": "bound"}}, {"bound"}))
+    def test_a_one_sided_bound_leaves_an_observation_unconstrained(self):
+        lower = {"actual": "x", "operator": "atLeast", "expected": {"value": 1}}
+        upper = {"actual": "x", "operator": "atMost", "expected": {"key": "layers.points_50k.count"}}
+        below = {"actual": "x", "operator": "lessThan", "expected": {"value": 1000}}
+        for checks in ([lower], [upper], [below], [upper, below],
+                       [{**lower, "expected": {"value": 0}}, upper],
+                       [{**lower, "expected": {"key": "layers.points_50k.count"}}, upper],
+                       [{"actual": "x", "operator": "equals", "expected": {"observation": "free"}}],
+                       [{"actual": "x", "operator": "backsOff", "expected": {"value": {"lower": [], "upper": []}}}]):
+            with self.subTest(checks):
+                self.assertEqual(set(), bounded_on_both_sides(checks))
+        tied = {"actual": "y", "operator": "equals", "expected": {"observation": "x"}}
+        self.assertEqual({"x", "y"}, bounded_on_both_sides([tied, lower, upper]))
+
+    def test_an_exact_count_turned_into_a_bound_is_reported(self):
+        for operator in ("atMost", "lessThan", "atLeast"):
+            with self.subTest(operator):
+                broken = copy.deepcopy(scenario_by_id("R01"))
+                next(a for a in broken["assertions"] if a["actual"] == "rowCount")["operator"] = operator
+                self.assertEqual({"rowCount"}, {name for name, _, _ in unconstrained_observations(broken)})
 
     def test_tier_overrides_use_declared_parameters_and_transports(self):
         for scenario in SCENARIOS["scenarios"]:
@@ -169,6 +203,10 @@ class ScenarioListTests(unittest.TestCase):
         def first_expected(document):
             return document["scenarios"][0]["assertions"][0]["expected"]
 
+        def check_with(document, scenario_id, operator):
+            scenario = next(item for item in document["scenarios"] if item["id"] == scenario_id)
+            return next(check for check, _ in checks_with_conditions(scenario) if check["operator"] == operator)
+
         invalid = {
             "duplicate layer id": duplicate("layers", "id"),
             "duplicate layer name": duplicate("layers", "name"),
@@ -182,6 +220,14 @@ class ScenarioListTests(unittest.TestCase):
             "version with a trailing line feed": lambda document: document.update(version="1.0.0\n"),
             "scenario id with a trailing line feed": lambda document: document["scenarios"][0].update(id="R01\n"),
             "scenarios that are not objects": lambda document: document["scenarios"].extend([42, "id"]),
+            "infinite tolerance": lambda document: check_with(document, "R07", "within").update(tolerance=math.inf),
+            "boolean tolerance": lambda document: check_with(document, "R07", "within").update(tolerance=True),
+            "infinite literal": lambda document: check_with(document, "W10", "atMost").update(expected={"value": math.inf}),
+            "empty backoff list": lambda document: check_with(document, "W10", "backsOff").update(expected={"value": []}),
+            "text for backoff": lambda document: check_with(document, "W10", "backsOff").update(expected={"value": "nope"}),
+            "empty backoff bounds": lambda document: check_with(document, "W10", "backsOff")["expected"]["value"].update(lower=[]),
+            "infinite backoff bound": lambda document: check_with(
+                document, "W10", "backsOff")["expected"]["value"].update(upper=[math.inf] * 6),
             "condition inside an alternative": lambda document: next(
                 assertion for assertion in document["scenarios"][2]["assertions"] if "anyOf" in assertion
             )["anyOf"][0][0].update(when={"mode": "default"}),
@@ -204,12 +250,25 @@ class ScenarioListTests(unittest.TestCase):
         self.assertEqual([], list(schema_errors("$", {"pattern": "^[$]$"})))
         self.assertTrue(list(schema_errors("$\n", {"pattern": "^[$]$"})))
 
-    def test_reconnect_lower_bounds_never_fall(self):
-        bounds = [
-            check["expected"]["value"] for scenario in SCENARIOS["scenarios"]
-            for check, _ in checks_with_conditions(scenario) if check["operator"] == "growsAbove"]
-        self.assertEqual([sorted(values) for values in bounds], bounds)
-        self.assertGreater(len(bounds), 0)
+    def test_backoff_bounds_pair_up_and_the_lower_ones_never_fall(self):
+        checks = {scenario["id"]: check for scenario in SCENARIOS["scenarios"]
+                  for check, _ in checks_with_conditions(scenario) if check["operator"] == "backsOff"}
+        self.assertEqual({"W10"}, checks.keys())
+        bounds = checks["W10"]["expected"]["value"]
+        self.assertEqual(sorted(bounds["lower"]), bounds["lower"])
+        attempts = next(check["expected"]["value"] for check, _ in checks_with_conditions(scenario_by_id("W10"))
+                        if check["actual"] == "reconnectAttemptCount")
+        self.assertEqual([attempts] * 2, [len(bounds["lower"]), len(bounds["upper"])])
+
+    def test_non_finite_numbers_are_not_json(self):
+        for text in ("Infinity", "-Infinity", "NaN", "1e999", "[-1e999]"):
+            with self.subTest(text), self.assertRaises(ValueError):
+                load_json(text)
+        self.assertEqual([1, 2.5], load_json("[1, 2.5]"))
+        for value in (math.inf, -math.inf, math.nan):
+            with self.subTest(value):
+                self.assertTrue(list(schema_errors(value, {"type": "number"})))
+                self.assertTrue(list(schema_errors({"value": [value]}, {})))
 
     def test_attachment_literals_match_the_payload_the_steps_describe(self):
         payload = b"0123456789abcdef" * 16384
@@ -254,8 +313,11 @@ class AlternativeOutcomeTests(unittest.TestCase):
                     "settledCount": 6, "settledAmountSum": 60, "failedLoadState": "error"}
         self.assert_outcomes("U01", {}, complete, [
             ("saysPartial", True), ("shownCount", 0), ("shownAmountSum", 0), ("lateResponseCount", 0),
-            ("settledCount", 5), ("settledAmountSum", 0), ("failedLoadState", "empty"), ("loadedRowCount", 50251),
-            ("loadedAmountSum", 901)])
+            ("settledCount", 5), ("settledAmountSum", 0), ("failedLoadState", "empty"), ("lateResponseCount", 999999),
+            ("loadedRowCount", 0), ("loadedRowCount", -50), ("loadedRowCount", 50251), ("loadedAmountSum", 0),
+            ("loadedAmountSum", -999), ("loadedAmountSum", 901)])
+        self.assertTrue(failures(
+            scenario_by_id("U01"), {}, {**complete, "loadedRowCount": 0, "loadedAmountSum": 0}, ANSWER_KEY))
         partial = {**complete, "saysPartial": True, "shownCount": 1000, "loadedRowCount": 1000,
                    "shownAmountSum": 20, "loadedAmountSum": 20}
         self.assert_outcomes("U01", {}, partial, [("saysPartial", False), ("shownCount", 0), ("shownAmountSum", 0)])
@@ -267,26 +329,33 @@ class AlternativeOutcomeTests(unittest.TestCase):
     def test_map_features(self):
         complete = {"defaultDrawnCount": 600, "saysPartial": False, "largeDrawnCount": 50250, "loadedRowCount": 50250,
                     "filteredViewIdsSha256": "view", "viewKept": True, "sliderSteps": 1, "errorEventCount": 1}
-        self.assert_outcomes("U02", {}, complete, [("largeDrawnCount", 0), ("saysPartial", True), ("loadedRowCount", 1000)])
+        self.assert_outcomes("U02", {}, complete, [("largeDrawnCount", 0), ("saysPartial", True), ("loadedRowCount", 1000),
+                                                   ("errorEventCount", 999999), ("errorEventCount", 0)])
         partial = {**complete, "saysPartial": True, "largeDrawnCount": 1000, "loadedRowCount": 1000}
         self.assert_outcomes("U02", {}, partial, [("largeDrawnCount", 0), ("saysPartial", False)])
         self.assertTrue(failures(scenario_by_id("U02"), {}, {**partial, "largeDrawnCount": 0, "loadedRowCount": 0}, ANSWER_KEY))
 
     def test_live_updates(self):
         complete = {"distinctChangeCount": 100, "unknownChangeCount": 0, "changesAfterReconnectCount": 10,
-                    "gapNoticeCount": 0, "reconnectAttemptCount": 6, "reconnectDelays": [0.5, 0.9, 0.8, 1.7, 1.6]}
+                    "gapNoticeCount": 0, "reconnectAttemptCount": 6, "reconnectDelays": [0, 0.5, 0.9, 0.8, 1.7, 1.6]}
         self.assert_outcomes("W10", {}, complete, [
-            ("distinctChangeCount", 99), ("distinctChangeCount", True), ("unknownChangeCount", 1), ("changesAfterReconnectCount", 0),
-            ("reconnectAttemptCount", 5), ("reconnectDelays", [0.5, 0.9]), ("reconnectDelays", []),
-            ("reconnectDelays", [2, 2, 2, 2, 2]), ("reconnectDelays", [0.1, 0.1, 0.1, 0.1, 0.2])])
-        self.assert_outcomes("W10", {}, {**complete, "gapNoticeCount": 1, "distinctChangeCount": 40}, [
-            ("distinctChangeCount", 0), ("distinctChangeCount", 39), ("gapNoticeCount", 0)])
+            ("distinctChangeCount", 99), ("distinctChangeCount", True), ("unknownChangeCount", 1),
+            ("changesAfterReconnectCount", 0), ("reconnectAttemptCount", 5), ("reconnectAttemptCount", 100),
+            ("reconnectDelays", [0, 0.5, 0.9]), ("reconnectDelays", []), ("reconnectDelays", [2] * 6),
+            ("reconnectDelays", [100.0, 0.2, 0.4, 0.8, 100.0001]), ("reconnectDelays", [1.6, 0.2, 0.4, 0.8, 1.61]),
+            ("reconnectDelays", [0, 100.0, 0.2, 0.4, 0.8, 100.0001]), ("reconnectDelays", [0, 1.6, 0.2, 0.4, 0.8, 1.61]),
+            ("reconnectDelays", [0, 0.5, 0.9, 0.8, 1.7, 1.6, 0])])
+        gap = {**complete, "gapNoticeCount": 1, "distinctChangeCount": 40}
+        self.assert_outcomes("W10", {}, gap, [
+            ("distinctChangeCount", 0), ("distinctChangeCount", 39), ("distinctChangeCount", 101),
+            ("distinctChangeCount", 999999), ("gapNoticeCount", 0), ("gapNoticeCount", 999999)])
 
     def test_second_origin(self):
         followed = {"firstOriginCredentialCount": 1, "secondOriginRequestCount": 1, "refusedWithTypedError": False,
                     "credentialCount": 0}
         self.assert_outcomes("R13", {}, followed, [
-            ("firstOriginCredentialCount", 0), ("firstOriginCredentialCount", True), ("secondOriginRequestCount", 0),
+            ("firstOriginCredentialCount", 0), ("firstOriginCredentialCount", True), ("firstOriginCredentialCount", 1000),
+            ("secondOriginRequestCount", 0), ("secondOriginRequestCount", 1000),
             ("refusedWithTypedError", True), ("credentialCount", 1)])
         refused = {**followed, "secondOriginRequestCount": 0, "refusedWithTypedError": True}
         self.assert_outcomes("R13", {}, refused, [("secondOriginRequestCount", 1), ("refusedWithTypedError", False)])
@@ -295,11 +364,29 @@ class AlternativeOutcomeTests(unittest.TestCase):
         reported = {"newRowCount": 1, "requestCount": 1, "distinctKeyCount": 0, "outcome": "unknown"}
         self.assert_outcomes("W02", {"key": "absent"}, reported, [
             ("newRowCount", 2), ("requestCount", 2), ("distinctKeyCount", 1), ("outcome", "applied")])
+        retried = {"newRowCount": 1, "requestCount": 2, "distinctKeyCount": 1, "outcome": "applied"}
+        self.assert_outcomes("W02", {"key": "supplied"}, retried, [
+            ("requestCount", 1), ("requestCount", 1000), ("requestCount", 2.5)])
+
+    def test_repeated_work_has_a_limit(self):
+        synchronized = {"localReadCount": 120, "olderValueCount": 0, "pendingAtCompletion": 0, "serverEditedCount": 60}
+        self.assert_outcomes("W06", {}, synchronized, [("localReadCount", 119), ("localReadCount", 999999)])
+        recovered = {"serverEditedCount": 10, "appliedEditCount": 10, "unreportedFailureCount": 0, "backgroundRunCount": 1}
+        self.assert_outcomes("W07", {}, recovered, [("backgroundRunCount", 0), ("backgroundRunCount", 999999)])
+
+    def test_a_missing_or_mistyped_observation_fails(self):
+        reported = {"newRowCount": 1, "requestCount": 1, "distinctKeyCount": 0, "outcome": "unknown"}
+        for name in reported:
+            for damaged in ({key: value for key, value in reported.items() if key != name},
+                            {**reported, name: None}, {**reported, name: math.inf}, {**reported, name: [reported[name]]}):
+                with self.subTest(name, damaged=damaged):
+                    self.assertTrue(failures(scenario_by_id("W02"), {"key": "absent"}, damaged, ANSWER_KEY))
 
 
 class OperatorTests(unittest.TestCase):
     SQUARE = [[0, 0], [1, 0], [1, 1], [0, 1]]
-    BOUNDS = [0.1, 0.2, 0.4]
+    BOUNDS = {"lower": [0, 0.1, 0.2, 0.4], "upper": [60, 60, 60, 60]}
+    MALFORMED = (None, "nope", [], {}, [[], []], [[0]] * 4, [None] * 4, ["1"] * 4, [math.inf] * 4, math.nan)
 
     def assert_operator(self, operator, expected, tolerance=None, accepted=(), refused=()):
         for wanted, values in ((True, accepted), (False, refused)):
@@ -308,10 +395,14 @@ class OperatorTests(unittest.TestCase):
                     self.assertIs(wanted, OPERATORS[operator](actual, expected, tolerance))
 
     def test_numeric_operators_refuse_booleans(self):
-        self.assert_operator("atLeast", 1, accepted=(1, 2.5), refused=(0, True, None))
-        self.assert_operator("atMost", 1, accepted=(1, -2), refused=(2, False, None))
-        self.assert_operator("lessThan", 1000, accepted=(999,), refused=(1000, False))
-        self.assert_operator("within", 1, 0.5, accepted=(1.5, 0.5), refused=(1.6, True))
+        self.assert_operator("atLeast", 1, accepted=(1, 2.5), refused=(0, True, math.inf, math.nan, *self.MALFORMED))
+        self.assert_operator("atMost", 1, accepted=(1, -2), refused=(2, False, -math.inf, *self.MALFORMED))
+        self.assert_operator("lessThan", 1000, accepted=(999,), refused=(1000, False, -math.inf))
+        self.assert_operator("within", 1, 0.5, accepted=(1.5, 0.5), refused=(1.6, True, 10 ** 400, *self.MALFORMED))
+        self.assert_operator("within", 1.5, 0.5, refused=(10 ** 400,))
+        for tolerance in (True, None, math.inf, math.nan):
+            self.assert_operator("within", 1, tolerance, refused=(1,))
+            self.assert_operator("verticesWithin", self.SQUARE, tolerance, refused=(self.SQUARE,))
         self.assert_operator("atLeast", True, refused=(1,))
 
     def test_vertices_match_along_the_ring(self):
@@ -319,13 +410,22 @@ class OperatorTests(unittest.TestCase):
             self.SQUARE, self.SQUARE[2:] + self.SQUARE[:2], self.SQUARE[::-1], [[0.005, 0]] + self.SQUARE[1:],
         ), refused=(
             [[0, 0], [1, 1], [0, 1], [1, 0]], self.SQUARE[:3], self.SQUARE + self.SQUARE[:1], [],
-            [[0.02, 0]] + self.SQUARE[1:], [[False, 0]] + self.SQUARE[1:]))
+            [[0.02, 0]] + self.SQUARE[1:], [[False, 0]] + self.SQUARE[1:], [[math.inf, 0]] + self.SQUARE[1:],
+            42, [1, 2, 3, 4], *self.MALFORMED))
+        self.assert_operator("verticesWithin", [[], []], 0.01, refused=([[], []],))
 
     def test_delays_back_off_with_jitter(self):
-        self.assert_operator("growsAbove", self.BOUNDS, accepted=(
-            [0.1, 0.2, 0.4], [0.3, 0.2, 0.5], [0.1, 0.2, 0.7, 0.4],
+        self.assert_operator("backsOff", self.BOUNDS, accepted=(
+            [0, 0.1, 0.2, 0.4], [0.2, 0.3, 0.2, 0.5], [0, 30, 45, 40],
         ), refused=(
-            [0.1, 0.2], [0.1, 0.1, 0.5], [0.5, 0.5, 0.5], [0.1, 0.2, 0.4, 0.3], [0.1, 0.2, 0.4, 0], [0.1, 0.2, True], []))
+            [0, 0.1, 0.2], [0, 0.1, 0.2, 0.4, 0.8], [0, 0.1, 0.1, 0.5], [0.5] * 4, [0, 0.9, 0.4, 0.8], [0, 1, 2, 61],
+            [0.3, 0.3, 0.3, 0.5], [0, 0.1, 0.2, True], [0, 0.1, 0.2, math.inf], 42, *self.MALFORMED))
+        for bounds in (42, *self.MALFORMED, {"lower": [0], "upper": []}, {"lower": [], "upper": []}, {"lower": [0, 0]}):
+            self.assert_operator("backsOff", bounds, refused=([0, 0.1], [0], []))
+
+    def test_equality_refuses_what_json_cannot_represent(self):
+        for value in (math.inf, math.nan, {1: 2}, {1, 2}, [math.nan]):
+            self.assert_operator("equals", value, refused=(value,))
 
     def test_conditions_do_not_confuse_booleans_with_numbers(self):
         self.assertFalse(applies({"when": {"limit": 1}}, {"limit": True}))

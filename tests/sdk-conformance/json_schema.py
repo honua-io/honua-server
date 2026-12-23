@@ -5,23 +5,51 @@
 
 A keyword this module does not implement is an error, so the schema cannot promise a check that
 never runs. In a pattern, $ is the end of the text, as in ECMAScript. The extension keyword x-uniqueBy lists members whose values must differ between the
-items of an array, which standard JSON Schema cannot express.
+items of an array, which standard JSON Schema cannot express. JSON has no infinite or not-a-number
+values, so a document that holds one is loaded as an error and never validates.
 """
 
 from __future__ import annotations
 
+import json
+import math
 import re
 from typing import Any, Iterator
 
 PATTERN_TOKEN = re.compile(r"\\.|\[(?:\\.|[^\]\\])*\]|\$", re.DOTALL)
 ANNOTATIONS = {"$schema", "$defs", "title", "description"}
+
+
+def is_number(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) or isinstance(value, float) and math.isfinite(value)
+
+
+def is_json(value: Any) -> bool:
+    if isinstance(value, dict):
+        return all(isinstance(name, str) and is_json(member) for name, member in value.items())
+    if isinstance(value, list):
+        return all(is_json(item) for item in value)
+    return value is None or isinstance(value, (bool, str)) or is_number(value)
+
+
+def load_json(text: str) -> Any:
+    """Parse JSON, refusing the constants and overflowing numbers Python turns into non-finite values."""
+    def finite(literal: str) -> float:
+        number = float(literal)
+        if not math.isfinite(number):
+            raise ValueError(f"{literal} is not a finite JSON number")
+        return number
+
+    return json.loads(text, parse_constant=finite, parse_float=finite)
+
+
 TYPES = {
     "object": lambda value: isinstance(value, dict),
     "array": lambda value: isinstance(value, list),
     "string": lambda value: isinstance(value, str),
     "boolean": lambda value: isinstance(value, bool),
     "integer": lambda value: isinstance(value, int) and not isinstance(value, bool),
-    "number": lambda value: isinstance(value, (int, float)) and not isinstance(value, bool),
+    "number": is_number,
 }
 
 
@@ -46,6 +74,7 @@ def matches(pattern: str, text: str) -> bool:
 
 SIMPLE_KEYWORDS = {
     "enum": lambda value, allowed: canonical(value) in {canonical(item) for item in allowed},
+    "const": lambda value, constant: canonical(value) == canonical(constant),
     "pattern": lambda value, pattern: not isinstance(value, str) or matches(pattern, value),
     "minLength": lambda value, length: not isinstance(value, str) or len(value) >= length,
     "minItems": lambda value, length: not isinstance(value, list) or len(value) >= length,
@@ -59,7 +88,11 @@ SIMPLE_KEYWORDS = {
 
 
 def schema_errors(value: Any, schema: dict[str, Any], root: dict[str, Any] | None = None, path: str = "$") -> Iterator[str]:
-    root = root if root is not None else schema
+    if root is None:
+        root = schema
+        if not is_json(value):
+            yield f"{path} holds a value that JSON cannot represent"
+            return
     for keyword, argument in schema.items():
         if keyword in ANNOTATIONS:
             continue

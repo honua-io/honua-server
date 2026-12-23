@@ -5,10 +5,11 @@
 
 from __future__ import annotations
 
-from itertools import product
+from fractions import Fraction
+from itertools import combinations, product
 from typing import Any, Callable, Iterator
 
-from json_schema import canonical
+from json_schema import TYPES, canonical, is_json, is_number
 
 
 def resolve_key(answer_key: dict[str, Any], dotted_key: str) -> Any:
@@ -29,52 +30,75 @@ def parameter_combinations(scenario: dict[str, Any]) -> Iterator[dict[str, Any]]
         yield dict(zip(parameters, values))
 
 
-def is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
 def numeric(compare: Callable[..., bool]) -> Callable[..., bool]:
-    """The comparison, false when either side is not a number. A boolean is not a number."""
+    """The comparison, false when either side is not a finite number. A boolean is not a number."""
     return lambda actual, expected, tolerance: (
         is_number(actual) and is_number(expected) and compare(actual, expected, tolerance))
 
 
-def grows_above(delays: list[float], lower_bounds: list[float]) -> bool:
-    """Whether delays back off while each one may carry random jitter.
+def is_within(actual: Any, expected: Any, tolerance: Any) -> bool:
+    """The exact difference is compared, so integers of any size are safe."""
+    return (all(is_number(number) for number in (actual, expected, tolerance))
+            and abs(Fraction(actual) - Fraction(expected)) <= Fraction(tolerance))
 
-    Only the lower bounds must rise, so a delay may be shorter than the one before it. The delay at
-    the last bound must exceed the first delay, and every later delay stays at or above that bound.
+
+def is_number_list(value: Any) -> bool:
+    return isinstance(value, list) and all(is_number(number) for number in value)
+
+
+def is_vertex_list(value: Any) -> bool:
+    return isinstance(value, list) and all(is_number_list(vertex) and len(vertex) == 2 for vertex in value)
+
+
+def backs_off(delays: Any, bounds: Any) -> bool:
+    """Whether the delays back off while each one may carry random jitter.
+
+    There is one delay for each pair of bounds and it lies between them. A delay may be shorter than
+    an earlier one, but by no more than half, and the last is at least twice the first.
     """
-    if len(delays) < len(lower_bounds) or not all(is_number(delay) for delay in delays):
+    if not isinstance(bounds, dict):
         return False
-    bounds = lower_bounds + lower_bounds[-1:] * (len(delays) - len(lower_bounds))
-    return (all(delay >= bound for delay, bound in zip(delays, bounds))
-            and delays[len(lower_bounds) - 1] > delays[0])
+    lower, upper = bounds.get("lower"), bounds.get("upper")
+    if not all(is_number_list(numbers) and numbers for numbers in (delays, lower, upper)):
+        return False
+    return (len(delays) == len(lower) == len(upper)
+            and all(low <= delay <= high for low, delay, high in zip(lower, delays, upper))
+            and all(2 * later >= earlier for earlier, later in combinations(delays, 2))
+            and delays[-1] >= 2 * delays[0])
 
 
-def vertices_match(actual: list[list[float]], expected: list[list[float]], tolerance: float) -> bool:
+def vertices_match(actual: Any, expected: Any, tolerance: Any) -> bool:
     """Whether both lists walk the same ring, from any start point and in either direction."""
-    if len(actual) != len(expected) or not all(is_number(number) for vertex in actual for number in vertex):
+    if not is_vertex_list(actual) or not is_vertex_list(expected) or len(actual) != len(expected):
         return False
 
     def same_walk(walk: list[list[float]]) -> bool:
         return all(
-            len(vertex) == len(target) and all(abs(a - b) <= tolerance for a, b in zip(vertex, target))
-            for vertex, target in zip(walk, expected))
+            is_within(a, b, tolerance) for vertex, target in zip(walk, expected) for a, b in zip(vertex, target))
 
     return any(
         same_walk(direction[start:] + direction[:start])
         for direction in (actual, actual[::-1]) for start in range(len(actual)))
 
 
+OBSERVATION_TYPES = {
+    **{name: TYPES[name] for name in ("boolean", "integer", "number", "string")},
+    "json": is_json,
+    "integer-list": lambda value: isinstance(value, list) and all(TYPES["integer"](item) for item in value),
+    "number-list": is_number_list,
+    "string-list": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),
+    "object-list": lambda value: is_json(value) and isinstance(value, list) and all(isinstance(item, dict) for item in value),
+    "coordinate-list": is_vertex_list,
+}
 OPERATORS = {
-    "equals": lambda actual, expected, _: canonical(actual) == canonical(expected),
+    "equals": lambda actual, expected, _: (
+        is_json(actual) and is_json(expected) and canonical(actual) == canonical(expected)),
     "atLeast": numeric(lambda actual, expected, _: actual >= expected),
     "atMost": numeric(lambda actual, expected, _: actual <= expected),
     "lessThan": numeric(lambda actual, expected, _: actual < expected),
-    "within": numeric(lambda actual, expected, tolerance: abs(actual - expected) <= tolerance),
+    "within": is_within,
     "verticesWithin": vertices_match,
-    "growsAbove": lambda actual, expected, _: grows_above(actual, expected),
+    "backsOff": lambda actual, expected, _: backs_off(actual, expected),
 }
 
 
@@ -84,9 +108,17 @@ def applies(assertion: dict[str, Any], parameters: dict[str, Any]) -> bool:
 
 def failures(scenario: dict[str, Any], parameters: dict[str, Any], observed: dict[str, Any],
              answer_key: dict[str, Any]) -> list[dict[str, Any]]:
-    """The assertions that apply to these parameter values and do not hold."""
+    """The assertions that apply to these parameter values and do not hold.
+
+    A check does not hold when its observation is missing or not of the declared type.
+    """
+    def is_reported(name: str) -> bool:
+        return name in observed and OBSERVATION_TYPES[scenario["observations"][name]["type"]](observed[name])
+
     def holds(check: dict[str, Any]) -> bool:
         (source, reference), = check["expected"].items()
+        if not is_reported(check["actual"]) or source == "observation" and not is_reported(reference):
+            return False
         expected = {
             "key": lambda: resolve_key(answer_key, reference),
             "observation": lambda: observed[reference],

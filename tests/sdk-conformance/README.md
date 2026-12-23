@@ -36,14 +36,17 @@ The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier an
 | `lessThan` | The observation is less than the expected value |
 | `within` | The absolute difference is at most `tolerance` |
 | `verticesWithin` | Both lists walk the same ring, each x and y within `tolerance`. Start point and direction do not count, the order along the ring does, and a ring is given without the closing vertex that repeats its first |
-| `growsAbove` | The list has at least as many numbers as the expected list, each number is at or above the expected one at its position, and the number at the last expected position is greater than the first. Later numbers stay at or above the last expected one. Only the lower bounds rise: with random jitter a number may be smaller than the one before it |
+| `backsOff` | There is one number for each position of `lower` and `upper`, and it lies between them. With random jitter a number may be smaller than an earlier one, but by no more than half, and the last is at least twice the first |
 
-The four operators that compare one number, `atLeast`, `atMost`, `lessThan` and `within`, fail when either side is a
-boolean.
+Every operator fails on a missing observation, on one that is not of its declared type, and on a number that is
+infinite or not a number. A boolean is not a number.
 
 Every run reports every observation, and the assertions constrain each of them for every combination of parameter
 values and in every alternative. An alternative that accepts partial data or a gap still bounds the result: what is
 shown must equal what the recorded traffic delivered, and it cannot be empty.
+
+A count that has no single right value has a lower and an upper bound. The upper bound is a limit on runaway requests or
+events, with room for retries and for requests that read metadata.
 
 Hash formats, all SHA-256 over UTF-8 text in lower-case hexadecimal:
 
@@ -73,8 +76,8 @@ python3 tests/sdk-conformance/seed.py seed --dsn "host=localhost user=honua pass
 
 `seed` writes `artifacts/sdk-conformance/expected.json`, or the path given with `--expected-out`. It exits
 with status 1, writes no file and rolls the database back when a row count differs from the scenario list or a
-scenario refers to a key the answer key does not hold. It can run again at any time and gives the same bytes. A running server picks the service up without a
-restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
+scenario refers to a key that is missing or empty in the answer key, or when the server edit changed nothing. It can
+run again at any time and gives the same bytes. A running server picks the service up without a restart. The seed also republishes every other service in the legacy catalog tables, as `tests/seed/base-schema.sql`
 does, so use a database that holds test data only. Every command refuses a database whose name does not contain the word
 `test`, or whose metadata has content that no test seed created. `--allow-any-database` skips both checks.
 

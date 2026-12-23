@@ -16,6 +16,7 @@ The answer key is computed in SQL and never through the Honua API.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -24,6 +25,7 @@ import time
 from typing import Any, Iterator
 
 from assertions import checks_in, resolve_key
+from json_schema import is_number, load_json
 
 SUITE_DIR = Path(__file__).resolve().parent
 REPOSITORY_ROOT = SUITE_DIR.parents[1]
@@ -35,6 +37,8 @@ METADATA_FUNCTION = re.compile(
     r"CREATE OR REPLACE FUNCTION honua\.seed_metadata_v2_compat_snapshot\(\).*?\n\$\$;", re.DOTALL)
 
 
+EMPTY_TEXT_SHA256 = hashlib.sha256(b"").hexdigest()
+SERVER_EDITED_STATUS = "server-edited"
 SEEDED_GRAPH_ID = "ci-compatibility-seed"
 # A server starts an empty database with a graph that holds the geoprocessing service and nothing else.
 CONTENT_BEYOND_SERVER_DEFAULTS = (
@@ -120,6 +124,13 @@ def expected_keys(scenarios: dict[str, Any]) -> Iterator[tuple[str, str]]:
                     yield scenario["id"], check["expected"]["key"]
 
 
+def is_empty(value: Any) -> bool:
+    """Whether an expected value would also be met by a run that read or changed nothing."""
+    if isinstance(value, list):
+        return all(is_empty(item) for item in value)
+    return value in ("", {}, EMPTY_TEXT_SHA256) or is_number(value) and value <= 0
+
+
 def verify_against_scenarios(answer_key: dict[str, Any], scenarios: dict[str, Any]) -> None:
     problems = []
     declared = {layer["name"]: layer for layer in scenarios["layers"]}
@@ -137,6 +148,14 @@ def verify_against_scenarios(answer_key: dict[str, Any], scenarios: dict[str, An
             resolved = None
         if resolved is None:
             problems.append(f"{scenario_id} refers to {key}, which the answer key does not hold")
+        elif is_empty(resolved):
+            problems.append(f"{scenario_id} refers to {key}, which is empty")
+    after_edit = answer_key["layers"].get("replica", {}).get("afterServerEdit", {})
+    for name in ("addedIds", "updatedIds", "deletedIds"):
+        if not after_edit.get(name):
+            problems.append(f"the server edit left {name} empty")
+    if after_edit.get("updatedStatus") != SERVER_EDITED_STATUS:
+        problems.append(f"the server edit left the status {after_edit.get('updatedStatus')}, expected {SERVER_EDITED_STATUS}")
     if problems:
         raise SeedError("; ".join(problems))
 
@@ -162,7 +181,7 @@ def main() -> int:
             if not args.allow_any_database:
                 require_test_database(connection)
             if args.command == "seed":
-                answer_key = seed(connection, json.loads(SCENARIOS_PATH.read_text(encoding="utf-8")))
+                answer_key = seed(connection, load_json(SCENARIOS_PATH.read_text(encoding="utf-8")))
                 args.expected_out.parent.mkdir(parents=True, exist_ok=True)
                 args.expected_out.write_text(render(answer_key), encoding="utf-8")
             elif args.command == "server-edit":

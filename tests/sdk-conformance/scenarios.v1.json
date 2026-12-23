@@ -489,11 +489,13 @@
       },
       "assertions": [
         {"actual": "firstOriginCredentialCount", "operator": "atLeast", "expected": {"value": 1}},
+        {"actual": "firstOriginCredentialCount", "operator": "atMost", "expected": {"value": 20}},
         {
           "anyOf": [
             [
               {"actual": "refusedWithTypedError", "operator": "equals", "expected": {"value": false}},
-              {"actual": "secondOriginRequestCount", "operator": "atLeast", "expected": {"value": 1}}
+              {"actual": "secondOriginRequestCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "secondOriginRequestCount", "operator": "atMost", "expected": {"value": 20}}
             ],
             [
               {"actual": "refusedWithTypedError", "operator": "equals", "expected": {"value": true}},
@@ -616,8 +618,14 @@
         "shownCount": {"type": "integer", "description": "Count on the page"},
         "shownAmountSum": {"type": "integer", "description": "Sum on the page"},
         "saysPartial": {"type": "boolean", "description": "True when the page says the data is partial"},
-        "loadedRowCount": {"type": "integer", "description": "Distinct rows in the responses to the first load, counted by the runner from the recorded traffic"},
-        "loadedAmountSum": {"type": "integer", "description": "Sum of amount over those rows, computed by the runner"},
+        "loadedRowCount": {
+          "type": "integer",
+          "description": "Rows the responses to the first load account for, taken by the runner from the recorded traffic: the count a server-side aggregate returned, or else the distinct rows returned"
+        },
+        "loadedAmountSum": {
+          "type": "integer",
+          "description": "Sum of amount the same responses account for: the sum the aggregate returned, or else the sum over the distinct rows"
+        },
         "rank3Count": {"type": "integer", "description": "Count after clicking rank 3"},
         "enabledCount": {"type": "integer", "description": "Count after clicking enabled true"},
         "unknownCount": {"type": "integer", "description": "Count after clicking Unknown"},
@@ -633,8 +641,8 @@
               {"actual": "saysPartial", "operator": "equals", "expected": {"value": false}},
               {"actual": "shownCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
               {"actual": "shownAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.amountSum"}},
-              {"actual": "loadedRowCount", "operator": "atMost", "expected": {"key": "layers.points_50k.count"}},
-              {"actual": "loadedAmountSum", "operator": "atMost", "expected": {"key": "layers.points_50k.amountSum"}}
+              {"actual": "loadedRowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "loadedAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.amountSum"}}
             ],
             [
               {"actual": "saysPartial", "operator": "equals", "expected": {"value": true}},
@@ -651,6 +659,7 @@
         {"actual": "enabledCount", "operator": "equals", "expected": {"key": "layers.points_50k.enabledCount"}},
         {"actual": "unknownCount", "operator": "equals", "expected": {"key": "layers.points_50k.nullConditionCount"}},
         {"actual": "lateResponseCount", "operator": "atLeast", "expected": {"value": 1}},
+        {"actual": "lateResponseCount", "operator": "atMost", "expected": {"value": 20}},
         {"actual": "settledCount", "operator": "equals", "expected": {"key": "layers.points_50k.groups.6.count"}},
         {"actual": "settledAmountSum", "operator": "equals", "expected": {"key": "layers.points_50k.groups.6.amountSum"}},
         {"actual": "failedLoadState", "operator": "equals", "expected": {"value": "error"}}
@@ -703,7 +712,8 @@
         {"actual": "filteredViewIdsSha256", "operator": "equals", "expected": {"key": "queries.group3InView.idsSha256"}},
         {"actual": "viewKept", "operator": "equals", "expected": {"value": true}},
         {"actual": "sliderSteps", "operator": "equals", "expected": {"value": 1}},
-        {"actual": "errorEventCount", "operator": "atLeast", "expected": {"value": 1}}
+        {"actual": "errorEventCount", "operator": "atLeast", "expected": {"value": 1}},
+        {"actual": "errorEventCount", "operator": "atMost", "expected": {"value": 10}}
       ]
     },
     {
@@ -819,6 +829,7 @@
       "assertions": [
         {"actual": "newRowCount", "operator": "equals", "expected": {"value": 1}},
         {"actual": "requestCount", "operator": "atLeast", "expected": {"value": 2}, "when": {"key": "supplied"}},
+        {"actual": "requestCount", "operator": "atMost", "expected": {"value": 10}, "when": {"key": "supplied"}},
         {"actual": "distinctKeyCount", "operator": "equals", "expected": {"value": 1}, "when": {"key": "supplied"}},
         {"actual": "outcome", "operator": "equals", "expected": {"value": "applied"}, "when": {"key": "supplied"}},
         {"actual": "requestCount", "operator": "equals", "expected": {"value": 1}, "when": {"key": "absent"}},
@@ -935,6 +946,7 @@
       },
       "assertions": [
         {"actual": "localReadCount", "operator": "atLeast", "expected": {"value": 120}},
+        {"actual": "localReadCount", "operator": "atMost", "expected": {"value": 1200}},
         {"actual": "olderValueCount", "operator": "equals", "expected": {"value": 0}},
         {"actual": "pendingAtCompletion", "operator": "equals", "expected": {"value": 0}},
         {"actual": "serverEditedCount", "operator": "equals", "expected": {"value": 60}}
@@ -965,7 +977,8 @@
         {"actual": "serverEditedCount", "operator": "equals", "expected": {"value": 10}},
         {"actual": "appliedEditCount", "operator": "equals", "expected": {"value": 10}},
         {"actual": "unreportedFailureCount", "operator": "equals", "expected": {"value": 0}},
-        {"actual": "backgroundRunCount", "operator": "atLeast", "expected": {"value": 1}}
+        {"actual": "backgroundRunCount", "operator": "atLeast", "expected": {"value": 1}},
+        {"actual": "backgroundRunCount", "operator": "atMost", "expected": {"value": 1500}}
       ]
     },
     {
@@ -1062,7 +1075,10 @@
         "changesAfterReconnectCount": {"type": "integer", "description": "Distinct updates from 91 to 100 the subscriber received"},
         "gapNoticeCount": {"type": "integer", "description": "Gap notices the subscriber received"},
         "reconnectAttemptCount": {"type": "integer", "description": "Connection attempts after the second cut, the accepted one included"},
-        "reconnectDelays": {"type": "number-list", "description": "Seconds between each refused attempt and the next attempt, in order"}
+        "reconnectDelays": {
+          "type": "number-list",
+          "description": "Seconds before each of those attempts, in order: the first from the cut, the others from the refusal before it"
+        }
       },
       "assertions": [
         {
@@ -1073,18 +1089,23 @@
             ],
             [
               {"actual": "gapNoticeCount", "operator": "atLeast", "expected": {"value": 1}},
-              {"actual": "distinctChangeCount", "operator": "atLeast", "expected": {"value": 40}}
+              {"actual": "gapNoticeCount", "operator": "atMost", "expected": {"value": 10}},
+              {"actual": "distinctChangeCount", "operator": "atLeast", "expected": {"value": 40}},
+              {"actual": "distinctChangeCount", "operator": "atMost", "expected": {"value": 100}}
             ]
           ]
         },
         {"actual": "unknownChangeCount", "operator": "equals", "expected": {"value": 0}},
         {"actual": "changesAfterReconnectCount", "operator": "equals", "expected": {"value": 10}},
-        {"actual": "reconnectAttemptCount", "operator": "atLeast", "expected": {"value": 6}},
+        {"actual": "reconnectAttemptCount", "operator": "equals", "expected": {"value": 6}},
         {
           "actual": "reconnectDelays",
-          "operator": "growsAbove",
+          "operator": "backsOff",
           "expected": {
-            "value": [0.1, 0.2, 0.4, 0.8, 1.6]
+            "value": {
+              "lower": [0, 0.1, 0.2, 0.4, 0.8, 1.6],
+              "upper": [60, 60, 60, 60, 60, 60]
+            }
           }
         }
       ]

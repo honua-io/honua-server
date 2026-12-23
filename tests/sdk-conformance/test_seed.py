@@ -21,9 +21,10 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
 from assertions import failures, parameter_combinations  # noqa: E402
+from json_schema import load_json  # noqa: E402
 import seed  # noqa: E402
 
-SCENARIOS = json.loads(seed.SCENARIOS_PATH.read_text(encoding="utf-8"))
+SCENARIOS = load_json(seed.SCENARIOS_PATH.read_text(encoding="utf-8"))
 DSN = os.environ.get("SDK_CONFORMANCE_DSN")
 AUXILIARY_TABLES = ("attachments", "replicas", "replica_conflicts")
 CATALOG_LAYER = re.compile(r"^    \((\d+), '(\w+)', +'[^']+', +'\w+', \d+, (?:NULL|'\w+')\),?$", re.MULTILINE)
@@ -89,6 +90,32 @@ class SeededDatabaseTests(unittest.TestCase):
         broken = copy.deepcopy(self.answer_key)
         del broken["queries"]["combined"]
         with self.assertRaisesRegex(seed.SeedError, "R15 refers to queries.combined"):
+            seed.verify_against_scenarios(broken, SCENARIOS)
+
+    def test_an_empty_answer_is_refused(self):
+        empty_hash = hashlib.sha256(b"").hexdigest()
+        for query, member, value in (
+                ("combined", "count", 0), ("polygon1200", "count", 0), ("everyTenthId", "count", 0), ("group3", "count", 0),
+                ("polygon1200", "idsSha256", empty_hash), ("everyTenthId", "idsSha256", empty_hash),
+                ("combined", "orderedIdsSha256", empty_hash), ("windows64", "evenWindowsIdsSha256", []),
+                ("windows64", "evenWindowsIdsSha256", [empty_hash] * 32)):
+            with self.subTest(query=query, member=member, value=value):
+                broken = copy.deepcopy(self.answer_key)
+                broken["queries"][query][member] = value
+                with self.assertRaisesRegex(seed.SeedError, f"queries.{query}.{member}, which is empty"):
+                    seed.verify_against_scenarios(broken, SCENARIOS)
+
+    def test_a_server_edit_without_effect_is_refused(self):
+        for name in ("addedIds", "updatedIds", "deletedIds"):
+            for value in (None, []):
+                with self.subTest(name=name, value=value):
+                    broken = copy.deepcopy(self.answer_key)
+                    broken["layers"]["replica"]["afterServerEdit"][name] = value
+                    with self.assertRaisesRegex(seed.SeedError, f"left {name} empty"):
+                        seed.verify_against_scenarios(broken, SCENARIOS)
+        broken = copy.deepcopy(self.answer_key)
+        broken["layers"]["replica"]["afterServerEdit"]["updatedStatus"] = "seeded"
+        with self.assertRaisesRegex(seed.SeedError, "left the status seeded, expected server-edited"):
             seed.verify_against_scenarios(broken, SCENARIOS)
 
     def test_a_mismatch_rolls_the_whole_seed_back(self):
@@ -185,8 +212,14 @@ class SeededDatabaseTests(unittest.TestCase):
         self.connection.execute("DELETE FROM honua.features WHERE objectid = 726000001")
         seed.server_edit(self.connection)
         self.assertNotEqual(before[72007], self.layer_fingerprint(72007))
+        after_edit = self.answer_key["layers"]["replica"]["afterServerEdit"]
+        for name, status in (("addedIds", "server-added"), ("updatedIds", "server-edited")):
+            self.assertEqual(10, len(after_edit[name]))
+            self.assertEqual(after_edit[name], self.fetch(
+                "SELECT jsonb_agg(objectid ORDER BY objectid) FROM honua.features "
+                f"WHERE layer_id = 72007 AND attributes ->> 'status' = '{status}'"))
         self.assertEqual(
-            self.answer_key["layers"]["replica"]["afterServerEdit"]["deletedIds"],
+            after_edit["deletedIds"],
             self.fetch(
                 "SELECT jsonb_agg(id ORDER BY id) FROM generate_series(727000001, 727002500) AS id "
                 "WHERE NOT EXISTS (SELECT 1 FROM honua.features WHERE objectid = id)"))
