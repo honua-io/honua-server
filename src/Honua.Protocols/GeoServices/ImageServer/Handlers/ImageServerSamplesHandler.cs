@@ -151,7 +151,10 @@ internal sealed class ImageServerSamplesHandler
                 ?? ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule: null);
             var isLockRaster = mosaicRule.Method == MosaicMethod.LockRaster;
 
-            var cogSampler = new ImageServerCogSampler(context, new(snapshot, resolved.Publication, []));
+            var cogSampler = new ImageServerCogSampler(context, new(snapshot, resolved.Publication, []))
+            {
+                LockRasterIds = mosaicRule.RestrictedRasterIds,
+            };
             var count = Math.Min(samplePoints.Count, maxSampleCount);
             var samples = new List<SampleEntry>(count);
             RasterPointSamples? batch = null;
@@ -187,7 +190,7 @@ internal sealed class ImageServerSamplesHandler
                     return cogRefusal;
                 }
 
-                selectedRasters = cog?.Raster is { } cogRaster ? mosaicRule.RestrictToLockedRasters([cogRaster]) : selectedRasters;
+                selectedRasters = cog?.Raster is { } cogRaster ? [cogRaster] : selectedRasters;
                 if (selectedRasters.Length == 0)
                 {
                     continue;

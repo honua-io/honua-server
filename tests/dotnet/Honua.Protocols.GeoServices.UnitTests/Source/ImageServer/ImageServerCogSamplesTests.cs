@@ -76,6 +76,25 @@ public sealed class ImageServerCogSamplesTests
 
     [UnitTest]
     [Operation(Operations.Query)]
+    public async Task GetSamplesAsync_LockedCogUnderAnotherCog_SamplesTheLockedCog()
+    {
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([Registration(), Registration() with { Id = 8 }]);
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["geometry"] = $"{{\"points\":[[{Point(20, 10)}]],\"spatialReference\":{{\"wkid\":102100}}}}",
+            ["geometryType"] = "esriGeometryMultipoint",
+            ["mosaicRule"] = """{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[8]}""",
+            ["f"] = "json",
+        };
+
+        var result = await SamplesHandler().GetSamplesAsync(CreateContext(), 1, values, CancellationToken.None);
+
+        var response = result.Should().BeOfType<JsonHttpResult<GetSamplesResponse>>().Which.Value!;
+        response.Samples.Should().ContainSingle().Which.RasterId.Should().Be(8);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
     public async Task GetSamplesAsync_CogOnlyLayerWithGeographicPoint_AnswersNotImplemented()
     {
         var context = CreateContext();

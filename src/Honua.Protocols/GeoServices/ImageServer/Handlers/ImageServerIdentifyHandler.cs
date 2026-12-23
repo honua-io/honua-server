@@ -188,7 +188,7 @@ internal sealed class ImageServerIdentifyHandler
             {
                 Srid = srid,
                 HasRenderingRule = rendering is not null,
-                LockRasterIds = isLockRaster ? mosaicRule.LockRasterIds ?? [] : null,
+                LockRasterIds = mosaicRule.RestrictedRasterIds,
             };
             var cog = selectedRasters.Length == 0 ? await ImageServerCogIdentify.TryReadAsync(context, cogPoint, cancellationToken).ConfigureAwait(false) : null;
             if (cog?.Refusal is { } cogRefusal)

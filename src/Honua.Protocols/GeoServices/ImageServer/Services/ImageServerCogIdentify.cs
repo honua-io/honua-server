@@ -275,6 +275,8 @@ internal readonly record struct ImageServerCogSamplePoint(double X, double Y, in
 // COG store, and each point's own reference is checked.
 internal sealed class ImageServerCogSampler(HttpContext context, ImageServerCogLayer layer)
 {
+    public long[]? LockRasterIds { get; init; }
+
     private bool _opened;
     private ImageServerCogPoints? _points;
 
@@ -287,7 +289,7 @@ internal sealed class ImageServerCogSampler(HttpContext context, ImageServerCogL
             _opened = true;
         }
 
-        var request = new ImageServerCogIdentifyRequest(layer, point.X, point.Y) { Srid = point.Srid };
+        var request = new ImageServerCogIdentifyRequest(layer, point.X, point.Y) { Srid = point.Srid, LockRasterIds = LockRasterIds };
         if (_points is null)
         {
             return null;
