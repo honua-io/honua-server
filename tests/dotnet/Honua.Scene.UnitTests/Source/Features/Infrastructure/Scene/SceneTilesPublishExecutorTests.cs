@@ -52,6 +52,8 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             environment,
             options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             _registration);
     }
 
@@ -586,6 +588,9 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
         var maxHeightMeters = region[5].GetDouble();
         minHeightMeters.Should().BeApproximately(100.0, 0.001);
         maxHeightMeters.Should().BeApproximately(150.0, 0.001);
+        var extent = _registration.Records.Should().ContainSingle().Which.Extent;
+        extent!.ZMin.Should().Be(minHeightMeters);
+        extent.ZMax.Should().Be(maxHeightMeters);
     }
 
     [UnitTest]
@@ -1013,10 +1018,8 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
     }
 
     [UnitTest]
-    public async Task Execute_NoAccessPolicy_DefaultsToPublic()
+    public async Task Execute_NoAccessPolicy_RequiresAuthentication()
     {
-        // Layers with no AccessPolicy keep the historic public-scene
-        // default; only an explicit AllowAnonymous=false flips the bit.
         BuildLayer();
         _featureSource.Features = SamplePolygons();
 
@@ -1024,8 +1027,9 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             BuildIntent(sceneId: "default-scene"), CancellationToken.None);
 
         var record = _registration.Records.Single(r => r.Id == "default-scene");
-        record.IsPublic.Should().BeTrue();
-        record.RequiresAuth.Should().BeFalse();
+        record.IsPublic.Should().BeFalse();
+        record.RequiresAuth.Should().BeTrue();
+        record.AllowedRoles.Should().BeNull();
     }
 
     [UnitTest]
@@ -1238,6 +1242,8 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             new TestHostEnvironment(),
             Options.Create(serverOptions),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             _registration);
 
     private SceneTilesPublishExecutor BuildExecutor(ICloudFileStorage storage)
@@ -1252,8 +1258,41 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
                 GeneratorTag = "honua-test-generator/1.0"
             }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             _registration,
             storage);
+
+    [UnitTest]
+    public async Task Execute_MultiTileOutputOverBudget_StopsAfterTheFirstTileOverIt()
+    {
+        BuildLayer();
+        _featureSource.Features = PointGrid(40, 40);
+        var budgets = new SceneBudgetOptions { MaxOutputObjects = 2 };
+        var executor = new SceneTilesPublishExecutor(
+            _featureSource,
+            _metadataProvider,
+            new TestHostEnvironment(),
+            Options.Create(new SceneGenerationServerOptions
+            {
+                OutputRoot = _outputRoot,
+                LodFeatureThreshold = 100,
+                MaxFeaturesPerTile = 50,
+                InteriorSampleCount = 10,
+                Budgets = budgets
+            }),
+            NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(budgets),
+            EmptyServices.Instance,
+            _registration);
+
+        var act = () => executor.RunDirectAsync(BuildIntent(sceneId: "over-budget"), CancellationToken.None);
+
+        var refusal = (await act.Should().ThrowAsync<SceneLimitExceededException>()).Which.Diagnostic;
+        refusal.Limit.Should().Be(SceneLimit.OutputObjects);
+        refusal.Requested.Should().Be(3);
+        _registration.Records.Should().BeEmpty();
+    }
 
     private static List<SceneFeature> PointGrid(int cols, int rows)
     {
@@ -1375,7 +1414,8 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
                 _ => MetadataV2FieldType.Unknown
             },
             Nullable = field.Nullable,
-            Length = field.Length
+            Length = field.Length,
+            Hidden = field.Hidden
         }).ToArray();
     }
 

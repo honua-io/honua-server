@@ -24,6 +24,7 @@ public sealed class OgcProcessesExecutionSubmissionTests : IAsyncLifetime
     private readonly IJobQueue _jobQueue;
     private readonly IUniversalProgressStore _progressStore;
     private readonly IGeoprocessingJobTerminalService _terminalService;
+    private readonly StubJobWorkerPresence _workers = new(RuntimeProfiles.Native);
     private readonly WebAppFixture _fixture;
 
     public OgcProcessesExecutionSubmissionTests()
@@ -49,7 +50,8 @@ public sealed class OgcProcessesExecutionSubmissionTests : IAsyncLifetime
             .ReplaceService(_jobStore)
             .ReplaceService(_jobQueue)
             .ReplaceService(_progressStore)
-            .ReplaceService(_terminalService);
+            .ReplaceService(_terminalService)
+            .ReplaceService<IJobWorkerPresence>(_workers);
     }
 
     public async Task InitializeAsync() => await _fixture.InitializeAsync();
@@ -259,6 +261,20 @@ public sealed class OgcProcessesExecutionSubmissionTests : IAsyncLifetime
         retry.StatusCode.Should().Be(HttpStatusCode.Created, await retry.Content.ReadAsStringAsync());
         created.Should().ContainSingle();
         retry.Headers.Location.Should().Be(first.Headers.Location);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ProcessExecution)]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    public async Task Execute_NativeOperationWithoutANativeWorker_NamesTheMissingWorkerAndStoresNoJob()
+    {
+        _workers.StopAll();
+
+        using var response = await SubmitKeyedSlopeAsync("no-worker");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("surface.slope").And.Contain("native GDAL worker");
+        await _jobStore.DidNotReceiveWithAnyArgs().TryCreateAsync(default!, default, default);
     }
 
     private async Task<HttpResponseMessage> SubmitKeyedSlopeAsync(string idempotencyKey)

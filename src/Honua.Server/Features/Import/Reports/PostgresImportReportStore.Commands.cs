@@ -90,7 +90,7 @@ internal sealed partial class PostgresImportReportStore
                 WHERE dataset_table = @dataset_table
                   AND dataset_schema IS NOT DISTINCT FROM @dataset_schema
                   AND tenant_id IS NOT DISTINCT FROM @tenant_id
-                  AND outcome <> 'running'
+                  AND (outcome <> 'running' OR started_at < now() - interval '7 days')
                 ORDER BY started_at DESC, report_id DESC
                 OFFSET {KeptPerDataset})
             """);

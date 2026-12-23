@@ -259,6 +259,7 @@ usage counts that `GET /api/v1/operate/status` reports under `agentUsage`.
 | `Import__Limits__MaxPreviewFeatures` | `100` | Max features returned by a preview. Published as `limits.preview.maxPreviewFeatures` in the capability manifest. |
 | `Import__Limits__MaxPreviewCountScan` | `100000` | Max features a preview reads to count a streaming file whose header carries no total. |
 | `Import__Limits__BatchSize` | `1000` | Insert batch size for import writes. |
+| `Import__Limits__MaxFeaturesPerFile` | `0` (no limit) | Most features one GeoJSON file, or one create-only import, may hold. A file with more is refused before any feature is stored. |
 | `Import__Limits__BackgroundJobThresholdBytes` | `10485760` (10 MiB) | Largest vector upload or URL import that runs within the request. Larger files return `202 Accepted` and run as a background job. |
 | `Limits__Imports__MaxSyncImportSize` | `52428800` (50 MiB) | Max file size for direct PostGIS raster uploads, which use the lower of this value and the fixed 50 MiB serving-process ceiling. |
 | `Limits__Imports__MaxImportSize` | `524288000` (500 MiB) | Max file size for any upload or URL import; larger files are refused with `413`. |

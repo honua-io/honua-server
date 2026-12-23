@@ -51,9 +51,17 @@ jobs:
         id: operator-secret
         shell: bash
         env:
+          BASE_URL: ${{ inputs.base_url }}
           CLOUD_VALIDATION_ADMIN_API_KEY: ${{ secrets.CLOUD_VALIDATION_ADMIN_API_KEY }}
         run: |
           if [[ -z "$CLOUD_VALIDATION_ADMIN_API_KEY" ]]; then
+            if [[ -n "$BASE_URL" ]]; then
+              reason="ERROR: base_url was specified (${BASE_URL}) but CLOUD_VALIDATION_ADMIN_API_KEY is unset; cannot validate deployed environment."
+              echo "::error::$reason"
+              echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+              echo "provisioned=false" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
             reason="SKIPPED: cloud post-apply validation requires CLOUD_VALIDATION_ADMIN_API_KEY; the operator must configure this repository secret for a provisioned backend."
             echo "::notice::$reason"
             echo "$reason" >> "$GITHUB_STEP_SUMMARY"

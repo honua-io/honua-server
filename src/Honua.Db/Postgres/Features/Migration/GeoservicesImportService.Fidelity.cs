@@ -410,11 +410,7 @@ internal sealed partial class GeoservicesImportService
             {
                 metadata["role"] = role!;
             }
-            if (!string.IsNullOrWhiteSpace(keyField))
-            {
-                metadata["originKeyField"] = keyField!;
-                metadata["destinationKeyField"] = keyField!;
-            }
+            AddRelationshipKeyFields(metadata, role, keyField);
             if (relatedTableId.HasValue)
             {
                 metadata["relatedLayerIds"] = $"layer:{relatedTableId.Value}";
@@ -439,6 +435,28 @@ internal sealed partial class GeoservicesImportService
                 reason,
                 manualSteps,
                 metadata: metadata);
+        }
+    }
+
+    private static void AddRelationshipKeyFields(SortedDictionary<string, string> metadata, string? role, string? keyField)
+    {
+        if (string.IsNullOrWhiteSpace(keyField))
+        {
+            return;
+        }
+
+        if (string.Equals(role, "esriRelRoleDestination", StringComparison.OrdinalIgnoreCase))
+        {
+            metadata["destinationKeyField"] = keyField;
+        }
+        else if (string.Equals(role, "esriRelRoleOrigin", StringComparison.OrdinalIgnoreCase))
+        {
+            metadata["originKeyField"] = keyField;
+        }
+        else
+        {
+            metadata["originKeyField"] = keyField;
+            metadata["destinationKeyField"] = keyField;
         }
     }
 

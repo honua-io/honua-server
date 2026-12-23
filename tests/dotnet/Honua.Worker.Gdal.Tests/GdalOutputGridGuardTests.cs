@@ -158,7 +158,7 @@ public sealed class GdalOutputGridGuardTests
     // --- reproject & mosaic output-grid bounds -----------------------------
 
     [UnitTest]
-    public void EvaluateReproject_GeographicAtExactPoleToWebMercator_RejectsUnboundedGrid()
+    public void EvaluateReproject_GeographicAtExactPoleToWebMercator_RequiresProbe()
     {
         var polarTiff = TiffHeaderBuilder.ClassicGeoTiff(new TiffHeaderBuilder.GeoTiffHeaderSpec
         {
@@ -179,7 +179,32 @@ public sealed class GdalOutputGridGuardTests
         });
 
         decision.IsAdmitted.Should().BeFalse();
-        decision.Error.Should().Contain("WebMercator").And.Contain("unbounded");
+        decision.RequiresProbe.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void EvaluateReproject_GlobalGeographicExtentToWebMercator_RequiresProbe()
+    {
+        var globalTiff = TiffHeaderBuilder.ClassicGeoTiff(new TiffHeaderBuilder.GeoTiffHeaderSpec
+        {
+            Width = 3600,
+            Height = 1800,
+            OriginX = -180,
+            OriginY = 90,
+            ScaleX = 0.1,
+            ScaleY = 0.1,
+            EpsgCode = 4326,
+        });
+        var decision = GdalOutputGridGuard.EvaluateReproject(new GdalOutputGridGuard.ReprojectGridCheck
+        {
+            Source = GdalRasterInput.Inline(globalTiff),
+            SourceSrs = "EPSG:4326",
+            TargetSrs = "EPSG:3857",
+            Options = Options(),
+        });
+
+        decision.IsAdmitted.Should().BeFalse();
+        decision.RequiresProbe.Should().BeTrue();
     }
 
     [UnitTest]

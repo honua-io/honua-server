@@ -49,4 +49,22 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         unpublished.Select(static column => column.Name).Should().Equal("id", "name", "state");
     }
+
+    [UnitTest]
+    public void ResolveSelectedColumns_ColumnsDifferingOnlyByCase_MatchesExactNameAndRejectsAmbiguousCase()
+    {
+        List<ColumnInfo> columns =
+        [
+            new ColumnInfo { Name = "id", DataType = "integer", IsPrimaryKey = true },
+            new ColumnInfo { Name = "ID", DataType = "text" },
+            new ColumnInfo { Name = "name", DataType = "text" },
+        ];
+
+        var selected = PostgreSqlLayerPublishingService.ResolveSelectedColumns(columns, ["id", "name"]);
+        selected.Select(static column => column.Name).Should().Equal("id", "name");
+
+        var ambiguous = () => PostgreSqlLayerPublishingService.ResolveSelectedColumns(columns, ["Id"]);
+        ambiguous.Should().Throw<LayerPublishingException>()
+            .Which.ErrorKind.Should().Be(LayerPublishingErrorKind.Validation);
+    }
 }

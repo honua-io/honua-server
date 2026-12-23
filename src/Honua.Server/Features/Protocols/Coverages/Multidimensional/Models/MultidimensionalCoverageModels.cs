@@ -55,6 +55,10 @@ internal sealed record MultidimensionalCoverageRegistrationResponse
     public string? Status { get; init; }
 
     public DateTimeOffset CreatedAt { get; init; }
+
+    public MultidimensionalScanDocument? ScanDocument { get; init; }
+
+    public MultidimensionalCoverageDerivedLinks? DerivedLinks { get; init; }
 }
 
 internal sealed record MultidimensionalCoverageScanJobResponse

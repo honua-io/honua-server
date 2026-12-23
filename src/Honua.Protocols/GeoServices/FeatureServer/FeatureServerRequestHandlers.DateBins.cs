@@ -7,6 +7,7 @@ using System.Text.Json;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -88,6 +89,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var (service, publication, resource) = layer!.Value;
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
 
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -131,6 +133,8 @@ internal static partial class FeatureServerEndpoints
                 "Invalid binField parameter",
                 [$"Field '{binField}' does not exist on the layer."]);
         }
+
+        binField = ResolveSchemaFieldName(resource, binField);
 
         // Parse bin JSON parameter
         var binJson = GetValueString(values, "bin");
@@ -261,6 +265,12 @@ internal static partial class FeatureServerEndpoints
             if (root.TryGetProperty("calendarBin", out var calendarElement) &&
                 calendarElement.ValueKind == JsonValueKind.Object)
             {
+                if (ValidateCalendarBinMembers(calendarElement, "calendarBin") is { } calendarMemberError)
+                {
+                    error = calendarMemberError;
+                    return false;
+                }
+
                 var unit = FeatureServerJsonMembers.ReadString(calendarElement, "unit");
                 if (string.IsNullOrWhiteSpace(unit))
                 {
@@ -294,18 +304,11 @@ internal static partial class FeatureServerEndpoints
                     return false;
                 }
 
-                DateTimeOffset? origin = null;
-                if (fixedElement.TryGetProperty("origin", out var originElement) &&
-                    originElement.ValueKind == JsonValueKind.Number &&
-                    originElement.TryGetInt64(out var originMs))
+                var (origin, originError) = ParseFixedBinOrigin(fixedElement, "fixedBin");
+                if (originError is not null)
                 {
-                    if (originMs is < ExactAttributeValues.MinEpochMilliseconds or > ExactAttributeValues.MaxUtcEpochMilliseconds)
-                    {
-                        error = "fixedBin.origin is out of range.";
-                        return false;
-                    }
-
-                    origin = DateTimeOffset.FromUnixTimeMilliseconds(originMs);
+                    error = originError;
+                    return false;
                 }
 
                 dateBin = new DateBinDefinition
@@ -325,6 +328,55 @@ internal static partial class FeatureServerEndpoints
             error = "bin is not valid JSON.";
             return false;
         }
+    }
+
+    private static string? ValidateCalendarBinMembers(JsonElement calendarElement, string paramName)
+    {
+        foreach (var property in calendarElement.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+
+            if (string.Equals(property.Name, "timezone", StringComparison.OrdinalIgnoreCase))
+            {
+                if (property.Value.ValueKind != JsonValueKind.String ||
+                    !string.Equals(property.Value.GetString(), "UTC", StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"{paramName}.timezone is not supported; calendar bins are computed in UTC.";
+                }
+            }
+            else if (string.Equals(property.Name, "offset", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{paramName}.offset is not supported.";
+            }
+        }
+
+        return null;
+    }
+
+    private static (DateTimeOffset? Origin, string? Error) ParseFixedBinOrigin(
+        JsonElement fixedElement,
+        string paramName)
+    {
+        if (!fixedElement.TryGetProperty("origin", out var originElement) ||
+            originElement.ValueKind == JsonValueKind.Null)
+        {
+            return (null, null);
+        }
+
+        if (originElement.ValueKind != JsonValueKind.Number || !originElement.TryGetInt64(out var originMs))
+        {
+            return (null, $"{paramName}.origin must be an integer Unix epoch timestamp in milliseconds.");
+        }
+
+        if (originMs is < ExactAttributeValues.MinEpochMilliseconds or > ExactAttributeValues.MaxUtcEpochMilliseconds)
+        {
+            return (null, $"{paramName}.origin is out of range.");
+        }
+
+        return (DateTimeOffset.FromUnixTimeMilliseconds(originMs), null);
     }
 
     // A calendar bin truncates to one named unit; a plural or unknown unit fails instead of

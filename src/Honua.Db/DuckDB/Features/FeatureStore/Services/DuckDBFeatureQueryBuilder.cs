@@ -495,6 +495,37 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         return new ParameterizedQuery(sb.ToString(), parameters);
     }
 
+    public ParameterizedQuery BuildTopFeaturesCountQuery(
+        int layerId,
+        FeatureQuery query,
+        GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
+    {
+        GuardUnsupportedQueryFeatures(query);
+        var mapping = _layerRegistry.GetRequiredMapping(layerId);
+        if (query.TopFilter is not { } topFilter)
+        {
+            return BuildCountQuery(layerId, query, geometryStorageType);
+        }
+
+        var sb = new StringBuilder();
+        var parameters = new List<object>();
+        var paramIndex = 1;
+        var groupByResolved = new List<string>(topFilter.GroupByFields.Length);
+        foreach (var field in topFilter.GroupByFields)
+        {
+            ValidateFieldName(field);
+            groupByResolved.Add(ResolveDeclaredField(field, mapping, "GROUP BY"));
+        }
+
+        var partitionFields = string.Join(", ", groupByResolved.Select(DuckDBExternalSourceSql.QuoteIdentifier));
+        sb.Append(CultureInfo.InvariantCulture,
+            $"SELECT CAST(COALESCE(SUM(LEAST(sub.cnt, {topFilter.TopCount})), 0) AS BIGINT) FROM (SELECT COUNT(*) AS cnt FROM {mapping.QuotedTableName} WHERE 1=1");
+        AppendWhereClause(sb, mapping, query, ref paramIndex, parameters);
+        AppendSpatialFilter(sb, mapping, query, ref paramIndex, parameters);
+        sb.Append(CultureInfo.InvariantCulture, $" GROUP BY {partitionFields}) AS sub");
+        return new ParameterizedQuery(sb.ToString(), parameters);
+    }
+
     public ParameterizedQuery BuildDateBinsQuery(
         int layerId,
         FeatureQuery query,

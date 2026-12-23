@@ -70,7 +70,7 @@ internal sealed partial class ODataSearchService
         if (!snapshot.IsRoutable(publication) ||
             !publication.LayerIndex.HasValue ||
             !snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
-            !IsODataProtocolEnabled(service))
+            !ODataProtocolConstants.IsEnabled(service, publication))
         {
             return null;
         }
@@ -96,7 +96,7 @@ internal sealed partial class ODataSearchService
         var storageLayerId = snapshot.ResolveStorageLayerId(publication)
             ?? snapshot.ResolveStorageLayerId(visibleRelated);
         return storageLayerId.HasValue
-            ? new ResolvedRelatedResource(visibleRelated, storageLayerId.Value, storageLayerId.Value)
+            ? new ResolvedRelatedResource(visibleRelated, storageLayerId.Value, storageLayerId.Value) { Publication = publication }
             : null;
     }
 

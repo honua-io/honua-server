@@ -605,5 +605,14 @@ class GitHubApiTests(unittest.TestCase):
             self.assertEqual([], publisher.api(self.ENDPOINT))
 
 
+class QuarantineWorkflowScheduleTests(unittest.TestCase):
+    def test_schedule_runs_every_six_hours(self):
+        import yaml
+        workflow_path = Path(__file__).resolve().parents[2] / '.github/workflows/flake-quarantine.yml'
+        workflow = yaml.load(workflow_path.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+        schedule = workflow['on']['schedule']
+        self.assertEqual([{'cron': '0 */6 * * *'}], schedule)
+
+
 if __name__ == '__main__':
     unittest.main()

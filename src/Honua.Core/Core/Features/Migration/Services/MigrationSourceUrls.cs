@@ -1,37 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Features.Migration.Domain;
-
 namespace Honua.Core.Features.Migration.Services;
 
-// URL handling shared by the migration scanners, importers and evidence packs: nothing that
-// leaves through a log or an evidence pack keeps credentials, a query or a fragment.
+// URL handling shared by the migration scanners and importers: nothing that
+// leaves through a log keeps credentials, a query or a fragment.
 internal static class MigrationSourceUrls
 {
-    internal static MigrationSourceIdentity RedactSource(MigrationSourceIdentity source)
-    {
-        return new MigrationSourceIdentity
-        {
-            DisplayName = source.DisplayName,
-            BaseUrl = RedactUrl(source.BaseUrl),
-            Product = source.Product,
-            Version = source.Version,
-            Build = source.Build,
-            ServiceType = source.ServiceType
-        };
-    }
-
-    internal static string RedactUrl(string baseUrl)
-    {
-        if (string.IsNullOrWhiteSpace(baseUrl))
-        {
-            return baseUrl;
-        }
-
-        return Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ? ToSafeSourceUrl(uri) : baseUrl;
-    }
-
     internal static string ToSafeSourceUrl(Uri uri)
     {
         var builder = new UriBuilder(uri)

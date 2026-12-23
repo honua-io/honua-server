@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Assets;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Assets;
@@ -22,6 +23,7 @@ internal sealed class WorkTaskCompletionExecution(IWorkTaskCompletionStore compl
 
         var actor = AssetCommandHttp.ResolveTaskActor(context);
         using var scope = FeatureMutationOutboxScope.BeginIfNotNull(preparation.Scope);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(preparation.Target?.Publication);
         var result = await completions.CompleteAsync(new WorkTaskCompletionCommand
         {
             TaskId = task.TaskId,

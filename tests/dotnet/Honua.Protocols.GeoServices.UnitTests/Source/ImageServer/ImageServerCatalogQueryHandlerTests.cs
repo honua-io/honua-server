@@ -445,6 +445,34 @@ public class ImageServerCatalogQueryHandlerTests
         jsonResult.Value.Features[0].Attributes["OBJECTID"].Should().Be(200L);
     }
 
+    [UnitTheory]
+    [Operation(Operations.Query)]
+    [InlineData("abc")]
+    [InlineData("[]")]
+    [InlineData("[1, 2")]
+    [InlineData("[null]")]
+    [InlineData("100,abc")]
+    [InlineData("100,200,")]
+    [InlineData("100,,200")]
+    [InlineData(",,")]
+    public async Task QueryCatalogAsync_InvalidOrEmptyObjectIds_ReturnsBadRequest(string objectIds)
+    {
+        SetupLayerWithRasters([
+            CreateRaster(100, "first"),
+            CreateRaster(200, "second"),
+        ]);
+
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["objectIds"] = objectIds,
+        };
+
+        var context = CreateImageServerContext();
+        var result = await _handler.QueryCatalogAsync(context, 1, values, CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
+    }
+
     [UnitTest]
     [Operation(Operations.Query)]
     public async Task QueryCatalogAsync_WhereClause_FiltersByObjectId()
@@ -1097,6 +1125,37 @@ public class ImageServerCatalogQueryHandlerTests
                 q.SpatialPredicate.HasValue &&
                 q.SpatialPredicate.Value.Geometry == null &&
                 q.SpatialPredicate.Value.Relation == RasterCatalogSpatialRelation.EnvelopeIntersects),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTheory]
+    [InlineData("esriSpatialRelContains", RasterCatalogSpatialRelation.Contains)]
+    [InlineData("esriSpatialRelWithin", RasterCatalogSpatialRelation.Within)]
+    [InlineData("esriSpatialRelOverlaps", RasterCatalogSpatialRelation.Overlaps)]
+    [Operation(Operations.Query)]
+    public async Task QueryCatalogAsync_EnvelopeGeometryWithExactRelation_PreservesRelationAndGeometry(
+        string spatialRel,
+        RasterCatalogSpatialRelation expectedRelation)
+    {
+        SetupLayerWithRasters([CreateRaster(200, "east", xMin: 1, yMin: -5, xMax: 10, yMax: 5)]);
+
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["geometry"] = "{\"xmin\":2,\"ymin\":-1,\"xmax\":8,\"ymax\":1}",
+            ["geometryType"] = "esriGeometryEnvelope",
+            ["spatialRel"] = spatialRel,
+        };
+
+        var context = CreateImageServerContext();
+        _ = await _handler.QueryCatalogAsync(context, 1, values, CancellationToken.None);
+
+        await _rasterStore.Received(1).QueryCatalogAsync(
+            1,
+            Arg.Is<RasterCatalogQuery>(q =>
+                q.SpatialPredicate.HasValue &&
+                q.SpatialPredicate.Value.Geometry != null &&
+                q.SpatialPredicate.Value.Geometry!.Length > 0 &&
+                q.SpatialPredicate.Value.Relation == expectedRelation),
             Arg.Any<CancellationToken>());
     }
 

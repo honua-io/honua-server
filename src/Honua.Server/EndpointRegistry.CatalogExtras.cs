@@ -32,8 +32,10 @@ public static partial class EndpointRegistry
         new("DELETE", "/api/v1/admin/zarr-stores/{id}"),
         new("POST", "/api/v1/admin/zarr-stores/{id}/refresh"),
 
-        // Datacube tile rendering: Zarr coverage slice -> PNG map tile
+        // Datacube tile rendering: Zarr coverage slice -> PNG map tile + plan/explain
         new("GET", "/api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}"),
+        new("GET", "/api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}/plan"),
+        new("GET", "/api/v1/datacubes/{layerId}/plan"),
 
         // STAC (SpatioTemporal Asset Catalog)
         new("GET", "/stac"),
