@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Geoprocessing;
@@ -124,7 +125,8 @@ public sealed partial class GeoprocessingJobServiceTests
     private GeoprocessingJobService CreateStoreBackedService(
         InMemoryExecutionJobStore store,
         IExecutionJobDefinitionRegistry? workloadRegistry = null,
-        IGeoprocessingHostRuntime? hostRuntime = null)
+        IGeoprocessingHostRuntime? hostRuntime = null,
+        IJobWorkerPresence? workerPresence = null)
         => new(
             _progressStore,
             [_cancellationNotifier],
@@ -137,5 +139,6 @@ public sealed partial class GeoprocessingJobServiceTests
             _jobQueue,
             workloadRegistry: workloadRegistry,
             resultPackageStore: _resultPackageStore,
-            hostRuntime: hostRuntime);
+            hostRuntime: hostRuntime,
+            workerPresence: workerPresence);
 }

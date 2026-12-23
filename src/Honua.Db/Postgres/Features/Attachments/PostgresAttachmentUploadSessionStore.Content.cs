@@ -16,7 +16,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         await using var connectionOwner = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var database = new SessionDatabase(connection, transaction, cancellationToken);
+        var database = new PostgresCommandContext(connection, transaction, cancellationToken);
         var session = (await ReadSessionAsync(database, key, "FOR SHARE").ConfigureAwait(false)).Session;
         EnsureUploading(session);
         if (session.NextOffsetBytes != session.Request.ExpectedSize)
@@ -29,7 +29,7 @@ internal sealed partial class PostgresAttachmentUploadSessionStore
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task CopyVerifiedChunksAsync(SessionDatabase database, AttachmentUploadSession session, Stream destination)
+    private async Task CopyVerifiedChunksAsync(PostgresCommandContext database, AttachmentUploadSession session, Stream destination)
     {
         await using var command = database.Command($"SELECT offset_bytes, content, content_sha256 FROM {_chunks} WHERE session_id = @session ORDER BY offset_bytes");
         command.Parameters.AddWithValue("session", session.SessionId);

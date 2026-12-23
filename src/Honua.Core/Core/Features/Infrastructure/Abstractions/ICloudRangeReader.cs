@@ -24,6 +24,11 @@ public interface ICloudRangeReader
 
     Task<Stream> ReadRangeStreamAsync(string bucket, string key, long offset, int length, CancellationToken cancellationToken = default);
 
+    // Streams a range of the revision the range names; a reader that cannot check the ETag fails closed.
+    Task<Stream> ReadPinnedRangeStreamAsync(CloudObjectRange range, CancellationToken cancellationToken = default)
+        => Task.FromException<Stream>(new NotSupportedException(
+            "This cloud range reader does not support ETag-conditional reads."));
+
     Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default);
 
     async Task<CloudObjectMetadata> GetObjectMetadataAsync(

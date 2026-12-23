@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 
@@ -9,7 +10,7 @@ namespace Honua.Server.Features.Streaming;
 internal static partial class FeatureStreamEndpoints
 {
     private static bool PermanentFilterAccepted(
-        MetadataV2Object resource,
+        LayerReadSecurityTarget target,
         IFilterExpressionService filterExpressionService,
         List<FilterExpression> predicates)
     {
@@ -22,10 +23,10 @@ internal static partial class FeatureStreamEndpoints
                     return false;
                 }
 
-                predicates[index] = CanonicalizePermanentFilter(predicates[index], resource);
+                predicates[index] = CanonicalizePermanentFilter(predicates[index], target.Resource);
             }
 
-            AppendPermanentFilterPredicate(resource, filterExpressionService, predicates);
+            AppendPermanentFilterPredicate(target, filterExpressionService, predicates);
             return true;
         }
         catch (InvalidOperationException)
@@ -35,13 +36,13 @@ internal static partial class FeatureStreamEndpoints
     }
 
     internal static void AppendPermanentFilterPredicate(
-        MetadataV2Object resource,
+        LayerReadSecurityTarget target,
         IFilterExpressionService filterExpressionService,
         List<FilterExpression> predicates)
     {
         ArgumentNullException.ThrowIfNull(predicates);
-        var expression = Honua.Core.Features.FeatureStore.Services.LayerReadSecurityResolver
-            .RequirePermanentFilterExpression(resource, filterExpressionService);
+        var resource = target.Resource;
+        var expression = LayerReadSecurityResolver.RequirePermanentFilterExpression(target, filterExpressionService);
         if (expression is null)
         {
             return;

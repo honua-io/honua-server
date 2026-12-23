@@ -50,14 +50,14 @@ internal static partial class ExecutionJobSubmissionHelper
             }
 
             var now = DateTimeOffset.UtcNow;
-            var failedJob = current with
+            var failedJob = ExecutionJobCancellationHelper.KeepPolicyFailure(current, current with
             {
                 Status = ExecutionJobStatus.Failed,
                 UpdatedAt = now,
                 CompletedAt = now,
                 ErrorMessage = failureMessage ?? SubmissionFailureMessage,
                 CurrentPhase = SubmissionFailurePhase
-            };
+            });
 
             var committed = await jobStore.TrySetAsync(failedJob, cancellationToken: cancellationToken).ConfigureAwait(false);
 

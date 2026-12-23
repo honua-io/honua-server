@@ -97,15 +97,17 @@ worker image (`docker/worker-gdal/Dockerfile`, ADR-0038).
 
 **A deployment without the GDAL worker cannot run any native process** — all `surface.*`, all
 `raster.*`, the native `conversion.*` idioms, `proximity.euclidean-*`, `source.ogr`, `gdal.*`, and
-`pcloud.translate`. The lean image still validates their plans, then fails the execution rather than
-emulating it. See the [geoprocessing operations reference](../reference/geoprocessing-operations.md).
+`pcloud.translate`, plus `transform.reproject` between SRIDs that need a datum shift. The server refuses
+such a request when it is submitted, names the operation and the worker it needs, and stores no job.
+The [operations reference](../reference/geoprocessing-operations.md#native-worker-availability) says how
+the server knows a worker is available. See also the [geoprocessing operations reference](../reference/geoprocessing-operations.md).
 
 Where that worker runs is the batch-compute backend, selected per workload under
 `ControlPlane:ExecutionWorkloads`:
 
 | Backend | Runs work as | Scope |
 |---|---|---|
-| `local` | In-process worker loop | Single host |
+| `local` | In-process worker loop; a GDAL worker connected to the same database takes the native jobs | Single host |
 | `honua-local-process` | Child-process pool | Single host |
 | `honua-kubernetes-job` | A Kubernetes Job per execution | Cluster |
 | `honua-aws-batch` | An AWS Batch job | AWS |

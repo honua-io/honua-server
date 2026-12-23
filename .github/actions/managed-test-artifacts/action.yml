@@ -22,6 +22,9 @@ inputs:
   local-only-projects-file:
     description: Optional JSON array of project paths whose consumers run on the same build host
     default: ''
+  require-restore:
+    description: Fail fast when a remote consume fetch fails after retries instead of silently rebuilding
+    default: 'false'
 outputs:
   restored-projects-file:
     description: JSON array of successfully restored project paths
@@ -42,6 +45,17 @@ runs:
       shell: bash
       working-directory: ${{ github.action_path }}
       run: timeout 120s npm ci --ignore-scripts --no-audit --no-fund
+    - name: Report artifact SDK install failure
+      if: inputs.enabled != 'false' && steps.sdk.outcome != 'success'
+      shell: bash
+      env:
+        REQUIRE_RESTORE: ${{ inputs.require-restore }}
+      run: |
+        echo "::warning title=Managed artifact SDK install failed::npm ci failed; prebuilt test artifacts are unavailable for this job."
+        if [[ "${REQUIRE_RESTORE}" == "true" ]]; then
+          echo "::error title=Setup failure: artifact SDK unavailable::Refusing silent from-scratch rebuild because require-restore is true."
+          exit 1
+        fi
     - name: Transport verified outputs sequentially
       id: transport
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -54,6 +68,7 @@ runs:
         HONUA_MANAGED_CONFIGURATION: ${{ inputs.configuration }}
         HONUA_MANAGED_PROPERTIES: ${{ inputs.build-properties }}
         HONUA_MANAGED_LOCAL_ONLY_PROJECTS: ${{ inputs.local-only-projects-file }}
+        HONUA_MANAGED_REQUIRE_RESTORE: ${{ inputs.require-restore }}
       with:
         script: |
           const {pathToFileURL} = await import('node:url');
@@ -62,7 +77,8 @@ runs:
             projectsFile: process.env.HONUA_MANAGED_PROJECTS, enabled: process.env.HONUA_MANAGED_ENABLED,
             producerAttempt: process.env.HONUA_MANAGED_ATTEMPT, configuration: process.env.HONUA_MANAGED_CONFIGURATION,
             buildProperties: process.env.HONUA_MANAGED_PROPERTIES,
-            localOnlyProjectsFile: process.env.HONUA_MANAGED_LOCAL_ONLY_PROJECTS});
+            localOnlyProjectsFile: process.env.HONUA_MANAGED_LOCAL_ONLY_PROJECTS,
+            requireRestore: process.env.HONUA_MANAGED_REQUIRE_RESTORE});
           core.setOutput('restored-projects-file', result.restoredProjectsFile);
           core.setOutput('receipt-file', result.receiptFile);
           core.setOutput('producer-attempt', result.producerAttempt);
@@ -75,3 +91,7 @@ runs:
                {data: 'Transport', header: true}, {data: 'Artifact ID', header: true}, {data: 'Reason', header: true}],
               ...receipt.projects.map(p => [p.project, p.status, p.transport || '', String(p.artifactId || ''), p.reason || ''])
             ]).write();
+          if (result.fetchFailures?.length) {
+            const summary = result.fetchFailures.map(p => `${p.project} (${p.reason}, attempts=${p.attempts ?? 1}): ${p.detail || ''}`).join('; ');
+            core.setFailed(`Setup failure: prebuilt test output fetch failed after retries: ${summary}`);
+          }

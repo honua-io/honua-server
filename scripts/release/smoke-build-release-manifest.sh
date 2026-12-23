@@ -4,9 +4,8 @@
 #
 # Verifies the generator emits a schema-faithful release-train manifest, that the
 # image digest gates candidate.image, that CI conclusions map to evidenceState,
-# that output is deterministic, and (when available) that the produced manifest
-# round-trips through honua-devops' compat-train-release-validation.sh — proving
-# the producer/consumer contract holds end to end.
+# and that output is deterministic. smoke-release-bundle-pipeline.sh proves that
+# honua-release's validator can read the manifest.
 
 set -euo pipefail
 
@@ -24,8 +23,8 @@ cat >"$WORKDIR/evidence.json" <<'EOF'
     "releaseIssue": { "repo": "honua-io/honua-server", "number": 876,
       "url": "https://github.com/honua-io/honua-server/issues/876" },
     "childTickets": [
-      { "repo": "honua-io/honua-devops", "number": 41,
-        "url": "https://github.com/honua-io/honua-devops/issues/41",
+      { "repo": "honua-io/honua-release", "number": 1827,
+        "url": "https://github.com/honua-io/honua-release/issues/1827",
         "scope": "Release-candidate validation surface.", "state": "open" }
     ]
   },
@@ -167,10 +166,10 @@ jq -e '
 echo "[OK] explicit blockers take precedence across all three evidence surfaces"
 
 echo
-echo "Validating: without a digest, candidate.image is blocked with the #41 follow-up"
+echo "Validating: without a digest, candidate.image is blocked and says why"
 "$GEN" "${COMMON_ARGS[@]}" --output "$WORKDIR/manifest-noimage.json" >/dev/null
-jq -e '.candidate.image.evidenceState == "blocked" and (.candidate.image.blockers[0].url|test("honua-devops/issues/41"))' "$WORKDIR/manifest-noimage.json" >/dev/null \
-  || { echo "[ERROR] missing-digest manifest should block candidate.image with #41" >&2; exit 1; }
+jq -e '.candidate.image.evidenceState == "blocked" and (.candidate.image.blockers[0].reason|test("requires a repository"))' "$WORKDIR/manifest-noimage.json" >/dev/null \
+  || { echo "[ERROR] missing-digest manifest should block candidate.image with a reason" >&2; exit 1; }
 echo "[OK] missing-digest manifest blocks candidate.image"
 
 
@@ -214,23 +213,6 @@ echo "Validating: emitted manifest is well-formed JSON with required v1 keys"
 jq -e '.["$schema"] and .schemaVersion and .candidate and .releaseGates and .repositoryLanes and .releaseLaneCriteria and .observedAt and (.waivers|type=="array")' "$WORKDIR/manifest-ready.json" >/dev/null \
   || { echo "[ERROR] manifest missing required keys" >&2; exit 1; }
 echo "[OK] manifest shape valid"
-
-# Round-trip through the honua-devops validator if it is checked out as a sibling.
-VALIDATOR="$SCRIPT_DIR/../../../honua-devops/scripts/compat-train-release-validation.sh"
-if [[ -x "$VALIDATOR" ]]; then
-  echo
-  echo "Validating: produced manifest round-trips through honua-devops validator (producer<->consumer)"
-  COMPAT_TRAIN_MODE=advisory \
-  COMPAT_TRAIN_REQUIRED_SURFACES="server sdk admin helm terraform" \
-  COMPAT_TRAIN_BUNDLE_OUTPUT="$WORKDIR/bundle.json" \
-    "$VALIDATOR" "$WORKDIR/manifest-ready.json" >/dev/null
-  jq -e '.verdict and (.summary.surfacesCovered|index("server")) and (.summary.surfacesCovered|index("sdk")) and (.summary.surfacesCovered|index("helm")) and (.summary.surfacesCovered|index("terraform"))' "$WORKDIR/bundle.json" >/dev/null \
-    || { echo "[ERROR] validator did not recognize surfaces from the generated manifest" >&2; exit 1; }
-  echo "[OK] validator consumed the generated manifest (verdict: $(jq -r .verdict "$WORKDIR/bundle.json"))"
-else
-  echo
-  echo "[SKIP] honua-devops validator not found as sibling; skipping round-trip check"
-fi
 
 echo
 echo "build-release-manifest smoke check passed."

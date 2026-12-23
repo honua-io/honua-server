@@ -38,6 +38,9 @@ internal sealed partial class PostgresWorkflowDefinitionStore
             ON CONFLICT (workflow_id) DO UPDATE SET pending_ticks = greatest(current.pending_ticks, excluded.pending_ticks)
             """, new SchedulePosition(workflowId, fireTime), cancellationToken).ConfigureAwait(false);
 
+    public Task<ResourceHold?> TryHoldScheduleChangesAsync(string packageId, CancellationToken cancellationToken = default)
+        => ResourceHold.TryTakeAsync(new(storage.Leases, $"workflow-schedule:{packageId}"), cancellationToken);
+
     public async Task<bool> TryClaimScheduleFireAsync(
         string workflowId, DateTimeOffset fireTime, TimeSpan retention, CancellationToken cancellationToken = default)
     {

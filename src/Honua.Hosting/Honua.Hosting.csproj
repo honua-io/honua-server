@@ -89,6 +89,11 @@
     <PackageReference Include="NATS.Net" Condition="'$(HonuaIncludeEventBrokers)' == 'true'" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Features/Rendering/Glyphs/*.pbf"
+                      LogicalName="Honua.Infrastructure.Rendering.Glyphs.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(HonuaIncludeEventBrokers)' != 'true'">
     <!-- Only the concrete broker clients need the packages; the sinks, options and
          producer abstractions stay compiled so configuration validation is unchanged. -->

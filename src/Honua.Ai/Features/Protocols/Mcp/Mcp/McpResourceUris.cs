@@ -15,6 +15,7 @@ internal static class McpResourceUris
     public const string ProposalsPrefix = "honua://proposals/";
     public const string CatalogProcesses = "honua://catalog/processes";
     public const string CatalogFeatures = "honua://catalog/features";
+    public const string StylesPrefix = "honua://styles/";
     public const string OpsHealth = "honua://ops/health";
     public const string OpsFindings = "honua://ops/findings";
 
@@ -65,6 +66,17 @@ internal static class McpResourceUris
 
         serviceId = decoded;
         return true;
+    }
+
+    public static string StyleUri(string styleId) => StylesPrefix + Uri.EscapeDataString(styleId);
+
+    // Null when the address names no style. Accepts characters a client left unescaped, such as a space.
+    public static string? StyleIdFrom(string uri)
+    {
+        var styleId = uri.StartsWith(StylesPrefix, StringComparison.Ordinal) && uri.IndexOfAny(['?', '#']) < 0
+            ? Uri.UnescapeDataString(uri[StylesPrefix.Length..])
+            : null;
+        return string.IsNullOrWhiteSpace(styleId) ? null : styleId;
     }
 
     public static string DeploymentUri(string deploymentId) => $"{DeploymentsPrefix}{deploymentId}";

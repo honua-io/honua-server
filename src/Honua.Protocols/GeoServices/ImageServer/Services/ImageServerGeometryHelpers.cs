@@ -392,16 +392,12 @@ internal static class ImageServerGeometryHelpers
             if (root.TryGetProperty(CompositeCoordinatePropertyNames[propertyIndex], out var element) &&
                 element.ValueKind == JsonValueKind.Array)
             {
-                var partIndex = 0;
-                while (partIndex < element.GetArrayLength())
+                foreach (var part in element.EnumerateArray())
                 {
-                    var part = element[partIndex];
                     if (part.ValueKind == JsonValueKind.Array)
                     {
                         AppendCoordinatePairs(part, result);
                     }
-
-                    partIndex++;
                 }
             }
 
@@ -413,21 +409,29 @@ internal static class ImageServerGeometryHelpers
 
     private static void AppendCoordinatePairs(JsonElement array, List<(double, double)> result)
     {
-        var pairIndex = 0;
-        while (pairIndex < array.GetArrayLength())
+        foreach (var pair in array.EnumerateArray())
         {
-            var pair = array[pairIndex];
-            if (pair.ValueKind == JsonValueKind.Array &&
-                pair.GetArrayLength() >= 2 &&
-                pair[0].ValueKind == JsonValueKind.Number &&
-                pair[1].ValueKind == JsonValueKind.Number)
+            if (pair.ValueKind != JsonValueKind.Array)
             {
-                var x = pair[0].TryGetDouble(out var px) ? px : double.NaN;
-                var y = pair[1].TryGetDouble(out var py) ? py : double.NaN;
-                result.Add((x, y));
+                continue;
             }
 
-            pairIndex++;
+            using var enumerator = pair.EnumerateArray();
+            if (!enumerator.MoveNext() || enumerator.Current.ValueKind != JsonValueKind.Number)
+            {
+                continue;
+            }
+
+            var first = enumerator.Current;
+            if (!enumerator.MoveNext() || enumerator.Current.ValueKind != JsonValueKind.Number)
+            {
+                continue;
+            }
+
+            var second = enumerator.Current;
+            var x = first.TryGetDouble(out var px) ? px : double.NaN;
+            var y = second.TryGetDouble(out var py) ? py : double.NaN;
+            result.Add((x, y));
         }
     }
 
