@@ -317,3 +317,48 @@ public sealed record ContentPublicationPolicyUpdateResponse
     [JsonPropertyName("createdPublicLinkToken")]
     public string? CreatedPublicLinkToken { get; init; }
 }
+
+public sealed record ContentPublicationVersionDocument
+{
+    [JsonPropertyName("publicationId")]
+    public required string PublicationId { get; init; }
+
+    [JsonPropertyName("versionId")]
+    public required string VersionId { get; init; }
+
+    [JsonPropertyName("revision")]
+    public required long Revision { get; init; }
+
+    [JsonPropertyName("kind")]
+    public required ContentPublicationKind Kind { get; init; }
+
+    [JsonPropertyName("routeSlug")]
+    public required string RouteSlug { get; init; }
+
+    [JsonPropertyName("title")]
+    public string? Title { get; init; }
+
+    [JsonPropertyName("contentHash")]
+    public string? ContentHash { get; init; }
+
+    [JsonPropertyName("contentPayload")]
+    public string? ContentPayload { get; init; }
+
+    [JsonPropertyName("etag")]
+    public required string Etag { get; init; }
+
+    [JsonPropertyName("generation")]
+    public required long Generation { get; init; }
+
+    [JsonPropertyName("defaultViewBbox")]
+    public ContentPublicationBbox? DefaultViewBbox { get; init; }
+
+    [JsonPropertyName("dependencies")]
+    public IReadOnlyList<ContentPublicationDependencyRef> Dependencies { get; init; } = [];
+
+    [JsonPropertyName("createdBy")]
+    public required string CreatedBy { get; init; }
+
+    [JsonPropertyName("createdAt")]
+    public required DateTimeOffset CreatedAt { get; init; }
+}

@@ -49,6 +49,11 @@ internal static class ContentPublicationEndpoints
             .WithSummary("Returns one immutable version by revision number, 'v{n}', or version id.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
 
+        group.MapGet("/{publicationId}/versions/{versionSelector}/document", HandleGetVersionDocument)
+            .WithDisplayName("Get Content Publication Version Document")
+            .WithSummary("Returns the stored document, content hash, and publication concurrency token for one immutable version.")
+            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+
         group.MapPost("/{publicationId}/republish", HandleRepublish)
             .WithDisplayName("Republish Content Artifact")
             .WithSummary("Creates a new immutable version and moves the active route pointer to it.")
@@ -241,6 +246,78 @@ internal static class ContentPublicationEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError, "An internal error occurred while retrieving the version.");
         }
     }
+
+    internal sealed class VersionDocumentRequest
+    {
+        public required string PublicationId { get; init; }
+
+        public required string VersionSelector { get; init; }
+
+        [FromServices]
+        public required IContentPublicationService Service { get; init; }
+
+        [FromServices]
+        public required ILogger<ContentPublicationManagementLog> Logger { get; init; }
+
+        public required HttpContext Context { get; init; }
+    }
+
+    private static async Task<IResult> HandleGetVersionDocument([AsParameters] VersionDocumentRequest request)
+    {
+        using var activity = HonuaTelemetry.StartActivity(ContentPublicationTelemetry.RevisionPreview);
+        try
+        {
+            var resolved = await request.Service.GetVersionAsync(request.PublicationId, request.VersionSelector, request.Context.RequestAborted).ConfigureAwait(false);
+            if (resolved is null)
+            {
+                return ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status404NotFound, "Content publication version not found.");
+            }
+
+            var detail = await request.Service.GetAsync(request.PublicationId, request.Context.RequestAborted).ConfigureAwait(false);
+            if (detail is null)
+            {
+                return ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status404NotFound, "Content publication not found.");
+            }
+
+            activity?.SetTag(ContentPublicationTelemetry.TagPublicationId, request.PublicationId);
+            activity?.SetTag(ContentPublicationTelemetry.TagRevision, resolved.Revision);
+            request.Context.Response.Headers.ETag = $"\"{detail.Route.Etag}\"";
+            return Results.Json(BuildVersionDocument(resolved, detail.Route), ContentPublicationJsonContext.Default.ContentPublicationVersionDocument);
+        }
+        catch (ContentPublicationException ex)
+        {
+            return ToProblem(request.Context, ex);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ContentPublicationEndpointsLog.EndpointFailed(request.Logger, "publications.version.document", ex);
+            return ProblemDetailsHelpers.CreateAdminProblem(request.Context, StatusCodes.Status500InternalServerError, "An internal error occurred while retrieving the version document.");
+        }
+    }
+
+    private static ContentPublicationVersionDocument BuildVersionDocument(
+        ContentPublicationVersion resolved,
+        ContentPublicationRouteState route) => new()
+        {
+            PublicationId = resolved.PublicationId,
+            VersionId = resolved.VersionId,
+            Revision = resolved.Revision,
+            Kind = resolved.Kind,
+            RouteSlug = resolved.RouteSlug,
+            Title = resolved.Title,
+            ContentHash = resolved.ContentHash,
+            ContentPayload = resolved.ContentPayload,
+            Etag = route.Etag,
+            Generation = route.Generation,
+            DefaultViewBbox = resolved.DefaultViewBbox,
+            Dependencies = resolved.Dependencies,
+            CreatedBy = resolved.CreatedBy,
+            CreatedAt = resolved.CreatedAt,
+        };
 
     private static async Task<IResult> HandleRepublish(
         string publicationId,

@@ -120,6 +120,7 @@ internal static class ObservabilityServiceCollectionExtensions
         services.AddScoped<IOpsAutonomyEvaluator, OpsAutonomyEvaluator>();
         services.AddScoped<IMcpOpsObservabilityReader, McpOpsObservabilityReader>();
         services.AddScoped<IMcpJobDiagnosticsReader, McpJobDiagnosticsReader>();
+        services.AddScoped<IMcpOperatorReadService, McpOperatorReadService>();
         services.AddScoped<IMcpPlatformOpsReader, McpPlatformOpsReader>();
         services.AddScoped<IOpsExternalEventConsumer>(sp => new OpsAlarmIncidentCollector(
             sp.GetRequiredService<IOpsIncidentObservationStore>(),

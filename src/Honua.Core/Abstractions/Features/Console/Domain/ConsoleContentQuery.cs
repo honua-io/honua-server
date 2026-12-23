@@ -3,6 +3,15 @@
 
 namespace Honua.Core.Features.Console.Domain;
 
+public enum ConsoleContentSort
+{
+    IdAsc,
+    ModifiedDesc,
+    ModifiedAsc,
+    TitleAsc,
+    TitleDesc,
+}
+
 public sealed record ConsoleContentQuery
 {
     public string? SearchTerm { get; init; }
@@ -14,6 +23,10 @@ public sealed record ConsoleContentQuery
     public string? OwnerId { get; init; }
 
     public string? Namespace { get; init; }
+
+    public string? Tag { get; init; }
+
+    public ConsoleContentSort Sort { get; init; } = ConsoleContentSort.IdAsc;
 
     public string? Cursor { get; init; }
 
@@ -27,4 +40,6 @@ public sealed record ConsoleContentListResult
     public int Total { get; init; }
 
     public string? NextCursor { get; init; }
+
+    public IReadOnlyDictionary<string, int> TypeCounts { get; init; } = new Dictionary<string, int>();
 }

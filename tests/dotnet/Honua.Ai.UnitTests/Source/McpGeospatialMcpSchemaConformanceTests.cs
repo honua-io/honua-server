@@ -127,6 +127,9 @@ public sealed partial class McpTaxonomyAlignmentTests
             // so coverage stays honest until the standard defines them.
             "honua_describe_layer",
             "honua_list_jobs",
+            "honua_list_imports",
+            "honua_get_import_report",
+            "honua_list_proposals",
             // honua_get_job_results is a Honua extension. The vendored
             // geospatial-mcp index has no finalized results verb; status polling
             // stays on honua_list_jobs.
