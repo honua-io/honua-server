@@ -321,7 +321,7 @@ public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixtur
         }
 
         await using (var cmd = new NpgsqlCommand($$"""
-            INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+            INSERT INTO "{{_schema}}".features (objectid, layer_id, geometry, attributes)
             VALUES ({{sharedOid}}, {{PointsLayerId}}, ST_SetSRID(ST_MakePoint(2, 2), 4326), '{"name":"default"}'::jsonb)
             """, conn))
         {
