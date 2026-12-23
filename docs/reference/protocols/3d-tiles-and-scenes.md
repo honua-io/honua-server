@@ -138,7 +138,8 @@ vertex counts once for each triangle that uses it, and detail levels count too.
 
 An extruded building with a square footprint has 36 vertices. Generation splits a polygon
 layer into several tiles when one tile would pass the limit, so up to about 12,000 such
-buildings fit in one scene. Publish a larger layer as several scenes.
+buildings fit in one scene. Publish a larger layer as several scenes. A single polygon over the
+tile limit cannot be split.
 
 For a scene outside these limits, or one with point or line geometry, the layer document has
 no `nodePages`, its `description` gives the reason, and requests for node pages, geometry,

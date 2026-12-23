@@ -159,7 +159,8 @@ deletes stored output that no scene serves: objects a failed job could not delet
 scenes that were deleted or moved to other assets, and the output of jobs whose server stopped
 before they finished. Output is deleted one hour after the sweep first finds it unserved, so
 readers that opened a scene just before it changed can finish. Deleting a scene therefore
-deletes its stored files; generate or import it again to get it back. The sweep does not
+deletes its stored files; to publish it again, generate or
+import it under a new id and name. The sweep does not
 remove the server's own copy under `SceneGeneration__OutputRoot`.
 
 ## Troubleshoot
@@ -173,7 +174,7 @@ remove the server's own copy under `SceneGeneration__OutputRoot`.
 - **`SCENE_REGISTRATION_CONFLICT` (409)** — the `sceneId` or display name collides with an existing (active or inactive) registration; pick a new id and name. `DELETE /api/v1/admin/scenes/{datasetId}` only deactivates a record, so it keeps its id and name.
 - **Output is flat at Z=0** — the layer has no Z values and no `extrusion` block; configure step 2 and regenerate.
 - **`401` on protected scene assets** — the access-envelope token is missing, expired, or bound to another scene; re-issue the envelope and refresh before `expiresAt`.
-- **Warning that features have empty or non-finite coordinates** — the layer holds empty points or coordinates that are not numbers; the scene is generated without them. Correct those rows and generate the scene again to include them.
+- **Warning that features have empty or non-finite coordinates** — the layer holds empty points or coordinates that are not numbers; the scene is generated without them, and a polygon that only misses a height at some vertices uses its lowest one there. Correct those rows and generate the scene again to include them.
 - **Warning that the scene is not available as I3S** — the warning gives the reason, such as point geometry or too many buildings; the 3D Tiles are not affected. See [I3S limits](../../reference/protocols/3d-tiles-and-scenes.md#i3s-limits).
 - **Non-convex polygons render with imperfect fills** — v1 uses fan triangulation; geometry is deterministic but complex rings may need preprocessing.
 - **Warning that polygon features have interior rings** — holes such as courtyards are not cut yet, so those footprints render filled; split the polygon around the hole before generating if the hole must show.

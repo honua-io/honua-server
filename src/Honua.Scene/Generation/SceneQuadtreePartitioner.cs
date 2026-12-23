@@ -67,7 +67,8 @@ public static class SceneQuadtreePartitioner
         double geometricError,
         SceneLodOptions options)
     {
-        var leafThresholdReached = memberIndices.Length <= options.MaxFeaturesPerTile;
+        var leafThresholdReached = memberIndices.Length <= options.MaxFeaturesPerTile
+            && FitsVertexLimit(memberIndices.Select(index => features[index]), options);
         var depthLimitReached = depth >= options.MaxDepth;
 
         var cell = new TileCell
@@ -145,7 +146,7 @@ public static class SceneQuadtreePartitioner
         // The interior node itself carries a thinned representative sample as a
         // coarse LOD (REPLACE refinement). Sampling strides the member set so
         // the sample is deterministic and spatially spread.
-        var sample = SampleFeatures(features, memberIndices, options.InteriorSampleCount);
+        var sample = SampleWithinVertexLimit(features, memberIndices, options);
 
         var nodeWest = west;
         var nodeSouth = south;
@@ -288,6 +289,24 @@ public static class SceneQuadtreePartitioner
             result[i] = features[memberIndices[i]];
         }
         return result;
+    }
+
+    private static bool FitsVertexLimit(IEnumerable<SceneFeature> features, SceneLodOptions options)
+        => options.MaxVerticesPerTile == long.MaxValue
+            || features.Sum(feature => SceneOutputProjection.VertexCount(feature, options.Extrusion)) <= options.MaxVerticesPerTile;
+
+    private static SceneFeature[] SampleWithinVertexLimit(
+        IReadOnlyList<SceneFeature> features,
+        int[] memberIndices,
+        SceneLodOptions options)
+    {
+        var sample = SampleFeatures(features, memberIndices, options.InteriorSampleCount);
+        while (!FitsVertexLimit(sample, options))
+        {
+            sample = SampleFeatures(features, memberIndices, sample.Length / 2);
+        }
+
+        return sample;
     }
 
     private static SceneFeature[] SampleFeatures(

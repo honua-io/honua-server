@@ -189,6 +189,10 @@ internal sealed partial class SceneTilesPublishExecutor
         var lodOptions = new SceneLodOptions
         {
             MaxFeaturesPerTile = serverOptions.MaxFeaturesPerTile,
+            MaxVerticesPerTile = output.Features[0].Geometry.Kind == SceneGeometryKind.Polygon
+                ? I3sServingLimits.MaxMeshVertices
+                : long.MaxValue,
+            Extrusion = output.Rendering.Extrusion,
             MaxDepth = serverOptions.MaxLodDepth,
             InteriorSampleCount = serverOptions.InteriorSampleCount
         };

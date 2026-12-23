@@ -111,6 +111,39 @@ public sealed partial class SceneTilesPublishExecutorTests
     }
 
     [UnitTest]
+    public async Task Execute_FewDetailedBuildingsOverOneI3sMesh_SplitsTheTilesSoI3sServesEveryBuilding()
+    {
+        const int buildings = 1_500;
+        const int corners = 20;
+        _metadataProvider.SetGraph(BuildSceneGraph(new MetadataV2ExtrusionInfo { HeightField = "height" }, fields: _extrusionFields));
+        _featureSource.Features = [.. BuildingGrid(buildings).Select(building => WithRoundFootprint(building, corners))];
+        await using var services = ServicesWithI3sOn();
+
+        var outcome = await BuildExecutor(services).RunDirectAsync(BuildIntent(sceneId: "detailed-buildings"), CancellationToken.None);
+
+        outcome.Result.Warnings.Should().NotContain(warning => warning.Contains("I3S", StringComparison.Ordinal));
+        (await ReadLeafTileFeatureIdsAsync(outcome.Result.AssetRoot)).SelectMany(static ids => ids).Order()
+            .Should().Equal(Enumerable.Range(1, buildings).Select(static id => (long)id));
+    }
+
+    [UnitTest]
+    public async Task Execute_BuildingMissingAHeightAtOneVertex_StandsOnItsLowestVertex()
+    {
+        _metadataProvider.SetGraph(BuildSceneGraph(new MetadataV2ExtrusionInfo { HeightField = "height" }, fields: _extrusionFields));
+        var building = BuildingAt(1, -122.4, 37.7);
+        var ring = building.Geometry.Vertices.Select((vertex, index) => vertex with { Height = index == 2 ? double.NaN : 7.0 }).ToArray();
+        _featureSource.Features = [building with { Geometry = building.Geometry with { Vertices = ring } }];
+
+        var outcome = await _executor.RunDirectAsync(BuildIntent(sceneId: "missing-height"), CancellationToken.None);
+
+        outcome.Result.Summary.FeatureCount.Should().Be(1);
+        outcome.Result.Warnings.Should().Contain(warning => warning.StartsWith("1 feature(s) have empty", StringComparison.Ordinal));
+        var (minHeight, maxHeight) = await ReadRootRegionHeightsAsync(outcome.Result.AssetRoot);
+        minHeight.Should().BeApproximately(7.0, 1e-6);
+        maxHeight.Should().BeApproximately(17.0, 1e-6);
+    }
+
+    [UnitTest]
     public async Task Execute_SceneOverTheI3sSceneLimit_WarnsWithTheReason()
     {
         await using var services = ServicesWithI3sOn();
@@ -223,6 +256,25 @@ public sealed partial class SceneTilesPublishExecutorTests
                 ]
             },
             Attributes = new Dictionary<string, object?>(StringComparer.Ordinal) { ["objectid"] = id, ["name"] = "building", ["height"] = 10.0 }
+        };
+    }
+
+    private static SceneFeature WithRoundFootprint(SceneFeature building, int corners)
+    {
+        const double radius = 0.0001;
+        var center = building.Geometry.Vertices[0];
+        return building with
+        {
+            Geometry = building.Geometry with
+            {
+                Vertices =
+                [
+                    .. Enumerable.Range(0, corners).Select(corner => new SceneVertex(
+                        center.Longitude + (radius * Math.Cos(2 * Math.PI * corner / corners)),
+                        center.Latitude + (radius * Math.Sin(2 * Math.PI * corner / corners)),
+                        0))
+                ]
+            }
         };
     }
 

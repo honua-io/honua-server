@@ -70,8 +70,14 @@ internal sealed partial class HostedI3sSceneResourceProvider(
             // Malformed or unsupported source assets are unavailable as a whole;
             // descriptors must never advertise invented or partially decoded resources.
             // Only the reader's own refusals are written for clients; other messages can name server paths.
-            Log.Unavailable(logger, scene.Id, exception);
-            return I3sSceneAvailability.Unavailable(exception is InvalidDataException ? exception.Message : UnreadableReason);
+            if (exception is InvalidDataException)
+            {
+                Log.Refused(logger, scene.Id, exception.Message);
+                return I3sSceneAvailability.Unavailable(exception.Message);
+            }
+
+            Log.Unreadable(logger, scene.Id, exception);
+            return I3sSceneAvailability.Unavailable(UnreadableReason);
         }
         finally
         {
@@ -110,8 +116,12 @@ internal sealed partial class HostedI3sSceneResourceProvider(
 
     private static partial class Log
     {
-        [LoggerMessage(EventId = 8467, Level = LogLevel.Warning, Message = "Scene {SceneId} cannot be served as I3S.")]
-        public static partial void Unavailable(ILogger logger, string sceneId, Exception exception);
+        // Every request for such a scene comes here, and the response already carries the reason.
+        [LoggerMessage(EventId = 8466, Level = LogLevel.Debug, Message = "Scene {SceneId} cannot be served as I3S: {Reason}")]
+        public static partial void Refused(ILogger logger, string sceneId, string reason);
+
+        [LoggerMessage(EventId = 8467, Level = LogLevel.Warning, Message = "The files of scene {SceneId} could not be read for I3S.")]
+        public static partial void Unreadable(ILogger logger, string sceneId, Exception exception);
     }
 
     private sealed class ResourceFlight
