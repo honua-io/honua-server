@@ -138,12 +138,13 @@ internal static class OpsExternalEventMapper
                 latest.TryGetValue((closing, f.Subject.TargetId), out var closedAt) && closedAt >= f.DetectedAt));
     }
 
-    // Repeated reports of one source event are one finding: the latest detail, dated from the first report
-    // and aged from the latest, so an anomaly still being reported stays actionable.
+    // Repeated reports of one open condition are one finding: the latest detail at the worst reported severity, dated
+    // from the first report. Only a report that closes the condition lowers the severity, never a milder report of it.
     private static OpsFinding FirstSeenWithLatestDetail(IEnumerable<OpsFinding> reports, DateTimeOffset now)
     {
         var ordered = reports.OrderBy(f => f.DetectedAt).ToArray();
-        return AgeOneTimeEvent(ordered[^1], now) with
+        var latestOfWorst = ordered.OrderBy(f => f.Severity).ThenBy(f => f.DetectedAt).Last();
+        return AgeOneTimeEvent(latestOfWorst, now) with
         {
             DetectedAt = ordered[0].DetectedAt,
             EvidenceRefs = ordered.SelectMany(f => f.EvidenceRefs).Distinct(StringComparer.Ordinal).ToArray(),
