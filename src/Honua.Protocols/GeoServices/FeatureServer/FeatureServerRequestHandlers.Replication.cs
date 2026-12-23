@@ -2067,8 +2067,8 @@ internal static partial class FeatureServerEndpoints
         // through to the legacy hardcoded name list for backward compatibility with ad-hoc payloads.
         var schemaOidName = resource.FindPrimaryIdField()?.Name;
         if (schemaOidName is not null &&
-            TryGetAttributeValueIgnoreCase(feature.Attributes, schemaOidName, out var schemaValue) &&
-            FeatureServerValueParser.TryConvertToLong(schemaValue, out var schemaObjectId))
+            FeatureServerValueParser.TryConvertToLong(
+                FindAttributeValueIgnoreCase(feature.Attributes, schemaOidName), out var schemaObjectId))
         {
             return schemaObjectId;
         }
@@ -2088,27 +2088,24 @@ internal static partial class FeatureServerEndpoints
         return null;
     }
 
-    private static bool TryGetAttributeValueIgnoreCase(
+    private static object? FindAttributeValueIgnoreCase(
         Dictionary<string, object?> attributes,
-        string name,
-        out object? value)
+        string name)
     {
-        if (attributes.TryGetValue(name, out value))
+        if (attributes.TryGetValue(name, out var exact))
         {
-            return true;
+            return exact;
         }
 
         foreach (var (key, candidate) in attributes)
         {
             if (key.Equals(name, StringComparison.OrdinalIgnoreCase))
             {
-                value = candidate;
-                return true;
+                return candidate;
             }
         }
 
-        value = null;
-        return false;
+        return null;
     }
 
     private static async Task<IResult> HandleUnRegisterReplica(

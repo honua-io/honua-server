@@ -30,7 +30,6 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -115,65 +114,9 @@ public sealed class ODataBatchContentIdResolutionTests
     [UnitTest]
     public async Task HandleBatchRequestAsync_DependentDelete_PublishesDeleteEventForResolvedObjectId()
     {
-        var graphProvider = new TestMetadataV2GraphBuilder()
-            .AddResource("res-1", "cities", MetadataV2ObjectType.FeatureDataset,
-                fields: [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }])
-            .AddStorageBinding("bind-1", "res-1", "honua.features", storageLayerId: 1)
-            .AddService("svc-1", "test", protocols: [ServiceProtocols.OData])
-            .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, storageBindingId: "bind-1", isPrimary: true)
-            .BuildProvider();
-
-        var writer = new SequentialFeatureWriter(
-            FeatureEditResult.Success(1, 0, 0, [7], [EditOperationResult.Success(7)]),
-            FeatureEditResult.Success(0, 0, 1, deleteResults: [EditOperationResult.Success(7)]));
-        var reader = Substitute.For<IFeatureReader, IManagedFeatureWriteSupport>();
-        ((IManagedFeatureWriteSupport)reader).SupportsManagedWritesAsync(default, default).ReturnsForAnyArgs(true);
-        reader.GetAsync(1, 7, Arg.Any<CancellationToken>())
-            .Returns(Feature.Create(7, null, ImmutableDictionary<string, object?>.Empty.Add("name", "created")));
-
-        var publisher = Substitute.For<IFeatureChangeEventPublisher>();
         var published = new List<FeatureChangeEventRequest>();
-        publisher.PublishAsync(Arg.Do<FeatureChangeEventRequest>(published.Add), Arg.Any<CancellationToken>())
-            .Returns(Task.CompletedTask);
-
-        var loggedErrors = new List<string>();
-        var loggerProvider = new CapturingLoggerProvider(loggedErrors);
-        var services = new ServiceCollection();
-        services.AddLogging(builder => builder.AddProvider(loggerProvider));
-        services.AddValidationServices();
-        services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
-        services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
-        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
-        var postgisProvider = Substitute.For<IFeatureDataProvider>();
-        postgisProvider.ProviderName.Returns(Honua.Core.Features.FeatureStore.Domain.DataProviderNames.Postgis);
-        postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
-        postgisProvider.Reader.Returns(reader);
-        postgisProvider.Writer.Returns(writer);
-        var router = new Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter(
-            Substitute.For<Honua.Core.Features.Security.Abstractions.ISecureConnectionRegistry>(),
-            new Honua.Core.Features.FeatureStore.Services.FeatureDataProviderRegistry([postgisProvider]));
-        services.AddSingleton(router);
-        services.AddSingleton<IFeatureReader>(reader);
-        services.AddSingleton<IFeatureWriter>(writer);
-        services.AddSingleton(Substitute.For<IRelationshipStore>());
-        services.AddSingleton(Substitute.For<IStreamingFeatureStore>());
-        services.AddSingleton(Substitute.For<IResponseCache>());
-        services.AddSingleton(Options.Create(new CacheOptions()));
-        services.AddSingleton(Substitute.For<Honua.Core.Queries.Filters.ISqlFilterTranslator>());
-        services.AddSingleton(Substitute.For<IResourceValidator>());
-        services.AddSingleton(Substitute.For<IGeometryService>());
-        services.AddSingleton(Substitute.For<IGeometryValidator>());
-        services.AddSingleton(Substitute.For<ICrsRegistry>());
-        services.AddSingleton<IETagService, ETagService>();
-        services.AddSingleton(new FeatureMutationValidator(Substitute.For<IGeometryValidator>()));
-        services.AddSingleton<IEditParameterAdapter<ODataEditRequest>>(new ODataEditParameterAdapter(NullLogger<ODataEditParameterAdapter>.Instance));
-        services.AddSingleton<IEditProcessor>(new EditProcessor(NullLogger<EditProcessor>.Instance));
-        services.AddSingleton(new FeatureMutationEventService(publisher));
-        services.AddSingleton(Options.Create(new RbacOptions { DataEditorRoles = ["editor"] }));
-        services.AddSingleton(Options.Create(new LimitsOptions()));
-        services.AddSingleton(Options.Create(new ODataOptions()));
-        services.AddOData();
-        using var provider = services.BuildServiceProvider();
+        var (provider, operationHandler) = CreateDependentDeleteHarness(published);
+        await using var _ = provider;
 
         const string batchJson = """
             {
@@ -193,19 +136,41 @@ public sealed class ODataBatchContentIdResolutionTests
               ]
             }
             """;
-        var context = new DefaultHttpContext
-        {
-            RequestServices = provider,
-            User = new ClaimsPrincipal(new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, "alice"), new Claim(ClaimTypes.Role, "editor")],
-                "Test"))
-        };
-        context.Request.Method = HttpMethods.Post;
-        context.Request.Path = "/odata/$batch";
-        context.Request.ContentType = "application/json";
-        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(batchJson));
-        context.Response.Body = new MemoryStream();
+        var context = CreateBatchHttpContext(provider, batchJson);
 
+        var result = await operationHandler.HandleBatchRequestAsync(context, CancellationToken.None);
+        await result.ExecuteAsync(context);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, body);
+        published.Should().Contain(evt => evt.Operation == "delete" && evt.LayerId == 1 && evt.ObjectId == 7, body);
+    }
+
+    private static (ServiceProvider Provider, ODataBatchOperationHandler Handler) CreateDependentDeleteHarness(
+        List<FeatureChangeEventRequest> published)
+    {
+        var graphProvider = new TestMetadataV2GraphBuilder()
+            .AddResource("res-1", "cities", MetadataV2ObjectType.FeatureDataset,
+                fields: [new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String }])
+            .AddStorageBinding("bind-1", "res-1", "honua.features", storageLayerId: 1)
+            .AddService("svc-1", "test", protocols: [ServiceProtocols.OData])
+            .AddPublication("pub-1", "svc-1", "res-1", layerIndex: 1, storageBindingId: "bind-1", isPrimary: true)
+            .BuildProvider();
+
+        var writer = new SequentialFeatureWriter(
+            FeatureEditResult.Success(1, 0, 0, [7], [EditOperationResult.Success(7)]),
+            FeatureEditResult.Success(0, 0, 1, deleteResults: [EditOperationResult.Success(7)]));
+        var reader = Substitute.For<IFeatureReader, IManagedFeatureWriteSupport>();
+        ((IManagedFeatureWriteSupport)reader).SupportsManagedWritesAsync(default, default).ReturnsForAnyArgs(true);
+        reader.GetAsync(1, 7, Arg.Any<CancellationToken>())
+            .Returns(Feature.Create(7, null, ImmutableDictionary<string, object?>.Empty.Add("name", "created")));
+
+        var publisher = Substitute.For<IFeatureChangeEventPublisher>();
+        publisher.PublishAsync(Arg.Do<FeatureChangeEventRequest>(published.Add), Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+
+        var provider = BuildODataServiceProvider(graphProvider, reader, writer, publisher);
         var deps = new ODataBatchDependencies(
             reader,
             writer,
@@ -220,16 +185,69 @@ public sealed class ODataBatchContentIdResolutionTests
             new ODataEditParameterAdapter(NullLogger<ODataEditParameterAdapter>.Instance),
             new EditProcessor(NullLogger<EditProcessor>.Instance),
             new FeatureMutationEventService(publisher));
-        var operationHandler = new ODataBatchOperationHandler(deps, loggerProvider.CreateLogger<ODataBatchOperationHandler>());
+        return (provider, new ODataBatchOperationHandler(deps, NullLogger<ODataBatchOperationHandler>.Instance));
+    }
 
-        var result = await operationHandler.HandleBatchRequestAsync(context, CancellationToken.None);
-        await result.ExecuteAsync(context);
-        context.Response.Body.Position = 0;
-        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
-        var details = $"{body} | logs={string.Join(" ;; ", loggedErrors)}";
+    private static ServiceProvider BuildODataServiceProvider(
+        IMetadataV2GraphProvider graphProvider,
+        IFeatureReader reader,
+        IFeatureWriter writer,
+        IFeatureChangeEventPublisher publisher)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddValidationServices();
+        services.AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+        services.AddSingleton(graphProvider);
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+        var postgisProvider = Substitute.For<IFeatureDataProvider>();
+        postgisProvider.ProviderName.Returns(DataProviderNames.Postgis);
+        postgisProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
+        postgisProvider.Reader.Returns(reader);
+        postgisProvider.Writer.Returns(writer);
+        var router = new Honua.Core.Features.FeatureStore.Services.FeatureProviderQueryRouter(
+            Substitute.For<ISecureConnectionRegistry>(),
+            new Honua.Core.Features.FeatureStore.Services.FeatureDataProviderRegistry([postgisProvider]));
+        services.AddSingleton(router);
+        services.AddSingleton(reader);
+        services.AddSingleton(writer);
+        services.AddSingleton(Substitute.For<IRelationshipStore>());
+        services.AddSingleton(Substitute.For<IStreamingFeatureStore>());
+        services.AddSingleton(Substitute.For<IResponseCache>());
+        services.AddSingleton(Options.Create(new CacheOptions()));
+        services.AddSingleton(Substitute.For<Honua.Core.Queries.Filters.ISqlFilterTranslator>());
+        services.AddSingleton(Substitute.For<IResourceValidator>());
+        services.AddSingleton(Substitute.For<IGeometryService>());
+        services.AddSingleton(Substitute.For<IGeometryValidator>());
+        services.AddSingleton(Substitute.For<ICrsRegistry>());
+        services.AddSingleton<IETagService, ETagService>();
+        services.AddSingleton(new FeatureMutationValidator(Substitute.For<IGeometryValidator>()));
+        services.AddSingleton<IEditParameterAdapter<ODataEditRequest>>(new ODataEditParameterAdapter(NullLogger<ODataEditParameterAdapter>.Instance));
+        services.AddSingleton<IEditProcessor>(new EditProcessor(NullLogger<EditProcessor>.Instance));
+        services.AddSingleton(new FeatureMutationEventService(publisher));
+        services.AddSingleton(Options.Create(new RbacOptions { DataEditorRoles = ["editor"] }));
+        services.AddSingleton(Options.Create(new LimitsOptions()));
+        services.AddSingleton(Options.Create(new ODataOptions()));
+        services.AddOData();
+        return services.BuildServiceProvider();
+    }
 
-        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, details);
-        published.Should().Contain(evt => evt.Operation == "delete" && evt.LayerId == 1 && evt.ObjectId == 7, details);
+    private static DefaultHttpContext CreateBatchHttpContext(ServiceProvider provider, string batchJson)
+    {
+        var context = new DefaultHttpContext
+        {
+            RequestServices = provider,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "alice"), new Claim(ClaimTypes.Role, "editor")],
+                "Test"))
+        };
+        context.Request.Method = HttpMethods.Post;
+        context.Request.Path = "/odata/$batch";
+        context.Request.ContentType = "application/json";
+        context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(batchJson));
+        context.Response.Body = new MemoryStream();
+        return context;
     }
 
     private sealed class SequentialFeatureWriter(params FeatureEditResult[] results) : IFeatureWriter
@@ -244,47 +262,5 @@ public sealed class ODataBatchContentIdResolutionTests
             => throw new NotSupportedException();
         public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
             => Task.FromResult(results[_index++]);
-    }
-
-    private sealed class CapturingLoggerProvider(List<string> messages) : Microsoft.Extensions.Logging.ILoggerProvider
-    {
-        public Microsoft.Extensions.Logging.ILogger CreateLogger(string categoryName)
-            => new CapturingLogger(categoryName, messages);
-
-        public Microsoft.Extensions.Logging.ILogger<T> CreateLogger<T>()
-            => new CapturingTypedLogger<T>(messages);
-
-        public void Dispose() { }
-
-        private sealed class CapturingLogger(string category, List<string> messages) : Microsoft.Extensions.Logging.ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-            public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => logLevel >= Microsoft.Extensions.Logging.LogLevel.Warning;
-            public void Log<TState>(
-                Microsoft.Extensions.Logging.LogLevel logLevel,
-                Microsoft.Extensions.Logging.EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                if (IsEnabled(logLevel))
-                {
-                    messages.Add($"[{category}] {formatter(state, exception)} {exception}");
-                }
-            }
-        }
-
-        private sealed class CapturingTypedLogger<T>(List<string> messages) : Microsoft.Extensions.Logging.ILogger<T>
-        {
-            private readonly CapturingLogger _inner = new(typeof(T).Name, messages);
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => _inner.BeginScope(state);
-            public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => _inner.IsEnabled(logLevel);
-            public void Log<TState>(
-                Microsoft.Extensions.Logging.LogLevel logLevel,
-                Microsoft.Extensions.Logging.EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter) => _inner.Log(logLevel, eventId, state, exception, formatter);
-        }
     }
 }

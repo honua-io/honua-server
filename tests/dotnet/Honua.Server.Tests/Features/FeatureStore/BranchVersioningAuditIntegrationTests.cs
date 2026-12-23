@@ -291,40 +291,10 @@ public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixtur
     [IntegrationTest]
     public async Task ResolveConflicts_TakeBaseOnDuplicateInsert_IsRefusedAndConflictRemainsPending()
     {
-        var store = CreateFeatureStore();
         var manager = CreateVersionManager();
         var version = await CreatePublicVersionAsync(manager);
-        var ctx = VersionContext.ForVersion(version);
         const long sharedOid = 999001;
-
-        await using (var conn = await OpenSchemaConnectionAsync())
-        {
-            await using (var cmd = new NpgsqlCommand($$"""
-                INSERT INTO honua.version_edits (version_id, layer_id, objectid, operation, geometry, attributes, base_geometry, base_attributes)
-                VALUES ($1, {{PointsLayerId}}, {{sharedOid}}, 1, ST_SetSRID(ST_MakePoint(1, 1), 4326), '{"name":"branch"}'::jsonb, NULL, NULL)
-                """, conn))
-            {
-                cmd.Parameters.AddWithValue(version.VersionId);
-                await cmd.ExecuteNonQueryAsync();
-            }
-
-            await using (var cmd = new NpgsqlCommand($$"""
-                INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
-                VALUES ({{sharedOid}}, {{PointsLayerId}}, ST_SetSRID(ST_MakePoint(2, 2), 4326), '{"name":"default"}'::jsonb)
-                """, conn))
-            {
-                await cmd.ExecuteNonQueryAsync();
-            }
-
-            await using (var cmd = new NpgsqlCommand($$"""
-                INSERT INTO honua.version_conflicts (version_id, layer_id, objectid, conflict_type, status, default_attributes, default_geometry_wkt)
-                VALUES ($1, {{PointsLayerId}}, {{sharedOid}}, 0, 0, '{"name":"default"}'::jsonb, 'POINT(2 2)')
-                """, conn))
-            {
-                cmd.Parameters.AddWithValue(version.VersionId);
-                await cmd.ExecuteNonQueryAsync();
-            }
-        }
+        await SeedDuplicateInsertConflictAsync(version.VersionId, sharedOid);
 
         var resolved = await manager.ResolveConflictsAsync(
             version.VersionId,
@@ -336,6 +306,34 @@ public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixtur
         resolved.CanPost.Should().BeFalse();
         var pending = await manager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None);
         pending.Should().ContainSingle();
+    }
+
+    private async Task SeedDuplicateInsertConflictAsync(Guid versionId, long sharedOid)
+    {
+        await using var conn = await OpenSchemaConnectionAsync();
+        await using (var cmd = new NpgsqlCommand($$"""
+            INSERT INTO honua.version_edits (version_id, layer_id, objectid, operation, geometry, attributes, base_geometry, base_attributes)
+            VALUES ($1, {{PointsLayerId}}, {{sharedOid}}, 1, ST_SetSRID(ST_MakePoint(1, 1), 4326), '{"name":"branch"}'::jsonb, NULL, NULL)
+            """, conn))
+        {
+            cmd.Parameters.AddWithValue(versionId);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using (var cmd = new NpgsqlCommand($$"""
+            INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+            VALUES ({{sharedOid}}, {{PointsLayerId}}, ST_SetSRID(ST_MakePoint(2, 2), 4326), '{"name":"default"}'::jsonb)
+            """, conn))
+        {
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using var conflictCmd = new NpgsqlCommand($$"""
+            INSERT INTO honua.version_conflicts (version_id, layer_id, objectid, conflict_type, status, default_attributes, default_geometry_wkt)
+            VALUES ($1, {{PointsLayerId}}, {{sharedOid}}, 0, 0, '{"name":"default"}'::jsonb, 'POINT(2 2)')
+            """, conn);
+        conflictCmd.Parameters.AddWithValue(versionId);
+        await conflictCmd.ExecuteNonQueryAsync();
     }
 
     [IntegrationTest]

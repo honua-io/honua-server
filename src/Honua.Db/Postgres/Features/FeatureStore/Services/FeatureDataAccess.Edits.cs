@@ -2473,21 +2473,30 @@ internal sealed partial class FeatureDataAccess
         }
         catch
         {
-            _pendingAttachmentBlobs.DiscardAfter(pendingBlobCount);
-            if (_pendingAttachmentBlobs.Count == 0 && ReferenceEquals(_attachmentBlobTransaction, batchTransaction))
-            {
-                _attachmentBlobTransaction = null;
-            }
-            try
-            {
-                await batchTransaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
-                await batchTransaction.ReleaseAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception rollbackEx) when (rollbackEx is not OutOfMemoryException)
-            {
-                Log.SavepointRollbackFailed(_logger, savepoint, rollbackEx);
-            }
+            await RollbackRowSavepointAsync(batchTransaction, savepoint, pendingBlobCount).ConfigureAwait(false);
             throw;
+        }
+    }
+
+    private async Task RollbackRowSavepointAsync(
+        NpgsqlTransaction batchTransaction,
+        string savepoint,
+        int pendingBlobCount)
+    {
+        _pendingAttachmentBlobs.DiscardAfter(pendingBlobCount);
+        if (_pendingAttachmentBlobs.Count == 0 && ReferenceEquals(_attachmentBlobTransaction, batchTransaction))
+        {
+            _attachmentBlobTransaction = null;
+        }
+
+        try
+        {
+            await batchTransaction.RollbackAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+            await batchTransaction.ReleaseAsync(savepoint, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception rollbackEx) when (rollbackEx is not OutOfMemoryException)
+        {
+            Log.SavepointRollbackFailed(_logger, savepoint, rollbackEx);
         }
     }
 

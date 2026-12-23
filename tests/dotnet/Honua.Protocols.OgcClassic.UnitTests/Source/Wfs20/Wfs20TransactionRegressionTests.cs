@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Data;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -45,74 +44,22 @@ public sealed class Wfs20TransactionRegressionTests
     [UnitTest]
     public async Task ExecutePreparedEditAsync_LockRejectedFirstOp_AlignsGeometryChangedFlagsOnRemainingOps()
     {
-        var resource = CreateResource("cities", includeBoundedBy: false);
-        var reader = new StubFeatureReader(
-            new Dictionary<(int, long), Feature>
-            {
-                [(1, 1)] = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "locked")),
-                [(1, 2)] = Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "unlocked"))
-            });
+        var resource = CreateCitiesResource();
+        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>
+        {
+            [(1, 1)] = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "locked")),
+            [(1, 2)] = Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "unlocked"))
+        });
 
         bool? capturedGeometryChanged = null;
         var writer = new OutboxCapableRecordingWriter((_, batch) =>
         {
-            var scope = FeatureMutationOutboxScope.Current;
-            scope.Should().NotBeNull();
-            scope!.BeginRowAttempt?.Invoke("update");
-            var entry = scope.EntryFactory(2, "update", batch.Operations[0].Feature);
-            entry.Should().NotBeNull();
-            using var doc = JsonDocument.Parse(entry!.EventPayload);
-            capturedGeometryChanged = doc.RootElement.GetProperty("GeometryChanged").GetBoolean();
+            capturedGeometryChanged = CaptureGeometryChangedFlag(batch);
             return FeatureEditResult.Success(0, 1, 0, updateResults: [EditOperationResult.Success(2)]);
         });
 
-        var queryServices = new Wfs20QueryServices(
-            reader,
-            Substitute.For<IMetadataV2GraphProvider>(),
-            Substitute.For<IFilterExpressionService>(),
-            new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
-            Substitute.For<IQueryProcessor>(),
-            Options.Create(new Wfs20Options()),
-            Substitute.For<IConfiguration>());
-        var coordinateTransform = Substitute.For<ICoordinateTransformService>();
-        var editServices = new Wfs20EditServices(
-            writer,
-            new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance),
-            new EditProcessor(NullLogger<EditProcessor>.Instance),
-            new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
-            new FeatureMutationEventService(
-                Substitute.For<IFeatureChangeEventPublisher>(),
-                outboxCapabilityProvider: writer),
-            Options.Create(new LimitsOptions()));
-        var spatialServices = new Wfs20SpatialServices(
-            new OgcFeaturesGeometryServices(
-                Substitute.For<IGeometryService>(),
-                coordinateTransform,
-                Options.Create(new LimitsOptions())),
-            coordinateTransform,
-            Substitute.For<ICrsRegistry>());
-        var handler = new Wfs20Handler(
-            NullLogger<Wfs20Handler>.Instance,
-            queryServices,
-            new Lazy<Wfs20EditServices>(editServices),
-            spatialServices);
-
-        var lockService = new InMemoryFeatureLockService();
-        (await lockService.ClaimAsync(
-            new FeatureRef("wfs-svc", 1, "1"),
-            new LockHolder("alice", SessionId: "sess-alice"),
-            TimeSpan.FromMinutes(5),
-            FeatureLockAccessContext.AuthorizedWrite,
-            CancellationToken.None)).IsSuccess.Should().BeTrue();
-
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton<IMetadataV2GraphProvider>(CreateSingleLayerProvider(includeBoundedBy: false));
-        services.AddSingleton<IFeatureLockService>(lockService);
-        services.AddSingleton<IFeatureEditGuard>(new FeatureEditGuard(lockService));
-        services.AddSingleton(Options.Create(new RbacOptions()));
-        using var sp = services.BuildServiceProvider();
-
+        var handler = CreateLockTestHandler(reader, writer);
+        using var sp = await CreateLockServiceProviderAsync();
         var ctx = new DefaultHttpContext
         {
             RequestServices = sp,
@@ -121,20 +68,7 @@ public sealed class Wfs20TransactionRegressionTests
 
         var result = await handler.ExecutePreparedEditAsync(
             ctx,
-            new Wfs20Handler.WfsPreparedEditRequest
-            {
-                LayerId = 1,
-                PublicLayerId = 1,
-                ServiceName = "wfs-svc",
-                Resource = resource,
-                Operations =
-                [
-                    new Wfs20EditOperation(FeatureEditOperation.Update(Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "a")))),
-                    new Wfs20EditOperation(FeatureEditOperation.Update(Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "b"))))
-                ],
-                RequestGeometryChangedFlags = [false, true],
-                RollbackOnFailure = false
-            },
+            BuildTwoUpdateRequest(resource),
             CancellationToken.None);
 
         result.UpdatedCount.Should().Be(1);
@@ -145,12 +79,11 @@ public sealed class Wfs20TransactionRegressionTests
     public async Task HandleTransactionAsync_MultiLayerRollback_StopsAfterFirstFailingLayerResult()
     {
         var provider = CreateMultiLayerProvider();
-        var reader = new StubFeatureReader(
-            new Dictionary<(int, long), Feature>
-            {
-                [(1, 1)] = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old1")),
-                [(2, 2)] = Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old2"))
-            });
+        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>
+        {
+            [(1, 1)] = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old1")),
+            [(2, 2)] = Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old2"))
+        });
         var tx = new RecordingWriterTransaction(layerId => layerId == 1
             ? FeatureEditResult.Success(0, 0, 0, updateResults: [EditOperationResult.Failure("Layer 1 failed.")])
             : throw new InvalidOperationException("25P02 aborted"));
@@ -181,8 +114,8 @@ public sealed class Wfs20TransactionRegressionTests
     [InlineData("""<fes:ResourceId rid="cities.cities.1"/><fes:ResourceId/>""")]
     public async Task HandleTransactionAsync_EmptyOrMissingResourceIdRid_ReturnsBadRequest(string resourceIds)
     {
-        var provider = CreateSingleLayerProvider(includeBoundedBy: false);
-        var reader = new StubFeatureReader(new Dictionary<(int, long), Feature>());
+        var provider = CreateSingleLayerProvider();
+        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>());
         var writer = new OutboxCapableRecordingWriter((_, _) => throw new InvalidOperationException("should not write"));
         var handler = Wfs20WriteTestHandler.Create(provider, writer, reader);
 
@@ -203,12 +136,11 @@ public sealed class Wfs20TransactionRegressionTests
     [InlineData("http://www.opengis.net/gml")]
     public async Task HandleTransactionAsync_UpdateWithCustomGmlPrefixAndNonGmlBoundedBy_RespectsXmlNamespaces(string gmlNamespace)
     {
-        var provider = CreateSingleLayerProvider(includeBoundedBy: true);
-        var reader = new StubFeatureReader(
-            new Dictionary<(int, long), Feature>
-            {
-                [(1, 1)] = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old").Add("boundedBy", "old-bb"))
-            });
+        var provider = CreateBoundedBySingleLayerProvider();
+        var reader = CreateFeatureReader(new Dictionary<(int, long), Feature>
+        {
+            [(1, 1)] = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "old").Add("boundedBy", "old-bb"))
+        });
 
         FeatureEditBatch? captured = null;
         var writer = new OutboxCapableRecordingWriter((_, batch) =>
@@ -234,6 +166,86 @@ public sealed class Wfs20TransactionRegressionTests
         attrs["boundedBy"].Should().Be("new-bb");
         attrs[ValidationExtensions.WfsGmlIdentifierAttributeName].Should().Be("id-9");
     }
+
+    private static bool CaptureGeometryChangedFlag(FeatureEditBatch batch)
+    {
+        var scope = FeatureMutationOutboxScope.Current;
+        scope.Should().NotBeNull();
+        scope!.BeginRowAttempt?.Invoke("update");
+        var entry = scope.EntryFactory(2, "update", batch.Operations[0].Feature);
+        entry.Should().NotBeNull();
+        using var doc = JsonDocument.Parse(entry!.EventPayload);
+        return doc.RootElement.GetProperty("GeometryChanged").GetBoolean();
+    }
+
+    private static Wfs20Handler CreateLockTestHandler(IFeatureReader reader, OutboxCapableRecordingWriter writer)
+    {
+        var queryServices = new Wfs20QueryServices(
+            reader,
+            Substitute.For<IMetadataV2GraphProvider>(),
+            Substitute.For<IFilterExpressionService>(),
+            new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
+            Substitute.For<IQueryProcessor>(),
+            Options.Create(new Wfs20Options()),
+            Substitute.For<IConfiguration>());
+        var coordinateTransform = Substitute.For<ICoordinateTransformService>();
+        var editServices = new Wfs20EditServices(
+            writer,
+            new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance),
+            new EditProcessor(NullLogger<EditProcessor>.Instance),
+            new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
+            new FeatureMutationEventService(
+                Substitute.For<IFeatureChangeEventPublisher>(),
+                outboxCapabilityProvider: writer),
+            Options.Create(new LimitsOptions()));
+        var spatialServices = new Wfs20SpatialServices(
+            new OgcFeaturesGeometryServices(
+                Substitute.For<IGeometryService>(),
+                coordinateTransform,
+                Options.Create(new LimitsOptions())),
+            coordinateTransform,
+            Substitute.For<ICrsRegistry>());
+        return new Wfs20Handler(
+            NullLogger<Wfs20Handler>.Instance,
+            queryServices,
+            new Lazy<Wfs20EditServices>(editServices),
+            spatialServices);
+    }
+
+    private static async Task<ServiceProvider> CreateLockServiceProviderAsync()
+    {
+        var lockService = new InMemoryFeatureLockService();
+        (await lockService.ClaimAsync(
+            new FeatureRef("wfs-svc", 1, "1"),
+            new LockHolder("alice", SessionId: "sess-alice"),
+            TimeSpan.FromMinutes(5),
+            FeatureLockAccessContext.AuthorizedWrite,
+            CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IMetadataV2GraphProvider>(CreateSingleLayerProvider());
+        services.AddSingleton<IFeatureLockService>(lockService);
+        services.AddSingleton<IFeatureEditGuard>(new FeatureEditGuard(lockService));
+        services.AddSingleton(Options.Create(new RbacOptions()));
+        return services.BuildServiceProvider();
+    }
+
+    private static Wfs20Handler.WfsPreparedEditRequest BuildTwoUpdateRequest(MetadataV2Object resource)
+        => new()
+        {
+            LayerId = 1,
+            PublicLayerId = 1,
+            ServiceName = "wfs-svc",
+            Resource = resource,
+            Operations =
+            [
+                new Wfs20EditOperation(FeatureEditOperation.Update(Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("name", "a")))),
+                new Wfs20EditOperation(FeatureEditOperation.Update(Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty.Add("name", "b"))))
+            ],
+            RequestGeometryChangedFlags = [false, true],
+            RollbackOnFailure = false
+        };
 
     private static async Task<(int Status, string Body)> ExecuteAsync(
         string action,
@@ -268,30 +280,52 @@ public sealed class Wfs20TransactionRegressionTests
         return (context.Response.StatusCode, await reader.ReadToEndAsync());
     }
 
-    private static MetadataV2Object CreateResource(string name, bool includeBoundedBy)
+    private static IFeatureReader CreateFeatureReader(IReadOnlyDictionary<(int LayerId, long ObjectId), Feature> rows)
     {
-        var fields = new List<MetadataV2Field>
-        {
-            new() { Name = "objectid", Type = MetadataV2FieldType.Integer, SemanticRoles = ["id.primary"] },
-            new() { Name = "name", Type = MetadataV2FieldType.String }
-        };
-        if (includeBoundedBy)
-        {
-            fields.Add(new MetadataV2Field { Name = "boundedBy", Type = MetadataV2FieldType.String });
-        }
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(Arg.Any<int>(), Arg.Any<long>(), Arg.Any<CancellationToken>())
+            .Returns(call => rows.TryGetValue((call.ArgAt<int>(0), call.ArgAt<long>(1)), out var row) ? (Feature?)row : null);
+        reader.QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var matched = rows.Where(kvp => kvp.Key.LayerId == call.ArgAt<int>(0)).Select(kvp => kvp.Value).ToImmutableArray();
+                return QueryResult<Feature>.Create(matched.Length, matched);
+            });
+        reader.QueryObjectIdsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => rows.Where(kvp => kvp.Key.LayerId == call.ArgAt<int>(0)).Select(kvp => kvp.Key.ObjectId).ToImmutableArray());
+        reader.CountAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call => (long)rows.Count(kvp => kvp.Key.LayerId == call.ArgAt<int>(0)));
+        return reader;
+    }
 
-        return new MetadataV2Object
+    private static MetadataV2Object CreateCitiesResource()
+        => CreateResourceWithFields("cities",
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, SemanticRoles = ["id.primary"] },
+            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String });
+
+    private static MetadataV2Object CreateBoundedByCitiesResource()
+        => CreateResourceWithFields("cities",
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.Integer, SemanticRoles = ["id.primary"] },
+            new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "boundedBy", Type = MetadataV2FieldType.String });
+
+    private static MetadataV2Object CreateResourceWithFields(string name, params MetadataV2Field[] fields)
+        => new()
         {
             Metadata = new MetadataV2ObjectMetadata { Id = $"res-{name}", Name = name },
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
-            SchemaFields = fields.ToArray()
+            SchemaFields = fields
         };
-    }
 
-    private static TestMetadataV2GraphProvider CreateSingleLayerProvider(bool includeBoundedBy)
+    private static TestMetadataV2GraphProvider CreateSingleLayerProvider()
+        => BuildSingleLayerProvider(CreateCitiesResource());
+
+    private static TestMetadataV2GraphProvider CreateBoundedBySingleLayerProvider()
+        => BuildSingleLayerProvider(CreateBoundedByCitiesResource());
+
+    private static TestMetadataV2GraphProvider BuildSingleLayerProvider(MetadataV2Object resource)
         => new TestMetadataV2GraphBuilder()
-            .AddResource("res-cities", "cities", MetadataV2ObjectType.FeatureDataset,
-                fields: CreateResource("cities", includeBoundedBy).SchemaFields)
+            .AddResource("res-cities", "cities", MetadataV2ObjectType.FeatureDataset, fields: resource.SchemaFields)
             .AddStorageBinding("bind-cities", "res-cities", "test.layers.1", storageLayerId: 1)
             .AddService("svc-cities", "cities", protocols: [MetadataV2ServiceProtocols.Wfs20])
             .AddPublication("pub-cities", "svc-cities", "res-cities", layerIndex: 0, storageBindingId: "bind-cities", publicationType: MetadataV2LayerType.OgcCollection)
@@ -299,122 +333,12 @@ public sealed class Wfs20TransactionRegressionTests
 
     private static TestMetadataV2GraphProvider CreateMultiLayerProvider()
         => new TestMetadataV2GraphBuilder()
-            .AddResource("res-1", "layer1", MetadataV2ObjectType.FeatureDataset,
-                fields: CreateResource("layer1", includeBoundedBy: false).SchemaFields)
+            .AddResource("res-1", "layer1", MetadataV2ObjectType.FeatureDataset, fields: CreateCitiesResource().SchemaFields)
             .AddStorageBinding("bind-1", "res-1", "test.layers.1", storageLayerId: 1)
-            .AddResource("res-2", "layer2", MetadataV2ObjectType.FeatureDataset,
-                fields: CreateResource("layer2", includeBoundedBy: false).SchemaFields)
+            .AddResource("res-2", "layer2", MetadataV2ObjectType.FeatureDataset, fields: CreateCitiesResource().SchemaFields)
             .AddStorageBinding("bind-2", "res-2", "test.layers.2", storageLayerId: 2)
             .AddService("svc-cities", "cities", protocols: [MetadataV2ServiceProtocols.Wfs20])
             .AddPublication("pub-1", "svc-cities", "res-1", layerIndex: 0, storageBindingId: "bind-1", publicationType: MetadataV2LayerType.OgcCollection)
             .AddPublication("pub-2", "svc-cities", "res-2", layerIndex: 1, storageBindingId: "bind-2", publicationType: MetadataV2LayerType.OgcCollection)
             .BuildProvider();
-
-    private sealed class StubFeatureReader(IReadOnlyDictionary<(int LayerId, long ObjectId), Feature> rows) : IFeatureReader
-    {
-        public Task<Feature?> GetAsync(int layerId, long featureId, CancellationToken cancellationToken = default)
-            => Task.FromResult(rows.TryGetValue((layerId, featureId), out var row) ? (Feature?)row : null);
-
-        public Task<QueryResult<Feature>> QueryAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-        {
-            var matched = rows.Where(kvp => kvp.Key.LayerId == layerId).Select(kvp => kvp.Value).ToImmutableArray();
-            return Task.FromResult(QueryResult<Feature>.Create(matched.Length, matched));
-        }
-
-        public Task<ImmutableArray<long>> QueryObjectIdsAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-        {
-            var ids = rows.Where(kvp => kvp.Key.LayerId == layerId).Select(kvp => kvp.Key.ObjectId).ToImmutableArray();
-            return Task.FromResult(ids);
-        }
-
-        public Task<long> CountAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => Task.FromResult((long)rows.Count(kvp => kvp.Key.LayerId == layerId));
-
-        public Task<byte[]?> QueryFlatGeobufAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<FeatureExtent?> GetExtentAsync(int layerId, FeatureQuery? query = null, CancellationToken cancellationToken = default)
-            => Task.FromResult<FeatureExtent?>(null);
-
-        public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<TemporalExtentResult?> GetTemporalExtentAsync(int layerId, string fieldName, TemporalPropertyType propertyType, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<QueryResult<Feature>> QueryTopFeaturesAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryDateBinsAsync(int layerId, FeatureQuery query, DateBinDefinition dateBin, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryBinsAsync(int layerId, FeatureQuery query, BinDefinition binDefinition, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryH3Async(int layerId, FeatureQuery query, H3AggregationQuery h3Query, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-    }
-
-    private sealed class OutboxCapableRecordingWriter(
-        Func<int, FeatureEditBatch, FeatureEditResult> onApply) : IFeatureWriter, IOutboxCapabilityProvider
-    {
-        public int ApplyCount { get; private set; }
-        public bool SupportsTransactionalOutbox => true;
-        public string? CapabilityLimitationDescription => null;
-
-        public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-        public Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-        public Task<bool> DeleteAsync(int layerId, long objectId, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-        public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
-        {
-            ApplyCount++;
-            return Task.FromResult(onApply(layerId, editBatch));
-        }
-    }
-
-    private sealed class RecordingTransactionalWriter(IFeatureWriterTransaction transaction) : IFeatureWriter
-    {
-        public Task<IFeatureWriterTransaction> BeginTransactionAsync(
-            IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult(transaction);
-        public Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-        public Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-        public Task<bool> DeleteAsync(int layerId, long objectId, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-        public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-    }
-
-    private sealed class RecordingWriterTransaction(
-        Func<int, FeatureEditResult> onApply) : IFeatureWriterTransaction
-    {
-        public List<int> AppliedLayers { get; } = [];
-        public int RollbackCount { get; private set; }
-
-        public Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default)
-        {
-            AppliedLayers.Add(layerId);
-            return Task.FromResult(onApply(layerId));
-        }
-
-        public Task<FeatureWriterTransactionCommitOutcome> CommitAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(FeatureWriterTransactionCommitOutcome.Committed);
-
-        public Task RollbackAsync(CancellationToken cancellationToken = default)
-        {
-            RollbackCount++;
-            return Task.CompletedTask;
-        }
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
 }

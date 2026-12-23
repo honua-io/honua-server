@@ -90,7 +90,9 @@ internal sealed partial class ODataBatchHandler
         ODataBatchRequest batchRequest,
         string baseUrl,
         CancellationToken cancellationToken)
-        => (await ProcessBatchWithResolvedRequestsAsync(context, batchRequest, baseUrl, cancellationToken)).Response;
+    {
+        return (await ProcessBatchWithResolvedRequestsAsync(context, batchRequest, baseUrl, cancellationToken)).Response;
+    }
 
     internal async Task<BatchExecutionResult> ProcessBatchWithResolvedRequestsAsync(
         HttpContext context,

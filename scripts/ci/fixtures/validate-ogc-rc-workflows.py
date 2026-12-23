@@ -264,6 +264,9 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         total_line = next(line for line in parse["run"].splitlines() if line.strip().startswith("TOTAL_TESTS="))
         self.assertIn("| head -n 1", total_line)
         gate = next(step for step in steps if step.get("name") == "Fail on conformance issues")
+        self._assert_maps_gate_cases(gate["run"])
+
+    def _assert_maps_gate_cases(self, gate_script: str) -> None:
         base_env = {
             **os.environ,
             "RUN_EXIT_CODE": "0",
@@ -298,7 +301,7 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         for name, (overrides, expected_rc) in cases.items():
             with self.subTest(case=name):
                 proc = subprocess.run(
-                    ["bash", "-c", gate["run"]],
+                    ["bash", "-c", gate_script],
                     env={**base_env, **overrides},
                     capture_output=True,
                     text=True,
