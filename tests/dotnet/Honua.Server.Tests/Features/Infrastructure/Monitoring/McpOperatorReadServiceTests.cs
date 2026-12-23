@@ -30,8 +30,8 @@ public sealed class McpOperatorReadServiceTests
     {
         var jobs = new[]
         {
-            ImportJob(new("imp-a", "tenant-a", ExecutionJobStatus.Failed, "Missing CRS")),
-            ImportJob(new("imp-b", "tenant-b", ExecutionJobStatus.Succeeded)),
+            ImportJob(new() { Id = "imp-a", TenantId = "tenant-a", Status = ExecutionJobStatus.Failed, Error = "Missing CRS" }),
+            ImportJob(new() { Id = "imp-b", TenantId = "tenant-b", Status = ExecutionJobStatus.Succeeded }),
         };
         ExecutionJobQuery? lastQuery = null;
         var jobStore = Substitute.For<IExecutionJobStore>();
@@ -130,7 +130,13 @@ public sealed class McpOperatorReadServiceTests
         await act.Should().ThrowAsync<GeoprocessingAuthorizationException>();
     }
 
-    private sealed record ImportJobFixture(string Id, string TenantId, ExecutionJobStatus Status, string? Error = null);
+    private sealed record ImportJobFixture
+    {
+        public required string Id { get; init; }
+        public required string TenantId { get; init; }
+        public required ExecutionJobStatus Status { get; init; }
+        public string? Error { get; init; }
+    }
 
     private static McpOperatorReadService BuildAuthorizedService(Action<IServiceCollection> configure)
     {

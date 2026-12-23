@@ -17,9 +17,9 @@ public sealed partial class PublishedContentProjectionTests
     [Endpoint("GET /api/v1/console/content/search")]
     public async Task ListContent_TagFilterAndSearch_MatchesTagsCaseInsensitively()
     {
-        await SeedCatalogItemAsync(new("map-alpha", ConsoleContentItemType.Map, "Alpha Map", ["Flood", "Coastal"]));
-        await SeedCatalogItemAsync(new("dash-beta", ConsoleContentItemType.Dashboard, "Beta Board", ["Transit"]));
-        await SeedCatalogItemAsync(new("rpt-gamma", ConsoleContentItemType.Report, "Gamma Report", ["flooding"]));
+        await SeedCatalogItemAsync(new() { Id = "map-alpha", ItemType = ConsoleContentItemType.Map, Title = "Alpha Map", Tags = ["Flood", "Coastal"] });
+        await SeedCatalogItemAsync(new() { Id = "dash-beta", ItemType = ConsoleContentItemType.Dashboard, Title = "Beta Board", Tags = ["Transit"] });
+        await SeedCatalogItemAsync(new() { Id = "rpt-gamma", ItemType = ConsoleContentItemType.Report, Title = "Gamma Report", Tags = ["flooding"] });
 
         using var exact = await ReadContentAsync("?tag=flood");
         var exactIds = ReadIds(exact);
@@ -34,11 +34,11 @@ public sealed partial class PublishedContentProjectionTests
     public async Task ListContent_SortAndCursor_OrdersDeterministicallyAndRejectsMismatchedCursor()
     {
         // CreateAsync stamps UpdatedAt from TimeProvider.System, so separate creations establish oldest -> newest order.
-        await SeedCatalogItemAsync(new("item-b", ConsoleContentItemType.Map, "Bravo", ["sort-test"]));
+        await SeedCatalogItemAsync(new() { Id = "item-b", ItemType = ConsoleContentItemType.Map, Title = "Bravo", Tags = ["sort-test"] });
         await Task.Delay(15);
-        await SeedCatalogItemAsync(new("item-c", ConsoleContentItemType.Map, "Bravo", ["sort-test"]));
+        await SeedCatalogItemAsync(new() { Id = "item-c", ItemType = ConsoleContentItemType.Map, Title = "Bravo", Tags = ["sort-test"] });
         await Task.Delay(15);
-        await SeedCatalogItemAsync(new("item-a", ConsoleContentItemType.Map, "Alpha", ["sort-test"]));
+        await SeedCatalogItemAsync(new() { Id = "item-a", ItemType = ConsoleContentItemType.Map, Title = "Alpha", Tags = ["sort-test"] });
 
         using var titleAsc = await ReadContentAsync("?tag=sort-test&sort=title:asc");
         Assert.Equal(["item-a", "item-b", "item-c"], ReadIds(titleAsc));
@@ -71,10 +71,10 @@ public sealed partial class PublishedContentProjectionTests
     [Endpoint("GET /api/v1/console/content")]
     public async Task ListContent_TypeCounts_ReflectCurrentFilterAcrossItemTypes()
     {
-        await SeedCatalogItemAsync(new("cnt-map-1", ConsoleContentItemType.Map, "Map One", ["counts-tag"]));
-        await SeedCatalogItemAsync(new("cnt-map-2", ConsoleContentItemType.Map, "Map Two", ["counts-tag"]));
-        await SeedCatalogItemAsync(new("cnt-dash-1", ConsoleContentItemType.Dashboard, "Dash One", ["counts-tag"]));
-        await SeedCatalogItemAsync(new("cnt-other", ConsoleContentItemType.Report, "Other Report", ["unrelated"]));
+        await SeedCatalogItemAsync(new() { Id = "cnt-map-1", ItemType = ConsoleContentItemType.Map, Title = "Map One", Tags = ["counts-tag"] });
+        await SeedCatalogItemAsync(new() { Id = "cnt-map-2", ItemType = ConsoleContentItemType.Map, Title = "Map Two", Tags = ["counts-tag"] });
+        await SeedCatalogItemAsync(new() { Id = "cnt-dash-1", ItemType = ConsoleContentItemType.Dashboard, Title = "Dash One", Tags = ["counts-tag"] });
+        await SeedCatalogItemAsync(new() { Id = "cnt-other", ItemType = ConsoleContentItemType.Report, Title = "Other Report", Tags = ["unrelated"] });
 
         using var filtered = await ReadContentAsync("?tag=counts-tag&itemType=map");
         Assert.Equal(2, filtered.RootElement.GetProperty("total").GetInt32());
@@ -84,7 +84,13 @@ public sealed partial class PublishedContentProjectionTests
         Assert.False(counts.TryGetProperty("report", out _));
     }
 
-    private sealed record SeedItem(string Id, ConsoleContentItemType ItemType, string Title, string[] Tags);
+    private sealed record SeedItem
+    {
+        public required string Id { get; init; }
+        public required ConsoleContentItemType ItemType { get; init; }
+        public required string Title { get; init; }
+        public required string[] Tags { get; init; }
+    }
 
     private async Task SeedCatalogItemAsync(SeedItem item)
     {
