@@ -54,7 +54,7 @@ on:
         required: false
         default: ''
       candidate_id:
-        description: 'Release candidate ID (sha256 of its platform-lock.json). A full run given one uploads the full-ci release promise receipt; dispatch it with full_ci=true while trunk head is the candidate source commit.'
+        description: 'Release candidate ID (sha256 of its platform-lock.json). A full run given one uses its own concurrency group per dispatch and uploads the full-ci release promise receipt; dispatch it with full_ci=true while trunk head is the candidate source commit.'
         required: false
         type: string
         default: ''
@@ -67,12 +67,15 @@ on:
 concurrency:
   # Trunk runs serialize without cancellation so at least one trailing matrix
   # always reaches a terminal result for the fleet lander's red/green brake.
+  # Candidate runs (candidate_id set) each take a group keyed by candidate and
+  # run id, so neither a scheduled run, another candidate, nor a duplicate
+  # dispatch replaces or cancels a waiting candidate run.
   # Selective runs (selective_base set, from trunk-affected.yml or the lander)
   # queue in their own group, so a burst of merges can only replace a pending
   # selective run, never a pending scheduled full run. Routed full runs queue in a third group, so
   # they neither wait behind a running full matrix nor replace a pending affected run. Each deferral
   # run has a group of its own, so no later push replaces the shards an earlier merge still owes.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.inherit_verdict_from && '-routed' || inputs.deferred_shards && format('-deferred-{0}', inputs.merge_train_nonce) || inputs.selective_base && '-affected' || '' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.candidate_id && format('-candidate-{0}-{1}', inputs.candidate_id, github.run_id) || inputs.inherit_verdict_from && '-routed' || inputs.deferred_shards && format('-deferred-{0}', inputs.merge_train_nonce) || inputs.selective_base && '-affected' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/trunk' }}
 
 env:
@@ -158,6 +161,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      issues: read
     # Skips on merge_group: the lean merge-queue gate does not consult the
     # change-detection / shard-routing graph (it always runs build + format +
     # fast smoke). Skipping `changes` cascades a skip to every heavy job that
@@ -176,6 +180,7 @@ jobs:
       postgres_matrix: ${{ steps.filter.outputs.postgres_matrix }}
       specialized_lanes: ${{ steps.specialized.outputs.lanes }}
       selective_base: ${{ steps.diff.outputs.base }}
+      quarantine_json: ${{ steps.quarantine.outputs.quarantine_json }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -429,6 +434,16 @@ jobs:
           else
             python3 scripts/ci/affected-ci-lanes.py --range "$DIFF_RANGE" --selective "$SELECTIVE" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Load validated flaky-test quarantine
+        id: quarantine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUARANTINE_OUT: ${{ runner.temp }}/honua-flake-quarantine.json
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/quarantine-issues.py snapshot --allow-unavailable --output "${QUARANTINE_OUT}"
+          python3 -c 'import sys; print("quarantine_json=" + open(sys.argv[1]).read().strip())' "${QUARANTINE_OUT}" >> "${GITHUB_OUTPUT}"
 
   # Compute the server-tests shard subset for this PR. Scheduled/manual full
   # integration runs execute every shard. See ADR-0037.
@@ -935,10 +950,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.changes.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Run source architecture after projection regeneration
@@ -1165,10 +1186,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.changes.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       # Reclaim runner disk while .NET setup and cache planning run. The
@@ -1787,10 +1814,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.changes.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Pull GDAL proof image
@@ -2768,10 +2801,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.changes.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Run Postgres compatibility tests

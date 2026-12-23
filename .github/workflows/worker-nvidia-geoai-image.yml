@@ -130,7 +130,7 @@ jobs:
           output: trivy-worker-nvidia-geoai.sarif
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          exit-code: ${{ github.event_name == 'workflow_dispatch' && inputs.push_ecr && '1' || '0' }}
+          exit-code: '1'
 
       - name: Export scanned image archive for promotion
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.push_ecr }}
