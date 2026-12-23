@@ -134,8 +134,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         CustomOrderedViewportPlan.Settings + ", pg_catalog.set_config('jit', 'off', true)",
         "SELECT ALL /* honua:projected-grid-points */");
 
+    // A filtered map visits most heap pages in its window to return few rows. PostgreSQL 17 and older
+    // prefetch one page ahead by default: that repeats a buffer lookup for each cached page and defeats
+    // the kernel's readahead for the others. Deeper prefetching is the operator's choice and stays.
+    private const string SkipSinglePagePrefetchSettings =
+        "CASE WHEN pg_catalog.current_setting('effective_io_concurrency') = '1' " +
+        "THEN pg_catalog.set_config('effective_io_concurrency', '0', true) END";
+
     private static readonly ScopedPlannerStatement FilteredPointMapPlan = new(
-        CustomOrderedViewportPlan.Settings, "SELECT ALL /* honua:filtered-point-map */");
+        CustomOrderedViewportPlan.Settings + ", " + SkipSinglePagePrefetchSettings,
+        "SELECT ALL /* honua:filtered-point-map */");
 
     private ScopedPlannerStatement? ResolveFeatureReadPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
     {
