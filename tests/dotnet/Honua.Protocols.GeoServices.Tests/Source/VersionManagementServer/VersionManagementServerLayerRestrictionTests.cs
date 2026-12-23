@@ -170,9 +170,11 @@ public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetim
             ? layer with { PermanentFilter = null, Capabilities = ["Query"] }
             : layer);
 
+        var throughTheOtherLayer = await ResolveAsync(Resolution(_hiddenId, 0));
         var outsideTheFilter = await PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_shownId)), ("f", "json"));
         var insideTheFilter = await PostAsync($"versions/{_version}/resolveConflicts", ("conflicts", TakeVersion(_hiddenId)), ("f", "json"));
 
+        ErrorCodeOf(throughTheOtherLayer).Should().Be(403, throughTheOtherLayer);
         ErrorCodeOf(outsideTheFilter).Should().Be(403, outsideTheFilter);
         RemainingOf(insideTheFilter).Should().Be(1, insideTheFilter);
     }
