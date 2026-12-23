@@ -240,8 +240,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             var (column, ambiguousMatches) = ResolveColumnByName(field.Trim(), exactLookup, caseInsensitiveLookup);
             if (ambiguousMatches is not null)
             {
-                throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
-                    $"Field '{field}' is ambiguous because multiple source columns match ignoring case: {string.Join(", ", ambiguousMatches)}.");
+                throw AmbiguousColumn(field, ambiguousMatches);
             }
             if (column is null)
             {
@@ -296,6 +295,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             ? (matches[0], null)
             : (null, matches.Select(static column => column.Name).OrderBy(static n => n, StringComparer.Ordinal).ToArray());
     }
+
+    private static LayerPublishingException AmbiguousColumn(string field, IReadOnlyList<string> matches)
+        => new(LayerPublishingErrorKind.Validation,
+            $"Field '{field}' is ambiguous because multiple source columns match ignoring case: {string.Join(", ", matches)}.");
 
     private static string? ResolvePrimaryKeyName(
         List<ColumnInfo> selectedColumns,

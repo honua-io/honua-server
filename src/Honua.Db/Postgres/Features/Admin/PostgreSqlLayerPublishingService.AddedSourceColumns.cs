@@ -120,7 +120,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 continue;
             }
 
-            var column = unpublished.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
+            var column = unpublished.FirstOrDefault(candidate => candidate.Name == name)
+                ?? unpublished.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
             if (column is null || request.PublicFieldNames.Contains(name))
             {
                 refused.Add(name);
