@@ -1210,7 +1210,7 @@ internal sealed partial class GeometryServiceHandler(
             return outSrInput.Error;
         }
 
-        if (!TryParseNumOfResults(GeometryServiceRequestParser.GetValue(request.Values, "numOfResults"), out var numOfResults))
+        if (ParseNumOfResults(GeometryServiceRequestParser.GetValue(request.Values, "numOfResults")) is not { } numOfResults)
         {
             return CreateError(request.Context, 400, "Parameter 'numOfResults' must be -1 or a positive integer.");
         }
@@ -1231,12 +1231,17 @@ internal sealed partial class GeometryServiceHandler(
         return ExecuteFindTransformations(parameters, datumCatalog, request.Scope);
     }
 
-    private static bool TryParseNumOfResults(string? value, out int numOfResults)
+    private static int? ParseNumOfResults(string? value)
     {
-        numOfResults = 1;
-        return string.IsNullOrWhiteSpace(value)
-            || (int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out numOfResults)
-                && numOfResults is not (0 or < -1));
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return 1;
+        }
+
+        return int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var count)
+            && count is (-1 or > 0)
+                ? count
+                : null;
     }
 
     public Task<IResult> HandleToGeoCoordinateStringAsync(HttpContext context, CancellationToken ct)
