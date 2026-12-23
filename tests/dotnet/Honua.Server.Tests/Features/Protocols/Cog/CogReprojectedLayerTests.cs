@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -28,6 +29,7 @@ public sealed class CogReprojectedLayerTests : IDisposable
     private readonly CogControlGridCache _grids = new();
     private readonly MemoryCache _metadata = new(new MemoryCacheOptions());
     private readonly ICogStore _store = Substitute.For<ICogStore>();
+    private readonly TileMatrixSetDefinitionOptions _matrixSets = new();
     private ICogMetadataReader _metadataReader = new CogMetadataExtractor();
 
     public void Dispose()
@@ -82,6 +84,86 @@ public sealed class CogReprojectedLayerTests : IDisposable
         lookup.Result.Should().BeNull();
         lookup.Failure!.Reason.Should().Be(expected);
         lookup.Failure.IsUnsupportedMedia.Should().BeTrue();
+    }
+
+    // protects=a tile always has the size its matrix set declares; fails_when=a set with other tile sizes is answered with
+    // 256-pixel images; no_claim=which sizes other layers support.
+    [UnitTheory]
+    [InlineData(1024, 1024, CogTileFailureReason.UnsupportedTileSize)]
+    [InlineData(512, 256, CogTileFailureReason.UnsupportedTileSize)]
+    [InlineData(512, 512, null)]
+    public async Task GetTileForLayerAsync_MatrixSetTileSize_IsServedAsDeclaredOrRefused(int width, int height, CogTileFailureReason? expected)
+    {
+        const double cellSize = 5;
+        _matrixSets.Custom.Add(new CustomTileMatrixSet
+        {
+            Id = "LargeTiles",
+            Crs = "http://www.opengis.net/def/crs/EPSG/0/32633",
+            Srid = 32633,
+            TopLeftCorner = [ReprojectedCogFixtures.OriginEasting, ReprojectedCogFixtures.OriginNorthing],
+            TileWidth = width,
+            TileHeight = height,
+            Levels = [new TileMatrixLevel { Id = 0, CellSize = cellSize, ScaleDenominator = cellSize / 0.00028, MatrixWidth = 4, MatrixHeight = 4 }],
+        });
+        var resolver = await CreateResolverAsync(ReprojectedCogFixtures.RgbUint16);
+
+        var lookup = await resolver.GetTileForLayerAsync(
+            new CogLayerTileRequest { LayerId = 1, TileMatrixSetId = "LargeTiles", Level = 0, Row = 0, Col = 0, Format = RasterFormat.PNG });
+
+        lookup.Failure?.Reason.Should().Be(expected);
+        (lookup.Result?.Width, lookup.Result?.Height).Should().Be(expected is null ? (width, height) : (null, null));
+    }
+
+    // protects=hidden pixels are never shown as data; fails_when=a file whose mask is tiled differently from its image is
+    // accepted and drawn without the mask; no_claim=masks stored in separate files.
+    [UnitTest]
+    public async Task EvaluateSource_MaskTiledDifferentlyFromItsImage_IsRefused()
+    {
+        var file = await File.ReadAllBytesAsync(ReprojectedCogFixtures.PathOf(ReprojectedCogFixtures.MaskedSmallOverviewTiles));
+        HalveMaskTileWidth(file);
+
+        var metadata = await new CogMetadataExtractor().ReadMetadataAsync(new CountingRangeReader(file), "bucket", "key");
+
+        CogSupportMatrix.EvaluateSource(metadata).Code.Should().Be("COG_UNSUPPORTED_MASK");
+        CogSupportMatrix.EvaluateForWarpedServe(metadata, CogTileOutputFormat.Png).Code.Should().Be("COG_UNSUPPORTED_MASK");
+    }
+
+    // protects=a damaged file is told apart from missing imagery; fails_when=tiles behind the damage look empty, so an
+    // export completes with gaps; no_claim=what the tile routes answer.
+    [UnitTest]
+    public async Task GetTileForLayerAsync_TileIndexPointsPastTheEndOfTheFile_ReportsTheFailure()
+    {
+        var (registration, _) = await ReprojectedCogFixtures.OpenAsync(ReprojectedCogFixtures.RgbUint16);
+        var levels = registration.Metadata!.OverviewLevels;
+        _metadataReader = Substitute.For<ICogMetadataReader>();
+        _metadataReader.ReadMetadataAsync(null!, null!, null!, default).ReturnsForAnyArgs(registration.Metadata with
+        {
+            OverviewLevels = [.. levels.Select(level => level with { TileOffsets = [.. level.TileOffsets.Select(static offset => offset + 1_000_000_000)] })],
+        });
+        var resolver = await CreateResolverAsync(ReprojectedCogFixtures.RgbUint16);
+
+        var lookup = await resolver.GetTileForLayerAsync(TileOverSource(12));
+
+        lookup.Result.Should().BeNull();
+        lookup.ReadFailed.Should().BeTrue();
+        lookup.Invoking(static found => found.GetResultOrThrow()).Should().Throw<CogTileRefusedException>();
+    }
+
+    // protects=ground outside a file stays transparent when its tiles are drawn into a map; fails_when=a reprojected tile
+    // of a JPEG layer arrives as an opaque image; no_claim=tiles requested directly as JPEG.
+    [UnitTest]
+    public async Task GetTileAsync_JpegTileReachingOutsideTheFile_KeepsTheOutsideTransparent()
+    {
+        var resolver = await CreateResolverAsync(ReprojectedCogFixtures.RgbUint16);
+        var tile = TileOverSource(8);
+
+        var drawn = await resolver.GetTileAsync(
+            (await _store.ListByLayerAsync(1))[0], tile.Level, tile.Row, tile.Col, RasterFormat.JPEG);
+        var direct = await resolver.GetTileForLayerAsync(tile with { Format = RasterFormat.JPEG });
+
+        using var bitmap = SKBitmap.Decode(drawn!.Value.Data);
+        bitmap.Pixels.Should().Contain(static pixel => pixel.Alpha == 0).And.Contain(static pixel => pixel.Alpha == 255);
+        direct.Result!.Value.ContentType.Should().Be("image/jpeg");
     }
 
     // protects=registration refuses files no tile can come from; fails_when=a striped or ungeoreferenced file is accepted
@@ -184,7 +266,7 @@ public sealed class CogReprojectedLayerTests : IDisposable
 
         _store.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([.. registrations]);
         var ranges = new RoutingRangeReader(readers);
-        var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
+        var registry = new TileMatrixSetRegistry(Options.Create(_matrixSets));
         return new CogTileResolver(new CogTileResolverDependencies
         {
             RangeReaders = [ranges],
@@ -199,6 +281,28 @@ public sealed class CogReprojectedLayerTests : IDisposable
                 new CogControlGridTransformer(new Utm33TransformService(), _grids.Entries),
                 Options.Create(new RasterDynamicTilingOptions { MaxSourceTilesPerOutputTile = 8 })),
         });
+    }
+
+    // Rewrites the tile width (tag 322) of the first directory that is marked as a mask (tag 254, bit 4).
+    private static void HalveMaskTileWidth(byte[] tiff)
+    {
+        for (var directory = BinaryPrimitives.ReadInt32LittleEndian(tiff.AsSpan(4)); directory != 0;)
+        {
+            var count = BinaryPrimitives.ReadUInt16LittleEndian(tiff.AsSpan(directory));
+            var entries = Enumerable.Range(0, count).ToDictionary(
+                index => (int)BinaryPrimitives.ReadUInt16LittleEndian(tiff.AsSpan(directory + 2 + (index * 12))),
+                index => directory + 2 + (index * 12) + 8);
+            if (entries.TryGetValue(254, out var kind) && (tiff[kind] & 4) != 0)
+            {
+                var width = BinaryPrimitives.ReadUInt16LittleEndian(tiff.AsSpan(entries[322]));
+                BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(entries[322]), (ushort)(width / 2));
+                return;
+            }
+
+            directory = BinaryPrimitives.ReadInt32LittleEndian(tiff.AsSpan(directory + 2 + (count * 12)));
+        }
+
+        throw new InvalidDataException("The fixture has no mask directory.");
     }
 
     private static CogLayerTileRequest TileOverSource(int level)

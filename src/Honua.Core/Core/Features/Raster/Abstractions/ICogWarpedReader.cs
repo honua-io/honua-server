@@ -32,4 +32,7 @@ public sealed record WarpedTileReadResult
     public RasterAdmissionDecision? AdmissionDenial { get; init; }
 
     public CogTileFailure? Failure { get; init; }
+
+    // The file is damaged where the tile lies, which is not the same as having no imagery there.
+    public bool ReadFailed { get; init; }
 }

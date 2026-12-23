@@ -113,12 +113,14 @@ public static class CogSupportMatrix
     public static CogSupportEvaluation EvaluateSource(CogMetadata metadata)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        if (!metadata.HasGeotransform || !IsOnWebMercatorGrid(metadata))
+        if (!IsOnWebMercatorGrid(metadata))
         {
             return EvaluateTileIndex(metadata) ?? EvaluateWarpedSource(metadata) ?? Supported();
         }
 
         return EvaluateTileIndex(metadata)
+            ?? EvaluateGeoreferencing(metadata)
+            ?? EvaluateMasks(metadata)
             ?? EvaluateContainerStructure(metadata)
             ?? EvaluateCodecAndLayout(metadata)
             ?? EvaluateJpegLayout(metadata)
@@ -163,15 +165,26 @@ public static class CogSupportMatrix
         }
 
         return EvaluateGeoreferencing(metadata)
+            ?? EvaluateMasks(metadata)
             ?? EvaluateCodecAndLayout(metadata)
             ?? EvaluateJpegLayout(metadata)
             ?? EvaluateWarpedSamples(metadata);
     }
 
+    // Drawing a file without its mask would show hidden pixels as data.
+    private static CogSupportEvaluation? EvaluateMasks(CogMetadata metadata)
+        => metadata.OverviewLevels.All(static level => level.Mask is not { } mask
+            || (mask.IsUsable && mask.Compression != "JPEG" && TileDecompressor.IsSupported(mask.Compression)))
+            ? null
+            : Unsupported(
+                CogSupportDisposition.UnsupportedSampleLayout,
+                "COG_UNSUPPORTED_MASK",
+                "The file has an internal mask that cannot be read: it must be one bit per pixel, tiled like its image and compressed without JPEG. Rebuild it with gdal_translate -of COG.");
+
     private static CogSupportEvaluation? EvaluateGeoreferencing(CogMetadata metadata)
     {
         var extent = metadata.Extent;
-        return metadata.HasGeotransform && extent.XMax > extent.XMin && extent.YMax > extent.YMin
+        return extent.XMax > extent.XMin && extent.YMax > extent.YMin
             ? null
             : Unsupported(
                 CogSupportDisposition.InvalidSource,
@@ -235,7 +248,7 @@ public static class CogSupportMatrix
         var (tileWidth, tileHeight) = TileSizeOf(metadata, level);
         var expected = (((long)level.Width + tileWidth - 1) / tileWidth) * (((long)level.Height + tileHeight - 1) / tileHeight);
         return expected > 0 && level.TileOffsets.Length >= expected && level.TileByteCounts.Length >= expected
-            && (level.Mask is not { } mask || (mask.TileOffsets.Length >= expected && mask.TileByteCounts.Length >= expected));
+            && (level.Mask is not { IsUsable: true } mask || (mask.TileOffsets.Length >= expected && mask.TileByteCounts.Length >= expected));
     }
 
     private static CogSupportEvaluation? EvaluateContainerStructure(CogMetadata metadata)
@@ -266,14 +279,6 @@ public static class CogSupportMatrix
                 CogSupportDisposition.UnsupportedCompression,
                 "COG_UNSUPPORTED_COMPRESSION",
                 $"Compression '{metadata.Compression}' is not supported for managed COG tile serving.");
-        }
-
-        if (metadata.OverviewLevels.FirstOrDefault(static level => level.Mask is { } mask && (mask.Compression == "JPEG" || !TileDecompressor.IsSupported(mask.Compression))) is { } masked)
-        {
-            return Unsupported(
-                CogSupportDisposition.UnsupportedCompression,
-                "COG_UNSUPPORTED_COMPRESSION",
-                $"Mask compression '{masked.Mask!.Compression}' is not supported for managed COG tile serving.");
         }
 
         if (metadata.OverviewLevels.Any(level => level.Compression is { } stored && !string.Equals(stored, metadata.Compression, StringComparison.Ordinal)))

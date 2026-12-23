@@ -164,7 +164,7 @@ internal static class ImageServerCogStatistics
         var tiles = await source.ReadAllAsync(reads, cancellationToken).ConfigureAwait(false);
         return reads
             .Where(tiles.ContainsKey)
-            .Select(read => new CogPixelBlock(read, tiles[read], registrations[..read.Order]))
+            .Select(read => new CogPixelBlock(read, tiles[read].Data, registrations[..read.Order]))
             .ToList();
     }
 

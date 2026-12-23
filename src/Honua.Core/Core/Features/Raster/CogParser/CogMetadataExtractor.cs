@@ -39,6 +39,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         var visitedOffsets = new HashSet<long>();
         var baseState = new BaseImageState { IsLittleEndian = parser.IsLittleEndian };
         var currentOffset = firstIfdOffset;
+        var everyMaskIsUsable = true;
 
         while (currentOffset > 0 && overviewLevels.Count < MaxOverviewLevels && visitedOffsets.Count < MaxVisitedIfds)
         {
@@ -50,7 +51,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             var (entries, nextIfdOffset) = await ReadIfdAsync(source, currentOffset, cancellationToken).ConfigureAwait(false);
             if (IsInternalMaskIfd(entries))
             {
-                await AttachMaskAsync(source, (entries, overviewLevels), cancellationToken).ConfigureAwait(false);
+                everyMaskIsUsable &= await AttachMaskAsync(source, (entries, overviewLevels), cancellationToken).ConfigureAwait(false);
                 currentOffset = nextIfdOffset;
                 continue;
             }
@@ -64,6 +65,11 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             };
             overviewLevels.Add(await ParseLevelAsync(source, context, cancellationToken).ConfigureAwait(false));
             currentOffset = nextIfdOffset;
+        }
+
+        if (!everyMaskIsUsable && overviewLevels.Count > 0)
+        {
+            overviewLevels[0] = overviewLevels[0] with { Mask = CogLevelMask.Unusable };
         }
 
         return BuildMetadata(baseState, overviewLevels);
@@ -99,8 +105,8 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         return false;
     }
 
-    // A mask follows the image it belongs to and shares its size and tile layout.
-    private static async Task AttachMaskAsync(
+    // False unless the mask follows an image of the same size and tile layout and holds one bit per pixel.
+    private static async Task<bool> AttachMaskAsync(
         HeaderSliceReader source,
         (IfdEntry[] Entries, List<CogOverviewLevel> Levels) target,
         CancellationToken cancellationToken)
@@ -114,9 +120,10 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         var index = target.Levels.FindIndex(level => level.Mask is null
             && (level.Width, level.Height) == (mask.Width, mask.Height)
             && (level.TileWidth, level.TileHeight) == (mask.TileWidth, mask.TileHeight));
-        if (index < 0)
+        var isOneBit = target.Entries.All(static entry => entry.Tag != TiffConstants.TagBitsPerSample || (ushort)entry.ValueOrOffset == 1);
+        if (index < 0 || !isOneBit)
         {
-            return;
+            return false;
         }
 
         var (offsets, byteCounts) = await ReadTileIndexAsync(source, mask, cancellationToken).ConfigureAwait(false);
@@ -124,6 +131,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         {
             Mask = new CogLevelMask(offsets, byteCounts, TiffConstants.GetCompressionName(mask.Compression)),
         };
+        return true;
     }
 
     private static async Task<CogOverviewLevel> ParseLevelAsync(
@@ -400,12 +408,8 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             return;
         }
 
-        if (!IsNonZero(state.XMax) && !IsNonZero(state.XMin) && state.Width > 0)
-        {
-            state.XMax = state.Width;
-            state.YMin = 0;
-            state.YMax = state.Height;
-        }
+        // Without a pixel size nothing places the image; an extent without area says so wherever it is stored.
+        (state.XMin, state.YMin, state.XMax, state.YMax) = (0, 0, 0, 0);
     }
 
     private static bool IsNonZero(double value) => (BitConverter.DoubleToInt64Bits(value) & long.MaxValue) != 0;
@@ -448,10 +452,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             state.IsLittleEndian,
             state.PhotometricInterpretation,
             state.PlanarConfiguration,
-            state.NoData)
-        {
-            HasGeotransform = state.HasPixelScale,
-        };
+            state.NoData);
     }
 
     private static async Task<long[]> ReadLongArrayFromEntryAsync(

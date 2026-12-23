@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Domain;
 
 namespace Honua.Core.Features.Raster.Domain;
@@ -21,11 +22,7 @@ public sealed record CogMetadata(
     bool IsLittleEndian = true,
     int PhotometricInterpretation = 1,
     int PlanarConfiguration = 1,
-    string? NoData = null)
-{
-    // False when the file carries no pixel scale or transformation, so its extent means nothing.
-    public bool HasGeotransform { get; init; } = true;
-}
+    string? NoData = null);
 
 public sealed record CogOverviewLevel(
     int Level,
@@ -48,7 +45,14 @@ public sealed record CogOverviewLevel(
 }
 
 // One-bit validity tiles on the same tile grid as the level they belong to; a set bit marks a valid pixel.
-public sealed record CogLevelMask(long[] TileOffsets, int[] TileByteCounts, string Compression);
+public sealed record CogLevelMask(long[] TileOffsets, int[] TileByteCounts, string Compression)
+{
+    // Marks a file whose mask cannot be matched to its image; the marker is stored with the tile index.
+    public static CogLevelMask Unusable { get; } = new([], [], string.Empty);
+
+    [JsonIgnore]
+    public bool IsUsable => Compression.Length > 0;
+}
 
 public sealed record CogOverviewLevelSummary(int Level, int Width, int Height);
 

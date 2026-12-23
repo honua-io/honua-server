@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Microsoft.Extensions.Caching.Memory;
@@ -12,7 +13,7 @@ namespace Honua.Server.Features.Protocols.Cog;
 // Maps output pixels to source coordinates through a sparse grid of exactly transformed points. The
 // grid covers only the part of the tile the source can reach, so a projection is never evaluated
 // far outside the area it is defined for.
-internal sealed class CogControlGridTransformer
+internal sealed class CogControlGridTransformer : ICogFootprintTransformer
 {
     internal const string TransformUnavailableMessage =
         "The source coordinate reference system cannot be transformed to the tile matrix set's coordinate reference system.";
@@ -50,9 +51,12 @@ internal sealed class CogControlGridTransformer
         }
 
         var reachable = await ResolveReachableBoundsAsync(request, cancellationToken).ConfigureAwait(false);
-        var result = reachable is null
-            ? CogControlGridResult.Outside
-            : await BuildCellsAsync(request, reachable, cancellationToken).ConfigureAwait(false);
+        if (reachable is null)
+        {
+            return CogControlGridResult.Outside;
+        }
+
+        var result = await BuildCellsAsync(request, reachable, cancellationToken).ConfigureAwait(false);
         if (result.Failure is not { Reason: CogTileFailureReason.CrsTransformUnavailable })
         {
             Cache(cacheKey, result, Math.Max(1, result.Grid?.Cells.Count ?? 0));
@@ -68,24 +72,29 @@ internal sealed class CogControlGridTransformer
         CancellationToken cancellationToken)
     {
         var tile = CogControlBounds.From(request.Bounds);
-        var source = await ResolveSourceOutlineAsync(request, cancellationToken).ConfigureAwait(false);
+        var source = await ResolveOutlineAsync(request.SourceExtent, (request.SourceSrid, request.OutputSrid), cancellationToken).ConfigureAwait(false);
         return source is null ? tile : tile.Intersect(source);
     }
 
-    private async ValueTask<CogControlBounds?> ResolveSourceOutlineAsync(
-        CogControlGridRequest request,
+    public async ValueTask<RasterExtent?> TransformFootprintAsync(RasterExtent extent, int targetSrid, CancellationToken cancellationToken)
+        => await ResolveOutlineAsync(extent, (extent.Srid ?? 0, targetSrid), cancellationToken).ConfigureAwait(false) is { } outline
+            ? new RasterExtent { XMin = outline.MinX, YMin = outline.MinY, XMax = outline.MaxX, YMax = outline.MaxY, Srid = targetSrid }
+            : null;
+
+    private async ValueTask<CogControlBounds?> ResolveOutlineAsync(
+        RasterExtent extent,
+        (int From, int To) srids,
         CancellationToken cancellationToken)
     {
-        var extent = request.SourceExtent;
         var cacheKey = FormattableString.Invariant(
-            $"cog:warp-outline:{request.SourceSrid}:{request.OutputSrid}:{extent.XMin:R}:{extent.YMin:R}:{extent.XMax:R}:{extent.YMax:R}");
+            $"cog:warp-outline:{srids.From}:{srids.To}:{extent.XMin:R}:{extent.YMin:R}:{extent.XMax:R}:{extent.YMax:R}");
         if (_cache.TryGetValue(cacheKey, out CogControlBounds? cached) && cached is not null)
         {
             return cached;
         }
 
         var batch = BuildBatchPoints([new() { MinX = extent.XMin, MinY = extent.YMin, MaxX = extent.XMax, MaxY = extent.YMax }]);
-        if (!await TransformBatchAsync(batch, (request.SourceSrid, request.OutputSrid), cancellationToken).ConfigureAwait(false)
+        if (!await TransformBatchAsync(batch, srids, cancellationToken).ConfigureAwait(false)
             || CogControlBounds.Enclosing(batch.Xs, batch.Ys) is not { } outline)
         {
             return null;

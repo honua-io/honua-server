@@ -4,8 +4,8 @@
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
-using Honua.Infrastructure.Rendering;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.Ogc.Classic;
 
@@ -33,7 +33,8 @@ internal static partial class OgcClassicRasterSupport
             reads = CoverAreas(areas, --zoom);
         }
 
-        return [.. stored, .. reads];
+        // The first registration holding a pixel wins, as in the tile routes, so store order is kept.
+        return [.. stored.Concat(reads).OrderBy(static read => read.Order)];
     }
 
     private static CogTileRead[] CoverAreas(List<CogMapArea> areas, int zoom)
@@ -62,7 +63,7 @@ internal static partial class OgcClassicRasterSupport
 
             if (!canvasBySrid.TryGetValue(metadata.Srid, out var nativeCanvas))
             {
-                nativeCanvas = await TryTransformAsync(context, (canvas, 3857, metadata.Srid), cancellationToken).ConfigureAwait(false);
+                nativeCanvas = await TryTransformAsync(context, (canvas, metadata.Srid), cancellationToken).ConfigureAwait(false);
                 canvasBySrid[metadata.Srid] = nativeCanvas;
             }
 
@@ -71,7 +72,7 @@ internal static partial class OgcClassicRasterSupport
                 continue;
             }
 
-            var footprint = await TryTransformAsync(context, (metadata.Extent, metadata.Srid, 3857), cancellationToken).ConfigureAwait(false);
+            var footprint = await TryTransformAsync(context, (metadata.Extent with { Srid = metadata.Srid }, 3857), cancellationToken).ConfigureAwait(false);
             if ((footprint is { } known ? IntersectMercator(map.Canvas, known) : map.Canvas) is { } covered)
             {
                 areas.Add(new CogMapArea(order, registration, covered));
@@ -84,27 +85,19 @@ internal static partial class OgcClassicRasterSupport
     private static bool Overlaps(RasterExtent first, RasterExtent second)
         => first.XMin < second.XMax && second.XMin < first.XMax && first.YMin < second.YMax && second.YMin < first.YMax;
 
-    // Null when the extent has no image in the target projection; the caller then assumes an overlap.
+    // Null when the extent has no known image in the target projection; the caller then assumes an overlap.
     private static async Task<RasterExtent?> TryTransformAsync(
         HttpContext context,
-        (RasterExtent Extent, int From, int To) request,
+        (RasterExtent Extent, int To) request,
         CancellationToken cancellationToken)
     {
-        var extent = request.Extent;
-        if (request.From == request.To)
+        if (request.Extent.Srid == request.To)
         {
-            return extent;
+            return request.Extent;
         }
 
-        var transformed = await RasterMapRenderingPipeline.TryTransformExtentAsync(
-            context,
-            new SkiaMapRenderer.RenderExtent(extent.XMin, extent.YMin, extent.XMax, extent.YMax),
-            request.From,
-            request.To,
-            cancellationToken).ConfigureAwait(false);
-        var bounds = transformed.Extent;
-        return transformed.IsSuccess && double.IsFinite(bounds.MinX + bounds.MinY + bounds.MaxX + bounds.MaxY)
-            ? new RasterExtent { XMin = bounds.MinX, YMin = bounds.MinY, XMax = bounds.MaxX, YMax = bounds.MaxY, Srid = request.To }
+        return context.RequestServices.GetService<ICogFootprintTransformer>() is { } transformer
+            ? await transformer.TransformFootprintAsync(request.Extent, request.To, cancellationToken).ConfigureAwait(false)
             : null;
     }
 
@@ -144,9 +137,18 @@ internal static partial class OgcClassicRasterSupport
             var result = await target.Resolver.GetTileAsync(
                 read.Registration!, read.Tile.Z, read.Tile.Y, read.Tile.X, format, cancellationToken)
                 .ConfigureAwait(false);
+            if (result is null && format == RasterFormat.Raw)
+            {
+                // Tiles along the edge and off-grid overviews are not stored as such; they are drawn as reprojected images.
+                result = await target.Resolver.GetTileAsync(
+                    read.Registration!, read.Tile.Z, read.Tile.Y, read.Tile.X, RasterFormat.PNG, cancellationToken)
+                    .ConfigureAwait(false);
+                format = RasterFormat.PNG;
+            }
+
             if (result is { Data.Length: > 0 } found)
             {
-                target.Tiles[read] = found.Data;
+                target.Tiles[read] = new CogTilePixels(found.Data, format == RasterFormat.Raw ? read.StoredLayout : null);
             }
         }
         catch (CogTileRefusedException refused)

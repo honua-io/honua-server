@@ -320,6 +320,9 @@ internal sealed partial class CogTileResolver
         public bool AsyncRequested { get; init; }
 
         public RasterRenderSpec? RenderSpec { get; init; }
+
+        // Set for callers that draw the tile into a larger image instead of handing it out.
+        public bool IsForComposition { get; init; }
     }
 
     private sealed record MetadataLoadRequest(string CacheKey, CogRegistration Registration);

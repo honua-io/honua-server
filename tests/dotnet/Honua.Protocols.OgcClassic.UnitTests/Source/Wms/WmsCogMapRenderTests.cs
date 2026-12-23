@@ -156,6 +156,32 @@ public sealed class WmsCogMapRenderTests
         (await ExecuteServiceExceptionAsync(context, result)).Should().Contain("Build overviews.");
     }
 
+    // protects=the newest file is on top whatever projection it is stored in, and a tile that is not stored as such is still
+    // drawn; fails_when=files on the tile grid cover newer ones or their missing raw samples leave the map blank;
+    // no_claim=blending where a file is transparent.
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RenderFromRegisteredCogsAsync_StoredAndReprojectedFiles_DrawsTheFirstOnTop(bool reprojectedFirst)
+    {
+        _resolver.GetTileAsync(default!, default, default, default, default, default).ReturnsForAnyArgs(call =>
+            call.Arg<RasterFormat>() == RasterFormat.Raw
+                ? null
+                : new RasterResult
+                {
+                    Data = SolidPng(call.Arg<CogRegistration>().Id == 7 ? SKColors.Red : SKColors.Blue),
+                    ContentType = "image/png",
+                    Width = 256,
+                    Height = 256,
+                });
+        CogRegistration[] files = [ReprojectedRegistration(4326), Registration(1)];
+
+        var result = await RenderAsync(CreateContext(), reprojectedFirst ? files : [files[1], files[0]]);
+
+        using var map = SKBitmap.Decode(result.ImageBytes);
+        map.GetPixel(32, 32).Should().Be(reprojectedFirst ? SKColors.Red : SKColors.Blue);
+    }
+
     // 700 x 700 pixels do not divide the tile grid, whatever the projection.
     private static CogRegistration ReprojectedRegistration(int srid)
     {

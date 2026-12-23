@@ -83,6 +83,7 @@ internal static class CogServiceCollectionExtensions
         services.AddScoped(sp => new CogControlGridTransformer(
             sp.GetService<ICoordinateTransformService>(),
             sp.GetRequiredService<CogControlGridCache>().Entries));
+        services.AddScoped<ICogFootprintTransformer>(static sp => sp.GetRequiredService<CogControlGridTransformer>());
         services.AddScoped<ICogWarpedReader>(sp => new CogWarpedTileReader(
             sp.GetServices<ICloudRangeReader>(),
             sp.GetRequiredService<ITileMatrixSetRegistry>(),

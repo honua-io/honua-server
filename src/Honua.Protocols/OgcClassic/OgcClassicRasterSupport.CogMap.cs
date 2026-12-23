@@ -38,6 +38,9 @@ internal static partial class OgcClassicRasterSupport
             => Registration?.Metadata is { } metadata && CogSupportMatrix.IsOnWebMercatorGrid(metadata) ? metadata : null;
     }
 
+    // RawLayout describes unencoded samples; null for finished images.
+    private sealed record CogTilePixels(byte[] Data, CogMetadata? RawLayout);
+
     internal sealed record CogMercatorExtent
     {
         public required double XMin { get; init; }
@@ -51,7 +54,7 @@ internal static partial class OgcClassicRasterSupport
         public required CogMercatorExtent MercatorExtent { get; init; }
         public required RasterMapRenderInput RenderInput { get; init; }
         public required IReadOnlyList<CogTileRead> Reads { get; init; }
-        public required ConcurrentDictionary<CogTileRead, byte[]> Tiles { get; init; }
+        public required ConcurrentDictionary<CogTileRead, CogTilePixels> Tiles { get; init; }
     }
 
     private sealed class CogTileReadTarget(ICogTileResolver resolver, ILogger logger)
@@ -62,7 +65,7 @@ internal static partial class OgcClassicRasterSupport
 
         public ICogTileResolver Resolver => resolver;
 
-        public ConcurrentDictionary<CogTileRead, byte[]> Tiles { get; } = new();
+        public ConcurrentDictionary<CogTileRead, CogTilePixels> Tiles { get; } = new();
 
         // A file nobody can draw must not hide the others; any other refusal would leave holes in the map.
         public CogTileRefusedException? Refusal => _refusal ?? (Tiles.IsEmpty ? _undrawable : null);
@@ -271,12 +274,12 @@ internal static partial class OgcClassicRasterSupport
         return new RasterMapRenderResult(bytes, null);
     }
 
-    private static async Task<(ConcurrentDictionary<CogTileRead, byte[]> Tiles, IResult? Error)> ReadFallbackCogTilesAsync(
+    private static async Task<(ConcurrentDictionary<CogTileRead, CogTilePixels> Tiles, IResult? Error)> ReadFallbackCogTilesAsync(
         HttpContext context,
         (ICogTileResolver Resolver, int LayerId, CogTileRead[] Reads) request,
         CancellationToken cancellationToken)
     {
-        var tiles = new ConcurrentDictionary<CogTileRead, byte[]>();
+        var tiles = new ConcurrentDictionary<CogTileRead, CogTilePixels>();
         foreach (var read in request.Reads)
         {
             var lookup = await request.Resolver.GetTileForLayerAsync(
@@ -302,7 +305,7 @@ internal static partial class OgcClassicRasterSupport
 
             if (lookup.Result is { Data.Length: > 0 } found)
             {
-                tiles[read] = found.Data;
+                tiles[read] = new CogTilePixels(found.Data, null);
             }
         }
 
@@ -375,12 +378,12 @@ internal static partial class OgcClassicRasterSupport
         var scaleY = compose.RenderInput.Height / (compose.MercatorExtent.YMax - compose.MercatorExtent.YMin);
         foreach (var read in compose.Reads.Reverse())
         {
-            if (!compose.Tiles.TryGetValue(read, out var data))
+            if (!compose.Tiles.TryGetValue(read, out var pixels))
             {
                 continue;
             }
 
-            using var image = DecodeCogTileImage(data, read.StoredLayout);
+            using var image = DecodeCogTileImage(pixels.Data, pixels.RawLayout);
             if (image is null)
             {
                 continue;

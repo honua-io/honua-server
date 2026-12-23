@@ -147,7 +147,7 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
     {
         if (LocateStoredTiles(plan.Context, plan.Source.Tiles) is not { } stored)
         {
-            return new WarpedTileReadResult();
+            return new WarpedTileReadResult { ReadFailed = true };
         }
 
         var coalesced = RasterWarpPlanner.CoalesceByteRanges(stored.Ranges);
@@ -165,7 +165,9 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         }
 
         var assembled = await ReadAndAssemblePlanesAsync(plan.Context, (stored, coalesced, plan.Source.Window), cancellationToken).ConfigureAwait(false);
-        return new WarpedTileReadResult { Block = assembled is null ? null : BuildRasterBlock(prepared, assembled, plan.SampleGrid) };
+        return assembled is null
+            ? new WarpedTileReadResult { ReadFailed = true }
+            : new WarpedTileReadResult { Block = BuildRasterBlock(prepared, assembled, plan.SampleGrid) };
     }
 
     // WebMercatorQuad is defined at every zoom the tile routes accept, beyond the levels the registry lists.

@@ -158,12 +158,13 @@ public sealed class CogSupportMatrixTests
         CogMetadata With(CogOverviewLevel changed) => source with { OverviewLevels = [changed] };
 
         CogSupportMatrix.EvaluateSource(source).IsSupported.Should().BeTrue();
-        CogSupportMatrix.EvaluateSource(source with { HasGeotransform = false }).Code.Should().Be("COG_NOT_GEOREFERENCED");
-        CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { HasGeotransform = false }).Code.Should().Be("COG_NOT_GEOREFERENCED");
+        CogSupportMatrix.EvaluateSource(source with { Extent = default }).Code.Should().Be("COG_NOT_GEOREFERENCED");
+        CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { Extent = default }).Code.Should().Be("COG_NOT_GEOREFERENCED");
         CogSupportMatrix.EvaluateSource(With(level with { Compression = "JPEG" })).Code.Should().Be("COG_MIXED_COMPRESSION");
         CogSupportMatrix.EvaluateSource(With(level with { Mask = new CogLevelMask([], [], "DEFLATE") })).Code.Should().Be("COG_UNTILED_SOURCE");
         CogSupportMatrix.EvaluateSource(With(level with { Mask = new CogLevelMask(level.TileOffsets, level.TileByteCounts, "LERC") })).Code
-            .Should().Be("COG_UNSUPPORTED_COMPRESSION");
+            .Should().Be("COG_UNSUPPORTED_MASK");
+        CogSupportMatrix.EvaluateSource(With(level with { Mask = CogLevelMask.Unusable })).Code.Should().Be("COG_UNSUPPORTED_MASK");
     }
 
     [UnitTest]

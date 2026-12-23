@@ -77,7 +77,8 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             Registration = registration,
             Tile = new TileIndex(level, col, row),
             Format = format,
-            OutputFormat = CogTileDecoder.MapOutputFormat(format)
+            OutputFormat = CogTileDecoder.MapOutputFormat(format),
+            IsForComposition = true,
         };
         var outcome = await ResolveWithWarmCacheAsync(reader, request, cancellationToken).ConfigureAwait(false);
         return new CogTileLookup(outcome.Tile, false) { Failure = outcome.Failure, AdmissionDenial = outcome.AdmissionDenial }.GetResultOrThrow();
@@ -140,13 +141,13 @@ internal sealed partial class CogTileResolver : ICogTileResolver
             }
 
             readFailed |= outcome.ReadFailed;
-            if (refusal is null && (outcome.Failure is not null || outcome.AdmissionDenial is not null))
+            if (refusal is null && (DescribeRefusal(outcome) is not null || outcome.AdmissionDenial is not null))
             {
                 refusal = outcome;
             }
         }
 
-        return new CogTileLookup(null, false) { Failure = refusal?.Failure, AdmissionDenial = refusal?.AdmissionDenial, ReadFailed = readFailed };
+        return new CogTileLookup(null, false) { Failure = refusal is null ? null : DescribeRefusal(refusal), AdmissionDenial = refusal?.AdmissionDenial, ReadFailed = readFailed };
     }
 
     private static TileRequest ToTileRequest(CogRegistration registration, CogLayerTileRequest request) => new()
@@ -325,6 +326,11 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         }
 
         var metadata = serve.Pinned.Metadata;
+        if (CannotIntersectTile(metadata, serve.Request))
+        {
+            return LogTileNotFound(serve);
+        }
+
         var support = CogSupportMatrix.Evaluate(metadata, serve.Request.OutputFormat);
         if (!support.IsSupported)
         {
@@ -344,7 +350,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         var spec = new TileReadSpec(serve.Request, serve.Pinned, source);
         if (TryGetValidatedTileRange(spec) is not { } range)
         {
-            return new CogStandaloneTileOutcome { ObjectETag = serve.Pinned.ETag };
+            return new CogStandaloneTileOutcome { ObjectETag = serve.Pinned.ETag, ReadFailed = source.Overview.TileByteCounts[source.TileIndex] != 0 };
         }
 
         using var admission = await AdmitTileWorkAsync(spec, range.Length, cancellationToken).ConfigureAwait(false);
@@ -356,7 +362,7 @@ internal sealed partial class CogTileResolver : ICogTileResolver
         var tileData = await ReadValidatedTileBytesAsync(reader, (spec, range.Offset, range.Length), cancellationToken)
             .ConfigureAwait(false);
         var decoded = tileData is null ? null : DecodeResolvedTile(serve, source, tileData);
-        return new CogStandaloneTileOutcome { Tile = decoded, ObjectETag = serve.Pinned.ETag };
+        return new CogStandaloneTileOutcome { Tile = decoded, ObjectETag = serve.Pinned.ETag, ReadFailed = decoded is null };
     }
 
     private RasterResult? DecodeResolvedTile(PinnedServeRequest serve, CogTileSource source, byte[] tileData)

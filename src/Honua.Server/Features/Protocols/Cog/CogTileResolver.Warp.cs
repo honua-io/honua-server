@@ -11,6 +11,9 @@ namespace Honua.Server.Features.Protocols.Cog;
 
 internal sealed partial class CogTileResolver
 {
+    internal const string UnsupportedTileSizeMessage =
+        "COG imagery is served only in tile matrix sets whose tiles are 256 x 256 or 512 x 512 pixels.";
+
     private bool MustReproject(PinnedServeRequest serve)
         => _warpedReader is not null
             && (!serve.Request.IsWebMercatorQuad || !CogSupportMatrix.IsOnWebMercatorGrid(serve.Pinned.Metadata));
@@ -24,7 +27,7 @@ internal sealed partial class CogTileResolver
             || serve.Request.OutputFormat == CogTileOutputFormat.Raw
             || CannotIntersectTile(serve.Pinned.Metadata, serve.Request))
         {
-            return LogWarpedNotFound(serve);
+            return LogTileNotFound(serve);
         }
 
         if (serve.Request.RenderSpec is { IsDefault: false })
@@ -32,7 +35,11 @@ internal sealed partial class CogTileResolver
             return new CogStandaloneTileOutcome { SupportFailure = CogSupportMatrix.RenderParametersOnWarpedTile, ObjectETag = serve.Pinned.ETag };
         }
 
-        var support = CogSupportMatrix.EvaluateForWarpedServe(serve.Pinned.Metadata, serve.Request.OutputFormat);
+        // A map is composed from several tiles, so the ground outside the file has to stay transparent.
+        var outputFormat = serve.Request is { IsForComposition: true, OutputFormat: CogTileOutputFormat.Jpeg }
+            ? CogTileOutputFormat.Png
+            : serve.Request.OutputFormat;
+        var support = CogSupportMatrix.EvaluateForWarpedServe(serve.Pinned.Metadata, outputFormat);
         if (!support.IsSupported)
         {
             return DescribeWarpedRefusal(serve, support);
@@ -40,7 +47,16 @@ internal sealed partial class CogTileResolver
 
         if (ResolveOutputTile(serve) is not { } output)
         {
-            return LogWarpedNotFound(serve);
+            return LogTileNotFound(serve);
+        }
+
+        if (output.TileSize is not (256 or 512))
+        {
+            return new CogStandaloneTileOutcome
+            {
+                Failure = new CogTileFailure(CogTileFailureReason.UnsupportedTileSize, UnsupportedTileSizeMessage),
+                ObjectETag = serve.Pinned.ETag,
+            };
         }
 
         var result = await _warpedReader.ReadTileAsync(BuildWarpedRead(serve, output.TileSize), cancellationToken).ConfigureAwait(false);
@@ -50,28 +66,33 @@ internal sealed partial class CogTileResolver
         }
 
         return result.Block is { } block
-            && CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, (serve.Request.OutputFormat, output.Extent)) is { } encoded
+            && CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, (outputFormat, output.Extent)) is { } encoded
             ? new CogStandaloneTileOutcome
             {
                 Tile = new RasterResult { Data = encoded.Data, ContentType = encoded.ContentType, Width = block.Width, Height = block.Height, Srid = output.Extent.Srid },
                 ObjectETag = serve.Pinned.ETag,
             }
-            : LogWarpedNotFound(serve);
+            : LogTileNotFound(serve) with { ReadFailed = result.ReadFailed || result.Block is not null };
     }
 
     private static CogStandaloneTileOutcome DescribeWarpedRefusal(PinnedServeRequest serve, CogSupportEvaluation support)
     {
-        CogTileFailureReason? reason = support.Disposition switch
+        var outcome = new CogStandaloneTileOutcome { SupportFailure = support, ObjectETag = serve.Pinned.ETag };
+        return DescribeRefusal(outcome) is { } failure ? outcome with { SupportFailure = null, Failure = failure } : outcome;
+    }
+
+    private static CogTileFailure? DescribeRefusal(CogStandaloneTileOutcome outcome)
+    {
+        CogTileFailureReason? reason = outcome.SupportFailure?.Disposition switch
         {
             CogSupportDisposition.UnsupportedCompression or CogSupportDisposition.UnsupportedPredictor => CogTileFailureReason.UnsupportedCodec,
             CogSupportDisposition.UnsupportedSampleLayout or CogSupportDisposition.UnsupportedOutputFormat => CogTileFailureReason.UnsupportedSampleType,
             _ => null,
         };
-        return reason is { } known
-            ? new CogStandaloneTileOutcome { Failure = new CogTileFailure(known, support.Reason), ObjectETag = serve.Pinned.ETag }
-            : new CogStandaloneTileOutcome { SupportFailure = support, ObjectETag = serve.Pinned.ETag };
+        return outcome.Failure ?? (reason is { } known ? new CogTileFailure(known, outcome.SupportFailure!.Reason) : null);
     }
 
+    // TileSize is zero for tiles that are not square.
     // A Web Mercator source stored in 512-pixel tiles keeps that size when only some of its tiles are aligned.
     private (int TileSize, RasterExtent Extent)? ResolveOutputTile(PinnedServeRequest serve)
     {
@@ -85,7 +106,7 @@ internal sealed partial class CogTileResolver
         return _tileMatrixSets is not null
             && _tileMatrixSets.TryGetGeometry(request.TileMatrixSetId, request.Tile.Z, out var geometry)
             && geometry.GetTileBounds(request.Tile.X, request.Tile.Y, request.Tile.Z) is { } bounds
-            ? (geometry.TileWidth == 512 ? 512 : 256, ToExtent(bounds, geometry.Srid))
+            ? (geometry.TileWidth == geometry.TileHeight ? geometry.TileWidth : 0, ToExtent(bounds, geometry.Srid))
             : null;
     }
 
@@ -115,7 +136,7 @@ internal sealed partial class CogTileResolver
         AdmitAsync = (estimate, token) => AdmitEstimateAsync(serve.Request, estimate, token),
     };
 
-    private CogStandaloneTileOutcome LogWarpedNotFound(PinnedServeRequest serve)
+    private CogStandaloneTileOutcome LogTileNotFound(PinnedServeRequest serve)
     {
         CogLog.CogTileNotFound(_logger, serve.Request.Registration.Id, serve.Request.Tile.Z, serve.Request.Tile.Y, serve.Request.Tile.X);
         return new CogStandaloneTileOutcome { ObjectETag = serve.Pinned.ETag };

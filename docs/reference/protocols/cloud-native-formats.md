@@ -46,8 +46,8 @@ JPEG tiles serve with `format=jpg`: when the COG stores shared
 JPEGTables (TIFF tag 347, GDAL's default `JPEGTABLESMODE=1`), the tables are spliced into each tile so every
 response is a complete JPEG stream. 8-bit chunky grayscale, RGB and YCbCr (GDAL's default for three-band
 JPEG COGs) tiles are supported; other JPEG layouts are not served. DEFLATE, LZW, ZSTD and uncompressed
-chunky unsigned 8-bit grayscale or RGB samples serve as lossless PNG (`format=png`, the default) with nodata transparency. 16-bit samples are display-stretched: each `png`, `jpg` or `webp` tile maps its own valid sample range to 8 bits, with nodata transparent in PNG. For scientific data, `format=tiff` or `format=cog` preserves unsigned, signed and floating-point samples in a single-tile GeoTIFF with nodata and EPSG:3857 georeferencing. Palettes, separate planes and JPEG conversion from decoded samples are unsupported. The default
-`format=png` does not transcode JPEG. When an object store reader is configured, registration reads the COG
+chunky unsigned 8-bit grayscale or RGB samples serve as lossless PNG (`format=png`, the default) with nodata transparency. 16-bit samples are display-stretched: each `png`, `jpg` or `webp` tile maps its own valid sample range to 8 bits, with nodata transparent in PNG. For scientific data, `format=tiff` or `format=cog` preserves unsigned, signed and floating-point samples in a single-tile GeoTIFF with nodata and EPSG:3857 georeferencing. Palettes and separate planes are unsupported. The default
+`format=png` does not transcode JPEG tiles that are served as they are stored; reprojected tiles of a JPEG file are available as PNG. When an object store reader is configured, registration reads the COG
 header and refuses a source no tile could serve (no EPSG code, untiled, unsupported codec, sample type,
 band or JPEG layout, unreadable header) with `422` and the support-matrix code below. A tile the source does not cover returns `404`; a successful metadata refresh does not guarantee tile delivery. Workflow detail: [Publish rasters](../../guides/publish/publish-rasters.md).
 
@@ -68,14 +68,15 @@ change in cloud storage invalidates the cached IFD and refreshes metadata automa
 | `NONE`, `DEFLATE`, `LZW`, `ZSTD` | `1` or `2` | Chunky `uint8` / `uint16` 1-band (MinIsBlack/MinIsWhite) or 3-band RGB | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `png`, `jpg`, `webp`, `tiff`/`cog` | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
 | `JPEG` (standalone or shared `JPEGTables`) | `1` | Chunky 8-bit 1-band grayscale or 3-band RGB / YCbCr | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `jpg` (zero-transcode pass-through) | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
 | Any codec above | `1` or `2` | Chunky 1-band grayscale or 3-band RGB; 8-, 16- and 32-bit integers, 32- and 64-bit floats | Any EPSG code, or `EPSG:3857` off the grid, in any [registered tile matrix set](../configuration/tile-matrix-sets.md) | `png`, `jpg`, `webp` for unsigned 8- and 16-bit samples; `tiff`/`cog` for every sample type | `415` with `unsupported_codec` or `unsupported_sample_type` |
-| Untiled TIFF, predictor `3`, planar `2`, palette, no EPSG code or geotransform, overviews compressed differently from the image, 64-bit integers | — | — | — | Not served | `422` at registration (`COG_UNSUPPORTED_CRS`, `COG_UNSUPPORTED_SAMPLE_TYPE`, …); GDAL promotion hint only when a native worker is registered |
+| Untiled TIFF, predictor `3`, planar `2`, palette, no EPSG code or geotransform, overviews compressed differently from the image, an internal mask that is not one bit per pixel or not tiled like its image, 64-bit integers | — | — | — | Not served | `422` at registration (`COG_UNSUPPORTED_CRS`, `COG_UNSUPPORTED_SAMPLE_TYPE`, …); GDAL promotion hint only when a native worker is registered |
 
 ### Reprojected tiles
 
 A reprojected tile reads the coarsest overview that is still as detailed as the tile, so build overviews
 for the zooms you want to serve, for example with `gdal_translate -of COG`. Nodata pixels stay transparent
 and never blend into their neighbours, and neither do pixels hidden by the file's internal mask. The mask
-is not applied to tiles that are served as they are stored. Files outside `EPSG:3857` and `EPSG:4326` use the PostGIS
+is not applied to tiles that are served as they are stored. Longitudes run from -180 to 180: rewrap a file that covers
+0 to 360 before you register it. Files outside `EPSG:3857` and `EPSG:4326` use the PostGIS
 projection definitions.
 
 A tile that cannot be produced answers with a stable code, in the error format of the protocol that asked:
@@ -84,6 +85,7 @@ A tile that cannot be produced answers with a stable code, in the error format o
 |---|---|---|
 | `400` | `raster_budget_exceeded` | The tile needs more source data than one tile may read. Build overviews or request a higher zoom. |
 | `400` | `crs_transform_unavailable` | PostGIS cannot transform between the source projection and the tile matrix set. |
+| `400` | `unsupported_tile_size` | The tile matrix set declares tiles other than 256 x 256 or 512 x 512 pixels. |
 | `415` | `unsupported_codec` | The source tiles use a compression Honua does not decode. |
 | `415` | `unsupported_sample_type` | The samples cannot be encoded in the requested format. Request `tiff` for signed or floating-point data. |
 
