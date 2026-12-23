@@ -53,7 +53,7 @@ internal sealed class OpsNotificationReminderRunner(
             return;
         }
 
-        var now = clock.GetUtcNow();
+        var now = timeProvider.GetUtcNow();
         var missing = await schedules.ListMissingFindingsAsync(actionableSubjects, now, cancellationToken).ConfigureAwait(false);
         var unconfirmed = missing.Where(findingId => !OpsFindingAbsence.IsConfirmed(findingId, evaluation, now));
         await schedules.CloseMissingFindingsAsync([.. actionableSubjects, .. unconfirmed], now, cancellationToken)
