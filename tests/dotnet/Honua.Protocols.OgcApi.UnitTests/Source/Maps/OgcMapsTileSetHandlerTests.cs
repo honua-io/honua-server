@@ -312,7 +312,7 @@ public class OgcMapsTileSetHandlerTests
         };
         context.Request.Path = "/ogc/maps/collections/1/map/tiles";
 
-        var result = await CreateHandler(provider).GetMapTileSetsAsync(1, context);
+        var result = await CreateHandler(provider).GetMapTileSetsAsync(new RequestedMapCollection(1), context);
 
         result.Should().BeOfType<Ok<TileSetsList>>();
     }
