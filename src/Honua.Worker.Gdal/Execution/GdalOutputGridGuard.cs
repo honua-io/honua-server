@@ -910,11 +910,7 @@ internal static class GdalOutputGridGuard
                     "referenced raster dimensions and bounds require VRT output-grid verification");
         }
 
-        var bytesPerSample = source.Dimensions.BitsPerSample > 0
-            ? (source.Dimensions.BitsPerSample + 7L) / 8L
-            : 8L;
-        var bytesPerPixel = ComputeBytesPerPixel(source.Dimensions)
-            + checked((long)Math.Max(0, check.ExtraOutputBands) * bytesPerSample);
+        var bytesPerPixel = ComputeOutputBytesPerPixel(source.Dimensions, check.ExtraOutputBands);
         var baseDecision = EvaluateResolution(GridResolutionRequest.ForPixels(source.Dimensions, bytesPerPixel), check.Options);
         if (!baseDecision.IsAdmitted)
         {
@@ -1187,6 +1183,12 @@ internal static class GdalOutputGridGuard
         => dims.Bands > 0 && dims.BitsPerSample > 0
             ? checked((long)dims.Bands * ((dims.BitsPerSample + 7L) / 8L))
             : 8L;
+
+    private static long ComputeOutputBytesPerPixel(GdalRasterDimensionGuard.RasterDimensions dims, int extraBands)
+    {
+        var bytesPerSample = dims.BitsPerSample > 0 ? (dims.BitsPerSample + 7L) / 8L : 8L;
+        return ComputeBytesPerPixel(dims) + checked((long)Math.Max(0, extraBands) * bytesPerSample);
+    }
 
     private static int? NormalizeEpsg(int? epsg)
         => epsg.HasValue ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(epsg.Value) : null;

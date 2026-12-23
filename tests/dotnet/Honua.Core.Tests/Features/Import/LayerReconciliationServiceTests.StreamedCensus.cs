@@ -32,11 +32,21 @@ public sealed partial class LayerReconciliationServiceTests
     [InlineData(2, 4)]
     public async Task Reconcile_StreamedCensusRepeatedPageWithInconsistentPopulation_FlagsCensusDisagreement(int uniqueCount, long reportedTotal)
     {
+        var reader = BuildRepeatedPageReader(uniqueCount, reportedTotal);
+        var result = await NewService(reader, new RecordingBatchTopologyValidator(false, false))
+            .ReconcileAsync(BuildRepeatedPageRequest());
+
+        result.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
+    }
+
+    private static StubFeatureReader BuildRepeatedPageReader(int uniqueCount, long reportedTotal)
+    {
         byte[] validWkb = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         var firstPage = Enumerable.Range(1, uniqueCount)
             .Select(id => Feature.Create(id, validWkb, ImmutableDictionary<string, object?>.Empty.Add("NAME", "a").Add("CODE", "b")))
             .ToImmutableArray();
-        var reader = new StubFeatureReader
+        return new StubFeatureReader
         {
             Count = 2,
             Extent = FeatureExtent.Create(0, 0, 10, 10, 4326),
@@ -46,7 +56,10 @@ public sealed partial class LayerReconciliationServiceTests
                 _ => QueryResult<Feature>.Create(reportedTotal, [firstPage[0]], hasMoreResults: false),
             },
         };
-        var request = new LayerReconciliationRequest
+    }
+
+    private static LayerReconciliationRequest BuildRepeatedPageRequest()
+        => new()
         {
             RunId = "repeated-page-run",
             SourceKind = "geoservices-rest",
@@ -65,12 +78,6 @@ public sealed partial class LayerReconciliationServiceTests
                 },
             }],
         };
-
-        var result = await NewService(reader, new RecordingBatchTopologyValidator(false, false)).ReconcileAsync(request);
-
-        result.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
-        result.Layers[0].Geometry.Classification.Should().Be(MigrationReconciliationClassifications.Fail);
-    }
 
     private static StubFeatureReader BuildMultiPageCensusReader()
     {

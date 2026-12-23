@@ -127,39 +127,20 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
                 args.Add(dataType);
             }
 
-            var noDataFailure = await ApplyReclassifyNoDataAsync(
-                new ReclassifyNoDataRequest
-                {
-                    Args = args,
-                    Context = context,
-                    Options = opts,
-                    Workspace = workspace,
-                    InputPath = inputPath,
-                    DataType = dataType,
-                    ExplicitNoData = explicitNoData,
-                    ProbeJson = probe.RawJson,
-                },
-                cancellationToken).ConfigureAwait(false);
-            if (noDataFailure is not null)
+            var request = new ReclassifyNoDataRequest
             {
-                return noDataFailure;
-            }
-
-            args.Add("--overwrite");
-            args.Add("--quiet");
-            args.Add("--outfile");
-            args.Add(outputPath);
-
-            cancellationToken.ThrowIfCancellationRequested();
-            await context.ReportProgressAsync(40, "Running gdal_calc reclassify", cancellationToken).ConfigureAwait(false);
-
-            using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(opts, "GTiff");
-            return await GdalToolExecution.RunAndPublishAsync(
-                runner, context, opts, logger, job.OperationId,
-                "gdal_calc.py", args, workspace, outputPath,
-                GeoTiffContentType, "Reclassified raster",
-                "Encoding reclassified raster artifact", "Reclassify completed",
-                cancellationToken).ConfigureAwait(false);
+                Args = args,
+                Context = context,
+                Options = opts,
+                Workspace = workspace,
+                InputPath = inputPath,
+                OutputPath = outputPath,
+                OperationId = job.OperationId,
+                DataType = dataType,
+                ExplicitNoData = explicitNoData,
+                ProbeJson = probe.RawJson,
+            };
+            return await RunReclassifyCalcAsync(request, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -286,61 +267,97 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
         public required GdalWorkerOptions Options { get; init; }
         public required string Workspace { get; init; }
         public required string InputPath { get; init; }
+        public required string OutputPath { get; init; }
+        public required string OperationId { get; init; }
         public string? DataType { get; init; }
         public double? ExplicitNoData { get; init; }
         public string? ProbeJson { get; init; }
+    }
+
+    private async Task<JobExecutionResult> RunReclassifyCalcAsync(
+        ReclassifyNoDataRequest request,
+        CancellationToken cancellationToken)
+    {
+        var noDataFailure = await ApplyReclassifyNoDataAsync(request, cancellationToken).ConfigureAwait(false);
+        if (noDataFailure is not null)
+        {
+            return noDataFailure;
+        }
+
+        request.Args.Add("--overwrite");
+        request.Args.Add("--quiet");
+        request.Args.Add("--outfile");
+        request.Args.Add(request.OutputPath);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        await request.Context.ReportProgressAsync(40, "Running gdal_calc reclassify", cancellationToken).ConfigureAwait(false);
+
+        using var driverScope = GdalDriverAllowlistScope.AllowRasterTool(request.Options, "GTiff");
+        return await GdalToolExecution.RunAndPublishAsync(
+            runner, request.Context, request.Options, logger, request.OperationId,
+            "gdal_calc.py", request.Args, request.Workspace, request.OutputPath,
+            GeoTiffContentType, "Reclassified raster",
+            "Encoding reclassified raster artifact", "Reclassify completed",
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<JobExecutionResult?> ApplyReclassifyNoDataAsync(
         ReclassifyNoDataRequest request,
         CancellationToken cancellationToken)
     {
-        // gdal_calc.py matches source NoData with `==`, which misses NaN, and
-        // multiplies non-finite --NoDataValue by mask (NaN * 0 == NaN). When the
-        // source declares a non-finite sentinel, pick a finite output sentinel
-        // and explicitly map masked source pixels to that sentinel in --calc.
         var sourceNoData = request.ProbeJson is null ? null : GdalNoData.ParseBandNoData(request.ProbeJson);
-        var effectiveNoData = request.ExplicitNoData ?? sourceNoData;
-        string? noDataCliLiteral = null;
-        string? noDataCalcLiteral = null;
-        if (effectiveNoData is { } nodata && double.IsFinite(nodata))
+        var (literal, failure) = await ResolveReclassifyNoDataLiteralAsync(request, sourceNoData, cancellationToken)
+            .ConfigureAwait(false);
+        if (failure is not null)
         {
-            noDataCliLiteral = nodata.ToString("R", CultureInfo.InvariantCulture);
-            noDataCalcLiteral = GdalNoData.FormatBareCalcLiteral(nodata);
-        }
-        else if (sourceNoData is { } nonFiniteSource && !double.IsFinite(nonFiniteSource))
-        {
-            var fallback = await GdalNoData.ResolveCalcFallbackNoDataAsync(
-                new GdalNoData.CalcFallbackNoDataRequest
-                {
-                    Runner = runner,
-                    Context = request.Context,
-                    Options = request.Options,
-                    Workspace = request.Workspace,
-                    InputPaths = [request.InputPath],
-                    DataType = request.DataType,
-                },
-                cancellationToken).ConfigureAwait(false);
-            if (fallback.Literal is null)
-            {
-                return JobExecutionResult.Failed(fallback.ErrorMessage ?? "Could not determine the reclassify output nodata value.");
-            }
-
-            noDataCliLiteral = fallback.Literal;
-            noDataCalcLiteral = fallback.Literal;
+            return failure;
         }
 
-        if (sourceNoData is { } srcNd && !double.IsFinite(srcNd) && noDataCalcLiteral is not null)
+        if (sourceNoData is { } srcNd && !double.IsFinite(srcNd) && literal is not null)
         {
-            request.Args[1] = GdalNoData.WrapNonFiniteSourceMask(request.Args[1], srcNd, noDataCalcLiteral);
+            request.Args[1] = GdalNoData.WrapNonFiniteSourceMask(request.Args[1], srcNd, literal);
         }
 
-        if (noDataCliLiteral is not null)
+        if (literal is not null)
         {
-            request.Args.Add($"--NoDataValue={noDataCliLiteral}");
+            request.Args.Add($"--NoDataValue={literal}");
         }
 
         return null;
+    }
+
+    private async Task<(string? Literal, JobExecutionResult? Failure)> ResolveReclassifyNoDataLiteralAsync(
+        ReclassifyNoDataRequest request,
+        double? sourceNoData,
+        CancellationToken cancellationToken)
+    {
+        // gdal_calc.py matches source NoData with `==` (missing NaN) and multiplies
+        // non-finite --NoDataValue by mask (NaN * 0 == NaN), so select a finite sentinel.
+        var effectiveNoData = request.ExplicitNoData ?? sourceNoData;
+        if (effectiveNoData is { } nodata && double.IsFinite(nodata))
+        {
+            return (nodata.ToString("R", CultureInfo.InvariantCulture), null);
+        }
+
+        if (sourceNoData is not { } nonFiniteSource || double.IsFinite(nonFiniteSource))
+        {
+            return (null, null);
+        }
+
+        var fallback = await GdalNoData.ResolveCalcFallbackNoDataAsync(
+            new GdalNoData.CalcFallbackNoDataRequest
+            {
+                Runner = runner,
+                Context = request.Context,
+                Options = request.Options,
+                Workspace = request.Workspace,
+                InputPaths = [request.InputPath],
+                DataType = request.DataType,
+            },
+            cancellationToken).ConfigureAwait(false);
+        return fallback.Literal is null
+            ? (null, JobExecutionResult.Failed(fallback.ErrorMessage ?? "Could not determine the reclassify output nodata value."))
+            : (fallback.Literal, null);
     }
 
     private static bool TryParseNumber(string raw, out double value)

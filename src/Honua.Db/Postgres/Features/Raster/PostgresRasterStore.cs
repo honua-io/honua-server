@@ -4501,6 +4501,12 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return await GetRasterInfoAsync(layerId, rasterId, cancellationToken).ConfigureAwait(false);
     }
 
+    private string InvalidateLayerStatisticsSql()
+        => $"""
+            DELETE FROM {_rasterLayerStatisticsTable}
+            WHERE layer_id = @layerId
+            """;
+
     private async Task InvalidateLayerStatisticsAsync(
         DbConnection connection,
         int layerId,
@@ -4509,10 +4515,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         try
         {
             await using var deleteCommand = connection.CreateCommand();
-            deleteCommand.CommandText = $"""
-                DELETE FROM {_rasterLayerStatisticsTable}
-                WHERE layer_id = @layerId
-                """;
+            deleteCommand.CommandText = InvalidateLayerStatisticsSql();
             AddParameter(deleteCommand, "@layerId", layerId);
             await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }

@@ -146,34 +146,22 @@ internal sealed partial class GdalRasterReprojectCatalogJobExecutor(
             args.Add(inputPath);
             args.Add(outputPath);
 
-            var requiresProbe = gridDecision.RequiresProbe;
-            if (!requiresProbe && addedAlpha)
-            {
-                var alphaDecision = GdalOutputGridGuard.EvaluateReproject(gridCheck with { ExtraOutputBands = 1 });
-                if (!alphaDecision.IsAdmitted && !alphaDecision.RequiresProbe)
+            var probeFailure = await GdalOutputGridProbe.VerifyReprojectOutputGridAsync(
+                new()
                 {
-                    Log.InvalidInputs(logger, job.OperationId, alphaDecision.Error);
-                    return JobExecutionResult.InvalidInput($"Invalid reproject inputs: {alphaDecision.Error}");
-                }
-
-                requiresProbe = alphaDecision.RequiresProbe;
-            }
-
-            if (requiresProbe)
+                    Runner = runner,
+                    GridCheck = gridCheck,
+                    InitialDecision = gridDecision,
+                    AddedAlpha = addedAlpha,
+                    WarpArgs = args,
+                    Workspace = workspace,
+                    ErrorPrefix = "Invalid reproject inputs",
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (probeFailure is not null)
             {
-                var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
-                    runner,
-                    args,
-                    workspace,
-                    opts,
-                    minBytesPerPixel: addedAlpha ? 2L : 1L,
-                    "Invalid reproject inputs",
-                    cancellationToken).ConfigureAwait(false);
-                if (probeFailure is not null)
-                {
-                    Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? gridDecision.Error);
-                    return probeFailure;
-                }
+                Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? gridDecision.Error);
+                return probeFailure;
             }
 
             await GdalCommandLog.LogCommandAsync(context, "gdalwarp", args, workspace, cancellationToken).ConfigureAwait(false);
