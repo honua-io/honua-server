@@ -67,7 +67,13 @@ test.describe('DynamicMapLayer — MapServer Consumption', () => {
 
   test('[EL-EXT-04] Identify returns attributes at point', async ({ page, staticUrl, config }) => {
     const { baseUrl, serviceId } = config;
-    await initDynamicMapLayer(page, staticUrl, { baseUrl, serviceId, layerId: 0 });
+    // Center on the seeded 'alpha' point (lat 37.71, lon -122.49) so identify hits a feature.
+    await initDynamicMapLayer(page, staticUrl, {
+      baseUrl,
+      serviceId,
+      layerId: 0,
+      mapOptions: { center: [37.71, -122.49], zoom: 12 },
+    });
     await waitForMapIdle(page);
 
     const result = await page.evaluate(({ baseUrl, serviceId }) => {
@@ -75,7 +81,6 @@ test.describe('DynamicMapLayer — MapServer Consumption', () => {
         const layer = (window as any).__dynamicMapLayer;
         if (!layer) { resolve({ error: 'No dynamic map layer' }); return; }
 
-        // Identify at the center of the map (San Francisco area)
         const map = (window as any).__map;
         const center = map.getCenter();
 
