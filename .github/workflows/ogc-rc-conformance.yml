@@ -89,10 +89,12 @@ jobs:
   ogc-maps-conformance:
     uses: ./.github/workflows/ogc-maps-conformance.yml
     with:
+      server_image: ${{ inputs.server_image }}
       source_sha: ${{ inputs.source_sha }}
   ogc-api-building-block-conformance:
     uses: ./.github/workflows/ogc-api-building-block-conformance.yml
     with:
+      server_image: ${{ inputs.server_image }}
       source_sha: ${{ inputs.source_sha }}
   evidence:
     uses: ./.github/workflows/cite-evidence-report.yml
