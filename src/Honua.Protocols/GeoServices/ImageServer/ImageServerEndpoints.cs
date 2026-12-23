@@ -62,15 +62,16 @@ internal static class ImageServerEndpoints
     public static void MapImageServerEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapImageServerSoapEndpoints();
-        MapImageServerRouteGroup(app.MapGroup("/rest/services/{id:int}/ImageServer"), ImageServerRouteScope.LayerId);
-        MapImageServerRouteGroup(app.MapGroup("/rest/services/{serviceId:regex(^(?!\\d+$).+$)}/ImageServer"), ImageServerRouteScope.ServiceId);
+        MapImageServerRouteGroup(app, "/rest/services/{id:int}/ImageServer", ImageServerRouteScope.LayerId);
+        MapImageServerRouteGroup(app, "/rest/services/{serviceId:regex(^(?!\\d+$).+$)}/ImageServer", ImageServerRouteScope.ServiceId);
     }
 
     private static void MapImageServerRouteGroup(
-        RouteGroupBuilder group,
+        IEndpointRouteBuilder app,
+        string prefix,
         ImageServerRouteScope scope)
     {
-        group
+        var group = app.MapGroup(prefix)
             .WithTags("ImageServer")
             .AllowAnonymous()
             .AddEndpointFilter(ApplyLimitsTimeoutToken);
