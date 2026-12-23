@@ -56,15 +56,20 @@ internal sealed class UploadSessionClient(HttpClient http) : IDisposable
     public Task<HttpResponseMessage> PutPartAsync(Guid sessionId, int number, byte[] part)
         => PutPartAsync(sessionId, number, new ByteArrayContent(part), SHA256.HashData(part));
 
-    public async Task<HttpResponseMessage> PutPartAsync(Guid sessionId, int number, HttpContent content, byte[]? sha256, string mediaType = "application/octet-stream")
+    public Task<HttpResponseMessage> PutPartAsync(Guid sessionId, int number, HttpContent content, byte[]? sha256)
     {
-        using var message = new HttpRequestMessage(HttpMethod.Put, $"{Path}/{sessionId}/parts/{number}") { Content = content };
-        content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         if (sha256 is not null)
         {
             content.Headers.TryAddWithoutValidation("Content-Digest", $"sha-256=:{Convert.ToBase64String(sha256)}:");
         }
 
+        return PutPartAsync(sessionId, number, content);
+    }
+
+    public async Task<HttpResponseMessage> PutPartAsync(Guid sessionId, int number, HttpContent content)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Put, $"{Path}/{sessionId}/parts/{number}") { Content = content };
         return await http.SendAsync(message);
     }
 

@@ -97,7 +97,7 @@ The server exports these metrics for uploads:
 | `honua_staged_upload_limit_rejections_total` | Sessions refused, by `limit` (`open_sessions`, `staged_bytes`) |
 | `honua_staged_upload_completion_duration_ms` | Time to join, verify and publish a file, by `outcome` (`published`, `rejected`, `failed`) |
 | `honua_staged_upload_cleanups_total` | Cleanups of stored files, by `kind` and `outcome` (`removed`, `failed`) |
-| `honua_staged_upload_oldest_orphan_age_seconds` | Age of the oldest files still waiting to be removed; absent when the last cleanup run failed |
+| `honua_staged_upload_oldest_orphan_age_seconds` | Age of the oldest files still waiting to be removed; absent when the last cleanup run failed. After you change `TombstoneRetention`, files closed under the old value show a wrong age until they are removed |
 
 ### Upload sessions in S3
 

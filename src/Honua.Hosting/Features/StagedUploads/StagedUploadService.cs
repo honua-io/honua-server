@@ -80,11 +80,24 @@ internal sealed class StagedUploadService(
             return acknowledged;
         }
 
-        var written = await content.WritePartAsync(
-            key.SessionId,
-            new StagedPartContent(upload.PartNumber, session.ExpectedPartBytes(upload.PartNumber), upload.Content),
-            cancellationToken).ConfigureAwait(false);
+        var written = await WritePartAsync(session, upload, cancellationToken).ConfigureAwait(false);
         return await AcknowledgeAsync(key, upload, written).ConfigureAwait(false);
+    }
+
+    private async Task<StagedContentWrite> WritePartAsync(
+        StagedUploadSession session, StagedPartUpload upload, CancellationToken cancellationToken)
+    {
+        await using var received = new UploadByteCounter(upload.Content);
+        try
+        {
+            var part = new StagedPartContent(upload.PartNumber, session.ExpectedPartBytes(upload.PartNumber), received);
+            return await content.WritePartAsync(session.SessionId, part, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            StagedUploadMetrics.RecordRetried(received.BytesRead);
+            throw;
+        }
     }
 
     // The bytes are already durable here, so the outcome is recorded even when the client has gone. An

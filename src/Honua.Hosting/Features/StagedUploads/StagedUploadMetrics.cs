@@ -24,6 +24,10 @@ internal static class StagedUploadMetrics
 
     private static double _oldestOrphanAgeSeconds = UnknownAge;
 
+    // From a small file in 50 ms to a file of many gigabytes in an hour.
+    private static readonly double[] CompletionBucketBoundaries =
+        [50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 1_800_000, 3_600_000];
+
     // A declared unit would be appended to the exported series name, so units live in the names.
     private static readonly Counter<long> AcceptedBytes = HonuaTelemetry.Meter.CreateCounter<long>(
         "honua_staged_upload_accepted_bytes_total",
@@ -43,7 +47,9 @@ internal static class StagedUploadMetrics
     private static readonly Histogram<double> CompletionDurationMs = HonuaTelemetry.Meter.CreateHistogram<double>(
         "honua_staged_upload_completion_duration_ms",
         unit: null,
-        "Time in milliseconds to join, verify and publish an upload, by outcome.");
+        "Time in milliseconds to join, verify and publish an upload, by outcome.",
+        tags: null,
+        advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = CompletionBucketBoundaries });
 
     private static readonly Counter<long> Cleanups = HonuaTelemetry.Meter.CreateCounter<long>(
         "honua_staged_upload_cleanups_total",

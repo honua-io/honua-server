@@ -28,7 +28,7 @@ public sealed class StagedUploadLimitTests(PostgresFixture fixture) : IAsyncLife
     public async Task Begin_BeyondTheSessionLimit_IsRefusedForEveryOwnerButReplaysTheOpenOnes()
     {
         var first = await BeginAsync("first", _twoSessions);
-        await BeginAsync("second", _twoSessions, owner: "another-owner");
+        await BeginAsync(Request("second") with { OwnerId = "another-owner" }, _twoSessions);
 
         await ShouldFailAsync(() => BeginAsync("third", _twoSessions), StagedUploadFailure.SessionLimitReached);
 
@@ -59,9 +59,9 @@ public sealed class StagedUploadLimitTests(PostgresFixture fixture) : IAsyncLife
     {
         await BeginAsync("first", _twoFiles);
 
-        await ShouldFailAsync(() => BeginAsync("larger", _twoFiles, FileBytes + 1), StagedUploadFailure.StagedBytesLimitReached);
+        await ShouldFailAsync(() => BeginAsync(Request("larger") with { SizeBytes = FileBytes + 1 }, _twoFiles), StagedUploadFailure.StagedBytesLimitReached);
         await BeginAsync("exact", _twoFiles);
-        await ShouldFailAsync(() => BeginAsync("one-byte", _twoFiles, sizeBytes: 1), StagedUploadFailure.StagedBytesLimitReached);
+        await ShouldFailAsync(() => BeginAsync(Request("one-byte") with { SizeBytes = 1 }, _twoFiles), StagedUploadFailure.StagedBytesLimitReached);
     }
 
     [IntegrationTest]
@@ -151,11 +151,15 @@ public sealed class StagedUploadLimitTests(PostgresFixture fixture) : IAsyncLife
 
     private Task<long> SessionCountAsync() => _schema.ScalarAsync<long>("SELECT count(*) FROM {schema}.staged_upload_sessions");
 
-    private Task<StagedUploadBeginning> BeginAsync(
-        string idempotencyKey, StagedUploadLimits limits, long sizeBytes = FileBytes, string owner = StagedUploadSchema.Owner)
+    private Task<StagedUploadBeginning> BeginAsync(string idempotencyKey, StagedUploadLimits limits)
+        => BeginAsync(Request(idempotencyKey), limits);
+
+    private Task<StagedUploadBeginning> BeginAsync(StagedUploadRequest request, StagedUploadLimits limits)
         => _schema.NewSessionStore().BeginAsync(
-            StagedUploadSchema.Request(new byte[FileBytes]) with { IdempotencyKey = idempotencyKey, SizeBytes = sizeBytes, OwnerId = owner },
-            new StagedUploadTerms(PartSizeBytes: 4, TimeSpan.FromHours(1), limits));
+            request, new StagedUploadTerms(PartSizeBytes: 4, TimeSpan.FromHours(1), limits));
+
+    private static StagedUploadRequest Request(string idempotencyKey)
+        => StagedUploadSchema.Request(new byte[FileBytes]) with { IdempotencyKey = idempotencyKey };
 
     private static StagedUploadSessionKey KeyOf(StagedUploadBeginning beginning)
         => new(beginning.Session.Request.OwnerId, beginning.Session.SessionId);

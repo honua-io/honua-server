@@ -61,7 +61,10 @@ public sealed class StagedUploadAccessTests(StagedUploadEndpointTests.SmallPartH
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/upload-sessions")]
     [Endpoint("GET /api/v1/admin/upload-sessions/{sessionId}")]
-    public async Task EveryRoute_ForAReadOnlyKey_IsForbidden()
+    [Endpoint("PUT /api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}")]
+    [Endpoint("POST /api/v1/admin/upload-sessions/{sessionId}/complete")]
+    [Endpoint("DELETE /api/v1/admin/upload-sessions/{sessionId}")]
+    public async Task EveryRoute_ForAReadOnlyKey_NeitherWritesNorShowsAnotherCallersUpload()
     {
         using var owner = new UploadSessionClient(host.CreateAdminClient());
         var id = await BeginWithFirstPartAsync(owner);
@@ -71,6 +74,7 @@ public sealed class StagedUploadAccessTests(StagedUploadEndpointTests.SmallPartH
         (await reader.PutPartAsync(id, 2, _content[4..])).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await reader.CompleteAsync(id)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await reader.AbortAsync(id)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldFailAsync(await reader.GetAsync(id), HttpStatusCode.NotFound, "upload.not_found");
         await ShouldHoldOnlyTheFirstPartAsync(id);
     }
 
@@ -81,7 +85,7 @@ public sealed class StagedUploadAccessTests(StagedUploadEndpointTests.SmallPartH
         using var client = new UploadSessionClient(host.CreateAdminClient());
         var id = (await client.CreateSessionAsync(_content)).SessionId;
 
-        using var response = await client.PutPartAsync(id, 1, new ByteArrayContent(_content[..4]), sha256: null, "image/tiff");
+        using var response = await client.PutPartAsync(id, 1, new ByteArrayContent(_content[..4]) { Headers = { ContentType = new("image/tiff") } });
 
         response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
         (await client.GetSessionAsync(id)).AcknowledgedParts.Should().BeEmpty();
