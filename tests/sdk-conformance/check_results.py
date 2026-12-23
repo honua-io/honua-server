@@ -20,7 +20,7 @@ from pathlib import Path
 import sys
 from typing import Any, Iterator, NamedTuple
 
-from assertions import applies, failures, parameter_combinations
+from assertions import ScenarioRun, applies, failures, parameter_combinations
 from json_schema import canonical, load_json, schema_errors
 
 SUITE_DIR = Path(__file__).resolve().parent
@@ -111,7 +111,7 @@ def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str
         return "has no result"
     if result["status"] == "skipped":
         return f"was skipped: {result.get('message', 'no reason given')}"
-    broken = failures(case.scenario, case.parameters, result["observations"], answer_key)
+    broken = failures(case.scenario, ScenarioRun(case.parameters, result["observations"], answer_key))
     if broken:
         return "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken)
     if result["status"] == "failed":
