@@ -201,8 +201,7 @@ internal static class RefusedLayerMapperStatusAnalysis
         MemberAccessExpressionSyntax statusAccess,
         SyntaxNodeAnalysisContext context)
     {
-        var invocation = RefusedLayerMapperPropagationAnalysis.UnwrapTransparentWrappers(rootExpression) as InvocationExpressionSyntax;
-        if (invocation is null)
+        if (RefusedLayerMapperPropagationAnalysis.UnwrapTransparentWrappers(rootExpression) is not InvocationExpressionSyntax invocation)
         {
             return false;
         }
