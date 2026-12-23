@@ -5,6 +5,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
+[RequiresPublishedLayerScope]
 public interface IPagedRawGeoJsonFeatureStore
 {
     Task<PagedQueryResult<RawGeoJsonFeature>> QueryGeoJsonRawPageAsync(

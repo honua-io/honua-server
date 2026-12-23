@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -51,6 +52,12 @@ public static class JobSecurityContextDigest
         {
             fields.Add(claim.Type);
             fields.Add(claim.Value);
+        }
+
+        foreach (var layer in snapshot.InputLayers ?? [])
+        {
+            fields.Add(layer.StorageLayerId.ToString(CultureInfo.InvariantCulture));
+            fields.Add(layer.LayerId);
         }
 
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Encode(fields))));

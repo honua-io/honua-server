@@ -16,6 +16,7 @@ public sealed record FeatureFigureSource(IFeatureReader Reader, int LayerId, Fea
 // Every figure reads through the caller's feature reader, so the store applies the same layer
 // row filters and field masks to each figure as to a feature query. Scalar figures share one
 // statistics query; a figure that fails is reported on its own and the others still run.
+[RequiresPublishedLayerScope]
 public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Object resource, FeatureFigureLimits limits)
 {
     private const string GroupCountAlias = "figure_count";

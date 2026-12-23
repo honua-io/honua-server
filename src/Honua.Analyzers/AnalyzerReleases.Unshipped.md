@@ -13,3 +13,4 @@ HN0005 | Honua.Aot | Error | Reflection-based generic JsonSerializer overload ca
 HN0006a | Honua.Security | Error | Broad catch swallows ResourceAccessDeniedException at request boundary (Refs #11245)
 HN0006b | Honua.Security | Error | Resource access check missing field-mask refusal check in same method (Refs #11245)
 HN0007 | Honua.DataIntegrity | Info | DateTimeOffset.FromUnixTimeMilliseconds/FromUnixTimeSeconds called without range guard or ArgumentOutOfRangeException handler (promote to Error after baseline drain; Refs #11245)
+HN0008 | Honua.Security | Error | Shared feature read or edit that names no published layer
