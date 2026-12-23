@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from aot_parity_probes import check_json_list, check_ready
 from aot_soak_metrics import (
     RequestSample,
     RouteSpec,
@@ -25,8 +27,15 @@ from aot_soak_metrics import (
     build_scorecard,
     parse_mem_usage_mb,
 )
+from feature_response_checks import (
+    check_feature_collection,
+    check_feature_query_json,
+    check_feature_query_pbf,
+    check_vector_tile,
+)
+from map_image_check import check_map_image
 
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+HTTP_OK = 200
 
 
 @dataclass(frozen=True)
@@ -46,14 +55,22 @@ def build_routes(cfg: SoakConfig) -> list[RouteSpec]:
         "?bbox=-180,-90,180,90&bboxSR=4326&size=256,256&format=png&f=image"
     )
     return [
-        RouteSpec("featureserver_json", f"{fs}?{q}&f=json"),
-        RouteSpec("featureserver_pbf", f"{fs}?{q}&f=pbf"),
-        RouteSpec("mapserver_export", ms, expect_png=True),
-        RouteSpec("ogc_api_features", "/ogc/features/collections"),
-        RouteSpec("ogc_features_items", f"/ogc/features/collections/{cfg.layer_id}/items?limit=10"),
-        RouteSpec("ogc_tiles", f"/ogc/tiles/collections/{cfg.layer_id}/tiles/WebMercatorQuad/0/0/0?f=mvt"),
-        RouteSpec("odata", "/odata"),
-        RouteSpec("health_ready", "/healthz/ready"),
+        RouteSpec("featureserver_json", f"{fs}?{q}&f=json", check_feature_query_json),
+        RouteSpec("featureserver_pbf", f"{fs}?{q}&f=pbf", check_feature_query_pbf),
+        RouteSpec("mapserver_export", ms, check_map_image),
+        RouteSpec("ogc_api_features", "/ogc/features/collections", check_json_list("collections")),
+        RouteSpec(
+            "ogc_features_items",
+            f"/ogc/features/collections/{cfg.layer_id}/items?limit=10",
+            check_feature_collection,
+        ),
+        RouteSpec(
+            "ogc_tiles",
+            f"/ogc/tiles/collections/{cfg.layer_id}/tiles/WebMercatorQuad/0/0/0?f=mvt",
+            check_vector_tile,
+        ),
+        RouteSpec("odata", "/odata", check_json_list("value")),
+        RouteSpec("health_ready", "/healthz/ready", check_ready),
     ]
 
 
@@ -90,21 +107,21 @@ def default_deps() -> SoakDeps:
 
 
 def execute_request(cfg: SoakConfig, route: RouteSpec) -> RequestSample:
-    """Execute one soak HTTP GET request and validate status/PNG magic."""
+    """Execute one soak HTTP GET request and validate its status and body."""
     url = cfg.base_url.rstrip("/") + route.path
     start = time.perf_counter()
     try:
         with urllib.request.urlopen(url, timeout=cfg.timeout) as resp:
             body = resp.read()
-            ok = 200 <= resp.status < 300 and (
-                not route.expect_png or body.startswith(PNG_MAGIC)
-            )
-            return RequestSample(route.name, resp.status, _elapsed_ms(start), ok)
+            latency = _elapsed_ms(start)
+            if resp.status != HTTP_OK:
+                return RequestSample(route.name, resp.status, latency, False, f"HTTP {resp.status}")
+            ok, detail = route.check_body(resp.headers.get("Content-Type", ""), body)
+            return RequestSample(route.name, resp.status, latency, ok, "" if ok else detail)
     except urllib.error.HTTPError as exc:
-        exc.read()
-        return RequestSample(route.name, exc.code, _elapsed_ms(start), False)
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return RequestSample(route.name, 0, _elapsed_ms(start), False)
+        return RequestSample(route.name, exc.code, _elapsed_ms(start), False, f"HTTP {exc.code}")
+    except (http.client.HTTPException, OSError) as exc:
+        return RequestSample(route.name, 0, _elapsed_ms(start), False, f"transport error: {exc!r}")
 
 
 def _elapsed_ms(start: float) -> float:
