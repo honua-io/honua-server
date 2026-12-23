@@ -14,6 +14,7 @@ namespace Honua.Protocols.Stac.Services;
 
 internal static class StacBoundItemQueryExecutor
 {
+    [RequiresPublishedLayerScope]
     public static async Task<ImmutableArray<Feature>> QueryAsync(
         IFeatureReader reader,
         int layerId,

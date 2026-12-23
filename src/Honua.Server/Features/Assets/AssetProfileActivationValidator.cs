@@ -43,6 +43,7 @@ internal sealed partial class AssetProfileActivationValidator(
         var nullQuery = resolved.UsesPostgresSqlFilter
             ? BuildPostgresNullCheckQuery(target.Resource, identity)
             : BuildCanonicalNullCheckQuery(identity);
+        using var layerScope = LayerDefinitionFilterScope.Push(target.Publication);
         var nullCount = await resolved.Reader.CountAsync(layerId, nullQuery, cancellationToken).ConfigureAwait(false);
         if (nullCount > 0)
         {

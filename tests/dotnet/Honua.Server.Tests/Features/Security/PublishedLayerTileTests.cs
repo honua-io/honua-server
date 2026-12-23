@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Progress;
 using Honua.Server.Tests.Features.Admin.TileOperations;
@@ -22,6 +23,9 @@ public sealed class PublishedLayerTileTests : IAsyncLifetime
 {
     private const string FilteredTile = "/tiles/1/0/0/0.mvt";
     private const string UnfilteredTile = "/ogc/tiles/collections/pub-layer-1-other/tiles/WebMercatorQuad/0/0/0";
+
+    private const string CatalogEntry = "a-stac-entry-of-layer-1";
+    private const string CatalogEntryTile = "/ogc/tiles/collections/" + CatalogEntry + "/tiles/WebMercatorQuad/0/0/0";
 
     private readonly PublishedLayerReadFixture _fixture = new();
 
@@ -55,6 +59,33 @@ public sealed class PublishedLayerTileTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
+    [Protocol(TestProtocols.OgcApiTiles)]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    [InlineData(CatalogEntryTile)]
+    [InlineData(UnfilteredTile)]
+    public async Task CachedTile_StacEntryOfAFilteredLayer_NeverSharesTilesWithTheUnfilteredLayer(string firstTile)
+    {
+        RemoveFilterOfTheOtherPublication();
+        ListTheFilteredLayerInStac();
+        await ReadRowsAsync(firstTile);
+
+        (await ReadRowsAsync(CatalogEntryTile)).Should().Be((true, false));
+        (await ReadRowsAsync(UnfilteredTile)).Should().Be((true, true));
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.OgcApiTiles)]
+    [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
+    public async Task SeededTile_StacEntryOfAFilteredLayer_IsNotTakenForAnUnfilteredLayer()
+    {
+        ListTheFilteredLayerInStac();
+
+        var seeded = await SeedAsync(WebAppFixture.TestServiceId);
+
+        seeded.Warnings.Should().ContainSingle(static warning => warning.Contains("not stored", StringComparison.Ordinal));
+    }
+
+    [IntegrationTheory]
     [Protocol(TestProtocols.FeatureServer, TestProtocols.OgcApiTiles)]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     [Endpoint("GET /ogc/tiles/collections/{collectionId}/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}")]
@@ -78,13 +109,46 @@ public sealed class PublishedLayerTileTests : IAsyncLifetime
         => (await SeedAsync(WebAppFixture.TestServiceId)).Warnings
             .Should().ContainSingle(static warning => warning.Contains("not stored", StringComparison.Ordinal));
 
-    private async Task<TileOperationProgress> SeedAsync(string service)
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin)]
+    [Endpoint("POST /api/v1/admin/tile-operations/jobs")]
+    public async Task Archive_StorageNumberOfADatasetWithDifferentLayers_SaysThatTheLayerIsNotNamed()
+    {
+        var archived = await RunAsync("archive", service: null);
+
+        archived.ErrorMessage.Should().Contain("does not say which layer");
+    }
+
+    private Task<TileOperationProgress> SeedAsync(string service) => RunAsync("seed", service);
+
+    private async Task<TileOperationProgress> RunAsync(string operation, string? service)
     {
         _ = new SchemaContext { CurrentSchema = _fixture.App.CurrentSchema };
         using var scope = _fixture.App.Services.CreateScope();
         return await TileSeedCachePersistenceTests.ExecuteOperationAsync(
-            scope.ServiceProvider, "seed", (service, PublishedLayerReadFixture.RelatedLayerId));
+            scope.ServiceProvider, operation, (service, PublishedLayerReadFixture.RelatedLayerId));
     }
+
+    // The entry comes first and carries no filter of its own, so only the layer it lists tells that it is filtered.
+    private void ListTheFilteredLayerInStac()
+        => _fixture.App.MutateV2Graph(static graph =>
+        {
+            var listed = graph.Publications.Single(static layer => layer.Metadata.Id == "pub-layer-1");
+            return graph with
+            {
+                Publications =
+                [
+                    listed with
+                    {
+                        Metadata = listed.Metadata with { Id = CatalogEntry },
+                        PublicationType = MetadataV2LayerType.StacCollection,
+                        IsPrimary = false,
+                        PermanentFilter = null,
+                    },
+                    .. graph.Publications,
+                ],
+            };
+        });
 
     private void RemoveFilterOfTheOtherPublication()
         => _fixture.App.MutateV2Graph(static graph => graph with

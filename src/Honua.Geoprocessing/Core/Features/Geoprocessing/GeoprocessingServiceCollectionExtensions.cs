@@ -129,6 +129,7 @@ internal static class GeoprocessingServiceCollectionExtensions
         // principal over a fresh scope rather than denied outright.
         services.AddHttpContextAccessor();
         services.TryAddSingleton<GeoprocessingLayerAccessGuard>();
+        services.TryAddSingleton<JobInputLayerBinder>();
         services.TryAddSingleton<GeoprocessApprovalServices>();
         services.TryAddSingleton<RuntimeProfileAvailability>();
         services.TryAddSingleton<GeoprocessingJobDispatcher>();

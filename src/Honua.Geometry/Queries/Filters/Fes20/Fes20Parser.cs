@@ -267,7 +267,8 @@ public static class Fes20Parser
     {
         var wildCard = element.Attribute("wildCard")?.Value ?? "%";
         var singleChar = element.Attribute("singleChar")?.Value ?? "_";
-        var escapeChar = element.Attribute("escapeChar")?.Value ?? "\\";
+        // Filter Encoding 1.0 names this attribute "escape"; 1.1 and 2.0 name it "escapeChar".
+        var escapeChar = (element.Attribute("escapeChar") ?? element.Attribute("escape"))?.Value ?? "\\";
         var matchCase = !IsCaseInsensitive(element);
 
         var children = element.Elements().ToArray();

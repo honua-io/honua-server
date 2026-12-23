@@ -3,9 +3,11 @@
 
 using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
+using AccessDecision = Honua.Core.Features.Security.Domain.AccessDecision;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Infrastructure.Validation;
@@ -80,35 +82,115 @@ internal static partial class LayerValidationHelpers
             lookup.RequiredProtocol,
             tenantId,
             applyTenantScope: true);
-        return resolved.AmbiguityError is null
-            ? resolved
-            : await ResolveAmongReadableIndexCandidatesAsync(context, lookup, cancellationToken).ConfigureAwait(false);
+        if (resolved.AmbiguityError is null && !lookup.Snapshot.Graph.Publications
+            .Where(layer => layer.LayerIndex == lookup.LayerId)
+            .Skip(1)
+            .Any())
+        {
+            return resolved;
+        }
+
+        return await ResolveAmongReadableIndexCandidatesAsync(context, lookup, cancellationToken).ConfigureAwait(false);
     }
 
-    // When multiple distinct resources share a storage layer id, prefer one the caller can perform the requested
-    // operation on, keeping protocol preference ahead of exact layer-index preference.
+    // The number is resolved to a layer before the caller's access is looked at. When multiple distinct resources share a
+    // storage layer id, prefer one the caller can perform the requested operation on, keeping protocol preference ahead of
+    // exact layer-index preference.
     private static async Task<(MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)>
         SelectStorageTripleAsync(
             HttpContext context,
             StorageCandidateLookup lookup,
             CancellationToken cancellationToken)
     {
-        var protocolCandidates = FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol);
+        var number = SharedLayerName.ForStorageNumber(lookup.Snapshot, lookup.LayerId);
+        var meant = number.MeantAmong(FilterByRequiredProtocol(lookup.Snapshot, lookup.Candidates, lookup.RequiredProtocol));
         // Check accessibility whenever multiple protocol-matched publications exist, even for one resource,
         // because one service policy may allow access while a preferred publication type does not.
-        if (protocolCandidates.Count <= 1)
+        if (meant.Count <= 1 && !number.IsUndecidedFor(meant))
         {
-            return SelectTripleFromCandidates(lookup.Snapshot, protocolCandidates, lookup.RequiredProtocol);
+            return SelectTripleFromCandidates(lookup.Snapshot, meant, lookup.RequiredProtocol);
         }
 
         var accessible = await FilterAccessiblePublicationsAsync(
-            context, (lookup.Snapshot, protocolCandidates, lookup.Operation), cancellationToken).ConfigureAwait(false);
-        var effective = accessible.Count > 0 ? accessible : protocolCandidates;
-        var exactIndex = effective.Where(p => p.LayerIndex == lookup.LayerId).ToList();
-        return SelectTripleFromCandidates(
-            lookup.Snapshot,
-            exactIndex.Count > 0 ? exactIndex : effective,
-            lookup.RequiredProtocol);
+            context, (lookup.Snapshot, meant, lookup.Operation), cancellationToken).ConfigureAwait(false);
+        number.EnsureDecidedFor(accessible);
+        return SelectTripleForLayerId(lookup.Snapshot, accessible.Count > 0 ? accessible : meant, lookup.LayerId, lookup.RequiredProtocol);
+    }
+
+    // The layers all show the same rows of their dataset, so the choice decides only which entry of the layer is used.
+    internal static (MetadataV2Layer? Publication, MetadataV2Object? Resource, MetadataV2Service? Service, string? AmbiguityError)
+        SelectTripleForLayerId(
+            MetadataV2GraphSnapshot snapshot,
+            List<MetadataV2Layer> readableLayers,
+            int layerId,
+            string? requiredProtocol)
+    {
+        var exactIndex = readableLayers.Where(p => p.LayerIndex == layerId).ToList();
+        return SelectTripleFromCandidates(snapshot, exactIndex.Count > 0 ? exactIndex : readableLayers, requiredProtocol);
+    }
+
+    internal static async Task<List<MetadataV2Layer>> FindReadableLayersAsync(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        List<MetadataV2Layer> layers,
+        CancellationToken cancellationToken)
+        => await FilterAccessiblePublicationsAsync(
+            context, (snapshot, layers, AuthorizationOperation.Query), cancellationToken).ConfigureAwait(false);
+
+    // Whether the caller may read the dataset with this storage layer number through at least one of its layers.
+    internal static async Task<LayerReadAccessResult> EvaluateAnyLayerReadAccessAsync(
+        HttpContext context,
+        int storageLayerId,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
+        if (snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is not { } resource)
+        {
+            return new LayerReadAccessResult(NotFound: true, default, null, null);
+        }
+
+        var readable = await FilterAccessiblePublicationsAsync(
+            context,
+            (snapshot, [.. snapshot.Index.PublicationsByResource[resource.Metadata.Id].Where(snapshot.IsRoutable)], AuthorizationOperation.Query),
+            cancellationToken).ConfigureAwait(false);
+        if (readable.Count == 0)
+        {
+            return new LayerReadAccessResult(NotFound: true, default, null, null);
+        }
+
+        var visible = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        var decision = visible is null ? AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage) : AccessDecision.Allowed();
+        return new LayerReadAccessResult(NotFound: false, decision, visible, snapshot.Index.ServicesById.GetValueOrDefault(readable[0].ServiceId));
+    }
+
+    // The access check ran on this layer. A name it shares with other layers must not have meant one that shows other rows.
+    internal static void EnsureNameLeadsTo(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication, string collectionId)
+    {
+        if (!NameLeadsTo(snapshot, publication, collectionId))
+        {
+            throw new PublishedLayerNotNamedException(publication.ResourceId);
+        }
+    }
+
+    internal static bool NameLeadsTo(MetadataV2GraphSnapshot snapshot, MetadataV2Layer publication, string collectionId)
+    {
+        if (string.Equals(publication.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (int.TryParse(collectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var storageLayerId)
+            && snapshot.ResolveStorageLayerId(publication) == storageLayerId)
+        {
+            return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication);
+        }
+
+        // The own name of a layer comes before the name of its dataset.
+        var isNamedItself = IsNamedItself(publication, collectionId);
+        return SharedLayerName.SharedBy(snapshot, snapshot.Index.PublicationsByResource[publication.ResourceId]
+                .Where(candidate => MatchesCollectionCandidate(snapshot, candidate, collectionId)
+                    && IsNamedItself(candidate, collectionId) == isNamedItself))
+            .Means(publication);
     }
 
     private static List<MetadataV2Layer> FilterByRequiredProtocol(
@@ -150,22 +232,25 @@ internal static partial class LayerValidationHelpers
             (MetadataV2GraphSnapshot Snapshot, int LayerId, string? RequiredProtocol, AuthorizationOperation Operation) lookup,
             CancellationToken cancellationToken)
     {
-        var accessible = new List<MetadataV2Layer>();
-        foreach (var candidate in lookup.Snapshot.Graph.Publications)
-        {
-            if (candidate.LayerIndex == lookup.LayerId
-                && lookup.Snapshot.IsRoutable(candidate)
-                && await IsAccessiblePublicationAsync(context, (lookup.Snapshot, candidate, lookup.Operation), cancellationToken).ConfigureAwait(false))
-            {
-                accessible.Add(candidate);
-            }
-        }
-
+        var numbered = lookup.Snapshot.Graph.Publications.Where(candidate => candidate.LayerIndex == lookup.LayerId).ToList();
+        var number = SharedLayerName.SharedBy(lookup.Snapshot, numbered);
+        var routable = numbered.FindAll(lookup.Snapshot.IsRoutable);
+        var enabled = FilterByRequiredProtocol(lookup.Snapshot, routable, lookup.RequiredProtocol);
+        // A dataset that another of its layers serves on this protocol is not read through a layer that does not.
+        var meant = number.MeantAmong(routable)
+            .FindAll(layer => enabled.Contains(layer) || !enabled.Exists(other => other.ResourceId == layer.ResourceId));
+        var accessible = await FilterAccessiblePublicationsAsync(
+            context, (lookup.Snapshot, meant, lookup.Operation), cancellationToken).ConfigureAwait(false);
         if (accessible.Count == 0)
         {
-            return (null, null, null, null);
+            // The access check that follows refuses this layer. Several datasets with the number are not disclosed.
+            return HasMultipleDistinctResources(meant)
+                ? (null, null, null, null)
+                : SelectTripleFromCandidates(lookup.Snapshot, meant, lookup.RequiredProtocol);
         }
 
+        number.EnsureDecidedFor(accessible);
+        accessible = FilterByRequiredProtocol(lookup.Snapshot, accessible, lookup.RequiredProtocol);
         var ambiguity = CheckAmbiguousLayerCandidates(lookup.Snapshot, accessible, (lookup.LayerId, lookup.RequiredProtocol));
         return ambiguity is not null
             ? (null, null, null, ambiguity)

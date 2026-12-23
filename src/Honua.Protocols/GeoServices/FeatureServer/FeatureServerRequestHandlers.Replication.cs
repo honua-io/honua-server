@@ -779,6 +779,7 @@ internal static partial class FeatureServerEndpoints
             [.. classified.DeleteIds, .. filtered.DeleteIds]);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<HashSet<long>> QueryReadablePreChangeIdsAsync(
         IPreChangeImageReader reader,
         ReplicaLayerV2 layer,
@@ -806,6 +807,7 @@ internal static partial class FeatureServerEndpoints
         return readable;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<HashSet<long>> QueryReadableReplicaIdsAsync(
         IFeatureReader featureReader,
         ReplicaLayerV2 layer,

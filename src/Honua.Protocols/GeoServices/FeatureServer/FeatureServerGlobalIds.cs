@@ -141,6 +141,7 @@ internal static class FeatureServerGlobalIds
         return feature.Id;
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<IReadOnlyDictionary<string, Feature>> ResolveFeaturesByGlobalIdsAsync(
         GlobalIdLookupContext lookup,
         IEnumerable<string> normalizedGlobalIds,
@@ -185,6 +186,7 @@ internal static class FeatureServerGlobalIds
         return distinct;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<QueryResult<Feature>> QueryChunkAsync(
         GlobalIdLookupContext lookup,
         string[] chunk,

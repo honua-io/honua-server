@@ -47,6 +47,7 @@ internal sealed partial class Wfs20Handler
         return new JsonPlanBatch(features, rows.Length == 1 ? rows[0] : null);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<PagedGetFeatureResult> BuildPagedCsvResultAsync(
         PagedGetFeatureInput input,
         CancellationToken cancellationToken)
@@ -56,7 +57,6 @@ internal sealed partial class Wfs20Handler
             throw new InvalidOperationException("Paged feature queries are not supported by the configured feature store.");
         }
 
-        using var definitionFilterScope = LayerDefinitionFilterScope.Push(input.Descriptor.Publication);
         var result = await pagedFeatureReader.QueryPageAsync(input.Descriptor.StorageLayerId, input.Query, cancellationToken);
         var attributeFields = GetProjectedAttributeFields(input.Descriptor.Resource, input.RequestedOutFields ?? input.Query.OutFields).ToArray();
         var includeGeometry = HasGeometry(input.Descriptor.Resource);

@@ -128,10 +128,14 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         => (batch.LastObjectId, batch.RawRowCount == pageSize);
 
     internal SqlFragment? ResolveCombinedPermanentFilter(SceneSourceLayer layer)
-        => layer.PublishedLayerFilters.Aggregate(
-            ResolveScenePermanentFilter(layer.Resource),
-            (combined, filter) => SqlFragmentHelpers.CombineSqlFilters(
-                combined, ResolveScenePermanentFilter(layer.Resource with { PermanentFilter = filter })));
+        => PublishedFilters(layer)
+            .Select(filter => ResolveScenePermanentFilter(layer.Resource with { PermanentFilter = filter }))
+            .Aggregate((SqlFragment?)null, SqlFragmentHelpers.CombineSqlFilters);
+
+    private static IEnumerable<MetadataV2PermanentFilter> PublishedFilters(SceneSourceLayer layer)
+        => layer is { Snapshot: { } snapshot, PublishedLayer: { } published }
+            ? LayerReadSecurityTarget.ForLayer(snapshot, layer.Resource, published).PermanentFilters()
+            : new LayerReadSecurityTarget(layer.Resource, layer.PublishedLayer).PermanentFilters();
 
     internal SqlFragment? ResolveScenePermanentFilter(MetadataV2Object resource)
     {

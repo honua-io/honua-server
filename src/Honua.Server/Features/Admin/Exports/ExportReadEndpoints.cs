@@ -4,6 +4,7 @@
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Exports;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Infrastructure.FileStorage;
@@ -36,6 +37,7 @@ internal static class ExportReadEndpoints
             return unauthorized;
         }
         var target = await reader.ResolveCurrentAsync(exportId, cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(target?.Source.Publication);
         var error = await RequireAccessAsync(context, target, cancellationToken).ConfigureAwait(false) ??
             await ImmutableArchiveReadPolicy.RequireReadScopeAsync(context, target!.Archive, cancellationToken).ConfigureAwait(false);
         return error ?? Results.Redirect(
@@ -69,6 +71,7 @@ internal static class ExportReadEndpoints
             return StandardErrorHelpers.CreateNotFound(context, MissingFile(exportId, version, fileName));
         }
         // Each version carries the read scope it was captured with.
+        using var layerScope = LayerDefinitionFilterScope.Push(target.Source.Publication);
         var scopeRefusal = await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
             context, target.Archive, cancellationToken).ConfigureAwait(false);
         if (scopeRefusal is not null)

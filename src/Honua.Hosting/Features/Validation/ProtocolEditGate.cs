@@ -60,6 +60,7 @@ internal static class ProtocolEditGate
         public bool HidesStoredValues { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<PreparedGate> PrepareAsync(
         Target target,
         FeatureEditBatch batch,
@@ -162,6 +163,7 @@ internal static class ProtocolEditGate
         };
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<PreparedGate> CheckEffectiveBatchAsync(
         Target target,
         EffectiveBatchCheck batchCheck,
@@ -233,6 +235,7 @@ internal static class ProtocolEditGate
         return new(checkedBatch, null, safeRejections);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<EffectiveEdits?> ReadEffectiveUpdatesAsync(
         Target target,
         FeatureEditBatch batch,
@@ -292,6 +295,7 @@ internal static class ProtocolEditGate
         return new(batch with { Preconditions = [.. preconditions] }, effective);
     }
 
+    [RequiresPublishedLayerScope]
     private static Task<QueryResult<Feature>> ReadSnapshotsAsync(
         Target target,
         (VersionContext? Version, ImmutableArray<long> Ids) query,

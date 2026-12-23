@@ -97,6 +97,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         CancellationToken cancellationToken)
     {
         var (collection, layerId, limits) = plan.Target;
+        using var layerScope = LayerDefinitionFilterScope.Push(collection.Publication);
         var reader = await ResolveReaderAsync(
             collection.Snapshot!, collection.Service, collection.Resource!, collection.Publication!, layerId,
             FeatureProviderReadOperation.Statistics, cancellationToken).ConfigureAwait(false);

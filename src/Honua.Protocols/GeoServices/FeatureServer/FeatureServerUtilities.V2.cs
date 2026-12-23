@@ -616,6 +616,7 @@ internal static partial class FeatureServerEndpoints
 
         var featureReader = await LayerFeatureReaders.ResolveAsync(
             services, layer with { StorageLayerId = storageLayerId }, cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(publication);
         var temporalRange = await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
             resource,
             storageLayerId,

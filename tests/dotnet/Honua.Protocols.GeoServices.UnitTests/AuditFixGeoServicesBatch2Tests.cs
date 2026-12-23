@@ -137,8 +137,9 @@ public sealed class AuditFixGeoServicesBatch2Tests
         var versionManager = Substitute.For<IVersionManager>();
         versionManager.SupportsVersioning.Returns(true);
         versionManager.ListAsync(Arg.Any<CancellationToken>()).Returns([version]);
-        versionManager.GetPendingConflictsAsync(versionId, Arg.Any<CancellationToken>())
-            .Returns([
+        versionManager.GetPendingConflictsAsync(versionId, Arg.Any<IReadOnlyCollection<int>?>(), Arg.Any<CancellationToken>())
+            .Returns(call => new[]
+            {
                 new VersionReconcileConflict(
                     LayerId: 1,
                     ObjectId: 10,
@@ -157,7 +158,7 @@ public sealed class AuditFixGeoServicesBatch2Tests
                     ConflictType: ReplicaConflictType.Attribute,
                     DefaultAttributesJson: """{"plan":"DRAFT-PAYLOAD"}""",
                     VersionAttributesJson: """{"plan":"DRAFT-EDIT"}""")
-            ]);
+            }.Where(conflict => call.Arg<IReadOnlyCollection<int>?>()!.Contains(conflict.LayerId)).ToArray());
 
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);

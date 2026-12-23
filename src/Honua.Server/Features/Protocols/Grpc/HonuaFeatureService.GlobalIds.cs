@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using Google.Protobuf.Collections;
 using Grpc.Core;
 using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
 using Microsoft.Extensions.DependencyInjection;
@@ -255,6 +256,7 @@ internal sealed partial class HonuaFeatureService
     // Readdresses a use_global_ids batch by object ID after the idempotency replay check. Every
     // selector must name a row the caller can read (otherwise NOT_FOUND before any write), and a
     // client global ID on an add must not already exist.
+    [RequiresPublishedLayerScope]
     private async Task<FeatureEditBatch> ResolveGlobalIdTargetsAsync(
         PreparedGrpcEdit prepared,
         CancellationToken cancellationToken)
@@ -302,6 +304,7 @@ internal sealed partial class HonuaFeatureService
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task EnsureClientAddIdsAreNewAsync(GlobalIdEdit edit, CancellationToken cancellationToken)
     {
         // This early check sees only visible rows. The storage constraint also rejects
@@ -319,6 +322,7 @@ internal sealed partial class HonuaFeatureService
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<Dictionary<string, long>> ResolveObjectIdsAsync(
         GlobalIdEdit edit,
         ImmutableArray<string> globalIds,

@@ -1,6 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
+using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -161,18 +164,156 @@ public sealed class LayerPermanentFilterTests
     }
 
     [UnitTest]
-    public async Task ApplyAsync_ReadNamesNoLayer_AppliesTheFilterOfEveryPublishedLayer()
+    public async Task ApplyAsync_ReadNamesNoneOfTheLayersWithDifferentFilters_IsRefused()
     {
         var resource = CreateResource("res-1", filter: null);
         var resolver = new LayerReadSecurityResolver(
             CreatePublishedGraph(resource), CreateStubFilterService(resource), null, null);
 
-        var byResource = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
-        var byLayerId = await resolver.ApplyAsync(42, new FeatureQuery(), CancellationToken.None);
+        var byResource = () => resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+        var byLayerId = () => resolver.ApplyAsync(42, new FeatureQuery(), CancellationToken.None);
 
-        byResource.EnforcedSqlFilter!.Sql.Should().Be("(status = @p0) AND (category = @p1)");
-        byResource.EnforcedSqlFilter.Parameters.Should().Equal("active", "roads");
-        byLayerId.EnforcedSqlFilter!.Sql.Should().Be("(status = @p0) AND (category = @p1)");
+        await byResource.Should().ThrowAsync<PublishedLayerNotNamedException>();
+        await byLayerId.Should().ThrowAsync<PublishedLayerNotNamedException>();
+    }
+
+    [UnitTest]
+    public async Task ApplyAsync_ReadNamesNoLayerAndAllLayersHaveTheSameFilter_AppliesThatFilter()
+    {
+        var resource = CreateResource("res-1", filter: null);
+        var active = new MetadataV2PermanentFilter
+        {
+            Expression = "status = 'active'",
+            Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
+        };
+        var resolver = new LayerReadSecurityResolver(
+            CreatePublishedGraph(resource, CreateLayer("pub-1", "res-1", active), CreateLayer("pub-2", "res-1", active)),
+            CreateStubFilterService(resource), null, null);
+
+        var applied = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+
+        applied.EnforcedSqlFilter!.Parameters.Should().Equal("active");
+    }
+
+    [UnitTheory]
+    [InlineData("role", "admin", true)]
+    [InlineData("Role", "Admin", true)]
+    [InlineData(ClaimTypes.Role, "admin", true)]
+    [InlineData("group", "admin", false)]
+    [InlineData("role", "viewer", false)]
+    public async Task ApplyAsync_JobInputOfADatasetWithDifferentLayers_IsTheWholeDatasetOnlyForAnAdministrator(
+        string claimType,
+        string role,
+        bool readsTheDataset)
+    {
+        var resource = CreateResource("res-1", filter: null);
+        var graph = CreatePublishedGraph(resource);
+        var resolver = new LayerReadSecurityResolver(graph, CreateStubFilterService(resource), null, null);
+        var submitter = new JobSecurityContext("user-1", null, [new JobSecurityClaim(claimType, role)], "role");
+
+        using var job = JobSecurityScope.Begin(submitter);
+        using var input = LayerDefinitionFilterScope.PushJobInput(await graph.GetCurrentAsync(CancellationToken.None), 42);
+        var act = () => resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+
+        if (readsTheDataset)
+        {
+            (await act()).EnforcedSqlFilter.Should().BeNull();
+        }
+        else
+        {
+            await act.Should().ThrowAsync<PublishedLayerNotNamedException>();
+        }
+    }
+
+    [UnitTest]
+    public async Task ApplyAsync_WholeResource_AppliesOnlyTheResourceFilter()
+    {
+        var resource = CreateResource("res-1", new MetadataV2PermanentFilter
+        {
+            Expression = "status = 'active'",
+            Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
+        });
+        var resolver = new LayerReadSecurityResolver(
+            CreatePublishedGraph(resource), CreateStubFilterService(resource), null, null);
+
+        using (LayerDefinitionFilterScope.PushWholeResource())
+        {
+            var applied = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+            applied.EnforcedSqlFilter!.Parameters.Should().Equal("active");
+        }
+    }
+
+    [UnitTest]
+    public async Task ApplyAsync_StacCollectionOfAFilteredLayer_AppliesTheFilterOfThatLayer()
+    {
+        var resource = CreateResource("res-1", filter: null);
+        var filtered = CreateLayer("pub-1", "res-1", new MetadataV2PermanentFilter
+        {
+            Expression = "status = 'active'",
+            Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
+        }) with { LayerIndex = 3 };
+        var stacCollection = CreateLayer("pub-stac-1", "res-1", filter: null) with
+        {
+            LayerIndex = 3,
+            PublicationType = MetadataV2LayerType.StacCollection,
+        };
+        var resolver = new LayerReadSecurityResolver(
+            CreatePublishedGraph(resource, filtered, stacCollection, CreateLayer("pub-open", "res-1", filter: null) with { LayerIndex = 4 }),
+            CreateStubFilterService(resource), null, null);
+
+        using (LayerDefinitionFilterScope.Push(stacCollection))
+        {
+            var applied = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+            applied.EnforcedSqlFilter!.Parameters.Should().Equal("active");
+        }
+    }
+
+    [UnitTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NameOrKeep_SecondDatasetIsNotNamed_KeepsWhatTheRequestIsFor(bool wholeResource)
+    {
+        var resource = CreateResource("res-1", filter: null);
+        var resolver = new LayerReadSecurityResolver(CreatePublishedGraph(resource), CreateStubFilterService(resource), null, null);
+
+        using var request = wholeResource
+            ? LayerDefinitionFilterScope.PushWholeResource()
+            : LayerDefinitionFilterScope.PushEach(
+                [CreateLayer("pub-open", "res-1", filter: null), CreateLayer("pub-other", "res-2", filter: null)]);
+        using var second = LayerDefinitionFilterScope.NameOrKeep(null);
+        var applied = await resolver.ApplyAsync(resource, new FeatureQuery(), CancellationToken.None);
+
+        applied.EnforcedSqlFilter.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task ViewOf_SameFiltersInAnotherOrder_IsTheSameView()
+    {
+        MetadataV2PermanentFilter active = new() { Expression = "status = 'active'" };
+        MetadataV2PermanentFilter open = new() { Expression = "status = 'open'" };
+        var resource = CreateResource("res-1", filter: null);
+        MetadataV2Layer Listed(string id, int index, MetadataV2PermanentFilter filter, bool inStac) => CreateLayer(id, "res-1", filter) with
+        {
+            LayerIndex = index,
+            PublicationType = inStac ? MetadataV2LayerType.StacCollection : MetadataV2LayerType.OgcCollection,
+        };
+        var (first, second) = (Listed("stac-1", 1, active, inStac: true), Listed("stac-2", 2, open, inStac: true));
+        var snapshot = await CreatePublishedGraph(
+            resource, Listed("pub-1", 1, open, inStac: false), first, Listed("pub-2", 2, active, inStac: false), second)
+            .GetCurrentAsync(CancellationToken.None);
+
+        LayerReadSecurityTarget.ViewOf(snapshot, resource, first)
+            .Should().Be(LayerReadSecurityTarget.ViewOf(snapshot, resource, second));
+    }
+
+    [UnitTest]
+    public void PushEach_TwoLayersOfOneDataset_IsRefused()
+    {
+        var act = () => LayerDefinitionFilterScope.PushEach(
+            [CreateLayer("pub-1", "res-1", filter: null), CreateLayer("pub-2", "res-1", filter: null)]);
+
+        act.Should().Throw<ArgumentException>();
+        LayerDefinitionFilterScope.Current.Should().BeNull();
     }
 
     [UnitTest]
@@ -190,14 +331,14 @@ public sealed class LayerPermanentFilterTests
     }
 
     [UnitTest]
-    public async Task EnsureNoUnenforcedPolicyAsync_ReadNamesNoLayer_RejectsUnsupportedProvider()
+    public async Task EnsureNoUnenforcedPolicyAsync_ReadNamesNoLayer_IsRefused()
     {
         var resource = CreateResource("res-1", filter: null);
         var resolver = new LayerReadSecurityResolver(CreatePublishedGraph(resource), null, null, null);
 
         var act = () => resolver.EnsureNoUnenforcedPolicyAsync("Oracle", 42, resource, true, CancellationToken.None);
 
-        await act.Should().ThrowAsync<NotSupportedException>();
+        await act.Should().ThrowAsync<PublishedLayerNotNamedException>();
     }
 
     [UnitTest]
@@ -219,6 +360,21 @@ public sealed class LayerPermanentFilterTests
     }
 
     private static IMetadataV2GraphProvider CreatePublishedGraph(MetadataV2Object resource)
+        => CreatePublishedGraph(
+            resource,
+            CreateLayer("pub-1", "res-1", new MetadataV2PermanentFilter
+            {
+                Expression = "status = 'active'",
+                Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
+            }),
+            CreateLayer("pub-2", "res-1", new MetadataV2PermanentFilter
+            {
+                Expression = "category = 'roads'",
+                Language = MetadataV2PermanentFilterLanguages.Cql2Text
+            }),
+            CreateLayer("pub-open", "res-1", filter: null));
+
+    private static IMetadataV2GraphProvider CreatePublishedGraph(MetadataV2Object resource, params MetadataV2Layer[] layers)
     {
         var graph = new MetadataV2Graph
         {
@@ -228,20 +384,7 @@ public sealed class LayerPermanentFilterTests
             [
                 new MetadataV2StorageBinding { Metadata = new() { Id = "b-1", Name = "b-1" }, ResourceId = "res-1", StorageLayerId = 42 },
             ],
-            Publications =
-            [
-                CreateLayer("pub-1", "res-1", new MetadataV2PermanentFilter
-                {
-                    Expression = "status = 'active'",
-                    Language = MetadataV2PermanentFilterLanguages.GeoServicesSql
-                }),
-                CreateLayer("pub-2", "res-1", new MetadataV2PermanentFilter
-                {
-                    Expression = "category = 'roads'",
-                    Language = MetadataV2PermanentFilterLanguages.Cql2Text
-                }),
-                CreateLayer("pub-open", "res-1", filter: null),
-            ],
+            Publications = layers,
         };
         var provider = new Mock<IMetadataV2GraphProvider>();
         var snapshot = new MetadataV2GraphSnapshot(graph, "etag-1", DateTimeOffset.UtcNow);

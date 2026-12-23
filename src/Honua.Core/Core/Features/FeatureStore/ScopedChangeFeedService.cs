@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore;
 
+[RequiresPublishedLayerScope]
 public sealed class ScopedChangeFeedService
 {
     private readonly IChangeTracker _changeTracker;

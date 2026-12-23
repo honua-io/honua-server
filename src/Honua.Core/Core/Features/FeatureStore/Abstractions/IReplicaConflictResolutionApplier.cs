@@ -12,17 +12,11 @@ public interface IReplicaConflictResolutionApplier
         CancellationToken cancellationToken = default);
 
     Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-        int storageLayerId,
-        long objectId,
-        CancellationToken cancellationToken = default);
-
-    Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
         string serviceId,
         int publicLayerId,
         int storageLayerId,
         long objectId,
-        CancellationToken cancellationToken = default)
-        => CaptureStateTokenAsync(storageLayerId, objectId, cancellationToken);
+        CancellationToken cancellationToken = default);
 }
 
 public readonly record struct ReplicaConflictRowSnapshot(

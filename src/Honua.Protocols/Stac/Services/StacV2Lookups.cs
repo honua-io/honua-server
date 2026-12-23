@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Validation;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.Stac.Services;
@@ -20,8 +22,37 @@ internal static class StacV2Lookups
     {
         public int? StorageLayerId => Snapshot.ResolveStorageLayerId(Publication, Resource);
 
-        // The advertised collection id: unique across services, unlike the per-service LayerIndex.
+        // Unique for each dataset, unlike the per-service LayerIndex.
         public int CollectionNumber => StorageLayerId ?? LayerIndex;
+
+        public string CollectionId => AdvertisedCollectionId(Snapshot, Publication, Resource);
+    }
+
+    // A collection is advertised by the number of its dataset while that number leads back to it, and otherwise by its own id.
+    internal static string AdvertisedCollectionId(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        MetadataV2Object resource)
+    {
+        if (snapshot.ResolveStorageLayerId(publication, resource) is not { } storageLayerId)
+        {
+            return (publication.LayerIndex ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication)
+            ? storageLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : publication.Metadata.Id;
+    }
+
+    // The entry of the layer that a dataset number means, among the entries with that number that the caller may read.
+    private static ResolvedStacPublication SelectNumberedCollection(
+        MetadataV2GraphSnapshot snapshot,
+        ResolvedStacPublication[] readable,
+        int storageLayerId)
+    {
+        var numbered = LayerValidationHelpers.SelectTripleForLayerId(
+            snapshot, [.. readable.Select(static item => item.Publication)], storageLayerId, StacProtocolConstants.ProtocolName).Publication;
+        return readable.First(item => ReferenceEquals(item.Publication, numbered));
     }
 
     public static async Task<ResolvedStacPublication[]> ResolveVisibleStacPublicationsAsync(
@@ -122,7 +153,18 @@ internal static class StacV2Lookups
                 .ToArray();
             if (byStorage.Length > 0)
             {
-                return new StacPublicationResolution(byStorage[0], null);
+                var number = SharedLayerName.ForStorageNumber(snapshot, numericId.Value);
+                var meant = number.MeantAmong(byStorage.Select(static item => item.Publication)).ToHashSet();
+                var numbered = Array.FindAll(byStorage, item => meant.Contains(item.Publication));
+                if (numbered.Length == 0)
+                {
+                    return default;
+                }
+
+                var readable = await FilterReadableStacMatchesAsync(context, numbered, cancellationToken).ConfigureAwait(false);
+                number.EnsureDecidedFor(readable.Select(static item => item.Publication));
+                return new StacPublicationResolution(
+                    readable.Length > 0 ? SelectNumberedCollection(snapshot, readable, numericId.Value) : numbered[0], null);
             }
         }
 
@@ -131,7 +173,24 @@ internal static class StacV2Lookups
             .ToArray();
         if (!numericId.HasValue)
         {
-            return SelectNamedStacResolution(matches);
+            var named = MeantByName(snapshot, matches, collectionId);
+            if (named.Length > 0)
+            {
+                return new StacPublicationResolution(named[0], null);
+            }
+
+            EnsureNameLeadsToOneOf(
+                snapshot, await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false), collectionId);
+            return default;
+        }
+
+        var index = LayerIndexName(snapshot, numericId.Value);
+        var meantByIndex = index.MeantAmong(matches.Select(static item => item.Publication)).ToHashSet();
+        matches = Array.FindAll(matches, item => meantByIndex.Contains(item.Publication));
+        if (index.IsUndecidedFor(meantByIndex))
+        {
+            matches = await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false);
+            index.EnsureDecidedFor(matches.Select(static item => item.Publication));
         }
 
         // Only collections the caller may read decide whether a layer index is ambiguous.
@@ -140,6 +199,10 @@ internal static class StacV2Lookups
             : matches;
         return SelectNumericStacResolution(readableMatches, collectionId);
     }
+
+    internal static SharedLayerName LayerIndexName(MetadataV2GraphSnapshot snapshot, int layerIndex)
+        => SharedLayerName.SharedBy(snapshot, snapshot.Graph.Publications.Where(layer => MatchesCollectionId(
+            layer, layerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), layerIndex)));
 
     private static async Task<ResolvedStacPublication[]> FilterReadableStacMatchesAsync(
         HttpContext context,
@@ -161,8 +224,18 @@ internal static class StacV2Lookups
         return [.. readable];
     }
 
-    private static StacPublicationResolution SelectNamedStacResolution(ResolvedStacPublication[] matches)
-        => matches.Length == 0 ? default : new StacPublicationResolution(matches[0], null);
+    internal static ResolvedStacPublication[] MeantByName(
+        MetadataV2GraphSnapshot snapshot, ResolvedStacPublication[] matches, string collectionId)
+        => Array.FindAll(matches, item => LayerValidationHelpers.NameLeadsTo(snapshot, item.Publication, collectionId));
+
+    internal static void EnsureNameLeadsToOneOf(
+        MetadataV2GraphSnapshot snapshot, ResolvedStacPublication[] readable, string collectionId)
+    {
+        if (readable.Length > 0 && MeantByName(snapshot, readable, collectionId).Length == 0)
+        {
+            LayerValidationHelpers.EnsureNameLeadsTo(snapshot, readable[0].Publication, collectionId);
+        }
+    }
 
     private static StacPublicationResolution SelectNumericStacResolution(
         ResolvedStacPublication[] matches,

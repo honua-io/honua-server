@@ -102,6 +102,16 @@ public sealed class AnalysisContentLayerAccessTests
         await fixture.Reader.Received(1).GetEstimatesAsync(43, Arg.Any<CancellationToken>());
     }
 
+    [UnitTest]
+    public async Task EstimateVersion_NamedLayerInput_IsReportedAsALowerBound()
+    {
+        var fixture = new Fixture(AnalysisContentKind.AnalysisPackage, "parcels/0");
+
+        var result = await fixture.Service.EstimateVersionAsync(fixture.Access, CancellationToken.None);
+
+        Assert.True(result.Estimate.IsLowerBound);
+    }
+
     private sealed class Fixture
     {
         internal ClaimsPrincipal Principal { get; } = new(new ClaimsIdentity("Test"));
@@ -113,7 +123,7 @@ public sealed class AnalysisContentLayerAccessTests
         internal AnalysisContentVersionAccess Access => new("item", 1, Principal);
         internal AnalysisContentService Service { get; }
 
-        internal Fixture(AnalysisContentKind kind)
+        internal Fixture(AnalysisContentKind kind, string? namedLayer = null)
         {
             Kind = kind;
             Graph.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(
@@ -129,7 +139,7 @@ public sealed class AnalysisContentLayerAccessTests
                 SavedQuery = kind == AnalysisContentKind.SavedQuery ? new SavedQueryContent { LayerId = 42 } : null,
                 AnalysisPackage = kind == AnalysisContentKind.AnalysisPackage ? new AnalysisPackageContent
                 {
-                    Plan = new AnalysisPlan { PlanId = "plan", IntentId = "intent", Steps = [LayerStep(42), LayerStep(43)] }
+                    Plan = new AnalysisPlan { PlanId = "plan", IntentId = "intent", Steps = namedLayer is null ? [LayerStep("42"), LayerStep("43")] : [LayerStep(namedLayer)] }
                 } : null
             });
             Service = new AnalysisContentService(Store, Graph, Substitute.For<IQueryProcessor>(), new StorageLayerFeatureReaders(Reader),
@@ -155,11 +165,11 @@ public sealed class AnalysisContentLayerAccessTests
             Assert.DoesNotContain(Store.ReceivedCalls(), call => call.GetMethodInfo().Name == "UpsertArtifactAsync");
         }
 
-        private static AnalysisPlanStep LayerStep(int layerId) => new()
+        private static AnalysisPlanStep LayerStep(string layerId) => new()
         {
             StepId = $"layer-{layerId}",
             Kind = AnalysisPlanStepKind.QueryFeatures,
-            Inputs = new Dictionary<string, string> { ["layerId"] = layerId.ToString(System.Globalization.CultureInfo.InvariantCulture) }
+            Inputs = new Dictionary<string, string> { ["layerId"] = layerId }
         };
     }
 }

@@ -23,18 +23,25 @@ internal sealed partial class TileOperationExecutionCore
 
         public string? StorageBindingId { get; init; }
 
+        // The layer the shared tile cache is drawn for.
         public MetadataV2Layer? Publication { get; init; }
 
-        // A published layer with its own filter is never served cached tiles, so tiles drawn for one are not stored.
-        public bool TilesAreCacheable => string.IsNullOrWhiteSpace(Publication?.PermanentFilter?.Expression);
+        // The layer an archive of this source is made of.
+        public MetadataV2Layer? AddressedPublication { get; init; }
+
+        // A filtered layer is never served cached tiles, so tiles drawn for one are not stored.
+        public bool TilesAreCacheable { get; init; } = true;
     }
 
     // The tile cache holds one tile for every unfiltered published layer of a storage binding, so it is drawn for one of those.
-    private static MetadataV2Layer FindCachedPublication(MetadataV2GraphSnapshot snapshot, MetadataV2Layer target)
+    private static MetadataV2Layer FindCachedPublication(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Object resource,
+        MetadataV2Layer target)
     {
         var bindingId = snapshot.ResolveStorageBinding(target)?.Metadata.Id;
         return snapshot.Index.PublicationsByResource[target.ResourceId].FirstOrDefault(candidate =>
-            string.IsNullOrWhiteSpace(candidate.PermanentFilter?.Expression) &&
+            !LayerReadSecurityTarget.ForLayer(snapshot, resource, candidate).HasPermanentFilter &&
             snapshot.IsRoutable(candidate) &&
             snapshot.ResolveStorageBinding(candidate)?.Metadata.Id == bindingId) ?? target;
     }
@@ -106,11 +113,16 @@ internal sealed partial class TileOperationExecutionCore
                 throw new TileOperationTargetException("The configured data provider does not support vector tile generation for this layer.");
             }
 
+            var cachedPublication = FindCachedPublication(snapshot, resource, publication);
             sources.Add(layerId, new TileSource(resolution.Provider, storageLayerId)
             {
                 Resource = resource,
                 StorageBindingId = snapshot.ResolveStorageBinding(publication)?.Metadata.Id,
-                Publication = FindCachedPublication(snapshot, publication),
+                Publication = cachedPublication,
+                TilesAreCacheable = !LayerReadSecurityTarget.ForLayer(snapshot, resource, cachedPublication).HasPermanentFilter,
+                AddressedPublication = service is null
+                    ? LayerReadSecurityTarget.FindUnambiguousLayer(snapshot, resource)
+                    : publication,
             });
         }
 

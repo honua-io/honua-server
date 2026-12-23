@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -95,7 +96,7 @@ internal sealed partial class TileOperationExecutionCore
                 _ => FailedProgress(started, $"Unsupported tile operation '{request.Operation}'.")
             };
         }
-        catch (TileOperationTargetException ex)
+        catch (Exception ex) when (ex is TileOperationTargetException or PublishedLayerNotNamedException)
         {
             return FailedProgress(started, ex.Message);
         }
@@ -554,6 +555,7 @@ internal sealed partial class TileOperationExecutionCore
             generationSnapshot,
             request.ServiceId,
             layerId);
+        using var layerScope = LayerDefinitionFilterScope.Push(tileSources[layerId].AddressedPublication);
         var buildScope = await ImmutableArchiveReadPolicy.CaptureBuildScopeAsync(
             serviceProvider, tileSources[layerId].Resource, cancellationToken).ConfigureAwait(false);
 
@@ -769,6 +771,7 @@ internal sealed partial class TileOperationExecutionCore
         PMTilesBuildInputs? inputs,
         CancellationToken cancellationToken)
     {
+        using var layerScope = LayerDefinitionFilterScope.Push(tileSources[layerId].AddressedPublication);
         var selection = BuildTileCoordinates(request);
         var tileCoordinates = selection.Coordinates;
         if (tileCoordinates.Count == 0)
@@ -834,7 +837,7 @@ internal sealed partial class TileOperationExecutionCore
                     successful++;
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException and not PublishedLayerNotNamedException)
             {
                 TileOperationLog.TileGenerationFailed(_logger, layerId, coordinate.Z, coordinate.X, coordinate.Y, ex);
                 failed++;

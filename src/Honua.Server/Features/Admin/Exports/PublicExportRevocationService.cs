@@ -487,7 +487,7 @@ internal sealed partial class PublicExportRevocationService(
         MetadataV2GraphSnapshot snapshot,
         CancellationToken cancellationToken)
     {
-        var target = new PublicExportLayerTarget(export.ServiceId, export.ResourceId);
+        var target = new PublicExportLayerTarget(export.ServiceId, export.ResourceId, export.LayerId);
         var result = await deps.Eligibility.EvaluateSnapshotAsync(
             snapshot, target, cancellationToken).ConfigureAwait(false);
         return result.IsEligible;

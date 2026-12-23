@@ -141,22 +141,6 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
     }
 
     public async Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-        int storageLayerId,
-        long objectId,
-        CancellationToken cancellationToken = default)
-    {
-        var current = await _featureReader
-            .GetAsync(storageLayerId, objectId, cancellationToken)
-            .ConfigureAwait(false);
-        return current is { } row
-            ? new ReplicaConflictRowSnapshot(
-                Exists: true,
-                FeatureStateToken.FromReadSnapshot(row),
-                FeatureServerEndpoints.CaptureStateEnvelope(row))
-            : new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null);
-    }
-
-    public async Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
         string serviceId,
         int publicLayerId,
         int storageLayerId,

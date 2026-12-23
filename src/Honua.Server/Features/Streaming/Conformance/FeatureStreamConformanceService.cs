@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -353,8 +354,8 @@ internal sealed class FeatureStreamConformanceService
             return null;
         }
 
-        var descriptor = FeatureStreamEndpoints.ResolveStreamLayer(snapshot, service, options.LayerId);
-        if (descriptor is null)
+        var descriptor = FeatureStreamEndpoints.ResolveRequestedStreamLayer(snapshot, service, options.LayerId);
+        if (descriptor?.Publication is not { } publication)
         {
             return null;
         }
@@ -387,7 +388,8 @@ internal sealed class FeatureStreamConformanceService
             Srid: descriptor.Resource.ReadSrid() ?? 4326,
             RunIdField: options.RunIdField,
             LabelField: labelField,
-            Resource: descriptor.Resource);
+            Resource: descriptor.Resource,
+            Publication: publication);
     }
 
     // ── mutations ───────────────────────────────────────────────────────────────
@@ -545,6 +547,7 @@ internal sealed class FeatureStreamConformanceService
         // Activate the scope synchronously in this method so the AsyncLocal flows into
         // ApplyEditsAsync (an async callee's mutation is not observed by its caller).
         using var outboxScope = FeatureMutationOutboxScope.BeginIfNotNull(outboxScopeData);
+        using var layerScope = LayerDefinitionFilterScope.Push(source.Publication);
         return await _featureWriter
             .ApplyEditsAsync(source.StorageLayerId, batch, cancellationToken)
             .ConfigureAwait(false);
@@ -598,6 +601,7 @@ internal sealed class FeatureStreamConformanceService
         ConformanceSource source,
         CancellationToken cancellationToken)
     {
+        using var layerScope = LayerDefinitionFilterScope.Push(source.Publication);
         var page = await _featureReader.QueryAsync(
             source.StorageLayerId,
             new FeatureQuery
@@ -625,6 +629,7 @@ internal sealed class FeatureStreamConformanceService
         long objectId,
         CancellationToken cancellationToken)
     {
+        using var layerScope = LayerDefinitionFilterScope.Push(source.Publication);
         var page = await _featureReader.QueryAsync(
             source.StorageLayerId,
             new FeatureQuery
@@ -782,7 +787,8 @@ internal sealed class FeatureStreamConformanceService
         int Srid,
         string RunIdField,
         string? LabelField,
-        MetadataV2Object Resource);
+        MetadataV2Object Resource,
+        MetadataV2Layer Publication);
 }
 
 internal sealed class FeatureStreamConformanceStore

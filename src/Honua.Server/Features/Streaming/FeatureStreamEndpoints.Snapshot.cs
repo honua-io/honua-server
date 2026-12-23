@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Realtime;
 using Honua.Infrastructure.Events;
@@ -472,7 +473,7 @@ internal static partial class FeatureStreamEndpoints
 
         foreach (var layerId in layerIds)
         {
-            var descriptor = ResolveStreamLayer(graph, service, layerId);
+            var descriptor = ResolveSnapshotLayer(graph, filter, service, layerId);
             if (descriptor is null)
             {
                 FeatureStreamLog.SnapshotUnservable(logger, layerId, "layer-not-in-catalog");
@@ -483,6 +484,7 @@ internal static partial class FeatureStreamEndpoints
 
             try
             {
+                using var layerScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
                 var probeIds = await deps.FeatureReader.QueryObjectIdsAsync(
                     descriptor.LayerId,
                     new FeatureQuery { Limit = 1 },
@@ -523,6 +525,31 @@ internal static partial class FeatureStreamEndpoints
 
         return null;
     }
+
+    // A subscribed layer that is gone is not replaced by another layer of its dataset.
+    private static StreamLayerDescriptor? ResolveSnapshotLayer(
+        MetadataV2GraphSnapshot graph,
+        StreamSubscriptionFilter filter,
+        MetadataV2Service? service,
+        int layerId)
+        => ResolveSubscribedLayer(graph, filter, layerId)
+            ?? (ResolveStreamLayer(graph, service, layerId) is { } layer && (filter.PublicationIds is null || layer.Publication is null)
+                ? layer
+                : null);
+
+    // A baseline is refused when the subscription drops rows, so of several subscribed layers over one dataset the one
+    // without a filter holds everything the deltas will report.
+    private static StreamLayerDescriptor? ResolveSubscribedLayer(
+        MetadataV2GraphSnapshot graph,
+        StreamSubscriptionFilter filter,
+        int layerId)
+        => filter.PublicationIds?
+            .Select(id => graph.Index.PublicationsById.GetValueOrDefault(id))
+            .OfType<MetadataV2Layer>()
+            .Select(publication => CreateStreamLayer(graph, publication, graph.Index.ServicesById.GetValueOrDefault(publication.ServiceId)))
+            .Where(layer => layer?.LayerId == layerId)
+            .OrderBy(layer => LayerReadSecurityTarget.ForLayer(graph, layer!.Resource, layer.Publication!).HasPermanentFilter)
+            .FirstOrDefault();
 
     // An explicit cursor of zero is a real resume, and a trimmed window cannot be served as deltas alone.
     private static async Task<string?> ResolveResnapshotReasonAsync(
@@ -648,7 +675,7 @@ internal static partial class FeatureStreamEndpoints
                 break;
             }
 
-            var descriptor = ResolveStreamLayer(graph, service, layerId);
+            var descriptor = ResolveSnapshotLayer(graph, filter, service, layerId);
             if (descriptor is null)
             {
                 // The subscription filter authorized this layer at subscribe time; a
@@ -668,6 +695,8 @@ internal static partial class FeatureStreamEndpoints
                 incompleteReason ??= SnapshotIncompleteReasons.ScanBound;
                 break;
             }
+
+            using var layerScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
 
             // Identifier-first paging: one bounded id sweep, then ordered fetches by object
             // id. Offset paging over an unordered result would be unstable across pages.

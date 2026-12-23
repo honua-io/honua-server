@@ -434,6 +434,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         return activity;
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IResult> CompleteUpdateAsync(UpdateTarget target, UpdateResponse response, CancellationToken cancellationToken)
     {
         var (context, collectionId, crs) = response;
@@ -1004,6 +1005,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
     }
 
+    [RequiresPublishedLayerScope]
     internal async Task<FeatureEditResult> ExecuteEditAsync(
         HttpContext context,
         int layerId,
@@ -1151,6 +1153,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
            !string.IsNullOrWhiteSpace(result.ErrorMessage) &&
            result.ErrorMessage.Contains("not found", StringComparison.OrdinalIgnoreCase);
 
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<string, OgcFeatureIdentifierResolver.ResolvedFeature>> ResolveBatchOperationTargetsAsync(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Layer publication,
@@ -1474,6 +1477,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         });
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<PreparedBatchPlan> PrepareBatchOperationsAsync(
         HttpContext context,
         int layerId,
@@ -1619,6 +1623,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         return new PreparedBatchPlan(editBatch, preparedOperations.ToImmutable(), null);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<List<BatchOperationResult>> MapBatchEditResultsAsync(
         int operationCount,
         int layerId,

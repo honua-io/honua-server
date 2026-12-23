@@ -41,7 +41,7 @@ internal static class ExportLayerReader
     public static string? ResolveStorageBindingId(MetadataV2ServiceLayerTriple layer)
         => layer.Snapshot?.ResolveStorageBinding(layer.Publication)?.Metadata.Id;
 
-    public static async Task<IStreamingFeatureStore> ResolveJobStreamAsync(
+    public static async Task<ExportJobSource> ResolveJobSourceAsync(
         IServiceProvider services,
         ExportJob job,
         CancellationToken cancellationToken)
@@ -49,7 +49,7 @@ internal static class ExportLayerReader
         var validator = services.GetService<IResourceValidator>();
         if (validator is null)
         {
-            return services.GetRequiredService<IStreamingFeatureStore>();
+            return new ExportJobSource(services.GetRequiredService<IStreamingFeatureStore>(), Publication: null);
         }
 
         var validation = await validator.ValidateServiceLayerV2Async(job.ServiceName, job.ServiceLayerIndex, cancellationToken)
@@ -63,12 +63,13 @@ internal static class ExportLayerReader
 
         EnsureJobTenantVisible(services, job, validation.Resource);
 
-        return await LayerFeatureReaders.ResolveSourceAsync(services, validation.Resource, cancellationToken).ConfigureAwait(false) switch
+        var stream = await LayerFeatureReaders.ResolveSourceAsync(services, validation.Resource, cancellationToken).ConfigureAwait(false) switch
         {
             null => services.GetRequiredService<IStreamingFeatureStore>(),
-            IStreamingFeatureStore stream => stream,
+            IStreamingFeatureStore layerStream => layerStream,
             _ => throw new InvalidOperationException(UnsupportedProviderMessage)
         };
+        return new ExportJobSource(stream, validation.Resource.Publication);
     }
 
     private static void EnsureJobTenantVisible(
@@ -166,5 +167,8 @@ internal static class ExportLayerReader
         return sawPublication ? hasTenantOwnership : !string.IsNullOrWhiteSpace(triple.Resource.Metadata.Tenant);
     }
 }
+
+// A null publication means the process has no Metadata v2 graph, so no published layer can restrict the rows.
+internal sealed record ExportJobSource(IStreamingFeatureStore Stream, MetadataV2Layer? Publication);
 
 internal sealed record ExportReaders(IFeatureReader Reader, IStreamingFeatureStore Stream);

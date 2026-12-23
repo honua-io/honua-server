@@ -16,6 +16,7 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
+using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Server.Features.Streaming;
@@ -49,7 +50,7 @@ internal static partial class FeatureStreamEndpoints
         var filterParam = NullIfEmpty(query["filter"].ToString());
         var datetimeParam = NullIfEmpty(query["datetime"].ToString()) ?? NullIfEmpty(query["time"].ToString());
 
-        int[]? layerIds = null;
+        StreamLayerSelection? selection = null;
         double[]? bbox = null;
         FilterExpression? attributeFilter = null;
         StreamTemporalFilter? temporalFilter = null;
@@ -88,7 +89,7 @@ internal static partial class FeatureStreamEndpoints
         bool hasExplicitLayerScope = !string.IsNullOrWhiteSpace(layerSource);
         if (!string.IsNullOrWhiteSpace(layerSource))
         {
-            var (parsedIds, layerError) = await ParseAndAuthorizeLayerIdsAsync(
+            var (parsedLayers, layerError) = await ParseAndAuthorizeLayersAsync(
                 new StreamLayerAuthorizationContext
                 {
                     HttpContext = context,
@@ -102,13 +103,13 @@ internal static partial class FeatureStreamEndpoints
                 return SubscriptionParseResult.Failed(layerError);
             }
 
-            layerIds = parsedIds;
+            selection = parsedLayers;
             hasAnyFilter = true;
         }
 
-        if (service is not null && layerIds is null)
+        if (service is not null && selection is null)
         {
-            var (serviceLayerIds, accessError) = await ResolveAndAuthorizeServiceLayerIdsAsync(
+            var (serviceLayers, accessError) = await ResolveAndAuthorizeServiceLayersAsync(
                 new StreamLayerAuthorizationContext
                 {
                     HttpContext = context,
@@ -121,8 +122,10 @@ internal static partial class FeatureStreamEndpoints
                 return SubscriptionParseResult.Failed(accessError);
             }
 
-            layerIds = serviceLayerIds;
+            selection = serviceLayers;
         }
+
+        var layerIds = selection?.LayerIds;
 
         // Parse bbox (minX,minY,maxX,maxY).
         if (!string.IsNullOrWhiteSpace(bboxParam))
@@ -301,7 +304,7 @@ internal static partial class FeatureStreamEndpoints
         }
 
         var subscriberSecurity = await ResolveSubscriberSecurityAsync(
-            context, snapshot, service, layerIds, context.RequestAborted).ConfigureAwait(false);
+            context, snapshot, service, selection, context.RequestAborted).ConfigureAwait(false);
         // 403, not 400: the request is well formed, but the subscriber's read policy forbids streaming the layer.
         if (subscriberSecurity.DescribeUnstreamableLayer(hasExplicitLayerScope ? layerIds : null) is { } unstreamableError)
         {
@@ -337,6 +340,7 @@ internal static partial class FeatureStreamEndpoints
             routabilityGuard: deps.RoutabilityGuard,
             subscriberSecurity: subscriberSecurity)
         {
+            PublicationIds = selection?.PublicationIds,
             MetadataAtSubscribe = snapshot,
         };
 
@@ -391,11 +395,11 @@ internal static partial class FeatureStreamEndpoints
         HttpContext context,
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service? scopedService,
-        int[]? layerIds,
+        StreamLayerSelection? selection,
         CancellationToken cancellationToken)
     {
         var security = await ResolveSubscriberReadPoliciesAsync(
-            context, context.RequestServices, snapshot, scopedService, layerIds, cancellationToken).ConfigureAwait(false);
+            context, context.RequestServices, snapshot, scopedService, selection, cancellationToken).ConfigureAwait(false);
 
         // The policy sources read the caller from the ambient request (IHttpContextAccessor).
         // Capture the request's execution context so a refresh driven by the background tick
@@ -410,7 +414,7 @@ internal static partial class FeatureStreamEndpoints
         {
             var scopedServiceId = scopedService?.Metadata.Id;
             security.EnableRefresh(ct => RefreshSubscriberReadPoliciesAsync(
-                context, executionContext, scopedServiceId, layerIds, ct));
+                context, executionContext, scopedServiceId, selection, ct));
         }
 
         if (context.Features.Get<LiveStreamPolicyRefreshFeature>() is { } livePolicy)
@@ -425,13 +429,13 @@ internal static partial class FeatureStreamEndpoints
         HttpContext context,
         ExecutionContext executionContext,
         string? scopedServiceId,
-        int[]? layerIds,
+        StreamLayerSelection? selection,
         CancellationToken cancellationToken)
     {
         Task<StreamSubscriberSecurity>? refresh = null;
         ExecutionContext.Run(
             executionContext,
-            _ => refresh = ResolveCurrentReadPoliciesAsync(context, scopedServiceId, layerIds, cancellationToken),
+            _ => refresh = ResolveCurrentReadPoliciesAsync(context, scopedServiceId, selection, cancellationToken),
             null);
         return refresh!;
     }
@@ -439,7 +443,7 @@ internal static partial class FeatureStreamEndpoints
     private static async Task<StreamSubscriberSecurity> ResolveCurrentReadPoliciesAsync(
         HttpContext context,
         string? scopedServiceId,
-        int[]? layerIds,
+        StreamLayerSelection? selection,
         CancellationToken cancellationToken)
     {
         // A fresh scope reads the policy stores as a new REST request would, without sharing
@@ -468,7 +472,7 @@ internal static partial class FeatureStreamEndpoints
         }
 
         return await ResolveSubscriberReadPoliciesAsync(
-            context, scope.ServiceProvider, snapshot, scopedService, layerIds, cancellationToken).ConfigureAwait(false);
+            context, scope.ServiceProvider, snapshot, scopedService, selection, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<StreamSubscriberSecurity> ResolveSubscriberReadPoliciesAsync(
@@ -476,7 +480,7 @@ internal static partial class FeatureStreamEndpoints
         IServiceProvider policyServices,
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service? scopedService,
-        int[]? layerIds,
+        StreamLayerSelection? selection,
         CancellationToken cancellationToken)
     {
         var rowSource = policyServices.GetRequiredService<IRowLevelSecurityFilterSource>();
@@ -492,7 +496,7 @@ internal static partial class FeatureStreamEndpoints
         foreach (var service in snapshot.Graph.Services)
         {
             foreach (var layer in ResolveServiceStreamLayers(snapshot, service)
-                .Where(l => IsFeatureStreamLayer(l.Resource.Type) && (layerIds is null || layerIds.Contains(l.LayerId))))
+                .Where(l => IsFeatureStreamLayer(l.Resource.Type) && (selection is null || selection.LayerIds.Contains(l.LayerId))))
             {
 
                 var nameKey = (service.Metadata.Name.ToUpperInvariant(), layer.LayerId);
@@ -512,8 +516,14 @@ internal static partial class FeatureStreamEndpoints
 
                 if (!policies.TryGetValue(layer.Resource.Metadata.Id, out var policy))
                 {
+                    var targets = ResolveSubscribedTargets(snapshot, layer.Resource, selection);
+                    if (targets.Length == 0)
+                    {
+                        continue;
+                    }
+
                     var resolution = await ResolveSingleLayerPolicyAsync(
-                        LayerReadSecurityTarget.ForAnyLayer(snapshot, layer.Resource),
+                        targets,
                         (rowSource, fieldSource, filterService),
                         cancellationToken).ConfigureAwait(false);
                     if (resolution.Policy is null)
@@ -552,6 +562,18 @@ internal static partial class FeatureStreamEndpoints
         };
     }
 
+    // An administrator's stream of every layer reads the datasets themselves. Any other subscription reads the layers it
+    // was opened for, whichever service a change was made through.
+    private static LayerReadSecurityTarget[] ResolveSubscribedTargets(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Object resource,
+        StreamLayerSelection? selection)
+        => selection is null
+            ? [new LayerReadSecurityTarget(resource)]
+            : [.. snapshot.Index.PublicationsByResource[resource.Metadata.Id]
+                .Where(publication => selection.PublicationIds.Contains(publication.Metadata.Id) && snapshot.IsRoutable(publication))
+                .Select(publication => LayerReadSecurityTarget.ForLayer(snapshot, resource, publication))];
+
     private static bool IsFeatureStreamLayer(MetadataV2ObjectType type)
         // Raster and other non-feature publications may reuse a numeric layer ID.
         // They cannot supply feature events and must not contribute read policies.
@@ -567,13 +589,13 @@ internal static partial class FeatureStreamEndpoints
                target.Context, target.Layer.Publication!, target.Layer.Resource, target.Service);
 
     private static async Task<(StreamLayerReadPolicy? Policy, bool Unstreamable)> ResolveSingleLayerPolicyAsync(
-        LayerReadSecurityTarget target,
+        LayerReadSecurityTarget[] targets,
         (IRowLevelSecurityFilterSource RowSource, IFieldMaskSource FieldSource, IFilterExpressionService FilterService) sources,
         CancellationToken cancellationToken)
     {
-        var resource = target.Resource;
+        var resource = targets[0].Resource;
         var predicates = (await sources.RowSource.ResolveExpressionsAsync(resource, cancellationToken).ConfigureAwait(false)).ToList();
-        if (!PermanentFilterAccepted(target, sources.FilterService, predicates) ||
+        if (!PermanentFilterAccepted(targets, sources.FilterService, predicates) ||
             predicates.Any(static predicate => !InMemoryFilterEvaluator.TryValidateStreamingExpression(predicate, out _)))
         {
             return (null, true);
@@ -686,7 +708,7 @@ internal static partial class FeatureStreamEndpoints
         public MetadataV2Service? Service { get; init; }
     }
 
-    private static async Task<(int[]? Ids, IResult? Error)> ParseAndAuthorizeLayerIdsAsync(
+    private static async Task<(StreamLayerSelection? Layers, IResult? Error)> ParseAndAuthorizeLayersAsync(
         StreamLayerAuthorizationContext authContext,
         string layersValue)
     {
@@ -696,11 +718,10 @@ internal static partial class FeatureStreamEndpoints
             return (null, parseError);
         }
 
-        var resolvedIds = new List<int>(ids!.Count);
-        var seenResolved = new HashSet<int>();
+        var layers = new List<StreamLayerDescriptor>(ids!.Count);
         foreach (var id in ids)
         {
-            var (layer, authService, lookupError) = ResolveAuthorizedLayerTarget(authContext, id);
+            var (layer, authService, lookupError) = await ResolveAuthorizedLayerTargetAsync(authContext, id).ConfigureAwait(false);
             if (lookupError is not null)
             {
                 return (null, lookupError);
@@ -715,13 +736,10 @@ internal static partial class FeatureStreamEndpoints
                 return (null, accessError);
             }
 
-            if (seenResolved.Add(layer.LayerId))
-            {
-                resolvedIds.Add(layer.LayerId);
-            }
+            layers.Add(layer);
         }
 
-        return (resolvedIds.ToArray(), null);
+        return (StreamLayerSelection.Of(layers), null);
     }
 
     private static (List<int>? Ids, IResult? Error) ParseRequestedLayerIds(
@@ -751,35 +769,26 @@ internal static partial class FeatureStreamEndpoints
         return (ids, null);
     }
 
-    private static (StreamLayerDescriptor? Layer, MetadataV2Service? AuthService, IResult? Error) ResolveAuthorizedLayerTarget(
+    private static async Task<(StreamLayerDescriptor? Layer, MetadataV2Service? AuthService, IResult? Error)> ResolveAuthorizedLayerTargetAsync(
         StreamLayerAuthorizationContext authContext,
         int id)
     {
-        if (authContext.Service is not null)
+        var service = authContext.Service;
+        var (layer, notNamed) = await ChooseStreamLayerAsync(
+            authContext.HttpContext, (authContext.Snapshot, service), id, authContext.HttpContext.RequestAborted).ConfigureAwait(false);
+        var refusal = layer is null
+            ? service is null ? $"Layer {id} not found." : $"Layer {id} is not part of service '{service.Metadata.Name}'."
+            : notNamed;
+        if (refusal is not null)
         {
-            var scopedLayer = ResolveStreamLayer(authContext.Snapshot, authContext.Service, id);
-            if (scopedLayer is null)
-            {
-                var msg = $"Layer {id} is not part of service '{authContext.Service.Metadata.Name}'.";
-                FeatureStreamLog.FilterValidationFailed(authContext.Logger, msg);
-                return (null, null, StandardErrorHelpers.CreateBadRequest(authContext.HttpContext, msg));
-            }
-
-            return (scopedLayer, authContext.Service, null);
+            FeatureStreamLog.FilterValidationFailed(authContext.Logger, refusal);
+            return (null, null, StandardErrorHelpers.CreateBadRequest(authContext.HttpContext, refusal));
         }
 
-        var layer = ResolveStreamLayer(authContext.Snapshot, service: null, id);
-        if (layer is null)
-        {
-            var msg = $"Layer {id} not found.";
-            FeatureStreamLog.FilterValidationFailed(authContext.Logger, msg);
-            return (null, null, StandardErrorHelpers.CreateBadRequest(authContext.HttpContext, msg));
-        }
-
-        return (layer, layer.Service, null);
+        return (layer, service ?? layer!.Service, null);
     }
 
-    private static async Task<(int[]? Ids, IResult? Error)> ResolveAndAuthorizeServiceLayerIdsAsync(
+    private static async Task<(StreamLayerSelection? Layers, IResult? Error)> ResolveAndAuthorizeServiceLayersAsync(
         StreamLayerAuthorizationContext authContext)
     {
         var service = authContext.Service!;
@@ -803,7 +812,7 @@ internal static partial class FeatureStreamEndpoints
             }
         }
 
-        return (layers.Select(static layer => layer.LayerId).Distinct().ToArray(), null);
+        return (StreamLayerSelection.Of(layers), null);
     }
 
     private static async Task<IResult?> RequireStreamLayerAccessAsync(
@@ -849,6 +858,20 @@ internal static partial class FeatureStreamEndpoints
             string.Equals(candidate.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase));
     }
 
+    // A client numbers the layers of a service as the service does. The number can also be the storage layer number of
+    // another dataset, which counts only when the service has no layer with that number.
+    internal static StreamLayerDescriptor? ResolveRequestedStreamLayer(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Service? service,
+        int layerId)
+        => (service is null
+                ? null
+                : ResolveServiceStreamLayers(snapshot, service)
+                    .Where(layer => layer.PublicLayerId == layerId)
+                    .OrderByDescending(static layer => layer.Publication!.IsPrimary)
+                    .FirstOrDefault())
+            ?? ResolveStreamLayer(snapshot, service, layerId);
+
     internal static StreamLayerDescriptor? ResolveStreamLayer(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service? service,
@@ -861,6 +884,7 @@ internal static partial class FeatureStreamEndpoints
         foreach (var layer in layers
             .Where(layer => layer.LayerId == layerId || layer.PublicLayerId == layerId)
             .OrderByDescending(layer => layer.LayerId == layerId)
+            .ThenByDescending(layer => layer.PublicLayerId == layerId)
             .ThenByDescending(layer => layer.Publication?.IsPrimary ?? false)
             .ThenBy(layer => layer.Service?.Metadata.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
         {
@@ -868,6 +892,47 @@ internal static partial class FeatureStreamEndpoints
         }
 
         return null;
+    }
+
+    // Only a layer number within a named service says which layer is meant. A storage layer number is shared by every layer
+    // of its dataset. When those show different rows it means the primary one.
+    internal static async Task<(StreamLayerDescriptor? Layer, string? NotNamed)> ChooseStreamLayerAsync(
+        HttpContext context,
+        (MetadataV2GraphSnapshot Snapshot, MetadataV2Service? Service) scope,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        var (snapshot, service) = scope;
+        var layer = ResolveRequestedStreamLayer(snapshot, service, layerId);
+        if (layer?.Publication is null || (service is not null && layer.PublicLayerId == layerId))
+        {
+            return (layer, null);
+        }
+
+        MetadataV2Layer[] numbered =
+        [
+            .. snapshot.Index.PublicationsByResource[layer.Resource.Metadata.Id]
+                .Where(candidate => service is null || candidate.ServiceId == service.Metadata.Id),
+        ];
+        var number = SharedLayerName.SharedBy(snapshot, numbered);
+        var meant = number.MeantAmong(numbered.Where(snapshot.IsRoutable));
+        if (meant.Count == 0)
+        {
+            return (null, null);
+        }
+
+        var readable = await LayerValidationHelpers.FindReadableLayersAsync(context, snapshot, meant, cancellationToken).ConfigureAwait(false);
+        if (number.IsUndecidedFor(readable))
+        {
+            return (layer, service is null
+                ? $"Layer {layerId} is published as layers with different filters. Name a service and one of its layer numbers."
+                : $"Layer {layerId} is published as layers with different filters. Use the number of one layer of service '{service.Metadata.Name}'.");
+        }
+
+        var chosen = readable.Count > 0 ? readable : meant;
+        return chosen.Contains(layer.Publication)
+            ? (layer, null)
+            : (CreateStreamLayer(snapshot, chosen[0], snapshot.Index.ServicesById.GetValueOrDefault(chosen[0].ServiceId)), null);
     }
 
     // Resolve once per metadata refresh. Storage ids take precedence over public aliases, with
@@ -980,6 +1045,16 @@ internal static partial class FeatureStreamEndpoints
         MetadataV2Layer? Publication,
         int LayerId,
         int? PublicLayerId);
+
+    // The storage layers a subscription covers, and the published layers it was opened for. A dataset published several
+    // times has one storage layer, so the storage layer alone does not say which filter applies.
+    internal sealed record StreamLayerSelection(int[] LayerIds, string[] PublicationIds)
+    {
+        public static StreamLayerSelection Of(IReadOnlyCollection<StreamLayerDescriptor> layers)
+            => new(
+                [.. layers.Select(static layer => layer.LayerId).Distinct()],
+                [.. layers.Select(static layer => layer.Publication?.Metadata.Id).OfType<string>().Distinct(StringComparer.Ordinal)]);
+    }
 
     private static bool IsSupportedBboxCrs(string? bboxCrs)
     {

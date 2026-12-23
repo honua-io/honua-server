@@ -97,7 +97,7 @@ internal static class OgcTemporalFilterParser
             return true;
         }
 
-        var inferred = resource.SchemaFields
+        var inferred = resource.WithoutHiddenSchemaFields().SchemaFields
             .Select(field => (
                 FieldName: field.Name,
                 Type: TryResolveTemporalTypeLabel(field.Type, out var type)
@@ -119,7 +119,7 @@ internal static class OgcTemporalFilterParser
         string fieldName,
         out (string Name, TemporalPropertyType Type) match)
     {
-        foreach (var field in resource.SchemaFields)
+        foreach (var field in resource.WithoutHiddenSchemaFields().SchemaFields)
         {
             if (!string.Equals(field.Name, fieldName, StringComparison.OrdinalIgnoreCase))
             {

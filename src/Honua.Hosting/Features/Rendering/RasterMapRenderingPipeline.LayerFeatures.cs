@@ -107,6 +107,7 @@ internal static partial class RasterMapRenderingPipeline
         return featureCount;
     }
 
+    [RequiresPublishedLayerScope]
     private static Task<int> TryRenderPointPagesAsync(RasterLayerDraw draw, CancellationToken cancellationToken) =>
         TryRenderAllRasterPointPagesAsync(
             draw.Canvas,
@@ -133,6 +134,7 @@ internal static partial class RasterMapRenderingPipeline
         return (query with { Limit = null, Offset = query.Offset ?? 0 }, pageSize);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<int> DrawStreamedPointsAsync(
         RasterLayerDraw draw,
         IRasterPointBatchReader reader,
@@ -161,6 +163,7 @@ internal static partial class RasterMapRenderingPipeline
         return featureCount;
     }
 
+    [RequiresPublishedLayerScope]
     private static async IAsyncEnumerable<ImmutableArray<Feature>> StreamPointBatchesAsync(
         RasterLayerDraw source,
         IStreamingFeatureStore stream,
@@ -211,24 +214,10 @@ internal static partial class RasterMapRenderingPipeline
         yield return features.ToImmutable();
     }
 
-    private static async IAsyncEnumerable<ImmutableArray<Feature>> ReadPublishedPagesAsync(
+    private static IAsyncEnumerable<ImmutableArray<Feature>> ReadPublishedPagesAsync(
         LayerFeatureSource source,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        await using var pages = QueryAllRasterFeaturePagesAsync(source.Reader, source.LayerId, source.Query, cancellationToken)
-            .GetAsyncEnumerator(cancellationToken);
-        while (await MoveToNextPageAsync(pages, source.Publication).ConfigureAwait(false))
-        {
-            yield return pages.Current;
-        }
-    }
-
-    // An ambient value set inside an iterator does not survive a yield, so the scope is entered for each page.
-    private static async Task<bool> MoveToNextPageAsync(
-        IAsyncEnumerator<ImmutableArray<Feature>> pages,
-        MetadataV2Layer? publication)
-    {
-        using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
-        return await pages.MoveNextAsync().ConfigureAwait(false);
-    }
+        CancellationToken cancellationToken)
+        => LayerDefinitionFilterScope.PushForStream(
+            source.Publication,
+            () => QueryAllRasterFeaturePagesAsync(source.Reader, source.LayerId, source.Query, cancellationToken));
 }

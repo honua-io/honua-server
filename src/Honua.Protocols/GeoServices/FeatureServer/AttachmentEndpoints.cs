@@ -292,6 +292,7 @@ internal static partial class AttachmentEndpoints
         await result.ExecuteAsync(context);
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<long[]> FilterVisibleAttachmentParentsAsync(
         IFeatureReader reader,
         int layerId,
@@ -792,6 +793,7 @@ internal static partial class AttachmentEndpoints
         await result.ExecuteAsync(context);
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<Feature?> RequireAttachmentFeatureAsync(
         HttpContext context,
         IFeatureReader featureReader,
@@ -880,6 +882,7 @@ internal static partial class AttachmentEndpoints
         IFeatureReader Reader,
         MetadataV2Layer Publication);
 
+    [RequiresPublishedLayerScope]
     private static async Task<bool> AuthorizeAttachmentOwnerEditAsync(
         HttpContext context,
         IFeatureReader featureReader,

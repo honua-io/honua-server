@@ -70,10 +70,11 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
 
         var query = BuildQuery(request);
         MetadataV2Object? resource = null;
+        MetadataV2GraphSnapshot? snapshot = null;
         var stream = _streamingStore;
         if (_metadata is not null)
         {
-            var snapshot = await _metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            snapshot = await _metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out resource))
             {
                 throw new InvalidOperationException("Source layer does not exist.");
@@ -93,7 +94,7 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
         var geoJsonWriter = new GeoJsonWriter();
 
         await foreach (var feature in UnsupportedWhereSelection.Explain(
-                stream.StreamFeaturesAsync(layerId, query, cancellationToken),
+                ReadLayer(stream, snapshot, layerId, query, cancellationToken),
                 query.SqlFilter is null ? request.Where : null,
                 cancellationToken)
             .ConfigureAwait(false))
@@ -120,6 +121,15 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
             };
         }
     }
+
+    private static IAsyncEnumerable<Feature> ReadLayer(
+        IStreamingFeatureStore stream,
+        MetadataV2GraphSnapshot? snapshot,
+        int layerId,
+        FeatureQuery query,
+        CancellationToken cancellationToken)
+        => LayerDefinitionFilterScope.PushJobInputForStream(
+            snapshot, layerId, () => stream.StreamFeaturesAsync(layerId, query, cancellationToken));
 
     private async Task<IStreamingFeatureStore> ResolveStreamAsync(
         MetadataV2GraphSnapshot snapshot,

@@ -12,6 +12,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Caching;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Caching;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -1954,6 +1955,7 @@ internal sealed partial class FeatureServerQueryHandler(
             ? Math.Min(requestedRecordCount.Value, queryLimits.MaxRecordCount)
             : queryLimits.MaxRecordCount;
 
+    [RequiresPublishedLayerScope]
     private async Task<QueryResponse> ExecuteJsonQueryResponseAsync(
         string serviceId,
         int layerId,
@@ -3344,6 +3346,7 @@ internal sealed partial class FeatureServerQueryHandler(
             : query with { Distinct = false, Limit = distinctFallbackCap + 1, Offset = null };
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<(long Count, string? Error)> ResolveReturnCountAsync(
         MetadataV2Service service,
         MetadataV2Object resource,

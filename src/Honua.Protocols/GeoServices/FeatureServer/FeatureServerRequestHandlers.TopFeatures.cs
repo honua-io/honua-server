@@ -498,6 +498,7 @@ internal static partial class FeatureServerEndpoints
         return requestedFields.Length > 0 ? requestedFields : null;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IResult> HandleTopFeaturesCountOnlyAsync(
         HttpContext context,
         TopFeaturesCountQuery request,

@@ -305,19 +305,13 @@ internal static class CollectionsEndpoints
             OgcFeaturesLog.CollectionRequested(logger, collectionId);
 
             var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-            var collectionResolution = await ResolveCollectionIdAsync(context, collectionId, cancellationToken);
-            if (!collectionResolution.Found)
+            var requestedId = context.RequestServices.GetRequiredService<IRouteParameterValidator>().ValidateCollectionId(context);
+            if (!requestedId.IsValid || string.IsNullOrWhiteSpace(requestedId.Value))
             {
-                if (collectionResolution.ErrorResult != null)
-                {
-                    return collectionResolution.ErrorResult;
-                }
-
-                OgcFeaturesLog.CollectionNotFound(logger, collectionId);
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' not found.");
+                return StandardErrorHelpers.CreateBadRequest(context, requestedId.ErrorMessage ?? "Collection ID is required.");
             }
 
-            collectionId = collectionResolution.ResolvedCollectionId;
+            collectionId = requestedId.Value;
 
             var validation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
                 context,
@@ -432,19 +426,13 @@ internal static class CollectionsEndpoints
             }
 
             var effectiveToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-            var collectionResolution = await ResolveCollectionIdAsync(context, collectionId, effectiveToken);
-            if (!collectionResolution.Found)
+            var requestedId = context.RequestServices.GetRequiredService<IRouteParameterValidator>().ValidateCollectionId(context);
+            if (!requestedId.IsValid || string.IsNullOrWhiteSpace(requestedId.Value))
             {
-                if (collectionResolution.ErrorResult != null)
-                {
-                    return collectionResolution.ErrorResult;
-                }
-
-                OgcFeaturesLog.CollectionNotFound(logger, collectionId);
-                return StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' not found.");
+                return StandardErrorHelpers.CreateBadRequest(context, requestedId.ErrorMessage ?? "Collection ID is required.");
             }
 
-            collectionId = collectionResolution.ResolvedCollectionId;
+            collectionId = requestedId.Value;
             OgcFeaturesLog.CollectionRequested(logger, collectionId);
 
             var validation = await LayerValidationHelpers.ValidateCollectionWithAccessV2Async(
@@ -770,6 +758,7 @@ internal static class CollectionsEndpoints
         TemporalExtent? temporalExtent = null;
         if (storageLayerId.HasValue)
         {
+            using var layerScope = LayerDefinitionFilterScope.Push(publication);
             temporalExtent = await OgcFeaturesUtilities.BuildTemporalExtentAsync(
                 resource,
                 storageLayerId.Value,
@@ -915,49 +904,6 @@ internal static class CollectionsEndpoints
             MetadataV2FieldType.Uuid => ("string", "uuid"),
             _ => ("string", null)
         };
-
-    private static async Task<CollectionResolution> ResolveCollectionIdAsync(
-        HttpContext context,
-        string collectionId,
-        CancellationToken cancellationToken)
-    {
-        var routeValidator = context.RequestServices.GetRequiredService<IRouteParameterValidator>();
-        var collectionResult = routeValidator.ValidateCollectionId(context);
-        if (!collectionResult.IsValid || string.IsNullOrWhiteSpace(collectionResult.Value))
-        {
-            return new CollectionResolution(
-                Found: false,
-                ResolvedCollectionId: collectionId,
-                ErrorResult: StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    collectionResult.ErrorMessage ?? "Collection ID is required."));
-        }
-
-        var resolvedCollectionId = collectionResult.Value!;
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        var validationResult = await resourceValidator.ValidateCollectionV2Async(resolvedCollectionId, cancellationToken);
-        if (!validationResult.IsValid)
-        {
-            var errorResult = validationResult.ErrorCode == ResourceValidationError.InvalidIdentifier
-                ? StandardErrorHelpers.CreateBadRequest(context, validationResult.ErrorMessage ?? "Invalid collection ID.")
-                : null;
-            return new CollectionResolution(
-                Found: false,
-                ResolvedCollectionId: resolvedCollectionId,
-                ErrorResult: errorResult);
-        }
-
-        return new CollectionResolution(
-            Found: true,
-            ResolvedCollectionId: resolvedCollectionId,
-            ErrorResult: null);
-    }
-
-    private readonly record struct CollectionResolution(
-        bool Found,
-        string ResolvedCollectionId,
-        IResult? ErrorResult);
-
 }
 
 internal static partial class CollectionsEndpointLogging

@@ -519,6 +519,7 @@ internal static partial class ServiceCollectionExtensions
             new PostgresFieldProfilingService(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>(),
+                LayerReadSecurityResolver.FromServices(serviceProvider),
                 serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]));
 
         AddTableDiscoveryServices(services, configuration);
