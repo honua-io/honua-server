@@ -28,10 +28,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private const string TableTotalSetting = "honua.table_total_";
 
+    // The snapshot decides the rows of a plain heap table only: not with children or row security, nor
+    // in storage with its own visibility rules. Any later change to these needs a transaction, which
+    // changes the snapshot, so judging them when the total is stored is as good as when it was counted.
     // A session whose transaction has written sees rows its snapshot does not describe.
-    private const string RememberTableTotalSql =
-        $"SELECT pg_catalog.set_config(pg_catalog.concat('{TableTotalSetting}', $1::pg_catalog.text), $2, false) " +
-        "WHERE pg_catalog.pg_current_xact_id_if_assigned() IS NULL";
+    private static readonly string RememberTableTotalSql = $"""
+        SELECT pg_catalog.set_config(pg_catalog.concat('{TableTotalSetting}', $1::pg_catalog.text), $2, false)
+        WHERE pg_catalog.pg_current_xact_id_if_assigned() IS NULL
+          AND EXISTS (
+                SELECT FROM pg_catalog.pg_class r JOIN pg_catalog.pg_am storage ON storage.oid = r.relam
+                WHERE r.oid = $1::pg_catalog.oid
+                  AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
+                  AND storage.amname = 'heap'
+                  AND pg_catalog.pg_relation_size(r.oid::pg_catalog.regclass) >= {MinRememberedTableBytes})
+        """;
 
     private static readonly TimeSpan CountedSnapshotLifetime = TimeSpan.FromMinutes(5);
 
@@ -95,19 +105,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     }
 
     // Names the table, backend and snapshot of a fresh scan. Null when the total was remembered, and
-    // when the snapshot does not decide the rows: children or row security, storage with its own
-    // visibility rules, or a standby (whose snapshot text omits running transactions).
+    // on a standby, whose snapshot text omits running transactions.
     private void AppendTotalBasis(SqlBuilder sql)
     {
         sql.Append(CultureInfo.InvariantCulture, $"""
             , (SELECT CASE
-                WHEN EXISTS (
-                        SELECT FROM pg_catalog.pg_class r JOIN pg_catalog.pg_am storage ON storage.oid = r.relam
-                        WHERE r.oid = {TableOid}
-                          AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
-                          AND storage.amname = 'heap'
-                          AND pg_catalog.pg_relation_size(r.oid::pg_catalog.regclass) >= {MinRememberedTableBytes})
-                 AND NOT pg_catalog.pg_is_in_recovery()
+                WHEN NOT pg_catalog.pg_is_in_recovery()
                  AND {TableKeepsItsName}
                  AND {RememberedTableTotalSql} IS NULL
                 THEN pg_catalog.concat({TableOid}, ' ', pg_catalog.pg_backend_pid(), ' ', pg_catalog.pg_current_snapshot()) END) AS {TotalBasisColumn}
