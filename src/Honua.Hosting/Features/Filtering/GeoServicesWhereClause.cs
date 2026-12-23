@@ -3,7 +3,6 @@
 
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
-using Honua.Infrastructure.Helpers;
 
 namespace Honua.Infrastructure.Filtering;
 
@@ -22,7 +21,7 @@ internal static class GeoServicesWhereClause
             return GeoServicesWhereTranslation.Failure(parseResult.ErrorMessage ?? "Invalid filter parameter.");
         }
 
-        if (parseResult.Expression != null && !FilterExpressionHelpers.IsBooleanFilterExpression(parseResult.Expression))
+        if (parseResult.Expression is { } expression && IsBareNonBooleanField(expression, callerResource))
         {
             return GeoServicesWhereTranslation.Failure("Invalid where clause.");
         }
@@ -34,6 +33,15 @@ internal static class GeoServicesWhereClause
             ? new GeoServicesWhereTranslation { IsSuccess = true, SqlFilter = translationResult.SqlFilter }
             : GeoServicesWhereTranslation.Failure(translationResult.ErrorMessage ?? "Invalid filter parameter.");
     }
+
+    // The parser already refuses every other non-boolean expression, but it cannot know a field's type.
+    private static bool IsBareNonBooleanField(FilterExpression expression, MetadataV2Object callerResource)
+        => expression switch
+        {
+            UnaryExpression { Operator: UnaryOperator.Not } negation => IsBareNonBooleanField(negation.Operand, callerResource),
+            PropertyReference field => callerResource.FindVisibleSchemaField(field.PropertyName)?.Type != MetadataV2FieldType.Boolean,
+            _ => false
+        };
 }
 
 internal readonly record struct GeoServicesWhereTranslation

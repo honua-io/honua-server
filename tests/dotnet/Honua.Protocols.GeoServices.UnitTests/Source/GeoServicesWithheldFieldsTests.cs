@@ -14,6 +14,7 @@ using Honua.Protocols.GeoServices.MapServer;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices;
 
@@ -151,19 +152,54 @@ public sealed class GeoServicesWithheldFieldsTests
         result.SqlFilter.Should().NotBeNull();
     }
 
-    [UnitTest]
-    public void TranslateCallerWhere_NonBooleanExpression_ReturnsBadRequest()
+    [UnitTheory]
+    [InlineData("name LIKE '%50!%%' ESCAPE '!'")]
+    [InlineData("name NOT LIKE '%50!%%' ESCAPE '!'")]
+    [InlineData("STARTSWITH(name, 'A')")]
+    [InlineData("NOT CONTAINS(name, 'A')")]
+    [InlineData("is_active")]
+    [InlineData("NOT is_active")]
+    [InlineData("status = 1")]
+    public void TranslateCallerWhere_BooleanPredicate_IsTranslated(string where)
     {
-        using var services = new ServiceCollection()
-            .AddSingleton<IFilterExpressionService>(new NonBooleanFilterService())
-            .BuildServiceProvider();
-        var context = new DefaultHttpContext { RequestServices = services };
+        var (sqlFilter, error) = TranslateWithGeoServicesParser(where);
 
-        var (sqlFilter, error) = FeatureServerEndpoints.TranslateCallerWhere(context, Resource, "status");
+        error.Should().BeNull();
+        sqlFilter.Should().NotBeNull();
+    }
+
+    [UnitTheory]
+    [InlineData("status")]
+    [InlineData("NOT status")]
+    [InlineData("UPPER(name)")]
+    [InlineData("status + 1")]
+    public void TranslateCallerWhere_NonBooleanExpression_ReturnsBadRequest(string where)
+    {
+        var (sqlFilter, error) = TranslateWithGeoServicesParser(where);
 
         sqlFilter.Should().BeNull();
         error.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+    }
+
+    private static (SqlFragment? SqlFilter, IResult? Error) TranslateWithGeoServicesParser(string where)
+    {
+        var translator = Substitute.For<IFilterExpressionTranslator>();
+        translator.Translate(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>()).Returns(new SqlFragment("1 = 1", []));
+        using var services = new ServiceCollection()
+            .AddSingleton<IFilterExpressionService>(new FilterExpressionService(translator))
+            .BuildServiceProvider();
+        var resource = Resource with
+        {
+            SchemaFields =
+            [
+                .. Resource.SchemaFields,
+                new() { Name = "name", Type = MetadataV2FieldType.String },
+                new() { Name = "is_active", Type = MetadataV2FieldType.Boolean },
+            ]
+        };
+
+        return FeatureServerEndpoints.TranslateCallerWhere(new DefaultHttpContext { RequestServices = services }, resource, where);
     }
 
     [UnitTest]
@@ -346,20 +382,6 @@ public sealed class GeoServicesWithheldFieldsTests
 
             return FilterTranslationResult.Success(expression, new SqlFragment("1 = 1", []));
         }
-    }
-
-    private sealed class NonBooleanFilterService : IFilterExpressionService
-    {
-        public FilterParseResult Parse(FilterLanguage language, string? filter)
-            => FilterParseResult.Success(new PropertyReference(filter ?? "status"));
-
-        public FilterParseResult ParseAndNormalize(FilterLanguage language, string? filter, MetadataV2Object resource)
-            => Parse(language, filter);
-
-        public FilterExpression Normalize(FilterExpression expression, MetadataV2Object resource) => expression;
-
-        public FilterTranslationResult Translate(FilterExpression? expression, MetadataV2Object resource)
-            => FilterTranslationResult.Success(expression, new SqlFragment("1 = 1", []));
     }
 
     private sealed class NullExpressionFilterService : IFilterExpressionService
