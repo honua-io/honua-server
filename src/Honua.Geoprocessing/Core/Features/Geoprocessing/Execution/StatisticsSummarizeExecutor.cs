@@ -31,7 +31,7 @@ internal sealed class StatisticsSummarizeExecutor(
         var stats = StatisticsSupport.ParseStatistics(inputs.GetOrDefault("statistics", string.Empty));
         var nonCountStats = stats.Where(static spec => spec.Kind != StatisticsSupport.StatKind.Count).ToList();
         StatisticsSupport.EnsureNoDuplicateOutputNames(nonCountStats, "statistics", "field:statistic");
-        StatisticsSupport.EnsureNoOutputCollisions(nonCountStats, [.. caseFields, "FREQUENCY"]);
+        StatisticsSupport.EnsureNoOutputCollisions(nonCountStats, [.. caseFields, "FREQUENCY"], ("statistics", "field:statistic"));
         var numericFields = NumericFields(stats);
 
         // Preserve first-seen group order for stable output.
