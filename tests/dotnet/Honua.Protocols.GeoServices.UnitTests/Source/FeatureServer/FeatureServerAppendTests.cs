@@ -199,6 +199,20 @@ public sealed class FeatureServerAppendTests
     }
 
     [UnitTest]
+    public async Task ResolveAppendUpsertMatches_RowAddedBetweenTheTwoLookups_IsMatched()
+    {
+        var stored = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("gid", 7L).Add("code", "a"));
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(4, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(QueryResult<Feature>.Create(0, []), QueryResult<Feature>.Create(1, [stored]));
+
+        var (matches, error) = await ResolveKeyAsync(reader, rowSecurity: null);
+
+        error.Should().BeNull();
+        matches!["a"].Should().Be(7L);
+    }
+
+    [UnitTest]
     public async Task ResolveAppendUpsertMatches_ResourceFilterAndRowSecurity_BothLimitTheSecondLookup()
     {
         var limits = new List<SqlFragment?>();
@@ -234,7 +248,7 @@ public sealed class FeatureServerAppendTests
             Arg.Any<FilterLanguage>(), Arg.Any<string?>(), Arg.Is<MetadataV2Object>(resource => ReferenceEquals(resource, unmasked)));
     }
 
-    private static async Task<(Dictionary<string, long>? Matches, string? Error)> ResolveKeyOutsideTheViewAsync(SqlFragment? rowSecurity)
+    private static async Task<(IReadOnlyDictionary<string, long>? Matches, string? Error)> ResolveKeyOutsideTheViewAsync(SqlFragment? rowSecurity)
     {
         var stored = Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("gid", 7L).Add("code", "a"));
         var reader = Substitute.For<IFeatureReader>();
@@ -242,6 +256,13 @@ public sealed class FeatureServerAppendTests
             .Returns(call => call.Arg<FeatureQuery>().EnforcedSqlFilter is { Sql: "1 = 1" }
                 ? QueryResult<Feature>.Create(1, [stored])
                 : QueryResult<Feature>.Create(0, []));
+
+        return await ResolveKeyAsync(reader, rowSecurity);
+    }
+
+    private static async Task<(IReadOnlyDictionary<string, long>? Matches, string? Error)> ResolveKeyAsync(
+        IFeatureReader reader, SqlFragment? rowSecurity)
+    {
         var filters = Substitute.For<IFilterExpressionService>();
         filters.Translate(Arg.Any<FilterExpression?>(), Arg.Any<MetadataV2Object>())
             .Returns(FilterTranslationResult.Success(null, new SqlFragment("code = @p", new object?[] { "a" })));
@@ -250,7 +271,7 @@ public sealed class FeatureServerAppendTests
         await using var services = new ServiceCollection()
             .AddSingleton(reader).AddSingleton(filters).AddSingleton(security).BuildServiceProvider();
 
-        return await FeatureServerEndpoints.ResolveAppendUpsertMatchesAsync(
+        var (found, error) = await FeatureServerEndpoints.ResolveAppendUpsertMatchesAsync(
             new DefaultHttpContext { RequestServices = services },
             new FeatureServerEndpoints.AppendUpsertTarget(MatchResource(), 4, null)
             {
@@ -259,6 +280,7 @@ public sealed class FeatureServerAppendTests
                 UnmaskedResource = MatchResource(),
             },
             CancellationToken.None);
+        return (found?.ObjectIdByKey, error);
     }
 
     [UnitTest]

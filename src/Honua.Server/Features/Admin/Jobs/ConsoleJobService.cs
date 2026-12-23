@@ -429,6 +429,7 @@ internal sealed partial class ConsoleJobService(
         }
 
         await EnsureExportNotUnpublishedAsync(job, cancellationToken).ConfigureAwait(false);
+        await EnsureImportRetryAllowedAsync(job, cancellationToken).ConfigureAwait(false);
 
         var policy = job.RetryPolicy ?? JobRetryPolicy.Default;
         var policyDisabledReason = ResolveRetryPolicyDisabledReason(policy, job.AttemptCount);

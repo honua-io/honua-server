@@ -13,6 +13,7 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 
@@ -114,6 +115,108 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
         (await CountStoredAsync("source-renamed")).Should().Be(0);
     }
 
+    [IntegrationTheory]
+    [InlineData("true")]
+    [InlineData("false")]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_TwoUpsertsOfOneNewKeyAtOnce_AddItOnceAndUpdateIt(string rollbackOnFailure)
+    {
+        var key = "upsert-race-" + rollbackOnFailure;
+
+        await using (var heldInserts = await HeldTransaction.HoldInsertsAsync(_fixture, "features"))
+        {
+            var appends = Enumerable.Range(0, 2)
+                .Select(_ => PostUpsertAsync(new UpsertOptions("name", rollbackOnFailure), WithPoint(key)))
+                .ToArray();
+            await heldInserts.ReleaseOnceBothWaitAsync();
+
+            foreach (var body in await Task.WhenAll(appends))
+            {
+                AssertApplied(body);
+            }
+        }
+
+        (await CountStoredAsync(key)).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertWhileAnotherServerAddsTheKey_WaitsForItAndUpdatesThatRow()
+    {
+        const string key = "upsert-other-server";
+        var upsertLock = await ReadUpsertLockAsync();
+        await using var otherServer = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var otherUpsert = await otherServer.BeginTransactionAsync();
+        await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock($1)", otherServer, otherUpsert))
+        {
+            command.Parameters.AddWithValue(upsertLock);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var append = PostUpsertAsync(WithPoint(key));
+        await append.Awaiting(static task => task.WaitAsync(TimeSpan.FromSeconds(2)))
+            .Should().ThrowAsync<TimeoutException>("the other server has not finished");
+        await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, key);
+        await otherUpsert.CommitAsync();
+
+        AssertApplied(await append);
+        (await CountStoredAsync(key)).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_UpsertOfARowRenamedMeanwhile_KeepsTheNewName()
+    {
+        var objectId = await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, "upsert-old-name");
+
+        await using (var rename = await HeldTransaction.BeginAsync(
+            _fixture,
+            "UPDATE features SET attributes = attributes || jsonb_build_object('name', 'upsert-new-name') WHERE objectid = $1",
+            objectId))
+        {
+            var append = PostUpsertAsync(WithPoint("upsert-old-name"), WithPoint("upsert-beside-rename"));
+            await rename.CommitOnceARequestWaitsAsync();
+            AssertApplied(await append);
+        }
+
+        (await _fixture.ReadStoredFeatureNameAsync(WebAppFixture.TestLayerId, objectId)).Should().Be("upsert-new-name");
+        (await CountStoredAsync("upsert-old-name")).Should().Be(1, "no row had this key any more, so it was added");
+        (await CountStoredAsync("upsert-beside-rename")).Should().Be(1);
+    }
+
+    private async Task<long> ReadUpsertLockAsync()
+    {
+        await using var heldInserts = await HeldTransaction.HoldInsertsAsync(_fixture, "features");
+        var append = PostUpsertAsync(WithPoint("upsert-lock-probe"));
+        var upsertLock = await heldInserts.ReadAdvisoryLockOfTheWaiterAsync();
+        await heldInserts.ReleaseOnceBothWaitAsync();
+        AssertApplied(await append);
+        return upsertLock;
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Append)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/append")]
+    public async Task Append_ManyUpsertsOfTheSameNewKeysAtOnce_AddEachKeyOnce()
+    {
+        string[] keys = ["upsert-many-a", "upsert-many-b", "upsert-many-c"];
+
+        var bodies = await Task.WhenAll(Enumerable.Range(0, 6)
+            .Select(_ => PostUpsertAsync([.. keys.Select(WithPoint)])));
+
+        foreach (var body in bodies)
+        {
+            AssertApplied(body);
+        }
+        foreach (var key in keys)
+        {
+            (await CountStoredAsync(key)).Should().Be(1, key);
+        }
+    }
+
     private static void AssertApplied(string body)
     {
         using var document = JsonDocument.Parse(body);
@@ -162,14 +265,19 @@ public sealed class FeatureServerAppendUpsertTests : IAsyncLifetime
 
     private Task<string> PostUpsertAsync(params object[] features) => PostUpsertOnAsync("name", features);
 
-    private async Task<string> PostUpsertOnAsync(string matchingField, params object[] features)
+    private Task<string> PostUpsertOnAsync(string matchingField, params object[] features)
+        => PostUpsertAsync(new UpsertOptions(matchingField, "false"), features);
+
+    private sealed record UpsertOptions(string MatchingField, string RollbackOnFailure);
+
+    private async Task<string> PostUpsertAsync(UpsertOptions options, params object[] features)
     {
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["edits"] = JsonSerializer.Serialize(features),
             ["upsert"] = "true",
-            ["upsertMatchingField"] = matchingField,
-            ["rollbackOnFailure"] = "false",
+            ["upsertMatchingField"] = options.MatchingField,
+            ["rollbackOnFailure"] = options.RollbackOnFailure,
             ["f"] = "json",
         });
         using var response = await _fixture.Client.PostAsync(AppendPath, form);
