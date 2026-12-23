@@ -119,7 +119,8 @@ public sealed class PublishedLayerScopeMatrixTests(PublishedLayerScopeMatrixFixt
 
         var listing = await PublishedLayerScopeMatrixFixture.ReadBodyAsync(await client.GetAsync($"/wfs?service=WFS&{request}"));
 
-        listing.Should().Contain($"{WebAppFixture.TestServiceId}:Test_Layer")
+        // A schema refers to the types of another namespace by their DescribeFeatureType address.
+        Uri.UnescapeDataString(listing).Should().Contain($"{WebAppFixture.TestServiceId}:Test_Layer")
             .And.Contain($"{PublishedLayerScopeMatrixFixture.FilteredService}:Test_Layer");
     }
 
