@@ -51,21 +51,10 @@ class PostDeploymentVerificationTests(unittest.TestCase):
                     self.assertIn(expected, combined)
 
 
-class RestoreDotnetScriptTests(unittest.TestCase):
-    def test_uses_private_temp_config_and_cleans_up(self) -> None:
-        script = ROOT / "scripts/docker/restore-dotnet-with-github-packages.sh"
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp) / "work"
-            work.mkdir()
-            (work / "NuGet.config").write_text("<configuration/>\n", encoding="utf-8")
-            temp_root = Path(tmp) / "tmp"
-            temp_root.mkdir()
-            record = Path(tmp) / "recorded.txt"
-            fake_bin = Path(tmp) / "bin"
-            fake_bin.mkdir()
-            _write_executable(
-                fake_bin / "dotnet",
-                f"""#!/bin/sh
+def _write_fake_dotnet(fake_bin: Path, record: Path) -> None:
+    _write_executable(
+        fake_bin / "dotnet",
+        f"""#!/bin/sh
 cfg=""
 prev=""
 for arg in "$@"; do
@@ -84,7 +73,22 @@ with open(record, "a", encoding="utf-8") as handle:
 PY
 exit 0
 """,
-            )
+    )
+
+
+class RestoreDotnetScriptTests(unittest.TestCase):
+    def test_uses_private_temp_config_and_cleans_up(self) -> None:
+        script = ROOT / "scripts/docker/restore-dotnet-with-github-packages.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            (work / "NuGet.config").write_text("<configuration/>\n", encoding="utf-8")
+            temp_root = Path(tmp) / "tmp"
+            temp_root.mkdir()
+            record = Path(tmp) / "recorded.txt"
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir()
+            _write_fake_dotnet(fake_bin, record)
             proc = subprocess.run(
                 ["sh", str(script), "dummy.csproj"],
                 cwd=work,
