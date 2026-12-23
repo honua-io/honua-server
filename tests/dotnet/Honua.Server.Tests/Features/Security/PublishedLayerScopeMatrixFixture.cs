@@ -32,7 +32,7 @@ public sealed class PublishedLayerScopeMatrixFixture : IAsyncLifetime
     public const string HiddenRow = "scope-hidden";
     public const string FilteredService = "filtered-view";
     public const int FilteredIndex = 41;
-    private const string FilteredSuffix = "-filtered";
+    public const string FilteredSuffix = "-filtered";
 
     public WebAppFixture App { get; } = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).WithTestAuthorization();
 

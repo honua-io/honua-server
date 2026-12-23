@@ -99,6 +99,11 @@ internal sealed class JobInputLayerBinder(
         CancellationToken cancellationToken)
     {
         var layers = await ResolveGrantedLayersAsync(input, submission, cancellationToken).ConfigureAwait(false);
+        if (submission.Security.InputLayers is { } approved && input.NamedLayers.Except(approved).Any())
+        {
+            throw ApprovedLayerReplaced();
+        }
+
         return layers.Count > 0 || submission.Security.InputLayers is not null
             ? submission.Security with { InputLayers = layers }
             : submission.Security;
@@ -135,17 +140,20 @@ internal sealed class JobInputLayerBinder(
             :
             [
                 .. input.NamedLayers,
-                .. await ResolveUnnamedAsync(new LayerReader(snapshot, submission.Principal), (unnamed, numbered), cancellationToken).ConfigureAwait(false),
+                .. await ResolveUnnamedAsync(
+                    new LayerReader(snapshot, submission.Principal),
+                    new UnnamedInputs(unnamed, numbered, new JobSecurityScopeState(submission.Security)),
+                    cancellationToken).ConfigureAwait(false),
             ];
     }
 
     private async Task<List<JobInputLayer>> ResolveUnnamedAsync(
         LayerReader reader,
-        (int[] Unnamed, HashSet<int> Numbered) inputs,
+        UnnamedInputs inputs,
         CancellationToken cancellationToken)
     {
         var layers = new List<JobInputLayer>();
-        foreach (var storageLayerId in inputs.Unnamed)
+        foreach (var storageLayerId in inputs.StorageLayerIds)
         {
             if (reader.Snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is not { } resource)
             {
@@ -153,6 +161,14 @@ internal sealed class JobInputLayerBinder(
             }
 
             var readable = await ReadableViewsAsync(reader, resource, cancellationToken).ConfigureAwait(false);
+            if (inputs.Submitter.InputLayerFor(storageLayerId) is { } approvedId)
+            {
+                layers.Add(readable.SelectMany(static view => view).Any(layer => string.Equals(layer.Metadata.Id, approvedId, StringComparison.Ordinal))
+                    ? new JobInputLayer(storageLayerId, approvedId)
+                    : throw ApprovedLayerReplaced());
+                continue;
+            }
+
             if (readable.Count > 1 && inputs.Numbered.Contains(storageLayerId))
             {
                 throw LayerNotNamed(resource);
@@ -208,6 +224,10 @@ internal sealed class JobInputLayerBinder(
             : throw new GeoprocessingValidationException(
                 $"The enrichment dataset '{resource.Metadata.Id}' is published as layers with different filters, and no single one of them is primary.");
     }
+
+    // A proposal is approved for the rows of the layer recorded when it was submitted, and never runs on those of another one.
+    private static GeoprocessingValidationException ApprovedLayerReplaced()
+        => new("A layer this job was submitted for is no longer published, or you may no longer read it. Check the inputs and submit it again.");
 
     private static GeoprocessingValidationException LayerNotNamed(MetadataV2Object resource)
         => new($"Dataset '{resource.Metadata.Id}' is published as layers with different filters, and this job does not say which "
@@ -365,6 +385,8 @@ internal sealed class JobInputLayerBinder(
             OperatorOperation.Read,
             AuthorizationDenialReason.InsufficientGrant);
     }
+
+    private sealed record UnnamedInputs(int[] StorageLayerIds, HashSet<int> Numbered, JobSecurityScopeState Submitter);
 
     private sealed record LayerReader(MetadataV2GraphSnapshot Snapshot, ClaimsPrincipal Principal);
 

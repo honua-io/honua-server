@@ -257,6 +257,81 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
     }
 
     [IntegrationTheory]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    [InlineData(DatasetNumber)]
+    [InlineData(FilteredLayer)]
+    public async Task ResumeApprovedJob_RecordedLayerIsReplaced_IsRefused(string layer)
+    {
+        var previous = fixture.WithdrawUnfilteredLayer();
+        try
+        {
+            fixture.ShowLayersToBackgroundWork();
+            var proposal = ProposalFor(await SubmitAsync(layer, "analyst"), layer);
+            await CreateJobService().ResumeApprovedJobAsync(proposal);
+            fixture.App.MutateV2Graph(_ => previous);
+            _ = fixture.WithdrawFilteredLayer();
+            if (layer == FilteredLayer)
+            {
+                MoveUnfilteredLayerToTheNameOfTheFilteredOne();
+            }
+
+            fixture.ShowLayersToBackgroundWork();
+
+            var resume = () => CreateJobService().ResumeApprovedJobAsync(proposal);
+
+            (await resume.Should().ThrowAsync<GeoprocessingValidationException>())
+                .Which.Message.Should().Contain("submit it again");
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /ogc/processes/processes/{processId}/execution")]
+    public async Task ResumeApprovedJob_AnotherLayerWasPublishedSince_ReadsTheRecordedLayer()
+    {
+        var previous = fixture.WithdrawUnfilteredLayer();
+        try
+        {
+            fixture.ShowLayersToBackgroundWork();
+            var proposal = ProposalFor(await SubmitAsync(DatasetNumber, "analyst"), DatasetNumber);
+            fixture.App.MutateV2Graph(_ => previous);
+            fixture.ShowLayersToBackgroundWork();
+
+            var names = await RunAsync(await CreateJobService().ResumeApprovedJobAsync(proposal));
+
+            names.Should().Equal(PublishedLayerScopeMatrixFixture.ShownRow);
+        }
+        finally
+        {
+            fixture.App.MutateV2Graph(_ => previous);
+        }
+    }
+
+    private static GeoprocessExecutionPayload ProposalFor(ExecutionJobRecord submitted, string layer) => new()
+    {
+        Plan = PlanOf(SourceProcess, SourceInputs(layer)),
+        RequestedBy = "submitter",
+        SubmitterSecurityContext = submitted.Audit.SubmitterSecurityContext,
+    };
+
+    private void MoveUnfilteredLayerToTheNameOfTheFilteredOne()
+        => fixture.App.MutateV2Graph(static graph =>
+        {
+            var named = graph.Publications.First(static layer =>
+                layer.LayerIndex == PublishedLayerScopeMatrixFixture.FilteredIndex
+                && layer.Metadata.Id == "pub-layer-0" + PublishedLayerScopeMatrixFixture.FilteredSuffix);
+            return graph with
+            {
+                Publications = [.. graph.Publications.Select(layer => layer.Metadata.Id == "pub-layer-0"
+                    ? layer with { ServiceId = named.ServiceId, LayerIndex = named.LayerIndex }
+                    : layer)],
+            };
+        });
+
+    [IntegrationTheory]
     [Endpoint("POST /mcp tools/call honua_publish_result")]
     [InlineData(FilteredLayer, "analyst")]
     [InlineData(FilteredLayer, "admin")]
@@ -313,27 +388,29 @@ public sealed class PublishedLayerJobInputTests(PublishedLayerScopeMatrixFixture
             "Test"));
 
     private Task<ExecutionJobRecord> SubmitAsync(string layer, string role)
-        => SubmitAsync(role, SourceProcess, new Dictionary<string, string> { ["layerId"] = layer, ["targetSrid"] = "3857" });
+        => SubmitAsync(role, SourceProcess, SourceInputs(layer));
+
+    private static Dictionary<string, string> SourceInputs(string layer)
+        => new() { ["layerId"] = layer, ["targetSrid"] = "3857" };
 
     private async Task<ExecutionJobRecord> SubmitAsync(string role, string processId, Dictionary<string, string> inputs)
+        => await CreateJobService().SubmitJobAsync(PlanOf(processId, inputs), null, Submitter(role));
+
+    private static AnalysisPlan PlanOf(string processId, Dictionary<string, string> inputs) => new()
     {
-        var plan = new AnalysisPlan
-        {
-            PlanId = "layer-input",
-            IntentId = "layer-input",
-            Steps =
-            [
-                new AnalysisPlanStep
-                {
-                    StepId = "read",
-                    Kind = AnalysisPlanStepKind.Geoprocess,
-                    ProcessId = processId,
-                    Inputs = inputs,
-                },
-            ],
-        };
-        return await CreateJobService().SubmitJobAsync(plan, null, Submitter(role));
-    }
+        PlanId = "layer-input",
+        IntentId = "layer-input",
+        Steps =
+        [
+            new AnalysisPlanStep
+            {
+                StepId = "read",
+                Kind = AnalysisPlanStepKind.Geoprocess,
+                ProcessId = processId,
+                Inputs = inputs,
+            },
+        ],
+    };
 
     private GeoprocessingJobService CreateJobService()
     {
