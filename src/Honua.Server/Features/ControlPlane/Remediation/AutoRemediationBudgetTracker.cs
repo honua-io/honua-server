@@ -63,16 +63,21 @@ internal sealed class AutoRemediationBudgetTracker
             : null;
     }
 
-    private int RecordCompletion(AutoRemediationBudgetRequest request, bool markSnapshotCompleted)
+    private int RecordSuccess(AutoRemediationBudgetRequest request)
     {
         lock (_gate)
         {
             Prune(request);
-            if (markSnapshotCompleted)
-            {
-                TrackCompletedSnapshot(request.SnapshotKey, request.Now);
-            }
+            TrackCompletedSnapshot(request.SnapshotKey, request.Now);
+            return RecordAttemptUnlocked(request);
+        }
+    }
 
+    private int RecordFailure(AutoRemediationBudgetRequest request)
+    {
+        lock (_gate)
+        {
+            Prune(request);
             return RecordAttemptUnlocked(request);
         }
     }
@@ -163,14 +168,14 @@ internal sealed class AutoRemediationBudgetTracker
 
         public int RecordSuccess()
         {
-            var attempt = tracker.RecordCompletion(request, markSnapshotCompleted: true);
+            var attempt = tracker.RecordSuccess(request);
             Dispose();
             return attempt;
         }
 
         public int RecordFailure()
         {
-            var attempt = tracker.RecordCompletion(request, markSnapshotCompleted: false);
+            var attempt = tracker.RecordFailure(request);
             Dispose();
             return attempt;
         }
