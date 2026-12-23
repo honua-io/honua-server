@@ -126,4 +126,30 @@ public sealed class InMemoryRoleStoreTests
                 ("*", "*", "metadata"),
             });
     }
+
+    [UnitTest]
+    public async Task UpdateRoleDescriptionAsync_PreservesPermissionsAndReturnsNullWhenMissing()
+    {
+        var store = new InMemoryRoleStore();
+        var created = await store.CreateRoleAsync(new RoleDefinition
+        {
+            Name = "concurrent-role",
+            Description = "Initial",
+            Permissions = [new PermissionGrant { Service = "roads", Layer = "*", Operation = "edit" }],
+        });
+        await store.SetPermissionsAsync(created.RoleId, []);
+
+        var updated = await store.UpdateRoleDescriptionAsync(created.RoleId, "Updated");
+
+        updated.Should().NotBeNull();
+        updated!.Description.Should().Be("Updated");
+        updated.Permissions.Should().BeEmpty();
+        (await store.GetPermissionsAsync(created.RoleId)).Should().BeEmpty();
+
+        var kept = await store.UpdateRoleDescriptionAsync(created.RoleId, description: null);
+        kept!.Description.Should().Be("Updated");
+
+        (await store.DeleteRoleAsync(created.RoleId)).Should().BeTrue();
+        (await store.UpdateRoleDescriptionAsync(created.RoleId, "After delete")).Should().BeNull();
+    }
 }

@@ -369,9 +369,9 @@ internal sealed class OpsHealthSnapshotService : IOpsHealthSnapshotService
             .ThenBy(bucket => bucket.Backend, StringComparer.Ordinal)
             .ToList();
 
-        var recentFailures = await OpsFindingsService
+        var recentFailures = (await OpsFindingsService
             .QueryRecentFailedJobsAsync(_jobStore, generatedAt, cancellationToken)
-            .ConfigureAwait(false);
+            .ConfigureAwait(false)).Jobs;
         var failedByKind = recentFailures
             .GroupBy(static job => job.Spec.Kind.ToString(), StringComparer.Ordinal)
             .OrderBy(static group => group.Key, StringComparer.Ordinal)

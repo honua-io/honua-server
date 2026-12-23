@@ -6,7 +6,6 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Reporting;
 using Honua.Core.Features.Reporting.Services;
 using Honua.Core.Features.Reporting.Templates;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Reporting;
@@ -196,14 +195,11 @@ internal static class ReportingFixtures
             new GeneralizationDissolveReportTemplate()
         };
         var registry = new AnalysisReportTemplateRegistry(templates);
-        var deterministic = new DeterministicNarrativeProvider();
         var options = Options.Create(new ReportingConfiguration());
         return new AnalysisReportBuilder(
             registry,
-            deterministic,
             options,
-            new FixedTimeProvider(GeneratedAt),
-            NullLogger<AnalysisReportBuilder>.Instance);
+            new FixedTimeProvider(GeneratedAt));
     }
 
     private sealed class FixedTimeProvider : TimeProvider

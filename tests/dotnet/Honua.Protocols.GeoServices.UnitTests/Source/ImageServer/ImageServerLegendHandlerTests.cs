@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
@@ -110,6 +111,35 @@ public class ImageServerLegendHandlerTests
             entry.ContentType.Should().Be("image/png");
             entry.Width.Should().Be(20);
             entry.Height.Should().Be(20);
+        }
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task GetLegendAsync_WithoutColormap_UsesMonotonicGrayscaleRamp()
+    {
+        SetupSuccessfulLegend(min: 0, max: 100);
+
+        var context = CreateImageServerContext();
+        var result = await _handler.GetLegendAsync(context, 1, CancellationToken.None);
+
+        var jsonResult = result.Should().BeOfType<JsonHttpResult<LegendResponse>>().Which;
+        var legend = jsonResult.Value!.Layers[0].Legend;
+        legend.Should().HaveCount(5);
+
+        byte previousLuminance = 0;
+        for (var i = 0; i < legend.Length; i++)
+        {
+            using var bitmap = SKBitmap.Decode(Convert.FromBase64String(legend[i].ImageData));
+            var center = bitmap.GetPixel(bitmap.Width / 2, bitmap.Height / 2);
+            center.Red.Should().Be(center.Green);
+            center.Green.Should().Be(center.Blue);
+            if (i > 0)
+            {
+                center.Red.Should().BeGreaterThan(previousLuminance);
+            }
+
+            previousLuminance = center.Red;
         }
     }
 

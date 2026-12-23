@@ -30,11 +30,11 @@ internal sealed partial class PostgresAttachmentUploadSessionStore : IAttachment
     {
         await using var connectionOwner = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var connection = connectionOwner.RequireNpgsqlConnection();
-        var stored = await ReadSessionAsync(new SessionDatabase(connection, null, cancellationToken), key, "").ConfigureAwait(false);
+        var stored = await ReadSessionAsync(new PostgresCommandContext(connection, null, cancellationToken), key, "").ConfigureAwait(false);
         return stored.Session;
     }
 
-    private async Task<StoredSession> ReadSessionAsync(SessionDatabase database, AttachmentUploadSessionKey key, string locking)
+    private async Task<StoredSession> ReadSessionAsync(PostgresCommandContext database, AttachmentUploadSessionKey key, string locking)
     {
         await using var command = database.Command($"""
             SELECT session_id, owner_id, service_id, layer_id, feature_id, operation,
@@ -102,9 +102,4 @@ internal sealed partial class PostgresAttachmentUploadSessionStore : IAttachment
     private static AttachmentUploadException Failure(AttachmentUploadFailure failure, string message) => new(failure, message);
 
     private sealed record StoredSession(AttachmentUploadSession Session, byte[] RequestSha256);
-
-    private readonly record struct SessionDatabase(NpgsqlConnection Connection, NpgsqlTransaction? Transaction, CancellationToken CancellationToken)
-    {
-        public NpgsqlCommand Command(string sql) => new(sql, Connection, Transaction);
-    }
 }

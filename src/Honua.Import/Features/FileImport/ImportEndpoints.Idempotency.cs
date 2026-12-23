@@ -23,10 +23,10 @@ internal static partial class ImportEndpoints
                 ComputeFingerprint = () => ImportRequestFingerprint.ComputeAsync(
                     new ImportFingerprintSource { FilePath = request.File.LocalFilePath, Options = DescribeImportOptions(request) },
                     cancellationToken),
-                Execute = () =>
+                Execute = requestId =>
                 {
                     importStarted = true;
-                    return ExecuteStagedImportAsync(context, request, cancellationToken);
+                    return ExecuteStagedImportAsync(context, request with { AppendOnceId = requestId }, cancellationToken);
                 },
             }, cancellationToken).ConfigureAwait(false);
         }
@@ -52,7 +52,7 @@ internal static partial class ImportEndpoints
         {
             Operation = "upload-object",
             ComputeFingerprint = () => ImportRequestFingerprint.OfJsonBodyAsync(context),
-            Execute = () => HandleImportFileFromObjectStore(context),
+            Execute = requestId => HandleImportFileFromObjectStore(context, requestId),
         }, context.RequestAborted).ConfigureAwait(false);
     }
 

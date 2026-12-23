@@ -68,16 +68,6 @@ internal static class ConfigurationOptionsValidator
                 {
                     errors.Add("OidcAuthentication:AzureAd:Instance is required when Azure AD authentication is enabled");
                 }
-
-                // Validate token validation settings
-                if (oidcOptions.TokenValidation.ValidateIssuer && oidcOptions.TokenValidation.ValidIssuers.Length == 0)
-                {
-                    errors.Add("OidcAuthentication:TokenValidation:ValidIssuers cannot be empty when issuer validation is enabled");
-                }
-                if (oidcOptions.TokenValidation.ValidateAudience && oidcOptions.TokenValidation.ValidAudiences.Length == 0)
-                {
-                    errors.Add("OidcAuthentication:TokenValidation:ValidAudiences cannot be empty when audience validation is enabled");
-                }
             }
 
             // Validate Google provider if enabled

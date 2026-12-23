@@ -132,6 +132,29 @@ jobs:
           ignore-unfixed: true
           exit-code: ${{ github.event_name == 'workflow_dispatch' && inputs.push_ecr && '1' || '0' }}
 
+      - name: Export scanned image archive for promotion
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.push_ecr }}
+        env:
+          LOCAL_IMAGE_TAG: ${{ env.LOCAL_IMAGE_TAG }}
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect "${LOCAL_IMAGE_TAG}" --format '{{.Id}}')"
+          docker save "${LOCAL_IMAGE_TAG}" -o "${RUNNER_TEMP}/worker-nvidia-geoai-image.tar"
+          (cd "${RUNNER_TEMP}" && sha256sum worker-nvidia-geoai-image.tar > worker-nvidia-geoai-image.tar.sha256)
+          printf '%s\n' "${image_id}" > "${RUNNER_TEMP}/worker-nvidia-geoai-image.id"
+
+      - name: Upload scanned image archive for promotion
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.push_ecr }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-nvidia-geoai-image
+          path: |
+            ${{ runner.temp }}/worker-nvidia-geoai-image.tar
+            ${{ runner.temp }}/worker-nvidia-geoai-image.tar.sha256
+            ${{ runner.temp }}/worker-nvidia-geoai-image.id
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Upload SBOM and Trivy artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -171,8 +194,25 @@ jobs:
         with:
           name: worker-nvidia-geoai-supply-chain
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Download scanned image archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worker-nvidia-geoai-image
+          path: ${{ runner.temp }}/scanned-image
+
+      - name: Load and verify scanned image archive
+        env:
+          LOCAL_IMAGE_TAG: honua-worker-nvidia-geoai:ci-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          (cd "${RUNNER_TEMP}/scanned-image" && sha256sum -c worker-nvidia-geoai-image.tar.sha256)
+          docker load -i "${RUNNER_TEMP}/scanned-image/worker-nvidia-geoai-image.tar"
+          expected_id="$(cat "${RUNNER_TEMP}/scanned-image/worker-nvidia-geoai-image.id")"
+          actual_id="$(docker image inspect "${LOCAL_IMAGE_TAG}" --format '{{.Id}}')"
+          if [[ "${actual_id}" != "${expected_id}" ]]; then
+            echo "::error::Loaded image ID does not match the scanned image ID."
+            exit 1
+          fi
 
       - name: Configure AWS credentials for ECR push
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
@@ -185,16 +225,21 @@ jobs:
 
       - name: Push digest-pinned image to ECR
         id: push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: docker/worker-nvidia-geoai/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ inputs.ecr_repository }}:${{ inputs.image_tag || github.sha }}
-          build-args: |
-            NVIDIA_BASE_IMAGE_DIGEST=${{ needs.build-scan-sign.outputs.base_digest }}
+        env:
+          LOCAL_IMAGE_TAG: honua-worker-nvidia-geoai:ci-${{ github.sha }}
+          ECR_REPOSITORY: ${{ inputs.ecr_repository }}
+          IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
+        run: |
+          set -euo pipefail
+          target_ref="${ECR_REPOSITORY}:${IMAGE_TAG}"
+          docker tag "${LOCAL_IMAGE_TAG}" "${target_ref}"
+          docker push "${target_ref}"
+          digest_ref="$(docker image inspect "${target_ref}" --format '{{range .RepoDigests}}{{println .}}{{end}}' | awk -v repo="${ECR_REPOSITORY}@" 'index($0, repo) == 1 { print; exit }')"
+          if [[ ! "${digest_ref}" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not resolve pushed ECR digest for ${target_ref}."
+            exit 1
+          fi
+          echo "digest=${digest_ref##*@}" >> "$GITHUB_OUTPUT"
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

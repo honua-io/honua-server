@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.Ogc.Classic.Wcs20;
@@ -105,6 +106,39 @@ public sealed class Wcs20ScalingAndSubsetTests
 
         error.ExceptionCode.Should().Be(Wcs20Utilities.ExceptionCodes.InvalidSubsetting);
     }
+
+    [UnitTest]
+    public void SelectAdditionalDimensionAxes_NewestFirstListing_PrefersLowestRegistrationId()
+    {
+        var newest = NewZarrRegistration(id: 20, axisName: "pressure");
+        var oldest = NewZarrRegistration(id: 10, axisName: "elevation");
+
+        var axes = Wcs20Handler.SelectAdditionalDimensionAxes([newest, oldest]);
+
+        axes.Should().ContainSingle(axis => axis.Name == "elevation");
+    }
+
+    private static ZarrRegistration NewZarrRegistration(long id, string axisName)
+        => new()
+        {
+            Id = id,
+            LayerId = 42,
+            Name = $"store-{id}",
+            Provider = CloudStorageProvider.AwsS3,
+            Bucket = "test-bucket",
+            RootPath = $"store-{id}.zarr",
+            CreatedAt = DateTimeOffset.UtcNow,
+            Metadata = new ZarrStoreMetadata(
+                ZarrFormat: ZarrFormatVersion.V2,
+                Srid: 4326,
+                Extent: new RasterExtent { XMin = -180, YMin = -90, XMax = 180, YMax = 90, Srid = 4326 },
+                Arrays: [],
+                PrimaryVariable: "temperature",
+                SpatialXDimension: "x",
+                SpatialYDimension: "y",
+                TemporalDimension: null,
+                Axes: [new ZarrAxis(axisName, 3, [0, 1, 2], 0, 2)])
+        };
 
     private static RasterInfo CreateRaster()
         => new()

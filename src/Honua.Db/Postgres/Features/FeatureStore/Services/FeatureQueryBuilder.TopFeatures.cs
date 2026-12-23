@@ -112,6 +112,44 @@ internal sealed partial class FeatureQueryBuilder
         }
     }
 
+    public CoreParameterizedQuery BuildTopFeaturesCountQuery(
+        int layerId,
+        FeatureQuery query,
+        CoreGeometryStorageType geometryStorageType = CoreGeometryStorageType.Geometry)
+    {
+        GuardVersionedReadSupported(query, "top-features");
+        if (!query.TopFilter.HasValue)
+        {
+            throw new ArgumentException("TopFilter must be specified for a top features query.", nameof(query));
+        }
+
+        var topFilter = query.TopFilter.Value;
+        var sql = _stringBuilderPool.Get();
+        try
+        {
+            var paramIndex = 3;
+            var parameters = new List<object> { topFilter.TopCount };
+
+            sql.Append("SELECT COALESCE(SUM(LEAST(sub.cnt, $2)), 0)::bigint FROM (SELECT COUNT(*) AS cnt FROM ");
+            sql.Append(_tableName);
+            sql.Append(CultureInfo.InvariantCulture, $" WHERE {DatabaseSchema.LayerIdColumn} = $1");
+
+            AppendWhereClause(sql, query, ref paramIndex, parameters);
+            AppendTemporalFilter(sql, query, ref paramIndex, parameters);
+            AppendSpatialFilter(sql, query, geometryStorageType, ref paramIndex, parameters);
+
+            sql.Append(" GROUP BY ");
+            AppendFieldList(sql, topFilter.GroupByFields);
+            sql.Append(") sub");
+
+            return new CoreParameterizedQuery(sql.ToString(), parameters);
+        }
+        finally
+        {
+            _stringBuilderPool.Return(sql);
+        }
+    }
+
     private static void AppendFieldList(StringBuilder sql, ImmutableArray<string> fields)
     {
         for (var i = 0; i < fields.Length; i++)

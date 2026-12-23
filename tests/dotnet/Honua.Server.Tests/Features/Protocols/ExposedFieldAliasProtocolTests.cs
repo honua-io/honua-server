@@ -131,6 +131,42 @@ public sealed class ExposedFieldAliasProtocolTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Protocol(TestProtocols.Wfs20)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    [Endpoint("GET /wfs")]
+    public async Task GetPropertyValue_AliasedNamesInValueReferenceSortAndFilter_ReturnsStoredValues()
+    {
+        var filter = Fes(
+            $"<fes:PropertyIsGreaterThan><fes:ValueReference>{ExposedPopulationName}</fes:ValueReference>" +
+            "<fes:Literal>2000</fes:Literal></fes:PropertyIsGreaterThan>");
+        var query = $"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES={TypeName}" +
+            $"&VALUEREFERENCE={ExposedPopulationName}&SORTBY={Uri.EscapeDataString($"{ExposedPopulationName} DESC")}" +
+            $"&FILTER={Uri.EscapeDataString(filter)}";
+
+        var values = await ReadXmlAsync(query);
+        using var json = await ReadJsonAsync($"{query}&OUTPUTFORMAT={Uri.EscapeDataString("application/geo+json")}");
+
+        values.Root!.Elements().Select(static member => member.Value).Should().Equal("4000", "2500");
+        json.RootElement.GetProperty("features").EnumerateArray()
+            .Select(static feature => feature.GetProperty("properties").GetProperty(ExposedPopulationName).GetInt32())
+            .Should().Equal(4000, 2500);
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Wfs20)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetPropertyValue")]
+    [Endpoint("GET /wfs")]
+    public async Task GetPropertyValue_ComputedField_ReturnsTheEvaluatedValue()
+    {
+        var values = await ReadXmlAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES={TypeName}" +
+            $"&VALUEREFERENCE={ComputedFieldName}&SORTBY={ExposedPopulationName}");
+
+        values.Root!.Elements().Select(static member => double.Parse(member.Value, CultureInfo.InvariantCulture))
+            .Should().Equal(1d, 2.5d, 4d);
+    }
+
+    [IntegrationTest]
     [Protocol(TestProtocols.OgcApiFeatures)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     public async Task GetItems_AliasedNamesInPropertiesSortbyAndFilter_ReturnsExposedProperties()

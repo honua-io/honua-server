@@ -201,6 +201,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
+    public async Task<string?> FindLayerNameAsync(
+        string connectionString,
+        int layerId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        await using var databases = await OpenPublicationDatabasesAsync(connectionString, null, cancellationToken)
+            .ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            $"SELECT layer_name FROM {LayersTable} WHERE layer_id = @layerId;", databases.Catalog);
+        command.Parameters.AddWithValue("@layerId", layerId);
+        return (string?)await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<long> CountSourceRowsAsync(
         string connectionString,
         string schema,

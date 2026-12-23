@@ -8,6 +8,12 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.Edit;
 
+// CarriedOver holds the stored values the written row keeps; a replaced row keeps few or none.
+// Masked values stay out, and a schema-hidden subtype is ignored, so the answer never depends on a subtype the caller may not know.
+public readonly record struct AttributeUpdate(
+    IReadOnlyDictionary<string, object?> Submitted,
+    IReadOnlyDictionary<string, object?> CarriedOver);
+
 // A subtype's field override replaces the field's own domain for rows of that subtype.
 public static class SubtypeDomainValidator
 {
@@ -48,7 +54,8 @@ public static class SubtypeDomainValidator
     {
         if (resource.Subtypes is not { SubtypeField.Length: > 0, Subtypes.Count: > 0 } subtypes ||
             ReadAttribute(attributes, subtypes.SubtypeField) is not { } code ||
-            FindSubtype(subtypes, code) is not { } subtype)
+            FindSubtype(subtypes, code) is not { } subtype ||
+            IsEditorTracked(resource, subtypes))
         {
             return FrozenSet<string>.Empty;
         }
@@ -58,6 +65,36 @@ public static class SubtypeDomainValidator
             .Select(pair => pair.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
+
+    // A partial update that omits the subtype field keeps the subtype of the row it updates.
+    public static IReadOnlySet<string> FieldsWithSubtypeDomain(MetadataV2Object resource, AttributeUpdate update)
+    {
+        if (resource.Subtypes is not { SubtypeField.Length: > 0 } subtypes ||
+            update.Submitted.Keys.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase))
+        {
+            return FieldsWithSubtypeDomain(resource, update.Submitted);
+        }
+
+        return resource.IsHiddenSchemaField(subtypes.SubtypeField)
+            ? FrozenSet<string>.Empty
+            : FieldsWithSubtypeDomain(resource, update.CarriedOver);
+    }
+
+    // The fields whose domain cannot be judged yet, because an update omits the subtype field and its row is not loaded.
+    public static IReadOnlySet<string> FieldsAwaitingStoredSubtype(MetadataV2Object resource, IReadOnlyDictionary<string, object?> submitted)
+        => resource.Subtypes is not { SubtypeField.Length: > 0 } subtypes ||
+           submitted.Keys.Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase) ||
+           IsEditorTracked(resource, subtypes)
+            ? FrozenSet<string>.Empty
+            : subtypes.Subtypes
+                .SelectMany(static subtype => subtype.FieldOverrides)
+                .Where(static pair => pair.Value.Domain is not null)
+                .Select(static pair => pair.Key)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    // The server can stamp such a subtype after this check, so no field is excused from its own domain because of it.
+    private static bool IsEditorTracked(MetadataV2Object resource, MetadataV2Subtypes subtypes)
+        => EditorTrackingFields.Names(resource.Editing).Contains(subtypes.SubtypeField, StringComparer.OrdinalIgnoreCase);
 
     private static MetadataV2Subtype? FindSubtype(MetadataV2Subtypes subtypes, object code)
         => subtypes.Subtypes.FirstOrDefault(candidate => CodeMatches(code, candidate.Code));

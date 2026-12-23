@@ -404,7 +404,9 @@ public sealed partial class OgcTileCacheExportService
 
                     try
                     {
-                        var bytes = await FetchTileAsync(tileUri, request.RequestTimeoutSeconds, cancellationToken).ConfigureAwait(false);
+                        var bytes = await FetchTileAsync(
+                            new TileFetchRequest(tileUri, tileFormat, request.RequestTimeoutSeconds),
+                            cancellationToken).ConfigureAwait(false);
                         var status = await _sink.WriteTileAsync(new OgcTileCacheRecord
                         {
                             TileCacheId = targetTileCacheId!,
@@ -469,25 +471,36 @@ public sealed partial class OgcTileCacheExportService
         };
     }
 
-    private async Task<byte[]> FetchTileAsync(Uri tileUri, int timeoutSeconds, CancellationToken cancellationToken)
+    private readonly record struct TileFetchRequest(Uri TileUri, string ExpectedFormat, int TimeoutSeconds);
+
+    private async Task<byte[]> FetchTileAsync(TileFetchRequest request, CancellationToken cancellationToken)
     {
-        using var requestMessage = new HttpRequestMessage(HttpMethod.Get, tileUri);
+        using var requestMessage = new HttpRequestMessage(HttpMethod.Get, request.TileUri);
         requestMessage.Headers.Accept.Clear();
         requestMessage.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("image/*"));
         requestMessage.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds <= 0 ? 30 : timeoutSeconds));
+        timeout.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds <= 0 ? 30 : request.TimeoutSeconds));
 
         using var response = await _httpClient.SendAsync(requestMessage, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
-        await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+        return await ReadValidatedTilePayloadAsync(response, request.ExpectedFormat, timeout.Token).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> ReadValidatedTilePayloadAsync(
+        HttpResponseMessage response,
+        string expectedFormat,
+        CancellationToken cancellationToken)
+    {
+        OgcTileResponseValidator.ValidateContentType(response.Content.Headers.ContentType?.MediaType);
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var buffer = new MemoryStream();
         var totalRead = 0;
         var pool = new byte[8192];
         int read;
-        while ((read = await stream.ReadAsync(pool.AsMemory(0, pool.Length), timeout.Token).ConfigureAwait(false)) > 0)
+        while ((read = await stream.ReadAsync(pool.AsMemory(0, pool.Length), cancellationToken).ConfigureAwait(false)) > 0)
         {
             totalRead += read;
             if (totalRead > MaxTileBytes)
@@ -496,10 +509,12 @@ public sealed partial class OgcTileCacheExportService
                     $"Tile response exceeded the slice-4 maximum tile size of {MaxTileBytes} bytes.");
             }
 
-            await buffer.WriteAsync(pool.AsMemory(0, read), timeout.Token).ConfigureAwait(false);
+            await buffer.WriteAsync(pool.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
         }
 
-        return buffer.ToArray();
+        var payload = buffer.ToArray();
+        OgcTileResponseValidator.ValidatePayload(payload, expectedFormat);
+        return payload;
     }
 
     private static int ResolveZoomZeroColumnCount(

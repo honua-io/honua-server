@@ -46,7 +46,7 @@ internal sealed class OgcMapsTileSetHandler
         {
             var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             var (collection, accessError) = await OgcMapsResourceResolver.ResolveAuthorizedCollectionAsync(
-                snapshot, (layerId, context, _logger), cancellationToken).ConfigureAwait(false);
+                snapshot, (new RequestedMapCollection(layerId), context, _logger), cancellationToken).ConfigureAwait(false);
             if (accessError is not null)
             {
                 return accessError;
@@ -118,7 +118,7 @@ internal sealed class OgcMapsTileSetHandler
         {
             var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             var (collection, accessError) = await OgcMapsResourceResolver.ResolveAuthorizedCollectionAsync(
-                snapshot, (layerId, context, _logger), cancellationToken).ConfigureAwait(false);
+                snapshot, (new RequestedMapCollection(layerId), context, _logger), cancellationToken).ConfigureAwait(false);
             if (accessError is not null)
             {
                 return accessError;

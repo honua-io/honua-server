@@ -16,4 +16,9 @@ public sealed record FeatureProviderBinding(
     FeatureStorageMapping StorageMapping,
     int StorageLayerId,
     IFeatureDataProvider Provider,
-    DataConnection? Connection);
+    DataConnection? Connection)
+{
+    // Null when the publication only locates the storage, as for a lookup by storage layer id. The read then
+    // applies the filters of every layer that publishes the dataset.
+    public MetadataV2Layer? NamedLayer { get; init; } = Publication;
+}

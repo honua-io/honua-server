@@ -1246,16 +1246,15 @@ internal sealed partial class GeometryServiceHandler(
                 return CreateError(context, 400, deviationError);
             }
 
-            var maxDeviationInSpatialReferenceUnits = maxDeviation;
+            var conversion = LocalMetricConversion.Native(maxDeviation);
             var deviationUnit = GeometryServiceRequestParser.GetValue(values, "deviationUnit");
             if (!string.IsNullOrWhiteSpace(deviationUnit))
             {
                 var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, sr!.Value, ct)
                     .ConfigureAwait(false);
-                maxDeviationInSpatialReferenceUnits = maxDeviation
-                    * GeometryServiceRequestParser.GetUnitMultiplier(deviationUnit)
-                    / spatialContext.MetersPerNativeUnit;
-                if (!double.IsFinite(maxDeviationInSpatialReferenceUnits) || maxDeviationInSpatialReferenceUnits <= 0)
+                conversion = GeometryServiceLocalMetricSpace.ResolveLinearParameter(
+                    maxDeviation, deviationUnit, (sr!.Value, spatialContext.IsGeographic, spatialContext.MetersPerNativeUnit));
+                if (!double.IsFinite(conversion.Value) || conversion.Value <= 0)
                 {
                     GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", "maxDeviation overflows after unit conversion.");
                     return CreateError(context, 400, "Parameter 'maxDeviation' overflows after unit conversion.");
@@ -1267,7 +1266,8 @@ internal sealed partial class GeometryServiceHandler(
                 GeometryJsonStrings = geomStrings,
                 GeometryType = geomType,
                 SR = sr!.Value,
-                MaxDeviation = maxDeviationInSpatialReferenceUnits,
+                MaxDeviation = conversion.Value,
+                MetricConversion = conversion,
                 ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
                 OverlayBudget = GeometryServiceOverlayBudget.Create(context)
             };
@@ -1622,20 +1622,18 @@ internal sealed partial class GeometryServiceHandler(
             }
 
             // GSR offset spec: offsetUnit is the unit OF the supplied distance; when
-            // omitted, units derive from sr. The offset itself is computed in the SR's
-            // native units, so convert supplied-unit -> meters -> native units rather
-            // than feeding a meters value to planar NTS math (100 ft on sr=4326 must
-            // become ~0.00027 degrees, not 30.48 "degrees").
+            // omitted, units derive from sr. On geographic and Web Mercator CRSs, compute
+            // in a per-geometry local tangent-plane metric space so meridian convergence and
+            // sec(latitude) scale are respected.
             var offsetUnit = GeometryServiceRequestParser.GetValue(values, "offsetUnit");
-            var offsetDistanceNative = offsetDistance;
+            var conversion = LocalMetricConversion.Native(offsetDistance);
             if (!string.IsNullOrWhiteSpace(offsetUnit))
             {
                 var spatialContext = await ResolveMeasurementSpatialContextAsync(context.RequestServices, sr!.Value, ct)
                     .ConfigureAwait(false);
-                offsetDistanceNative = offsetDistance
-                    * GeometryServiceRequestParser.GetUnitMultiplier(offsetUnit)
-                    / spatialContext.MetersPerNativeUnit;
-                if (!double.IsFinite(offsetDistanceNative))
+                conversion = GeometryServiceLocalMetricSpace.ResolveLinearParameter(
+                    offsetDistance, offsetUnit, (sr!.Value, spatialContext.IsGeographic, spatialContext.MetersPerNativeUnit));
+                if (!double.IsFinite(conversion.Value))
                 {
                     GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "offsetDistance overflows after unit conversion.");
                     return CreateError(context, 400, "Parameter 'offsetDistance' overflows after unit conversion.");
@@ -1647,10 +1645,11 @@ internal sealed partial class GeometryServiceHandler(
                 GeometryJsonStrings = geomStrings,
                 GeometryType = geomType,
                 SR = sr!.Value,
-                OffsetDistance = offsetDistanceNative,
+                OffsetDistance = conversion.Value,
                 OffsetUnit = offsetUnit,
                 OffsetHow = GeometryServiceRequestParser.GetValue(values, "offsetHow"),
                 BevelRatio = bevelRatio,
+                MetricConversion = conversion,
                 ResultBudget = GeometryServiceResultBudget.Create(context, geomStrings),
                 OverlayBudget = GeometryServiceOverlayBudget.Create(context)
             };
@@ -2843,13 +2842,16 @@ internal sealed partial class GeometryServiceHandler(
 
     private IResult ExecuteOffset(OffsetParameters parameters, HonuaTelemetryScope scope)
     {
-        // OffsetDistance has already been converted to the SR's native units by
-        // HandleOffsetAsync (offsetUnit -> meters -> native units).
+        // OffsetDistance is already in SR native units for uniform-scale CRSs, or in
+        // ground meters when MetricConversion.Mode != LocalMetricMode.Native.
         var writer = new WKBWriter();
         var joinStyle = ResolveOffsetJoinStyle(parameters.OffsetHow);
 
         var results = parameters.GeometryJsonStrings
-            .Select(geomJson => parameters.ResultBudget.Add(writer.Write(GeometryServiceOffset.Draw(ReadGeometry(geomJson), joinStyle, parameters))))
+            .Select(geomJson => parameters.ResultBudget.Add(writer.Write(GeometryServiceLocalMetricSpace.Transform(
+                ReadGeometry(geomJson),
+                (parameters.MetricConversion, LocalMetricScaling.EnvelopeCentre),
+                part => GeometryServiceOffset.Draw(part, joinStyle, parameters)))))
             .ToList();
 
         var response = ConvertToResponse(results, parameters.SR, parameters.GeometryType);
@@ -3601,7 +3603,10 @@ internal sealed partial class GeometryServiceHandler(
     private static Geometry Generalize(Geometry geometry, GeneralizeParameters parameters)
     {
         parameters.OverlayBudget.Check([.. NetTopologySuite.Geometries.Utilities.PolygonExtracter.GetPolygons(geometry)]);
-        return NetTopologySuite.Simplify.DouglasPeuckerSimplifier.Simplify(geometry, parameters.MaxDeviation);
+        return GeometryServiceLocalMetricSpace.Transform(
+            geometry,
+            (parameters.MetricConversion, LocalMetricScaling.LargestInEnvelope),
+            part => NetTopologySuite.Simplify.DouglasPeuckerSimplifier.Simplify(part, parameters.MaxDeviation));
     }
 
     private IResult ExecuteLabelPoints(LabelPointsParameters parameters, HonuaTelemetryScope scope)
@@ -3710,6 +3715,9 @@ internal sealed partial class GeometryServiceHandler(
             throw new GeometryServiceLimitException(GeometryServiceResultBudget.RefusalMessage);
         }
 
+        var executionSrid = parameters.Geodesic ? 4326 : bufferSrid;
+        var bufferPlanes = new BufferPlane?[inputWkbs.Length];
+
         foreach (var requestedDistance in parameters.Distances)
         {
             var distance = requestedDistance * parameters.DistanceUnitToMetersFactor;
@@ -3720,39 +3728,29 @@ internal sealed partial class GeometryServiceHandler(
 
             var bufferedAtDistance = new List<byte[]>(inputWkbs.Length);
 
-            foreach (var inputWkb in inputWkbs)
+            for (var i = 0; i < inputWkbs.Length; i++)
             {
-                var wkb = inputWkb;
-
-                if (parameters.Geodesic && parameters.InSR != 4326)
+                var wkb = inputWkbs[i];
+                if (executionSrid != parameters.InSR)
                 {
-                    wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, 4326, ct).ConfigureAwait(false);
-                }
-                else if (!parameters.Geodesic && bufferSrid != parameters.InSR)
-                {
-                    wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, bufferSrid, ct).ConfigureAwait(false);
+                    wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, executionSrid, ct).ConfigureAwait(false);
                 }
 
-                if (parameters.Geodesic)
-                {
-                    parameters.OverlayBudget.Check(wkb);
-                }
-                else
-                {
-                    parameters.OverlayBudget.CheckBuffer(wkb, distance);
-                }
+                var plane = bufferPlanes[i] ??= await _operationService
+                    .ProjectToBufferPlaneAsync(wkb, executionSrid, ct)
+                    .ConfigureAwait(false);
+                parameters.OverlayBudget.CheckBuffer(plane.Wkb, distance / plane.MetersPerUnit);
+
                 var result = await _operationService.BufferAsync(
                     wkb,
-                    parameters.Geodesic ? 4326 : bufferSrid,
+                    executionSrid,
                     distance,
                     parameters.Geodesic,
                     ct).ConfigureAwait(false);
 
-                // Project to output SR. For geodesic, the result is in SRID 4326.
-                var resultSrid = parameters.Geodesic ? 4326 : bufferSrid;
-                if (resultSrid != outputSrid)
+                if (executionSrid != outputSrid)
                 {
-                    result = await _operationService.ProjectAsync(result, resultSrid, outputSrid, ct).ConfigureAwait(false);
+                    result = await _operationService.ProjectAsync(result, executionSrid, outputSrid, ct).ConfigureAwait(false);
                 }
 
                 bufferedAtDistance.Add(parameters.ResultBudget.Add(result));
