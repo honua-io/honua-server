@@ -39,28 +39,57 @@ internal sealed partial class ConsoleJobService
 
         try
         {
-            // Another retry can put its entry back between the read and the write.
-            while (await progressStore.GetProgressAsync(retried.OperationId, cancellationToken).ConfigureAwait(false) is { } previous
-                && AwaitingRetry(previous, retried) is { } reset)
-            {
-                var retention = ProgressRetention(retried.Spec.Kind);
-                var resetWrite = new OperationProgressWrite(retried.OperationId, reset, retention);
-                var result = await progressStore
-                    .TryReplaceProgressAsync(resetWrite, previous, cancellationToken)
-                    .ConfigureAwait(false);
-                if (result.Outcome == ProgressCompareAndSetOutcome.Updated)
-                {
-                    return new RetryProgressReset(progressStore, resetWrite, new(retried.OperationId, previous, retention));
-                }
-            }
+            return await TryReopenProgressLoopAsync(progressStore, retried, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not ConsoleJobConflictException)
         {
             RetryProgressResetFailed(logger, retried.OperationId, ex);
+            if (IsImportKind(retried.Spec.Kind))
+            {
+                throw new ConsoleJobServiceUnavailableException("Import progress could not be reopened for retry.");
+            }
         }
 
         return null;
     }
+
+    private async Task<RetryProgressReset?> TryReopenProgressLoopAsync(
+        IUniversalProgressStore progressStore,
+        ExecutionJobRecord retried,
+        CancellationToken cancellationToken)
+    {
+        // Another retry can put its entry back between the read and the write.
+        while (await progressStore.GetProgressAsync(retried.OperationId, cancellationToken).ConfigureAwait(false) is { } previous)
+        {
+            if (retried.Spec.Kind == ExecutionJobKind.GeoservicesImport
+                && previous is GeoservicesImportProgress { DataCommitted: true })
+            {
+                throw new ConsoleJobConflictException("This import already committed data; start a new import instead.");
+            }
+
+            if (AwaitingRetry(previous, retried) is not { } reset)
+            {
+                return null;
+            }
+
+            var retention = ProgressRetention(retried.Spec.Kind);
+            var resetWrite = new OperationProgressWrite(retried.OperationId, reset, retention);
+            var result = await progressStore
+                .TryReplaceProgressAsync(resetWrite, previous, cancellationToken)
+                .ConfigureAwait(false);
+            if (result.Outcome == ProgressCompareAndSetOutcome.Updated)
+            {
+                return new RetryProgressReset(progressStore, resetWrite, new(retried.OperationId, previous, retention));
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsImportKind(ExecutionJobKind kind)
+        => kind is ExecutionJobKind.GeoServerImport
+            or ExecutionJobKind.GeoservicesImport
+            or ExecutionJobKind.TileCachePackageImport;
 
     private async Task<(bool Admitted, RetryProgressReset? Reopened)> AdmitRetryWithReopenedProgressAsync(
         IExecutionJobStore jobStore,

@@ -35,74 +35,115 @@ internal sealed partial class ConsoleJobService
             return RetryGuardEvaluation.Deny(exportBlocked);
         }
 
-        var importBlocked = await TryGetImportRetryBlockedMessageAsync(job, cancellationToken).ConfigureAwait(false);
+        var importBlocked = await TryGetImportRetryBlockAsync(job, cancellationToken).ConfigureAwait(false);
         return importBlocked is not null
-            ? RetryGuardEvaluation.Deny(importBlocked)
+            ? RetryGuardEvaluation.Deny(importBlocked.Message)
             : EvaluateRetryGuards(job);
     }
 
-    private async Task EnsureImportRetryAllowedAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
+    private enum ImportRetryBlockKind
     {
-        var blocked = await TryGetImportRetryBlockedMessageAsync(job, cancellationToken).ConfigureAwait(false);
-        if (blocked is not null)
-        {
-            throw new ConsoleJobConflictException(blocked);
-        }
+        Conflict,
+        Unavailable,
     }
 
-    private Task<string?> TryGetImportRetryBlockedMessageAsync(
+    private sealed record ImportRetryBlock(string Message, ImportRetryBlockKind Kind);
+
+    private async Task EnsureImportRetryAllowedAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
+    {
+        var blocked = await TryGetImportRetryBlockAsync(job, cancellationToken).ConfigureAwait(false);
+        if (blocked is null)
+        {
+            return;
+        }
+
+        throw blocked.Kind == ImportRetryBlockKind.Unavailable
+            ? new ConsoleJobServiceUnavailableException(blocked.Message)
+            : new ConsoleJobConflictException(blocked.Message);
+    }
+
+    private Task<ImportRetryBlock?> TryGetImportRetryBlockAsync(
         ExecutionJobRecord job,
         CancellationToken cancellationToken)
         => job.Spec.Kind switch
         {
-            ExecutionJobKind.GeoservicesImport => TryGetGeoservicesImportRetryBlockedMessageAsync(job, cancellationToken),
-            ExecutionJobKind.TileCachePackageImport => TryGetTilePackageImportRetryBlockedMessageAsync(job, cancellationToken),
-            _ => Task.FromResult<string?>(null),
+            ExecutionJobKind.GeoservicesImport => TryGetGeoservicesImportRetryBlockAsync(job, cancellationToken),
+            ExecutionJobKind.TileCachePackageImport => TryGetTilePackageImportRetryBlockAsync(job, cancellationToken),
+            _ => Task.FromResult<ImportRetryBlock?>(null),
         };
 
-    private async Task<string?> TryGetGeoservicesImportRetryBlockedMessageAsync(
+    private async Task<ImportRetryBlock?> TryGetGeoservicesImportRetryBlockAsync(
         ExecutionJobRecord job,
         CancellationToken cancellationToken)
     {
         const string committedMessage = "This import already committed data; start a new import instead.";
         if (job.CommittedEffectReferences.Count > 0)
         {
-            return committedMessage;
+            return new ImportRetryBlock(committedMessage, ImportRetryBlockKind.Conflict);
         }
 
         if (serviceProvider.GetService<IUniversalProgressStore>() is { } progressStore)
         {
-            var progress = await progressStore
-                .GetProgressAsync<GeoservicesImportProgress>(job.OperationId, cancellationToken)
-                .ConfigureAwait(false);
-            if (progress?.DataCommitted == true)
+            try
             {
-                return committedMessage;
+                var progress = await progressStore
+                    .GetProgressAsync<GeoservicesImportProgress>(job.OperationId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (progress?.DataCommitted == true)
+                {
+                    return new ImportRetryBlock(committedMessage, ImportRetryBlockKind.Conflict);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                ImportRetryCheckFailed(logger, job.OperationId, ex);
+                return new ImportRetryBlock(
+                    "Could not verify whether this import committed data because progress storage is unavailable.",
+                    ImportRetryBlockKind.Unavailable);
             }
         }
 
         return null;
     }
 
-    private async Task<string?> TryGetTilePackageImportRetryBlockedMessageAsync(
+    private async Task<ImportRetryBlock?> TryGetTilePackageImportRetryBlockAsync(
         ExecutionJobRecord job,
         CancellationToken cancellationToken)
     {
         var request = TryReadTilePackageRequest(job);
         if (request is null || string.IsNullOrWhiteSpace(request.PackageFileId))
         {
-            return "The staged tile-cache package request is missing or unreadable.";
+            return new ImportRetryBlock(
+                "The staged tile-cache package request is missing or unreadable.",
+                ImportRetryBlockKind.Conflict);
         }
 
         if (serviceProvider.GetService<ICloudFileStorage>() is not { } storage)
         {
-            return "File storage is unavailable; cannot verify the staged tile-cache package.";
+            return new ImportRetryBlock(
+                "File storage is unavailable; cannot verify the staged tile-cache package.",
+                ImportRetryBlockKind.Unavailable);
         }
 
-        return await storage.ExistsAsync(request.PackageFileId, cancellationToken).ConfigureAwait(false)
-            ? null
-            : "The staged tile-cache package is no longer available. Upload the package again to retry.";
+        try
+        {
+            return await storage.ExistsAsync(request.PackageFileId, cancellationToken).ConfigureAwait(false)
+                ? null
+                : new ImportRetryBlock(
+                    "The staged tile-cache package is no longer available. Upload the package again to retry.",
+                    ImportRetryBlockKind.Conflict);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ImportRetryCheckFailed(logger, job.OperationId, ex);
+            return new ImportRetryBlock(
+                "Could not verify the staged tile-cache package because file storage is unavailable.",
+                ImportRetryBlockKind.Unavailable);
+        }
     }
+
+    [LoggerMessage(117011, LogLevel.Warning, "Import retry eligibility check failed for job {JobId}")]
+    private static partial void ImportRetryCheckFailed(ILogger logger, string jobId, Exception exception);
 
     private static TileCachePackageImportJobRequest? TryReadTilePackageRequest(ExecutionJobRecord job)
     {

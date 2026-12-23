@@ -272,7 +272,7 @@ public sealed class ConsoleJobImportRetryTests
             null,
             NullLogger.Instance);
 
-    private static ExecutionJobRecord TilePackageJob(string jobId, string packageFileId)
+    internal static ExecutionJobRecord TilePackageJob(string jobId, string packageFileId)
     {
         var request = new TileCachePackageImportJobRequest
         {
@@ -287,7 +287,7 @@ public sealed class ConsoleJobImportRetryTests
             JsonSerializer.Serialize(request, TileCachePackageJsonContext.Default.TileCachePackageImportJobRequest));
     }
 
-    private static ExecutionJobRecord ImportJob(string jobId, ExecutionJobKind kind, string requestJson) => new()
+    internal static ExecutionJobRecord ImportJob(string jobId, ExecutionJobKind kind, string requestJson) => new()
     {
         OperationId = jobId,
         Status = ExecutionJobStatus.Failed,
@@ -348,7 +348,7 @@ public sealed class ConsoleJobImportRetryTests
     private static GeoservicesImportProgress CommittedGeoservicesFailure(string jobId) =>
         UncommittedGeoservicesFailure(jobId) with { DataCommitted = true };
 
-    private static TileOperationProgress TerminalTileProgress(string jobId, OperationStatus status) =>
+    internal static TileOperationProgress TerminalTileProgress(string jobId, OperationStatus status) =>
         TileOperationProgress.CreateInitial(jobId, TileCachePackageImportJobs.Operation, "tileset-1", null, null) with
         {
             Status = status,
