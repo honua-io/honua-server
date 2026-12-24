@@ -251,6 +251,17 @@ public sealed class GeometryEditOperationsTests
 
     [UnitTest]
     [Operation(Operations.TrimExtend)]
+    public void TrimExtend_PolylineTouchingTheKeptSide_ReturnsAnEmptyPolyline()
+        => GeometryServiceHandler.TrimOrExtend(Line((0, 0), (4, 0)), Line((4, -2), (4, 2))).IsEmpty.Should().BeTrue();
+
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_RepeatedLastVertex_StillExtendsTheEnd()
+        => GeometryServiceHandler.TrimOrExtend(Line((0, 0), (2, 0), (2, 0)), Line((5, -2), (5, 2)))
+            .Coordinates[^1].X.Should().Be(5);
+
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
     public void TrimExtend_OnePathOutOfReach_KeepsItNextToTheExtendedPath()
     {
         var polyline = Factory.CreateMultiLineString([Line((0, 0), (2, 0)), Line((0, 50), (2, 50))]);

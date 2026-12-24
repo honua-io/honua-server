@@ -464,11 +464,12 @@ Known parameter-level caveats:
   `{"geoTransforms":[{"wkid":...,"transformForward":false}]}`.
 - `toGeoCoordinateString`/`fromGeoCoordinateString` support `MGRS` and `USNG`;
   `UTM`, `GARS`, `GEOREF`, `DD`, `DDM`, and `DMS` return a clear 400.
-- `distance` takes the same `calculationType` values as `lengths`; `geodesic` applies when it is omitted.
-- Without a unit, `densify` with `geodesic=true`, and `distance` measured on the spheroid, use the
-  unit of a projected `sr` and metres on a geographic one.
+- `distance` takes the same `calculationType` values as `lengths`. When it is omitted, `geodesic=true` measures on the spheroid; otherwise the distance is planar.
+- Without a unit, `densify` with `geodesic=true`, `areasAndLengths` with `calculationType=geodesic`,
+  and `distance` measured on the spheroid use the unit of a projected `sr` (squared for areas),
+  and metres on a geographic one.
 - `buffer` answers in `outSR`, else `bufferSR`, else `inSR`.
-- `trimExtend` extends both ends of each path. Of the `extendHow` flags, only 8 (keep the first
+- `trimExtend` extends both ends of each path. Of the `trimExtend.extendHow` flags, only 8 (keep the first
   end) and 16 (keep the last end) are applied. A polyline that is neither trimmed nor
   extended comes back empty.
 - `offset` draws mitred corners up to 10 times the distance and does not use `bevelRatio`;

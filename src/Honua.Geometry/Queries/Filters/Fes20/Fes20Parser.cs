@@ -8,11 +8,9 @@ using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Shared.Models;
-using Honua.Core.Geometries;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
-using NetTopologySuite.Operation.Union;
 
 namespace Honua.Core.Queries.Filters.Fes20;
 
@@ -24,8 +22,6 @@ public static class Fes20Parser
     private const int DefaultFallbackSrid = 4326;
 
     internal const int MaxReportedNameLength = 64;
-
-    private const long MaxPatchCandidatePairs = 2_000_000;
 
     private const string RootElementReason =
         "Filter root element must be Filter in the FES 2.0 namespace (" + FesNamespace + ").";
@@ -703,7 +699,7 @@ public static class Fes20Parser
         }
 
         return hasAdjoiningPatches
-            ? MergePatches(polygonList, geometryFactory)
+            ? SurfacePatchMerger.For(element).Merge(polygonList, geometryFactory)
             : geometryFactory.CreateMultiPolygon(polygonList.ToArray());
     }
 
@@ -712,17 +708,6 @@ public static class Fes20Parser
             .Where(static child => child.Name.NamespaceName == GmlNamespace && child.Name.LocalName == "patches")
             .Elements()
             .ToArray();
-
-    // Patches share their borders, which a multipolygon may not, so they are merged into one area.
-    private static Geometry MergePatches(List<Polygon> patches, GeometryFactory geometryFactory)
-    {
-        if (OverlayCandidatePairs.Count(patches, MaxPatchCandidatePairs) > MaxPatchCandidatePairs)
-        {
-            throw Fes20ParseException.Reportable("Surface patches cross each other in more places than a filter supports.");
-        }
-
-        return UnaryUnionOp.Union(patches, geometryFactory);
-    }
 
     private static FilterExpression ParseTemporalOperand(XElement element)
     {

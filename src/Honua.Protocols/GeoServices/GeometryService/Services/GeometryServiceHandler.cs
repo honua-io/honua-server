@@ -1782,7 +1782,9 @@ internal sealed partial class GeometryServiceHandler(
             return extended.NumPoints > polyline.NumPoints ? extended : polyline.Factory.CreateLineString();
         }
 
-        return MapPaths(polyline, path => TrimToLeftOfLine(trimLine, path.Factory, path.Coordinates));
+        var trimmed = MapPaths(polyline, path => TrimToLeftOfLine(trimLine, path.Factory, path.Coordinates));
+        var isTrimmed = trimmed.Length < polyline.Length * (1d - 1e-12);
+        return isTrimmed ? trimmed : polyline.Factory.CreateLineString();
     }
 
     private static Geometry MapPaths(Geometry polyline, Func<Geometry, Geometry> mapPath)
@@ -2615,6 +2617,23 @@ internal sealed partial class GeometryServiceHandler(
             DensifyInRequestCrs(geometries.Second, spatialContext, vertexBudget));
     }
 
+    // Without a unit a geodesic measure is in the unit of a projected CRS; ground and preserveShape stay in meters.
+    private static double ConvertSpheroidArea(double squareMeters, MeasurementParameters parameters, MeasurementSpatialContext spatialContext)
+    {
+        if (parameters.CalculationType != MeasurementCalculationType.Geodesic || !string.IsNullOrWhiteSpace(parameters.AreaUnit))
+        {
+            return ConvertAreaFromMetersSquared(squareMeters, parameters.AreaUnit);
+        }
+
+        var unitMeters = GroundLengthUnitMeters(unit: null, spatialContext);
+        return squareMeters / (unitMeters * unitMeters);
+    }
+
+    private static double ConvertSpheroidPerimeter(double meters, MeasurementParameters parameters, MeasurementSpatialContext spatialContext)
+        => parameters.CalculationType == MeasurementCalculationType.Geodesic
+            ? meters / GroundLengthUnitMeters(parameters.LengthUnit, spatialContext)
+            : ConvertLengthFromMeters(meters, parameters.LengthUnit);
+
     // Without a unit a ground length is in the unit of a projected CRS, or in meters on a geographic one.
     private static double GroundLengthUnitMeters(string? unit, MeasurementSpatialContext spatialContext)
     {
@@ -3110,8 +3129,8 @@ internal sealed partial class GeometryServiceHandler(
                 4326,
                 ct).ConfigureAwait(false);
 
-            areas[i] = ConvertAreaFromMetersSquared(area, parameters.AreaUnit);
-            lengths[i] = ConvertLengthFromMeters(perimeter, parameters.LengthUnit);
+            areas[i] = ConvertSpheroidArea(area, parameters, spatialContext);
+            lengths[i] = ConvertSpheroidPerimeter(perimeter, parameters, spatialContext);
         }
 
         var response = new GeometryServiceAreasAndLengthsResponse { Areas = areas, Lengths = lengths };

@@ -279,15 +279,18 @@ internal static class DatumTransformSql
 
     // Longitude repeats every 360 degrees, so the part of a shape past the antimeridian is moved to
     // the other edge, where a point there projects to. A shape as wide as the world would overlap
-    // itself and is only clipped.
+    // itself and is only clipped, and so is one that passes 180 by rounding alone (about 1 cm).
+    // Clipping drops Z from some parts only on some GEOS versions, and parts of mixed dimension
+    // cannot be collected, so the moved parts are two-dimensional.
     private static string ClipToWebMercatorBand(string operand, string envelope)
     {
         var (xMin, xMax) = ("ST_XMin(" + operand + ")", "ST_XMax(" + operand + ")");
-        return "CASE WHEN (" + xMin + " < -180 OR " + xMax + " > 180) AND " + xMax + " - " + xMin + " < 360 "
-            + "THEN (SELECT ST_CollectionHomogenize(ST_Collect(turned.part)) FROM (SELECT ST_ClipByBox2D(ST_Translate("
-            + operand + ", turn, 0), " + envelope + ") AS part FROM unnest(ARRAY[0, -360, 360]) AS turn) AS turned "
-            + "WHERE NOT ST_IsEmpty(turned.part)) "
-            + "ELSE ST_ClipByBox2D(" + operand + ", " + envelope + ") END";
+        var clipped = "ST_ClipByBox2D(" + operand + ", " + envelope + ")";
+        return "CASE WHEN (" + xMin + " < -180.0000001 OR " + xMax + " > 180.0000001) AND " + xMax + " - " + xMin + " < 360 "
+            + "THEN COALESCE((SELECT ST_CollectionHomogenize(ST_Collect(turned.part)) FROM (SELECT ST_ClipByBox2D(ST_Force2D(ST_Translate("
+            + operand + ", turn, 0)), " + envelope + ") AS part FROM unnest(ARRAY[0, -360, 360]) AS turn) AS turned "
+            + "WHERE NOT ST_IsEmpty(turned.part)), " + clipped + ") "
+            + "ELSE " + clipped + " END";
     }
 
     private static string ClampPointLatitude(string point, string sourceSrid, string latitude)

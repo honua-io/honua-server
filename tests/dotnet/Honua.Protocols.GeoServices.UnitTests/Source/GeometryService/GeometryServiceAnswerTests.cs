@@ -68,6 +68,31 @@ public sealed class GeometryServiceAnswerTests
     }
 
     [UnitTheory]
+    [InlineData("geodesic", null, 1000 / FootMeters)]
+    [InlineData("geodesic", "9001", 1000)]
+    [InlineData("ground", null, 1000)]
+    [Operation(Operations.Area)]
+    public async Task AreasAndLengths_OnTheSpheroid_AnswersInTheCrsUnitOnlyForGeodesic(
+        string calculationType, string? lengthUnit, double expectedLength)
+    {
+        _engine.ProjectAsync(default!, default, default, default(CancellationToken)).ReturnsForAnyArgs(call => (byte[])call.Args()[0]);
+        _engine.AreaAsync(default!, default, default).ReturnsForAnyArgs(1000d);
+        _engine.LengthAsync(default!, default, default).ReturnsForAnyArgs(1000d);
+
+        var answer = await AnswerAsync(handler => handler.HandleAreaAsync, new()
+        {
+            ["polygons"] = $"[{Square}]",
+            ["sr"] = "2225",
+            ["calculationType"] = calculationType,
+            ["lengthUnit"] = lengthUnit
+        });
+
+        var expectedArea = calculationType == "geodesic" ? 1000 / (FootMeters * FootMeters) : 1000;
+        answer.GetProperty("areas")[0].GetDouble().Should().BeApproximately(expectedArea, 1e-6);
+        answer.GetProperty("lengths")[0].GetDouble().Should().BeApproximately(expectedLength, 1e-6);
+    }
+
+    [UnitTheory]
     [InlineData("planar", 10)]
     [InlineData("geodesic", 1000)]
     [InlineData("preserveShape", 1000)]

@@ -23,12 +23,17 @@ internal static class PathExtender
     // Returns the same path when neither end reaches the line.
     public static Geometry Extend(Geometry path, Geometry line, PathEnds ends)
     {
-        var coordinates = path.Coordinates;
+        var coordinates = CoordinateArrays.RemoveRepeatedPoints(path.Coordinates);
+        if (coordinates.Length < 2)
+        {
+            return path;
+        }
+
         var start = ends.HasFlag(PathEnds.From) ? Reach((coordinates[1], coordinates[0]), line) : [];
         var end = ends.HasFlag(PathEnds.To) ? Reach((coordinates[^2], coordinates[^1]), line) : [];
         return start.Length + end.Length == 0
             ? path
-            : path.Factory.CreateLineString([.. start, .. coordinates, .. end]);
+            : path.Factory.CreateLineString([.. start, .. path.Coordinates, .. end]);
     }
 
     private static Coordinate[] Reach((Coordinate Previous, Coordinate End) segment, Geometry line)

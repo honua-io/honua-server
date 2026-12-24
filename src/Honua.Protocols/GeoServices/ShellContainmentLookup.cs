@@ -213,13 +213,26 @@ internal sealed class ShellContainmentLookup
             if (shell.Area > candidate.Area
                 && shell.Envelope.Covers(candidate.Envelope)
                 && shell.Prepared.Covers(candidatePoint)
-                && shell.Prepared.Covers(candidate.Polygon))
+                && CoversWhole(shell, candidate))
             {
                 return shell.Ring;
             }
         }
 
         return null;
+    }
+
+    private static bool CoversWhole(ShellEntry shell, ShellEntry candidate)
+    {
+        try
+        {
+            return shell.Prepared.Covers(candidate.Polygon);
+        }
+        catch (TopologyException)
+        {
+            // A ring that crosses itself has no inside to compare, so it stays a shell.
+            return false;
+        }
     }
 
     private sealed class ShellEntry(int index, LinearRing ring, Polygon polygon)

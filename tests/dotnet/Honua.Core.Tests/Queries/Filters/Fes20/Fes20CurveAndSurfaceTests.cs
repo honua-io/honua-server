@@ -48,21 +48,36 @@ public sealed class Fes20CurveAndSurfaceTests
     [UnitTest]
     public void ParseFilter_PatchesCrossingTooOften_ThrowsParseException()
     {
-        var comb = Enumerable.Range(0, 1_000)
-            .SelectMany(i => new[] { (X: (double)i, Y: 0d), (X: i + 0.25, Y: 1_000d), (X: i + 0.5, Y: 0d) })
-            .Concat([(X: 1_000d, Y: -1d), (X: 0d, Y: -1d), (X: 0d, Y: 0d)])
-            .ToArray();
-        var upright = string.Join(' ', comb.Select(point => $"{point.X} {point.Y}"));
-        var lying = string.Join(' ', comb.Select(point => $"{point.Y} {point.X}"));
-
-        static string Patch(string posList)
-            => $"<gml:PolygonPatch><gml:exterior><gml:LinearRing><gml:posList>{posList}</gml:posList></gml:LinearRing></gml:exterior></gml:PolygonPatch>";
-
-        var act = () => ParseOperand(
-            $"<gml:Surface srsName=\"EPSG:3857\"><gml:patches>{Patch(upright)}{Patch(lying)}</gml:patches></gml:Surface>");
+        var act = () => ParseOperand(CrossingPatches(teeth: 300));
 
         act.Should().Throw<Fes20ParseException>().WithMessage("*patches*");
     }
+
+    [UnitTest]
+    public void ParseFilter_ManySurfacesOfCrossingPatches_ShareOneBudget()
+    {
+        var surface = CrossingPatches(teeth: 60);
+        static string Intersects(string gml) => $"<fes:Intersects><fes:ValueReference>geom</fes:ValueReference>{gml}</fes:Intersects>";
+        var filter = "<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\" xmlns:gml=\"http://www.opengis.net/gml/3.2\"><fes:Or>"
+            + string.Concat(Enumerable.Repeat(Intersects(surface), 40)) + "</fes:Or></fes:Filter>";
+
+        ((Func<Geometry>)(() => ParseOperand(surface))).Should().NotThrow();
+        ((Func<FilterExpression>)(() => Fes20Parser.ParseFilter(filter))).Should().Throw<Fes20ParseException>().WithMessage("*patches*");
+    }
+
+    private static string CrossingPatches(int teeth)
+    {
+        var comb = Enumerable.Range(0, teeth)
+            .SelectMany(i => new[] { (X: (double)i, Y: 0d), (X: i + 0.25, Y: (double)teeth), (X: i + 0.5, Y: 0d) })
+            .Concat([(X: teeth, Y: -1d), (X: 0d, Y: -1d), (X: 0d, Y: 0d)])
+            .ToArray();
+        var upright = string.Join(' ', comb.Select(point => $"{point.X} {point.Y}"));
+        var lying = string.Join(' ', comb.Select(point => $"{point.Y} {point.X}"));
+        return $"<gml:Surface srsName=\"EPSG:3857\"><gml:patches>{Patch(upright)}{Patch(lying)}</gml:patches></gml:Surface>";
+    }
+
+    private static string Patch(string posList)
+        => $"<gml:PolygonPatch><gml:exterior><gml:LinearRing><gml:posList>{posList}</gml:posList></gml:LinearRing></gml:exterior></gml:PolygonPatch>";
 
     private static Geometry ParseOperand(string gml)
     {
