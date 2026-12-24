@@ -134,6 +134,8 @@ internal sealed partial class FeatureQueryBuilder
            query.SpatialFilter.HasValue ||
            query.Limit.HasValue;
 
+    internal static string InCodePointOrder(string textExpression) => $"({textExpression})::text COLLATE \"C\"";
+
     private static bool HasObjectIdOrdering(ImmutableArray<OrderByClause>? orderByClauses)
     {
         if (!orderByClauses.HasValue || orderByClauses.Value.IsDefaultOrEmpty)
@@ -205,7 +207,7 @@ internal sealed partial class FeatureQueryBuilder
             MetadataV2FieldType.Date => BuildEpochAwareOrderByCast(attributeValue, "date"),
             MetadataV2FieldType.Time => ExactTemporalSql.Time($"NULLIF({attributeValue}, '')"),
             MetadataV2FieldType.Uuid => $"NULLIF({attributeValue}, '')::uuid",
-            MetadataV2FieldType.String => attributeValue,
+            MetadataV2FieldType.String => orderBy.ByCodePoint ? InCodePointOrder(attributeValue) : attributeValue,
             _ => attributeValue
         };
     }

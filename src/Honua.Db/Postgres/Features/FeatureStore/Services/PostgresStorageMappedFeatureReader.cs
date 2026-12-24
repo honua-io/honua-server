@@ -1667,7 +1667,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             {
                 var column = ResolveSortColumnExpression(clause.Field, sql);
                 ordersByPrimaryKey |= column.Equals(_primaryKeyColumn, StringComparison.Ordinal);
-                yield return (column,
+                yield return (OrdersTextByCodePoint(clause) ? FeatureQueryBuilder.InCodePointOrder(column) : column,
                     $" {(clause.Ascending ? "ASC" : "DESC")}{FeatureQueryBuilder.GetNullOrderingSuffix(clause.NullOrdering)}");
             }
 
@@ -1680,6 +1680,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         yield return (_primaryKeyColumn, string.Empty);
     }
+
+    private bool OrdersTextByCodePoint(OrderByClause clause)
+        => clause.ByCodePoint && TryResolveFieldType(clause.Field) is MetadataV2FieldType.String;
 
     private void AppendDistinctOrderBy(SqlBuilder sql, FeatureQuery query)
     {

@@ -32,14 +32,17 @@ Accepted on `GET /stac/search` as query parameters and on `POST /stac/search` as
 | Parameter | Notes |
 | --- | --- |
 | `limit` | Page size; must be >= 1. |
+| `offset` | GET only. A POST body carries the `token` of a `next` link instead. Items to skip, up to `Limits:Query:MaxOffset` (default 1,000,000). The last readable page has no `next` link; narrow the search to reach later items. |
 | `bbox` | Spatial filter: `xmin,ymin,xmax,ymax` in GET; a JSON number array in POST. |
 | `datetime` | RFC 3339 instant or interval. |
 | `collections` | Comma-separated collection ids (array in POST body). |
 | `ids` | Comma-separated item ids in GET; a JSON string array in POST. |
 | `intersects` | GeoJSON geometry filter. |
-| `fields` | Include/exclude field selection (fields extension). |
-| `sortby` | Sort expressions (sort extension). |
-| `filter`, `filter-lang`, `filter-crs` | CQL2 filtering (filter extension). |
+| `fields` | Include/exclude field selection (fields extension). Names that no item has are ignored. |
+| `sortby` | Sort expressions (sort extension). A search over several collections orders text by character code, so all collections share one order. |
+| `filter`, `filter-lang`, `filter-crs` | CQL2 filtering (filter extension). `id` compares as text with `=`, `<>`, `IN` and `NOT IN`. |
+
+A `POST` body member that is not named in this table returns `400` and is named in the error.
 
 ### Temporal searches
 

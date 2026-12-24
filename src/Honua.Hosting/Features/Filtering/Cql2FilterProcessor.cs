@@ -1066,6 +1066,11 @@ internal sealed class Cql2FilterProcessor(
     {
         coerced = binary;
 
+        if (binary.Operator is BinaryOperator.In or BinaryOperator.NotIn)
+        {
+            return TryCoerceIdMembership(binary, idFieldName, out coerced);
+        }
+
         var isComparison = binary.Operator is BinaryOperator.Equal
             or BinaryOperator.NotEqual
             or BinaryOperator.LessThan
@@ -1075,6 +1080,11 @@ internal sealed class Cql2FilterProcessor(
         if (!isComparison)
         {
             return false;
+        }
+
+        if (TryFoldTextIdEquality(binary, out coerced))
+        {
+            return true;
         }
 
         if (IsIdReference(binary.Left) && binary.Right is Literal rightLiteral)
@@ -1101,6 +1111,44 @@ internal sealed class Cql2FilterProcessor(
 
         return false;
     }
+
+    // Text that is not a number cannot be the id of an item with a numeric key, so equality has a fixed answer.
+    private static bool TryFoldTextIdEquality(BinaryExpression binary, out FilterExpression folded)
+    {
+        folded = binary;
+        var literal = IsIdReference(binary.Left) ? binary.Right as Literal
+            : IsIdReference(binary.Right) ? binary.Left as Literal
+            : null;
+        if (binary.Operator is not (BinaryOperator.Equal or BinaryOperator.NotEqual) || !IsNonNumericText(literal))
+        {
+            return false;
+        }
+
+        folded = new Literal(binary.Operator == BinaryOperator.NotEqual, LiteralType.Boolean);
+        return true;
+    }
+
+    private static bool TryCoerceIdMembership(BinaryExpression binary, string idFieldName, out FilterExpression coerced)
+    {
+        coerced = binary;
+        if (!IsIdReference(binary.Left) || binary.Right is not ValueList list)
+        {
+            return false;
+        }
+
+        var ids = list.Values
+            .Where(static value => !IsNonNumericText(value as Literal))
+            .Select(static value => value is Literal literal && TryCoerceLiteralToNumber(literal, out var number) ? number : value)
+            .ToArray();
+        coerced = ids.Length == 0
+            ? new Literal(binary.Operator == BinaryOperator.NotIn, LiteralType.Boolean)
+            : binary with { Left = new PropertyReference(idFieldName), Right = list with { Values = ids } };
+        return true;
+    }
+
+    private static bool IsNonNumericText(Literal? literal)
+        => literal is { Value: string text } &&
+           !decimal.TryParse(text, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out _);
 
     private static bool TryCoerceLiteralToNumber(Literal literal, out Literal numeric)
     {

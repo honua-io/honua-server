@@ -85,19 +85,43 @@ public sealed class StacAuditWave3Tests
         await sortRes.ExecuteAsync(sortCtx);
         sortCtx.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
 
-        // 3) fields=+properties.secret_col must fail with 400.
-        var fieldsCtx = CreateContext(sp, "/stac/search", HttpMethods.Post);
-        var fieldsReq = new StacSearchRequest
-        {
-            Collections = ImmutableArray.Create("scenes"),
-            Fields = new StacFieldsExtension { Includes = ImmutableArray.Create("properties.secret_col") },
-            Limit = 10
-        };
-        var fieldsRes = await InvokeSearchAsync(fieldsReq, fieldsCtx, reader, filterProcessor);
-        await fieldsRes.ExecuteAsync(fieldsCtx);
-        fieldsCtx.Response.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
-
         await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
+    }
+
+    [UnitTest]
+    public async Task Search_FieldsNameAMaskedField_NeitherReadsNorReturnsIt()
+    {
+        var masks = Substitute.For<IFieldMaskSource>();
+        masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns(ImmutableArray.Create("secret_col"));
+        var queries = new List<FeatureQuery>();
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryAsync(Arg.Any<int>(), Arg.Do<FeatureQuery>(queries.Add), Arg.Any<CancellationToken>())
+            .Returns(new QueryResult<Feature>
+            {
+                TotalCount = 1,
+                Items = [Feature.Create(1, null, ImmutableDictionary<string, object?>.Empty.Add("objectid", 1L))]
+            });
+        var filterProcessor = new Cql2FilterProcessor(CreateSchemaAwareFilterService(), Substitute.For<ICrsRegistry>());
+        using var services = BuildServices(CreateBoundStacGraphProvider(), reader, masks);
+        var context = CreateContext(services, "/stac/search", HttpMethods.Post);
+
+        var result = await InvokeSearchAsync(
+            new StacSearchRequest
+            {
+                Collections = ImmutableArray.Create("scenes"),
+                Fields = new StacFieldsExtension { Includes = ImmutableArray.Create("properties.secret_col") },
+                Limit = 10
+            },
+            context, reader, filterProcessor);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        queries.Should().NotBeEmpty().And.OnlyContain(query =>
+            query.OutFields != null && !query.OutFields.Value.Contains("secret_col"));
+        context.Response.Body.Position = 0;
+        using var page = await JsonDocument.ParseAsync(context.Response.Body);
+        page.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle()
+            .Which.GetProperty("properties").TryGetProperty("secret_col", out _).Should().BeFalse();
     }
 
     [UnitTest]
