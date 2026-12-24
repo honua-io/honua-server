@@ -90,7 +90,7 @@ public static partial class CrsIdentifier
         return trimmed;
     }
 
-    // One spelling for each CRS a registry can hold: the CRS84 URI, an EPSG URI, or the identifier as given.
+    // One spelling for each CRS a registry can hold: the CRS84 URI or an EPSG URI. Other text keeps only what follows its CRS prefix.
     public static string NormalizeToUri(string identifier)
     {
         var trimmed = Unwrap(identifier);

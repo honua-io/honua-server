@@ -16,6 +16,8 @@ public sealed class WellKnownCrsRegistryTests
     [InlineData("SRID=3857", 3857, AxisOrder.EastNorth)]
     [InlineData("EPSG:http://www.opengis.net/def/crs/EPSG/0/4326", 4326, AxisOrder.NorthEast)]
     [InlineData("EPSG:http://www.opengis.net/def/crs/EPSG/0/3857", 3857, AxisOrder.EastNorth)]
+    [InlineData("EPSG:http://www.opengis.net/def/crs/OGC/1.3/CRS84", 4326, AxisOrder.EastNorth)]
+    [InlineData("urn:ogc:def:crs:EPSG::http://www.opengis.net/def/crs/EPSG/0/3857", 3857, AxisOrder.EastNorth)]
     public async Task ResolveAsync_ReadsEachSpelling(string identifier, int srid, AxisOrder axisOrder)
     {
         var definition = await new WellKnownCrsRegistry().ResolveAsync(identifier);
