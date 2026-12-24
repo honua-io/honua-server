@@ -122,6 +122,37 @@ public sealed class FormXlsFormMapperTests
     }
 
     [UnitTest]
+    public void ToPackage_SeveralUnsupportedGroupCells_ReportsEachOnce()
+    {
+        var result = FormXlsFormImportMapper.ToPackage(
+            Workbook(
+                Row(2, "begin group", "site", "relevant", "1 = 2", "required", "yes"),
+                Row(3, "text", "name"),
+                Row(4, "end group")),
+            Target);
+
+        result.Value.Should().BeNull();
+        result.Diagnostics.Select(static issue => (issue.RowNumber, issue.Column)).Should().BeEquivalentTo(
+            [(2, "required"), (2, "relevant")]);
+    }
+
+    [UnitTest]
+    public void ToPackage_NestedRepeat_IsRefused()
+    {
+        var result = FormXlsFormImportMapper.ToPackage(
+            Workbook(
+                Row(2, "begin group", "site"),
+                Row(3, "begin repeat", "rounds"),
+                Row(4, "text", "name"),
+                Row(5, "end repeat"),
+                Row(6, "end group")),
+            Target);
+
+        result.Value.Should().BeNull();
+        result.Diagnostics.Should().Contain(static issue => issue.RowNumber == 3 && issue.Column == "type");
+    }
+
+    [UnitTest]
     public void ToPackage_RuleOnRowWithoutType_ReportsItsCell()
     {
         var result = FormXlsFormImportMapper.ToPackage(
