@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 
@@ -12,6 +13,7 @@ namespace Honua.Server.Features.Protocols.Grpc;
 // the same stale-snapshot policy as GeoServices applyEdits.
 internal sealed partial class HonuaFeatureService
 {
+    [RequiresPublishedLayerScope]
     private async Task<(PreparedGrpcEdit Prepared, FeatureEditResult Result)> WriteUnkeyedEditAsync(
         PreparedGrpcEdit untargeted,
         PreparedGrpcEdit prepared,

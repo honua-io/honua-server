@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Data;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -72,6 +73,7 @@ internal sealed partial class PostgresVersionManager
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<VersionDifferencesResult> QueryDifferencesPageAsync(
         NpgsqlTransaction transaction,
         DifferencesPageContext page,
@@ -94,6 +96,7 @@ internal sealed partial class PostgresVersionManager
         };
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<Dictionary<int, SqlFragment?>?> ResolveDifferenceLayerFiltersAsync(
         NpgsqlTransaction transaction,
         DifferencesQueryFilter filter,
@@ -104,17 +107,10 @@ internal sealed partial class PostgresVersionManager
             return null;
         }
 
-        var resolved = new Dictionary<int, SqlFragment?>();
         var layerIds = filter.LayerIds is { Count: > 0 }
             ? filter.LayerIds.Distinct().ToArray()
             : await LoadOverlayLayerIdsAsync(transaction, filter.VersionId, cancellationToken).ConfigureAwait(false);
-        foreach (var layerId in layerIds)
-        {
-            resolved[layerId] = await _readSecurity.ResolveEnforcedSqlFilterAsync(layerId, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        return resolved;
+        return await ResolveLayerFiltersAsync(layerIds, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<int[]> LoadOverlayLayerIdsAsync(

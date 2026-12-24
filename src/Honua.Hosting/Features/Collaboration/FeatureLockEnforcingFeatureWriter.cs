@@ -77,12 +77,14 @@ public sealed class FeatureLockEnforcingFeatureWriter : IFeatureWriter
         return await _inner.DeleteAsync(layerId, featureId, cancellationToken).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     public Task<FeatureEditResult> ApplyEditsAsync(
         int layerId,
         FeatureEditBatch editBatch,
         CancellationToken cancellationToken = default)
         => ApplyEditsAsync(layerId, editBatch, transaction: null, cancellationToken);
 
+    [RequiresPublishedLayerScope]
     private async Task<FeatureEditResult> ApplyEditsAsync(
         int layerId,
         FeatureEditBatch editBatch,
@@ -104,6 +106,7 @@ public sealed class FeatureLockEnforcingFeatureWriter : IFeatureWriter
             : await transaction.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<FeatureEditApplication> ApplyEditsAsync(
         int layerId,
         FeatureEditBatch editBatch,
@@ -131,6 +134,7 @@ public sealed class FeatureLockEnforcingFeatureWriter : IFeatureWriter
         FeatureLockEnforcingFeatureWriter owner,
         IFeatureWriterTransaction inner) : IFeatureWriterTransaction
     {
+        [RequiresPublishedLayerScope]
         public Task<FeatureEditResult> ApplyEditsAsync(
             int layerId,
             FeatureEditBatch editBatch,

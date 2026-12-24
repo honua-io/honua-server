@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
+[RequiresPublishedLayerScope]
 public interface ITileProvider
 {
     Task<byte[]?> GetMvtTileAsync(
@@ -31,6 +32,7 @@ public interface ITileProvider
         CancellationToken cancellationToken = default);
 }
 
+[RequiresPublishedLayerScope]
 public interface IPooledTileProvider
 {
     Task<Honua.Core.Features.Tiles.PooledTileData?> GetMvtTilePooledAsync(

@@ -13,6 +13,7 @@ internal readonly record struct FormTargetEdit(MetadataV2Object Resource, int St
 // domains and subtype domains as an edit through any other protocol.
 internal static class FormTargetAttributeValidation
 {
+    [RequiresPublishedLayerScope]
     public static async Task<string?> FindErrorAsync(
         IFeatureReader features,
         FormTargetEdit target,
@@ -45,6 +46,7 @@ internal static class FormTargetAttributeValidation
         return SubtypeDomainValidator.Validate(resource, effective);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IReadOnlyDictionary<string, object?>> MergeStoredRowAsync(
         StoredRow storedRow,
         IReadOnlyDictionary<string, object?> submitted,

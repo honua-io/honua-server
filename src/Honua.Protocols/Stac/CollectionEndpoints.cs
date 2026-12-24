@@ -349,8 +349,8 @@ internal static class CollectionEndpoints
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateInternalServerError(
-                context, "An error occurred while retrieving the STAC collection queryables.");
+            return StandardErrorHelpers.CreateReadFailure(
+                context, ex, "An error occurred while retrieving the STAC collection queryables.");
         }
     }
 

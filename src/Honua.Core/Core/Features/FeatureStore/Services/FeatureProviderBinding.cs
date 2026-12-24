@@ -18,7 +18,7 @@ public sealed record FeatureProviderBinding(
     IFeatureDataProvider Provider,
     DataConnection? Connection)
 {
-    // Null when the publication only locates the storage, as for a lookup by storage layer id. The read then
-    // applies the filters of every layer that publishes the dataset.
+    // The layer a reader of this binding reads as when its caller entered no scope. Null when the publication only
+    // locates the storage, as for a lookup by storage layer id.
     public MetadataV2Layer? NamedLayer { get; init; } = Publication;
 }

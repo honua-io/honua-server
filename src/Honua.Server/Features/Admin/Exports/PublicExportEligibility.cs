@@ -5,6 +5,7 @@ using System.Security.Claims;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -17,7 +18,10 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Admin.Exports;
 
-internal sealed record PublicExportLayerTarget(string ServiceId, string ResourceId);
+// LayerId is null in a record saved before it was kept; every layer of the dataset in that service must then qualify.
+internal sealed record PublicExportLayerTarget(string ServiceId, string ResourceId, string? LayerId);
+
+internal sealed record PublicExportLayer(MetadataV2Object Resource, MetadataV2Service Service, MetadataV2Layer Publication);
 
 internal sealed record PublicExportEligibilityResult
 {
@@ -47,7 +51,7 @@ internal sealed class PublicExportEligibility(
     internal const string ReasonPolicyEvaluationFailed = "stays on signed-in routes: read policy could not be verified";
     internal const string ReasonNotPubliclyPublished = "stays on signed-in routes: layer is no longer publicly published";
 
-    public Task<PublicExportEligibilityResult> EvaluateSnapshotAsync(
+    public async Task<PublicExportEligibilityResult> EvaluateSnapshotAsync(
         MetadataV2GraphSnapshot snapshot,
         PublicExportLayerTarget target,
         CancellationToken cancellationToken)
@@ -57,30 +61,38 @@ internal sealed class PublicExportEligibility(
         if (!snapshot.Index.ServicesById.TryGetValue(target.ServiceId, out var service) ||
             !snapshot.Index.ResourcesById.TryGetValue(target.ResourceId, out var resource))
         {
-            return Task.FromResult(PublicExportEligibilityResult.Ineligible(ReasonNotPubliclyPublished));
+            return PublicExportEligibilityResult.Ineligible(ReasonNotPubliclyPublished);
         }
 
-        var publication = snapshot.Graph.Publications.FirstOrDefault(candidate =>
+        var layers = snapshot.Graph.Publications.Where(candidate =>
             snapshot.IsRoutable(candidate) &&
             string.Equals(candidate.ServiceId, target.ServiceId, StringComparison.Ordinal) &&
-            string.Equals(candidate.ResourceId, target.ResourceId, StringComparison.Ordinal));
-        if (publication is null ||
-            !MetadataV2TenantVisibility.IsVisibleToTenant(publication, resource, service, requestTenant: null))
+            string.Equals(candidate.ResourceId, target.ResourceId, StringComparison.Ordinal) &&
+            (target.LayerId is null || string.Equals(candidate.Metadata.Id, target.LayerId, StringComparison.Ordinal))).ToArray();
+        if (layers.Length == 0 ||
+            !layers.All(layer => MetadataV2TenantVisibility.IsVisibleToTenant(layer, resource, service, requestTenant: null)))
         {
-            return Task.FromResult(PublicExportEligibilityResult.Ineligible(ReasonNotPubliclyPublished));
+            return PublicExportEligibilityResult.Ineligible(ReasonNotPubliclyPublished);
         }
 
-        return EvaluateAsync(resource, service, cancellationToken);
+        foreach (var layer in layers)
+        {
+            var result = await EvaluateAsync(new PublicExportLayer(resource, service, layer), cancellationToken).ConfigureAwait(false);
+            if (!result.IsEligible)
+            {
+                return result;
+            }
+        }
+
+        return PublicExportEligibilityResult.Eligible;
     }
 
     public async Task<PublicExportEligibilityResult> EvaluateAsync(
-        MetadataV2Object resource,
-        MetadataV2Service service,
+        PublicExportLayer layer,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(resource);
-        ArgumentNullException.ThrowIfNull(service);
-
+        ArgumentNullException.ThrowIfNull(layer);
+        var (resource, service, publication) = layer;
         if (EvaluateStaticRestrictions(resource, service) is { } staticFailure)
         {
             return staticFailure;
@@ -100,6 +112,7 @@ internal sealed class PublicExportEligibility(
             return PublicExportEligibilityResult.Ineligible(ReasonAnonymousDenied);
         }
 
+        using var layerScope = LayerDefinitionFilterScope.Push(publication);
         return await EvaluateAnonymousPoliciesAsync(resource, cancellationToken).ConfigureAwait(false);
     }
 
@@ -128,6 +141,7 @@ internal sealed class PublicExportEligibility(
             : null;
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<PublicExportEligibilityResult> EvaluateAnonymousPoliciesAsync(
         MetadataV2Object resource,
         CancellationToken cancellationToken)

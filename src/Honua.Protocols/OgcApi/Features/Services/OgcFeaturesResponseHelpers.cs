@@ -12,6 +12,7 @@ namespace Honua.Protocols.Ogc.Api.Features.Services;
 
 internal static class OgcFeaturesResponseHelpers
 {
+    [RequiresPublishedLayerScope]
     public static Task<Feature?> LoadFeatureForResponseAsync(
         IFeatureReader featureReader,
         int layerId,
@@ -35,6 +36,7 @@ internal static class OgcFeaturesResponseHelpers
             cancellationToken);
     }
 
+    [RequiresPublishedLayerScope]
     public static async Task<IReadOnlyDictionary<long, Feature>> LoadFeaturesForResponseAsync(
         IFeatureReader featureReader,
         int layerId,
@@ -94,6 +96,7 @@ internal static class OgcFeaturesResponseHelpers
             };
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<Feature?> LoadFeatureForResponseCoreAsync(
         OgcFeatureReadTarget target,
         CrsDefinition responseCrs,
@@ -138,6 +141,7 @@ internal static class OgcFeaturesResponseHelpers
             ? identifier.Name
             : null;
 
+    [RequiresPublishedLayerScope]
     public static Task<ConsistentProjectedFeatureRead> LoadProjectedConsistentWithStorageAsync(
         OgcFeatureReadTarget target,
         CrsDefinition responseCrs,

@@ -579,6 +579,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     }
 
     // A row hidden by row-level security is rejected rather than edited, because the edit statement has no row-level predicate.
+    [RequiresPublishedLayerScope]
     private async Task<VisibleEditTargets> EnsureEditTargetsVisibleAsync(
         PreparedGrpcEdit edit,
         FeatureEditBatch editBatch,

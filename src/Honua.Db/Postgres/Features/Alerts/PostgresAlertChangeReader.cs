@@ -18,6 +18,7 @@ namespace Honua.Db.Postgres.Features.Alerts;
 
 internal interface ICommittedSnapshotPolicy
 {
+    [RequiresPublishedLayerScope]
     Task<CommittedSnapshotPolicy> ResolveAsync(int layerId, CancellationToken cancellationToken);
 }
 

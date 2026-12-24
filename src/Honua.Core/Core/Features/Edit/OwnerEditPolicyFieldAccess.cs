@@ -76,6 +76,7 @@ public static class OwnerEditPolicyFieldAccess
         return OwnerEditPolicyEvaluator.Evaluate(policy, editEvent, visible.Owner, principal);
     }
 
+    [RequiresPublishedLayerScope]
     public static async Task<IReadOnlyDictionary<long, OwnerFieldSnapshot>> ReadOwnersAsync(
         IFeatureReader reader,
         int layerId,
@@ -136,6 +137,7 @@ public static class OwnerEditPolicyFieldAccess
         return owners;
     }
 
+    [RequiresPublishedLayerScope]
     public static async Task<OwnerEditDecision> AuthorizeAsync(
         IFeatureReader reader,
         int layerId,
@@ -184,6 +186,7 @@ public static class OwnerEditPolicyFieldAccess
         return !string.Equals(submitted, stored, StringComparison.OrdinalIgnoreCase);
     }
 
+    [RequiresPublishedLayerScope]
     public static async Task<OwnerEditBatchPreparation> PrepareBatchAsync(
         IFeatureReader reader,
         int layerId,

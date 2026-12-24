@@ -725,6 +725,7 @@ internal static partial class RasterMapRenderingPipeline
         };
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<int> TryRenderAllRasterPointPagesAsync(
         SKCanvas canvas,
         IFeatureReader featureReader,
@@ -831,6 +832,7 @@ internal static partial class RasterMapRenderingPipeline
         return true;
     }
 
+    [RequiresPublishedLayerScope]
     internal static async IAsyncEnumerable<ImmutableArray<Feature>> QueryAllRasterFeaturePagesAsync(
         IFeatureReader featureReader,
         int layerId,

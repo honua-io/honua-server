@@ -124,6 +124,7 @@ internal static class ItemEndpoints
             // feature reads go to readerResolution.StorageLayerId.
             var layerId = publication.LayerIndex ?? readerResolution.StorageLayerId;
             var collectionNumber = snapshot.ResolveStorageLayerId(publication, resource) ?? layerId;
+            var advertisedCollectionId = StacV2Lookups.AdvertisedCollectionId(snapshot, publication, resource);
 
             // Reject limit < 1 with 400 to match the canonical POST /search surface
             // (SearchEndpoints), which 400s on limit < 1, so the two STAC item-listing
@@ -187,6 +188,7 @@ internal static class ItemEndpoints
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
             var omitCount = context.RequestServices.GetRequiredService<IOptions<StacOptions>>().Value.NumberMatchedPolicy
                 == StacNumberMatchedPolicy.OmitWhenExpensive;
+            using var layerScope = LayerDefinitionFilterScope.Push(publication);
             var result = hasResolvableDatetime ? await StacPageReader.ReadAsync(
                 readerResolution.Reader,
                 readerResolution.StorageLayerId,
@@ -202,7 +204,7 @@ internal static class ItemEndpoints
             {
                 Resource = resource,
                 Publication = publication,
-                LayerIndex = collectionNumber,
+                CollectionId = advertisedCollectionId,
                 BaseUrl = baseUrl,
                 GeometrySrid = Wgs84Srid,
                 CogArtifact = cogArtifact
@@ -218,7 +220,7 @@ internal static class ItemEndpoints
             var collectionSegment = Uri.EscapeDataString(collectionId);
             var itemsPath = $"{stacBase}/collections/{collectionSegment}/items";
             var requestedItemsUrl = $"{baseUrl}{context.Request.Path}{context.Request.QueryString}";
-            var collectionTitle = StacMappingService.ResolveDisplayName(publication, resource, collectionNumber);
+            var collectionTitle = StacMappingService.ResolveDisplayName(publication, resource, advertisedCollectionId);
             var linksBuilder = ImmutableArray.CreateBuilder<Link>();
             linksBuilder.Add(Link.Create(
                 href: requestedItemsUrl,
@@ -339,6 +341,7 @@ internal static class ItemEndpoints
             // feature reads go to readerResolution.StorageLayerId.
             var layerId = publication.LayerIndex ?? readerResolution.StorageLayerId;
             var collectionNumber = snapshot.ResolveStorageLayerId(publication, resource) ?? layerId;
+            var advertisedCollectionId = StacV2Lookups.AdvertisedCollectionId(snapshot, publication, resource);
 
             var isStorageBound = !string.IsNullOrEmpty(publication.StorageBindingId);
             var hasNumericItemId = long.TryParse(
@@ -409,7 +412,7 @@ internal static class ItemEndpoints
                 ? null
                 : await cogArtifactLocator.TryResolveAsync(collectionNumber, cancellationToken).ConfigureAwait(false);
             var item = StacMappingService.MapFeatureToItem(feature.Value, resource, publication,
-                collectionNumber, baseUrl, geometrySrid: Wgs84Srid, cogArtifact: cogArtifact);
+                advertisedCollectionId, baseUrl, geometrySrid: Wgs84Srid, cogArtifact: cogArtifact);
 
             StacTelemetry.SetResultCount(activity, 1);
             return Results.Json(item, StacJsonContext.Default.StacItem, MediaTypes.GeoJson);
@@ -447,6 +450,7 @@ internal static class ItemEndpoints
         return query;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<Feature?> TryGetFeatureByCanonicalItemIdAsync(
         IFeatureReader featureReader,
         int layerId,
@@ -499,6 +503,7 @@ internal static class ItemEndpoints
         return bestMatch;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<Feature?> TryGetBoundFeatureByCanonicalItemIdAsync(
         IFeatureReader featureReader,
         int storageLayerId,
@@ -527,6 +532,7 @@ internal static class ItemEndpoints
         return null;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<Feature?> TryGetFeatureByObjectIdAsStacAsync(
         IFeatureReader featureReader,
         int layerId,

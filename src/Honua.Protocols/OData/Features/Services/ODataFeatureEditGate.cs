@@ -43,6 +43,7 @@ internal static class ODataFeatureEditGate
         public string ErrorMessage => Failure?.ErrorMessage ?? InvalidEditMessage;
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<PreparedEdit> PrepareAsync(
         Target target,
         FeatureEditBatch batch,

@@ -17,6 +17,7 @@ internal static partial class ExportEndpoints
         public required int ServiceLayerIndex { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<long> CountFeaturesAsync(
         IFeatureReader featureReader,
         ExportCountRequest request,

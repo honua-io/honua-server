@@ -4,6 +4,7 @@
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
@@ -109,13 +110,13 @@ public static partial class VersionManagementServerEndpoints
         var layerMap = await ResolveAuthorizedLayerMapAsync(
             service, Honua.Core.Features.Authorization.Domain.AuthorizationOperation.Query, contextToken)
             .ConfigureAwait(false);
-        var scopedLayerIds = IntersectAuthorizedStorageLayerIds(layerMap, request.LayerIds);
-        if (scopedLayerIds.Length == 0)
+        layerMap = layerMap.ThroughLayers(request.LayerIds);
+        if (layerMap.ByStorageId.Count == 0)
         {
             return EmptyDifferencesJson(request.FromMoment ?? 0);
         }
 
-        return await RunDifferencesQueryAsync(request with { LayerIds = scopedLayerIds }, layerMap, execution)
+        return await RunDifferencesQueryAsync(request with { LayerIds = [.. layerMap.ByStorageId.Keys] }, layerMap, execution)
             .ConfigureAwait(false);
     }
 
@@ -127,6 +128,7 @@ public static partial class VersionManagementServerEndpoints
         var contextToken = new ContextToken(execution.Context, execution.CancellationToken);
         try
         {
+            using var layerScope = LayerDefinitionFilterScope.PushEach(layerMap.Publications);
             var result = await execution.VersionManager.GetDifferencesAsync(scopedRequest, execution.CancellationToken)
                 .ConfigureAwait(false);
             var projected = await ProjectDifferencesAsync(result.Differences, layerMap, contextToken)
@@ -146,7 +148,7 @@ public static partial class VersionManagementServerEndpoints
         {
             return StandardErrorHelpers.CreateBadRequest(execution.Context, "Invalid differences pagination or moment parameter.");
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception) when (exception is not PublishedLayerNotNamedException)
         {
             return StandardErrorHelpers.CreateNotFound(execution.Context, "Version was not found.");
         }
@@ -208,6 +210,7 @@ public static partial class VersionManagementServerEndpoints
     {
         try
         {
+            using var layerScope = LayerDefinitionFilterScope.PushEach(layerMap.Publications);
             var result = await execution.VersionManager.RestoreRowsAsync(request, execution.CancellationToken)
                 .ConfigureAwait(false);
             await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(execution.Context).ConfigureAwait(false);

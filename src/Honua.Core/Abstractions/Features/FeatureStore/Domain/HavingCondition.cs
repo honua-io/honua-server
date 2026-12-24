@@ -65,3 +65,18 @@ public enum HavingComparisonOperator
 
     LessThanOrEqual
 }
+
+public static class HavingComparisonOperatorSql
+{
+    public static string ToSql(this HavingComparisonOperator comparison)
+        => comparison switch
+        {
+            HavingComparisonOperator.Equal => "=",
+            HavingComparisonOperator.NotEqual => "<>",
+            HavingComparisonOperator.GreaterThan => ">",
+            HavingComparisonOperator.GreaterThanOrEqual => ">=",
+            HavingComparisonOperator.LessThan => "<",
+            HavingComparisonOperator.LessThanOrEqual => "<=",
+            _ => throw new NotSupportedException($"Having operator '{comparison}' is not supported."),
+        };
+}

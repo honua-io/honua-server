@@ -60,11 +60,14 @@ internal static partial class MapServerEndpoints
         return ReadableLayerIds(readable);
     }
 
-    // Each readable layer by resource, at the lowest ID MapServer serves it at.
+    // A related records query reads through the same choice: the primary layer, then the lowest ID.
     private static Dictionary<string, int> ReadableLayerIds(IEnumerable<MapServerMetadataLayerDescriptor> layers)
         => layers
             .GroupBy(static layer => layer.Resource.Metadata.Id, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Min(static layer => layer.PublicLayerId), StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(group => group.Key, group => group
+                .OrderByDescending(static layer => layer.Publication.IsPrimary)
+                .ThenBy(static layer => layer.PublicLayerId)
+                .First().PublicLayerId, StringComparer.OrdinalIgnoreCase);
 
     private readonly record struct CallerLayerScope(MetadataV2Object Resource, IReadOnlyDictionary<string, int> ReadableLayerIds);
 }

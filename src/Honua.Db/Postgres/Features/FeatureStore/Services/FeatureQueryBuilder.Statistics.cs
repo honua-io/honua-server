@@ -313,7 +313,7 @@ internal sealed partial class FeatureQueryBuilder
 
             var fieldExpr = GetFieldExpression(condition.OnStatisticField);
             var aggregateExpr = BuildAggregateExpression(condition.StatisticType, fieldExpr, condition.FieldType);
-            var op = MapHavingOperator(condition.Operator);
+            var op = condition.Operator.ToSql();
 
             // The comparison literal is bound as a positional parameter rather than
             // concatenated, keeping HAVING on the same parameterized path as WHERE.
@@ -322,20 +322,6 @@ internal sealed partial class FeatureQueryBuilder
 
             sql.Append(CultureInfo.InvariantCulture, $"{aggregateExpr} {op} {valueParam}");
         }
-    }
-
-    private static string MapHavingOperator(HavingComparisonOperator op)
-    {
-        return op switch
-        {
-            HavingComparisonOperator.Equal => "=",
-            HavingComparisonOperator.NotEqual => "<>",
-            HavingComparisonOperator.GreaterThan => ">",
-            HavingComparisonOperator.GreaterThanOrEqual => ">=",
-            HavingComparisonOperator.LessThan => "<",
-            HavingComparisonOperator.LessThanOrEqual => "<=",
-            _ => throw new ArgumentOutOfRangeException(nameof(op), op, "Unsupported having operator")
-        };
     }
 
     private static string SanitizeAlias(string alias)

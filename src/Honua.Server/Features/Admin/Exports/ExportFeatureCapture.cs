@@ -63,6 +63,7 @@ internal sealed class ExportFeatureCapture : IAsyncDisposable
 
     public IReadOnlyList<Feature> ThumbnailFeatures { get; }
 
+    [RequiresPublishedLayerScope]
     public static async Task<ExportFeatureCapture> ReadAsync(ExportCaptureSource source, CancellationToken cancellationToken)
     {
         var count = await source.Reader.CountAsync(
@@ -134,6 +135,7 @@ internal sealed class ExportFeatureCapture : IAsyncDisposable
         }
     }
 
+    [RequiresPublishedLayerScope]
     private static async IAsyncEnumerable<Feature> ReadFeaturesAsync(
         ExportCaptureSource source, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -143,6 +145,7 @@ internal sealed class ExportFeatureCapture : IAsyncDisposable
             OutputSrid = SpatialReference.WGS84.Wkid,
             OrderBy = [new OrderByClause { Field = source.Fields.ObjectIdField }]
         };
+        // The rows are pulled while the caller holds the layer scope; an iterator sees its caller's scope on each step.
         if (source.Reader is IStreamingFeatureStore streaming)
         {
             await foreach (var feature in streaming.StreamFeaturesAsync(

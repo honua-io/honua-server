@@ -452,11 +452,15 @@ internal sealed class FeatureServerRelatedRecordsHandler(
 
         var relatedResourceId = resource.Metadata.Id;
         var relatedResource = resource;
+        // The layer that the relationship in the layer description names as relatedTableId.
         publication = snapshot.PublicationsForService(service.Metadata.Id)
-            .FirstOrDefault(pub =>
+            .Where(pub =>
                 string.Equals(pub.ResourceId, relatedResourceId, StringComparison.OrdinalIgnoreCase) &&
                 snapshot.IsRoutable(pub, request.Protocol) &&
-                TenantScopeHelpers.IsPublicationVisible(httpContext, pub, relatedResource, service));
+                TenantScopeHelpers.IsPublicationVisible(httpContext, pub, relatedResource, service))
+            .OrderByDescending(static pub => pub.IsPrimary)
+            .ThenBy(pub => pub.LayerIndex ?? snapshot.ResolveStorageLayerId(relatedResource) ?? -1)
+            .FirstOrDefault();
         if (publication is null)
         {
             return false;
@@ -513,6 +517,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
     // ObjectId is the id the layer publishes; StorageId is null when no visible row carries it.
     private readonly record struct SourceFeature(long ObjectId, long? StorageId);
 
+    [RequiresPublishedLayerScope]
     private async Task<SourceFeature[]> ResolveSourceFeaturesAsync(
         HttpContext httpContext,
         SourceGlobalIdLookup lookup,
@@ -538,6 +543,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
         return [.. sources.Concat(globalIdSources).DistinctBy(static source => source.ObjectId)];
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<SourceFeature[]> ResolveObjectIdSourcesAsync(
         IFeatureReader reader,
         SourceGlobalIdLookup lookup,
@@ -556,6 +562,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 storageIds.TryGetValue(objectId, out var storageId) ? storageId : null))];
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IEnumerable<SourceFeature>> ResolveGlobalIdSourcesAsync(
         GlobalIdLookupContext lookupContext,
         string[] globalIds,

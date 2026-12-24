@@ -66,6 +66,21 @@ public sealed class ODataBatchLayerFilterEditTests : IAsyncLifetime
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(1, body);
     }
 
+    [IntegrationTheory]
+    [MemberData(nameof(Edits))]
+    [Operation(Operations.ODataBatch)]
+    [Endpoint("POST /odata/$batch")]
+    public async Task Batch_EditByANumberThatLeadsToNoOneLayer_SaysThatTheLayerIsNotNamed(string method, string group)
+    {
+        _fixture.HideRowsThroughASiblingLayerWithoutAPrimary();
+
+        var (status, body) = await SendAsync(method, group);
+
+        status.Should().Be(400, body);
+        body.Should().Contain("\"InvalidRequest\"").And.Contain("does not say which layer it is for");
+        (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(1, body);
+    }
+
     private async Task<(int Status, string Body)> SendAsync(string method, string group)
     {
         var edit = method == "PATCH" ? """, "body":{"name":"layer-filter-changed"} """ : string.Empty;

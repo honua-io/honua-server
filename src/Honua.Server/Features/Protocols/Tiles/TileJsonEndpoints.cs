@@ -77,6 +77,7 @@ internal static class TileJsonEndpoints
         var maxZoom = Math.Max(minZoom, tileLimits.MaxTileZoom);
 
         var layerReader = await ResolveSourceReaderAsync(context, layerValidation.ToServiceLayer(), cancellationToken);
+        using var layerScope = LayerDefinitionFilterScope.Push(publication);
         var extent = layerReader is null
             ? await ResolveExtentAsync(resource, extentLayerId, featureReader, cancellationToken)
             : await layerReader.GetExtentAsync(extentLayerId, CreateExtentQuery(resource), cancellationToken);
@@ -130,11 +131,19 @@ internal static class TileJsonEndpoints
         return storageLayerId ?? publication.LayerIndex ?? routeLayerId;
     }
 
+    // The storage number while it leads back to this layer, and otherwise the number that led here.
     internal static int ResolvePublicTileLayerId(
         MetadataV2GraphSnapshot? snapshot,
         MetadataV2Layer publication,
         int routeLayerId)
-        => snapshot?.ResolveStorageLayerId(publication, resource: null) ?? publication.LayerIndex ?? routeLayerId;
+    {
+        if (snapshot?.ResolveStorageLayerId(publication, resource: null) is not { } storageLayerId)
+        {
+            return publication.LayerIndex ?? routeLayerId;
+        }
+
+        return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication) ? storageLayerId : routeLayerId;
+    }
 
     // A single point (or a line along one axis) would advertise zero-width bounds; widen it to
     // one finest-zoom tile, as the OGC Tiles and WMTS discovery documents do. TileJSON clients
@@ -146,6 +155,7 @@ internal static class TileJsonEndpoints
         return west > east ? [-180, south, 180, north] : [west, south, east, north];
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<FeatureExtent?> ResolveExtentAsync(
         MetadataV2Object resource,
         int layerId,

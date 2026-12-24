@@ -185,7 +185,7 @@ internal sealed class OgcMapsRenderingHandler
 
             // Resolve dataset entries (storage layer id + V2 resource + service) from explicit
             // selection or all accessible V2 resources that expose OGC API Maps.
-            var entries = new List<(int LayerId, MetadataV2Object Resource, MetadataV2Service? Service)>();
+            var entries = new List<OgcMapsResourceResolver.DatasetMapEntry>();
             ResolvedMapLayer[] resolvedLayers;
 
             if (collections.Length == 0)
@@ -284,7 +284,7 @@ internal sealed class OgcMapsRenderingHandler
                         $"A maximum of {OgcMapsLimits.MaxCollectionsPerDatasetMapRequest} collections can be rendered in a dataset map request.");
                 }
 
-                resolvedLayers = [.. entries.Select(entry => CreateResolvedLayer(snapshot, entry, context))];
+                resolvedLayers = [.. entries.Select(static entry => entry.ToMapLayer())];
             }
             else
             {
@@ -299,7 +299,7 @@ internal sealed class OgcMapsRenderingHandler
                     }
                     var (resource, service) = collection!;
 
-                    entries.Add((requested.LayerId, resource, service));
+                    entries.Add(new OgcMapsResourceResolver.DatasetMapEntry(requested.LayerId, resource, service));
                     requestedLayers.Add(collection.ToMapLayer(requested.LayerId));
                 }
 
@@ -458,18 +458,6 @@ internal sealed class OgcMapsRenderingHandler
                 RasterRenderCapacityLimiter.CapacityExceededMessage,
                 RasterRenderCapacityLimiter.RetryAfterSeconds));
     }
-
-    private static ResolvedMapLayer CreateResolvedLayer(
-        MetadataV2GraphSnapshot snapshot,
-        (int LayerId, MetadataV2Object Resource, MetadataV2Service? Service) layer,
-        HttpContext? context)
-        => new(layer.LayerId, layer.Resource.Metadata.Id)
-        {
-            Source = OgcMapsResourceResolver.ResolveRenderSource(
-                snapshot,
-                layer,
-                context is null ? null : TenantScopeHelpers.ResolveRequestTenantId(context))
-        };
 
     private static bool IsOgcApiMapsEnabled(MetadataV2Service? service)
         => OgcMapsResourceResolver.IsProtocolEnabled(service, OgcApiMapsProtocol);
@@ -642,9 +630,7 @@ internal sealed class OgcMapsRenderingHandler
         }
 
         var geometryType = resource.ReadGeometryType();
-        var serviceSrid = service?.SpatialReference?.ResolveSrid()
-            ?? resource.ReadSrid()
-            ?? DefaultBboxCrsSrid;
+        var serviceSrid = service.ResolveSrid(resource);
         var requestSrid = renderRequest.Crs ?? renderRequest.BoundingBoxCrs ?? DefaultBboxCrsSrid;
         var requestExtent = new SkiaMapRenderer.RenderExtent(
             renderRequest.BoundingBox[0],
