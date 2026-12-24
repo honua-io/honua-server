@@ -159,7 +159,7 @@
           "geoServicesPaths": [
             "/FeatureServer/synchronizeReplica"
           ],
-          "notes": "Preview/opt-in in 2026.1. Supports download, upload, and bidirectional sync directions. Downloads apply the replica's stored scope, and a backlog above Limits:Replica:MaxChangesPerLayer per layer is delivered in consecutive generation windows (exceededTransferLimit; the cursor advances to the generation reached). Scoped and visibility-filtered downloads classify each row from its pre-change image and its current state: a row updated into the scope arrives as an add, and a row that left the scope, became hidden or was deleted is delivered as a delete only when the client could hold it. Esri id arrays carry the layer's protocol-facing object ids. Broader parity is deferred to release/2027.1."
+          "notes": "Preview/opt-in in 2026.1. Supports download, upload, and bidirectional sync directions, and a syncDirection per syncLayers entry that overrides the request for that layer; edits for a layer that does not upload are rejected with 400. Downloads apply the replica's stored scope, and a backlog above Limits:Replica:MaxChangesPerLayer per layer is delivered in consecutive generation windows (exceededTransferLimit; the cursor advances to the generation reached). Scoped and visibility-filtered downloads classify each row from its pre-change image and its current state: a row updated into the scope arrives as an add, and a row that left the scope, became hidden or was deleted is delivered as a delete only when the client could hold it. Esri id arrays carry the layer's protocol-facing object ids. Broader parity is deferred to release/2027.1."
         },
         {
           "name": "Unregister Replica",
@@ -2728,7 +2728,7 @@
             "/VersionManagementServer/versions/{versionGuid}/reconcile",
             "/VersionManagementServer/versions/{versionGuid}/resolveConflicts"
           ],
-          "notes": "Real reconcile/post over the Postgres version manager: conflictResolution/resolutionPolicy/abortIfConflicts and conflictDetection (including the Esri tokens) are honoured, withPost=true posts inline, and async=true returns 202 with a pollable job; lock contention returns 409 and an unsupported policy 400. inspectConflicts returns the pending conflict set with three-way base/DEFAULT/version images and per-field diffs; resolveConflicts applies per-feature {layerId, objectId, choice} resolutions. Providers without versioning return 501 rather than fabricating success."
+          "notes": "Real reconcile/post over the Postgres version manager: conflictResolution/resolutionPolicy/abortIfConflicts and conflictDetection (including the Esri tokens) are honoured, withPost=true posts inline, rows ([{layerId, objectIds}]) limits a post to the named rows and leaves the rest of the version pending, and async=true returns 202 with a pollable job; lock contention returns 409 and an unsupported policy 400. inspectConflicts returns the pending conflict set with three-way base/DEFAULT/version images and per-field diffs; resolveConflicts applies per-feature {layerId, objectId, choice} resolutions. Providers without versioning return 501 rather than fabricating success."
         },
         {
           "name": "Version job status",
@@ -2771,7 +2771,7 @@
           "geoServicesPaths": [
             "/VersionManagementServer/versions/{versionGuid}/restoreRows"
           ],
-          "notes": "Restores modified, deleted, or inserted rows in a branch version (owner-or-admin gated)."
+          "notes": "Restores modified, deleted, or inserted rows in a branch version (owner-or-admin gated). rows takes [{layerId, objectIds}]; the older [{layerId, objectId}] entries are accepted too."
         }
       ],
       "knownLimitations": [
