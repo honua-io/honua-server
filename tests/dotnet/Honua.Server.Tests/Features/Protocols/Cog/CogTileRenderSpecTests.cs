@@ -115,8 +115,8 @@ public sealed class CogTileRenderSpecTests
         rgba.Should().Equal(100, 100, 100, 255, 0, 0, 0, 0);
     }
 
-    // protects=a JPEG file's own nodata value stays transparent; fails_when=it is dropped while the tile is decoded;
-    // no_claim=nodata pixels that JPEG compression changed.
+    // protects=a JPEG file's own nodata value stays transparent; fails_when=it is dropped while the tile is
+    // decoded; no_claim=nodata pixels that JPEG compression changed.
     [UnitTest]
     public void DecodeAndFormat_JpegTileWithNoDataAndRenderParameters_HidesNoDataPixels()
     {

@@ -40,8 +40,8 @@ public sealed class RasterWorkEstimatorsWave4Tests
         decision.Breach!.Dimension.Should().Be("maxDecodedBytes");
     }
 
-    // protects=drawing a huge stored tile is refused before it exhausts memory; fails_when=only the stored bytes are counted;
-    // no_claim=the time a long expression takes.
+    // protects=drawing a huge stored tile is refused before it exhausts memory; fails_when=only the stored bytes are
+    // counted; no_claim=the time a long expression takes.
     [UnitTest]
     public void ForRenderedCogTile_LargeTileWithManyBands_IsOverBudget()
     {
