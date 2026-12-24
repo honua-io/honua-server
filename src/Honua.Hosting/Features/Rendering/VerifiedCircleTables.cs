@@ -13,6 +13,7 @@ namespace Honua.Infrastructure.Rendering;
 internal sealed class VerifiedCircleTables
 {
     private readonly Lazy<CircleCoverageTable?>[] _tables;
+    private ILogger _logger = NullLogger.Instance;
 
     internal VerifiedCircleTables(Func<CircleCoverageTable, bool> matchesSkia)
     {
@@ -22,7 +23,15 @@ internal sealed class VerifiedCircleTables
 
     internal static VerifiedCircleTables Shared { get; } = new(OpaqueCirclePainter.MatchesSkia);
 
-    internal ILogger Logger { get; set; } = NullLogger.Instance;
+    internal ILogger Logger
+    {
+        get => Volatile.Read(ref _logger);
+        set => Volatile.Write(ref _logger, value);
+    }
+
+    // Leaves a logger that another host has set since.
+    internal void ReleaseLogger(ILogger logger)
+        => Interlocked.CompareExchange(ref _logger, NullLogger.Instance, logger);
 
     internal CircleCoverageTable? ForRadius(int radius) => _tables[radius - 1].Value;
 
@@ -49,7 +58,8 @@ internal sealed class VerifiedCircleTables
 }
 
 // Drawing has no request services, so give the shared tables their logger before requests arrive.
-internal sealed class CircleTableLogging(ILogger<VerifiedCircleTables> logger) : IHostedService
+// The tables outlive the host, and its logger keeps every service of the host reachable.
+internal sealed class CircleTableLogging(ILogger<VerifiedCircleTables> logger) : IHostedService, IDisposable
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -58,4 +68,6 @@ internal sealed class CircleTableLogging(ILogger<VerifiedCircleTables> logger) :
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public void Dispose() => VerifiedCircleTables.Shared.ReleaseLogger(logger);
 }
