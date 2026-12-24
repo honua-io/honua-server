@@ -27,6 +27,24 @@ public sealed class SpatialReferenceHelpersTests
     }
 
     [UnitTheory]
+    [InlineData(6318, AxisOrder.NorthEast, true)]
+    [InlineData(4152, AxisOrder.NorthEast, true)]
+    [InlineData(4322, AxisOrder.NorthEast, true)]
+    [InlineData(4314, AxisOrder.NorthEast, true)]
+    [InlineData(7844, AxisOrder.NorthEast, true)]
+    [InlineData(4269, AxisOrder.NorthEast, true)]
+    [InlineData(10673, AxisOrder.EastNorth, true)]
+    [InlineData(3035, AxisOrder.NorthEast, false)]
+    [InlineData(2036, AxisOrder.NorthEast, false)]
+    [InlineData(5880, AxisOrder.EastNorth, false)]
+    [InlineData(27700, AxisOrder.EastNorth, false)]
+    public void TryParseCrsDefinition_UsesTheAxisOrderOfTheEpsgDefinition(int srid, AxisOrder axisOrder, bool isGeographic)
+    {
+        SpatialReferenceHelpers.TryParseCrsDefinition($"EPSG:{srid}", out var definition).Should().BeTrue();
+        (definition.AxisOrder, definition.IsGeographic).Should().Be((axisOrder, isGeographic));
+    }
+
+    [UnitTheory]
     [InlineData("urn:ogc:def:crs:EPSG:\u0666.\u0669:4326")]
     [InlineData("http://www.opengis.net/def/crs/EPSG/\u0660/4326")]
     [InlineData("urn:ogc:def:crs:OGC:\u0661.\u0663:CRS84")]

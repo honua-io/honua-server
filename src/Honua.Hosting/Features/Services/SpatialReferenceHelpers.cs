@@ -90,7 +90,7 @@ internal static class SpatialReferenceHelpers
 
     private static CrsDefinition CreateEpsgDefinition(int srid)
     {
-        var isGeographic = SpatialReference.Create(srid).IsGeographic;
+        var isGeographic = SpatialReference.Create(srid).IsGeographic || EpsgAxisOrderCatalog.IsGeographic(srid);
         var axisOrder = EpsgAxisOrderCatalog.ResolveOfficialEpsgAxisOrder(srid)
             ?? (isGeographic ? AxisOrder.NorthEast : AxisOrder.EastNorth);
         return new CrsDefinition(
