@@ -656,10 +656,10 @@ internal static partial class NAServerParameterTranslation
         ArgumentNullException.ThrowIfNull(parameters);
 
         var barriers = new List<RouteBarrier>();
-        var totalVertices = 0;
-        AppendBarriers(barriers, GetValue(parameters, "barriers"), RouteBarrierKind.Point, "barriers", caps, ref totalVertices);
-        AppendBarriers(barriers, GetValue(parameters, "polylineBarriers"), RouteBarrierKind.Line, "polylineBarriers", caps, ref totalVertices);
-        AppendBarriers(barriers, GetValue(parameters, "polygonBarriers"), RouteBarrierKind.Polygon, "polygonBarriers", caps, ref totalVertices);
+        var used = new BarrierInput();
+        AppendBarriers(barriers, GetValue(parameters, "barriers"), RouteBarrierKind.Point, "barriers", caps, used);
+        AppendBarriers(barriers, GetValue(parameters, "polylineBarriers"), RouteBarrierKind.Line, "polylineBarriers", caps, used);
+        AppendBarriers(barriers, GetValue(parameters, "polygonBarriers"), RouteBarrierKind.Polygon, "polygonBarriers", caps, used);
 
         if (barriers.Count > caps.MaxBarriers)
         {
@@ -676,7 +676,7 @@ internal static partial class NAServerParameterTranslation
         RouteBarrierKind kind,
         string parameterName,
         NAServerInputCaps caps,
-        ref int totalVertices)
+        BarrierInput used)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -721,7 +721,7 @@ internal static partial class NAServerParameterTranslation
                             $"barrier count {sink.Count + 1} exceeds the maximum of {caps.MaxBarriers}.");
                     }
 
-                    sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(geometry, kind, parameterName, caps, ref totalVertices)));
+                    sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(geometry, kind, parameterName, caps, used)));
                 }
 
                 return;
@@ -734,7 +734,7 @@ internal static partial class NAServerParameterTranslation
             }
 
             // A bare geometry object (no FeatureSet wrapper).
-            sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(root, kind, parameterName, caps, ref totalVertices)));
+            sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(root, kind, parameterName, caps, used)));
         }
     }
 
@@ -743,7 +743,7 @@ internal static partial class NAServerParameterTranslation
         RouteBarrierKind kind,
         string parameterName,
         NAServerInputCaps caps,
-        ref int totalVertices)
+        BarrierInput used)
     {
         if (geometry.ValueKind != JsonValueKind.Object)
         {
@@ -752,9 +752,9 @@ internal static partial class NAServerParameterTranslation
 
         return kind switch
         {
-            RouteBarrierKind.Point => PointToGeoJson(geometry, parameterName, caps, ref totalVertices),
-            RouteBarrierKind.Line => PathsToGeoJson(geometry, parameterName, caps, ref totalVertices),
-            RouteBarrierKind.Polygon => RingsToGeoJson(geometry, parameterName, caps, ref totalVertices),
+            RouteBarrierKind.Point => PointToGeoJson(geometry, parameterName, caps, used),
+            RouteBarrierKind.Line => PathsToGeoJson(geometry, parameterName, caps, used),
+            RouteBarrierKind.Polygon => RingsToGeoJson(geometry, parameterName, caps, used),
             _ => throw new NAServerParameterException($"'{parameterName}' has an unsupported barrier kind."),
         };
     }
@@ -763,7 +763,7 @@ internal static partial class NAServerParameterTranslation
         JsonElement geometry,
         string parameterName,
         NAServerInputCaps caps,
-        ref int totalVertices)
+        BarrierInput used)
     {
         if (!geometry.TryGetProperty("x", out var x) || x.ValueKind != JsonValueKind.Number ||
             !geometry.TryGetProperty("y", out var y) || y.ValueKind != JsonValueKind.Number)
@@ -777,8 +777,8 @@ internal static partial class NAServerParameterTranslation
             throw new NAServerParameterException($"'{parameterName}' point geometry coordinates must be finite numbers.");
         }
 
-        totalVertices++;
-        if (totalVertices > caps.MaxTotalBarrierVertices)
+        used.Vertices++;
+        if (used.Vertices > caps.MaxTotalBarrierVertices)
         {
             throw new NAServerParameterException(
                 $"'{parameterName}' total barrier vertex count exceeds the maximum of {caps.MaxTotalBarrierVertices}.");
@@ -793,7 +793,7 @@ internal static partial class NAServerParameterTranslation
         JsonElement geometry,
         string parameterName,
         NAServerInputCaps caps,
-        ref int totalVertices)
+        BarrierInput used)
     {
         if (!geometry.TryGetProperty("paths", out var paths) || paths.ValueKind != JsonValueKind.Array)
         {
@@ -801,8 +801,23 @@ internal static partial class NAServerParameterTranslation
         }
 
         var builder = new StringBuilder("{\"type\":\"MultiLineString\",\"coordinates\":");
-        AppendPositionLists(builder, ReadCoordinateParts(paths, parameterName, caps, ref totalVertices));
+        AppendPositionLists(builder, ReadCoordinateParts(paths, parameterName, caps, used));
         return builder.Append('}').ToString();
+    }
+
+    private static Geometry AssemblePolygons(double[][][] rings, string parameterName, BarrierInput used)
+    {
+        try
+        {
+            return GeoServicesGeometryConverter.ConvertWithinBudget(
+                new GeoServicesGeometry { Rings = rings },
+                srid: null,
+                used.Conversion);
+        }
+        catch (ArgumentException)
+        {
+            throw new NAServerParameterException($"'{parameterName}' polygon geometry has no valid ring or is too complex.");
+        }
     }
 
     // GeoServices rings carry shells and holes in one list, so they are assembled into polygons
@@ -811,25 +826,15 @@ internal static partial class NAServerParameterTranslation
         JsonElement geometry,
         string parameterName,
         NAServerInputCaps caps,
-        ref int totalVertices)
+        BarrierInput used)
     {
         if (!geometry.TryGetProperty("rings", out var rings) || rings.ValueKind != JsonValueKind.Array)
         {
             throw new NAServerParameterException($"'{parameterName}' polygon geometry must have a 'rings' array.");
         }
 
-        var ringCoordinates = ReadCoordinateParts(rings, parameterName, caps, ref totalVertices);
-        Geometry polygonal;
-        try
-        {
-            polygonal = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
-                new GeoServicesGeometry { Rings = ringCoordinates });
-        }
-        catch (ArgumentException)
-        {
-            throw new NAServerParameterException($"'{parameterName}' polygon geometry has no valid ring.");
-        }
-
+        var ringCoordinates = ReadCoordinateParts(rings, parameterName, caps, used);
+        var polygonal = AssemblePolygons(ringCoordinates, parameterName, used);
         var builder = new StringBuilder("{\"type\":\"MultiPolygon\",\"coordinates\":[");
         for (var index = 0; index < polygonal.NumGeometries; index++)
         {
@@ -860,7 +865,7 @@ internal static partial class NAServerParameterTranslation
         JsonElement partArray,
         string parameterName,
         NAServerInputCaps caps,
-        ref int totalVertices)
+        BarrierInput used)
     {
         var maxParts = caps.MaxPartsPerBarrier > 0 ? caps.MaxPartsPerBarrier : RoutingBarrierValidation.DefaultMaxPartsPerBarrier;
         var maxPerBarrier = caps.MaxVerticesPerBarrier > 0 ? caps.MaxVerticesPerBarrier : RoutingBarrierValidation.DefaultMaxVerticesPerBarrier;
@@ -893,8 +898,8 @@ internal static partial class NAServerParameterTranslation
                         $"'{parameterName}' barrier vertex count exceeds the maximum of {maxPerBarrier}.");
                 }
 
-                totalVertices++;
-                if (totalVertices > maxTotal)
+                used.Vertices++;
+                if (used.Vertices > maxTotal)
                 {
                     throw new NAServerParameterException(
                         $"'{parameterName}' total barrier vertex count exceeds the maximum of {maxTotal}.");

@@ -726,7 +726,8 @@ internal sealed class QueryFormatter
         // genuinely mixed-type collection stays a GeometryCollection.
         if (geometry is GeometryCollection collection && geometry is not (MultiPoint or MultiLineString or MultiPolygon))
         {
-            if (TryCollapseHomogeneousCollection(collection, out var multi))
+            var multi = HomogeneousCollection.Collapse(collection);
+            if (!ReferenceEquals(multi, collection))
             {
                 return new GeoJsonGeometry
                 {
@@ -748,37 +749,6 @@ internal sealed class QueryFormatter
             Type = MapGeoJsonType(geometry),
             Coordinates = BuildGeoJsonCoordinates(geometry)
         };
-    }
-
-    // A collection whose members are one single-part type is emitted as the RFC 7946 multi geometry; an empty or mixed collection stays a GeometryCollection.
-    private static bool TryCollapseHomogeneousCollection(GeometryCollection collection, out Geometry multi)
-    {
-        multi = collection;
-        if (collection.NumGeometries == 0)
-        {
-            return false;
-        }
-
-        var factory = collection.Factory;
-        if (collection.Geometries.All(static g => g is Point))
-        {
-            multi = factory.CreateMultiPoint(collection.Geometries.Cast<Point>().ToArray());
-            return true;
-        }
-
-        if (collection.Geometries.All(static g => g is LineString))
-        {
-            multi = factory.CreateMultiLineString(collection.Geometries.Cast<LineString>().ToArray());
-            return true;
-        }
-
-        if (collection.Geometries.All(static g => g is Polygon))
-        {
-            multi = factory.CreateMultiPolygon(collection.Geometries.Cast<Polygon>().ToArray());
-            return true;
-        }
-
-        return false;
     }
 
     private static string MapGeoJsonType(Geometry geometry)

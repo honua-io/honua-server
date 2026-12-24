@@ -428,6 +428,6 @@ public sealed class DatumTransformSqlTests
         sql.Should().Contain("WHEN 'ST_MultiPoint' THEN (SELECT ST_Multi(ST_Collect(");
         sql.Should().Contain("FROM ST_Dump(" + operand + ") AS pt)");
         sql.Should().Contain(
-            "ELSE ST_ClipByBox2D(" + operand + ", ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, " + fromSrid + ")) END, " + toSrid + ")");
+            "ELSE ST_ClipByBox2D(" + operand + ", ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, " + fromSrid + ")) END END, " + toSrid + ")");
     }
 }

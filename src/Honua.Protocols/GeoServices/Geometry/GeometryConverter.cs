@@ -19,12 +19,12 @@ internal sealed class GeometryConverter : IGeometryConverter
     // every conversion call (PA-101).
     private readonly WKBReader _wkbReader = new();
     private readonly GeoJsonWriter _geoJsonWriter = GeoJsonWriters.Create();
-    private readonly int _maxCurveVertices;
+    private readonly GeometryConversionBudget _budget;
 
     public GeometryConverter(IOptions<LimitsOptions>? limitsOptions = null)
     {
-        _maxCurveVertices = GeoServicesGeometryConverter.ResolveCurveVertexBudget(
-            limitsOptions?.Value.Geometry.MaxVerticesPerGeometry);
+        _budget = new GeometryConversionBudget(GeoServicesGeometryConverter.ResolveCurveVertexBudget(
+            limitsOptions?.Value.Geometry.MaxVerticesPerGeometry));
     }
 
     public byte[] ConvertGeoServicesJsonToWkb(string geoServicesJsonGeometry)
@@ -36,9 +36,8 @@ internal sealed class GeometryConverter : IGeometryConverter
                 FeatureServerJsonContext.Default.GeoServicesGeometry)
                 ?? throw new ArgumentException("Invalid GeoServices JSON geometry format.");
 
-            return GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(
-                geometry,
-                maxCurveVertices: _maxCurveVertices);
+            return GeoServicesGeometryConverter.WriteWkb(
+                GeoServicesGeometryConverter.ConvertWithinBudget(geometry, srid: null, _budget));
         }
         catch (JsonException)
         {

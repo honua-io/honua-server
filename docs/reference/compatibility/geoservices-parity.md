@@ -145,7 +145,7 @@ GeoServices REST spec: Feature Service.
 | Output formats `f=json/pjson/geojson/pbf/fgb/geobuf/parquet/arrow` | Implemented | GeoJSON answers in WGS84 longitude/latitude as RFC 7946 requires for any valid horizontal `outSR`, and then ignores `geometryPrecision` and `maxAllowableOffset` given in a projected `outSR`'s units; GeoArrow requires EPSG:4326 when geometry is present; GeoParquet honours `outSR` for any CRS with a resolvable PROJJSON definition, emitting the authoritative PROJJSON `crs` in the `geo` metadata (EPSG:4326 uses the OGC:CRS84 default; an unresolvable `outSR` errors); without `outSR` it writes the layer CRS when it has a PROJJSON definition and EPSG:4326 otherwise, naming the written CRS in a `Content-Crs` header; `parquet`/`arrow` always strip M values; `fgb`/`geobuf` need native store support and ignore precision/simplification parameters; special query modes always return JSON. |
 | `resultType`, `sqlFormat`, `gdbVersion`, `quantizationParameters`, `datumTransformation` | Partial | `quantizationParameters` is honored for `f=json`: the featureSet emits a `transform` (`originPosition`/`scale`/`translate`, `upperLeft` or `lowerLeft`) and geometry coordinates become integer grid deltas; layer metadata advertises `supportsCoordinatesQuantization=true`, and `f=pbf` likewise returns a quantized `transform`. Quantization is ignored for `f=geojson` (GeoJSON has no quantization). `gdbVersion`/`datumTransformation` are accepted for client compatibility and ignored. |
 | `returnExceededLimitFeatures` | Accepted (no-op) | Accept-and-ignore for interop: the .NET GIS client SDK always sends it. Honua already returns the truncated page plus `exceededTransferLimit=true`, so both the default and an explicit `false` return the same page and flag. |
-| `returnZ`, `returnM` (3D/measured queries) | Implemented (Postgres) | `returnZ`/`returnM` carry the higher ordinates through the storage read: the Postgres geometry read switches to extended WKB (EWKB) when either flag is set, so stored Z/M survive to the output and are emitted on the GeoServices JSON/PBF geometry; without the flag the read stays 2D OGC WKB (byte-identical to prior behavior). The layer descriptor advertises `hasZ`/`hasM` from the layer's geometry column: its declared type when it has one, otherwise the stored geometries, at publish and at every field refresh (emitted only when true, so 2D layer documents stay byte-stable). Layers do not advertise `enableZDefaults`, so an add or update on a layer with `hasZ` whose geometry has no z is refused for that feature instead of storing a made-up elevation; send the z values the layer returns with `returnZ=true`. GeoJSON output still rejects `returnM=true` (RFC 7946 has no M); `parquet`/`arrow` strip M. |
+| `returnZ`, `returnM` (3D/measured queries) | Implemented (Postgres) | `returnZ`/`returnM` carry the higher ordinates through the storage read: the Postgres geometry read switches to extended WKB (EWKB) when either flag is set, so stored Z/M survive to the output and are emitted on the GeoServices JSON/PBF geometry; without the flag the read stays 2D OGC WKB (byte-identical to prior behavior). The layer descriptor advertises `hasZ`/`hasM` from the layer's geometry column: its declared type when it has one, otherwise the stored geometries, at publish and at every field refresh (emitted only when true, so 2D layer documents stay byte-stable). Layers do not advertise `enableZDefaults`, so an add or update on a layer with `hasZ` whose geometry has no z is refused for that feature instead of storing a made-up elevation; send the z values the layer returns with `returnZ=true`. GeoJSON output still rejects `returnM=true` (RFC 7946 has no M); `parquet`/`arrow` strip M. A line or polygon that passes the antimeridian and is requested in Web Mercator has the part past 180 degrees moved to the other edge of the map, and is returned without Z and M. |
 | `returnTrueCurves` | Partial | **Input** is densified: true-curve geometry supplied as `curvePaths`/`curveRings` on `applyEdits` or a query spatial filter is densified to linear vertices before storage — circular-arc (`{"c":…}`), center-form circular/elliptic-arc (`{"a":…}`), and cubic-Bézier (`{"b":…}`) segments are interpolated with a bounded vertex count; generated vertices preserve and interpolate Z/M ordinates. **Output** stays linear: NTS/WKB cannot represent a true curve, so densified geometry is what is stored and queried back — there is no `curve` re-emission from stored linear geometry. The parse↔serialize round-trip is proven at the converter level (`CurveGeometryConverter.Parse`/`Serialize`). On query, `returnTrueCurves=true` is accepted but returns the densified linear geometry with correct `hasZ`/`hasM`; Honua still advertises `supportsTrueCurve=false`. Lossless curve storage/re-emission remains deferred (requires a sidecar curve-storage design). |
 
 ### applyEdits parameters
@@ -423,6 +423,8 @@ Geometry Service request budgets:
 - Shape-preserving measurement (`calculationType=preserveShape` on `lengths` and
   `areasAndLengths`) samples each geometry. Each geometry is checked against the same
   per-geometry vertex limit before it is sampled; a geometry over it returns a 400 error.
+  `distance` samples both geometries under the same limit, and also returns a 400 error
+  when their sampled vertex counts multiply to more than 10,000,000.
 - Every operation that returns geometries counts the result geometries it builds. One
   request may build twice the geometry text it sent, or an allowance if that is larger:
   `Limits:Edits:MaxPayloadSize` for a signed-in caller and a quarter of it for a caller
@@ -452,15 +454,26 @@ Geometry Service request budgets:
 
 Known parameter-level caveats:
 
-- `areasAndLengths` and `lengths`: `calculationType=planar` selects the compatibility result (geographic axes use equatorial radius 6,371,000 m and do not apply cos(latitude); projected linear units are unchanged). `calculationType=ground` selects the ground result on the WGS 84 spheroid. `calculationType=geodesic` is the unchanged vertex-geodesic measure. `calculationType=preserveShape` returns ground metres of the shape sampled in the request CRS.
+- `areasAndLengths` and `lengths`: `calculationType=planar` selects the compatibility result (geographic axes use equatorial radius 6,371,000 m and do not apply cos(latitude); projected linear units are unchanged). `calculationType=ground` selects the ground result on the WGS 84 spheroid. `calculationType=geodesic` is the vertex-geodesic measure. `calculationType=preserveShape` measures the shape sampled in the request CRS on the spheroid.
 - `f` supports `json`/`pjson` only; `f=html` is rejected.
 - `clip` uses the envelope of the clip geometry, not its full shape.
 - `findTransformations` returns the applicable default from the shared GeoServices REST datum
   transformation catalog when the pair has a WKID-backed entry. `extentOfInterest`
   ranking and vertical transformations remain unsupported.
+  A transformation the catalog holds for the opposite direction is listed as a composite:
+  `{"geoTransforms":[{"wkid":...,"transformForward":false}]}`.
 - `toGeoCoordinateString`/`fromGeoCoordinateString` support `MGRS` and `USNG`;
   `UTM`, `GARS`, `GEOREF`, `DD`, `DDM`, and `DMS` return a clear 400.
-- `trimExtend.extendHow` and `offset.simplifyResult` are accepted but not applied.
+- `distance` takes the same `calculationType` values as `lengths`. When it is omitted, `geodesic=true` measures on the spheroid; otherwise the distance is planar.
+- Without a unit, `densify` with `geodesic=true`, `areasAndLengths` with `calculationType=geodesic`
+  or `preserveShape`, and `distance` measured on the spheroid use the unit of a projected `sr` (squared for areas),
+  and metres on a geographic one. `lengths`, and `areasAndLengths` with `calculationType=ground`, stay in metres.
+- `buffer` answers in `outSR`, else `bufferSR`, else `inSR`.
+- `trimExtend` extends both ends of each path. Of the `trimExtend.extendHow` flags, only 8 (keep the first
+  end) and 16 (keep the last end) are applied. A polyline that is neither trimmed nor
+  extended comes back empty.
+- `offset` draws mitred corners up to 10 times the distance and does not use `bevelRatio`;
+  `offset.simplifyResult` is accepted but not applied.
 - `project` honors the GeoServices REST `transformation`/`transformForward` controls for
   WKID-backed transformations in the shared catalog; custom WKT and multi-step
   composite transformations remain unsupported.
