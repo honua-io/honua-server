@@ -6,7 +6,11 @@ namespace Honua.Core.Features.Observability.Domain;
 public sealed record OpsExternalEvent(string Id, DateTimeOffset OccurredAt, string Body);
 
 // A null detail type covers every detail type of the source.
-public sealed record OpsExternalEventKind(string Source, string? DetailType = null);
+public sealed record OpsExternalEventKind(string Source, string? DetailType = null)
+{
+    // Reported once per change of state, so the latest event of an alarm describes it however old the event is.
+    public static OpsExternalEventKind CloudWatchAlarm { get; } = new("aws.cloudwatch", "CloudWatch Alarm State Change");
+}
 
 public sealed record OpsExternalEventQuery
 {

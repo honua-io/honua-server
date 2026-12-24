@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Observability.Domain;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using static Honua.Server.Tests.Features.Infrastructure.Monitoring.OpsExternalEventResourceConditionTests;
@@ -49,4 +50,101 @@ public sealed class OpsPlatformEventFindingsTests
         explanation.Should().Contain("bad setting Host=db;Password=").And.NotContain("hunter2").And.NotContain("\n");
         explanation.Length.Should().BeLessThan(800);
     }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_TwoActiveAlarms_NameTheAlarmAndSayWhatItWatches()
+    {
+        var storage = Report("aws.cloudwatch", "CloudWatch Alarm State Change",
+            """{"alarmName":"stack-ops-DatabaseStorage","state":{"value":"ALARM"},"configuration":{"description":"Database storage is nearly full."}}""") with
+        { Resource = "arn:aws:cloudwatch:eu-north-1:123456789012:alarm:stack-ops-DatabaseStorage" };
+        var silent = Report("aws.cloudwatch", "CloudWatch Alarm State Change",
+            """{"alarmName":"stack-ops-QueueAge","state":{"value":"INSUFFICIENT_DATA"}}""") with
+        { Resource = "arn:aws:cloudwatch:eu-north-1:123456789012:alarm:stack-ops-QueueAge" };
+
+        var findings = Findings(Start.AddMinutes(1), storage, silent);
+
+        findings.Should().HaveCount(2);
+        findings.Should().ContainSingle(f => f.Title.Contains("stack-ops-DatabaseStorage") && f.Explanation.Contains("Database storage is nearly full."));
+        findings.Should().ContainSingle(f => f.Title.Contains("stack-ops-QueueAge"));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_TaskThatCannotStart_IsReportedWithItsReasonAndCountsAsACrash()
+    {
+        const string detail = """{"lastStatus":"STOPPED","stopCode":"TaskFailedToStart","stoppedReason":"ResourceInitializationError: unable to pull secrets","taskArn":"TASK","containers":[{"name":"honua"}]}""";
+
+        Findings(Start.AddMinutes(1), StoppedTask(detail, "one")).Should().ContainSingle(f =>
+            f.Rule == "ecs-task-start-failed" && f.Severity == OpsFindingSeverity.Warning && f.Explanation.Contains("unable to pull secrets"));
+        Findings(Start.AddMinutes(3), StoppedTasks(detail, count: 3, apart: TimeSpan.FromMinutes(1)))
+            .Should().ContainSingle(f => f.Rule == "ecs-task-crash-loop" && f.Explanation.Contains("unable to pull secrets"));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_CrashesOfOneService_AreOneFindingWithACountAndTheLatestReason()
+    {
+        var first = StoppedTask(ErrorExit, "one");
+        var second = StoppedTask(ErrorExit.Replace("139", "134", StringComparison.Ordinal), "two") with { After = TimeSpan.FromHours(1) };
+        var otherService = StoppedTask(ErrorExit, "three") with { Resource = "arn:aws:ecs:eu-north-1:123456789012:service/stack/other" };
+
+        var findings = Findings(Start.AddHours(1), first, second, otherService);
+
+        findings.Should().HaveCount(2);
+        var repeated = findings.Single(f => f.Subject.TargetId == first.Resource);
+        repeated.Id.Should().Be(Findings(Start, first).Single().Id);
+        repeated.DetectedAt.Should().Be(Start);
+        repeated.Explanation.Should().Contain("2 tasks").And.Contain("exit code 134").And.NotContain("exit code 139");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_CrashLoop_HoldsTheFindingsOfItsTasks()
+    {
+        var crashes = StoppedTasks(ErrorExit, count: 3, apart: TimeSpan.FromMinutes(1));
+
+        Findings(Start.AddMinutes(3), crashes).Should().ContainSingle().Which.Rule.Should().Be("ecs-task-crash-loop");
+        Findings(Start.AddHours(1), crashes).Should().ContainSingle().Which.Rule.Should().Be("ecs-task-stopped");
+    }
+
+    [UnitTheory]
+    [InlineData("RDS-EVENT-0219", "failure")]
+    [InlineData("RDS-EVENT-0220", "failure")]
+    [InlineData("RDS-EVENT-0237", "failure")]
+    [InlineData("RDS-EVENT-0420", "failure")]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_DatabaseEventThatNeedsNoAction_IsNotActionable(string eventId, string category)
+        => Findings(Start.AddMinutes(1), DatabaseEvent(eventId, category)).Should().NotContain(f => f.Severity > OpsFindingSeverity.Info);
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_DatabaseLosesItsKey_IsCriticalUntilTheKeyIsAccessibleAgain()
+    {
+        var losing = DatabaseEvent("RDS-EVENT-0418", "failure");
+        var lost = DatabaseEvent("RDS-EVENT-0419", "availability") with { After = TimeSpan.FromHours(1) };
+        var restored = DatabaseEvent("RDS-EVENT-0420", "failure") with { After = TimeSpan.FromHours(2) };
+
+        Findings(Start.AddHours(1), losing, lost).Should().ContainSingle(f =>
+            f.Rule == "rds-key-inaccessible" && f.Severity == OpsFindingSeverity.Critical);
+        Findings(Start.AddHours(3), losing, lost, restored).Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData("""{"status":"FAILED","isCancelled":true,"statusReason":"no longer needed"}""")]
+    [InlineData("""{"status":"FAILED","statusReason":"Cancelled by Honua control plane"}""")]
+    [InlineData("""{"status":"FAILED","statusReason":"Host EC2 terminated","container":{"environment":[{"name":"HONUA_OPERATION_ID","value":"job-1"}]}}""")]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_CancelledOrServerSubmittedBatchJob_IsLeftToTheFailedJobsFinding(string detail)
+        => Findings(Start.AddMinutes(1), Report("aws.batch", "Batch Job State Change", detail)).Should().BeEmpty();
+
+    private static EventReport DatabaseEvent(string eventId, string category)
+        => Report("aws.rds", "RDS DB Instance Event", $$"""{"EventCategories":["{{category}}"],"EventID":"{{eventId}}"}""") with
+        { Resource = "arn:aws:rds:eu-north-1:123456789012:db:honua" };
+
+    private static EventReport StoppedTask(string detail, string task)
+        => Report("aws.ecs", TaskEvent, detail.Replace("TASK", task, StringComparison.Ordinal));
+
+    private static EventReport[] StoppedTasks(string detail, int count, TimeSpan apart)
+        => [.. Enumerable.Range(0, count).Select(index => StoppedTask(detail, $"task-{index}") with { After = apart * index })];
 }

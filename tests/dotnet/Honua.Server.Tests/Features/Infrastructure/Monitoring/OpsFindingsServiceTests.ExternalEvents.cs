@@ -3,6 +3,7 @@
 
 using Honua.ControlPlane;
 using Honua.Core.Features.Observability.Abstractions;
+using Honua.Core.Features.Observability.Domain;
 using Honua.Db.Postgres.Features.Observability;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit;
@@ -72,6 +73,23 @@ public sealed partial class OpsFindingsServiceTests
 
             Assert.Equal(["certificate-expired", "cloudwatch-alarm", "rds-storage"], ExternalEventRules(whileBroken));
             Assert.Equal(["cloudwatch-alarm"], ExternalEventRules(onceFixed));
+        });
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public Task Evaluate_AlarmUnchangedLongerThanTheEventWindow_StaysOpenUntilItRecovers()
+        => WithExternalEventStoreAsync(async database =>
+        {
+            await database.SeedAsync(ActiveAlarm, count: 1, age: TimeSpan.FromDays(40));
+            await database.SeedAsync(FailedBatchJob, count: 1, age: TimeSpan.FromDays(40));
+            await database.Store.AppendAsync(new OpsExternalEvent("later", DateTimeOffset.UtcNow, WatchdogObservation));
+            var whileActive = await EvaluateExternalEventsAsync(database.Store);
+            await database.SeedAsync(ActiveAlarm.Replace("ALARM", "OK", StringComparison.Ordinal), count: 1, age: TimeSpan.FromDays(20));
+            var onceRecovered = await EvaluateExternalEventsAsync(database.Store);
+
+            Assert.Equal(["cloudwatch-alarm"], ExternalEventRules(whileActive));
+            Assert.Equal(EvidencePostureVocabulary.Completeness.Complete, ExternalEventCompleteness(whileActive));
+            Assert.Empty(ExternalEventRules(onceRecovered));
         });
 
     [IntegrationTest]
@@ -155,14 +173,14 @@ public sealed partial class OpsFindingsServiceTests
 
     private sealed class ExternalEventDatabase(PostgresFixture fixture, string schema)
     {
-        public IOpsExternalEventStore Store { get; } = new PostgresOpsExternalEventStore(
+        public PostgresOpsExternalEventStore Store { get; } = new(
             new TestDatabaseConnectionProvider(fixture.DataSource, () => schema), schema);
 
         public async Task SeedAsync(string envelope, int count, TimeSpan age)
         {
             await using var command = fixture.DataSource.CreateCommand($"""
-                INSERT INTO "{schema}".ops_external_events (event_id, occurred_at, body)
-                SELECT id, occurred_at, @envelope::jsonb || jsonb_build_object('id', id, 'time', occurred_at, 'resources', jsonb_build_array('arn:test'))
+                INSERT INTO "{schema}".ops_external_events (event_id, occurred_at, received_at, body)
+                SELECT id, occurred_at, occurred_at, @envelope::jsonb || jsonb_build_object('id', id, 'time', occurred_at, 'resources', jsonb_build_array('arn:test'))
                 FROM (
                     SELECT gen_random_uuid()::text AS id, now() - @age + make_interval(secs => number) AS occurred_at
                     FROM generate_series(1, @count) AS number
