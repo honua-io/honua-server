@@ -1083,6 +1083,7 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
         public string? AccessTokenOverride { get; set; }
         public string? IdTokenOverride { get; set; }
         public string? NonceOverride { get; set; }
+        public string RoleClaimType { get; set; } = "roles";
         public string? IssuerOverride { get; set; }
         public HttpStatusCode? RefreshGrantRefusal { get; set; }
         public string? RefreshIdTokenOverride { get; set; }
@@ -1098,6 +1099,7 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
             AccessTokenOverride = null;
             IdTokenOverride = null;
             NonceOverride = null;
+            RoleClaimType = "roles";
             IssuerOverride = null;
             RefreshGrantRefusal = null;
             RefreshIdTokenOverride = null;
@@ -1180,7 +1182,7 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
                 var idToken = (isRefreshGrant ? owner.RefreshIdTokenOverride : null)
                     ?? owner.IdTokenOverride
                     ?? owner._idToken
-                    ?? CreateIdToken(new IdTokenSpec { Nonce = owner.NonceOverride, Issuer = owner.IssuerOverride });
+                    ?? CreateIdToken(new IdTokenSpec { Nonce = owner.NonceOverride, Issuer = owner.IssuerOverride, RoleClaimType = owner.RoleClaimType });
                 var tokenJson =
                     $$"""{"access_token":"{{accessToken}}","id_token":"{{idToken}}","refresh_token":"refresh-token","token_type":"Bearer","expires_in":3600,"scope":"openid profile"}""";
                 return new HttpResponseMessage(HttpStatusCode.OK)
@@ -1216,6 +1218,7 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
         public string Subject { get; init; } = "admin-user";
         public string Name { get; init; } = "Test Admin";
         public IReadOnlyList<string> Roles { get; init; } = ["admin"];
+        public string RoleClaimType { get; init; } = "roles";
         public string? TenantId { get; init; }
         public string? Nonce { get; init; }
         public DateTimeOffset? Expires { get; init; }
@@ -1235,7 +1238,7 @@ public sealed partial class AdminAuthEndpointsTests : IClassFixture<AdminAuthEnd
 
         if (spec.TenantId is not null) claims.Add(new Claim("tenant_id", spec.TenantId));
         if (spec.Nonce is not null) claims.Add(new Claim(JwtRegisteredClaimNames.Nonce, spec.Nonce));
-        claims.AddRange(spec.Roles.Select(static role => new Claim("roles", role)));
+        claims.AddRange(spec.Roles.Select(role => new Claim(spec.RoleClaimType, role)));
 
         var expiryUtc = (spec.Expires ?? DateTimeOffset.UtcNow.AddHours(1)).UtcDateTime;
         var notBeforeUtc = expiryUtc <= DateTime.UtcNow ? expiryUtc.AddMinutes(-5) : DateTime.UtcNow.AddMinutes(-1);
