@@ -208,9 +208,11 @@ public sealed partial class FeatureServerReplicaDeliveryWindowTests
             var request = new { replicaID = replicaId, syncDirection = "download", syncLayers = $"[{{\"id\":0,\"serverGen\":{held}}}]", f = "json" };
             var lost = await PostJsonAsync("synchronizeReplica", request);
             var repeated = await PostJsonAsync("synchronizeReplica", request);
+            var repeatedAgain = await PostJsonAsync("synchronizeReplica", request);
 
             IsFlagged(lost, "fullResyncRequired").Should().BeTrue();
             LayerGeneration(lost, 0).Should().BeLessThan(held);
+            IsFlagged(repeatedAgain, "fullResyncRequired").Should().BeTrue("a start can be lost more than once");
             IsFlagged(repeated, "fullResyncRequired").Should().BeTrue("the client never saw the first response");
         }
         finally

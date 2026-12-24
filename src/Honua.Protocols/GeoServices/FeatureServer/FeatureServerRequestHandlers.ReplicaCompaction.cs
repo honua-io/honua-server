@@ -144,7 +144,7 @@ internal static partial class FeatureServerEndpoints
             return new CompactionDownloadPlan(resync);
         }
 
-        var heldBeforeStart = SmallestHeldGeneration(request.HeldGenerations);
+        var heldBeforeStart = repeatsResyncStart ? resync.Origin : SmallestHeldGeneration(request.HeldGenerations);
         foreach (var layerId in request.SinceByLayer.Keys.ToArray())
         {
             request.SinceByLayer[layerId] = 0;
