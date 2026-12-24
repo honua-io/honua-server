@@ -5,9 +5,7 @@ using System.Buffers.Binary;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Core.Features.Scene.Generation;
-using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.Geometries.Prepared;
 using NetTopologySuite.Triangulate.Polygon;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
@@ -117,20 +115,6 @@ public static class I3sGeometryTranscoder
 
     private static readonly GeometryFactory _geometryFactory = new();
 
-    private readonly record struct PreparedRing(
-        IReadOnlyList<SceneVertex> Vertices,
-        Polygon Polygon,
-        IPreparedGeometry Prepared)
-    {
-        public required double AbsArea { get; init; }
-    }
-
-    private readonly record struct ParsedRing(LinearRing Ring, double SignedArea);
-
-    private readonly record struct PolygonPartGroup(
-        IReadOnlyList<SceneVertex> Shell,
-        IReadOnlyList<IReadOnlyList<SceneVertex>> Holes);
-
     private readonly record struct TranscodeContext(
         SceneFeature Feature,
         MetadataV2ExtrusionInfo? Extrusion,
@@ -146,138 +130,19 @@ public static class I3sGeometryTranscoder
         List<double> positions)
     {
         var context = new TranscodeContext(feature, extrusion, positions);
-        if (feature.Geometry.Parts is { Count: > 0 } parts)
+        if (feature.Geometry.Parts is not { Count: > 0 } parts)
         {
-            if (parts.Count == 1)
-            {
-                AppendPolygonGroupTriangles(context, new PolygonPartGroup(parts[0], []));
-                return;
-            }
-
-            foreach (var group in GroupShellsAndHoles(parts))
-            {
-                AppendPolygonGroupTriangles(context, group);
-            }
-
+            AppendPolygonTriangles(context, feature.Geometry.Vertices);
             return;
         }
 
-        AppendPolygonGroupTriangles(context, new PolygonPartGroup(feature.Geometry.Vertices, []));
+        foreach (var ring in parts)
+        {
+            AppendPolygonTriangles(context, ring);
+        }
     }
 
-    private static List<PolygonPartGroup> GroupShellsAndHoles(
-        IReadOnlyList<IReadOnlyList<SceneVertex>> parts)
-    {
-        var rings = PrepareRings(parts);
-        if (rings.Count == 0)
-        {
-            return [];
-        }
-
-        // Determine containment hierarchy by smallest enclosing ring and classify
-        // shells vs holes by nesting parity so same-winding holes and islands work.
-        var parent = AssignRingParents(rings);
-        return BuildShellHoleGroups(rings, parent);
-    }
-
-    private static List<PreparedRing> PrepareRings(IReadOnlyList<IReadOnlyList<SceneVertex>> parts)
-    {
-        var rings = new List<PreparedRing>(parts.Count);
-        foreach (var part in parts)
-        {
-            if (ParseLinearRing(part) is { } parsed)
-            {
-                var polygon = _geometryFactory.CreatePolygon(parsed.Ring);
-                rings.Add(new PreparedRing(part, polygon, PreparedGeometryFactory.Prepare(polygon))
-                {
-                    AbsArea = Math.Abs(parsed.SignedArea)
-                });
-            }
-        }
-
-        return rings;
-    }
-
-    private static int[] AssignRingParents(List<PreparedRing> rings)
-    {
-        var parent = new int[rings.Count];
-        for (var i = 0; i < rings.Count; i++)
-        {
-            parent[i] = FindSmallestEnclosingParent(rings, i);
-        }
-
-        return parent;
-    }
-
-    private static int FindSmallestEnclosingParent(List<PreparedRing> rings, int candidateIndex)
-    {
-        var candidate = rings[candidateIndex];
-        var candidateEnvelope = candidate.Polygon.EnvelopeInternal;
-        var bestParent = -1;
-        var smallestArea = double.PositiveInfinity;
-        for (var j = 0; j < rings.Count; j++)
-        {
-            if (candidateIndex == j)
-            {
-                continue;
-            }
-
-            var other = rings[j];
-            var strictlyLarger = other.AbsArea > candidate.AbsArea
-                || (other.AbsArea.CompareTo(candidate.AbsArea) == 0 && j < candidateIndex);
-            if (strictlyLarger
-                && other.AbsArea < smallestArea
-                && other.Polygon.EnvelopeInternal.Covers(candidateEnvelope)
-                && other.Prepared.Covers(candidate.Polygon))
-            {
-                bestParent = j;
-                smallestArea = other.AbsArea;
-            }
-        }
-
-        return bestParent;
-    }
-
-    private static List<PolygonPartGroup> BuildShellHoleGroups(List<PreparedRing> rings, int[] parent)
-    {
-        var shellHoles = new Dictionary<int, List<IReadOnlyList<SceneVertex>>>();
-        for (var i = 0; i < rings.Count; i++)
-        {
-            var depth = 0;
-            for (var p = parent[i]; p >= 0 && depth <= rings.Count; p = parent[p])
-            {
-                depth++;
-            }
-
-            if ((depth & 1) == 0)
-            {
-                shellHoles.TryAdd(i, []);
-                continue;
-            }
-
-            var owner = parent[i];
-            if (!shellHoles.TryGetValue(owner, out var holes))
-            {
-                holes = [];
-                shellHoles[owner] = holes;
-            }
-
-            holes.Add(rings[i].Vertices);
-        }
-
-        var groups = new List<PolygonPartGroup>(shellHoles.Count);
-        for (var i = 0; i < rings.Count; i++)
-        {
-            if (shellHoles.TryGetValue(i, out var holes))
-            {
-                groups.Add(new PolygonPartGroup(rings[i].Vertices, holes));
-            }
-        }
-
-        return groups;
-    }
-
-    private static ParsedRing? ParseLinearRing(IReadOnlyList<SceneVertex> rawRing)
+    private static LinearRing? ParseLinearRing(IReadOnlyList<SceneVertex> rawRing)
     {
         var ringCount = TrimClosingDuplicate(rawRing);
         if (ringCount < 3)
@@ -298,9 +163,8 @@ public static class I3sGeometryTranscoder
         }
 
         coords[ringCount] = coords[0].Copy();
-        var signedArea = ComputeSignedArea(rawRing, ringCount);
-        return Math.Abs(signedArea) > 0d
-            ? new ParsedRing(_geometryFactory.CreateLinearRing(coords), signedArea)
+        return Math.Abs(ComputeSignedArea(rawRing, ringCount)) > 0d
+            ? _geometryFactory.CreateLinearRing(coords)
             : null;
     }
 
@@ -330,26 +194,14 @@ public static class I3sGeometryTranscoder
         return count;
     }
 
-    private static void AppendPolygonGroupTriangles(TranscodeContext context, PolygonPartGroup group)
+    private static void AppendPolygonTriangles(TranscodeContext context, IReadOnlyList<SceneVertex> outerRing)
     {
-        if (ParseLinearRing(group.Shell) is not { } shell)
+        if (ParseLinearRing(outerRing) is not { } shell)
         {
             return;
         }
 
-        var holes = new List<LinearRing>(group.Holes.Count);
-        var validHoleVertices = new List<IReadOnlyList<SceneVertex>>(group.Holes.Count);
-        foreach (var holeRing in group.Holes)
-        {
-            if (ParseLinearRing(holeRing) is { } hole)
-            {
-                holes.Add(hole.Ring);
-                validHoleVertices.Add(holeRing);
-            }
-        }
-
-        var polygon = _geometryFactory.CreatePolygon(shell.Ring, [.. holes]);
-        var triangles = PolygonTriangulator.Triangulate(polygon);
+        var triangles = PolygonTriangulator.Triangulate(_geometryFactory.CreatePolygon(shell));
         if (context.Extrusion is null)
         {
             AppendUpwardTriangulatedFace(triangles, new FaceTarget(context.Positions, HeightOverride: null));
@@ -362,11 +214,7 @@ public static class I3sGeometryTranscoder
         AppendUpwardTriangulatedFace(triangles, new FaceTarget(context.Positions, topZ));
         AppendDownwardTriangulatedFace(triangles, new FaceTarget(context.Positions, baseHeight));
 
-        AppendOuterWallQuads(group.Shell, span, context.Positions);
-        foreach (var holeVertices in validHoleVertices)
-        {
-            AppendHoleWallQuads(holeVertices, span, context.Positions);
-        }
+        AppendOuterWallQuads(outerRing, span, context.Positions);
     }
 
     private readonly record struct TriangleVertices(Coordinate C0, Coordinate C1, Coordinate C2);
@@ -435,24 +283,6 @@ public static class I3sGeometryTranscoder
         }
 
         var reverse = ComputeSignedArea(ring, ringCount) < 0d;
-        for (var i = 0; i < ringCount; i++)
-        {
-            var current = reverse ? ring[(ringCount - i) % ringCount] : ring[i];
-            var next = reverse ? ring[ringCount - 1 - i] : ring[(i + 1) % ringCount];
-            EmitWallQuad(new WallEdge(current, next), span, positions);
-        }
-    }
-
-    // Hole walls walk CW so (next - current) x up faces into the hole.
-    private static void AppendHoleWallQuads(IReadOnlyList<SceneVertex> ring, HeightSpan span, List<double> positions)
-    {
-        var ringCount = TrimClosingDuplicate(ring);
-        if (ringCount < 3)
-        {
-            return;
-        }
-
-        var reverse = ComputeSignedArea(ring, ringCount) > 0d;
         for (var i = 0; i < ringCount; i++)
         {
             var current = reverse ? ring[(ringCount - i) % ringCount] : ring[i];

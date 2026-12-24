@@ -170,6 +170,9 @@ public sealed class StagedOutputS3UploadTests : IAsyncLifetime
         public Task SetProgressAsync(string uploadId, UploadProgress progress, TimeSpan? ttl = null, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
+        public Task<bool> TrySetUnlessEndedAsync(UploadProgress progress, TimeSpan ttl, CancellationToken cancellationToken = default)
+            => Task.FromResult(true);
+
         public Task<UploadProgress?> GetProgressAsync(string uploadId, CancellationToken cancellationToken = default)
             => Task.FromResult<UploadProgress?>(null);
 

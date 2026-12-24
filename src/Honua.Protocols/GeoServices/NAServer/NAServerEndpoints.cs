@@ -314,7 +314,7 @@ internal static class NAServerEndpoints
 
             request = request with
             {
-                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+                TravelMode = AdvertisedTravelMode.Resolve(request.TravelMode, capabilities)
             };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
@@ -397,7 +397,7 @@ internal static class NAServerEndpoints
 
             request = request with
             {
-                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+                TravelMode = AdvertisedTravelMode.Resolve(request.TravelMode, capabilities)
             };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
@@ -516,7 +516,7 @@ internal static class NAServerEndpoints
 
             request = request with
             {
-                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+                TravelMode = AdvertisedTravelMode.Resolve(request.TravelMode, capabilities)
             };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
@@ -597,7 +597,7 @@ internal static class NAServerEndpoints
 
             request = request with
             {
-                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+                TravelMode = AdvertisedTravelMode.Resolve(request.TravelMode, capabilities)
             };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);
@@ -676,7 +676,7 @@ internal static class NAServerEndpoints
 
             request = request with
             {
-                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+                TravelMode = AdvertisedTravelMode.Resolve(request.TravelMode, capabilities)
             };
             var capabilityError = ValidateProviderCapabilities(
                 context, capabilities, request.Barriers, request.TravelMode);

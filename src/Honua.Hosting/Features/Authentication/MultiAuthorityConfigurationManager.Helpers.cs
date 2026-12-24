@@ -27,10 +27,13 @@ internal sealed partial class MultiAuthorityConfigurationManager
     {
         if (!IsAllowedDiscoveryIssuer(configuration.Issuer, state.Authority, state.IssuerAliases))
         {
-            RecordRefreshFailure(
-                state,
-                new InvalidOperationException(
-                    "OIDC discovery document issuer does not match the configured authority or its aliases."));
+            var issuerMismatch = CreateIssuerMismatch();
+            RecordRefreshFailure(state, issuerMismatch);
+            lock (state.Gate)
+            {
+                state.IssuerMismatch = issuerMismatch;
+            }
+
             return false;
         }
 
@@ -41,6 +44,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
             state.CachedAtUtc = now;
             state.RefreshRequested = false;
             state.NextScheduledRefreshAttemptUtc = null;
+            state.IssuerMismatch = null;
         }
 
         if (_logger is not null)
@@ -52,12 +56,16 @@ internal sealed partial class MultiAuthorityConfigurationManager
         return true;
     }
 
+    private static InvalidOperationException CreateIssuerMismatch()
+        => new("OIDC discovery document issuer does not match the configured authority or its aliases.");
+
     private void RecordRefreshFailure(AuthorityState state, Exception ex)
     {
         var retryAt = _timeProvider.GetUtcNow() + _unknownKidRefreshCooldown;
         lock (state.Gate)
         {
             state.NextScheduledRefreshAttemptUtc = retryAt;
+            state.IssuerMismatch = null;
         }
 
         if (_logger is not null)
@@ -422,6 +430,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
         public DateTimeOffset? CachedAtUtc { get; set; }
         public DateTimeOffset? LastOnDemandRefreshUtc { get; set; }
         public DateTimeOffset? NextScheduledRefreshAttemptUtc { get; set; }
+        public InvalidOperationException? IssuerMismatch { get; set; }
         public bool RefreshRequested { get; set; }
         public Task<OpenIdConnectConfiguration?>? InFlightRefresh { get; set; }
         public Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)>? InFlightColdLoad { get; set; }

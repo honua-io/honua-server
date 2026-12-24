@@ -20,6 +20,8 @@ public static class GeometryTileBuilder
     private const uint GlbMagic = 0x46546C67; // "glTF"
     private const uint GlbVersion = 2;
 
+    internal const int VertexColorBytes = 4 * sizeof(ushort);
+
     private const int MaxExactFloatFeatureCount = 1 << 24;
     private const uint JsonChunkType = 0x4E4F534A; // "JSON"
     private const uint BinChunkType = 0x004E4942; // "BIN\0"
@@ -126,15 +128,11 @@ public static class GeometryTileBuilder
         byte[]? colorBytes = null;
         if (perFeatureSymbology is not null)
         {
-            colorBytes = new byte[checked(vertexCount * 4)];
+            var featureColors = Array.ConvertAll([.. perFeatureSymbology], EncodeVertexColor);
+            colorBytes = new byte[checked(vertexCount * VertexColorBytes)];
             for (var v = 0; v < vertexCount; v++)
             {
-                var symbology = perFeatureSymbology[(int)featureIds[v]];
-                var alpha = (byte)Math.Clamp((int)Math.Round(symbology.Opacity * 255.0), 0, 255);
-                colorBytes[v * 4] = symbology.Color.Red;
-                colorBytes[v * 4 + 1] = symbology.Color.Green;
-                colorBytes[v * 4 + 2] = symbology.Color.Blue;
-                colorBytes[v * 4 + 3] = alpha;
+                BinaryPrimitives.WriteUInt64LittleEndian(colorBytes.AsSpan(v * VertexColorBytes), featureColors[(int)featureIds[v]]);
             }
         }
 
@@ -235,6 +233,19 @@ public static class GeometryTileBuilder
         binaryPayload.CopyTo(glb.AsSpan(offset, binaryPayload.Length));
 
         return glb;
+    }
+
+    // glTF vertex colors are linear, while symbology is authored in sRGB. Eight bits per linear channel
+    // would merge the dark tones, so each channel takes sixteen: red lowest, then green, blue and alpha.
+    private static ulong EncodeVertexColor(ResolvedSymbology symbology)
+    {
+        return LinearChannel(symbology.Color.Red)
+            | (LinearChannel(symbology.Color.Green) << 16)
+            | (LinearChannel(symbology.Color.Blue) << 32)
+            | (Channel(symbology.Opacity) << 48);
+
+        static ulong LinearChannel(byte encoded) => Channel(SrgbTransfer.ToLinear(encoded / 255.0));
+        static ulong Channel(double value) => (ulong)Math.Round(Math.Clamp(value, 0.0, 1.0) * ushort.MaxValue);
     }
 
     private static void AppendFeature(
@@ -587,12 +598,11 @@ public static class GeometryTileBuilder
 
             if (hasVertexColors)
             {
-                // COLOR_0 accessor: normalized unsigned-byte RGBA. glTF readers
-                // expand a VEC4 UBYTE accessor with normalized=true to [0,1]
-                // floats, so the baked 0-255 channels render at full fidelity.
+                // COLOR_0 accessor: normalized unsigned-short linear RGBA, which
+                // glTF readers expand to [0,1] floats.
                 writer.WriteStartObject();
                 writer.WriteNumber("bufferView", colorViewIndex);
-                writer.WriteNumber("componentType", 5121); // UNSIGNED_BYTE
+                writer.WriteNumber("componentType", 5123); // UNSIGNED_SHORT
                 writer.WriteBoolean("normalized", true);
                 writer.WriteNumber("count", vertexCount);
                 writer.WriteString("type", "VEC4");

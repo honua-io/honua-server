@@ -94,7 +94,7 @@ internal static class GenerateServiceAreasWebTool
 
             request = request with
             {
-                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+                TravelMode = AdvertisedTravelMode.Resolve(request.TravelMode, capabilities)
             };
             var capabilityError = RoutingRequestValidation.ValidateCapabilities(capabilities, request.Barriers, request.TravelMode);
             if (capabilityError is not null)

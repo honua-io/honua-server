@@ -366,25 +366,16 @@ internal sealed partial class GeoservicesImportService
         int index)
     {
         var record = classifications[index];
-        var role = record.Metadata.GetValueOrDefault("role");
-        var isOrigin = string.Equals(role, "esriRelRoleOrigin", StringComparison.OrdinalIgnoreCase);
-        var isDestination = string.Equals(role, "esriRelRoleDestination", StringComparison.OrdinalIgnoreCase);
-        if (!isOrigin && !isDestination)
+        if (!IsPairedRelationshipRole(record.Metadata.GetValueOrDefault("role"))
+            || record.Metadata.ContainsKey("destinationKeyField"))
         {
             return null;
         }
 
-        var missingKey = isOrigin ? "destinationKeyField" : "originKeyField";
-        if (record.Metadata.ContainsKey(missingKey))
-        {
-            return null;
-        }
-
-        var query = CreatePartnerQuery(record, isOrigin ? "esriRelRoleDestination" : "esriRelRoleOrigin", missingKey);
         var matches = relationshipIndices
             .Where(otherIndex => otherIndex != index)
             .Select(otherIndex => classifications[otherIndex])
-            .Where(other => IsMatchingPartnerRelationship(query, other))
+            .Where(other => IsMatchingPartnerRelationship(record, other))
             .ToArray();
         if (matches.Length != 1)
         {
@@ -395,39 +386,31 @@ internal sealed partial class GeoservicesImportService
         {
             Metadata = new Dictionary<string, string>(record.Metadata, StringComparer.Ordinal)
             {
-                [missingKey] = matches[0].Metadata[missingKey]
+                ["destinationKeyField"] = matches[0].Metadata["originKeyField"]
             }
         };
     }
 
-    private static RelationshipPartnerQuery CreatePartnerQuery(
-        MigrationFidelityClassificationRecord record,
-        string partnerRole,
-        string keyName)
-        => new()
-        {
-            Record = record,
-            RelationshipId = record.Metadata["relationshipId"],
-            PartnerRole = partnerRole,
-            KeyName = keyName
-        };
+    private static bool IsPairedRelationshipRole(string? role)
+        => IsOriginRole(role) || IsDestinationRole(role);
 
-    private sealed record RelationshipPartnerQuery
-    {
-        public required MigrationFidelityClassificationRecord Record { get; init; }
-        public required string RelationshipId { get; init; }
-        public required string PartnerRole { get; init; }
-        public required string KeyName { get; init; }
-    }
+    private static bool IsOriginRole(string? role)
+        => string.Equals(role, "esriRelRoleOrigin", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDestinationRole(string? role)
+        => string.Equals(role, "esriRelRoleDestination", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsMatchingPartnerRelationship(
-        RelationshipPartnerQuery query,
+        MigrationFidelityClassificationRecord record,
         MigrationFidelityClassificationRecord candidate)
-        => string.Equals(candidate.Metadata.GetValueOrDefault("relationshipId"), query.RelationshipId, StringComparison.Ordinal)
-            && string.Equals(candidate.Metadata.GetValueOrDefault("role"), query.PartnerRole, StringComparison.OrdinalIgnoreCase)
-            && PointsToResource(query.Record, candidate.SourceId)
-            && PointsToResource(candidate, query.Record.SourceId)
-            && !string.IsNullOrWhiteSpace(candidate.Metadata.GetValueOrDefault(query.KeyName));
+        => string.Equals(candidate.Metadata.GetValueOrDefault("relationshipId"), record.Metadata["relationshipId"], StringComparison.Ordinal)
+            && HaveOppositeRoles(record.Metadata.GetValueOrDefault("role"), candidate.Metadata.GetValueOrDefault("role"))
+            && PointsToResource(record, candidate.SourceId)
+            && PointsToResource(candidate, record.SourceId)
+            && !string.IsNullOrWhiteSpace(candidate.Metadata.GetValueOrDefault("originKeyField"));
+
+    private static bool HaveOppositeRoles(string? role, string? candidateRole)
+        => IsOriginRole(role) ? IsDestinationRole(candidateRole) : IsDestinationRole(role) && IsOriginRole(candidateRole);
 
     private static bool PointsToResource(MigrationFidelityClassificationRecord relationship, string targetSourceId)
     {

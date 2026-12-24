@@ -20,27 +20,25 @@ internal sealed partial class PostgresSceneJobLedger
         WHERE job_id = @job_id AND storage_prefix IS NOT NULL;
         """;
 
-    // A job that did not publish keeps its objects only while an active scene serves them, such as one
-    // whose registration committed before the job failed.
-    private const string ClaimRolledBackSql = """
+    // Deleting a scene sets its row inactive, and no route activates it again, so an inactive row does not
+    // keep the output it names.
+    private const string NoSceneKeepsOutputSql = """
+        NOT EXISTS (
+            SELECT 1 FROM honua.scene_datasets d
+            WHERE d.asset_storage_prefix = l.storage_prefix AND d.status <> 'inactive')
+        """;
+
+    private const string ClaimRolledBackSql = $"""
         UPDATE honua.scene_job_ledger l
         SET reclaim_claimed_at = COALESCE(l.reclaim_claimed_at, clock_timestamp())
         WHERE l.job_id = @job_id
           AND l.reclaimed_at IS NULL
-          AND NOT EXISTS (
-              SELECT 1 FROM honua.scene_datasets d
-              WHERE d.asset_storage_prefix = l.storage_prefix AND d.status = 'active')
+          AND {NoSceneKeepsOutputSql}
         """;
 
-    // A scene that a published (or still open) job registered keeps its objects while any registry row
-    // names them, so a deactivated scene can be reactivated. A job that did not publish keeps them only
-    // while an active scene serves them.
-    private const string UnservedSql = """
+    private const string UnservedSql = $"""
         (l.closed_at IS NOT NULL OR l.lease_expires_at < clock_timestamp())
-        AND NOT EXISTS (
-            SELECT 1 FROM honua.scene_datasets d
-            WHERE d.asset_storage_prefix = l.storage_prefix
-              AND (d.status = 'active' OR l.outcome IS NULL OR l.outcome = 'published'))
+        AND {NoSceneKeepsOutputSql}
         """;
 
     // The grace period runs from when the sweep first sees the output unserved, not from when its job

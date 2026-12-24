@@ -187,7 +187,8 @@ internal static partial class FeatureServerEndpoints
             return filterError;
         }
 
-        query = filteredQuery;
+        var maxBins = ResolveMaxBins(context);
+        query = LimitBins(filteredQuery, maxBins);
 
         var featureReader = await ResolveAnalyticsFeatureReaderAsync(
             context, snapshot, service, resource, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
@@ -203,18 +204,10 @@ internal static partial class FeatureServerEndpoints
                 "queryDateBins is not supported by the configured feature provider for this layer.");
         }
 
-        var responseFeatures = rows.Select(row => new GeoServicesFeature
-        {
-            Attributes = new Dictionary<string, object?>(row)
-        }).ToArray();
-
-        var response = new QueryResponse
-        {
-            Fields = BuildDateBinFields(resource, dateBin.OutStatistics ?? ImmutableArray<StatisticDefinition>.Empty),
-            Features = responseFeatures
-        };
-
-        return Results.Json(response, FeatureServerJsonContext.Default.QueryResponse, contentType: "application/json");
+        return CreateBinsResponse(
+            BuildDateBinFields(resource, dateBin.OutStatistics ?? ImmutableArray<StatisticDefinition>.Empty),
+            rows,
+            maxBins);
     }
 
     internal static GeoServicesFieldInfo[] BuildDateBinFields(

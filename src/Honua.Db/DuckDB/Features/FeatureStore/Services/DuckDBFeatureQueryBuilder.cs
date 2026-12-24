@@ -589,6 +589,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         AppendSpatialFilter(sb, mapping, query, ref paramIndex, parameters);
 
         sb.Append(CultureInfo.InvariantCulture, $" GROUP BY {binExpr} ORDER BY {DateBinBoundaryColumn}");
+        AppendPagination(sb, query, ref paramIndex, parameters);
 
         return new ParameterizedQuery(sb.ToString(), parameters);
     }

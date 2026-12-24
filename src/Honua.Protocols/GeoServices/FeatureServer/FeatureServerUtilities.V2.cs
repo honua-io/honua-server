@@ -7,6 +7,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Metadata.Services;
@@ -61,7 +62,6 @@ internal static partial class FeatureServerEndpoints
         var spatialReference = srid.HasValue
             ? SpatialReference.Create(srid.Value).ToSpatialReferenceInfo()
             : SpatialReference.WGS84.ToSpatialReferenceInfo();
-        var serviceExtent = ResolveServiceExtentV2(publications, srid ?? SpatialReference.WGS84.Wkid);
         var relationships = ResolveServiceRelationships(publications, snapshot);
         var hasUnambiguousRelationshipIds = relationships.Clashes.Count == 0;
         var described = PublishedMetadataProjection.ForServiceResource(snapshot.Graph, service);
@@ -81,8 +81,6 @@ internal static partial class FeatureServerEndpoints
             Tables = [.. publications.Where(pair => pair.Resource.Type == MetadataV2ObjectType.Table)
                 .Select(pair => MapLayerInfoV2(pair.Resource, pair.Publication, snapshot))],
             SpatialReference = spatialReference,
-            InitialExtent = serviceExtent,
-            FullExtent = serviceExtent,
             MaxRecordCount = queryLimits.MaxRecordCount,
             SupportedQueryFormats = NormalizeSupportedQueryFormats(supportedFormats, supportsGeobufOutput),
             Capabilities = BuildServiceCapabilitiesV2(service, publications, supportsAttachmentUploads, offlineSyncEnabled),
@@ -520,31 +518,24 @@ internal static partial class FeatureServerEndpoints
         return FeatureExtent.Create(bbox.West, bbox.South, bbox.East, bbox.North, srid).ToExtentInfo();
     }
 
-    private static ExtentInfo? ResolveServiceExtentV2(
-        IReadOnlyList<(MetadataV2Layer Publication, MetadataV2Object Resource)> publications,
-        int fallbackSrid)
+    private static async Task<ExtentInfo?> ResolveServiceExtentAsync(
+        ServiceMetadataCacheKeyInput input,
+        HttpContext context,
+        CancellationToken cancellationToken)
     {
-        double? west = null;
-        double? south = null;
-        double? east = null;
-        double? north = null;
-
-        foreach (var (_, resource) in publications)
+        var serviceSrid = input.Service.SpatialReference?.ResolveSrid() ?? SpatialReference.WGS84.Wkid;
+        var union = await GeoServicesExtentUnion.ResolveAsync(
+            input.Publications.Select(static pair => pair.Resource),
+            new ExtentUnionTarget(serviceSrid, serviceSrid, context.RequestServices.GetRequiredService<ICoordinateTransformService>()),
+            cancellationToken).ConfigureAwait(false);
+        if (!union.IsComplete)
         {
-            var bbox = resource.ReadBbox();
-            if (bbox is null)
-            {
-                continue;
-            }
-
-            west = west.HasValue ? Math.Min(west.Value, bbox.West) : bbox.West;
-            south = south.HasValue ? Math.Min(south.Value, bbox.South) : bbox.South;
-            east = east.HasValue ? Math.Max(east.Value, bbox.East) : bbox.East;
-            north = north.HasValue ? Math.Max(north.Value, bbox.North) : bbox.North;
+            // The next request may be able to project what is missing, so this document is not kept.
+            context.Response.Headers.CacheControl = "no-store";
         }
 
-        return west.HasValue && south.HasValue && east.HasValue && north.HasValue
-            ? FeatureExtent.Create(west.Value, south.Value, east.Value, north.Value, fallbackSrid).ToExtentInfo()
+        return union.Extent is { } extent
+            ? FeatureExtent.Create(extent.MinX, extent.MinY, extent.MaxX, extent.MaxY, serviceSrid).ToExtentInfo()
             : null;
     }
 
@@ -831,18 +822,13 @@ internal static partial class FeatureServerEndpoints
             return "esriRelRoleOrigin";
         }
 
-        if (IsDestinationRelationshipRole(value))
+        if (GeoServicesRelationshipRole.IsDestination(value))
         {
             return "esriRelRoleDestination";
         }
 
         return role ?? string.Empty;
     }
-
-    private static bool IsDestinationRelationshipRole(string? role)
-        => role?.Trim() is { } value &&
-           (value.Equals("destination", StringComparison.OrdinalIgnoreCase) ||
-            value.Equals("esriRelRoleDestination", StringComparison.OrdinalIgnoreCase));
 
     private static string? MapGeometryTypeV2(MetadataV2GeometryType geometryType)
         => QueryFormatter.MapGeometryType(geometryType);

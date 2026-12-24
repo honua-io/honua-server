@@ -59,6 +59,10 @@ internal static partial class AdminLayerAuthoringEndpoints
         {
             return ConcurrentChangeProblem(context);
         }
+        catch (LayerPublishingException refused) when (refused.ErrorKind == LayerPublishingErrorKind.Validation)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(context, 400, refused.Message);
+        }
 
         await services.GetRequiredService<OutputCacheInvalidationService>()
             .InvalidateServiceCatalogAsync(null, null, context.RequestAborted).ConfigureAwait(false);

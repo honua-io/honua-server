@@ -629,17 +629,19 @@ public sealed class FeatureQueryBuilderAnalyticsTests
 
         // DWithin now casts the decoded operands to geography, not the raw bytea column.
         result.Sql.Should().Contain(
-            "ST_DWithin(t.geom::geography, ST_SetSRID(ST_GeomFromEWKB(j.geometry), 4326)::geography");
+            "ST_DWithin(ST_Transform(t.geom, 4326)::geography, ST_Transform(ST_SetSRID(ST_GeomFromEWKB(j.geometry), 4326), 4326)::geography");
         result.Sql.Should().NotContain("t.geometry::geography");
     }
 
     [Theory]
     [InlineData(3857, 3857, "ST_DWithin(ST_Transform(t.geom, 4326)::geography, ST_Transform(j.geometry, 4326)::geography")]
-    [InlineData(26910, 4326, "ST_DWithin(ST_Transform(t.geom, 4326)::geography, j.geometry::geography")]
-    [InlineData(4326, 26910, "ST_DWithin(t.geom::geography, ST_Transform(j.geometry, 4326)::geography")]
-    public void BuildSpatialJoinQuery_WithDWithinProjectedLayers_TransformsProjectedOperandsToWgs84Geography(
-        int targetSrid,
-        int joinSrid,
+    [InlineData(26910, 4326, "ST_DWithin(ST_Transform(t.geom, 4326)::geography, ST_Transform(j.geometry, 4326)::geography")]
+    [InlineData(4326, 26910, "ST_DWithin(ST_Transform(t.geom, 4326)::geography, ST_Transform(j.geometry, 4326)::geography")]
+    [InlineData(4326, 4326, "ST_DWithin(ST_Transform(t.geom, 4326)::geography, ST_Transform(j.geometry, 4326)::geography")]
+    [InlineData(null, null, "ST_DWithin(t.geom::geography, j.geometry::geography")]
+    public void BuildSpatialJoinQuery_WithDWithin_UsesTheIndexedWgs84GeographyForKnownSpatialReferences(
+        int? targetSrid,
+        int? joinSrid,
         string expectedPredicatePrefix)
     {
         var queryBuilder = CreateQueryBuilder();
@@ -704,16 +706,13 @@ public sealed class FeatureQueryBuilderAnalyticsTests
     }
 
     [Fact]
-    public void BuildSpatialJoinQuery_WithCrossCrsJoinLayer_WrapsJoinOperandWithStTransform()
+    public void BuildSpatialJoinQuery_WithCrossCrsJoinLayer_ReprojectsEachJoinGeometryOnce()
     {
         var queryBuilder = CreateQueryBuilder();
         var targetQuery = new FeatureQuery { SpatialReferenceSrid = 4326 };
         var joinQuery = new SpatialJoinQuery
         {
             JoinLayerId = 7,
-            // Join layer in Web Mercator while the target is in WGS 84 — the
-            // builder must wrap the join operand with ST_Transform so the
-            // spatial predicate evaluates in a single CRS.
             JoinLayerSrid = 3857,
             Predicate = SpatialJoinPredicate.Intersects,
             MaxInputFeatures = 1_000
@@ -722,12 +721,9 @@ public sealed class FeatureQueryBuilderAnalyticsTests
         var result = queryBuilder.BuildSpatialJoinQuery(
             targetLayerId: 1, targetQuery, joinQuery, GeometryStorageType.Geometry);
 
-        // The join operand under Geometry storage with cross-CRS wrap should be
-        // ST_Transform(j.geometry, 4326) — same operand on both sides of the
-        // bbox short-circuit and the predicate.
-        result.Sql.Should().Contain(
-            "t.geom && ST_Transform(j.geometry, 4326) AND " +
-            "ST_Intersects(t.geom, ST_Transform(j.geometry, 4326))");
+        result.Sql.Should().Contain("join_src AS MATERIALIZED (SELECT objectid, attributes, ST_Transform(j.geometry, 4326) AS geometry");
+        result.Sql.Should().Contain("LEFT JOIN join_src j ON t.geom && j.geometry AND ST_Intersects(t.geom, j.geometry)");
+        result.Sql.Split("ST_Transform(j.geometry").Should().HaveCount(2, "the join geometry is reprojected in one place");
     }
 
     [Fact]

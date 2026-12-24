@@ -20,6 +20,7 @@ using Honua.Core.Features.Shared.Services;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Geometries;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -578,7 +579,7 @@ internal static partial class MapServerEndpoints
         FilterExpression? callerWhere = null;
         if (!string.IsNullOrWhiteSpace(where))
         {
-            var parseResult = filterExpressionService.Parse(FilterLanguage.GeoServicesSql, where);
+            var parseResult = GeoServicesWhereClause.Parse(filterExpressionService, resource, where);
             if (!parseResult.IsSuccess)
             {
                 error = parseResult.ErrorMessage ?? "Invalid filter syntax.";
@@ -586,11 +587,6 @@ internal static partial class MapServerEndpoints
             }
 
             callerWhere = parseResult.Expression;
-            if (callerWhere != null && !FilterExpressionHelpers.IsBooleanFilterExpression(callerWhere))
-            {
-                error = "Invalid where clause.";
-                return false;
-            }
         }
 
         FilterExpression? temporalExpression = null;

@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -58,6 +59,41 @@ public sealed class FeatureServerRound5P2BinsTests
 
         captured.Should().NotBeNull();
         captured!.Value.BinField.Should().Be("observed_at");
+    }
+
+    [UnitTheory]
+    [InlineData("HandleQueryBinsCore", """{"fixedIntervalBin":{"field":"objectid","start":0,"intervalSize":1}}""", 3)]
+    [InlineData("HandleQueryBinsCore", """{"classificationBin":{"field":"category"}}""", 3)]
+    [InlineData("HandleQueryBinsCore", """{"classificationBin":{"field":"category"}}""", 2)]
+    [InlineData("HandleQueryDateBinsCore", """{"calendarBin":{"unit":"day"}}""", 3)]
+    [InlineData("HandleQueryDateBinsCore", """{"calendarBin":{"unit":"day"}}""", 2)]
+    public async Task HandleQueryBins_MoreBinsThanTheRecordLimit_ReturnsTheLimitAndSaysSo(
+        string handler, string bin, int binCount)
+    {
+        const int maxRecordCount = 2;
+        FeatureQuery? captured = null;
+        var bins = Enumerable.Range(0, binCount)
+            .Select(IReadOnlyDictionary<string, object?> (index) => new Dictionary<string, object?> { ["boundary"] = index, ["count"] = 1L })
+            .ToImmutableArray();
+        var reader = Substitute.For<IFeatureReader>();
+        reader.QueryBinsAsync(Arg.Any<int>(), Arg.Do<FeatureQuery>(query => captured = query), Arg.Any<BinDefinition>(), Arg.Any<CancellationToken>())
+            .Returns(bins);
+        reader.QueryDateBinsAsync(Arg.Any<int>(), Arg.Do<FeatureQuery>(query => captured = query), Arg.Any<DateBinDefinition>(), Arg.Any<CancellationToken>())
+            .Returns(bins);
+        var context = FeatureServerRound5P2TestHost.BuildHttpContext(reader, HonuaEdition.Pro, new QueryLimits { MaxRecordCount = maxRecordCount });
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["binField"] = "observed_at",
+            ["bin"] = bin,
+            ["f"] = "json"
+        };
+
+        var result = await FeatureServerRound5P2TestHost.InvokeCoreHandlerAsync(handler, context, values);
+        using var document = await FeatureServerRound5P2TestHost.ExecuteJsonAsync(result, context);
+
+        captured!.Value.Limit.Should().Be(maxRecordCount + 1);
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(maxRecordCount);
+        document.RootElement.GetProperty("exceededTransferLimit").GetBoolean().Should().Be(binCount > maxRecordCount);
     }
 
     [UnitTest]

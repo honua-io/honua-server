@@ -114,6 +114,7 @@ internal static class FeatureRegistrationExtensions
 
 #if !HONUA_EXCLUDE_GEOSERVICES
         services.AddFeatureServer();
+        services.AddSingleton<Honua.Core.Features.Admin.Abstractions.ILayerServingRule, Honua.Server.Features.Admin.RelationshipIdServingRule>();
 #endif
         // Plugin/extension SDK: registers IPluginEditPipeline (a no-op unless the
         // Enterprise plugin.sdk entitlement is active and plugins are compiled in) so the

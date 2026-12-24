@@ -21,6 +21,32 @@ public sealed class FeatureQueryBuilderBinsValidationTests
     private static FeatureQueryBuilder CreateBuilder()
         => new(new DefaultObjectPoolProvider().CreateStringBuilderPool(), new GeometryProcessor());
 
+    [UnitTheory]
+    [MemberData(nameof(EveryBinType))]
+    public void BuildBinsQuery_QueryLimit_CutsTheOrderedBins(BinDefinition bin)
+    {
+        var builder = CreateBuilder();
+
+        var limited = builder.BuildBinsQuery(1, new FeatureQuery { Limit = 11 }, bin);
+        var unlimited = builder.BuildBinsQuery(1, new FeatureQuery(), bin);
+
+        limited.Sql.Should().Be($"{unlimited.Sql} LIMIT 11");
+    }
+
+    public static TheoryData<BinDefinition> EveryBinType => new()
+    {
+        new BinDefinition { Type = BinType.FixedInterval, Field = "price", IntervalStart = 0, IntervalSize = 1 },
+        new BinDefinition { Type = BinType.AutoInterval, Field = "price", NumBins = 20 },
+        new BinDefinition { Type = BinType.FixedBoundaries, Field = "price", Boundaries = [0, 1, 2] },
+        new BinDefinition { Type = BinType.Classification, Field = "category" },
+        new BinDefinition
+        {
+            Type = BinType.Date,
+            Field = "observed",
+            DateBin = new DateBinDefinition { BinField = "observed", FixedInterval = TimeSpan.FromMinutes(1) }
+        },
+    };
+
     [UnitTest]
     public void BuildBinsQuery_FixedIntervalWithInvalidBoundsOrSize_ThrowsArgumentOutOfRange()
     {

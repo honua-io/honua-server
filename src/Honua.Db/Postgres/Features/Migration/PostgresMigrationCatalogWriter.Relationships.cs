@@ -60,7 +60,9 @@ internal sealed partial class PostgresMigrationCatalogWriter
             return false;
         }
 
-        // Accept a reallocated id only when the requested id is still held by another class.
-        return existingId == requestedId || ctx.Allocator.IsIdUsedByAnotherClass(ctx.Allocation, requestedId);
+        // Accept a reallocated id only when the requested id is still held by another relationship.
+        return existingId == requestedId
+            || ctx.Allocator.IsIdUsedByAnotherClass(ctx.Allocation, requestedId)
+            || ctx.Allocator.IsIdTakenOnSameSide(ctx.Allocation, requestedId);
     }
 }
