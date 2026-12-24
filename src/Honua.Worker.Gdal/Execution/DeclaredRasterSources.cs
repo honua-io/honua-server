@@ -30,7 +30,7 @@ internal sealed class DeclaredRasterSources
             {
                 sources.Add(RasterSourceJson.Deserialize(value));
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
             {
                 // The executor's input reader reports an invalid descriptor.
             }
@@ -90,7 +90,7 @@ internal sealed record RasterInputTotals(long Bands, long Cells, long DecodedByt
                 RasterMagnitude.Sum(grids.Select(grid => (long)grid.Bands)),
                 RasterMagnitude.Sum(grids.Select(grid => RasterMagnitude.Product(grid.Width, grid.Height))),
                 RasterMagnitude.Sum(grids.Select(grid =>
-                    RasterMagnitude.Product(grid.Width, grid.Height, grid.Bands, (grid.BitsPerSample + 7) / 8))));
+                    RasterMagnitude.Product(grid.Width, grid.Height, grid.Bands, ((long)grid.BitsPerSample + 7) / 8))));
 }
 
 // A declared grid is untrusted, so its totals stop at the largest representable value.

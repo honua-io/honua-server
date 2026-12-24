@@ -25,6 +25,26 @@ tests:
         description: The oldest waiting batch raster job has been ready for 21m 0s.
         runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts
 
+- name: A local queue fires before its unserved job is failed after about 17 minutes
+  interval: 1m
+  input_series:
+  - series: raster_execution_queue_age{placement="local",backend_family="local-native"}
+    values: 0+60x17 0x10
+  alert_rule_test:
+  - eval_time: 9m
+    alertname: HonuaRasterQueueStale
+    exp_alerts: []
+  - eval_time: 12m
+    alertname: HonuaRasterQueueStale
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        placement: local
+      exp_annotations:
+        summary: Raster jobs are waiting too long for a worker
+        description: The oldest waiting local raster job has been ready for 12m 0s.
+        runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts
+
 - name: One scratch failure fires at once and a full volume fires after its hold
   interval: 1m
   input_series:

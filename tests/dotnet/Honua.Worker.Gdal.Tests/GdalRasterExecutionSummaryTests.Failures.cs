@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -135,6 +136,59 @@ public sealed partial class GdalRasterExecutionSummaryTests
         summary.Outcome.Should().Be(RasterTelemetryOutcome.Cancelled);
         summary.FailureClass.Should().BeNull();
         summary.ReasonCode.Should().Be("interrupted");
+    }
+
+    [UnitTest]
+    public async Task OutputTheJobNoLongerAccepts_IsNotASuccess()
+    {
+        var summary = await RunAsync(GdalJobFactory.Job(ProcessId), (job, context, cancellationToken) =>
+        {
+            _context.RejectsArtifacts = true;
+            return PublishOutputAsync(job, context, cancellationToken);
+        });
+
+        summary.Outcome.Should().Be(RasterTelemetryOutcome.Cancelled);
+        summary.Actual.OutputBytes.Should().BeNull("the output was never registered");
+    }
+
+    [UnitTest]
+    public async Task ForgottenToolFailure_DoesNotExplainALaterFailure()
+    {
+        var summary = await RunAsync(GdalJobFactory.Job(ProcessId), async (_, _, cancellationToken) =>
+        {
+            await RunShellAsync(_scratch, "kill -9 $$", cancellationToken);
+            RasterExecutionRecorder.Current!.ForgetToolFailure();
+            return JobExecutionResult.InvalidInput("metadata is too large");
+        });
+
+        summary.FailureClass.Should().Be(RasterTelemetryFailureClass.Input);
+    }
+
+    [UnitTest]
+    public async Task MalformedStoredSource_KeepsTheExecutorsOwnResult()
+    {
+        var job = JobWithStagedSource(sourceLength: 16);
+        var key = GdalWorkerParameterKeys.StepRasterSourcePrefix + "source";
+        var descriptor = JsonNode.Parse(job.Spec.Parameters[key])!;
+        descriptor["content"] = null;
+        var parameters = new Dictionary<string, string>(job.Spec.Parameters, StringComparer.Ordinal) { [key] = descriptor.ToJsonString() };
+        _context = new RecordingJobExecutionContext(job.OperationId);
+
+        var result = await CreateDispatcher(Succeed, _store).ExecuteAsync(
+            job with { Spec = job.Spec with { Parameters = parameters } }, _context, CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+    }
+
+    [UnitTest]
+    public async Task UnavailableStagedSource_IsAStorageFailure()
+    {
+        var job = JobWithStagedSource(sourceLength: 16);
+        _store.Objects.Clear();
+
+        var summary = await RunAsync(job, Succeed);
+
+        summary.FailureClass.Should().Be(RasterTelemetryFailureClass.ArtifactStorage);
     }
 
     private async Task<RasterExecutionTelemetrySummary> RunInterruptedAsync(Action<RecordingJobExecutionContext> whenInterrupted)

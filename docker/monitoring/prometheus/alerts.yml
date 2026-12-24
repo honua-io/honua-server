@@ -84,7 +84,12 @@ groups:
           runbook_url: "https://honua.io/docs/guides/deploy/troubleshooting/#quick-triage"
 
       - alert: HonuaRasterQueueStale
-        expr: max(raster_execution_queue_age) by (placement) > 900
+        # A local job that no worker serves is failed after about 17 minutes, which empties the queue
+        # again, so the local threshold has to pass well before that.
+        expr: >-
+          max(raster_execution_queue_age{placement="local"}) by (placement) > 300
+          or
+          max(raster_execution_queue_age{placement="batch"}) by (placement) > 900
         for: 5m
         labels:
           severity: warning

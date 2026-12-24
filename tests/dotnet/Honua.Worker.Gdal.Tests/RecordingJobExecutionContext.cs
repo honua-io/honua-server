@@ -33,6 +33,19 @@ internal sealed class RecordingJobExecutionContext(string operationId) : IJobExe
         return Task.CompletedTask;
     }
 
+    public bool RejectsArtifacts { get; set; }
+
+    public async Task<bool> TryPublishArtifactAsync(string artifactReference, CancellationToken cancellationToken = default)
+    {
+        if (RejectsArtifacts)
+        {
+            return false;
+        }
+
+        await PublishArtifactAsync(artifactReference, cancellationToken);
+        return true;
+    }
+
     public Task PublishArtifactAsync(string artifactReference, CancellationToken cancellationToken = default)
     {
         Artifacts.Add(artifactReference);

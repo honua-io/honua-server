@@ -331,6 +331,28 @@ public sealed class RasterExecutionTelemetryTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void Record_ImplausibleDeclaredGrid_IsLeftOutOfTheCounters()
+    {
+        var recorded = new List<long>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Name == RasterExecutionTelemetry.Metrics.EstimatedCells)
+            {
+                current.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, _, _) => recorded.Add(value));
+        listener.Start();
+        var summary = CreateBatchSummary();
+
+        RasterExecutionMetrics.Record(summary with { Estimate = summary.Estimate with { InputCells = long.MaxValue } });
+
+        recorded.Should().NotBeEmpty().And.NotContain(long.MaxValue);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void Deserialize_UnsupportedVersion_ThrowsJsonException()
     {
         var unsupported = CreateBatchSummary() with { Version = 99 };

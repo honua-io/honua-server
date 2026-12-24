@@ -83,6 +83,26 @@ public sealed partial class GdalRasterExecutionSummaryTests : IDisposable
     }
 
     [UnitTest]
+    public async Task ManuallyRetriedJob_ReportsNoQueueTime()
+    {
+        var job = GdalJobFactory.Job(ProcessId) with
+        {
+            CreatedAt = DateTimeOffset.UtcNow.AddDays(-1),
+            ClaimedAt = DateTimeOffset.UtcNow,
+            ManualRetryGeneration = 1,
+        };
+
+        var summary = await RunAsync(job, Succeed);
+
+        summary.Actual.QueueSeconds.Should().BeNull();
+    }
+
+    [UnitTest]
+    public void DeclaredSampleWidth_CannotMakeTheEstimateNegative()
+        => RasterInputTotals.Of([new GdalRasterDimensionGuard.RasterDimensions(2, 2, 1, int.MaxValue)])!
+            .DecodedBytes.Should().Be(4L * 268435456);
+
+    [UnitTest]
     public async Task UnobservedValues_StayNullInsteadOfZero()
     {
         var summary = await RunAsync(GdalJobFactory.Job(ProcessId), Succeed);

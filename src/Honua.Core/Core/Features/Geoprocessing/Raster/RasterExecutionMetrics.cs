@@ -122,10 +122,17 @@ public static class RasterExecutionMetrics
     private static void RecordWork(RasterExecutionTelemetrySummary summary)
     {
         var tags = RasterExecutionTelemetry.CreateEstimateMetricTags(summary.Placement, summary.BackendFamily);
-        EstimatedCells.Add(summary.Estimate.InputCells ?? 0, tags);
+        EstimatedCells.Add(CountableEstimate(summary.Estimate.InputCells), tags);
         ActualCells.Add(summary.Actual.InputCells ?? 0, tags);
-        EstimatedBytes.Add(summary.Estimate.DecodedBytes ?? 0, tags);
+        EstimatedBytes.Add(CountableEstimate(summary.Estimate.DecodedBytes), tags);
         ActualBytes.Add(summary.Actual.DecodedBytes ?? 0, tags);
+    }
+
+    // The submitter declares the grid. An absurd one would overflow the running total for good.
+    private static long CountableEstimate(long? estimate)
+    {
+        const long largestPlausible = 1L << 50;
+        return estimate is >= 0 and <= largestPlausible ? estimate.Value : 0;
     }
 
     private static void RecordArtifactIo(RasterExecutionTelemetrySummary summary)

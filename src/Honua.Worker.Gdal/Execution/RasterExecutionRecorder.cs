@@ -63,6 +63,9 @@ internal sealed class RasterExecutionRecorder
 
     public bool ArtifactStoreFailed => _reads.Failures > 0 || _writes.Failures > 0;
 
+    // The job was cancelled or taken over, so its output was not registered.
+    public bool OutputRejected { get; private set; }
+
     // Current is cleared when the calling async method returns.
     public static RasterExecutionRecorder Begin(ExecutionJobRecord job)
         => ActiveRecorder.Value = new RasterExecutionRecorder(job);
@@ -73,6 +76,8 @@ internal sealed class RasterExecutionRecorder
     public void ObservePlannedOutput(double cells) => Update(() => _plannedOutputCells = (long)cells);
 
     public void ObserveZones(int count) => Update(() => _zoneCount = count);
+
+    public void ObserveRejectedOutput() => Update(() => OutputRejected = true);
 
     public void ObserveOutputBytes(long bytes) => Update(() => _outputBytes = (_outputBytes ?? 0) + bytes);
 
@@ -94,6 +99,9 @@ internal sealed class RasterExecutionRecorder
 
     public void ObserveToolTimeLimit()
         => Update(() => ToolFailure = RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.TimeLimit, "tool-time-limit"));
+
+    // For an executor that carries on without what the failed tool would have given it.
+    public void ForgetToolFailure() => Update(() => ToolFailure = null);
 
     public void ObserveToolResult(GdalCommandResult result)
     {
@@ -152,7 +160,7 @@ internal sealed class RasterExecutionRecorder
             CacheBypassCount = _cacheBypasses,
             PeakRssBytes = _peakRssBytes,
             PeakScratchBytes = _peakScratchBytes,
-            QueueSeconds = _job.AttemptCount <= 1 ? SecondsBetween(_job.CreatedAt, _job.ClaimedAt) : null,
+            QueueSeconds = _job is { AttemptCount: <= 1, ManualRetryGeneration: 0 } ? SecondsBetween(_job.CreatedAt, _job.ClaimedAt) : null,
             StartSeconds = SecondsBetween(_job.ClaimedAt, _startedAt),
             RunSeconds = Stopwatch.GetElapsedTime(_startTimestamp).TotalSeconds,
             PublicationSeconds = _writes.WhenUsed(_writes.Seconds),

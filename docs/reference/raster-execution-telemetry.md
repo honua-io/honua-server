@@ -29,7 +29,7 @@ appear once and never increase, so no rate could be computed from them.
 | --- | --- | --- | --- |
 | `raster_execution_queue_age` | gauge | `placement`, `backend_family` | Seconds the oldest waiting job has been ready to run; `0` when none waits |
 | `raster_execution_phase_duration` | histogram | `placement`, `phase`, `outcome` | Seconds per phase: `queue`, `start`, `run`, `publish`, `register` |
-| `raster_execution_admission_rejections_total` | counter | `placement`, `admission`, `outcome` | Jobs refused before any work |
+| `raster_execution_admission_rejections_total` | counter | `placement`, `admission`, `outcome` | Jobs the worker refused to run |
 | `raster_execution_failures_total` | counter | `placement`, `failure_class` | Failed jobs by what ended them |
 | `raster_execution_estimated_cells_total`, `raster_execution_actual_cells_total` | counter | `placement`, `backend_family` | Input cells expected, and in the rasters opened |
 | `raster_execution_estimated_bytes_total`, `raster_execution_actual_bytes_total` | counter | `placement`, `backend_family` | The same for decoded input bytes |
@@ -74,7 +74,9 @@ Memory and scratch are sampled while a tool runs, so a short spike can be missed
 | `other` | Anything else |
 
 `reasonCode` gives a fixed short code next to the class. A job that was cancelled, or that its
-worker stopped for a shutdown, has the outcome `cancelled` and no failure class.
+worker stopped for a shutdown, has the outcome `cancelled` and no failure class. A job that the
+worker does not support, or whose stored input fails its check, has the outcome `refused`, a
+reason code and no failure class.
 
 ## Labels and privacy
 

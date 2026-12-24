@@ -22,11 +22,7 @@ internal sealed class MeasuredJobExecutionContext(IJobExecutionContext inner) : 
         => inner.AppendLogAsync(entry, cancellationToken);
 
     public async Task PublishArtifactAsync(string artifactReference, CancellationToken cancellationToken = default)
-    {
-        var started = Stopwatch.GetTimestamp();
-        await inner.PublishArtifactAsync(artifactReference, cancellationToken).ConfigureAwait(false);
-        ObserveRegistered(artifactReference, started);
-    }
+        => await TryPublishArtifactAsync(artifactReference, cancellationToken).ConfigureAwait(false);
 
     public async Task<bool> TryPublishArtifactAsync(string artifactReference, CancellationToken cancellationToken = default)
     {
@@ -35,6 +31,10 @@ internal sealed class MeasuredJobExecutionContext(IJobExecutionContext inner) : 
         if (published)
         {
             ObserveRegistered(artifactReference, started);
+        }
+        else
+        {
+            RasterExecutionRecorder.Current?.ObserveRejectedOutput();
         }
 
         return published;

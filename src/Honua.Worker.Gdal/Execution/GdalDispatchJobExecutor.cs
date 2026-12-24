@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -57,10 +58,8 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
         var (handler, refusal) = SelectHandler(job);
         if (refusal is not null)
         {
-            await TryEmitTelemetryAsync(
-                context,
-                recorder.Complete(RasterExecutionOutcome.Refused(RasterTelemetryAdmissionClass.Capability, refusal.ReasonCode)))
-                .ConfigureAwait(false);
+            var refused = RasterExecutionOutcome.Refused(RasterTelemetryAdmissionClass.Capability, refusal.ReasonCode);
+            await TryReportAsync(context, new DispatchReport(recorder, refused, Run: null)).ConfigureAwait(false);
             return refusal.Result;
         }
 
@@ -115,7 +114,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
             hydratedWorkspace = hydration.Workspace;
             if (hydration.Failure is not null)
             {
-                outcome = RasterExecutionOutcome.Refused(RasterTelemetryAdmissionClass.Input, "staged-input-invalid");
+                outcome = RasterFailureClassifier.ClassifyUnusableStagedInput(recorder);
                 return JobExecutionResult.Failed(hydration.Failure);
             }
 
@@ -135,16 +134,18 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
                 GdalScratch.TryCleanup(hydratedWorkspace, _logger);
             }
 
-            var summary = recorder.Complete(RasterFailureClassifier.ExplainInterruption(outcome, context));
-            GdalRasterExecutionTelemetry.Describe(run, summary);
-            await TryEmitTelemetryAsync(context, summary).ConfigureAwait(false);
+            outcome = RasterFailureClassifier.ExplainInterruption(outcome, context);
+            await TryReportAsync(context, new DispatchReport(recorder, outcome, run)).ConfigureAwait(false);
         }
     }
 
-    private async Task TryEmitTelemetryAsync(IJobExecutionContext context, RasterExecutionTelemetrySummary summary)
+    // Nothing that goes wrong while measuring may replace the result of the job.
+    private async Task TryReportAsync(IJobExecutionContext context, DispatchReport report)
     {
         try
         {
+            var summary = report.Recorder.Complete(report.Outcome);
+            GdalRasterExecutionTelemetry.Describe(report.Run, summary);
             await GdalRasterExecutionTelemetry.EmitAsync(context, summary, CancellationToken.None)
                 .ConfigureAwait(false);
         }
@@ -155,6 +156,8 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
     }
 
     private sealed record DispatchTarget(ExecutionJobRecord Job, IProcessExecutor Handler, RasterExecutionRecorder Recorder);
+
+    private sealed record DispatchReport(RasterExecutionRecorder Recorder, RasterExecutionOutcome Outcome, Activity? Run);
 
     private sealed record DispatchRefusal(string ReasonCode, JobExecutionResult Result);
 

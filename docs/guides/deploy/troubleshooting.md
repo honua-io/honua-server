@@ -222,12 +222,13 @@ capabilities and are not provided by these local commands.
 
 | Alert | Diagnosis | Fix |
 |---|---|---|
-| `HonuaRasterQueueStale` | No worker takes the job. `local`: no raster worker runs, or all are busy. `batch`: the compute environment is full, disabled or cannot start the requested size | Start or add workers; for Batch, read the job's status reason and check the compute environment's limits |
+| `HonuaRasterQueueStale` | No worker takes the job: a local job has waited 5 minutes, or a Batch job 15, and still waits 5 minutes later. A local job that no worker serves is failed after about 17 minutes. `local`: no raster worker runs, or all are busy. `batch`: the compute environment is full, disabled or cannot start the requested size | Start or add workers; for Batch, read the job's status reason and check the compute environment's limits |
 | `HonuaRasterScratchLow` | The worker's scratch volume is more than 90% full | Enlarge the volume behind `GdalWorker__ScratchRoot`, or run fewer jobs per volume |
 | `HonuaRasterScratchExhausted` | A job needed more scratch than was left | Compare `estimate.expectedScratchBytes` with `actual.peakScratchBytes` in the job's `rasterExecution`, then enlarge the volume or reduce the input |
 | `HonuaRasterArtifactBytesAbnormal` | Outputs are over 1 GiB and ten times larger than usual, often a wrong cell size or extent. A worker's first output after a start is not compared | Open the newest raster jobs and compare `actual.outputCells` with what the request needed |
 
-A failed raster job's `failureClass` says what ended it; see
+A failed raster job's `failureClass` says what ended it. A job that the worker refused has the outcome
+`refused` and only a `reasonCode`. See
 [Raster execution telemetry](../../reference/raster-execution-telemetry.md#failure-classes).
 
 ## Tiles and rendering

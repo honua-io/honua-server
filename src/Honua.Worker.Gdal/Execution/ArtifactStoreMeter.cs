@@ -32,20 +32,33 @@ internal static class ArtifactStoreMeter
         }
     }
 
-    public static Task<bool> MeasureLeaseAsync(Func<Task<bool>> acquire, CancellationToken cancellationToken)
-        => MeasureReadAsync(new ArtifactIoTally { Requests = 1 }, acquire, cancellationToken);
+    public static async Task<bool> MeasureLeaseAsync(Func<Task<bool>> acquire, CancellationToken cancellationToken)
+    {
+        var acquired = await MeasureReadAsync(new ArtifactIoTally { Requests = 1 }, acquire, cancellationToken).ConfigureAwait(false);
+        if (!acquired)
+        {
+            ObserveUnavailable();
+        }
+
+        return acquired;
+    }
 
     public static async Task<Stream?> MeasureOpenAsync(Func<Task<Stream?>> open, CancellationToken cancellationToken)
     {
         var stream = await MeasureReadAsync(new ArtifactIoTally { Requests = 1 }, open, cancellationToken).ConfigureAwait(false);
         if (stream is null)
         {
+            ObserveUnavailable();
             return null;
         }
 
         RasterExecutionRecorder.Current?.ObserveCacheBypass();
         return new MeasuredReadStream(stream);
     }
+
+    // The store answered, but not with the object the job needs.
+    private static void ObserveUnavailable()
+        => RasterExecutionRecorder.Current?.ObserveArtifactRead(new ArtifactIoTally { Failures = 1 });
 
     private static async Task<T> MeasureReadAsync<T>(
         ArtifactIoTally tally, Func<Task<T>> read, CancellationToken cancellationToken)

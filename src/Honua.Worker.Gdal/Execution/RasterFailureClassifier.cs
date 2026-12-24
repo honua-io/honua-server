@@ -50,7 +50,9 @@ internal static class RasterFailureClassifier
     {
         if (result.Status == ExecutionJobStatus.Succeeded)
         {
-            return new(RasterTelemetryAdmissionClass.Accepted, RasterTelemetryOutcome.Succeeded, "ok");
+            return recorder.OutputRejected
+                ? Cancelled()
+                : new(RasterTelemetryAdmissionClass.Accepted, RasterTelemetryOutcome.Succeeded, "ok");
         }
 
         if (result.Status == ExecutionJobStatus.Cancelled)
@@ -72,6 +74,11 @@ internal static class RasterFailureClassifier
             ? recorder.ToolFailure ?? RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.Other, "execution-failed")
             : RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.Input, "input-invalid");
     }
+
+    public static RasterExecutionOutcome ClassifyUnusableStagedInput(RasterExecutionRecorder recorder)
+        => recorder.ArtifactStoreFailed
+            ? ArtifactStoreFailure()
+            : RasterExecutionOutcome.Refused(RasterTelemetryAdmissionClass.Input, "staged-input-invalid");
 
     public static RasterExecutionOutcome ClassifyException(Exception exception, RasterExecutionRecorder recorder)
         => exception switch
