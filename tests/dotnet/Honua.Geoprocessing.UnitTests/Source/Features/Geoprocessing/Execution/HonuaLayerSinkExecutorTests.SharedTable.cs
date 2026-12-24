@@ -21,7 +21,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 public sealed partial class HonuaLayerSinkExecutorTests
 {
     [UnitTest]
-    public void FindExistingLayerIds_MultipleLayersBoundToSameTable_ReturnsAllDistinctLayerIds()
+    public void FindExistingLayers_MultipleDatasetsBoundToSameTable_ReturnsEachDataset()
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddResource("res-a", "parcels-a")
@@ -35,8 +35,9 @@ public sealed partial class HonuaLayerSinkExecutorTests
             .Build();
         var snapshot = new MetadataV2GraphSnapshot(graph, "\"sink-tests\"", DateTimeOffset.UnixEpoch);
 
-        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels")
-            .Should().BeEquivalentTo([42, 43]);
+        CatalogLayerWriteAccess.FindExistingLayers(snapshot, "etl", "parcels")
+            .Select(static layer => (layer.DatasetId, layer.LayerId))
+            .Should().BeEquivalentTo([("res-a", 42), ("res-b", 43), ("res-c", 42)]);
     }
 
     [Theory]
@@ -105,22 +106,6 @@ public sealed partial class HonuaLayerSinkExecutorTests
             .AddPublication("pub-a", "svc-a", "res-a", layerIndex: 0, storageBindingId: "bind-a")
             .AddPublication("pub-b", "svc-b", "res-b", layerIndex: 0, storageBindingId: "bind-b")
             .Build();
-        var permissions = Substitute.For<IPermissionResolver>();
-        permissions.AuthorizeAsync(
-                Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<string>(), Arg.Any<string?>(),
-                Arg.Any<AuthorizationOperation>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var service = call.ArgAt<string>(2);
-                return grantedServices.Contains(service)
-                    ? PermissionDecision.Allow(new PermissionGrant { Service = service, Layer = "*", Operation = "write" })
-                    : PermissionDecision.NoMatch();
-            });
-        var services = new ServiceCollection();
-        services.AddOptions<RbacOptions>();
-        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
-        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
-        services.AddSingleton(permissions);
-        return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        return ScopeFactory(graph, grantedServices);
     }
 }
