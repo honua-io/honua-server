@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Geometries;
 using Honua.Protocols.GeoServices.GeometryService.Services;
 
 namespace Honua.Protocols.GeoServices.GeometryService.Models;
@@ -111,6 +112,7 @@ internal sealed class GeneralizeParameters
     public LocalMetricConversion MetricConversion { get; init; }
     public required GeometryServiceResultBudget ResultBudget { get; init; }
     public required GeometryServiceOverlayBudget OverlayBudget { get; init; }
+    public required LineSimplificationBudget LineBudget { get; init; }
 }
 
 internal sealed class LabelPointsParameters

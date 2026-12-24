@@ -6,12 +6,15 @@ using System.Linq;
 using FluentAssertions;
 using Honua.Core.Queries.Filters;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 using Moq;
 
 namespace Honua.Core.Tests.Queries.Filters;
 
 public sealed class FilterExpressionServiceParseBoundsTests
 {
+    // BETWEEN parses to two comparisons joined by AND, so its operands start two levels down.
+    private const int BetweenDepth = 2;
     private const int OperandsBeyondLimit = FilterParserGuard.MaxExpressionDepth + 1;
     private const int ValuesBeyondLimit = FilterParserGuard.MaxInListSize + 1;
 
@@ -52,6 +55,44 @@ public sealed class FilterExpressionServiceParseBoundsTests
         result.Expression.Should().BeNull();
         result.ErrorMessage.Should().NotBeNullOrWhiteSpace();
     }
+
+    public static TheoryData<FilterLanguage, string> ArithmeticBeyondNestingLimit => BetweenWithSumOf(FilterParserGuard.MaxExpressionDepth - BetweenDepth + 1);
+
+    public static TheoryData<FilterLanguage, string> ArithmeticAtNestingLimit => BetweenWithSumOf(FilterParserGuard.MaxExpressionDepth - BetweenDepth);
+
+    private static TheoryData<FilterLanguage, string> BetweenWithSumOf(int operands)
+    {
+        var sum = string.Join('+', Enumerable.Repeat("1", operands));
+        return new() { { FilterLanguage.Cql2Text, $"{sum} BETWEEN 1 AND 2" }, { FilterLanguage.GeoServicesSql, $"{sum} BETWEEN 1 AND 2" } };
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [MemberData(nameof(ArithmeticBeyondNestingLimit))]
+    public void Parse_BetweenOperandBeyondTheNestingLimit_ReturnsFailure(FilterLanguage language, string filter)
+        => _service.Parse(language, filter).IsSuccess.Should().BeFalse();
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [MemberData(nameof(ArithmeticAtNestingLimit))]
+    public void Parse_BetweenOperandAtTheNestingLimitOnASmallThreadStack_ReturnsExpression(FilterLanguage language, string filter)
+        => SmallStackThread.Run(() => _service.Parse(language, filter)).ErrorMessage.Should().BeNull();
+
+    [UnitTest]
+    public void InferStaticExpressionType_SumAtTheNestingLimit_IsANumber()
+        => FilterParserGuard.InferStaticExpressionType(SumOf(FilterParserGuard.MaxExpressionDepth)).Should().Be(LiteralType.Number);
+
+    [UnitTest]
+    public void InferStaticExpressionType_SumBeyondTheNestingLimit_IsRefused()
+    {
+        var infer = () => FilterParserGuard.InferStaticExpressionType(SumOf(OperandsBeyondLimit));
+
+        infer.Should().Throw<ArgumentException>().WithMessage($"*maximum nesting depth of {FilterParserGuard.MaxExpressionDepth}*");
+    }
+
+    private static FilterExpression SumOf(int operands)
+        => Enumerable.Repeat<FilterExpression>(new Literal(1, LiteralType.Number), operands)
+            .Aggregate((sum, operand) => new BinaryExpression(sum, BinaryOperator.Add, operand));
 
     [UnitTest]
     public void Parse_FlatLogicalSequenceWithinDepthLimit_ReturnsExpression()

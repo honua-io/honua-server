@@ -23,6 +23,44 @@ _RELEASE_DOCKER = '''docker() {
 '''
 
 
+_WORKFLOWS = 'https://github.com/honua-io/honua-server/.github/workflows/'
+_NIGHTLY_SIGNER = _WORKFLOWS + 'nightly-container-build.yml@refs/tags/nightly-candidate-3a03e6c'
+_BUNDLE_SIGNER = _WORKFLOWS + 'release-bundle.yml@refs/heads/trunk'
+_PROMOTION_TOOLS = '''gh() {
+  local signer="$AOT_SIGNER"
+  [[ "$*" == *"$SERVER_AOT_DIGEST"* ]] || signer="$JIT_SIGNER"
+  while (($#)); do
+    if [[ "$1" == --cert-identity-regex ]]; then [[ "$signer" =~ $2 ]] || return 1; fi
+    shift
+  done
+}
+docker() {
+  if [[ "$*" == *--raw* ]]; then echo '{"mediaType":"application/vnd.oci.image.index.v1+json"}'
+  elif [[ "$*" == *"$SERVER_AOT_DIGEST"* ]]; then echo "$AOT_IMAGE"
+  else echo "$JIT_IMAGE"; fi
+}
+'''
+
+
+def _image(compilation, **labels):
+    kind = {'honua.runtime.profile': 'web', 'honua.runtime.compilation': compilation, 'honua.store.profile': 'postgis'}
+    changed = {f'honua.{name}.profile': value for name, value in labels.items()}
+    return {'config': {'Labels': {name: value for name, value in {**kind, **changed}.items() if value}}}
+
+
+def _verify_promotion(changes):
+    steps = workflow('promote-server-tags.yml')['jobs']['promote']['steps']
+    script = next(step['run'] for step in steps if 'gh attestation verify' in step.get('run', ''))
+    images = {'AOT_IMAGE': {'linux/amd64': _image('native-aot'), 'linux/arm64': _image('native-aot')},
+              'JIT_IMAGE': _image('jit')}
+    images.update({name: value for name, value in changes.items() if name in images})
+    env = {'PATH': os.environ['PATH'], 'IMAGE': 'ghcr.io/honua-io/honua-server', 'AOT_SIGNER': _NIGHTLY_SIGNER,
+           'JIT_SIGNER': _BUNDLE_SIGNER, 'SERVER_AOT_DIGEST': _RELEASE_PLATFORM_DIGEST,
+           'SERVER_JIT_DIGEST': _RELEASE_REQUESTED_DIGEST, **changes,
+           **{name: json.dumps(image) for name, image in images.items()}}
+    return subprocess.run(['bash', '-c', _PROMOTION_TOOLS + script], env=env, capture_output=True, text=True)
+
+
 def _run_release_pull():
     revision = 'e' * 40
     index = {'mediaType': 'application/vnd.oci.image.index.v1+json', 'manifests': [
@@ -127,6 +165,32 @@ class StoreProfileWorkflowTests(unittest.TestCase):
             uses = step.get('uses')
             if uses:
                 self.assertRegex(uses, r'^[^@]+@[0-9a-f]{40}$')
+
+    def test_promotion_accepts_the_server_images_of_their_own_build_workflows(self):
+        for changes in ({}, {'AOT_SIGNER': _WORKFLOWS + 'nightly-container-build.yml@refs/heads/trunk'},
+                        {'JIT_SIGNER': _NIGHTLY_SIGNER}, {'SERVER_JIT_DIGEST': ''}):
+            with self.subTest(changes=changes):
+                result = _verify_promotion(changes)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_promotion_refuses_another_signer_or_image_kind(self):
+        aot = _image('native-aot')
+        for name, changes in {
+            'other workflow': {'AOT_SIGNER': _WORKFLOWS + 'install-images.yml@refs/heads/trunk'},
+            'other branch': {'AOT_SIGNER': _WORKFLOWS + 'nightly-container-build.yml@refs/heads/feature'},
+            'JIT signer for the AOT image': {'AOT_SIGNER': _BUNDLE_SIGNER},
+            'JIT image from another workflow': {'JIT_SIGNER': _WORKFLOWS + 'worker-gdal-image.yml@refs/heads/trunk'},
+            'JIT image as the AOT image': {'AOT_IMAGE': {'linux/amd64': _image('jit')}},
+            'AOT image as the JIT image': {'JIT_IMAGE': aot},
+            'function image': {'AOT_IMAGE': {'linux/amd64': _image('native-aot', store=None)}},
+            'executor image': {'AOT_IMAGE': {'linux/amd64': _image('native-aot', runtime='compose-executor')}},
+            'full store profile': {'JIT_IMAGE': _image('jit', store='full')},
+            'one platform differs': {'AOT_IMAGE': {'linux/amd64': aot, 'linux/arm64': _image('jit')}},
+            'no labels': {'AOT_IMAGE': {'linux/amd64': {'config': {}}}},
+            'no platform': {'AOT_IMAGE': {}},
+        }.items():
+            with self.subTest(name):
+                self.assertNotEqual(_verify_promotion(changes).returncode, 0)
 
     def test_release_bundle_reports_rc_budget(self):
         steps = workflow('release-bundle.yml')['jobs']['rc-image']['steps']

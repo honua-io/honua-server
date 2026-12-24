@@ -1,11 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using Honua.Geocoding.Features.Geocoding.Abstractions;
 using Honua.Geocoding.Features.Geocoding.Domain;
 using Honua.Geocoding.Features.Geocoding.Services;
+using Honua.Tests.Telemetry;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -26,7 +26,7 @@ public sealed class GeocodeCoordinatorTelemetryTests
 
         var coordinator = CreateCoordinator([provider], "capable", maxFailoverAttempts: 1);
 
-        using var capture = new ActivityCapture();
+        using var capture = new ActivityCapture(GeocodingTelemetry.ActivitySourceName);
 
         const string queryText = "123 Main St, Anytown";
         var result = await coordinator.SuggestAsync(
@@ -36,7 +36,7 @@ public sealed class GeocodeCoordinatorTelemetryTests
             CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        var span = capture.Single("geocoding.suggest");
+        var span = capture.SingleActivity("geocoding.suggest");
         Assert.Equal("geocoding.suggest", span.OperationName);
         Assert.Equal(queryText.Length, span.TagObjects.First(t => t.Key == "honua.geocoding.query_length").Value);
         Assert.DoesNotContain(capture.Activities, a => a.TagObjects.Any(t => Equals(t.Value, queryText)));
@@ -55,7 +55,7 @@ public sealed class GeocodeCoordinatorTelemetryTests
 
         var coordinator = CreateCoordinator([provider], "capable", maxFailoverAttempts: 1);
 
-        using var capture = new ActivityCapture();
+        using var capture = new ActivityCapture(GeocodingTelemetry.ActivitySourceName);
 
         var request = new BatchGeocodeRequest(["1 Test St", "2 Test Ave"]);
         var result = await coordinator.BatchGeocodeAsync(
@@ -65,7 +65,7 @@ public sealed class GeocodeCoordinatorTelemetryTests
             CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        var span = capture.Single("geocoding.batch");
+        var span = capture.SingleActivity("geocoding.batch");
         Assert.Equal(2, span.TagObjects.First(t => t.Key == "honua.geocoding.batch_size").Value);
         Assert.DoesNotContain(capture.Activities, a => a.TagObjects.Any(t =>
             Equals(t.Value, "1 Test St") || Equals(t.Value, "2 Test Ave")));
@@ -77,7 +77,7 @@ public sealed class GeocodeCoordinatorTelemetryTests
     [InlineData("geocoding.suggest")]
     public async Task ActivityCapture_OverlappingForeignInvocation_DoesNotContaminateOwnSpan(string operationName)
     {
-        using var capture = new ActivityCapture();
+        using var capture = new ActivityCapture(GeocodingTelemetry.ActivitySourceName);
         using var ownSpan = GeocodingTelemetry.Source.StartActivity(operationName);
         Assert.NotNull(ownSpan);
 
@@ -94,7 +94,7 @@ public sealed class GeocodeCoordinatorTelemetryTests
         Assert.NotEqual(ownSpan.TraceId, foreignTrace);
         Assert.Empty(capture.Activities);
         ownSpan.Stop();
-        Assert.Same(ownSpan, capture.Single(operationName));
+        Assert.Same(ownSpan, capture.SingleActivity(operationName));
     }
 
     [Trait("Tier", "Fast")]
@@ -103,7 +103,7 @@ public sealed class GeocodeCoordinatorTelemetryTests
     [InlineData("geocoding.suggest")]
     public async Task ActivityCapture_DuplicateOwnSpans_RemainDetectable(string operationName)
     {
-        using var capture = new ActivityCapture();
+        using var capture = new ActivityCapture(GeocodingTelemetry.ActivitySourceName);
         await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
         {
             using var span = GeocodingTelemetry.Source.StartActivity(operationName);
@@ -111,46 +111,7 @@ public sealed class GeocodeCoordinatorTelemetryTests
         })));
 
         Assert.Equal(2, capture.Activities.Count);
-        Assert.Throws<Xunit.Sdk.SingleException>(() => capture.Single(operationName));
-    }
-
-    private sealed class ActivityCapture : IDisposable
-    {
-        private readonly Activity _parent = StartIndependentParent();
-        private readonly ActivityListener _listener;
-
-        public ActivityCapture()
-        {
-            _listener = new ActivityListener
-            {
-                ShouldListenTo = source => source.Name == GeocodingTelemetry.ActivitySourceName,
-                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-                ActivityStopped = activity =>
-                {
-                    if (activity.TraceId == _parent.TraceId)
-                    {
-                        Activities.Enqueue(activity);
-                    }
-                }
-            };
-            ActivitySource.AddActivityListener(_listener);
-        }
-
-        public ConcurrentQueue<Activity> Activities { get; } = new();
-
-        public Activity Single(string operationName) =>
-            Assert.Single(Activities, activity => activity.OperationName == operationName);
-
-        public static Activity StartIndependentParent() => new Activity("geocoding-telemetry-test")
-            .SetIdFormat(ActivityIdFormat.W3C)
-            .SetParentId(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.None)
-            .Start();
-
-        public void Dispose()
-        {
-            _listener.Dispose();
-            _parent.Dispose();
-        }
+        Assert.Throws<Xunit.Sdk.SingleException>(() => capture.SingleActivity(operationName));
     }
 
     private static GeocodeCoordinatorService CreateCoordinator(

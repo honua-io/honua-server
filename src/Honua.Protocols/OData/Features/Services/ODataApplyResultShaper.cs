@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Query;
 using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
@@ -81,24 +82,16 @@ internal static class ODataApplyResultShaper
             return rows;
         }
 
-        var items = ParseOrderBy(orderBy, columns.Names).ToList();
+        return RequestedSort.Apply(rows, ParseOrderBy(orderBy, columns.Names).Select(ToSortTerm));
 
-        IOrderedEnumerable<Dictionary<string, object?>>? ordered = null;
-        foreach (var (property, descending) in items)
-        {
-            Func<Dictionary<string, object?>, object?> key = columns.DecimalFields.Contains(property)
-                ? row => DecimalOrderingValue(row.GetValueOrDefault(property))
-                : row => row.GetValueOrDefault(property);
-            ordered = (ordered, descending) switch
-            {
-                (null, false) => rows.OrderBy(key, ResultValueComparer.Instance),
-                (null, true) => rows.OrderByDescending(key, ResultValueComparer.Instance),
-                (_, false) => ordered.ThenBy(key, ResultValueComparer.Instance),
-                (_, true) => ordered.ThenByDescending(key, ResultValueComparer.Instance),
-            };
-        }
-
-        return ordered ?? (IEnumerable<Dictionary<string, object?>>)rows;
+        SortTerm<Dictionary<string, object?>> ToSortTerm((string Property, bool Descending) item)
+            => new(
+                item.Property,
+                columns.DecimalFields.Contains(item.Property)
+                    ? row => DecimalOrderingValue(row.GetValueOrDefault(item.Property))
+                    : row => row.GetValueOrDefault(item.Property),
+                ResultValueComparer.Instance)
+            { Descending = item.Descending };
     }
 
     private static IEnumerable<(string Property, bool Descending)> ParseOrderBy(
