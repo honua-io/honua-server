@@ -197,6 +197,17 @@ public sealed class GeoServicesGeometryConverterAuditTests
         throwConsume.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
     }
 
+    [UnitTest]
+    public void ConvertPolygon_WithOverlappingSameOrientationShells_KeepsBothShells()
+    {
+        var geometry = new GeoServicesGeometry { Rings = [ClockwiseSquare(0, 0, 10, 10), ClockwiseSquare(5, 5, 15, 15)] };
+
+        var converted = new WKBReader().Read(GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry));
+
+        converted.Should().BeOfType<MultiPolygon>().Which.Geometries.Cast<Polygon>()
+            .Should().HaveCount(2).And.OnlyContain(polygon => polygon.NumInteriorRings == 0);
+    }
+
     private static double[][] ClockwisePolygon(double minX, double minY)
     {
         const double size = 4.0;

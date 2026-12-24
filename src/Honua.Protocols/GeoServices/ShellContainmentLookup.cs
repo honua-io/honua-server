@@ -210,9 +210,10 @@ internal sealed class ShellContainmentLookup
 
         foreach (var shell in matches)
         {
-            if (!ReferenceEquals(shell.Ring, candidate.Ring)
-                && shell.Envelope.Contains(candidateCoord)
-                && shell.Prepared.Covers(candidatePoint))
+            if (shell.Area > candidate.Area
+                && shell.Envelope.Covers(candidate.Envelope)
+                && shell.Prepared.Covers(candidatePoint)
+                && shell.Prepared.Covers(candidate.Polygon))
             {
                 return shell.Ring;
             }

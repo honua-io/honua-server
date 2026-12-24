@@ -890,59 +890,16 @@ internal static partial class GeoServicesGeometryConverter
         };
     }
 
+    // Mixed geometry types cannot be represented in GeoServices JSON; the null leaves the
+    // feature its attributes without a geometry.
     private static GeoServicesGeometry? ConvertGeometryCollection(GeometryCollection collection, GeoServicesSpatialReference? spatialReference)
-    {
-        var points = new List<Point>();
-        var lines = new List<LineString>();
-        var polygons = new List<Polygon>();
-
-        for (var i = 0; i < collection.NumGeometries; i++)
+        => HomogeneousCollection.Collapse(collection) switch
         {
-            switch (collection.GetGeometryN(i))
-            {
-                case Point point:
-                    points.Add(point);
-                    break;
-                case LineString lineString:
-                    lines.Add(lineString);
-                    break;
-                case Polygon polygon:
-                    polygons.Add(polygon);
-                    break;
-                case MultiPoint multiPoint:
-                    points.AddRange(multiPoint.Geometries.Cast<Point>());
-                    break;
-                case MultiLineString multiLineString:
-                    lines.AddRange(multiLineString.Geometries.Cast<LineString>());
-                    break;
-                case MultiPolygon multiPolygon:
-                    polygons.AddRange(multiPolygon.Geometries.Cast<Polygon>());
-                    break;
-                default:
-                    // Unsupported sub-geometry type; return null to let the caller handle gracefully
-                    return null;
-            }
-        }
-
-        if (polygons.Count > 0 && points.Count == 0 && lines.Count == 0)
-        {
-            return ConvertMultiPolygon(collection.Factory.CreateMultiPolygon(polygons.ToArray()), spatialReference);
-        }
-
-        if (lines.Count > 0 && points.Count == 0 && polygons.Count == 0)
-        {
-            return ConvertMultiLineString(collection.Factory.CreateMultiLineString(lines.ToArray()), spatialReference);
-        }
-
-        if (points.Count > 0 && lines.Count == 0 && polygons.Count == 0)
-        {
-            return ConvertMultiPoint(collection.Factory.CreateMultiPoint(points.ToArray()), spatialReference);
-        }
-
-        // Mixed geometry types cannot be represented in GeoServices JSON; return null
-        // so the feature is still returned with its attributes but without geometry
-        return null;
-    }
+            MultiPolygon multiPolygon => ConvertMultiPolygon(multiPolygon, spatialReference),
+            MultiLineString multiLineString => ConvertMultiLineString(multiLineString, spatialReference),
+            MultiPoint multiPoint => ConvertMultiPoint(multiPoint, spatialReference),
+            _ => null
+        };
 
     private static double[][][] BuildPolygonRings(Polygon polygon, bool hasZ, bool hasM)
     {
