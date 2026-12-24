@@ -15,6 +15,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -280,7 +281,7 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
         var srid = request.OutputSrid ?? 4326;
         var factory = new GeometryFactory(new PrecisionModel(), srid);
         var envelope = factory.ToGeometry(new Envelope(minX, maxX, minY, maxY));
-        var wkb = new WKBWriter().Write(envelope);
+        var wkb = new GeometryWkbWriter().Write(envelope);
         return SpatialFilter.Create(wkb, SpatialRelationship.Intersects, srid, isSimpleEnvelope: true);
     }
 }

@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Geometries;
 using Honua.Geoprocessing.Execution;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -314,7 +315,7 @@ internal static class WorkflowGeometryBindingCodec
             }
         }
 
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: geometry.SRID > 0, emitZ: hasZ, emitM: hasM);
+        var writer = new GeometryWkbWriter { EmbedsSrid = geometry.SRID > 0, WritesZ = hasZ, WritesM = hasM };
         return Convert.ToBase64String(writer.Write(geometry));
     }
 }

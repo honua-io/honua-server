@@ -4,11 +4,11 @@
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Geometries;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.Execution;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 
@@ -214,9 +214,12 @@ internal static class GPServerEsriOutputTranslation
                 hasZ |= nts.Coordinates.Any(coordinate => !double.IsNaN(coordinate.Z));
                 hasM |= nts.Coordinates.Any(coordinate => !double.IsNaN(coordinate.M));
                 esri = GeoServicesGeometryConverter.ConvertWkbToGeoServicesGeometry(
-                    new WKBWriter(ByteOrder.LittleEndian, true,
-                        nts.Coordinates.Any(coordinate => !double.IsNaN(coordinate.Z)),
-                        nts.Coordinates.Any(coordinate => !double.IsNaN(coordinate.M))).Write(nts), srid > 0 ? srid : null);
+                    new GeometryWkbWriter
+                    {
+                        EmbedsSrid = true,
+                        WritesZ = nts.Coordinates.Any(coordinate => !double.IsNaN(coordinate.Z)),
+                        WritesM = nts.Coordinates.Any(coordinate => !double.IsNaN(coordinate.M)),
+                    }.Write(nts), srid > 0 ? srid : null);
             }
             geometries.Add(esri);
         }

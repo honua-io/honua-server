@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Geometries;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Services;
@@ -751,7 +752,7 @@ internal sealed class ImageServerRasterFunctionPlanner
 
         region = new RasterClipRegion
         {
-            Geometry = new NetTopologySuite.IO.WKBWriter().Write(nts),
+            Geometry = new GeometryWkbWriter().Write(nts),
             Srid = srid,
             Inverted = inverted,
         };

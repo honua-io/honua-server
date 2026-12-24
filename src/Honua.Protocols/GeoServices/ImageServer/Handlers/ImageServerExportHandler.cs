@@ -12,6 +12,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Geometries;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Raster;
 using Honua.Protocols.GeoServices.ImageServer.Services;
@@ -891,7 +892,7 @@ internal sealed partial class ImageServerExportHandler
                 var factory = new GeometryFactory();
                 var geometry = factory.ToGeometry(envelope);
 
-                var writer = new NetTopologySuite.IO.WKBWriter();
+                var writer = new GeometryWkbWriter();
                 var geometryBytes = writer.Write(geometry);
 
                 // GSR clients paint the returned pixels across the requested bbox, so the image

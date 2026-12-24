@@ -227,6 +227,26 @@ class SeededDatabaseTests(unittest.TestCase):
             self.assertGreaterEqual(
                 self.fetch(f"SELECT count(*) FROM honua.feature_changes WHERE layer_id = {layer_id}"), row_count)
 
+    def test_a_process_that_drops_a_filter_or_the_selection_gives_another_answer(self):
+        key = self.answer_key["queries"]["largeAmounts"]
+        shown, filtered, selected = "attributes ->> 'visibility' = 'public'", key["where"], "objectid = ANY(%s)"
+
+        def ids(*conditions):
+            query = "SELECT objectid FROM (SELECT *, (attributes ->> 'amount')::bigint AS amount FROM honua.features) AS rows "
+            rows = self.connection.execute(
+                f"{query} WHERE layer_id = 72005 AND {' AND '.join(conditions)} ORDER BY objectid",
+                [key["selectedIds"]] if selected in conditions else None)
+            return [row[0] for row in rows]
+
+        run = ids(shown, filtered)
+        self.assertEqual((key["count"], key["idsSha256"]), (len(run), hashlib.sha256(",".join(map(str, run)).encode()).hexdigest()))
+        self.assertEqual(key["matchingIds"], ids(shown, filtered, selected))
+        self.assertTrue(key["matchingIds"])
+        for conditions in ((shown,), (filtered,)):
+            self.assertGreater(len(ids(*conditions)), key["count"])
+            self.assertNotEqual(key["matchingIds"], ids(*conditions, selected))
+        self.assertGreater(key["count"], len(key["matchingIds"]))
+
     def auxiliary_row_counts(self):
         return {table: self.fetch(f"SELECT count(*) FROM honua.{table}") for table in AUXILIARY_TABLES}
 

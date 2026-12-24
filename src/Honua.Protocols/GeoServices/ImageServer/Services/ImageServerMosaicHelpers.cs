@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http;
@@ -81,13 +82,13 @@ internal static class ImageServerMosaicHelpers
     {
         var envelope = new Envelope(minX, maxX, minY, maxY);
         var factory = new GeometryFactory();
-        return new NetTopologySuite.IO.WKBWriter().Write(factory.ToGeometry(envelope));
+        return new GeometryWkbWriter().Write(factory.ToGeometry(envelope));
     }
 
     internal static byte[] CreatePointGeometry(double x, double y)
     {
         var factory = new GeometryFactory();
-        return new NetTopologySuite.IO.WKBWriter().Write(factory.CreatePoint(new Coordinate(x, y)));
+        return new GeometryWkbWriter().Write(factory.CreatePoint(new Coordinate(x, y)));
     }
 
     internal static RasterExtent? ComputeAggregateExtent(IEnumerable<RasterInfo> rasters)

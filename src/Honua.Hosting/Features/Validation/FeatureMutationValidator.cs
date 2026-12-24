@@ -257,11 +257,7 @@ internal static class GeometryTypeEnforcement
             emitM |= !double.IsNaN(coordinate.M);
         }
 
-        var writer = new NetTopologySuite.IO.WKBWriter(
-            NetTopologySuite.IO.ByteOrder.LittleEndian,
-            handleSRID: geometry.SRID > 0,
-            emitZ: emitZ,
-            emitM: emitM);
+        var writer = new GeometryWkbWriter { EmbedsSrid = geometry.SRID > 0, WritesZ = emitZ, WritesM = emitM };
         return writer.Write(geometry);
     }
 }

@@ -168,6 +168,15 @@ SELECT jsonb_build_object(
                 'firstRow', (array_agg(jsonb_build_object('id', objectid) || attributes ORDER BY objectid))[1])
             FROM honua.features WHERE layer_id = 72007)),
     'queries', jsonb_build_object(
+        'largeAmounts', (
+            SELECT jsonb_build_object(
+                'where', 'amount >= 50',
+                'count', count(*),
+                'idsSha256', pg_temp.ids_sha256(array_agg(objectid)),
+                'selectedIds', (SELECT jsonb_agg(id ORDER BY id) FROM generate_series(725000001, 725000020) AS id),
+                'matchingIds', jsonb_agg(objectid ORDER BY objectid) FILTER (WHERE objectid BETWEEN 725000001 AND 725000020))
+            FROM honua.features
+            WHERE layer_id = 72005 AND attributes ->> 'visibility' = 'public' AND (attributes ->> 'amount')::bigint >= 50),
         'offset10Limit5', jsonb_build_object('ids', (
             SELECT jsonb_agg(objectid ORDER BY objectid)
             FROM (SELECT objectid FROM points ORDER BY objectid OFFSET 10 LIMIT 5) AS page)),

@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Parsing;
@@ -15,7 +16,6 @@ using Honua.Protocols.Ogc.Common;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Protocols.Ogc.Api.Features.Services;
 
@@ -648,7 +648,7 @@ internal sealed partial class OgcFilterProcessor
         }
 
         var (hasZ, hasM) = OgcFeaturesGeometryServices.GetHasZandM(geometry);
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: srid > 0, emitZ: hasZ, emitM: hasM);
+        var writer = new GeometryWkbWriter { EmbedsSrid = srid > 0, WritesZ = hasZ, WritesM = hasM };
         var wkb = writer.Write(geometry);
 
         return new SpatialFilter

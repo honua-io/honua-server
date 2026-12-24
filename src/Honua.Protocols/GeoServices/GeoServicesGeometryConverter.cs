@@ -251,7 +251,7 @@ internal static partial class GeoServicesGeometryConverter
         }
 
         var (hasZ, hasM) = GetHasZandM(ntsGeometry);
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: ntsGeometry.SRID > 0, emitZ: hasZ, emitM: hasM);
+        var writer = new GeometryWkbWriter { EmbedsSrid = ntsGeometry.SRID > 0, WritesZ = hasZ, WritesM = hasM };
         return writer.Write(ntsGeometry);
     }
 

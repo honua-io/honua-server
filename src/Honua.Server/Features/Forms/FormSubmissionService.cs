@@ -10,13 +10,13 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -769,7 +769,7 @@ internal sealed partial class FormSubmissionService
         var point = new GeometryFactory(new PrecisionModel(), srid)
             .CreatePoint(new Coordinate(longitude, latitude));
         point.SRID = srid;
-        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: true).Write(point);
+        return new GeometryWkbWriter { EmbedsSrid = true }.Write(point);
     }
 
     private static bool IsGeometryField(MetadataV2Field field)
