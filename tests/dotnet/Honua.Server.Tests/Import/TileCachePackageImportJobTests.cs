@@ -146,10 +146,8 @@ public sealed class TileCachePackageImportJobTests : IAsyncLifetime
         public Task<OgcTileCacheWriteStatus> WriteTileAsync(OgcTileCacheRecord record, CancellationToken cancellationToken = default)
             => inner.WriteTileAsync(record, cancellationToken);
 
-        public Task<OgcTileCacheWriteStatus> ReplaceTileAsync(OgcTileCacheRecord record, CancellationToken cancellationToken = default)
-            => inner.ReplaceTileAsync(record, cancellationToken);
-
-        public Task DeleteTilesExceptAsync(string tileCacheId, IReadOnlyList<OgcTileCoordinate> retained, CancellationToken cancellationToken = default)
-            => inner.DeleteTilesExceptAsync(tileCacheId, retained, cancellationToken);
+        public Task<int> ReplaceTilesAsync(
+            string tileCacheId, IAsyncEnumerable<OgcTileCacheRecord> tiles, CancellationToken cancellationToken = default)
+            => inner.ReplaceTilesAsync(tileCacheId, tiles, cancellationToken);
     }
 }

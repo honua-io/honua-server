@@ -622,13 +622,10 @@ public sealed class OgcTileCacheExportServiceTests
             return Task.FromResult(OgcTileCacheWriteStatus.AlreadyPresent);
         }
 
-        public Task<OgcTileCacheWriteStatus> ReplaceTileAsync(OgcTileCacheRecord record, CancellationToken cancellationToken = default)
-            => WriteTileAsync(record, cancellationToken);
-
-        public Task DeleteTilesExceptAsync(
+        public Task<int> ReplaceTilesAsync(
             string tileCacheId,
-            IReadOnlyList<OgcTileCoordinate> retained,
+            IAsyncEnumerable<OgcTileCacheRecord> tiles,
             CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
+            => throw new NotSupportedException("An export never replaces a cache.");
     }
 }

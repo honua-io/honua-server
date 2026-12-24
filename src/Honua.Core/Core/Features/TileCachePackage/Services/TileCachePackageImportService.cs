@@ -98,43 +98,22 @@ public sealed partial class TileCachePackageImportService
             },
             cancellationToken).ConfigureAwait(false);
 
-        var imported = 0;
-        var skipped = 0;
-        var retained = new List<OgcTileCoordinate>();
-
         request.Package.Position = 0;
-        await foreach (var tile in _reader
+        var tiles = _reader
             .ReadTilesAsync(request.Package, descriptor, minZoom, maxZoom, cancellationToken)
-            .ConfigureAwait(false))
-        {
-            var status = await _sink.ReplaceTileAsync(
-                new OgcTileCacheRecord
-                {
-                    TileCacheId = cacheId,
-                    Z = tile.Z,
-                    X = tile.X,
-                    Y = tile.Y,
-                    ContentType = descriptor.ContentType,
-                    Content = tile.Content,
-                    SourceUrl = sourceUrl
-                },
-                cancellationToken).ConfigureAwait(false);
-
-            retained.Add(new OgcTileCoordinate(tile.Z, tile.X, tile.Y));
-            if (status is OgcTileCacheWriteStatus.Inserted or OgcTileCacheWriteStatus.Replaced)
+            .Select(tile => new OgcTileCacheRecord
             {
-                imported++;
-            }
-            else
-            {
-                skipped++;
-            }
-        }
+                TileCacheId = cacheId,
+                Z = tile.Z,
+                X = tile.X,
+                Y = tile.Y,
+                ContentType = descriptor.ContentType,
+                Content = tile.Content,
+                SourceUrl = sourceUrl
+            });
+        var imported = await _sink.ReplaceTilesAsync(cacheId, tiles, cancellationToken).ConfigureAwait(false);
 
-        // Tiles absent from the new package must not keep being served.
-        await _sink.DeleteTilesExceptAsync(cacheId, retained, cancellationToken).ConfigureAwait(false);
-
-        Log.ImportCompleted(_logger, cacheId, imported, skipped);
+        Log.ImportCompleted(_logger, cacheId, imported);
 
         return new TileCachePackageImportResult
         {
@@ -147,7 +126,7 @@ public sealed partial class TileCachePackageImportService
             MinZoom = minZoom,
             MaxZoom = maxZoom,
             TilesImported = imported,
-            TilesSkipped = skipped,
+            TilesSkipped = 0,
             DryRun = false,
             Assumption = descriptor.Assumption
         };
@@ -160,7 +139,7 @@ public sealed partial class TileCachePackageImportService
         public static partial void ImportStarted(ILogger logger, string tilesetId, string storageFormat, string dataType, int minZoom, int maxZoom, bool dryRun);
 
         [LoggerMessage(7971, LogLevel.Information,
-            "Tile-cache package import completed for cache {TileCacheId}: {Imported} inserted, {Skipped} already present")]
-        public static partial void ImportCompleted(ILogger logger, string tileCacheId, int imported, int skipped);
+            "Tile-cache package import completed for cache {TileCacheId}: {Imported} tiles")]
+        public static partial void ImportCompleted(ILogger logger, string tileCacheId, int imported);
     }
 }

@@ -3,11 +3,15 @@
 
 using System.Data;
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.TileCachePackage.Abstractions;
+using Honua.Core.Features.TileCachePackage.Domain;
+using Honua.Core.Features.TileCachePackage.Services;
 using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit;
@@ -28,6 +32,80 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
         // tests do not run concurrently with each other.
         await fixture.ApplyGlobalSeedSqlAsync(
             "TRUNCATE TABLE honua.tile_cache_entries, honua.tile_caches RESTART IDENTITY CASCADE;");
+    }
+
+    [Fact]
+    public async Task ImportAsync_PackageUnreadablePartWay_KeepsEveryTileOfTheEarlierImport()
+    {
+        await ClearTileCachesAsync();
+        var reader = new ScriptedPackageReader { Tiles = [(0, [1]), (1, [2])] };
+        var service = new TileCachePackageImportService(
+            reader,
+            new PostgresOgcTileCacheSink(new FixtureConnectionProvider(fixture), NullLogger<PostgresOgcTileCacheSink>.Instance),
+            NullLogger<TileCachePackageImportService>.Instance);
+        var cacheId = (await service.ImportAsync(PackageRequest())).TileCacheId!;
+
+        reader.Tiles = [(0, [9]), (2, [8])];
+        reader.FailsAfterLastTile = true;
+        var reimport = () => service.ImportAsync(PackageRequest());
+
+        await reimport.Should().ThrowAsync<InvalidDataException>();
+        (await ReadTileAsync(cacheId, 1, 0, 0)).Content.Should().Equal([1], "a package that failed part way must not replace a tile");
+        (await ReadTileAsync(cacheId, 1, 1, 0)).Content.Should().Equal([2]);
+        (await ReadTileAsync(cacheId, 1, 2, 0)).RowCount.Should().Be(0);
+
+        reader.FailsAfterLastTile = false;
+        var completed = await service.ImportAsync(PackageRequest());
+
+        completed.TilesImported.Should().Be(2);
+        (await ReadTileAsync(cacheId, 1, 0, 0)).Content.Should().Equal([9]);
+        (await ReadTileAsync(cacheId, 1, 1, 0)).RowCount.Should().Be(0, "a tile missing from the new package must not keep being served");
+        (await ReadTileAsync(cacheId, 1, 2, 0)).Content.Should().Equal([8]);
+    }
+
+    private static TileCachePackageImportRequest PackageRequest()
+        => new() { Package = new MemoryStream([1]), FileName = "atomic.tpkx", TilesetId = "atomic-reimport" };
+
+    private sealed class ScriptedPackageReader : ITileCachePackageReader
+    {
+        public (int X, byte[] Content)[] Tiles { get; set; } = [];
+
+        public bool FailsAfterLastTile { get; set; }
+
+        public bool CanRead(string fileName) => true;
+
+        public Task<TileCachePackageDescriptor> ReadDescriptorAsync(Stream package, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TileCachePackageDescriptor
+            {
+                StorageFormat = TileCacheStorageFormat.CompactV2,
+                DataType = TileCacheDataType.Raster,
+                ContentType = "image/png",
+                TileMatrixSetIdentifier = "WebMercatorQuad",
+                Wkid = 3857,
+                TileSize = 256,
+                MinLevel = 1,
+                MaxLevel = 1,
+                TileBundlesPath = "tile"
+            });
+
+        public async IAsyncEnumerable<TileCachePackageTile> ReadTilesAsync(
+            Stream package,
+            TileCachePackageDescriptor descriptor,
+            int minZoom,
+            int maxZoom,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            foreach (var (x, content) in Tiles)
+            {
+                await Task.Yield();
+                yield return new TileCachePackageTile { Z = 1, X = x, Y = 0, Content = content };
+            }
+
+            if (FailsAfterLastTile)
+            {
+                throw new InvalidDataException("The package ends inside a bundle.");
+            }
+        }
     }
 
     [Fact]

@@ -18,24 +18,18 @@ public interface IOgcTileCacheSink
         OgcTileCacheDescriptor descriptor,
         CancellationToken cancellationToken = default);
 
-    // An export write does not replace bytes already stored at that coordinate; package re-import uses the overwrite path.
+    // An export write does not replace bytes already stored at that coordinate; a package re-import replaces the whole cache.
     Task<OgcTileCacheWriteStatus> WriteTileAsync(
         OgcTileCacheRecord record,
         CancellationToken cancellationToken = default);
 
-    // Package re-import overwrites the bytes at a coordinate; resumable export must keep the insert-if-absent path.
-    Task<OgcTileCacheWriteStatus> ReplaceTileAsync(
-        OgcTileCacheRecord record,
-        CancellationToken cancellationToken = default);
-
-    // An empty keep-list deletes every tile in the cache.
-    Task DeleteTilesExceptAsync(
+    // Makes these tiles the whole content of the cache, in one transaction: when the sequence or a write fails,
+    // the earlier tiles stay as they were. Returns the number of tiles written.
+    Task<int> ReplaceTilesAsync(
         string tileCacheId,
-        IReadOnlyList<OgcTileCoordinate> retained,
+        IAsyncEnumerable<OgcTileCacheRecord> tiles,
         CancellationToken cancellationToken = default);
 }
-
-public readonly record struct OgcTileCoordinate(int Z, int X, int Y);
 
 public sealed record OgcTileCacheDescriptor
 {
@@ -79,7 +73,5 @@ public enum OgcTileCacheWriteStatus
 {
     Inserted = 0,
 
-    AlreadyPresent = 1,
-
-    Replaced = 2
+    AlreadyPresent = 1
 }
