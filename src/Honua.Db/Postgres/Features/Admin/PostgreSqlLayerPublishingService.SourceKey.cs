@@ -30,7 +30,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         => checks.Any(check => check.Severity == SeverityError && check.Code is "primary-key" or "primary-key-type");
 
     private async Task<TablePublishValidationCheck?> CheckSourceKeyUniquenessAsync(
-        NpgsqlConnection connection,
+        SourceScanScope scope,
         SourceKeyCandidate candidate,
         CancellationToken cancellationToken)
     {
@@ -39,7 +39,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var proof = await ProveSourceKeyUniqueAsync(connection, candidate, cancellationToken).ConfigureAwait(false);
+        var proof = await ProveSourceKeyUniqueAsync(scope, candidate, cancellationToken).ConfigureAwait(false);
         return ToKeyCheck(candidate, proof);
     }
 
@@ -66,17 +66,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<SourceKeyProof> ProveSourceKeyUniqueAsync(
-        NpgsqlConnection connection,
+        SourceScanScope scope,
         SourceKeyCandidate candidate,
         CancellationToken cancellationToken)
     {
-        if (await HasUniqueKeyConstraintAsync(connection, candidate, cancellationToken).ConfigureAwait(false))
+        if (await HasUniqueKeyConstraintAsync(scope.Connection, candidate, cancellationToken).ConfigureAwait(false))
         {
             return SourceKeyProof.Constraint;
         }
 
         var repeats = await RunBoundedSourceScanAsync(
-                connection,
+                scope,
                 transaction => FindRepeatedOrNullKeyAsync(transaction, candidate, cancellationToken),
                 cancellationToken)
             .ConfigureAwait(false);

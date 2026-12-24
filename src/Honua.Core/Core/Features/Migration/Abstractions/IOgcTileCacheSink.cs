@@ -9,6 +9,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.TileCachePackage.Domain;
 
 namespace Honua.Core.Features.Migration.Abstractions;
 
@@ -18,24 +19,20 @@ public interface IOgcTileCacheSink
         OgcTileCacheDescriptor descriptor,
         CancellationToken cancellationToken = default);
 
-    // An export write does not replace bytes already stored at that coordinate; package re-import uses the overwrite path.
+    // An export write does not replace bytes already stored at that coordinate; a package re-import replaces the whole cache.
     Task<OgcTileCacheWriteStatus> WriteTileAsync(
         OgcTileCacheRecord record,
         CancellationToken cancellationToken = default);
 
-    // Package re-import overwrites the bytes at a coordinate; resumable export must keep the insert-if-absent path.
-    Task<OgcTileCacheWriteStatus> ReplaceTileAsync(
-        OgcTileCacheRecord record,
-        CancellationToken cancellationToken = default);
-
-    // An empty keep-list deletes every tile in the cache.
-    Task DeleteTilesExceptAsync(
-        string tileCacheId,
-        IReadOnlyList<OgcTileCoordinate> retained,
+    // Creates the cache or replaces everything it holds with these tiles, in one transaction: when reading or
+    // writing them fails, the earlier cache stays as it was.
+    Task<OgcTileCacheReplacement> ReplaceCacheAsync(
+        OgcTileCacheDescriptor descriptor,
+        IAsyncEnumerable<TileCachePackageTile> tiles,
         CancellationToken cancellationToken = default);
 }
 
-public readonly record struct OgcTileCoordinate(int Z, int X, int Y);
+public sealed record OgcTileCacheReplacement(string TileCacheId, int TilesWritten);
 
 public sealed record OgcTileCacheDescriptor
 {
@@ -79,7 +76,5 @@ public enum OgcTileCacheWriteStatus
 {
     Inserted = 0,
 
-    AlreadyPresent = 1,
-
-    Replaced = 2
+    AlreadyPresent = 1
 }

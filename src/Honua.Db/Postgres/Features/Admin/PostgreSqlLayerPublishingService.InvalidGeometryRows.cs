@@ -73,7 +73,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             LIMIT @reportedRows;
             """;
         return RunBoundedSourceScanAsync(
-            inspection.Connection,
+            inspection.Scope,
             async transaction =>
             {
                 await using var command = BoundedScanCommand(sql, transaction);

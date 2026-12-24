@@ -387,6 +387,24 @@ public sealed class GeoServicesTileCachePackageReaderTests
         yieldedBytes.Should().BeLessThanOrEqualTo(GeoServicesTileCachePackageReader.MaxDecompressedBytes);
     }
 
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(CompactV2HeaderSize)]
+    [InlineData(CompactV2HeaderSize + CompactV2IndexSize + 1)]
+    public async Task ReadTiles_CompactV2BundleCutShort_Throws(int bundleLength)
+    {
+        var bundle = new byte[CompactV2HeaderSize + CompactV2IndexSize + 4];
+        BinaryPrimitives.WriteInt64LittleEndian(
+            bundle.AsSpan(CompactV2HeaderSize, 8), (4L << 40) | (CompactV2HeaderSize + CompactV2IndexSize));
+        using var package = BuildCompactV2PackageWithBundle(bundle[..bundleLength]);
+        var reader = new GeoServicesTileCachePackageReader();
+        var descriptor = await reader.ReadDescriptorAsync(package);
+
+        var act = async () => await reader.ReadTilesAsync(package, descriptor, 0, 0).ToListAsync();
+
+        await act.Should().ThrowAsync<InvalidDataException>("a tile the package lost must not be dropped silently");
+    }
+
     // -------- fixture builders --------
 
     private static MemoryStream BuildCompactV2PackageWithBundle(byte[] bundle)

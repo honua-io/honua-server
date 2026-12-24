@@ -50,6 +50,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         public Guid? ForeignConnectionId { get; }
 
+        // Set when the source is read inside a transaction the caller already holds.
+        public NpgsqlTransaction? EnclosingTransaction { get; init; }
+
         public bool SourceIsCatalog => ForeignConnectionId is null;
 
         public LayerSource SourceIn(NpgsqlTransaction sourceTransaction) => new(sourceTransaction, ForeignConnectionId);

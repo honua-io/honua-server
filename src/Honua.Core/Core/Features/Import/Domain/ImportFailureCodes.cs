@@ -35,8 +35,8 @@ public static class ImportFailureCodes
         ArgumentNullException.ThrowIfNull(result);
         return result.ErrorCode switch
         {
-            ImportTableOwnershipException.Code or ImportValidationErrorCodes.TargetExists or TargetHasDependencies
-                or TargetIdsExhausted => ImportFailureKind.Conflict,
+            ImportTableOwnershipException.Code or ImportValidationErrorCodes.TargetExists
+                or ImportValidationErrorCodes.TargetPublishedElsewhere or TargetHasDependencies or TargetIdsExhausted => ImportFailureKind.Conflict,
             ServerFault or PublishedLayerNotRefreshed => ImportFailureKind.ServerFault,
             _ => ImportFailureKind.Unimportable,
         };

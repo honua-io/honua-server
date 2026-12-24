@@ -135,6 +135,8 @@ public static class ImportValidationErrorCodes
 
     public const string TargetExists = "import.target_exists";
 
+    public const string TargetPublishedElsewhere = "import.target_published_elsewhere";
+
     public const string GeometryMissing = "import.geometry_missing";
 
     public const string GeometryUnknownType = "import.geometry_unknown_type";

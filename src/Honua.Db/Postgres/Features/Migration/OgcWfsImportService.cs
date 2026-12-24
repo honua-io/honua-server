@@ -359,6 +359,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             var hasMore = true;
             var pageNumber = 0;
             var mixedGeometryDetected = false;
+            int? reportedTotal = null;
 
             // Track the raw JSON of the first feature of the previous page. Non-conformant
             // WFS servers that ignore startIndex return the same page on every request; when we
@@ -394,6 +395,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                     break;
                 }
 
+                reportedTotal = CredibleTotal(page.NumberMatched, startIndex + page.Features.Count) ?? reportedTotal;
                 if (page.Features.Count == 0)
                 {
                     break;
@@ -445,6 +447,13 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             if (mixedGeometryDetected)
             {
                 perTypeWarnings.Add("Source features contained mixed geometry types; coercion to declared geometry type may have occurred.");
+            }
+
+            if (classification == MigrationFidelityAutomationStatuses.Automated && DescribeIncompleteRead(reportedTotal, startIndex) is { } incompleteRead &&
+                await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
+            {
+                perTypeWarnings.Add($"{incompleteRead}, so the existing table was kept.");
+                classification = MigrationFidelityAutomationStatuses.ManualReview;
             }
 
             if (failed > 0)
@@ -749,6 +758,16 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             .ToLowerInvariant();
         return stagingPrefix + tableName[..maxNameLength] + "_" + suffix;
     }
+
+    // A total below what has been received cannot describe the result.
+    private static int? CredibleTotal(int? reportedTotal, int received) => reportedTotal >= received ? reportedTotal : null;
+
+    private static string? DescribeIncompleteRead(int? reportedTotal, int received) => reportedTotal switch
+    {
+        { } total when total > received => $"The source reported {total} feature(s) but returned {received}",
+        null when received == 0 => "The source returned no features and did not report how many it holds",
+        _ => null
+    };
 
     private static async Task AcquireTargetLockAsync(
         NpgsqlConnection connection,
