@@ -195,6 +195,46 @@ public sealed partial class FeatureServerReplicaDeliveryWindowTests
     [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_LostResyncStartRepeatedWithoutTheOtherLayer_StartsAgain()
+    {
+        const long firstObjectId = 7_620_000_000;
+        var (replicaId, created) = await CreateTwoLayerReplicaAsync("lost-start-one-layer");
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -70.0, latitude: -60.0);
+        await DownloadBothLayersToTheEndAsync(replicaId, created);
+        var held = await ReadObjectGenerationAsync(firstObjectId + 400);
+        await SetCompactedThroughAsync(await ReadObjectGenerationAsync(firstObjectId + 500));
+        try
+        {
+            var request = new { replicaID = replicaId, syncDirection = "download", syncLayers = $"[{{\"id\":0,\"serverGen\":{held}}}]", f = "json" };
+            var lost = await PostJsonAsync("synchronizeReplica", request);
+            var repeated = await PostJsonAsync("synchronizeReplica", request);
+
+            IsFlagged(lost, "fullResyncRequired").Should().BeTrue();
+            LayerGeneration(lost, 0).Should().BeLessThan(held);
+            IsFlagged(repeated, "fullResyncRequired").Should().BeTrue("the client never saw the first response");
+        }
+        finally
+        {
+            await SetCompactedThroughAsync(0);
+        }
+    }
+
+    private async Task DownloadBothLayersToTheEndAsync(string replicaId, long held)
+    {
+        var (first, second) = (held, held);
+        JsonElement window;
+        do
+        {
+            window = await SyncLayersAsync(replicaId, (0, first, "download"), (1, second, "download"));
+            (first, second) = (LayerGeneration(window, 0), LayerGeneration(window, 1));
+        }
+        while (IsFlagged(window, "exceededTransferLimit"));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
     public async Task SynchronizeReplica_PerReplicaDownloadsSomeLayers_IsRefused()
     {
         var created = await PostJsonAsync("createReplica", new { replicaName = "partial-per-replica", layers = "0,1", syncModel = "perReplica", f = "json" });

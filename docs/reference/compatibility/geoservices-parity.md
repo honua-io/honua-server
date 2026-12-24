@@ -215,7 +215,11 @@ Contract details:
   layer, so that the replica's cursor can advance past changes the client already holds.
 - `fullResyncRequired: true` marks the response that starts a full resync. A client that never received it
   repeats the request with the same generation and gets the start again, marked the same way.
-  The start resets every layer of the replica, including layers the request does not download.
+  The start resets every layer of the replica, including layers the request does not download. From then on,
+  send the generation that the response reports for every layer; a layer that still states its old generation
+  starts the resync again. A client that sends no generation cannot ask for a lost start again.
+- An upload that states a generation from before the change log was compacted is rejected with a 409, because
+  its conflicts can no longer be detected. Do a full download first, then upload the edits.
 - The client's own uploads are not sent back to it, including those made while a windowed initial download
   or a full resync is running. A full resync does return the rows the client uploaded before it started,
   because the client discards them at the start.

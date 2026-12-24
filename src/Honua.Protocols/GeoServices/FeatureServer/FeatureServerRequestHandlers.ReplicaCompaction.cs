@@ -133,10 +133,9 @@ internal static partial class FeatureServerEndpoints
         CancellationToken cancellationToken)
     {
         var resync = request.Resync.ForClientHolding(request.HeldGenerations);
-        // Every layer counts, because the request after a lost start can download a different one.
-        var held = SmallestHeldGeneration(request.HeldGenerations);
         // A client that lost the first response of a full resync asks again from where it was before the resync.
-        var repeatsResyncStart = held is not null && held == resync.Origin;
+        // Every layer counts, because that request can download a different one.
+        var repeatsResyncStart = resync.Origin is { } origin && request.HeldGenerations.Contains(origin);
         var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
         var missesCompactedChanges = request.SinceByLayer.Values.Any(
             since => since > 0 && since < compactedThrough && !resync.Continues(since));
@@ -145,12 +144,13 @@ internal static partial class FeatureServerEndpoints
             return new CompactionDownloadPlan(resync);
         }
 
+        var heldBeforeStart = SmallestHeldGeneration(request.HeldGenerations);
         foreach (var layerId in request.SinceByLayer.Keys.ToArray())
         {
             request.SinceByLayer[layerId] = 0;
         }
 
-        return new CompactionDownloadPlan(new ResyncProgress(request.CurrentGeneration, held)) { StartsFullResync = true };
+        return new CompactionDownloadPlan(new ResyncProgress(request.CurrentGeneration, heldBeforeStart)) { StartsFullResync = true };
     }
 
     private static async Task<IResult?> RecordExtractResyncAsync(
