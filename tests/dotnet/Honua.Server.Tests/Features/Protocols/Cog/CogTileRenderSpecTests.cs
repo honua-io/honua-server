@@ -183,14 +183,14 @@ public sealed class CogTileRenderSpecTests
     // protects=clients can tell what to correct; fails_when=the body loses the code or the place of the mistake, or the
     // registration is read first; no_claim=problems that depend on the file.
     [UnitTheory]
-    [InlineData("?color_formula=gamma%20rgb%201.5", "unsupported_parameter", null, null)]
-    [InlineData("?colormap_name=virids", "invalid_parameter", null, null)]
-    [InlineData("?expression=b1;b1", "band_count_unsupported", null, null)]
-    [InlineData("?bands=1&bidx=2", "conflicting_parameter", null, null)]
-    [InlineData("?expression=b1%2B*2", "expression_invalid", 3, null)]
-    [InlineData("?expressionJson=[%22band%22,0]", "expression_invalid", null, "/1")]
+    [InlineData("?color_formula=gamma%20rgb%201.5", "unsupported_parameter", null)]
+    [InlineData("?colormap_name=virids", "invalid_parameter", null)]
+    [InlineData("?expression=b1;b1", "band_count_unsupported", null)]
+    [InlineData("?bands=1&bidx=2", "conflicting_parameter", null)]
+    [InlineData("?expression=b1%2B*2", "expression_invalid", "3")]
+    [InlineData("?expressionJson=[%22band%22,0]", "expression_invalid", "/1")]
     public async Task HandleTileAsync_RefusedRenderParameter_ReturnsItsCodeAndPlace(
-        string queryString, string code, int? position, string? place)
+        string queryString, string code, string? place)
     {
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var store = Substitute.For<ICogStore>();
@@ -217,14 +217,14 @@ public sealed class CogTileRenderSpecTests
         context.Response.Body.Position = 0;
         using var body = await JsonDocument.ParseAsync(context.Response.Body);
         body.RootElement.GetProperty("code").GetString().Should().Be(code);
-        ReadOptional(body, "position")?.GetInt32().Should().Be(position);
-        ReadOptional(body, "jsonPointer")?.GetString().Should().Be(place);
-        (ReadOptional(body, "position") is null, ReadOptional(body, "jsonPointer") is null).Should().Be((position is null, place is null));
+        var isPointer = place?.StartsWith('/') == true;
+        ReadOptional(body, "jsonPointer").Should().Be(isPointer ? place : null);
+        ReadOptional(body, "position").Should().Be(isPointer ? null : place);
         await store.DidNotReceiveWithAnyArgs().GetAsync(default, default);
     }
 
-    private static JsonElement? ReadOptional(JsonDocument body, string name)
-        => body.RootElement.TryGetProperty(name, out var value) ? value : null;
+    private static string? ReadOptional(JsonDocument body, string name)
+        => body.RootElement.TryGetProperty(name, out var value) ? value.ToString() : null;
 
     private static CogTileEndpointService CreateService(ICogStore store, IMemoryCache cache) => new(new CogTileEndpointDependencies
     {

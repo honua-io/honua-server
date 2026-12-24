@@ -88,8 +88,8 @@ public sealed class RasterJsonExpressionTests
         error.JsonPointer.Should().Be(place);
     }
 
-    // protects=a request never renders one of two different expressions; fails_when=one form silently wins;
-    // no_claim=equivalent formulas written differently.
+    // protects=a request never renders one of two different expressions; fails_when=one form silently
+    // wins; no_claim=equivalent formulas written differently.
     [UnitTest]
     public void TryBind_BothExpressionForms_MustAgree()
     {

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using FluentAssertions;
 using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Rasters.Warp;
@@ -19,8 +20,8 @@ public sealed class RasterBlockRendererTests
     public void RenderRgba_ByteBands_AreDrawnUnchanged(string parameter, string value, byte[] expected)
         => Render(Block(RasterSampleType.Unsigned8, [10], [20], [30], [40]), parameter, value).Should().Equal(expected);
 
-    // protects=rescaled values land on the right colour; fails_when=values outside the range wrap or the range is ignored;
-    // no_claim=rounding of other implementations.
+    // protects=rescaled values land on the right colour; fails_when=values outside the range wrap or the range is
+    // ignored; no_claim=rounding of other implementations.
     [UnitTest]
     public void RenderRgba_RescaleAndColormapName_IndexesTheTableAndClamps()
     {
@@ -31,8 +32,8 @@ public sealed class RasterBlockRendererTests
         rgba.Should().Equal([.. viridis[..4], .. viridis[..4], .. viridis[(128 * 4)..(129 * 4)], .. viridis[^4..], .. viridis[^4..]]);
     }
 
-    // protects=pixels without a value are transparent, not a colour; fails_when=an infinite or undefined result is drawn;
-    // no_claim=results that are finite but meaningless.
+    // protects=pixels without a value are transparent, not a colour; fails_when=an infinite or undefined result is
+    // drawn; no_claim=results that are finite but meaningless.
     [UnitTheory]
     [InlineData("b1/b2")]
     [InlineData("log(b2)")]
@@ -58,8 +59,8 @@ public sealed class RasterBlockRendererTests
         Alphas(Render(block, "expression", "b1+b2", "rescale", "0,255")).Should().Equal(0, 0, 255);
     }
 
-    // protects=returnMask=false gives opaque tiles; fails_when=hidden pixels stay transparent or show the hidden value;
-    // no_claim=formats without an alpha channel.
+    // protects=returnMask=false gives opaque tiles; fails_when=hidden pixels stay transparent or show the hidden
+    // value; no_claim=formats without an alpha channel.
     [UnitTest]
     public void RenderRgba_ReturnMaskFalse_DrawsHiddenPixelsOpaqueBlack()
     {
@@ -105,23 +106,27 @@ public sealed class RasterBlockRendererTests
             .Should().Equal(70, 20, 70, 255);
     }
 
-    // protects=requests that cannot give a picture are explained; fails_when=they are drawn anyway or under another code;
-    // no_claim=requests whose parameters cannot be parsed.
+    // protects=requests that cannot give a picture are explained; fails_when=they are drawn anyway or under another
+    // code; no_claim=requests whose parameters cannot be parsed.
     [UnitTheory]
-    [InlineData("rescale_required", RasterSampleType.Unsigned16, 1, "colormapName", "viridis")]
-    [InlineData("rescale_required", RasterSampleType.Floating32, 3, "resampling", "nearest")]
-    [InlineData("rescale_required", RasterSampleType.Unsigned8, 4, "expression", "b1+b2")]
-    [InlineData("band_count_unsupported", RasterSampleType.Unsigned8, 2, "resampling", "nearest")]
-    [InlineData("band_count_unsupported", RasterSampleType.Unsigned8, 4, "bands", "1,2")]
-    [InlineData("band_count_unsupported", RasterSampleType.Unsigned8, 5, "bands", "1,2,3,4,5")]
-    [InlineData("band_count_unsupported", RasterSampleType.Unsigned8, 3, "colormapName", "viridis")]
-    [InlineData("invalid_parameter", RasterSampleType.Unsigned8, 3, "bands", "4")]
-    [InlineData("invalid_parameter", RasterSampleType.Unsigned8, 3, "expression", "b4;b1;b1")]
-    [InlineData("expression_invalid", RasterSampleType.Unsigned8, 3, "expression", "red_b1")]
-    [InlineData("unsupported_parameter", RasterSampleType.Unsigned8, 3, "algorithm", "hillshade")]
-    [InlineData("unsupported_parameter", RasterSampleType.Unsigned8, 3, "algorithm_params", "{}")]
-    public void Validate_RequestWithoutAPicture_IsRefused(string code, RasterSampleType type, int bands, string parameter, string value)
-        => RasterRenderRules.Validate(Bind(parameter, value), new RasterSourceBands(bands, type))!.Code.Should().Be(code);
+    [InlineData("rescale_required", "Unsigned16/1", "colormapName=viridis")]
+    [InlineData("rescale_required", "Floating32/3", "resampling=nearest")]
+    [InlineData("rescale_required", "Unsigned8/4", "expression=b1+b2")]
+    [InlineData("band_count_unsupported", "Unsigned8/2", "resampling=nearest")]
+    [InlineData("band_count_unsupported", "Unsigned8/4", "bands=1,2")]
+    [InlineData("band_count_unsupported", "Unsigned8/5", "bands=1,2,3,4,5")]
+    [InlineData("band_count_unsupported", "Unsigned8/3", "colormapName=viridis")]
+    [InlineData("invalid_parameter", "Unsigned8/3", "bands=4")]
+    [InlineData("invalid_parameter", "Unsigned8/3", "expression=b4;b1;b1")]
+    [InlineData("expression_invalid", "Unsigned8/3", "expression=red_b1")]
+    [InlineData("unsupported_parameter", "Unsigned8/3", "algorithm=hillshade")]
+    [InlineData("unsupported_parameter", "Unsigned8/3", "algorithm_params={}")]
+    public void Validate_RequestWithoutAPicture_IsRefused(string code, string source, string parameter)
+    {
+        var (type, bands) = (Enum.Parse<RasterSampleType>(source.Split('/')[0]), int.Parse(source.Split('/')[1], CultureInfo.InvariantCulture));
+
+        RasterRenderRules.Validate(Bind(parameter.Split('=', 2)), new RasterSourceBands(bands, type))!.Code.Should().Be(code);
+    }
 
     // protects=allowed requests are not refused; fails_when=a rule is stricter than documented; no_claim=the drawn picture.
     [UnitTheory]

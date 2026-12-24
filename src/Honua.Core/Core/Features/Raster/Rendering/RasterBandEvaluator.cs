@@ -28,7 +28,12 @@ public readonly record struct RasterBandSelection(IReadOnlyList<int>? BandNumber
     }
 }
 
-internal sealed record RasterOutputPlanes(double[][] Bands, bool[] IsVisible);
+internal sealed class RasterOutputPlanes
+{
+    public required double[][] Bands { get; init; }
+
+    public required bool[] IsVisible { get; init; }
+}
 
 // Selects bands or evaluates the expression, and marks the pixels that have a value.
 internal static class RasterBandEvaluator
@@ -49,7 +54,7 @@ internal static class RasterBandEvaluator
             visible[pixel] = block.Mask[pixel] != 0 && HasDrawableValue(selected, pixel, block.NoData);
         }
 
-        return new RasterOutputPlanes(selected, visible);
+        return new RasterOutputPlanes { Bands = selected, IsVisible = visible };
     }
 
     // A pixel is hidden when every selected band holds the nodata value or any of them is not a number.
@@ -86,7 +91,7 @@ internal static class RasterBandEvaluator
             }
         }
 
-        return new RasterOutputPlanes(outputs, visible);
+        return new RasterOutputPlanes { Bands = outputs, IsVisible = visible };
 
         double ReadOperand(string? asset, int band)
         {
