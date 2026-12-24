@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using NetTopologySuite.Geometries;
-using NetTopologySuite.Geometries.Prepared;
 using NetTopologySuite.Index;
 using NetTopologySuite.Index.Quadtree;
 using NetTopologySuite.Index.Strtree;
@@ -52,11 +51,15 @@ internal sealed class ShellContainmentLookup
     private static readonly Comparison<ShellEntry> _compareShellIndex =
         static (left, right) => left.Index.CompareTo(right.Index);
 
+    private static readonly Comparison<ShellEntry> _compareShellSize =
+        static (left, right) => left.Area.CompareTo(right.Area) is not 0 and var byArea ? byArea : left.Index.CompareTo(right.Index);
+
     private readonly List<LinearRing> _shells;
     private readonly GeometryFactory _factory;
     private readonly List<ShellEntry> _entries;
     private readonly STRtree<ShellEntry> _index;
     private readonly ShellContainmentBudget _budget;
+    private readonly RingCoverageTester _coverage;
     private readonly List<ShellEntry> _matches = [];
     private readonly ShellMatchCollector _collector = new();
     private Quadtree<ShellEntry>? _promotedIndex;
@@ -64,10 +67,11 @@ internal sealed class ShellContainmentLookup
     public Dictionary<LinearRing, List<LinearRing>> Assignments { get; } =
         new(ReferenceEqualityComparer.Instance);
 
-    public ShellContainmentLookup(List<LinearRing> shells, GeometryFactory factory)
+    public ShellContainmentLookup(List<LinearRing> shells, GeometryFactory factory, RingCoverageTester coverage)
     {
         _shells = shells;
         _factory = factory;
+        _coverage = coverage;
         _entries = new List<ShellEntry>(shells.Count);
         _index = new STRtree<ShellEntry>();
         _budget = new ShellContainmentBudget(MaxShellContainmentCandidates);
@@ -118,13 +122,14 @@ internal sealed class ShellContainmentLookup
         // interior point is not enough: with concentric rings that point can also fall inside a
         // nested island shell that is smaller than the hole itself.
         var holePolygon = _factory.CreatePolygon(hole);
-        var assignedShell = FindSmallestCoveringShell(holePolygon);
+        var assignedShell = FindSmallestShell(holePolygon.EnvelopeInternal, shell => _coverage.Covers(shell.Coverage, holePolygon));
 
         // Slightly malformed input (a hole that crosses its shell boundary) is not covered by any
         // shell; fall back to the smallest shell that covers the hole's interior point.
         if (assignedShell == null)
         {
-            assignedShell = FindSmallestCoveringShell(holePolygon.InteriorPoint);
+            var interiorPoint = holePolygon.InteriorPoint;
+            assignedShell = FindSmallestShell(interiorPoint.EnvelopeInternal, shell => _coverage.Covers(shell.Coverage, interiorPoint.Coordinate));
         }
 
         if (assignedShell == null)
@@ -163,81 +168,39 @@ internal sealed class ShellContainmentLookup
         _index.Query(envelope, _collector);
         _budget.ThrowIfExceeded();
 
-        if (_promotedIndex is null)
+        if (_promotedIndex is not null)
         {
-            return _matches;
-        }
-
-        foreach (var promoted in _promotedIndex.Query(envelope))
-        {
-            _budget.ConsumeOrThrow();
-            _matches.Add(promoted);
-        }
-
-        return _matches;
-    }
-
-    private LinearRing? FindSmallestCoveringShell(Geometry target)
-    {
-        var targetEnvelope = target.EnvelopeInternal;
-        var best = (Ring: (LinearRing?)null, Area: double.PositiveInfinity, Index: int.MaxValue);
-
-        foreach (var shell in Query(targetEnvelope))
-        {
-            var isBetterCandidate = shell.Area < best.Area
-                || (shell.Area.CompareTo(best.Area) == 0 && shell.Index < best.Index);
-            if (isBetterCandidate
-                && shell.Envelope.Covers(targetEnvelope)
-                && shell.Prepared.Covers(target))
+            foreach (var promoted in _promotedIndex.Query(envelope))
             {
-                best = (shell.Ring, shell.Area, shell.Index);
+                _budget.ConsumeOrThrow();
+                _matches.Add(promoted);
             }
         }
 
-        return best.Ring;
+        _coverage.Spend(_matches.Count);
+        return _matches;
+    }
+
+    private LinearRing? FindSmallestShell(Envelope target, Predicate<ShellEntry> covers)
+    {
+        var matches = Query(target);
+        matches.Sort(_compareShellSize);
+        return matches.Find(shell => shell.Envelope.Covers(target) && covers(shell))?.Ring;
     }
 
     private LinearRing? FindContainingShell(ShellEntry candidate)
     {
-        var candidateCoord = candidate.Ring.Coordinate;
-        var candidatePoint = _factory.CreatePoint(candidateCoord);
-        var matches = Query(new Envelope(candidateCoord));
-        if (matches.Count > 1)
-        {
-            // Preserve first-shell selection order while checking each covering candidate once.
-            matches.Sort(_compareShellIndex);
-        }
-
-        foreach (var shell in matches)
-        {
-            if (shell.Area > candidate.Area
-                && shell.Envelope.Covers(candidate.Envelope)
-                && shell.Prepared.Covers(candidatePoint)
-                && CoversWhole(shell, candidate))
-            {
-                return shell.Ring;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool CoversWhole(ShellEntry shell, ShellEntry candidate)
-    {
-        try
-        {
-            return shell.Prepared.Covers(candidate.Polygon);
-        }
-        catch (TopologyException)
-        {
-            // A ring that crosses itself has no inside to compare, so it stays a shell.
-            return false;
-        }
+        // The first containing shell in input order wins.
+        var matches = Query(new Envelope(candidate.Ring.Coordinate));
+        matches.Sort(_compareShellIndex);
+        return matches.Find(shell => shell.Area > candidate.Area
+            && shell.Envelope.Covers(candidate.Envelope)
+            && _coverage.Covers(shell.Coverage, candidate.Polygon))?.Ring;
     }
 
     private sealed class ShellEntry(int index, LinearRing ring, Polygon polygon)
     {
-        private IPreparedGeometry? _prepared;
+        private IndexedShell? _coverage;
 
         public int Index { get; } = index;
 
@@ -249,7 +212,7 @@ internal sealed class ShellContainmentLookup
 
         public Envelope Envelope => Polygon.EnvelopeInternal;
 
-        public IPreparedGeometry Prepared => _prepared ??= PreparedGeometryFactory.Prepare(Polygon);
+        public IndexedShell Coverage => _coverage ??= new IndexedShell(Polygon);
     }
 
     private sealed class ShellMatchCollector : IItemVisitor<ShellEntry>

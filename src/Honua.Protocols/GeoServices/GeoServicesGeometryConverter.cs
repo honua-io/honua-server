@@ -198,6 +198,9 @@ internal static partial class GeoServicesGeometryConverter
         GeoServicesGeometry geometry,
         int? srid = null,
         int? maxCurveVertices = null)
+        => ConvertWithinBudget(geometry, srid, new GeometryConversionBudget(maxCurveVertices));
+
+    internal static Geometry ConvertWithinBudget(GeoServicesGeometry geometry, int? srid, GeometryConversionBudget budget)
     {
         ArgumentNullException.ThrowIfNull(geometry);
 
@@ -208,7 +211,7 @@ internal static partial class GeoServicesGeometryConverter
         // configured limit, not a second hard-coded cap below that limit.
         if (HasTrueCurves(geometry))
         {
-            geometry = DensifyCurves(geometry, ResolveCurveVertexBudget(maxCurveVertices));
+            geometry = DensifyCurves(geometry, ResolveCurveVertexBudget(budget.MaxCurveVertices));
         }
 
         if (IsEmptyGeometry(geometry))
@@ -221,7 +224,7 @@ internal static partial class GeoServicesGeometryConverter
             ?? geometry.SpatialReference?.LatestWkid;
 
         var factory = NtsGeometryServices.Instance.CreateGeometryFactory(targetSrid ?? 0);
-        var ntsGeometry = CreateGeometryFromGeoServices(geometry, factory)
+        var ntsGeometry = CreateGeometryFromGeoServices(geometry, factory, budget.RingCoverage)
             ?? throw new ArgumentException(UnsupportedGeometryMessage);
 
         ValidateFiniteCoordinates(ntsGeometry);
@@ -252,7 +255,10 @@ internal static partial class GeoServicesGeometryConverter
         return writer.Write(ntsGeometry);
     }
 
-    private static Geometry? CreateGeometryFromGeoServices(GeoServicesGeometry geometry, GeometryFactory factory)
+    private static Geometry? CreateGeometryFromGeoServices(
+        GeoServicesGeometry geometry,
+        GeometryFactory factory,
+        RingCoverageTester ringCoverage)
     {
         if (geometry.Xmin.HasValue && geometry.Ymin.HasValue &&
             geometry.Xmax.HasValue && geometry.Ymax.HasValue)
@@ -333,7 +339,7 @@ internal static partial class GeoServicesGeometryConverter
                 throw new ArgumentException("No valid rings found in polygon geometry");
             }
 
-            return CreatePolygonalGeometry(geometry.Rings, factory, geometry.HasZ, geometry.HasM);
+            return CreatePolygonalGeometry(geometry, factory, ringCoverage);
         }
 
         return null;
@@ -484,20 +490,23 @@ internal static partial class GeoServicesGeometryConverter
         return coords;
     }
 
-    private static Geometry CreatePolygonalGeometry(double[][][] rings, GeometryFactory factory, bool? hasZ, bool? hasM)
+    private static Geometry CreatePolygonalGeometry(
+        GeoServicesGeometry geometry,
+        GeometryFactory factory,
+        RingCoverageTester ringCoverage)
     {
         var shells = new List<LinearRing>();
         var holes = new List<LinearRing>();
         var validRingCount = 0;
 
-        foreach (var validRing in (rings).Select(ring => FilterValidPoints(ring)))
+        foreach (var validRing in geometry.Rings!.Select(ring => FilterValidPoints(ring)))
         {
             if (validRing.Length < 3)
             {
                 continue;
             }
 
-            var coords = CreateCoordinates(RingClosure.Close(validRing), hasZ, hasM);
+            var coords = CreateCoordinates(RingClosure.Close(validRing), geometry.HasZ, geometry.HasM);
             if (coords.Length < 4)
             {
                 continue;
@@ -530,7 +539,7 @@ internal static partial class GeoServicesGeometryConverter
         var holeAssignments = new Dictionary<LinearRing, List<LinearRing>>(ReferenceEqualityComparer.Instance);
         if (holes.Count > 0 || shells.Count > 1)
         {
-            var lookup = new ShellContainmentLookup(shells, factory);
+            var lookup = new ShellContainmentLookup(shells, factory, ringCoverage);
             lookup.AssignHoles(holes);
 
             if (holes.Count == 0 && shells.Count > 1)

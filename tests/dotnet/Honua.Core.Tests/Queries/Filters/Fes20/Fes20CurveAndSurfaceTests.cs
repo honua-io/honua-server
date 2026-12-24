@@ -45,18 +45,20 @@ public sealed class Fes20CurveAndSurfaceTests
         ParseOperand(gml).EqualsTopologically(new WKTReader().Read(expected)).Should().BeTrue();
     }
 
-    [UnitTest]
-    public void ParseFilter_PatchesCrossingTooOften_ThrowsParseException()
+    [UnitTheory]
+    [InlineData(300, "*patches meet*")]
+    [InlineData(20, "*patches cross*")]
+    public void ParseFilter_PatchesCrossingTooOften_ThrowsParseException(int teeth, string message)
     {
-        var act = () => ParseOperand(CrossingPatches(teeth: 300));
+        var act = () => ParseOperand(CrossingPatches(teeth));
 
-        act.Should().Throw<Fes20ParseException>().WithMessage("*patches*");
+        act.Should().Throw<Fes20ParseException>().WithMessage(message);
     }
 
     [UnitTest]
     public void ParseFilter_ManySurfacesOfCrossingPatches_ShareOneBudget()
     {
-        var surface = CrossingPatches(teeth: 30);
+        var surface = CrossingPatches(teeth: 4);
         static string Intersects(string gml) => $"<fes:Intersects><fes:ValueReference>geom</fes:ValueReference>{gml}</fes:Intersects>";
         var filter = "<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\" xmlns:gml=\"http://www.opengis.net/gml/3.2\"><fes:Or>"
             + string.Concat(Enumerable.Repeat(Intersects(surface), 40)) + "</fes:Or></fes:Filter>";
