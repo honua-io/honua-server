@@ -332,8 +332,8 @@ internal static partial class WmsRequestHandlers
             {
                 continue;
             }
-            // Per-layer source SRID — see ResolveServiceSrid for the resolution order.
-            var serviceSrid = ResolveServiceSrid(service, layer.Resource);
+            // Per-layer source SRID — see MetadataV2SpatialExtensions.ResolveSrid for the resolution order.
+            var serviceSrid = service.ResolveSrid(layer.Resource);
             var hiddenFields = layer.Resource.HiddenSchemaFieldNames();
 
             var layerClickExtent = clickExtent;

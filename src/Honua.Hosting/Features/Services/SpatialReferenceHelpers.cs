@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 
@@ -11,26 +10,7 @@ namespace Honua.Infrastructure.Services;
 
 internal static class SpatialReferenceHelpers
 {
-    public const string Crs84Uri = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
-    private const string EpsgUriPrefix = "http://www.opengis.net/def/crs/EPSG/0/";
-    private static readonly Regex _epsgCodePattern = new(
-        @"^EPSG:(?<code>[1-9]\d*)$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    // Accepts the canonical empty-version URN (urn:ogc:def:crs:EPSG::4326), an explicit
-    // version segment (urn:ogc:def:crs:EPSG:6.9:25831), and the historical x-ogc authority
-    // (urn:x-ogc:def:crs:EPSG:...) so query srsName parsing matches the FES filter parser.
-    private static readonly Regex _epsgUrnPattern = new(
-        @"^urn:(?:x-)?ogc:def:crs:EPSG:(?:\d+(?:\.\d+)*)?:(?<code>[1-9]\d*)$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex _epsgUriPattern = new(
-        @"^https?://www\.opengis\.net/def/crs/EPSG/\d+(?:\.\d+)*/(?<code>[1-9]\d*)$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex _crs84UriPattern = new(
-        @"^https?://www\.opengis\.net/def/crs/OGC/\d+(?:\.\d+)*/CRS84$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex _crs84UrnPattern = new(
-        @"^urn:(?:x-)?ogc:def:crs:OGC:(?:(?:(?:\d+(?:\.\d+)*)?:)?CRS84|2:84)$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    public const string Crs84Uri = CrsIdentifier.Crs84Uri;
 
     public static int? TryParseSrid(string? crs)
         => TryParseCrsDefinition(crs, out var definition)
@@ -46,18 +26,14 @@ internal static class SpatialReferenceHelpers
             return false;
         }
 
-        var normalized = TrimWrappers(crs);
-
-        if (IsCrs84Identifier(normalized))
+        if (CrsIdentifier.IsCrs84(crs))
         {
             definition = new CrsDefinition(Crs84Uri, SpatialReference.WGS84.Wkid, AxisOrder.EastNorth, true);
             return true;
         }
 
-        if (TryParsePositiveInt(normalized, out var srid) ||
-            TryParseRegexSrid(normalized, _epsgCodePattern, out srid) ||
-            TryParseRegexSrid(normalized, _epsgUrnPattern, out srid) ||
-            TryParseRegexSrid(normalized, _epsgUriPattern, out srid))
+        var normalized = CrsIdentifier.Unwrap(crs);
+        if (TryParsePositiveInt(normalized, out var srid) || CrsIdentifier.TryParseEpsgCode(normalized, out srid))
         {
             definition = CreateEpsgDefinition(srid);
             return true;
@@ -112,46 +88,16 @@ internal static class SpatialReferenceHelpers
         }
     }
 
-    private static string TrimWrappers(string value)
-    {
-        var normalized = value.Trim();
-        if (normalized.Length > 1 &&
-            ((normalized[0] == '[' && normalized[^1] == ']') ||
-             (normalized[0] == '<' && normalized[^1] == '>')))
-        {
-            normalized = normalized[1..^1].Trim();
-        }
-
-        return normalized;
-    }
-
-    private static bool IsCrs84Identifier(string value)
-    {
-        return value.Equals("CRS84", StringComparison.OrdinalIgnoreCase) ||
-               value.Equals("CRS:84", StringComparison.OrdinalIgnoreCase) ||
-               value.Equals("OGC:CRS84", StringComparison.OrdinalIgnoreCase) ||
-               _crs84UriPattern.IsMatch(value) ||
-               _crs84UrnPattern.IsMatch(value);
-    }
-
     private static CrsDefinition CreateEpsgDefinition(int srid)
     {
         var isGeographic = SpatialReference.Create(srid).IsGeographic;
         var axisOrder = EpsgAxisOrderCatalog.ResolveOfficialEpsgAxisOrder(srid)
             ?? (isGeographic ? AxisOrder.NorthEast : AxisOrder.EastNorth);
         return new CrsDefinition(
-            FormattableString.Invariant($"{EpsgUriPrefix}{srid}"),
+            FormattableString.Invariant($"{CrsIdentifier.EpsgUriPrefix}{srid}"),
             srid,
             axisOrder,
             isGeographic);
-    }
-
-    private static bool TryParseRegexSrid(string value, Regex regex, out int parsed)
-    {
-        parsed = 0;
-        var match = regex.Match(value);
-        return match.Success &&
-               TryParsePositiveInt(match.Groups["code"].Value, out parsed);
     }
 
     private static bool TryParsePositiveInt(string value, out int parsed)

@@ -642,9 +642,7 @@ internal sealed class OgcMapsRenderingHandler
         }
 
         var geometryType = resource.ReadGeometryType();
-        var serviceSrid = service?.SpatialReference?.ResolveSrid()
-            ?? resource.ReadSrid()
-            ?? DefaultBboxCrsSrid;
+        var serviceSrid = service.ResolveSrid(resource);
         var requestSrid = renderRequest.Crs ?? renderRequest.BoundingBoxCrs ?? DefaultBboxCrsSrid;
         var requestExtent = new SkiaMapRenderer.RenderExtent(
             renderRequest.BoundingBox[0],
