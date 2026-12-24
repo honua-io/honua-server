@@ -8441,7 +8441,7 @@
             }
           },
           "409": {
-            "description": "Importer ownership conflict. Choose a new target or explicitly adopt a verified legacy import.",
+            "description": "Importer ownership conflict. Choose a new target or explicitly adopt a verified legacy import. Also returned when the table already holds rows from a different source (errorCode ogc_api_features.target_source_conflict, import result document).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8653,7 +8653,7 @@
             }
           },
           "409": {
-            "description": "Importer ownership conflict. Choose a new target or explicitly adopt a verified legacy import.",
+            "description": "Importer ownership conflict. Choose a new target or explicitly adopt a verified legacy import. Also returned when another import filled the same table from a different source at the same time; run the import again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28156,7 +28156,7 @@
           "Import"
         ],
         "summary": "Create Upload Session",
-        "description": "Creates a resumable upload for one file. Repeating the same request with the same Idempotency-Key returns the existing session with its stored parts, whatever its state. The server fixes the part size. Available when file storage uses the Local provider and the server has a PostgreSQL system database. Platform administrators only; agents are refused.",
+        "description": "Creates a resumable upload for one file. Repeating the same request with the same Idempotency-Key returns the existing session with its stored parts, whatever its state. The server fixes the part size. Available when file storage uses the Local or S3 provider and the server has a PostgreSQL system database. Platform administrators only; agents are refused.",
         "operationId": "createUploadSession",
         "parameters": [
           {
@@ -28239,7 +28239,40 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/TooManyRequests"
+            "description": "The server already has its maximum number of open sessions (`upload.session_limit`), or the caller is rate limited; retry after the `Retry-After` header.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/UploadProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The file does not fit in the space allowed for staged uploads (`upload.staged_bytes_limit`); the request is not retried automatically.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -41326,6 +41359,12 @@
             "type": "string",
             "nullable": true,
             "description": "RFC 3339 instant or interval forwarded as datetime=. Must be non-empty when supplied."
+          },
+          "acceptMovedSource": {
+            "type": "boolean",
+            "nullable": true,
+            "default": false,
+            "description": "Set to true when the same collection has moved to a new service address, so this import continues the table that holds its earlier rows. Without it, a table that already holds rows from another address is refused with 409."
           }
         }
       },
@@ -41351,7 +41390,8 @@
           },
           "featuresImported": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Distinct source features this run stored, including those stored before a failure. A feature the source repeats counts once."
           },
           "featuresSkipped": {
             "type": "integer",
@@ -41383,7 +41423,8 @@
               "ogc_api_features.timeout",
               "ogc_api_features.invalid_filter",
               "ogc_api_features.invalid_bbox",
-              "ogc_api_features.invalid_datetime"
+              "ogc_api_features.invalid_datetime",
+              "ogc_api_features.target_source_conflict"
             ]
           },
           "warnings": {
@@ -41993,6 +42034,12 @@
             "nullable": true,
             "default": false
           },
+          "movedFromServiceUrl": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true,
+            "description": "The earlier address of this service, when it has moved. Requires overwriteExisting=true: each feature type replaces the table filled from that address. The address is not contacted. Without it, a feature type whose table name is held by another address is imported into a table of its own and the result carries a warning."
+          },
           "dryRun": {
             "type": "boolean",
             "nullable": true,
@@ -42155,7 +42202,7 @@
           "errorCode": {
             "type": "string",
             "nullable": true,
-            "description": "Stable failure code. IMPORT_TARGET_NOT_OWNED means an unmarked target or staging table was refused without modifying that table."
+            "description": "Stable failure code. IMPORT_TARGET_NOT_OWNED means an unmarked target or staging table was refused without modifying that table. ogc_wfs.target_table_taken means another import filled the table from a different source first; run the import again."
           }
         }
       },
@@ -62078,7 +62125,9 @@
                   "upload.content_rejected",
                   "upload.content_lost",
                   "upload.storage_unavailable",
-                  "upload.insufficient_storage"
+                  "upload.insufficient_storage",
+                  "upload.session_limit",
+                  "upload.staged_bytes_limit"
                 ]
               },
               "retryable": {

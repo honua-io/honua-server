@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
+using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Migration;
@@ -220,6 +221,7 @@ public sealed class PostgresOgcApiFeaturesCollectionSinkTests : IAsyncLifetime
 
         await sink.EnsureTargetAsync(target, CancellationToken.None);
 
+        await sink.WriteFeaturesAsync(target, [PlainFeature("road.1")], CancellationToken.None);
         var initial = await sink.GetLastScopeSignatureAsync(target, CancellationToken.None);
         await sink.RecordScopeSignatureAsync(target, "f=name='alpha'|b=|d=", CancellationToken.None);
         var afterFirstWrite = await sink.GetLastScopeSignatureAsync(target, CancellationToken.None);
@@ -238,6 +240,7 @@ public sealed class PostgresOgcApiFeaturesCollectionSinkTests : IAsyncLifetime
         var roadsTarget = new OgcApiFeaturesSinkTarget { Schema = _schema!, Table = "roads_conflict", CollectionId = "roads" };
         await sink.EnsureTargetAsync(roadsTarget, CancellationToken.None);
         await sink.RecordScopeSignatureAsync(roadsTarget, "s=aaaa|f=|b=|d=", CancellationToken.None);
+        await sink.WriteFeaturesAsync(roadsTarget, [PlainFeature("road.1")], CancellationToken.None);
         await AssertTargetSourceConflictAsync(sink, roadsTarget, "s=bbbb|f=|b=|d=");
 
         await sink.RecordScopeSignatureAsync(roadsTarget, "s=aaaa|f=type='primary'|b=|d=", CancellationToken.None);
@@ -249,11 +252,65 @@ public sealed class PostgresOgcApiFeaturesCollectionSinkTests : IAsyncLifetime
         var legacyTarget = new OgcApiFeaturesSinkTarget { Schema = _schema!, Table = "roads_legacy", CollectionId = "roads" };
         await sink.EnsureTargetAsync(legacyTarget, CancellationToken.None);
         await sink.RecordScopeSignatureAsync(legacyTarget, "f=|b=|d=", CancellationToken.None);
+        await sink.WriteFeaturesAsync(legacyTarget, [PlainFeature("road.1")], CancellationToken.None);
         await AssertTargetSourceConflictAsync(sink, legacyTarget with { CollectionId = "trails" }, "s=cccc|f=|b=|d=");
 
         await sink.RecordScopeSignatureAsync(legacyTarget, "s=aaaa|f=|b=|d=", CancellationToken.None);
         (await sink.GetLastScopeSignatureAsync(legacyTarget, CancellationToken.None)).Should().Be("s=aaaa|f=|b=|d=");
     }
+
+    [Fact]
+    public async Task RecordScopeSignatureAsync_TableHoldsNoRows_AcceptsAnotherSource()
+    {
+        var sink = CreateSink();
+        var target = new OgcApiFeaturesSinkTarget { Schema = _schema!, Table = "roads_unfilled", CollectionId = "roads" };
+        await sink.EnsureTargetAsync(target, CancellationToken.None);
+        await sink.RecordScopeSignatureAsync(target, "s=aaaa|f=|b=|d=", CancellationToken.None);
+
+        (await sink.GetLastScopeSignatureAsync(target, CancellationToken.None)).Should().BeNull("no row came from the earlier source");
+        await sink.RecordScopeSignatureAsync(target, "s=bbbb|f=|b=|d=", CancellationToken.None);
+        await sink.WriteFeaturesAsync(target, [PlainFeature("road.1")], CancellationToken.None);
+
+        (await sink.GetLastScopeSignatureAsync(target, CancellationToken.None)).Should().Be("s=bbbb|f=|b=|d=");
+    }
+
+    [Fact]
+    public async Task RecordScopeSignatureAsync_TableDroppedAndCreatedAgain_AcceptsTheNewAddress()
+    {
+        var sink = CreateSink();
+        var target = new OgcApiFeaturesSinkTarget { Schema = _schema!, Table = "roads_dropped", CollectionId = "roads" };
+        await sink.EnsureTargetAsync(target, CancellationToken.None);
+        await sink.RecordScopeSignatureAsync(target, "s=aaaa|f=|b=|d=", CancellationToken.None);
+        await sink.WriteFeaturesAsync(target, [PlainFeature("road.1")], CancellationToken.None);
+
+        await _fixture.ExecuteDdlUnderLockAsync($"""DROP TABLE "{_schema}"."roads_dropped" """);
+        await sink.EnsureTargetAsync(target, CancellationToken.None);
+
+        (await sink.GetLastScopeSignatureAsync(target, CancellationToken.None)).Should().BeNull();
+        await sink.RecordScopeSignatureAsync(target, "s=bbbb|f=|b=|d=", CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task RecordScopeSignatureAsync_AcceptMovedSource_TakesOverOnlyTheSameCollection()
+    {
+        var sink = CreateSink();
+        var target = new OgcApiFeaturesSinkTarget { Schema = _schema!, Table = "roads_moved", CollectionId = "roads" };
+        await sink.EnsureTargetAsync(target, CancellationToken.None);
+        await sink.RecordScopeSignatureAsync(target, "s=aaaa|f=|b=|d=", CancellationToken.None);
+        await sink.WriteFeaturesAsync(target with { SourceKey = "aaaa" }, [PlainFeature("road.1")], CancellationToken.None);
+
+        var otherCollection = () => sink.RecordScopeSignatureAsync(
+            target with { CollectionId = "bridges", AcceptMovedSource = true }, "s=bbbb|f=|b=|d=", CancellationToken.None);
+        await otherCollection.Should().ThrowAsync<OgcApiFeaturesTargetSourceConflictException>().WithMessage("*different collection*");
+        await sink.RecordScopeSignatureAsync(target with { AcceptMovedSource = true }, "s=bbbb|f=|b=|d=", CancellationToken.None);
+
+        var earlierAddress = () => sink.WriteFeaturesAsync(
+            target with { SourceKey = "aaaa" }, [PlainFeature("road.2")], CancellationToken.None);
+        await earlierAddress.Should().ThrowAsync<OgcApiFeaturesTargetSourceConflictException>("another import has taken the table over");
+        (await sink.WriteFeaturesAsync(target with { SourceKey = "bbbb" }, [PlainFeature("road.2")], CancellationToken.None)).Should().Be(1);
+    }
+
+    private static OgcApiFeaturesSinkFeature PlainFeature(string id) => new() { SourceFeatureId = id, PropertiesJson = "{}" };
 
     private static async Task AssertTargetSourceConflictAsync(
         PostgresOgcApiFeaturesCollectionSink sink,

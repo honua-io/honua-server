@@ -12,13 +12,20 @@ internal sealed class StagedUploadOptionsValidator : IValidateOptions<StagedUplo
     {
         ArgumentNullException.ThrowIfNull(options);
         var valid = options.MaxFileBytes > 0
+            && options.MaxOpenSessions > 0
             && options.PartBytes > 0
             && options.SessionLifetime > TimeSpan.Zero
             && options.ArtifactRetention > TimeSpan.Zero
             && options.TombstoneRetention > TimeSpan.Zero
             && options.MaxLeaseDuration > TimeSpan.Zero;
-        return valid
+        if (!valid)
+        {
+            return ValidateOptionsResult.Fail($"Every {StagedUploadOptions.SectionName} setting must be greater than zero.");
+        }
+
+        return options.MaxStagedBytes >= options.MaxFileBytes
             ? ValidateOptionsResult.Success
-            : ValidateOptionsResult.Fail($"Every {StagedUploadOptions.SectionName} setting must be greater than zero.");
+            : ValidateOptionsResult.Fail(
+                $"{StagedUploadOptions.SectionName}:{nameof(options.MaxStagedBytes)} must be at least {nameof(options.MaxFileBytes)}.");
     }
 }

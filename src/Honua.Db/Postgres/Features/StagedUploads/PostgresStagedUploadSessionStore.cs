@@ -11,11 +11,7 @@ namespace Honua.Db.Postgres.Features.StagedUploads;
 internal sealed partial class PostgresStagedUploadSessionStore(StagedUploadDatabase database) : IStagedUploadSessionStore
 {
     public Task<StagedUploadSession> GetAsync(StagedUploadSessionKey key, CancellationToken cancellationToken = default)
-        => database.ReadAsync(async query =>
-        {
-            var session = await database.ReadSessionAsync(query, key, StagedUploadDatabase.NoLock).ConfigureAwait(false);
-            return session with { Parts = await ReadPartsAsync(query, key.SessionId).ConfigureAwait(false) };
-        }, cancellationToken);
+        => database.ReadAsync(query => ReadWithPartsAsync(query, key), cancellationToken);
 
     public Task<StagedUploadPart> AcknowledgePartAsync(
         StagedUploadSessionKey key, StagedUploadPart part, CancellationToken cancellationToken = default)
@@ -70,6 +66,12 @@ internal sealed partial class PostgresStagedUploadSessionStore(StagedUploadDatab
             command.Parameters.AddWithValue("tombstone", tombstoneRetention);
             return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
         }, cancellationToken);
+
+    private async Task<StagedUploadSession> ReadWithPartsAsync(PostgresCommandContext query, StagedUploadSessionKey key)
+    {
+        var session = await database.ReadSessionAsync(query, key, StagedUploadDatabase.NoLock).ConfigureAwait(false);
+        return session with { Parts = await ReadPartsAsync(query, key.SessionId).ConfigureAwait(false) };
+    }
 
     private async Task<int> MarkCompletedAsync(PostgresCommandContext query, Guid sessionId, StagedUploadCompletion completion)
     {

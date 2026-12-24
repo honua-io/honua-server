@@ -23,7 +23,7 @@ namespace Honua.Server.Tests.Features.StagedUploads;
 // the two. Each storage provider derives from this class, so every provider proves the same behaviour.
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public abstract class StagedUploadProcessingTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>, IAsyncLifetime
+public abstract partial class StagedUploadProcessingTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>, IAsyncLifetime
 {
     private static readonly byte[] _content = "abcdefghij"u8.ToArray();
     private static readonly IOptions<StagedUploadOptions> _options = Options.Create(new StagedUploadOptions { PartBytes = 4 });

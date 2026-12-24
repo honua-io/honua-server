@@ -10,6 +10,12 @@ public sealed class StagedUploadOptions
 
     public long MaxFileBytes { get; set; } = 50L * 1024 * 1024 * 1024;
 
+    // Counted over every server that shares the database.
+    public int MaxOpenSessions { get; set; } = 100;
+
+    // The declared sizes of all uploads whose files are still stored, counted over every server that shares the database.
+    public long MaxStagedBytes { get; set; } = 250L * 1024 * 1024 * 1024;
+
     public int PartBytes { get; set; } = 8 * 1024 * 1024;
 
     public TimeSpan SessionLifetime { get; set; } = TimeSpan.FromHours(24);

@@ -107,8 +107,8 @@ internal sealed partial class StreamingFileImportService
                 var discovery = FileGdb.FileGdbReader.Discover(fileGdbScratch.GdbPath, cancellationToken);
                 var layers = discovery.Layers;
                 availableLayers = layers.Select(layer => layer.Name).ToArray();
-                var chooseLayer = layers.Length > 1 && string.IsNullOrWhiteSpace(request.SourceLayer);
-                FileGdb.FileGdbReader.FileGdbLayerInfo? chosenLayer = layers.Length == 0 || chooseLayer ? null : FileGdb.FileGdbReader.ResolveImportLayer(layers, request.SourceLayer);
+                var chooseLayer = layers.Length > 0 && FileGdb.FileGdbReader.NeedsLayerChoice(discovery, request.SourceLayer);
+                FileGdb.FileGdbReader.FileGdbLayerInfo? chosenLayer = layers.Length == 0 || chooseLayer ? null : FileGdb.FileGdbReader.ResolveImportLayer(discovery, request.SourceLayer);
                 previewFileGdbLayer = chosenLayer ?? (layers.Length > 0 ? layers[0] : null);
                 detectedSrid = await ResolveFileGdbSridAsync(chosenLayer is { } chosen ? [chosen] : layers, cancellationToken);
                 coordinateSystem = ImportCoordinateSystem.FromDetection(
@@ -121,7 +121,7 @@ internal sealed partial class StreamingFileImportService
                 if (chooseLayer)
                 {
                     warnings = warnings
-                        .Append(FileGdb.FileGdbReader.BuildMultiLayerImportMessage(layers))
+                        .Append(FileGdb.FileGdbReader.BuildLayerChoiceMessage(discovery))
                         .ToArray();
                 }
             }

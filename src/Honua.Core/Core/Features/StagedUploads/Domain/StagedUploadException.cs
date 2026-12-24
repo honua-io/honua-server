@@ -21,6 +21,8 @@ public enum StagedUploadFailure
     LeaseNotHeld,
     StorageUnavailable,
     InsufficientStorage,
+    SessionLimitReached,
+    StagedBytesLimitReached,
 }
 
 // Messages reach clients and logs, so they never carry paths, storage keys or provider errors.
@@ -33,6 +35,12 @@ public sealed class StagedUploadException(StagedUploadFailure failure, string me
 
     public static StagedUploadException InsufficientStorage()
         => new(StagedUploadFailure.InsufficientStorage, "Staged upload storage is full. Free space or lower the file size, then retry.");
+
+    public static StagedUploadException SessionLimitReached()
+        => new(StagedUploadFailure.SessionLimitReached, "Too many uploads are open. Retry after some of them are completed, aborted or expired.");
+
+    public static StagedUploadException StagedBytesLimitReached()
+        => new(StagedUploadFailure.StagedBytesLimitReached, "The file does not fit in the space allowed for staged uploads. Retry after earlier uploads are removed.");
 
     public static StagedUploadException ContentLost()
         => new(StagedUploadFailure.ContentLost, "The uploaded content is no longer stored.");

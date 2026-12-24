@@ -13,6 +13,9 @@ public static class ImportFailureCodes
 
     public const string SourceUnreadable = "import.source_unreadable";
 
+    // A replace that lost rows leaves the earlier table as it was.
+    public const string ReplaceNotApplied = "import.replace_not_applied";
+
     public const string PublishedLayerNotRefreshed = "import.published_layer_not_refreshed";
 
     public static ImportResult WithPublishedLayerNotRefreshed(ImportResult result)

@@ -22,6 +22,7 @@ public interface IOgcApiFeaturesCollectionSink
         IReadOnlyList<OgcApiFeaturesSinkFeature> features,
         CancellationToken cancellationToken);
 
+    // Null when the table holds no rows, so a table that was emptied or created again is not bound to its earlier source.
     Task<string?> GetLastScopeSignatureAsync(OgcApiFeaturesSinkTarget target, CancellationToken cancellationToken)
         => Task.FromResult<string?>(null);
 
@@ -58,6 +59,11 @@ public sealed record OgcApiFeaturesSinkTarget
     public required string CollectionId { get; init; }
 
     public int Srid { get; init; } = 4326;
+
+    // When set, rows are written only while the table is recorded as holding this source.
+    public string? SourceKey { get; init; }
+
+    public bool AcceptMovedSource { get; init; }
 }
 
 public sealed record OgcApiFeaturesSinkFeature
