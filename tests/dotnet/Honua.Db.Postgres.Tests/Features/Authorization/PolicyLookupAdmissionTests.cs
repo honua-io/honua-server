@@ -11,6 +11,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.Authorization;
 
@@ -25,12 +26,14 @@ public sealed class PolicyLookupAdmissionTests(PostgresFixture fixture) : IAsync
         ConnectionAcquisitionTimeoutSeconds = 1
     });
 
-    private readonly WarningLog _log = new();
+    private readonly ILogger<CachingDatabaseConnectionProvider> _log =
+        Substitute.For<ILogger<CachingDatabaseConnectionProvider>>();
     private string _schema = null!;
     private CachingDatabaseConnectionProvider _provider = null!;
 
     public async Task InitializeAsync()
     {
+        _log.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         _schema = await fixture.CreateIsolatedSchemaAsync(nameof(PolicyLookupAdmissionTests));
         _provider = new CachingDatabaseConnectionProvider(fixture.DataSource, _log, concurrencyGate: _gate);
     }
@@ -52,7 +55,7 @@ public sealed class PolicyLookupAdmissionTests(PostgresFixture fixture) : IAsync
         var refusal = await Assert.ThrowsAsync<ServiceUnavailableException>(ReadPoliciesAsync);
 
         Assert.Equal(1, refusal.RetryAfterSeconds);
-        Assert.Contains("No database query slot became free within 1 s", Assert.Single(_log.Warnings), StringComparison.Ordinal);
+        Assert.Contains("No database query slot became free within 1 s", Assert.Single(LoggedWarnings()), StringComparison.Ordinal);
     }
 
     [IntegrationTest]
@@ -71,21 +74,9 @@ public sealed class PolicyLookupAdmissionTests(PostgresFixture fixture) : IAsync
         => new PostgresRlsPolicyStore(_provider, _schema).GetEffectiveReadPoliciesAsync(
             new PostgresFieldMaskPolicyStore(_provider, _schema), [], ["alpha"], "parcels");
 
-    private sealed class WarningLog : ILogger<CachingDatabaseConnectionProvider>
-    {
-        public List<string> Warnings { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            if (logLevel == LogLevel.Warning)
-            {
-                Warnings.Add(formatter(state, exception));
-            }
-        }
-    }
+    private string[] LoggedWarnings() => [.. _log.ReceivedCalls()
+        .Where(static call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+        .Select(static call => call.GetArguments())
+        .Where(static arguments => arguments[0] is LogLevel.Warning)
+        .Select(static arguments => arguments[2]!.ToString()!)];
 }
