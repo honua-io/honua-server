@@ -27,12 +27,12 @@ internal sealed partial class MigrationNarrowingAnalyzer
 
     private sealed record AddedColumn(TableName Table, string Name, bool HasValueInExistingRows, bool IsUniquePerRow);
 
-    private MigrationNarrowingAnalyzer(string executableSql, IReadOnlySet<string>? existingTables = null)
+    private MigrationNarrowingAnalyzer(string executableSql, MigrationSchemaObjects? existing = null)
     {
         _statements = executableSql.Split(';', StringSplitOptions.TrimEntries);
-        _existingTables = existingTables is null
+        _existingTables = existing is null
             ? []
-            : existingTables.Select(ParseTableName).ToArray();
+            : existing.Tables.Select(ParseTableName).ToArray();
         _createdTables = _statements
             .SelectMany(statement => CreateTable().Matches(statement))
             .Where(match => !match.Groups["temp"].Success)
@@ -47,7 +47,9 @@ internal sealed partial class MigrationNarrowingAnalyzer
             .ToArray();
         _addedColumns = _actions
             .Select(action => (action, column: AddColumn().Match(action.Text)))
-            .Where(added => added.column.Success)
+            .Where(added => added.column.Success
+                && !(added.column.Groups["ifNotExists"].Success
+                    && ColumnExists(existing, added.action.Table, added.column.Groups["column"].Value)))
             .Select(added => new AddedColumn(
                 added.action.Table,
                 added.column.Groups["column"].Value.Trim('"'),
@@ -56,17 +58,27 @@ internal sealed partial class MigrationNarrowingAnalyzer
             .ToArray();
     }
 
-    internal static IReadOnlySet<string> FindCreatedTables(string executableSql)
-        => executableSql.Split(';', StringSplitOptions.TrimEntries)
-            .SelectMany(statement => CreateTable().Matches(statement))
-            .Where(match => !match.Groups["temp"].Success)
-            .Select(ReadTable)
-            .Select(table => table.Schema.Length > 0 ? $"{table.Schema}.{table.Name}" : table.Name)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private static bool ColumnExists(MigrationSchemaObjects? existing, TableName table, string column)
+        => existing is not null
+            && existing.Columns.Any(known => Same(known.Column, column.Trim('"')) && ParseTableName(known.Table).Matches(table));
 
-    internal static IReadOnlyList<string> Detect(string executableSql, IReadOnlySet<string>? existingTables = null)
+    internal static MigrationSchemaObjects FindCreatedObjects(string executableSql)
     {
-        var analyzer = new MigrationNarrowingAnalyzer(executableSql, existingTables);
+        var analyzer = new MigrationNarrowingAnalyzer(executableSql);
+        var created = new MigrationSchemaObjects();
+        created.Tables.UnionWith(analyzer._createdTables.Select(QualifiedName));
+        created.Columns.UnionWith(analyzer._createdTables
+            .SelectMany(table => analyzer.ReadColumnNullability(table).Defined.Select(column => (QualifiedName(table), column))));
+        created.Columns.UnionWith(analyzer._addedColumns.Select(column => (QualifiedName(column.Table), column.Name)));
+        return created;
+    }
+
+    private static string QualifiedName(TableName table)
+        => table.Schema.Length > 0 ? $"{table.Schema}.{table.Name}" : table.Name;
+
+    internal static IReadOnlyList<string> Detect(string executableSql, MigrationSchemaObjects? existing = null)
+    {
+        var analyzer = new MigrationNarrowingAnalyzer(executableSql, existing);
         return analyzer._actions
             .Where(action => !analyzer.IsCreatedHere(action.Table))
             .Select(analyzer.ClassifyAction)
@@ -143,8 +155,11 @@ internal sealed partial class MigrationNarrowingAnalyzer
 
     private IEnumerable<string> ForeignKeysReferencingExistingTables()
         => _statements
-            .Where(statement => CreateTable().IsMatch(statement)
-                && ReferencesExistingTableBlockingDelete(statement, match => TableSetNullColumnsAreNullable(statement, match)))
+            .Where(statement => CreateTable().IsMatch(statement))
+            .Select(statement => (Table: ReadTable(CreateTable().Match(statement)), Sql: statement))
+            .Concat(_actions.Where(action => IsCreatedHere(action.Table)).Select(action => (action.Table, Sql: action.Text)))
+            .Where(definition => ReferencesExistingTableBlockingDelete(
+                definition.Sql, match => SetNullColumnsAreNullable(definition.Table, definition.Sql, match)))
             .Select(_ => ConstrainsExistingColumns);
 
     private bool ReferencesExistingTableBlockingDelete(string sql, Func<Match, bool> setNullPermitted)
@@ -164,33 +179,34 @@ internal sealed partial class MigrationNarrowingAnalyzer
             return !OnDeleteSetNull().IsMatch(tail) || !setNullPermitted(match);
         });
 
-    private static bool TableSetNullColumnsAreNullable(string statement, Match referenceMatch)
+    private bool SetNullColumnsAreNullable(TableName table, string sql, Match reference)
     {
-        var clause = ReadPrecedingClause(statement, referenceMatch.Index);
+        var clause = ReadPrecedingClause(sql, reference.Index);
         var foreignKey = ForeignKeyKeyword().Match(clause);
-        if (!foreignKey.Success)
-        {
-            return !RequiredColumn().IsMatch(clause);
-        }
-
-        var createMatch = CreateTable().Match(statement);
-        var body = createMatch.Success ? FirstGroup(statement[createMatch.Index..]) : string.Empty;
-        if (body.Length < 2)
-        {
-            return false;
-        }
-
-        var (defined, required) = ReadTableColumnNullability(body);
-        var targetColumns = ReadSetNullTargetColumns(clause[foreignKey.Index..], referenceMatch.Groups["tail"].Value);
+        string[] targetColumns = foreignKey.Success
+            ? ReadSetNullTargetColumns(clause[foreignKey.Index..], reference.Groups["tail"].Value)
+            : [ColumnDefinition().Match(ColumnElement(clause)).Groups["column"].Value.Trim('"')];
+        var (defined, required) = ReadColumnNullability(table);
         return targetColumns.Length > 0
             && targetColumns.All(column => defined.Contains(column) && !required.Contains(column));
     }
 
-    private static (HashSet<string> Defined, HashSet<string> Required) ReadTableColumnNullability(string body)
+    private (HashSet<string> Defined, HashSet<string> Required) ReadColumnNullability(TableName table)
     {
         var defined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var required = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var element in SplitTopLevel(body[1..^1], Comma()))
+        var createdElements = _statements
+            .Select(statement => (Sql: statement, Create: CreateTable().Match(statement)))
+            .Where(created => created.Create.Success && ReadTable(created.Create).Matches(table))
+            .Select(created => FirstGroup(created.Sql[created.Create.Index..]))
+            .Where(body => body.Length > 2)
+            .SelectMany(body => SplitTopLevel(body[1..^1], Comma()));
+        var actions = _actions.Where(action => action.Table.Matches(table)).Select(action => action.Text).ToArray();
+        required.UnionWith(actions
+            .Select(action => SetNotNullAction().Match(action))
+            .Where(match => match.Success)
+            .Select(match => match.Groups["column"].Value.Trim('"')));
+        foreach (var element in createdElements.Concat(actions.Where(action => AddPrefix().IsMatch(action)).Select(ColumnElement)))
         {
             if (TableConstraintPrefix().Match(element) is { Success: true } constraint)
             {
@@ -221,6 +237,8 @@ internal sealed partial class MigrationNarrowingAnalyzer
 
         return (defined, required);
     }
+
+    private static string ColumnElement(string clause) => AddPrefix().Replace(clause.Trim(), string.Empty);
 
     private static string[] ReadSetNullTargetColumns(string foreignKeyClause, string tail)
     {
@@ -394,7 +412,7 @@ internal sealed partial class MigrationNarrowingAnalyzer
     private const RegexOptions Sql = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline;
     private const string Name = @"(?:[\w$%]+|""[^""]+"")";
     private const string Table = "(?<table>" + Name + @"(?:\." + Name + ")?)";
-    private const string AlterColumnPrefix = @"^ALTER\s+(?:COLUMN\s+)?" + Name + @"\s+";
+    private const string AlterColumnPrefix = @"^ALTER\s+(?:COLUMN\s+)?(?<column>" + Name + @")\s+";
     private const string ConstraintKind = @"(?:CHECK|UNIQUE|PRIMARY\s+KEY|FOREIGN\s+KEY|EXCLUDE|NOT\s+NULL)\b";
     private const string Keyword =
         "AND|OR|NOT|NULL|IS|IN|BETWEEN|LIKE|ILIKE|SIMILAR|TO|TRUE|FALSE|ANY|ALL|SOME|ARRAY|CASE|WHEN|THEN|ELSE|END|" +
@@ -442,8 +460,11 @@ internal sealed partial class MigrationNarrowingAnalyzer
     [GeneratedRegex(@"^ADD\s+(?:CONSTRAINT\s+" + Name + @"\s+)?(?<kind>" + ConstraintKind + ")(?<definition>.*)", Sql)]
     private static partial Regex AddConstraint();
 
-    [GeneratedRegex(@"^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(?!(?:CONSTRAINT\b|" + ConstraintKind + "))(?<column>" + Name + ")", Sql)]
+    [GeneratedRegex(@"^ADD\s+(?:COLUMN\s+)?(?<ifNotExists>IF\s+NOT\s+EXISTS\s+)?(?!(?:CONSTRAINT\b|" + ConstraintKind + "))(?<column>" + Name + ")", Sql)]
     private static partial Regex AddColumn();
+
+    [GeneratedRegex(@"^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?", Sql)]
+    private static partial Regex AddPrefix();
 
     [GeneratedRegex(@"(?<!\bIS\s+)\bNOT\s+NULL\b|\bPRIMARY\s+KEY\b", Sql)]
     private static partial Regex RequiredColumn();
