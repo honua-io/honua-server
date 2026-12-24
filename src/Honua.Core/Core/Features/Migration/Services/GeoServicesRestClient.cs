@@ -210,6 +210,7 @@ internal sealed partial class GeoServicesRestClient
             // carried via SubtypesTruncated into fidelity evaluation.
             Subtypes = subtypeResult.Subtypes,
             SubtypesTruncated = subtypeResult.Truncated,
+            SubtypesUnsupportedDetail = subtypeResult.UnsupportedDetail,
             // Persisted through publish so calculation/constraint/validation rules survive
             // to the served FeatureServer surface and fire on applyEdits. An over-cap rule
             // set is carried via AttributeRulesTruncated into fidelity evaluation.

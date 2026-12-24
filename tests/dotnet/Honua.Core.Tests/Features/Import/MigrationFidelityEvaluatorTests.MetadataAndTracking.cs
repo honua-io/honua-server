@@ -41,6 +41,23 @@ public sealed partial class MigrationFidelityEvaluatorTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public void Evaluate_WhenSubtypesCannotBeRepresented_IsBlockingIncomplete()
+    {
+        var input = FullyVerifiedInput() with
+        {
+            UnsupportedMetadata = [new() { Kind = "subtypes", Subject = "Parcels", Detail = "type 'House' declares 2 editing templates" }]
+        };
+
+        var evaluation = MigrationFidelityEvaluator.Evaluate(input);
+
+        evaluation.IsBlocking.Should().BeTrue();
+        evaluation.Differences
+            .Should().ContainSingle(difference => difference.Code == MigrationFidelityDifferenceCodes.MetadataUnsupported)
+            .Which.Summary.Should().Contain("Parcels").And.Contain("House");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public void Evaluate_WhenEditorTrackingFieldIsMissing_IsBlockingIncomplete()
     {
         var input = FullyVerifiedInput() with

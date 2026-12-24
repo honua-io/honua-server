@@ -541,6 +541,7 @@ internal sealed partial class GeoservicesImportService
                     : DescribeUnappliedSourceRelationships(layerInfo, publishedLayer?.StorageLayerId),
                 SourceSnapshot = sourceSnapshot,
                 TruncatedMetadata = truncatedMetadata,
+                UnsupportedMetadata = CollectUnsupportedMetadata(layerInfo),
                 EditorTracking = editorTrackingResolution.MissingFields.Length > 0
                     ? new MigrationFidelityEditorTrackingInput { MissingFields = editorTrackingResolution.MissingFields }
                     : null
@@ -855,6 +856,19 @@ internal sealed partial class GeoservicesImportService
         => sqlState.StartsWith("08", StringComparison.Ordinal)
             || sqlState.StartsWith("53", StringComparison.Ordinal)
             || sqlState.StartsWith("57", StringComparison.Ordinal);
+
+    private static MigrationFidelityUnsupportedMetadataInput[] CollectUnsupportedMetadata(GeoservicesLayerInfo layerInfo)
+        => layerInfo.SubtypesUnsupportedDetail is not { } detail
+            ? []
+            :
+            [
+                new MigrationFidelityUnsupportedMetadataInput
+                {
+                    Kind = "subtypes",
+                    Subject = string.IsNullOrWhiteSpace(layerInfo.Name) ? "layer" : layerInfo.Name,
+                    Detail = detail
+                }
+            ];
 
     private static MigrationFidelityTruncatedMetadataInput[] CollectTruncatedMetadata(GeoservicesLayerInfo layerInfo)
     {
