@@ -4,6 +4,7 @@
 using Honua.ControlPlane;
 using Honua.ControlPlane.Security;
 using Honua.Infrastructure.Licensing;
+using Honua.ServiceDefaults;
 using Honua.Worker.Gdal;
 
 // Heavyweight GDAL/ETL worker entrypoint (ADR-0038 honua-worker-etl image).
@@ -14,6 +15,7 @@ using Honua.Worker.Gdal;
 // "native" (raster reproject, vector conversion, and future heavy GP families).
 // It is never reachable from public ingress.
 var builder = Host.CreateApplicationBuilder(args);
+builder.AddWorkerTelemetry(GdalWorkerTelemetry.ServiceName);
 var composition = HostCompositionSelection.Resolve(builder.Configuration);
 var licenseBootstrapServices = new ServiceCollection();
 licenseBootstrapServices.AddLogging(logging => logging.AddConsole());
