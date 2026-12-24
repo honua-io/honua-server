@@ -280,23 +280,48 @@ public sealed class PublishedLayerReadTests(PublishedLayerReadFixture fixture) :
     public async Task GrpcRelatedRecords_PrimaryIsNotTheLowestNumber_ReadsThePrimaryLayer()
         => await WithRelatedLayersAsync(
             static layers => WithASiblingAtTheLowestNumber(layers, "svc-test"),
-            async () =>
+            async () => (await QueryRelatedNamesOverGrpcAsync()).Should().Equal(PublishedLayerReadFixture.PublishedChild));
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Grpc)]
+    [Operation(Operations.QueryRelatedRecords)]
+    [Endpoint("POST /geospatial.v1.FeatureService/QueryRelatedRecords")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryRelatedRecords")]
+    public async Task GrpcRelatedRecords_LayersAreAlsoListedInStac_ReadsThePrimaryLayer()
+        => await WithRelatedLayersAsync(
+            static layers => WithStacEntriesFirst(WithASiblingAtTheLowestNumber(layers, "svc-test")),
+            async () => (await QueryRelatedNamesOverGrpcAsync()).Should().Equal(PublishedLayerReadFixture.PublishedChild));
+
+    private async Task<string[]> QueryRelatedNamesOverGrpcAsync()
+    {
+        using var client = new FeatureServiceGrpcClient(fixture.App);
+        var response = await client.Service.QueryRelatedRecordsAsync(
+            new Proto.QueryRelatedRecordsRequest
             {
-                using var client = new FeatureServiceGrpcClient(fixture.App);
+                ServiceId = WebAppFixture.TestServiceId,
+                LayerId = WebAppFixture.TestLayerId,
+                RelationshipId = 1,
+                ObjectIds = { fixture.PublishedId },
+                OutFields = { "name" },
+            },
+            client.Headers);
+        return [.. response.Groups.SelectMany(static group => group.Features.Select(static feature => feature.Attributes["name"].StringValue))];
+    }
 
-                var response = await client.Service.QueryRelatedRecordsAsync(
-                    new Proto.QueryRelatedRecordsRequest
-                    {
-                        ServiceId = WebAppFixture.TestServiceId,
-                        LayerId = WebAppFixture.TestLayerId,
-                        RelationshipId = 1,
-                        ObjectIds = { fixture.PublishedId },
-                        OutFields = { "name" },
-                    },
-                    client.Headers);
-
-                response.Groups.SelectMany(static group => group.Features.Select(static feature => feature.Attributes["name"].StringValue))
-                    .Should().Equal(PublishedLayerReadFixture.PublishedChild);
+    // As publishing stores them: under the number of the layer they list, and never as the primary one.
+    private static IEnumerable<MetadataV2Layer> WithStacEntriesFirst(IEnumerable<MetadataV2Layer> layers)
+        => layers.SelectMany(static layer => layer.ServiceId != "svc-test"
+            ? [layer]
+            : new[]
+            {
+                layer with
+                {
+                    Metadata = layer.Metadata with { Id = $"stac-{layer.Metadata.Id}" },
+                    PublicationType = MetadataV2LayerType.StacCollection,
+                    IsPrimary = false,
+                    PermanentFilter = null,
+                },
+                layer,
             });
 
     private static IEnumerable<MetadataV2Layer> WithASiblingAtTheLowestNumber(IReadOnlyList<MetadataV2Layer> layers, string serviceId)
