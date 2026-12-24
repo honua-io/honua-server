@@ -329,6 +329,13 @@ the spec prevents generated clients from emitting calls that cannot succeed.
 | `GET`/`POST` `/api/v1/admin/metadata/resources`, `GET`/`PUT`/`DELETE` `/api/v1/admin/metadata/resources/{kind}/{namespace}/{name}` (`ApiResponseMetadataResource`, `ApiResponseMetadataResourceArray`, `MetadataResource`, `MetadataResourceIdentifier`, `ResourceMetadata`) | Metadata v2 release packages and the layer authoring routes under `/api/v1/admin/metadata/layers/**` |
 
 
+## Service time info withdrawn from the published operations
+
+`PUT /api/v1/admin/services/{serviceName}/timeinfo` is not implemented and has only ever
+answered `501`. The API description no longer lists a `200` or `404` for it, and the
+operation `admin.services.timeinfo.set` and its MCP tool are no longer offered.
+Remove calls to them; there is no replacement.
+
 ## Folder proposal authorization
 
 Folder proposals check the requester's current access to every affected Service
