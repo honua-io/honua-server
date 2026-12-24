@@ -162,6 +162,20 @@ public sealed class CogTileRenderSpecTests
         bitmap.GetPixel(0, 0).Should().Be(new SKColor(expected, expected, expected));
     }
 
+    // protects=an opacity band keeps its meaning in files whose zero means white; fails_when=it is inverted with the colours and
+    // opaque pixels disappear; no_claim=which band a file uses for opacity.
+    [UnitTest]
+    public void Encode_MinIsWhiteSourceWithOpacityBand_InvertsOnlyTheColours()
+    {
+        var metadata = CreateMetadata(width: 1, height: 1, bandCount: 2) with { PhotometricInterpretation = 0 };
+        var spec = new RasterRenderSpec { IsDefault = false, Bands = [1, 1, 1, 2] };
+
+        var png = CogRenderedTileEncoder.Encode(CogRenderedTileEncoder.ToBlock([10, 255], metadata, spec)!, metadata, (spec, CogTileOutputFormat.Png))!.Value.Data;
+
+        using var bitmap = SKBitmap.Decode(png);
+        bitmap.GetPixel(0, 0).Should().Be(new SKColor(245, 245, 245, 255));
+    }
+
     // protects=JPEG tiles do not reveal colours that should be hidden; fails_when=opacity is dropped instead of drawn over
     // black; no_claim=exact colours after JPEG compression.
     [UnitTest]

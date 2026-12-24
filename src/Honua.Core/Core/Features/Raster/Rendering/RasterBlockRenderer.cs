@@ -51,7 +51,7 @@ public static class RasterBlockRenderer
 
         if (spec.Colormap is { } colormap)
         {
-            var colors = colormap.Entries.GroupBy(entry => planes.AtSamplePrecision(entry.Value)).ToDictionary(static group => group.Key, static group => group.Last());
+            var colors = colormap.Entries.OrderBy(static entry => entry.Value).GroupBy(entry => planes.AtSamplePrecision(entry.Value)).ToDictionary(static group => group.Key, static group => group.Last());
             return (pixel, target) => WriteEntry(colors, planes.AtSamplePrecision(Rescale(spec, bands[0][pixel], 0)), target);
         }
 

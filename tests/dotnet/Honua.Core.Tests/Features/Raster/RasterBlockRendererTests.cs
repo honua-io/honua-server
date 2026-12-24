@@ -99,6 +99,17 @@ public sealed class RasterBlockRendererTests
         Render(Block(RasterSampleType.Unsigned8, [1]), "expression", "b1/10", "colormap", colormap).Should().Equal(1, 2, 3, 255);
     }
 
+    // protects=specs with one hash draw one picture; fails_when=keys that meet at single precision depend on the order they
+    // were written in, which the hash does not record; no_claim=which of the two colours wins.
+    [UnitTest]
+    public void RenderRgba_KeysEqualAtSinglePrecisionInAnotherOrder_DrawTheSamePicture()
+    {
+        var block = Block(RasterSampleType.Floating32, [0.1f]);
+
+        Render(block, "colormap", """{"0.10000000149011612":[0,0,255],"0.1":[255,0,0]}""")
+            .Should().Equal(Render(block, "colormap", """{"0.1":[255,0,0],"0.10000000149011612":[0,0,255]}"""));
+    }
+
     // protects=a sample equal to an interval's lower bound gets its colour; fails_when=0.7 at single precision falls below
     // the bound 0.7; no_claim=rescaled values, which are whole levels.
     [UnitTest]

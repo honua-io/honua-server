@@ -51,8 +51,11 @@ internal static class CogRenderedTileEncoder
     // Values the caller maps to colours are the stored numbers; only an unmapped picture follows the file's polarity.
     private static RasterRenderSpec ApplyPolarity(RasterRenderSpec spec, CogMetadata source)
         => source.PhotometricInterpretation == MinIsWhite && !IsMapped(spec)
-            ? spec with { Rescale = [new RasterRescaleRange(byte.MaxValue, byte.MinValue)] }
+            ? spec with { Rescale = [Inverted, Inverted, Inverted, new RasterRescaleRange(byte.MinValue, byte.MaxValue)] }
             : spec;
+
+    // Only colours have a polarity; a fourth band is the opacity.
+    private static RasterRescaleRange Inverted => new(byte.MaxValue, byte.MinValue);
 
     private static bool IsMapped(RasterRenderSpec spec)
         => spec.Expression is not null || spec.Rescale is { Count: > 0 } || spec.ColormapName is not null
