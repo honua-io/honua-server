@@ -34,6 +34,7 @@ internal sealed partial class GeometryServiceHandler(
     private const int MaxGeometryJsonLengthUpperBound = 10_000_000;
     private const int MaxRelationPairsPerRequest = 100_000;
     private const double MaxSampledDistancePairs = 10_000_000;
+    private const long MaxGeneralizeDistanceChecks = 50_000_000;
     private const double MeanEarthRadiusMeters = 6_371_000d;
 
     private const double PreserveShapeSegmentMeters = 10_000d;
@@ -884,7 +885,8 @@ internal sealed partial class GeometryServiceHandler(
             MaxDeviation = conversion.Value,
             MetricConversion = conversion,
             ResultBudget = GeometryServiceResultBudget.Create(context, geomInput.Geometries),
-            OverlayBudget = GeometryServiceOverlayBudget.Create(context)
+            OverlayBudget = GeometryServiceOverlayBudget.Create(context),
+            LineBudget = new LineSimplificationBudget(MaxGeneralizeDistanceChecks, ct)
         };
 
         GeometryServiceLog.RequestParsed(_logger, "generalize", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
@@ -2752,7 +2754,20 @@ internal sealed partial class GeometryServiceHandler(
         return GeometryServiceLocalMetricSpace.Transform(
             geometry,
             (parameters.MetricConversion, LocalMetricScaling.LargestInEnvelope),
-            part => NetTopologySuite.Simplify.DouglasPeuckerSimplifier.Simplify(part, parameters.MaxDeviation));
+            part => SimplifyLines(part, parameters));
+    }
+
+    private static Geometry SimplifyLines(Geometry geometry, GeneralizeParameters parameters)
+    {
+        try
+        {
+            return LineSimplification.Simplify(geometry, parameters.MaxDeviation, parameters.LineBudget);
+        }
+        catch (LineSimplificationLimitException)
+        {
+            throw new GeometryServiceLimitException(
+                $"Generalizing these geometries needs more than {MaxGeneralizeDistanceChecks} distance checks. Send fewer vertices or raise maxDeviation.");
+        }
     }
 
     private IResult ExecuteLabelPoints(LabelPointsParameters parameters, HonuaTelemetryScope scope)
