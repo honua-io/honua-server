@@ -6,7 +6,8 @@ name: Dev image
 # image is boundary-verified and smoke-tested like the nightly AOT image, but carries no release
 # attestations, never moves a nightly or channel tag, and is never a release candidate
 # (immutable-container-tags.py and build-release-manifest.sh refuse dev-* tags). Dev images
-# older than seven days are pruned daily; the newest is always kept. It builds on the Dockerfile's
+# older than seven days are pruned daily; the newest is always kept, and so is every image that the SDK
+# conformance suite has pinned. It builds on the Dockerfile's
 # default base images rather than the nightly's mirrored ones, so a stale mirror never holds it back.
 on:
   workflow_run:
@@ -330,12 +331,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Images that the SDK conformance suite has pinned are kept, and its history names them.
+          fetch-depth: 0
+          filter: blob:none
           sparse-checkout: |
             scripts/ci/prune-dev-images.py
             scripts/ci/prune-dev-images.test.py
             scripts/ci/gh_api.py
             .github/workflows/ci.yml
             .github/workflows/dev-image.yml
+            tests/sdk-conformance/server.lock.json
           sparse-checkout-cone-mode: false
 
       - name: Self-test the prune rule

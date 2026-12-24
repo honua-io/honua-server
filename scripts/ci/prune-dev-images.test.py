@@ -7,8 +7,10 @@ import datetime as dt
 import importlib.util
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -51,16 +53,56 @@ class PruneTests(unittest.TestCase):
                     version(5, 90, "dev"), version(6, 90, "dev-aaaaaaa-s390x"), version(7, 1, "dev-ccccccc")]
         self.assertEqual(MODULE.prunable(versions, NOW), [])
 
+    def test_every_image_the_conformance_suite_has_pinned_is_kept_with_its_architecture_images(self):
+        versions = [{**version(1, 30, "dev-aaaaaaa"), "name": "sha256:pinned"}, version(2, 30, "dev-aaaaaaa-amd64"),
+                    {**version(3, 30, "dev-bbbbbbb"), "name": "sha256:other"}, version(4, 1, "dev-ccccccc")]
+        self.assertEqual([v["id"] for v in MODULE.prunable(versions, NOW, pinned={"sha256:pinned"})], [3])
+
     def test_failed_deletions_fail_the_run(self):
-        import subprocess
-        from unittest import mock
         failed = subprocess.CompletedProcess([], 1, "", "HTTP 403")
         listing = [version(1, 9, "dev-aaaaaaa"), version(2, 1, "dev-bbbbbbb")]
         with mock.patch.object(MODULE.gh_api, "get_json", side_effect=[listing]), \
+                mock.patch.object(MODULE, "pinned_digests", return_value={"sha256:pinned"}), \
                 mock.patch.object(MODULE.dt, "datetime", wraps=dt.datetime) as clock, \
                 mock.patch("sys.stderr"), mock.patch("sys.stdout"):
             clock.now.return_value = NOW
             self.assertEqual(MODULE.main(["--org", "o", "--package", "p"], delete=lambda path: failed), 1)
+
+
+class PinnedDigestTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "origin"
+        self.root.mkdir()
+        self.git("init", "--quiet")
+
+    def git(self, *arguments):
+        identity = ("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
+        subprocess.run(["git", "-C", str(self.root), *identity, *arguments], check=True, capture_output=True)
+
+    def pin(self, digest):
+        lock = self.root / MODULE.SUITE_LOCK
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text(f'{{\n  "serverImage": "registry/server@{digest}",\n  "databaseImage": "db@sha256:{"d" * 64}"\n}}\n')
+        self.git("add", ".")
+        self.git("commit", "--quiet", "--message", "pin")
+
+    def test_earlier_pins_count_and_the_database_does_not(self):
+        digests = [f"sha256:{letter * 64}" for letter in "ab"]
+        for digest in digests:
+            self.pin(digest)
+        self.assertEqual(MODULE.pinned_digests(self.root), set(digests))
+
+    def test_unknown_pins_stop_the_run(self):
+        with self.assertRaises(MODULE.PruneError):
+            MODULE.pinned_digests(self.root)
+        self.pin(f"sha256:{'a' * 64}")
+        self.pin(f"sha256:{'b' * 64}")
+        shallow = self.root.with_name("shallow")
+        subprocess.run(["git", "clone", "--quiet", "--depth", "1", self.root.as_uri(), str(shallow)], check=True, capture_output=True)
+        with self.assertRaises(MODULE.PruneError):
+            MODULE.pinned_digests(shallow)
 
 
 class WorkflowTests(unittest.TestCase):
