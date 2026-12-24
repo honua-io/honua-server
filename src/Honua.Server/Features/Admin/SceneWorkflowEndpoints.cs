@@ -151,7 +151,9 @@ internal static partial class SceneWorkflowEndpoints
             return sourceError!;
         }
 
-        var readContent = await source.OpenAsync(context, isQueued: asyncRequested).ConfigureAwait(false);
+        var readContent = asyncRequested
+            ? await source.OpenForQueuedJobAsync(context).ConfigureAwait(false)
+            : await source.ReadDuringRequestAsync(context).ConfigureAwait(false);
 
         if (!SceneIngestRequestHelpers.TryParseFormInt(form, "cacheMaxAgeSeconds", out var cacheMaxAge, out var cacheError))
         {
@@ -277,7 +279,9 @@ internal static partial class SceneWorkflowEndpoints
             return sourceError!;
         }
 
-        var readContent = await source.OpenAsync(context, isQueued: asyncRequested).ConfigureAwait(false);
+        var readContent = asyncRequested
+            ? await source.OpenForQueuedJobAsync(context).ConfigureAwait(false)
+            : await source.ReadDuringRequestAsync(context).ConfigureAwait(false);
 
         if (!TryParsePlacement(form, out var placement, out var placementError))
         {

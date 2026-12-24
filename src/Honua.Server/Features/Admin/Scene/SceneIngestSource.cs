@@ -57,14 +57,15 @@ internal sealed partial class SceneIngestSource
             : (null, BadRequest(context, $"A non-empty 'file' field carrying the {input.Description} is required."));
     }
 
-    // Reads the content now, or leaves it for the queued job that calls the result.
-    public async Task<SceneContentReader> OpenAsync(HttpContext context, bool isQueued)
-    {
-        if (isQueued && IsStaged)
-        {
-            return (services, token) => ReadInJobAsync(services.GetRequiredService<SceneJobBudget>(), token);
-        }
+    // A queued job reads a staged upload itself, once it runs. A request body must be read before the request ends.
+    public Task<SceneContentReader> OpenForQueuedJobAsync(HttpContext context)
+        => IsStaged
+            ? Task.FromResult<SceneContentReader>(
+                (services, token) => ReadInJobAsync(services.GetRequiredService<SceneJobBudget>(), token))
+            : ReadDuringRequestAsync(context);
 
+    public async Task<SceneContentReader> ReadDuringRequestAsync(HttpContext context)
+    {
         var budget = context.RequestServices.GetRequiredService<SceneJobBudget>();
         var content = await ReadAsync(budget, context.RequestAborted).ConfigureAwait(false);
         return (_, _) => Task.FromResult(content);

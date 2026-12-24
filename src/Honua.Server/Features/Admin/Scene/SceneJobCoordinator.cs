@@ -195,31 +195,7 @@ internal sealed partial class SceneJobCoordinator : IDisposable
             entry.MarkRunning();
             SceneJobCoordinatorLog.JobStarted(_logger, entry.JobId, entry.SourceKind);
 
-            await using var scope = _scopeFactory.CreateAsyncScope();
-            // Services read the schema when they are resolved.
-            if (scope.ServiceProvider.GetService<ISchemaContext>() is SchemaContext schema)
-            {
-                schema.CurrentSchema = entry.Schema;
-            }
-
-            scope.ServiceProvider.GetRequiredService<SceneJobBudget>().Attach(lease);
-            var result = await work(scope.ServiceProvider, token).ConfigureAwait(false);
-            result = result with { ByteSize = result.ByteSize ?? lease.OutputBytes };
-
-            var invalidator = scope.ServiceProvider.GetService<OutputCacheInvalidationService>();
-            if (invalidator is not null)
-            {
-                try
-                {
-                    await invalidator.InvalidateSceneAsync(result.SceneId, token).ConfigureAwait(false);
-                }
-                // Best-effort cache invalidation must not mark a completed publish job as failed.
-                catch (Exception cacheEx) when (cacheEx is not OutOfMemoryException)
-                {
-                    SceneJobCoordinatorLog.CacheInvalidationFailed(_logger, result.SceneId, cacheEx);
-                }
-            }
-
+            var result = await RunWorkAsync(entry, work, lease).ConfigureAwait(false);
             entry.MarkSucceeded(result);
             SceneJobCoordinatorLog.JobCompleted(_logger, entry.JobId, entry.SourceKind, result.SceneId);
         }
@@ -282,6 +258,40 @@ internal sealed partial class SceneJobCoordinator : IDisposable
                 await lease.CloseAsync(isRefusedByLimit ? SceneJobOutcome.LimitExceeded : unfinishedOutcome).ConfigureAwait(false);
             }
         }
+    }
+
+    private async Task<SceneJobExecutionResult> RunWorkAsync(
+        SceneJobEntry entry,
+        Func<IServiceProvider, CancellationToken, Task<SceneJobExecutionResult>> work,
+        SceneJobLease lease)
+    {
+        var token = _lifetime.ApplicationStopping;
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        // Services read the schema when they are resolved.
+        if (scope.ServiceProvider.GetService<ISchemaContext>() is SchemaContext schema)
+        {
+            schema.CurrentSchema = entry.Schema;
+        }
+
+        scope.ServiceProvider.GetRequiredService<SceneJobBudget>().Attach(lease);
+        var result = await work(scope.ServiceProvider, token).ConfigureAwait(false);
+        result = result with { ByteSize = result.ByteSize ?? lease.OutputBytes };
+
+        var invalidator = scope.ServiceProvider.GetService<OutputCacheInvalidationService>();
+        if (invalidator is not null)
+        {
+            try
+            {
+                await invalidator.InvalidateSceneAsync(result.SceneId, token).ConfigureAwait(false);
+            }
+            // Best-effort cache invalidation must not mark a completed publish job as failed.
+            catch (Exception cacheEx) when (cacheEx is not OutOfMemoryException)
+            {
+                SceneJobCoordinatorLog.CacheInvalidationFailed(_logger, result.SceneId, cacheEx);
+            }
+        }
+
+        return result;
     }
 
     private void TrimOldTerminalJobs()

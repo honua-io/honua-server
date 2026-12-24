@@ -113,7 +113,9 @@ internal static partial class SceneBimIngestEndpoints
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var readContent = await source.OpenAsync(context, isQueued: asyncRequested).ConfigureAwait(false);
+        var readContent = asyncRequested
+            ? await source.OpenForQueuedJobAsync(context).ConfigureAwait(false)
+            : await source.ReadDuringRequestAsync(context).ConfigureAwait(false);
 
         var request = new CityGmlSceneIngestRequest(
             Document: [],
