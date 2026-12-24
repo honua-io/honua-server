@@ -42,6 +42,7 @@ PARAMETERS: dict[str, dict[str, Any]] = {
 }
 REQUIRED_PARAMETERS = {"respond": ["status"], "hold": ["releaseAfter"], "delay": ["milliseconds"], "cap": ["rows"]}
 ROW_COUNT_PARAMETER = "resultRecordCount"
+FORM_CONTENT = "application/x-www-form-urlencoded"
 ANSWERS_WITHOUT_ROWS = ("returncountonly", "returnidsonly", "returnextentonly")
 UNTIL_CLEARED = "until-cleared"
 DELIVERY_GRACE_SECONDS = 0.1
@@ -122,6 +123,9 @@ class Request:
     @property
     def asks_for_every_row(self) -> bool:
         """Whether it is a FeatureServer query for rows that names no page size and no ids, in the address or in a form."""
+        content_type = next((value for name, value in self.received.headers if name.lower() == "content-type"), "")
+        if self.received.body and not content_type.lower().startswith(FORM_CONTENT):
+            return False
         values = {name.lower(): value.lower() for text in (self.query, self.received.text)
                   for name, value in parse_qsl(text, keep_blank_values=True)}
         return (self.path.endswith("/query") and ROW_COUNT_PARAMETER.lower() not in values

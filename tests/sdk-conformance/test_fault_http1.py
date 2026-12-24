@@ -132,8 +132,9 @@ class CapTests(ScriptedTestCase):
     def test_the_first_rows_arrive_without_the_mark(self):
         self.upstream.reply = whole(b'{"features": [1], "exceededTransferLimit": true}', content_type="application/json")
         status, headers, body = self.send("GET", "/query?f=json")
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
         self.assertEqual((status, body, headers["Content-Length"]), (200, b'{"features": [1]}', "17"))
-        self.assertEqual(self.send("POST", "/query", body=b"f=json")[2], body)
+        self.assertEqual(self.send("POST", "/query", body=b"f=json", headers=form)[2], body)
         self.assertEqual(self.upstream.seen, [
             ("GET", "/query?f=json&resultRecordCount=1000", b""), ("POST", "/query?resultRecordCount=1000", b"f=json")])
         self.assertEqual(self.fired(), ["cap"] * 2)

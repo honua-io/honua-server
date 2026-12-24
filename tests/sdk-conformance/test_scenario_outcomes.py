@@ -106,11 +106,13 @@ class AlternativeOutcomeTests(unittest.TestCase):
             ("rowCount", 600), ("rowCount", 1000), ("idsSha256", "all"), ("selectedIds", [1, 2, 5, 6]), ("selectedIds", [])]))
 
     def test_a_process_without_a_layer_is_refused(self):
-        refused = {"controlRowCount": 900, "typedError": True, "rowCount": 0, "acceptedRunCount": 1}
-        for naming in ("none", "unknown"):
-            self.assert_outcomes("R20", OutcomeExpectation({"naming": naming}, refused, [
-                ("controlRowCount", 0), ("typedError", False), ("rowCount", 900), ("acceptedRunCount", 0), ("acceptedRunCount", 2)]))
-        guessed = {"controlRowCount": 900, "typedError": False, "rowCount": 900, "acceptedRunCount": 2}
+        refused = {"controlRowCount": 900, "refusal": "typed-error", "rowCount": 0, "acceptedRunCount": 1}
+        by_the_language = {**refused, "refusal": "argument-error"}
+        for naming, accepted in (("none", refused), ("none", by_the_language), ("unknown", refused)):
+            self.assert_outcomes("R20", OutcomeExpectation({"naming": naming}, accepted, [
+                ("controlRowCount", 0), ("refusal", "none"), ("rowCount", 900), ("acceptedRunCount", 0), ("acceptedRunCount", 2)]))
+        self.assertTrue(failures(scenario_by_id("R20"), ScenarioRun({"naming": "unknown"}, by_the_language, ANSWER_KEY)))
+        guessed = {"controlRowCount": 900, "refusal": "none", "rowCount": 900, "acceptedRunCount": 2}
         self.assertTrue(failures(scenario_by_id("R20"), ScenarioRun({"naming": "none"}, guessed, ANSWER_KEY)))
 
     def test_a_collection_in_a_user_interface(self):

@@ -141,10 +141,10 @@ class FaultRuleTests(unittest.TestCase):
             Faults().arm({"kind": "explode"})
 
     def test_a_cap_takes_only_a_read_of_every_row(self):
-        def takes_cap(target, form=b""):
+        def takes_cap(target, form=b"", content_type="application/x-www-form-urlencoded; charset=utf-8"):
             faults = Faults()
             faults.arm({"kind": "cap", "rows": 1000})
-            received = ReceivedRequest("POST" if form else "GET", target, [], form)
+            received = ReceivedRequest("POST" if form else "GET", target, [("X-Other", "a"), ("content-type", content_type)], form)
             return faults.take(Request(received, received.path, {"sequence": 1})) is not None
 
         read = "/FeatureServer/1/query"
@@ -153,6 +153,9 @@ class FaultRuleTests(unittest.TestCase):
             with self.subTest(target):
                 self.assertTrue(takes_cap(target))
         self.assertTrue(takes_cap(read, b"where=1%3D1&f=json"))
+        self.assertTrue(takes_cap(read, content_type="application/json"))
+        for content_type in ("application/json", "multipart/form-data; boundary=x", ""):
+            self.assertFalse(takes_cap(read, b"where=1%3D1&f=json", content_type))
         others = ("resultRecordCount=1000", "RESULTRECORDCOUNT=5", "resultRecordCount=", "returnCountOnly=true", "returnIdsOnly=True",
                   "returnExtentOnly=true", "objectIds=1,2", "outStatistics=%5B%7B%7D%5D")
         for parameter in others:
@@ -179,7 +182,7 @@ class CapTests(unittest.TestCase):
         self.assertEqual(json.loads(self.without_mark(self.MARKED)), {"features": [9223372036854775807]})
         self.assertEqual(self.without_mark('{"name": "é", "exceededTransferLimit": true}'.encode()), '{"name": "é"}'.encode())
 
-    def test_a_columnar_reply_has_no_mark_to_lose(self):
+    def test_a_columnar_reply_has_no_mark_to_lose_and_always_counts(self):
         for content_type in ("application/vnd.apache.arrow.stream", "application/vnd.apache.parquet", "application/X-PARQUET"):
             self.assertEqual(self.without_mark(b"rows", content_type), b"rows")
 

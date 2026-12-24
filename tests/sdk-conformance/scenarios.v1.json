@@ -94,7 +94,7 @@
       },
       "steps": [
         "Set the page size.",
-        "For path read, read the whole points_50k layer. For path offline-download, download the replica layer for offline use, on transport grpc with a download whose pages come over gRPC.",
+        "For path read, read the whole points_50k layer. For path offline-download, download the replica layer for offline use, on transport grpc with a download whose pages come over gRPC. Give the page size to the SDK as it is, also when the server allows only smaller pages.",
         "Collect the id of every row."
       ],
       "observations": {
@@ -735,7 +735,7 @@
       ],
       "observations": {
         "faultWasArmed": {"type": "boolean", "description": "True when GET /faults lists the fault after the read"},
-        "cappedReplyCount": {"type": "integer", "description": "The count fired of that fault"},
+        "cappedReplyCount": {"type": "integer", "description": "The count fired of that fault. A read that raises has to have met it"},
         "typedError": {"type": "boolean", "description": "True when the read raised the SDK's typed error"},
         "rowCount": {"type": "integer", "description": "Rows the caller received as the result, 0 when the read raised"},
         "distinctIdCount": {"type": "integer", "description": "Distinct ids among those rows"},
@@ -815,7 +815,10 @@
       ],
       "observations": {
         "controlRowCount": {"type": "integer", "description": "Rows in the result of the first run"},
-        "typedError": {"type": "boolean", "description": "True when the second request raised the SDK's typed error"},
+        "refusal": {
+          "type": "string",
+          "description": "How the second request ended: typed-error for the SDK's typed error, argument-error for the error the language raises for a missing argument, or none"
+        },
         "rowCount": {"type": "integer", "description": "Rows in the result of the second request, 0 when it raised"},
         "acceptedRunCount": {
           "type": "integer",
@@ -824,7 +827,14 @@
       },
       "assertions": [
         {"actual": "controlRowCount", "operator": "equals", "expected": {"key": "layers.points_900.count"}},
-        {"actual": "typedError", "operator": "equals", "expected": {"value": true}},
+        {"actual": "refusal", "operator": "equals", "expected": {"value": "typed-error"}, "when": {"naming": "unknown"}},
+        {
+          "when": {"naming": "none"},
+          "anyOf": [
+            [{"actual": "refusal", "operator": "equals", "expected": {"value": "typed-error"}}],
+            [{"actual": "refusal", "operator": "equals", "expected": {"value": "argument-error"}}]
+          ]
+        },
         {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
         {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}}
       ]

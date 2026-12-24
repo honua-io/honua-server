@@ -194,8 +194,8 @@ Three details of offline sync:
   `GET /api/v1/capabilities/manifest?workspaceId=sdk-conformance` with an `X-API-Key` header. An anonymous call, or one
   without `workspaceId`, reports `available: false` with a reason code.
 - Creating a replica needs an authenticated caller, even though the service accepts anonymous reads and edits.
-- The call `DownloadReplicaPage` refuses a page size above 500. A client that downloads with it splits the larger pages
-  of R02.
+- The call `DownloadReplicaPage` refuses a page size above 500. R02 also asks for larger pages, and the SDK
+  has to split them, not the runner.
 
 ## Fault proxy and second origin
 
@@ -227,7 +227,8 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
   was cut does not release a held one.
 - A `cap` acts on a query for rows that names no page size, no ids and no statistics. It asks the server for that many
   rows, so it works the same whatever the server does with such a query, and takes `exceededTransferLimit` out of JSON.
-  A reply that holds the whole answer, an error or a format other than JSON, Arrow or Parquet stays as it is and does not count.
+  Without that mark a JSON reply is an error or the whole answer, so it stays as it is and does not count. Neither does a
+  reply in another format, apart from Arrow and Parquet, which always count. A body other than a URL-encoded form takes no `cap`.
 - The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
 
 Native gRPC uses the same address, faults and log. A client that opens the connection with the HTTP/2 preface gets HTTP/2
