@@ -57,7 +57,7 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        ReportAnchorConfiguration();
+        UseAnchorPublisher(static publisher => publisher.ReportConfiguration());
         if (!_options.Enabled)
         {
             LogDisabled(_logger);
@@ -65,6 +65,7 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
         }
 
         LogStarted(_logger, _options.Interval);
+        UseAnchorPublisher(static publisher => publisher.ExpectHead());
 
         try
         {
@@ -83,10 +84,13 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
         }
     }
 
-    private void ReportAnchorConfiguration()
+    private void UseAnchorPublisher(Action<AuditChainAnchorPublisher> use)
     {
         using var scope = _scopeFactory.CreateScope();
-        scope.ServiceProvider.GetService<AuditChainAnchorPublisher>()?.ReportConfiguration();
+        if (scope.ServiceProvider.GetService<AuditChainAnchorPublisher>() is { } publisher)
+        {
+            use(publisher);
+        }
     }
 
     internal async Task VerifyOnceAsync(CancellationToken stoppingToken)

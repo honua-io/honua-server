@@ -6,15 +6,17 @@ using Honua.Core.Features.AuditLog.Abstractions;
 
 namespace Honua.Server.Features.Infrastructure.AuditLog;
 
+internal sealed record AuditChainAnchorTarget(IAuditChainAnchorStore? Store, AuditChainKeySnapshot Keys);
+
 // Records the verified chain head outside the database: in object storage when an anchor store is configured, and in
 // the server log always.
 internal sealed partial class AuditChainAnchorPublisher(
-    IAuditChainAnchorStore? store,
-    AuditChainKeySnapshot keys,
+    AuditChainAnchorTarget target,
+    AuditChainHeadPublication publication,
     ILogger<AuditChainAnchorPublisher> logger)
 {
     private readonly IAuditChainAnchorStore? _store =
-        AuditChainKeyMaterial.IsConfigured(keys.Key) ? store : null;
+        AuditChainKeyMaterial.IsConfigured(target.Keys.Key) ? target.Store : null;
 
     public void ReportConfiguration()
     {
@@ -24,18 +26,28 @@ internal sealed partial class AuditChainAnchorPublisher(
         }
     }
 
+    public void ExpectHead()
+    {
+        if (_store is not null)
+        {
+            publication.Expect();
+        }
+    }
+
     // Only a head that verified against the stored one is published, so the stored head never moves back to a chain
     // that lost rows.
     public async Task PublishAsync(AuditIntegrityReport report, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(report);
-        if (report.AnchorStatus == AuditChainAnchorStatus.Unavailable)
+        RecordStoredHead(report.AnchorStatus);
+        if (!report.Verified)
         {
-            LogUnavailable(logger);
+            return;
         }
 
-        if (!report.Verified || report.Head is not { } head)
+        if (report.Head is not { } head)
         {
+            RecordEmptyLog(report.AnchorStatus);
             return;
         }
 
@@ -53,15 +65,43 @@ internal sealed partial class AuditChainAnchorPublisher(
         await WriteAsync(_store, head, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task WriteAsync(IAuditChainAnchorStore target, AuditChainHead head, CancellationToken cancellationToken)
+    private void RecordStoredHead(AuditChainAnchorStatus status)
+    {
+        switch (status)
+        {
+            case AuditChainAnchorStatus.Unavailable:
+                LogUnavailable(logger);
+                publication.RecordFailure();
+                break;
+            case AuditChainAnchorStatus.Checked:
+                publication.RecordFound();
+                break;
+            case AuditChainAnchorStatus.NotPublished:
+                publication.RecordMissing();
+                break;
+        }
+    }
+
+    // A log without a numbered row has no head to publish yet.
+    private void RecordEmptyLog(AuditChainAnchorStatus status)
+    {
+        if (status == AuditChainAnchorStatus.NotPublished)
+        {
+            publication.RecordUpToDate();
+        }
+    }
+
+    private async Task WriteAsync(IAuditChainAnchorStore store, AuditChainHead head, CancellationToken cancellationToken)
     {
         try
         {
-            var anchor = AuditChainAnchor.Sign(keys.Key.Span, head, DateTimeOffset.UtcNow);
-            if (!await target.WriteAsync(anchor, cancellationToken).ConfigureAwait(false))
+            var anchor = AuditChainAnchor.Sign(target.Keys.Key.Span, head, DateTimeOffset.UtcNow);
+            if (!await store.WriteAsync(anchor, cancellationToken).ConfigureAwait(false))
             {
                 LogNewerHeadKept(logger, head.Sequence);
             }
+
+            publication.RecordUpToDate();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -72,6 +112,7 @@ internal sealed partial class AuditChainAnchorPublisher(
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogPublishFailed(logger, ex);
+            publication.RecordFailure();
         }
     }
 
