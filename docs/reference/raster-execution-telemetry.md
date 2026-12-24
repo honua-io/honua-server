@@ -29,15 +29,15 @@ appear once and never increase, so no rate could be computed from them.
 | --- | --- | --- | --- |
 | `raster_execution_queue_age` | gauge | `placement`, `backend_family` | Seconds the oldest waiting job has been ready to run; `0` when none waits |
 | `raster_execution_phase_duration` | histogram | `placement`, `phase`, `outcome` | Seconds per phase: `queue`, `start`, `run`, `publish`, `register` |
-| `raster_execution_admission_rejections_total` | counter | `placement`, `admission`, `outcome` | Jobs the worker refused to run |
-| `raster_execution_failures_total` | counter | `placement`, `failure_class` | Failed jobs by what ended them |
+| `raster_execution_admission_rejections_total` | counter | `placement`, `admission`, `outcome` | Attempts the worker refused to run |
+| `raster_execution_failures_total` | counter | `placement`, `failure_class` | Failed attempts by what ended them |
 | `raster_execution_estimated_cells_total`, `raster_execution_actual_cells_total` | counter | `placement`, `backend_family` | Input cells expected, and in the rasters opened |
 | `raster_execution_estimated_bytes_total`, `raster_execution_actual_bytes_total` | counter | `placement`, `backend_family` | The same for decoded input bytes |
 | `raster_artifact_io_bytes_total`, `raster_artifact_io_requests_total` | counter | `placement`, `io_operation`, `outcome` | Artifact-store traffic |
-| `raster_artifact_io_duration` | histogram | `placement`, `io_operation`, `outcome` | Seconds one job spent on artifact-store operations |
+| `raster_artifact_io_duration` | histogram | `placement`, `io_operation`, `outcome` | Seconds one attempt spent on artifact-store operations |
 | `raster_artifact_cache_operations_total` | counter | `placement`, `cache_result`, `outcome` | Artifact reads by cache result. The worker has no artifact cache, so every read is `bypass` |
-| `raster_artifact_size_bytes` | histogram | `placement`, `backend_family`, `outcome` | Output bytes per job |
-| `raster_worker_peak_rss`, `raster_worker_peak_scratch` | histogram | `placement`, `backend_family`, `outcome` | Peak resident memory of the largest native tool process, and peak scratch use, per job |
+| `raster_artifact_size_bytes` | histogram | `placement`, `backend_family`, `outcome` | Output bytes per attempt |
+| `raster_worker_peak_rss`, `raster_worker_peak_scratch` | histogram | `placement`, `backend_family`, `outcome` | Peak resident memory of the largest native tool process, and peak scratch use, per attempt |
 | `raster_worker_scratch_available_ratio` | gauge | none | Free share of the scratch volume, from 0 to 1 |
 
 `placement` is `local` or `batch`. The native worker also runs vector and point-cloud jobs, and

@@ -227,6 +227,9 @@ capabilities and are not provided by these local commands.
 | `HonuaRasterScratchExhausted` | A job needed more scratch than was left | Compare `estimate.expectedScratchBytes` with `actual.peakScratchBytes` in the job's `rasterExecution`, then enlarge the volume or reduce the input |
 | `HonuaRasterArtifactBytesAbnormal` | Outputs are over 1 GiB and ten times larger than usual, often a wrong cell size or extent. A worker's first output after a start is not compared | Open the newest raster jobs and compare `actual.outputCells` with what the request needed |
 
+The scratch and output-size alerts cover long-running workers only. A job on AWS Batch runs in a
+one-job worker, which exports no metrics: read its `rasterExecution` instead.
+
 A failed raster job's `failureClass` says what ended it. A job that the worker refused has the outcome
 `refused` and only a `reasonCode`. See
 [Raster execution telemetry](../../reference/raster-execution-telemetry.md#failure-classes).
