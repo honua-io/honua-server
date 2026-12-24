@@ -91,6 +91,51 @@ public sealed class GdalNoDataTests
         GdalNoData.ParseBandNoData(json).Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData("Byte", "0")]
+    [InlineData("Byte", "255")]
+    [InlineData("Int8", "-128")]
+    [InlineData("Int16", "-32768")]
+    [InlineData("UInt32", "4294967295")]
+    [InlineData("Int32", "-2147483648")]
+    [InlineData("Int64", "-9223372036854775808")]
+    [InlineData("Float32", "-9999")]
+    [InlineData("Float32", "\"NaN\"")]
+    [InlineData("Float32", "-3.40282347e+38")]
+    [InlineData("Float64", "-1.7976931348623157e+308")]
+    [InlineData("CFloat32", "-9999")]
+    public void AppendWarpMaskArgs_NoDataTagTheBandTypeCanHold_IsUsed(string bandType, string noData)
+    {
+        var args = new List<string>();
+
+        GdalNoData.AppendWarpMaskArgs(args, BandInfo(bandType, noData)).Should().BeFalse();
+
+        args.Should().HaveCount(2).And.HaveElementAt(0, "-dstnodata");
+    }
+
+    [UnitTheory]
+    [InlineData("Byte", "-9999")]
+    [InlineData("Byte", "256")]
+    [InlineData("Byte", "0.5")]
+    [InlineData("Byte", "\"NaN\"")]
+    [InlineData("Int8", "255")]
+    [InlineData("UInt16", "-1")]
+    [InlineData("Int16", "-99999")]
+    [InlineData("Int32", "-3.4028234663852886e+38")]
+    [InlineData("UInt64", "-1")]
+    [InlineData("Float32", "-1.7976931348623157e+308")]
+    public void AppendWarpMaskArgs_NoDataTagTheBandTypeCannotHold_IsReplacedByAnAlphaBand(string bandType, string noData)
+    {
+        var args = new List<string>();
+
+        GdalNoData.AppendWarpMaskArgs(args, BandInfo(bandType, noData)).Should().BeTrue();
+
+        args.Should().Equal("-dstalpha");
+    }
+
+    private static string BandInfo(string bandType, string noData)
+        => $$"""{"bands":[{"band":1,"type":"{{bandType}}","noDataValue":{{noData}}}]}""";
+
     [UnitTest]
     public void FormatCalcLiterals_NonFiniteValues_ProducesValidPythonTokens()
     {
@@ -155,7 +200,7 @@ public sealed class GdalNoDataTests
             var calcArgs = runner.Invocations.Single(i => i.Tool == "gdal_calc.py").Arguments;
             calcArgs.Should().Contain("--NoDataValue=-3.4028234663852886e+38");
             calcArgs.Should().NotContain("--NoDataValue=NaN");
-            calcArgs.Should().Contain(a => a.StartsWith("where(isnan(A),-3.4028234663852886e+38,", StringComparison.Ordinal));
+            calcArgs.Should().Contain(a => a.StartsWith("where(isnan(A),full(A.shape,-3.4028234663852886e+38),", StringComparison.Ordinal));
         }
         finally
         {
@@ -184,7 +229,7 @@ public sealed class GdalNoDataTests
             result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
             var calcArgs = runner.Invocations.Single(i => i.Tool == "gdal_calc.py").Arguments;
             calcArgs.Should().Contain("--NoDataValue=-9999");
-            calcArgs.Should().Contain(a => a.StartsWith("where(isnan(A),-9999,", StringComparison.Ordinal));
+            calcArgs.Should().Contain(a => a.StartsWith("where(isnan(A),full(A.shape,-9999),", StringComparison.Ordinal));
         }
         finally
         {

@@ -227,25 +227,33 @@ internal sealed partial class HonuaLayerSinkExecutor : IProcessExecutor
         // falsely report Cancelled (implying no effect / safe to discard) over data that was
         // actually written: a cancellation never claims to roll back committed data.
         await context.RecordCommittedEffectAsync(
-            SinkResultArtifact.Build(
-                HandledProcessId,
-                ("schema", outcome.Schema),
-                ("layer", outcome.Table),
-                ("loadMode", loadMode.ToString()),
-                ("batchId", outcome.BatchId),
-                ("committed", true),
-                ("featuresWritten", outcome.FeaturesWritten),
-                ("featuresRejected", rejected)),
+            SinkResultArtifact.Build(HandledProcessId, ReceiptMembers(outcome, loadMode, rejected)),
             CancellationToken.None).ConfigureAwait(false);
 
         await context.ReportProgressAsync(90, "Refreshing published layers", CancellationToken.None).ConfigureAwait(false);
         var refreshed = await RefreshPublishedLayersAsync(job.OperationId, outcome).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
-        return JobExecutionResult.Succeeded(refreshed ? null : [PublishedLayersNotRefreshedWarning]) with
+        string[] warnings = outcome.Replayed ? [SinkBatchReplay.Warning(outcome.BatchId)] : [];
+        return JobExecutionResult.Succeeded(refreshed ? warnings : [.. warnings, PublishedLayersNotRefreshedWarning]) with
         {
             CompletedWithCommittedEffects = true,
         };
+    }
+
+    private static (string Name, object Value)[] ReceiptMembers(HonuaLayerSinkOutcome outcome, HonuaLayerLoadMode loadMode, long rejected)
+    {
+        (string Name, object Value)[] load =
+        [
+            ("schema", outcome.Schema),
+            ("layer", outcome.Table),
+            ("loadMode", loadMode.ToString()),
+            ("batchId", outcome.BatchId),
+            ("committed", true),
+            ("featuresWritten", outcome.FeaturesWritten),
+            ("featuresRejected", rejected),
+        ];
+        return outcome.Replayed ? SinkBatchReplay.MarkReceipt(load) : load;
     }
 
     private async Task<bool> RefreshPublishedLayersAsync(string operationId, HonuaLayerSinkOutcome outcome)

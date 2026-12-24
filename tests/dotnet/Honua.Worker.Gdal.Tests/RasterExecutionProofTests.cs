@@ -5,6 +5,8 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.IO;
@@ -14,6 +16,8 @@ using Xunit.Sdk;
 namespace Honua.Worker.Gdal.Tests;
 
 [Trait("Category", "RasterExecutionProof")]
+[Protocol(ProtocolNames.Infrastructure)]
+[Operation(Operations.TestInfrastructure)]
 public sealed partial class RasterExecutionProofTests : IDisposable
 {
     private const double NoData = -9999;

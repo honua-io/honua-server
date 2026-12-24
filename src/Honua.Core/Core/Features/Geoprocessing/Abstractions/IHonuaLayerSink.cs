@@ -62,7 +62,11 @@ public sealed record HonuaLayerSinkOutcome(
     long FeaturesWritten,
     string Schema,
     string Table,
-    string BatchId);
+    string BatchId)
+{
+    // The batch was already loaded, so nothing was written and FeaturesWritten is the count of that earlier load.
+    public bool Replayed { get; init; }
+}
 
 public interface IHonuaLayerSink
 {
