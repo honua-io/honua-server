@@ -161,6 +161,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private async Task CommitAddedFieldsAsync(NpgsqlTransaction transaction, AddedFields added, CancellationToken cancellationToken)
     {
+        var layerIds = added.Fields.Select(static field => field.LayerId).ToHashSet();
+        var settings = await ReadFieldSettingsAsync(transaction, layerIds, cancellationToken).ConfigureAwait(false);
         foreach (var field in added.Fields)
         {
             await InsertAddedFieldAsync(transaction, field, cancellationToken).ConfigureAwait(false);
@@ -168,8 +170,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var change = added.Fields.Count == 0 ? null : new LayerFieldsChange(
             added.Refresh,
-            added.Fields.Select(static field => field.LayerId).ToHashSet(),
-            (layerId, fields) => WithAddedFields(fields, added.Fields, layerId));
+            layerIds,
+            (layerId, fields) => WithAddedFields(fields, added.Fields, layerId))
+        {
+            Settings = settings,
+        };
         await CommitLayerFieldsChangeAsync(transaction, change, cancellationToken).ConfigureAwait(false);
     }
 

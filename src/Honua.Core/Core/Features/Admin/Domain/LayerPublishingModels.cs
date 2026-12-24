@@ -23,6 +23,10 @@ public sealed class LayerPublishRequest
     [JsonIgnore]
     public Honua.Core.Features.Migration.Domain.GeoservicesImportTarget? ImportTarget { get; init; }
 
+    // The caller refreshes the layer of this service that already publishes the table instead of publishing it again.
+    [JsonIgnore]
+    public bool RefreshesPublishedLayer { get; init; }
+
     public bool CreateEditableCopy { get; init; }
 
     public bool AllowEmptyTable { get; init; }

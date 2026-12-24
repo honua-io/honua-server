@@ -3,12 +3,14 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Db.Postgres.Features.Metadata;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Moq;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
@@ -110,19 +112,38 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
         public async ValueTask DisposeAsync() => await cleanUp();
     }
 
-    private async Task<PublishedParcels> PublishEditedParcelsAsync()
+    private Task<PublishedParcels> PublishEditedParcelsAsync(string? serviceNamespace = null)
+        => ImportEditedParcelsAsync(graph =>
+        {
+            var target = GeoservicesImportTargetPlanner.Plan(graph, new()
+            {
+                ServiceUrl = ReplacedServiceUrl,
+                ServiceName = $"original_{Guid.NewGuid():N}",
+                PublicName = "Parcels",
+                Namespace = serviceNamespace
+            }, serviceNamespace is null ? null : ParcelsTenant);
+            return new() { ServiceName = target.ServiceName, Target = target };
+        });
+
+    private Task<PublishedParcels> ImportUnpublishedParcelsAsync() => ImportEditedParcelsAsync(_ => null);
+
+    private const string ParcelsTenant = "owner";
+
+    private static ITenantContext ParcelsOwner()
+    {
+        var tenant = new Mock<ITenantContext>();
+        tenant.SetupGet(context => context.TenantId).Returns(ParcelsTenant);
+        return tenant.Object;
+    }
+
+    private async Task<PublishedParcels> ImportEditedParcelsAsync(Func<MetadataV2Graph, ReplacementDestination?> destinationFor)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("ImportReplacementTarget");
         await EnsureCatalogSchemaAsync();
         await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, "honua");
         var store = new PostgresMetadataV2GraphStore(new FixtureConnectionProvider(fixture), $"Replacement-{Guid.NewGuid():N}",
             FixtureBypassDatabaseSchemaGuard.Instance);
-        var target = GeoservicesImportTargetPlanner.Plan((await store.GetCurrentAsync()).Graph, new()
-        {
-            ServiceUrl = ReplacedServiceUrl,
-            ServiceName = $"original_{Guid.NewGuid():N}",
-            PublicName = "Parcels"
-        }, null);
+        var destination = destinationFor((await store.GetCurrentAsync()).Graph);
         var request = new GeoservicesImportRequest
         {
             ServiceUrl = ReplacedServiceUrl,
@@ -131,16 +152,18 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
             TargetSchema = schema,
             BatchSize = 10,
             MaxRetries = 0,
-            ServiceName = target.ServiceName,
-            Target = target
+            AutoPublish = destination is not null,
+            ServiceName = destination?.ServiceName,
+            Target = destination?.Target
         };
-        var imported = await CreateService(store, schema, false, handler: ParcelsSource()).ImportLayerAsync(request);
-        imported.PublishedLayerId.Should().NotBeNull(string.Join("; ", imported.Warnings));
+        var imported = await CreateService(store, schema, false, handler: ParcelsSource(), tenantContext: ParcelsOwner()).ImportLayerAsync(request);
+        imported.DataCommitted.Should().BeTrue(imported.ErrorMessage);
+        imported.PublishedLayerId.HasValue.Should().Be(destination is not null, string.Join("; ", imported.Warnings));
         await using var edit = fixture.DataSource.CreateCommand($"UPDATE \"{schema}\".existing_parcels SET status = 'edited here'");
         (await edit.ExecuteNonQueryAsync()).Should().Be(1);
         return new PublishedParcels(async () =>
         {
-            await CleanupCatalogAsync(target.ServiceName);
+            await CleanupCatalogAsync(request.ServiceName ?? string.Empty);
             await fixture.DropSchemaAsync(schema);
         })
         { Store = store, Request = request, Graph = await store.GetCurrentAsync() };

@@ -85,9 +85,28 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private sealed record LayerFieldsChange(
         SourceRefresh Refresh,
         IReadOnlySet<int> LayerIds,
-        Func<int, IReadOnlyList<MetadataV2Field>, IReadOnlyList<MetadataV2Field>> Apply);
+        Func<int, IReadOnlyList<MetadataV2Field>, IReadOnlyList<MetadataV2Field>> Apply)
+    {
+        // Read before the change touches the catalog rows; a change that neither adds nor removes fields needs none.
+        public Dictionary<int, PublishedFieldSettings> Settings { get; init; } = [];
 
-    private async Task<MetadataV2GraphSnapshot?> SyncLayerFieldsIntoV2GraphAsync(
+        public CarriedFieldSettings ApplyTo(int layerId, IReadOnlyList<MetadataV2Field> published)
+        {
+            var changed = Apply(layerId, published);
+            return Settings.TryGetValue(layerId, out var settings)
+                ? settings.CarryToReturning(published, changed)
+                : new CarriedFieldSettings(changed, [], []);
+        }
+
+        // The stored field rows stand in for a layer that no metadata graph resource publishes.
+        public Dictionary<int, CarriedFieldSettings> ApplyToStoredFields()
+            => Settings.ToDictionary(static layer => layer.Key, layer => ApplyTo(layer.Key, layer.Value.StoredFields));
+    }
+
+    private sealed record SyncedLayerFields(
+        MetadataV2GraphSnapshot? Snapshot, Dictionary<int, CarriedFieldSettings> CarriedByLayer);
+
+    private async Task<SyncedLayerFields?> SyncLayerFieldsIntoV2GraphAsync(
         LayerFieldsChange change,
         NpgsqlTransaction? sharedMetadataTransaction,
         CancellationToken cancellationToken)
@@ -105,19 +124,34 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
+        var carriedByResource = CarryFieldSettings(change, graph, resourceLayers);
         var updated = graph with
         {
             Revision = Math.Max(graph.Revision + 1, 1),
             GeneratedAt = DateTimeOffset.UtcNow,
-            Resources = [.. graph.Resources.Select(resource => resourceLayers.TryGetValue(resource.Metadata.Id, out var layerId)
-                ? WithFieldReferencesReconciled(resource with { SchemaFields = change.Apply(layerId, resource.SchemaFields) })
+            Resources = [.. graph.Resources.Select(resource => carriedByResource.TryGetValue(resource.Metadata.Id, out var carried)
+                ? WithFieldReferencesReconciled(resource with { SchemaFields = carried.Fields })
                 : resource)]
         };
         var mutation = await PersistMetadataV2MutationAsync(
                 new MetadataV2GraphChange(graph, updated, snapshot.Etag), sharedMetadataTransaction, cancellationToken)
             .ConfigureAwait(false);
-        return mutation.PendingCommitSnapshot;
+        return new SyncedLayerFields(
+            mutation.PendingCommitSnapshot,
+            carriedByResource
+                .Where(entry => change.Settings.ContainsKey(resourceLayers[entry.Key]))
+                .GroupBy(entry => resourceLayers[entry.Key], static entry => entry.Value)
+                .ToDictionary(static layer => layer.Key, static layer => layer.MaxBy(static carried => carried.Fields.Count)!));
     }
+
+    private static Dictionary<string, CarriedFieldSettings> CarryFieldSettings(
+        LayerFieldsChange change, MetadataV2Graph graph, Dictionary<string, int> resourceLayers)
+        => graph.Resources
+            .Where(resource => resourceLayers.ContainsKey(resource.Metadata.Id))
+            .ToDictionary(
+                static resource => resource.Metadata.Id,
+                resource => change.ApplyTo(resourceLayers[resource.Metadata.Id], resource.SchemaFields),
+                StringComparer.Ordinal);
 
     // The catalog rows written in the transaction and the graph change commit together; no change commits the rows alone.
     private async Task CommitLayerFieldsChangeAsync(
@@ -125,11 +159,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
-        var snapshot = change is null ? null : await RetryMetadataGraphConflictAsync(
+        var synced = change is null ? null : await RetryMetadataGraphConflictAsync(
                 () => SyncLayerFieldsIntoV2GraphAsync(change, sharedMetadataTransaction, cancellationToken))
             .ConfigureAwait(false);
+        foreach (var (layerId, carried) in synced?.CarriedByLayer ?? change?.ApplyToStoredFields() ?? [])
+        {
+            await SaveFieldSettingsAsync(FieldRowsOf(transaction, layerId), carried, cancellationToken).ConfigureAwait(false);
+        }
+
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        await NotifyMetadataTransactionCommittedAsync(synced?.Snapshot, cancellationToken).ConfigureAwait(false);
     }
 
     internal static Dictionary<string, int> SelectChangedResources(

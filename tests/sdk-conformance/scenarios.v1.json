@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -659,19 +659,46 @@
       "steps": [
         "Open the source: for live the layer points_50k, otherwise a GeoParquet or FlatGeobuf export of the layer points_900.",
         "Apply where, bbox, timeFrom, timeTo and orderBy, for live from queries.combined and otherwise from queries.combinedInFile. Both time bounds are inclusive.",
-        "For the JavaScript SDK, run this in a production bundle."
+        "For the JavaScript SDK, run this in a production bundle.",
+        "For an export, load the reader the way an application gets it. When it does not load, report that, load it in any way that works and go on."
       ],
       "observations": {
         "rowCount": {"type": "integer", "description": "Rows returned"},
         "orderedIdsSha256": {"type": "string", "description": "SHA-256 of the ids in returned order, as decimal text joined with commas"}
       },
       "assertions": [
-        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combined.count"}, "when": {"source": "live"}},
-        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combined.orderedIdsSha256"}, "when": {"source": "live"}},
-        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}, "when": {"source": "geoparquet-export"}},
-        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}, "when": {"source": "geoparquet-export"}},
-        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}, "when": {"source": "flatgeobuf-file"}},
-        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}, "when": {"source": "flatgeobuf-file"}}
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combined.count"}},
+        {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combined.orderedIdsSha256"}}
+      ],
+      "variants": [
+        {
+          "description": "A reader that does not load leaves the rows out, which hides whether the filter works. It is an observation of its own, so each of the two can fail alone.",
+          "when": {"source": "geoparquet-export"},
+          "observations": {
+            "readerLoaded": {"type": "boolean", "description": "True when the reader loaded the way an application gets it"},
+            "rowCount": {"type": "integer", "description": "Rows returned"},
+            "orderedIdsSha256": {"type": "string", "description": "SHA-256 of the ids in returned order, as decimal text joined with commas"}
+          },
+          "assertions": [
+            {"actual": "readerLoaded", "operator": "equals", "expected": {"value": true}},
+            {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}},
+            {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}}
+          ]
+        },
+        {
+          "description": "A reader that does not load leaves the rows out, which hides whether the filter works. It is an observation of its own, so each of the two can fail alone.",
+          "when": {"source": "flatgeobuf-file"},
+          "observations": {
+            "readerLoaded": {"type": "boolean", "description": "True when the reader loaded the way an application gets it"},
+            "rowCount": {"type": "integer", "description": "Rows returned"},
+            "orderedIdsSha256": {"type": "string", "description": "SHA-256 of the ids in returned order, as decimal text joined with commas"}
+          },
+          "assertions": [
+            {"actual": "readerLoaded", "operator": "equals", "expected": {"value": true}},
+            {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.combinedInFile.count"}},
+            {"actual": "orderedIdsSha256", "operator": "equals", "expected": {"key": "queries.combinedInFile.orderedIdsSha256"}}
+          ]
+        }
       ]
     },
     {

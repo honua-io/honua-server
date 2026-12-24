@@ -62,55 +62,138 @@ internal sealed partial class PostgresVersionManager
         OverlapRow row,
         VersionConflictDetection detection)
     {
-        // Update-vs-update: compute the field-level diffs and decide overlap vs auto-merge.
-        var baseFields = ParseAttributes(row.BaseAttrs);
-        var defaultFields = ParseAttributes(row.DefaultAttrs);
-        var versionFields = ParseAttributes(row.VersionAttrs);
+        var diff = ComputeAttributeDiffs(row.BaseAttrs, row.DefaultAttrs, row.VersionAttrs);
 
-        var defaultChangedFields = ChangedFields(baseFields, defaultFields);
-        var versionChangedFields = ChangedFields(baseFields, versionFields);
-        var overlappingFields = defaultChangedFields.Intersect(versionChangedFields, StringComparer.Ordinal).ToArray();
-
-        var geometryChangedOnBoth = !string.Equals(row.BaseGeom, row.DefaultGeom, StringComparison.Ordinal)
-            && !string.Equals(row.BaseGeom, row.VersionGeom, StringComparison.Ordinal)
-            && !string.Equals(row.DefaultGeom, row.VersionGeom, StringComparison.Ordinal);
+        var defaultGeomChanged = !GeometriesEqual(row.BaseGeomEwkb, row.DefaultGeomEwkb);
+        var versionGeomChanged = !GeometriesEqual(row.BaseGeomEwkb, row.VersionGeomEwkb);
+        var geometryChangedOnBoth = defaultGeomChanged
+            && versionGeomChanged
+            && !GeometriesEqual(row.DefaultGeomEwkb, row.VersionGeomEwkb);
 
         // By-attribute detection auto-merges disjoint edits and only flags genuinely-overlapping
         // edits (overlapping fields or geometry-vs-geometry). By-object detection flags ANY feature
         // edited on both sides since the merge base as a conflict, with no field-level auto-merge —
         // this is the documented GSR esriReconcileByObject behavior.
         var autoMergeable = detection == VersionConflictDetection.ByAttribute
-            && overlappingFields.Length == 0
+            && diff.OverlappingFieldCount == 0
             && !geometryChangedOnBoth;
 
         if (autoMergeable)
         {
             // Disjoint edits: auto-merge DEFAULT's field changes (and a DEFAULT-only geometry change)
             // into the overlay so a post carries both sides without a conflict.
-            var defaultOnlyGeometryChanged =
-                !string.Equals(row.BaseGeom, row.DefaultGeom, StringComparison.Ordinal)
-                && string.Equals(row.BaseGeom, row.VersionGeom, StringComparison.Ordinal);
+            var defaultOnlyGeometryChanged = defaultGeomChanged && !versionGeomChanged;
             return (null, new FieldMerge(
                 row.LayerId,
                 row.ObjectId,
-                defaultChangedFields,
-                defaultFields,
+                diff.DefaultChangedFields,
+                diff.DefaultFields,
                 defaultOnlyGeometryChanged,
                 row.DefaultAttrs,
-                row.DefaultGeom));
+                row.DefaultGeomEwkb));
         }
 
-        // Report the overlapping fields when present; under by-object detection a disjoint edit still
-        // surfaces the union of both sides' changed fields so the conflict carries a useful three-way
-        // diff for the manual-resolution UI.
+        var conflictType = diff.ReportedFields.Length > 0
+            ? ReplicaConflictType.Attribute
+            : ReplicaConflictType.Geometry;
+        return (row.ToConflict(conflictType, diff.FieldDiffs), null);
+    }
+
+    internal static OverlapConflict ClassifyDriftConflict(DriftRow row)
+    {
+        if (row.BranchOp == 1)
+        {
+            return row.ToConflict(ReplicaConflictType.DuplicateInsert, ImmutableArray<VersionConflictFieldDiff>.Empty);
+        }
+
+        if (!row.DefaultExists)
+        {
+            return row.ToConflict(ReplicaConflictType.UpdateDelete, ImmutableArray<VersionConflictFieldDiff>.Empty);
+        }
+
+        if (row.BranchOp == 3)
+        {
+            return row.ToConflict(ReplicaConflictType.DeleteUpdate, ImmutableArray<VersionConflictFieldDiff>.Empty);
+        }
+
+        var diff = ComputeAttributeDiffs(row.BaseAttrs, row.DefaultAttrs, row.VersionAttrs);
+        var onlyGeometryDrifted = diff.DefaultChangedFields.Count == 0
+            && !GeometriesEqual(row.BaseGeomEwkb, row.DefaultGeomEwkb);
+        return onlyGeometryDrifted
+            ? row.ToConflict(ReplicaConflictType.Geometry, ImmutableArray<VersionConflictFieldDiff>.Empty)
+            : row.ToConflict(ReplicaConflictType.Attribute, diff.FieldDiffs);
+    }
+
+    private static ThreeWayAttributeDiff ComputeAttributeDiffs(
+        string? baseAttrs,
+        string? defaultAttrs,
+        string? versionAttrs)
+    {
+        var baseFields = ParseAttributes(baseAttrs);
+        var defaultFields = ParseAttributes(defaultAttrs);
+        var versionFields = ParseAttributes(versionAttrs);
+        var defaultChangedFields = ChangedFields(baseFields, defaultFields);
+        var versionChangedFields = ChangedFields(baseFields, versionFields);
+        var overlappingFields = defaultChangedFields.Intersect(versionChangedFields, StringComparer.Ordinal).ToArray();
         var reportedFields = overlappingFields.Length > 0
             ? overlappingFields
             : defaultChangedFields.Union(versionChangedFields, StringComparer.Ordinal).ToArray();
-        var fieldDiffs = BuildFieldDiffs(reportedFields, baseFields, defaultFields, versionFields);
-        var conflictType = reportedFields.Length > 0
-            ? ReplicaConflictType.Attribute
-            : ReplicaConflictType.Geometry;
-        return (row.ToConflict(conflictType, fieldDiffs), null);
+        return new ThreeWayAttributeDiff
+        {
+            DefaultChangedFields = defaultChangedFields,
+            DefaultFields = defaultFields,
+            OverlappingFieldCount = overlappingFields.Length,
+            ReportedFields = reportedFields,
+            FieldDiffs = BuildFieldDiffs(reportedFields, baseFields, defaultFields, versionFields),
+        };
+    }
+
+    // Text would round coordinates and drop the SRID, so geometries are compared in their stored form.
+    private static bool GeometriesEqual(byte[]? left, byte[]? right)
+        => left is null ? right is null : right is not null && left.AsSpan().SequenceEqual(right);
+
+    private sealed class ThreeWayAttributeDiff
+    {
+        public required HashSet<string> DefaultChangedFields { get; init; }
+        public required ImmutableDictionary<string, System.Text.Json.JsonElement> DefaultFields { get; init; }
+        public required int OverlappingFieldCount { get; init; }
+        public required string[] ReportedFields { get; init; }
+        public required ImmutableArray<VersionConflictFieldDiff> FieldDiffs { get; init; }
+    }
+
+    internal sealed class DriftRow
+    {
+        public required int LayerId { get; init; }
+        public required long ObjectId { get; init; }
+        public required short BranchOp { get; init; }
+        public required bool DefaultExists { get; init; }
+        public string? BaseAttrs { get; init; }
+        public string? DefaultAttrs { get; init; }
+        public string? VersionAttrs { get; init; }
+        public string? BaseGeom { get; init; }
+        public string? DefaultGeom { get; init; }
+        public string? VersionGeom { get; init; }
+        public byte[]? BaseGeomEwkb { get; init; }
+        public byte[]? DefaultGeomEwkb { get; init; }
+
+        public static DriftRow Read(NpgsqlDataReader reader) => new()
+        {
+            LayerId = reader.GetInt32(0),
+            ObjectId = reader.GetInt64(1),
+            BranchOp = reader.GetInt16(2),
+            DefaultExists = reader.GetBoolean(3),
+            BaseAttrs = reader.IsDBNull(4) ? null : reader.GetString(4),
+            DefaultAttrs = reader.IsDBNull(5) ? null : reader.GetString(5),
+            VersionAttrs = reader.IsDBNull(6) ? null : reader.GetString(6),
+            BaseGeom = reader.IsDBNull(7) ? null : reader.GetString(7),
+            DefaultGeom = reader.IsDBNull(8) ? null : reader.GetString(8),
+            VersionGeom = reader.IsDBNull(9) ? null : reader.GetString(9),
+            BaseGeomEwkb = reader.IsDBNull(10) ? null : reader.GetFieldValue<byte[]>(10),
+            DefaultGeomEwkb = reader.IsDBNull(11) ? null : reader.GetFieldValue<byte[]>(11),
+        };
+
+        public OverlapConflict ToConflict(ReplicaConflictType type, ImmutableArray<VersionConflictFieldDiff> diffs)
+            => new(LayerId, ObjectId, type, BaseAttrs, DefaultAttrs, VersionAttrs, BaseGeom, DefaultGeom, VersionGeom, diffs);
     }
 
     // One overlay row joined to DEFAULT's net change since the ancestor and its live row.
@@ -127,6 +210,9 @@ internal sealed partial class PostgresVersionManager
         public string? DefaultGeom { get; init; }
         public string? VersionGeom { get; init; }
         public required bool DefaultMatchesBase { get; init; }
+        public byte[]? DefaultGeomEwkb { get; init; }
+        public byte[]? BaseGeomEwkb { get; init; }
+        public byte[]? VersionGeomEwkb { get; init; }
 
         public static OverlapRow Read(NpgsqlDataReader reader) => new()
         {
@@ -141,6 +227,9 @@ internal sealed partial class PostgresVersionManager
             DefaultGeom = reader.IsDBNull(8) ? null : reader.GetString(8),
             VersionGeom = reader.IsDBNull(9) ? null : reader.GetString(9),
             DefaultMatchesBase = reader.GetBoolean(10),
+            DefaultGeomEwkb = reader.IsDBNull(11) ? null : reader.GetFieldValue<byte[]>(11),
+            BaseGeomEwkb = reader.IsDBNull(12) ? null : reader.GetFieldValue<byte[]>(12),
+            VersionGeomEwkb = reader.IsDBNull(13) ? null : reader.GetFieldValue<byte[]>(13),
         };
 
         public OverlapConflict ToConflict(ReplicaConflictType type, ImmutableArray<VersionConflictFieldDiff> diffs)

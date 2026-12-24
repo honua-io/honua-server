@@ -184,9 +184,15 @@ internal static partial class OgcWfsImportEndpoints
 
     private static int? TryFailureStatusCode(OgcWfsImportResult result)
     {
-        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies or WfsTargetTableTakenException.Code)
+        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies
+            or WfsTargetTableTakenException.Code or WfsPublishedContractException.Code)
         {
             return StatusCodes.Status409Conflict;
+        }
+
+        if (result.ErrorCode == ImportFailureCodes.PublishedLayerNotRefreshed)
+        {
+            return StatusCodes.Status500InternalServerError;
         }
 
         if (result.PartiallySucceeded)

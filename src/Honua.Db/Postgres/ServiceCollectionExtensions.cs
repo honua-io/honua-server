@@ -962,13 +962,21 @@ internal static partial class ServiceCollectionExtensions
         services.AddScoped<IOgcWfsImportService>(serviceProvider =>
         {
             var httpClientFactory = serviceProvider.GetRequiredService<IHttpClientFactory>();
+            var logger = serviceProvider.GetRequiredService<ILogger<OgcWfsImportService>>();
             return new OgcWfsImportService(
                 serviceProvider.GetRequiredService<IOgcServiceMigrationScanner>(),
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 httpClientFactory.CreateClient(OgcWfsImportService.HttpClientName),
-                serviceProvider.GetRequiredService<ILogger<OgcWfsImportService>>(),
+                logger,
                 serviceProvider.GetService<PostgresSchemaConfiguration>(),
-                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>());
+                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>())
+            {
+                // The rows are committed by then, so a cancelled request still refreshes what they are served from.
+                RefreshPublishedLayers = table => ImportedSnapshotRefresher.RefreshAsync(
+                    new(serviceProvider, ex => OgcWfsImportService.LogPublishedLayersNotRefreshed(logger, table.PhysicalTable, ex)),
+                    table,
+                    CancellationToken.None)
+            };
         });
 
         // First-class DAG remote source connectors (feat/etl-remote-source-connectors).

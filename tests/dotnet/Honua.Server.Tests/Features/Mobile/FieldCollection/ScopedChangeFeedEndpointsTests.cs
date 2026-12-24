@@ -19,8 +19,10 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Mobile.FieldCollection;
 
@@ -122,6 +124,24 @@ public sealed class ScopedChangeFeedEndpointsTests : IAsyncLifetime
 
         mapped.Geometry.Should().NotBeNull();
         mapped.Geometry!.Value.GetProperty("type").GetString().Should().Be("Point");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/fieldcollection/layers/{layerId}/change-feed")]
+    public void MapEntry_AttributesThatCannotBeWritten_LogsWarning()
+    {
+        var logger = Substitute.For<ILogger>();
+        logger.IsEnabled(LogLevel.Warning).Returns(true);
+        var attributes = ImmutableDictionary<string, object?>.Empty.Add("undefined", default(JsonElement));
+        var entry = ScopedChangeEntry.Upsert(generation: 3, Feature.Create(42, geometry: null, attributes));
+
+        var mapped = ScopedChangeFeedEndpoints.MapEntry(entry, layerSrid: 4326, logger);
+
+        mapped.Attributes.Should().BeNull();
+        logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Should().ContainSingle()
+            .Which.GetArguments()[0].Should().Be(LogLevel.Warning);
     }
 
     [IntegrationTest]
