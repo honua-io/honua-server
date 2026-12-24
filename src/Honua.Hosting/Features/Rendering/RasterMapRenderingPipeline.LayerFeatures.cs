@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 using SkiaSharp;
 
 namespace Honua.Infrastructure.Rendering;
@@ -39,8 +40,14 @@ internal sealed record RasterLayerDraw
 
     public required RenderZoom Zoom { get; init; }
 
-    // The point fast path addresses device pixels, so a canvas drawn in scaled units must skip it.
-    public bool DrawsInDevicePixels { get; init; } = true;
+    public RasterRenderTrace Trace { get; init; }
+
+    public RasterRenderCapacityLimiter.Lease? RenderLease { get; init; }
+
+    public bool IsTile { get; init; }
+
+    // Explicit DPI pairs a logical-coordinate transform with a uniform canvas scale.
+    public float? CanvasDpiScale { get; init; }
 }
 
 internal sealed record LayerFeatureSource
@@ -62,13 +69,9 @@ internal static partial class RasterMapRenderingPipeline
     {
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(draw.Publication);
         var visible = draw.StylePlan.StyleLayers.All(layer => StyleTranslator.ShouldRenderLayer(layer, draw.Zoom));
-        if (draw.DrawsInDevicePixels && visible)
+        if (draw.CanvasDpiScale is null && visible && ResolvePointPages(draw) is { } pages)
         {
-            var pointCount = await TryRenderPointPagesAsync(draw, cancellationToken).ConfigureAwait(false);
-            if (pointCount >= 0)
-            {
-                return pointCount;
-            }
+            return await DrawPointPagesAsync(draw, pages, cancellationToken).ConfigureAwait(false);
         }
 
         var source = new LayerFeatureSource
@@ -80,16 +83,17 @@ internal static partial class RasterMapRenderingPipeline
         };
         // A layer-bound reader can stream the ordered points in one query. Full providers
         // may implement streaming with their own smaller LIMIT/OFFSET queries.
+        var hasExplicitOrder = draw.Query.OrderBy is { IsDefaultOrEmpty: false };
         var canStream = draw.GeometryType == MetadataV2GeometryType.Point &&
             draw.StylePlan.StyleLayers.Length <= 1 && draw.Query.ExcludeAttributes &&
-            draw.Query.OrderBy is { IsDefaultOrEmpty: false } &&
             draw.Reader is IStreamingFeatureStore and not IFeatureDataProvider;
-        if (canStream && visible && draw.Reader is IRasterPointBatchReader points && CanReadGeometryOnly(draw))
+        if (canStream && visible && draw.Reader is IRasterPointBatchReader points && CanReadGeometryOnly(draw) &&
+            (hasExplicitOrder || (draw.IsTile && points.SupportsImplicitPrimaryKeyOrder)))
         {
             return await DrawStreamedPointsAsync(draw, points, cancellationToken).ConfigureAwait(false);
         }
 
-        var batches = canStream
+        var batches = canStream && hasExplicitOrder
             ? StreamPointBatchesAsync(draw, (IStreamingFeatureStore)draw.Reader, cancellationToken)
             : ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken);
         return await DrawBatchesAsync(draw, batches).ConfigureAwait(false);
@@ -98,29 +102,18 @@ internal static partial class RasterMapRenderingPipeline
     private static async Task<int> DrawBatchesAsync(RasterLayerDraw draw, IAsyncEnumerable<ImmutableArray<Feature>> batches)
     {
         var featureCount = 0;
+        var started = draw.Trace.Start();
         await foreach (var features in batches.ConfigureAwait(false))
         {
+            started = draw.Trace.Record(RasterRenderTrace.Read, started);
             featureCount += features.Length;
             RenderLayerToCanvas(draw.Canvas, features, draw.StylePlan.StyleLayers, draw.Transform, draw.GeometryType, draw.Zoom);
+            started = draw.Trace.Record(RasterRenderTrace.Draw, started);
         }
 
+        draw.Trace.Record(RasterRenderTrace.Read, started);
         return featureCount;
     }
-
-    [RequiresPublishedLayerScope]
-    private static Task<int> TryRenderPointPagesAsync(RasterLayerDraw draw, CancellationToken cancellationToken) =>
-        TryRenderAllRasterPointPagesAsync(
-            draw.Canvas,
-            draw.Reader,
-            draw.LayerId,
-            draw.GeometryType,
-            draw.StylePlan,
-            draw.Query,
-            draw.Extent,
-            draw.ImageWidth,
-            draw.ImageHeight,
-            draw.Transform,
-            cancellationToken);
 
     // Only default and constant symbols can forgo the synthesized object ID attributes.
     private static bool CanReadGeometryOnly(RasterLayerDraw draw) =>
@@ -141,11 +134,19 @@ internal static partial class RasterMapRenderingPipeline
         CancellationToken cancellationToken)
     {
         var (query, pageSize) = PointStream(draw.Query);
-        using var points = new PointDrawBatch(pageSize, draw.Transform);
-        var batch = new RasterPointBatch(pageSize, points.AddGeometry, points.AddPoint);
+        using var points = PointDrawBatch.ForStream(pageSize, draw.Transform);
+        using var symbols = PointSymbolMargin.Create(draw);
+        if (symbols?.WorldBoundaryFilter is { } filter)
+        {
+            query = query with { SpatialFilter = filter };
+        }
+
+        var batch = new RasterPointBatch(pageSize, points.AddGeometry, points.AddPoint) { Margin = symbols?.Margin };
         var featureCount = 0;
+        var started = draw.Trace.Start();
         await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch, cancellationToken).ConfigureAwait(false))
         {
+            started = draw.Trace.Record(RasterRenderTrace.Read, started);
             featureCount += count;
             if (draw.StylePlan.SimpleCircleStyle is { } circle)
             {
@@ -158,9 +159,128 @@ internal static partial class RasterMapRenderingPipeline
                 using var strokeDisposable = stroke;
                 points.DrawDefaults(draw.Canvas, count, fill);
             }
+            started = draw.Trace.Record(RasterRenderTrace.Draw, started);
         }
 
+        draw.Trace.Record(RasterRenderTrace.Read, started);
         return featureCount;
+    }
+
+    // Only opaque, single-color fills can be drawn independently of the interior batches.
+    private sealed class PointSymbolMargin : IDisposable
+    {
+        private readonly RasterLayerDraw _draw;
+        private readonly ResolvedCircleStyle _style;
+        private SKPaint? _paint;
+
+        private PointSymbolMargin(RasterLayerDraw draw, ResolvedCircleStyle style, (double Width, double Height) size)
+        {
+            _draw = draw;
+            _style = style;
+            Margin = new RasterPointMargin(size.Width, size.Height, Draw);
+        }
+
+        internal RasterPointMargin Margin { get; }
+
+        internal SpatialFilter? WorldBoundaryFilter { get; private init; }
+
+        internal static PointSymbolMargin? Create(RasterLayerDraw draw)
+        {
+            const int maxRadius = 8;
+            var extent = draw.Extent;
+            var scale = draw.CanvasDpiScale ?? 1f;
+            if (draw.IsTile || !float.IsFinite(scale) || scale <= 0 ||
+                !draw.Canvas.TotalMatrix.Equals(SKMatrix.CreateScale(scale, scale)) ||
+                draw.StylePlan.SimpleCircleStyle is not { StrokeWidth: 0, FillColor.Alpha: byte.MaxValue, Radius: > 0 and <= maxRadius } style ||
+                draw.Query.SpatialReferenceSrid != 4326 || draw.Query.OutputSrid is not (4326 or 3857) ||
+                !(extent.MinX < extent.MaxX && extent.MinY < extent.MaxY) ||
+                draw.Query.SpatialFilter is not
+                {
+                    IsSimpleEnvelope: true, AllowEnvelopeOnly: true, Srid: 4326,
+                    SpatialRelationship: SpatialRelationship.Intersects
+                } filter || (draw.Query.OutputSrid == 4326 && !MatchesViewport(filter, extent)))
+            {
+                return null;
+            }
+
+            var deviceRadius = style.Radius * scale;
+            var diameter = 2 * Math.Max(style.Radius, deviceRadius);
+            if (deviceRadius > maxRadius || draw.ImageWidth < diameter || draw.ImageHeight < diameter)
+            {
+                return null;
+            }
+
+            // Skia scales the drawn circle. The search margin includes one extra device pixel for antialiasing.
+            var pixels = deviceRadius + 1d;
+            var width = (extent.MaxX - extent.MinX) / draw.ImageWidth * pixels;
+            var height = extent.Height / draw.ImageHeight * pixels;
+            return draw.Query.OutputSrid == 3857
+                ? CreateProjected(draw, style, (width, height))
+                : new PointSymbolMargin(draw, style, (width, height));
+        }
+
+        private static bool CanProjectViewport(RasterLayerDraw draw)
+        {
+            var extent = draw.Extent;
+            // A world edge rounded to millimetres can lie just outside the projected domain.
+            // Leave wider overflows and non-viewport filters on their existing query paths.
+            const double roundedLimit = SpatialConstants.WebMercatorExtent + 0.0005;
+            return extent.MinX >= -roundedLimit && extent.MaxX <= roundedLimit &&
+                   extent.MinY >= -roundedLimit && extent.MaxY <= roundedLimit &&
+                   draw.Query.OutputDatumTransformation is null && draw.Query.SpatialFilterDatumTransformation is null;
+        }
+
+        private static PointSymbolMargin? CreateProjected(
+            RasterLayerDraw draw, ResolvedCircleStyle style, (double Width, double Height) padding)
+        {
+            if (!CanProjectViewport(draw))
+            {
+                return null;
+            }
+
+            var extent = draw.Extent;
+            var original = CoordinateTransformer.TransformExtent(extent, 3857, 4326);
+            if (!MatchesViewport(draw.Query.SpatialFilter!.Value, original))
+            {
+                return null;
+            }
+
+            const double latitude = SpatialConstants.WebMercatorMaxLatitude;
+            var viewport = new SkiaMapRenderer.RenderExtent(
+                Math.Max(-180, original.MinX), Math.Max(-latitude, original.MinY),
+                Math.Min(180, original.MaxX), Math.Min(latitude, original.MaxY));
+            if (viewport.MinX >= viewport.MaxX || viewport.MinY >= viewport.MaxY)
+            {
+                return null;
+            }
+
+            // Equal pixel margins span different latitude ranges at the north and south edges.
+            const double limit = SpatialConstants.WebMercatorExtent;
+            var (width, height) = padding;
+            var sw = CoordinateTransformer.WebMercatorToLonLat(
+                Math.Max(-limit, extent.MinX - width), Math.Max(-limit, extent.MinY - height));
+            var ne = CoordinateTransformer.WebMercatorToLonLat(
+                Math.Min(limit, extent.MaxX + width), Math.Min(limit, extent.MaxY + height));
+            return new PointSymbolMargin(draw, style, (
+                Math.Max(viewport.MinX - sw.Lon, ne.Lon - viewport.MaxX),
+                Math.Max(viewport.MinY - sw.Lat, ne.Lat - viewport.MaxY)))
+            {
+                // Rebuild the WKB together with its envelope. The pixel transform keeps the requested extent.
+                WorldBoundaryFilter = viewport == original ? null : CreateBboxSpatialFilter(viewport, 4326)
+            };
+        }
+
+        private static bool MatchesViewport(SpatialFilter filter, SkiaMapRenderer.RenderExtent extent) =>
+            Nullable.Equals(filter.EnvelopeMinX, extent.MinX) && Nullable.Equals(filter.EnvelopeMinY, extent.MinY) &&
+            Nullable.Equals(filter.EnvelopeMaxX, extent.MaxX) && Nullable.Equals(filter.EnvelopeMaxY, extent.MaxY);
+
+        private void Draw(double x, double y)
+        {
+            _paint ??= new SKPaint { Style = SKPaintStyle.Fill, Color = _style.FillColor, IsAntialias = true };
+            _draw.Canvas.DrawCircle(_draw.Transform(x, y), _style.Radius, _paint);
+        }
+
+        public void Dispose() => _paint?.Dispose();
     }
 
     [RequiresPublishedLayerScope]

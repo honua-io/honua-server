@@ -53,6 +53,17 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
         point.Should().Be((-100 + dx, 40 + dy));
         var extent = await _service.TransformExtentAsync(-101, 39, -99, 41, 4267, 4269, selection);
         extent.Should().Be((-101 + dx, 39 + dy, -99 + dx, 41 + dy));
+        var wrapped = await _service.TransformExtentAsync(170, -10, -170, 10, 4267, 4269, selection);
+        wrapped.Should().Be((170 + dx, -10 + dy, -170 + dx, 10 + dy));
+
+        // Keep both components paired in the original input order, including duplicates.
+        double[] xs = [-97, -101, -97, -100];
+        double[] ys = [41, 39, 41, 38];
+        var success = await _service.TransformPointsAsync(xs, ys, 4267, 4269, selection);
+
+        success.Should().BeTrue();
+        xs.Should().Equal(-97 + dx, -101 + dx, -97 + dx, -100 + dx);
+        ys.Should().Equal(41 + dy, 39 + dy, 41 + dy, 38 + dy);
     }
 
     [IntegrationTest]

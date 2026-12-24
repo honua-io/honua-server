@@ -58,6 +58,29 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         matched.Should().Equal(2L);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    public async Task QueryPageAsync_NumericPropertyNamedLikeDocumentColumn_FiltersAndSortsByTypedValue()
+    {
+        await _fixture.ExecuteAsync($"""
+            UPDATE {_schema}.cities SET attributes = jsonb_build_object(
+                'a', objectid, 'attributes', CASE objectid WHEN 1 THEN 10 ELSE 2 END);
+            """);
+        var reader = CreateReader(
+            attributesColumn: "attributes",
+            additionalFields: [new() { Name = "attributes", Type = MetadataV2FieldType.Integer }]);
+
+        var page = await reader.QueryPageAsync(1, new FeatureQuery
+        {
+            OrderBy = [new OrderByClause("attributes", ascending: true)],
+            Limit = 1
+        });
+        var filtered = await QueryIdsAsync(reader, "NULLIF(\"attributes\" ->> 'attributes', '')::bigint = @p0", 10L);
+
+        page.Items.Single().Id.Should().Be(2L);
+        filtered.Should().Equal(1L);
+    }
+
     private async Task<long[]> QueryIdsAsync(PostgresStorageMappedFeatureReader reader, string predicate, long value)
     {
         var page = await reader.QueryPageAsync(1, new FeatureQuery { SqlFilter = new SqlFragment(predicate, [value]) });

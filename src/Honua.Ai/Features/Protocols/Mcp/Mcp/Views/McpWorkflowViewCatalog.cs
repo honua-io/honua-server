@@ -297,14 +297,14 @@ internal static class McpWorkflowViewCatalog
         Description =
             "Read and edit service and layer metadata: descriptions, discovery metadata, field schema, display, popup and time info. "
             + "An agent's edits file a proposal for human approval. Select access for keys, roles and grants.",
-        Revision = "metadata.v1",
+        Revision = "metadata.v2",
         Stages =
         [
             new McpWorkflowViewStageDefinition
             {
                 Id = "read",
                 Title = "Read metadata",
-                Description = "Find the service and layer, then read its schema and settings.",
+                Description = "Find the service and layer, then read its discovery metadata, schema and settings.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_list_layers"),
@@ -313,6 +313,8 @@ internal static class McpWorkflowViewCatalog
                     McpWorkflowViewMemberRule.Exact("honua_admin_services_settings_get"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_connections_list"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_connection_layers_list"),
+                    McpWorkflowViewMemberRule.Exact("honua_admin_metadata_service_discovery_get"),
+                    McpWorkflowViewMemberRule.Exact("honua_admin_metadata_layer_discovery_get"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_layer_fields_get"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_layer_display_get"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_layer_popup_info_get"),
@@ -327,7 +329,6 @@ internal static class McpWorkflowViewCatalog
                 [
                     McpWorkflowViewMemberRule.Exact("honua_admin_services_layer_metadata_set"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_metadata_service_discovery_set"),
-                    McpWorkflowViewMemberRule.Exact("honua_admin_services_timeinfo_set"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_metadata_layer_discovery_set"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_layer_fields_set"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_layer_display_set"),

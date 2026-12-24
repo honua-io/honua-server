@@ -363,24 +363,32 @@ internal sealed class SkiaMapRenderer : IDisposable
     internal static byte[] EncodeInteractiveSurface(
         SKSurface surface,
         string format,
-        SKPngEncoderFilterFlags pngFilter = SKPngEncoderFilterFlags.Sub)
-    {
-        if (string.Equals(format, "png", StringComparison.OrdinalIgnoreCase))
-        {
-            using var pixels = surface.PeekPixels();
-            if (pixels is not null && SparsePngEncoder.TryEncode(pixels) is { } sparse)
-            {
-                return sparse;
-            }
+        SKPngEncoderFilterFlags? pngFilter = SKPngEncoderFilterFlags.Sub)
+        => string.Equals(format, "png", StringComparison.OrdinalIgnoreCase)
+            ? EncodeInteractivePng(surface, pngFilter, fallbackFilter: pngFilter)
+            : EncodeSurface(surface, format);
 
-            using var data = pixels?.Encode(new SKPngEncoderOptions(pngFilter, zLibLevel: 1));
+    internal static byte[] EncodeInteractivePng(
+        SKSurface surface,
+        SKPngEncoderFilterFlags? pngFilter,
+        SKPngEncoderFilterFlags? fallbackFilter = null)
+    {
+        using var pixels = surface.PeekPixels();
+        if (pixels is not null && SparsePngEncoder.TryEncode(pixels, pngFilter) is { } png)
+        {
+            return png;
+        }
+
+        if (fallbackFilter is { } filter)
+        {
+            using var data = pixels?.Encode(new SKPngEncoderOptions(filter, zLibLevel: 1));
             if (data is not null)
             {
                 return data.ToArray();
             }
         }
 
-        return EncodeSurface(surface, format);
+        return EncodeSurface(surface);
     }
 
     internal static byte[] EncodeSurface(SKSurface surface, string format)

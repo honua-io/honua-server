@@ -277,7 +277,7 @@ public sealed partial class WfsWmsStorageBoundReadTests : IAsyncLifetime
             sql.Contains("ST_AsBinary", StringComparison.OrdinalIgnoreCase));
         reads.Should().ContainSingle("the renderer should read the source once. SQL was {0}", string.Join('\n', _commands))
             .Which.Should().ContainEquivalentOf("ORDER BY")
-            .And.ContainEquivalentOf("AS objectid", "the reader must still validate each source key")
+            .And.ContainEquivalentOf("\"objectid\"::bigint IS NULL THEN TRUE END AS missing_key", "each key must still be checked")
             .And.NotContainEquivalentOf("AS attributes", "the default symbol needs only geometry")
             .And.ContainEquivalentOf("OFFSET", "an explicit zero offset retains the primary-key tie-breaker")
             .And.NotContainEquivalentOf("LIMIT");

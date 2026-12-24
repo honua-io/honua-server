@@ -66,7 +66,7 @@ internal static partial class GeoServicesGeometryConverter
 
         if (geometryLimits != null)
         {
-            geometry = GeometryOutputProcessor.ApplyLimitsInPlace(geometry, geometryLimits) ?? geometry;
+            geometry = GeometryOutputProcessor.ApplyGeoServicesLimitsInPlace(geometry, geometryLimits) ?? geometry;
         }
 
         if (!includeZ || !includeM)
@@ -742,15 +742,6 @@ internal static partial class GeoServicesGeometryConverter
         {
             x = RoundCoordinate(x, precision);
             y = RoundCoordinate(y, precision);
-            if (z.HasValue)
-            {
-                z = RoundCoordinate(z.Value, precision);
-            }
-
-            if (m.HasValue)
-            {
-                m = RoundCoordinate(m.Value, precision);
-            }
         }
 
         point = new FastPointGeometry(

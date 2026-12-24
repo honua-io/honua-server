@@ -13,7 +13,7 @@ using Honua.Core.Features.Validation.Abstractions;
 
 namespace Honua.Core.Features.FeatureStore.Services;
 
-public sealed class FeatureProviderQueryRouter
+public sealed partial class FeatureProviderQueryRouter
 {
     private static readonly ActivitySource _activitySource = new("Honua.Core.FeatureStore");
 
@@ -148,14 +148,55 @@ public sealed class FeatureProviderQueryRouter
         return ResolveBindingCoreAsync(layer, new BindingRequest(operation, null), cancellationToken);
     }
 
-    // Resolve the caller-visible schema and the registration from the same authorized publication.
-    // Relationships need a separate visibility check for the related resource's keys.
-    public async Task<FeatureProviderBinding?> TryResolveMaskedQueryBindingAsync(
+    internal async ValueTask<RegisteredQuery?> TryPrepareRegisteredQueryAsync(
         MetadataV2ServiceLayerTriple layer,
         IRegisteredLayerMaskSource masks,
         CancellationToken cancellationToken)
     {
-        if (layer.Resource.Relationships.Count != 0 || layer.Snapshot is not { } snapshot ||
+        var resolved = await TryResolveRegisteredMasksAsync(layer, masks, cancellationToken).ConfigureAwait(false);
+        return resolved is null ? null : new RegisteredQuery(this, layer, resolved);
+    }
+
+    // Keep the registration tied to its authorized publication. Validate against the caller's schema
+    // before checking provider availability. WFS also binds storage to that restricted schema.
+    internal sealed class RegisteredQuery(
+        FeatureProviderQueryRouter router, MetadataV2ServiceLayerTriple layer, RegisteredLayerMasks masks)
+    {
+        internal MetadataV2Object Resource => layer.Resource;
+        internal MetadataV2Object CallerResource { get; } = layer.Resource.WithSchemaFieldsHidden(masks.Fields);
+
+        internal Task<FeatureProviderBinding> ResolveMaskedBindingAsync(CancellationToken cancellationToken)
+            => router.ResolveRegisteredBindingAsync(layer with { Resource = CallerResource }, masks.Connection, cancellationToken);
+
+        internal async Task<IFeatureReader> ResolveReaderAsync(CancellationToken cancellationToken)
+        {
+            var binding = await router.ResolveRegisteredBindingAsync(layer, masks.Connection, cancellationToken)
+                .ConfigureAwait(false);
+            return CreateReader(binding);
+        }
+    }
+
+    private Task<FeatureProviderBinding> ResolveRegisteredBindingAsync(
+        MetadataV2ServiceLayerTriple layer, DataConnection? connection, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var request = new BindingRequest(FeatureProviderReadOperation.Query, new RegisteredConnection(connection));
+        return ResolveBindingCoreAsync(layer, request, cancellationToken);
+    }
+
+    // Relationships need a separate visibility check for the related resource's keys.
+    private Task<RegisteredLayerMasks?> TryResolveRegisteredMasksAsync(
+        MetadataV2ServiceLayerTriple layer,
+        IRegisteredLayerMaskSource masks,
+        CancellationToken cancellationToken)
+        => layer.Resource.Relationships.Count == 0 && ResolveLayerRegistration(layer) is { } target
+            ? masks.TryResolveRegisteredMasksAsync(layer.Resource, target.Registration, cancellationToken)
+            : Task.FromResult<RegisteredLayerMasks?>(null);
+
+    private (LayerRegistration Registration, MetadataV2StorageBinding Binding)? ResolveLayerRegistration(
+        MetadataV2ServiceLayerTriple layer)
+    {
+        if (layer.Snapshot is not { } snapshot ||
             layer.StorageLayerId is null || layer.Publication.ResourceId != layer.Resource.Metadata.Id ||
             string.IsNullOrWhiteSpace(layer.Publication.StorageBindingId) ||
             !snapshot.Index.StorageBindingsById.TryGetValue(layer.Publication.StorageBindingId, out var binding) ||
@@ -164,21 +205,12 @@ public sealed class FeatureProviderQueryRouter
             return null;
         }
 
-        var registration = new LayerRegistration(_connectionRegistry, metadata.Metadata.Id);
-        var resolved = await masks.TryResolveRegisteredMasksAsync(layer.Resource, registration, cancellationToken)
-            .ConfigureAwait(false);
-        if (resolved is null)
-        {
-            return null;
-        }
-
-        var visible = layer.Resource.WithSchemaFieldsHidden(resolved.Fields);
-        var request = new BindingRequest(FeatureProviderReadOperation.Query, resolved);
-        return await ResolveBindingCoreAsync(layer with { Resource = visible }, request, cancellationToken)
-            .ConfigureAwait(false);
+        return (new LayerRegistration(_connectionRegistry, metadata.Metadata.Id), binding);
     }
 
-    private readonly record struct BindingRequest(FeatureProviderReadOperation Operation, RegisteredLayerMasks? Masks);
+    // A completed lookup with no matching row still uses the metadata provider fallback.
+    private readonly record struct RegisteredConnection(DataConnection? Connection);
+    private readonly record struct BindingRequest(FeatureProviderReadOperation Operation, RegisteredConnection? Registration);
 
     private async Task<FeatureProviderBinding> ResolveBindingCoreAsync(
         MetadataV2ServiceLayerTriple layer,
@@ -201,8 +233,8 @@ public sealed class FeatureProviderQueryRouter
             var storageMapping = FeatureStorageMapping.FromMetadata(resource, storageBinding);
 
             var (connection, providerName, missingConnectionId) =
-                request.Masks is { } masks && snapshot.ResolveConnection(storageBinding) is { } metadata
-                    ? ResolveRegistration(metadata, masks.Connection)
+                request.Registration is { } registration && snapshot.ResolveConnection(storageBinding) is { } metadata
+                    ? ResolveRegistration(metadata, registration.Connection)
                     : await ResolveProviderNameAsync(snapshot, storageBinding, cancellationToken).ConfigureAwait(false);
             if (providerName is null)
             {

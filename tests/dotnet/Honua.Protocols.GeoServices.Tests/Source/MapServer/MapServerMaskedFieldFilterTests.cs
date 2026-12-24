@@ -14,9 +14,11 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -29,6 +31,44 @@ public sealed class MapServerMaskedFieldFilterTests
     private const string ServicePath = $"/rest/services/{MapServerDynamicJoinTests.ServiceName}/MapServer";
     private const string MaskedField = "category";
     private const string UnknownField = "no_such_field";
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task Export_StaticGet_UsesValidatedSnapshotForSameResourceOnly()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, ExportUrl());
+        var masks = new RefusingFieldMaskSource();
+        await AssertRefusedReturnsForbiddenAsync(masks, request);
+        masks.SawSnapshot.Should().BeTrue();
+        masks.SawSnapshotForCopy.Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task Export_DynamicGet_DoesNotReuseServiceSnapshotForMasks()
+    {
+        var url = ExportUrl(dynamicLayers: BuildDynamicLayer(MaskedField));
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        var masks = new RefusingFieldMaskSource();
+        await AssertRefusedReturnsForbiddenAsync(masks, request);
+        masks.SawSnapshot.Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("POST /rest/services/{serviceId}/MapServer/export")]
+    public async Task Export_Post_DoesNotReuseServiceSnapshotForMasks()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, ExportUrl())
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["format"] = "png" })
+        };
+        var masks = new RefusingFieldMaskSource();
+        await AssertRefusedReturnsForbiddenAsync(masks, request);
+        masks.SawSnapshot.Should().BeFalse();
+    }
 
     [IntegrationTest]
     [Operation(Operations.Export)]
@@ -132,10 +172,16 @@ public sealed class MapServerMaskedFieldFilterTests
             await AssertSameFieldErrorAsync(masked, unknown);
         });
 
-    private static Task AssertRefusedReturnsForbiddenAsync(string url)
-        => WithStrictMaskedClientAsync(new RefusingFieldMaskSource(), async client =>
+    private static async Task AssertRefusedReturnsForbiddenAsync(string url)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        await AssertRefusedReturnsForbiddenAsync(new RefusingFieldMaskSource(), request);
+    }
+
+    private static Task AssertRefusedReturnsForbiddenAsync(RefusingFieldMaskSource masks, HttpRequestMessage request)
+        => WithStrictMaskedClientAsync(masks, async client =>
         {
-            using var response = await client.GetAsync(url);
+            using var response = await client.SendAsync(request);
             var body = await response.Content.ReadAsStringAsync();
 
             using var json = JsonDocument.Parse(body);
@@ -162,6 +208,11 @@ public sealed class MapServerMaskedFieldFilterTests
             services.AddSingleton(NSubstitute.Substitute.For<ILayerStyleCatalog>());
         }));
         using var client = factory.CreateClient();
+        if (fieldMaskSource is RefusingFieldMaskSource refusing)
+        {
+            refusing.Accessor = factory.Services.GetRequiredService<IHttpContextAccessor>();
+        }
+
         await action(client);
     }
 
@@ -213,10 +264,22 @@ public sealed class MapServerMaskedFieldFilterTests
 
     private sealed class RefusingFieldMaskSource : IFieldMaskSource
     {
+        internal IHttpContextAccessor? Accessor { get; set; }
+        internal bool? SawSnapshot { get; private set; }
+        internal bool? SawSnapshotForCopy { get; private set; }
+
         public Task<ImmutableArray<string>> ResolveAsync(
             MetadataV2Object resource,
             CancellationToken cancellationToken = default)
-            => throw new ResourceAccessDeniedException();
+        {
+            if (Accessor?.HttpContext is { } context)
+            {
+                SawSnapshot = ValidatedMetadataSnapshot.Find(context, resource) is not null;
+                SawSnapshotForCopy = ValidatedMetadataSnapshot.Find(context, resource with { }) is not null;
+            }
+
+            throw new ResourceAccessDeniedException();
+        }
     }
 
     private sealed class SchemaValidatingSqlFilterTranslator : ISqlFilterTranslator

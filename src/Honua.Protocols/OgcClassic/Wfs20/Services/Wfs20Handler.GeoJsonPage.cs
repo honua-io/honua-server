@@ -17,19 +17,80 @@ internal sealed partial class Wfs20Handler
     private const int MaxBufferedPageBytes = 256 * 1024;
     private const int MaxBufferedFeatures = 1024;
 
-    private readonly record struct GeoJsonPageFormat(string ContentType, string IdPrefix, GeoJsonNamedCrs? Crs)
+    private readonly record struct GeoJsonProjection(
+        GeoJsonFeatureBuildOptions Options,
+        OgcExposedFieldMapping? Exposed,
+        HashSet<string>? ComputedFields)
     {
-        public required GeoJsonFeatureBuildOptions Options { get; init; }
+        public static GeoJsonProjection Create(GeoJsonFeatureBuildOptions options, IReadOnlyDictionary<string, string> aliases)
+        {
+            var schema = options.Schema!;
+            HashSet<string>? computed = null;
+            foreach (var field in schema.VisibleFields)
+            {
+                if (OgcExposedFieldMapping.IsComputed(field) &&
+                    (options.ProjectedProperties is null || options.ProjectedProperties.Contains(field.Name)) &&
+                    (options.IncludeObjectIdProperty || !field.Name.Equals(schema.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    (computed ??= new(StringComparer.OrdinalIgnoreCase)).Add(field.Name);
+                }
+            }
+
+            var exposed = aliases.Count > 0 || computed is not null
+                ? OgcExposedFieldMapping.For(schema.Resource, aliases)
+                : null;
+            return new GeoJsonProjection(options, exposed is { HasAliasesOrComputed: true } ? exposed : null, computed);
+        }
+
+        public GeoJsonFeatureBase Apply(GeoJsonFeatureBase feature, IReadOnlyDictionary<string, object?> attributes)
+        {
+            if (Exposed is not { } exposed)
+            {
+                return feature;
+            }
+
+            var properties = new Dictionary<string, object?>(feature.Properties.Count, StringComparer.Ordinal);
+            foreach (var (key, value) in feature.Properties)
+            {
+                if (ComputedFields?.Contains(key) != true)
+                {
+                    properties[exposed.ExposedNameOf(key)] = value;
+                }
+            }
+
+            if (ComputedFields is { } computed)
+            {
+                // Use the caller-visible source row for dependencies, never the projected subset or stored computed values.
+                exposed.AppendComputedProperties(properties, attributes, computed);
+                foreach (var field in computed)
+                {
+                    var name = exposed.ExposedNameOf(field);
+                    if (properties.TryGetValue(name, out var result))
+                    {
+                        properties[name] = GeoJsonFeatureBaseBuilder.CoerceProperty(field, result, Options.Schema!);
+                    }
+                }
+            }
+
+            return feature with { Properties = properties };
+        }
     }
 
-    // Unknown totals carry neither numberMatched nor paging links.
-    private PooledUtf8ContentResult? TryBufferUnknownCountJsonPage(
+    private readonly record struct GeoJsonPageFormat(string ContentType, string IdPrefix, GeoJsonNamedCrs? Crs)
+    {
+        public required GeoJsonProjection Projection { get; init; }
+        public long? NumberMatched { get; init; }
+        public ImmutableArray<Link>? Links { get; init; }
+    }
+
+    private PooledUtf8ContentResult? TryBufferGeoJsonPage(
         ImmutableArray<Feature> features,
         GeoJsonPageFormat format,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (features.Length > MaxBufferedFeatures)
+        // The direct writer uses physical keys. Map exposed fields only once, even for large pages.
+        if (format.Projection.Exposed is not null || features.Length > MaxBufferedFeatures)
         {
             return null;
         }
@@ -60,7 +121,7 @@ internal sealed partial class Wfs20Handler
 
     private bool TryWriteGeoJsonPage(PageWriter page, ImmutableArray<Feature> features, GeoJsonPageFormat format)
     {
-        var options = format.Options;
+        var options = format.Projection.Options;
         var properties = new GeoJsonFeatureBaseBuilder.PropertyWritePlan(options.Schema!, options);
         var members = new OgcGeoJsonMemberWriter
         {
@@ -77,7 +138,8 @@ internal sealed partial class Wfs20Handler
         foreach (var feature in features)
         {
             page.ThrowIfCancellationRequested();
-            if (feature.Geometry?.Length > MaxBufferedPageBytes)
+            if (feature.Geometry?.Length > MaxBufferedPageBytes ||
+                (format.NumberMatched.HasValue && HasNonFiniteAttribute(feature)))
             {
                 return false;
             }
@@ -89,8 +151,23 @@ internal sealed partial class Wfs20Handler
             writer.WriteEndObject();
         }
 
-        WriteGeoJsonPageFooter(writer, features.Length, format.Crs);
+        WriteGeoJsonPageFooter(writer, features.Length, format);
         return true;
+    }
+
+    // The member writer normalizes non-finite values to null. Keep the exact
+    // response's original serializer policy for providers that return them.
+    private static bool HasNonFiniteAttribute(Feature feature)
+    {
+        foreach (var pair in feature.Attributes)
+        {
+            if (pair.Value is double d && !double.IsFinite(d) || pair.Value is float f && !float.IsFinite(f))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private sealed class PageBufferFullException : Exception;
@@ -118,12 +195,21 @@ internal sealed partial class Wfs20Handler
         }
     }
 
-    private static void WriteGeoJsonPageFooter(Utf8JsonWriter writer, int count, GeoJsonNamedCrs? crs)
+    private static void WriteGeoJsonPageFooter(Utf8JsonWriter writer, int count, GeoJsonPageFormat format)
     {
         writer.WriteEndArray();
+        if (format.NumberMatched is long matched)
+        {
+            writer.WriteNumber("numberMatched", matched);
+        }
         writer.WriteNumber("numberReturned", count);
+        if (format.Links is { } links)
+        {
+            writer.WritePropertyName("links");
+            JsonSerializer.Serialize(writer, links, OgcClassicJsonContext.Default.ImmutableArrayLink);
+        }
         writer.WriteString("timeStamp", OgcTimestampFormatter.Format(DateTimeOffset.UtcNow));
-        if (crs is not null)
+        if (format.Crs is { } crs)
         {
             writer.WritePropertyName("crs");
             JsonSerializer.Serialize(writer, crs, OgcClassicJsonContext.Default.GeoJsonNamedCrs);

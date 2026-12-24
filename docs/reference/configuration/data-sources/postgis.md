@@ -346,12 +346,20 @@ separate from wider reads and respects explicit PostgreSQL plan modes.
 
 Set `Database__ForceCustomPlanForPointViewports=true` to replan each eligible
 unfiltered first page of exactly 100 requested points using its actual bbox.
-This applies to raw point reads and ordinary feature pages that probe for a
-next page. It overrides automatic plan reuse for those requests. Replanning
+This applies to raw point reads, ordinary feature pages that probe for a
+next page, and exact-total first pages in tiny native point windows that
+qualify for plan reuse. It overrides automatic plan reuse for those requests. Replanning
 can help on dense windows where points are spread across the ID range.
 It costs planning time on every request and can be much slower when nearby
 points have consecutive IDs. Compare both layouts on representative windows
 before enabling it. All plan changes end with the read batch.
+
+For attribute-filtered point maps in the layer's native CRS, Honua batches a
+transaction-local `effective_io_concurrency=0` when the server is older than
+PostgreSQL 18 and the session value is `1`, the default on those versions. An
+explicit `1` there is overridden too. Other values, and every value on PostgreSQL
+18 or later, are kept. A tablespace-level `effective_io_concurrency` takes
+precedence, so the override has no effect on tables in such a tablespace.
 
 ## Source-backed spatial counts
 
@@ -377,8 +385,8 @@ queries may benefit from JIT. Measure representative selectivities and concurren
 workloads before enabling it. Keep this tuned profile separate from shipping
 defaults in benchmark reports.
 
-When `Database__PreferSerialSourceSpatialCounts` is unset, Honua automatically
-uses serial plans only for exact counts associated with the bounded reads
+For point layers, when `Database__PreferSerialSourceSpatialCounts` is unset,
+Honua uses serial plans only for exact counts associated with the bounded reads
 described above, and only for a first page: limit 1–100, offset 0, ascending
 primary-ID/default order, simple point bbox, and no distinct, branch-version or
 null-geometry request. Standalone counts retain PostgreSQL planning even if their
@@ -413,9 +421,52 @@ and tail latency under representative concurrent traffic, using an explicit
 `false` as the control. No global database setting or migration is required;
 these SQL planner policies are independent of Honua's JIT or Native AOT build.
 
+### Pages and counts during database contention
+
+For line and polygon layers, Honua checks the shared database queue before
+each eligible page or exact count. If multiple requests occupy all available
+slots and another is waiting, Honua disables parallel workers and JIT for
+that batch. This reduces competition for CPU. The connection limit and
+acquisition timeout stay the same. Both primary and source-bound connections
+share the queue.
+
+This policy applies to buffered and streamed first pages, standalone counts and
+associated counts for simple bounding boxes on a single source layer with
+the default ID order, offset zero and a limit of 1 to 1,000. Additional
+filters and caller-owned transactions are excluded. Next-page probes can
+include a literal match-all condition. Honua plans eligible reads for the
+current bounds even when no one is waiting. It preserves the original
+intersection predicate and explicit PostgreSQL plan modes. All local
+settings expire with the batch.
+
+Set `Database__PreferSerialBoundedSpatialReads=false` to opt out for pages
+and `Database__PreferSerialSourceSpatialCounts=false` to opt out for counts.
+Setting either to `true` leaves the queue condition in effect for lines and
+polygons. `Database__DisableJitForSourceSpatialCounts` controls only the point policy.
+
 See PostgreSQL's [JIT decision documentation](https://www.postgresql.org/docs/17/jit-decision.html)
 and Npgsql's [batch transaction behavior](https://www.npgsql.org/doc/basic-usage.html#batching)
 for the underlying planner and transaction semantics.
+
+### Whole-table totals
+
+An unfiltered request with an exact total counts every row its snapshot can see.
+A database session keeps the total it counted and returns it again only while
+PostgreSQL reports the same snapshot. Any committed transaction in the cluster
+changes the snapshot, so a busy database scans for most totals. Set
+`Database__ReuseTableTotals=false` to scan for every total, for example to size
+a database for its write-heavy hours.
+
+For a page of a table with at least 10,000 rows, Honua can use a cheaper scan.
+It skips most rows with `OFFSET`, counts the rest and adds the two. It visits
+every row in one statement, so the total is exact. If the table has shrunk
+below the skipped rows, the same statement counts it in full.
+
+At most once a minute for each table, Honua asks PostgreSQL with `EXPLAIN` how
+it would count the table. Honua uses the cheaper scan only if PostgreSQL would
+read one B-tree index, without parallel workers, on a single column that the
+page also reads. Other tables use a plain `COUNT(*)`. Regular `VACUUM` keeps
+that index scan available.
 
 ## Related pages
 

@@ -606,7 +606,7 @@ internal sealed partial class PbfQueryFormatter
 
         if (geometryLimits != null)
         {
-            geometry = GeometryOutputProcessor.ApplyLimitsInPlace(geometry, geometryLimits);
+            geometry = GeometryOutputProcessor.ApplyGeoServicesLimitsInPlace(geometry, geometryLimits);
             if (geometry == null || geometry.IsEmpty)
             {
                 return;

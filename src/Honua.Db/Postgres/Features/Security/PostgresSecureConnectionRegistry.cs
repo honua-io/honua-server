@@ -223,7 +223,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
         (string Sql, NpgsqlParameter Parameter) lookup,
         CancellationToken cancellationToken)
     {
-        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var connection = await _connectionProvider.OpenLookupConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = lookup.Sql;
         command.Parameters.Add(lookup.Parameter);

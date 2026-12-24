@@ -30,6 +30,11 @@ public sealed class FairShareLedger
 
     private void Add(WorkCaller? caller, long amount)
     {
+        if (amount == 0)
+        {
+            return;
+        }
+
         Used += amount;
         if (caller is null)
         {

@@ -1,14 +1,19 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using System.Text;
+using Honua.Core.Exceptions;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
+using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.SharedCaching;
 using Microsoft.Extensions.DependencyInjection;
+using static Honua.Infrastructure.Rendering.RasterMapRenderingPipeline;
 using static Honua.Protocols.Ogc.Classic.OgcClassicRequestHelpers;
 
 namespace Honua.Protocols.Ogc.Classic.Wms;
@@ -49,21 +54,35 @@ internal static partial class WmsRequestHandlers
         MetadataV2Service Service,
         IReadOnlyList<WmsLayer> ChallengeLayers);
 
-    private static async Task<(WmsLayer[] AccessibleLayers, WmsLayer[] ChallengeLayers, IResult? ChallengeError)> ResolveAuthorizedWmsLayersAsync(
+    private static async Task<(WmsLayer[] AccessibleLayers, WmsLayer[] ChallengeLayers, IResult? AccessError)> ResolveAuthorizedWmsLayersAsync(
         HttpContext context,
-        (MetadataV2Service Service, WmsLayer[] AllLayers) input,
+        (MetadataV2Service Service, WmsLayer[] AllLayers, string? ValidatedMapLayer) input,
         CancellationToken cancellationToken)
     {
-        var (service, wmsLayers) = input;
+        var (service, wmsLayers, validatedMapLayer) = input;
+        if (wmsLayers.Length == 0)
+        {
+            var serviceError = await AccessPolicyHelpers.RequireServiceAccessAsync(
+                context, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+            return ([], [], serviceError is null ? null : CreateWmsAccessDenied(context));
+        }
+
+        var resources = Array.ConvertAll(wmsLayers, static layer => layer.Resource);
+        var access = await AccessPolicyHelpers.EvaluateResourceAccessSetAsync(
+            context, resources, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
+        if (access.RequireAny(resources) is not null)
+        {
+            return ([], [], CreateWmsAccessDenied(context));
+        }
+
         var accessibleLayerList = new List<WmsLayer>(wmsLayers.Length);
         foreach (var layer in wmsLayers)
         {
-            if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                    context, layer.Resource, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
-                && await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
-                    context, layer.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
+            if (access.IsAccessible(layer.Resource) &&
+                await ResolveCallerLayerAsync(
+                    context, (layer, service, validatedMapLayer), cancellationToken).ConfigureAwait(false) is { } callerLayer)
             {
-                accessibleLayerList.Add(layer with { Resource = callerResource });
+                accessibleLayerList.Add(layer with { Resource = callerLayer.Resource, PrefetchedStyle = callerLayer.Style });
             }
         }
 
@@ -72,6 +91,76 @@ internal static partial class WmsRequestHandlers
         var challengeError = await ChallengeRequestedProtectedLayersAsync(
             context, new WmsProtectedLayerChallenge(service, challengeLayers), cancellationToken).ConfigureAwait(false);
         return (accessibleLayers, challengeLayers, challengeError);
+    }
+
+    // Elapsed covers the whole batch: field masks, style and source registration.
+    private sealed record PrefetchedStyle(PreparedRasterStyle Style, TimeSpan Elapsed);
+
+    private sealed record CallerLayer(MetadataV2Object Resource, PrefetchedStyle? Style = null);
+
+    private static async ValueTask<CallerLayer?> ResolveCallerLayerAsync(
+        HttpContext context,
+        (WmsLayer Layer, MetadataV2Service Service, string? ValidatedMapLayer) input,
+        CancellationToken cancellationToken)
+    {
+        var (layer, service, validatedMapLayer) = input;
+        if (!string.Equals(layer.Identifier, validatedMapLayer, StringComparison.Ordinal))
+        {
+            return await HideMaskedFieldsAsync(context, layer.Resource, cancellationToken).ConfigureAwait(false);
+        }
+
+        ValidatedMetadataSnapshot.Remember(context, layer.Resource, layer.Snapshot);
+        CallerLayer? visible;
+        try
+        {
+            visible = await TryPrepareMapLayerAsync(context, (layer, service), cancellationToken).ConfigureAwait(false)
+                ?? await HideMaskedFieldsAsync(context, layer.Resource, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return null;
+        }
+
+        if (visible is not null && !ReferenceEquals(visible.Resource, layer.Resource))
+        {
+            ValidatedMetadataSnapshot.RememberProjection(context, layer.Resource, visible.Resource);
+        }
+
+        return visible;
+    }
+
+    private static async ValueTask<CallerLayer?> HideMaskedFieldsAsync(
+        HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
+        => await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+            context, resource, cancellationToken).ConfigureAwait(false) is { } visible
+            ? new CallerLayer(visible)
+            : null;
+
+    // A caller's masks are read before admission in any case. For a caller with no roles, reading the style and
+    // registration in the same batch keeps that lookup out of the render slot without another round trip.
+    private static async ValueTask<CallerLayer?> TryPrepareMapLayerAsync(
+        HttpContext context, (WmsLayer Layer, MetadataV2Service Service) input, CancellationToken cancellationToken)
+    {
+        var (layer, service) = input;
+        var services = context.RequestServices;
+        if (services.GetService<ILayerStyleCatalog>() is null ||
+            OgcClassicRasterSupport.IsRasterResource(layer.Resource) ||
+            !OgcClassicRasterSupport.ResourceHasGeometry(layer.Resource))
+        {
+            return null;
+        }
+
+        var sources = GetStyleSources(services) with { Masks = services.GetService<IFieldMaskSource>() };
+        var started = Stopwatch.GetTimestamp();
+        var prepared = await TryPrepareCallerStyleAsync(sources, GetRenderLayer(layer, service), cancellationToken)
+            .ConfigureAwait(false);
+        if (prepared is null)
+        {
+            return null;
+        }
+
+        var style = prepared.Style with { Query = prepared.Style.Query?.WithCallerResource(prepared.Resource) };
+        return new CallerLayer(prepared.Resource, new PrefetchedStyle(style, Stopwatch.GetElapsedTime(started)));
     }
 
     private static async Task<IResult?> ChallengeRequestedProtectedLayersAsync(

@@ -4,11 +4,13 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
@@ -70,6 +72,142 @@ public sealed class Wfs20SingleFeatureETagTests
         context.Response.Headers.ETag.ToString().Should().Be(FeatureVersionToken.Compute(servedRow, hiddenFields));
         context.Response.Headers.ETag.ToString().Should().NotBe(FeatureVersionToken.Compute(racingLaterRow, hiddenFields));
         await reader.DidNotReceiveWithAnyArgs().GetAsync(default, default, default);
+    }
+
+    [UnitTheory]
+    [InlineData("exact")]
+    [InlineData("first-page")]
+    [InlineData("paged")]
+    [InlineData("encoded")]
+    [InlineData("encoded-page")]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task HandleGetFeatureAsync_ProjectedAliases_ExposesOnlyRequestedValuesWithoutETag(string path)
+    {
+        var graph = BuildAliasedGraph();
+        var graphProvider = new TestMetadataV2GraphProvider(graph);
+        var reads = new List<MetadataV2Layer?>();
+        var reader = CreateAliasedReader(path, reads);
+        var handler = CreateHandler(reader, graphProvider, new Wfs20Options
+        {
+            NumberMatchedPolicy = path is "paged" or "encoded-page"
+                ? Wfs20NumberMatchedPolicy.UnknownWhenExpensive
+                : Wfs20NumberMatchedPolicy.Exact
+        });
+        var context = CreateTestContext(graphProvider);
+
+        var result = await ExecuteSingleResourceGetFeatureAsync(
+            handler, context, new RequestedShape("application/json") { PropertyName = "city,amount,blocked,copy,geometry" });
+        await result.ExecuteAsync(context);
+        var publication = graph.Publications.Single();
+        reads.Should().NotBeEmpty().And.OnlyContain(layer => layer == publication);
+        await AssertReadPathAsync(reader, path);
+        LayerDefinitionFilterScope.Current.Should().BeNull();
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK, body);
+
+        using var json = JsonDocument.Parse(body);
+        var feature = json.RootElement.GetProperty("features")[0];
+        feature.GetProperty("id").GetString().Should().Be("cities.cities.1");
+        feature.GetProperty("geometry").GetProperty("type").GetString().Should().Be("Point");
+        var properties = feature.GetProperty("properties");
+        properties.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("city", "amount", "blocked", "copy");
+        properties.GetProperty("city").GetString().Should().Be("Maui");
+        properties.GetProperty("amount").GetDouble().Should().Be(8);
+        properties.GetProperty("blocked").ValueKind.Should().Be(JsonValueKind.Null);
+        properties.GetProperty("copy").ValueKind.Should().Be(JsonValueKind.Null);
+        context.Response.Headers.ETag.ToString().Should().BeEmpty();
+    }
+
+    private static async Task AssertReadPathAsync(IFeatureReader reader, string path)
+    {
+        var expectedCounts = path is "exact" or "encoded" ? 1 : 0;
+        await reader.ReceivedWithAnyArgs(expectedCounts).CountAsync(default, default, default);
+        switch (path)
+        {
+            case "first-page":
+                await reader.ReceivedWithAnyArgs(1).QueryAsync(default, default, default);
+                break;
+            case "exact" or "paged":
+                await ((IPagedFeatureReader)reader).ReceivedWithAnyArgs(1).QueryPageAsync(default, default, default);
+                break;
+            case "encoded":
+                await ((IGeoJsonFeatureStore)reader).ReceivedWithAnyArgs(1).QueryGeoJsonAsync(default, default, default);
+                break;
+            case "encoded-page":
+                await ((IPagedGeoJsonFeatureStore)reader).ReceivedWithAnyArgs(1).QueryGeoJsonPageAsync(default, default, default);
+                break;
+        }
+    }
+
+    private static IFeatureReader CreateAliasedReader(string path, List<MetadataV2Layer?> reads)
+    {
+        T RecordRead<T>(T value)
+        {
+            reads.Add(LayerDefinitionFilterScope.Current);
+            return value;
+        }
+
+        var attributes = ImmutableDictionary<string, object?>.Empty
+            .Add("name", "Maui").Add("qty", 4L).Add("secret", 42L).Add("total", -1L).Add("blocked", 42L);
+        IFeatureReader reader;
+        if (path is "encoded" or "encoded-page")
+        {
+            reader = Substitute.For<IFeatureReader, IGeoJsonFeatureStore, IPagedGeoJsonFeatureStore>();
+            var row = EncodedGeoJsonFeature.Create(1, """{"type":"Point","coordinates":[1,2]}""", attributes);
+            ((IGeoJsonFeatureStore)reader).QueryGeoJsonAsync(default, default, default)
+                .ReturnsForAnyArgs(_ => RecordRead(QueryResult<EncodedGeoJsonFeature>.Create(1, [row])));
+            ((IPagedGeoJsonFeatureStore)reader).QueryGeoJsonPageAsync(default, default, default)
+                .ReturnsForAnyArgs(_ => RecordRead(PagedQueryResult<EncodedGeoJsonFeature>.Create([row])));
+        }
+        else
+        {
+            reader = Substitute.For<IFeatureReader, IPagedFeatureReader>();
+            ((IPagedFeatureReader)reader).PrefersExactFirstPage(Arg.Any<FeatureQuery>()).Returns(path == "first-page");
+            var row = Feature.Create(1, new NetTopologySuite.Geometries.Point(1, 2).AsBinary(), attributes);
+            reader.QueryAsync(default, default, default).ReturnsForAnyArgs(_ => RecordRead(QueryResult<Feature>.Create(1, [row])));
+            ((IPagedFeatureReader)reader).QueryPageAsync(default, default, default)
+                .ReturnsForAnyArgs(_ => RecordRead(PagedQueryResult<Feature>.Create([row])));
+        }
+
+        reader.CountAsync(default, default, default).ReturnsForAnyArgs(_ => RecordRead(1L));
+        return reader;
+    }
+
+    private static MetadataV2Graph BuildAliasedGraph()
+    {
+        var graph = BuildGraph();
+        var resource = graph.Resources.Single();
+        return graph with
+        {
+            Resources =
+            [
+                resource with
+                {
+                    Spatial = new MetadataV2ObjectSpatial
+                    {
+                        GeometryType = MetadataV2GeometryType.Point,
+                        SpatialReference = MetadataV2SpatialReference.Wgs84
+                    },
+                    SchemaFields =
+                    [
+                        .. resource.SchemaFields,
+                        new MetadataV2Field { Name = "qty", Type = MetadataV2FieldType.Integer },
+                        new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Double, Expression = "$feature.qty * 2" },
+                        new MetadataV2Field { Name = "blocked", Type = MetadataV2FieldType.String, Expression = "$feature.secret" },
+                        new MetadataV2Field { Name = "copy", Type = MetadataV2FieldType.String, Expression = "$feature.blocked" }
+                    ]
+                }
+            ],
+            Publications =
+            [
+                graph.Publications.Single() with
+                {
+                    FieldAliases = new Dictionary<string, string> { ["name"] = "city", ["total"] = "amount" }
+                }
+            ]
+        };
     }
 
     // protects=GML written from a stored row turns the exterior ring counter-clockwise and carries the row's ETag; fails_when=the stored winding reaches the client or the tag is missing; no_claim=GML the database encodes
@@ -163,6 +301,15 @@ public sealed class Wfs20SingleFeatureETagTests
         reader.GetAsync(default, default, default)
             .ReturnsForAnyArgs(Task.FromResult<Feature?>(racingLaterRow));
 
+        var graphProvider = new TestMetadataV2GraphProvider(BuildGraph());
+        return (CreateHandler(reader, graphProvider, new Wfs20Options()), reader, graphProvider);
+    }
+
+    private static Wfs20Handler CreateHandler(
+        IFeatureReader reader,
+        IMetadataV2GraphProvider graphProvider,
+        Wfs20Options options)
+    {
         var queryProcessor = Substitute.For<IQueryProcessor>();
         queryProcessor.OptimizeQuery(Arg.Any<UnifiedQuery>(), Arg.Any<MetadataV2Object>())
             .Returns(static call => call.ArgAt<UnifiedQuery>(0));
@@ -176,16 +323,15 @@ public sealed class Wfs20SingleFeatureETagTests
                 Limit = 100
             });
 
-        var graphProvider = BuildGraphProvider();
         var queryServices = new Wfs20QueryServices(
             reader,
             graphProvider,
             Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
             queryProcessor,
-            Options.Create(new Wfs20Options()),
+            Options.Create(options),
             Substitute.For<IConfiguration>());
-        return (Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>()), reader, graphProvider);
+        return Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());
     }
 
     private static DefaultHttpContext CreateTestContext(IMetadataV2GraphProvider graphProvider)
@@ -210,7 +356,7 @@ public sealed class Wfs20SingleFeatureETagTests
         return context;
     }
 
-    private static TestMetadataV2GraphProvider BuildGraphProvider()
+    private static MetadataV2Graph BuildGraph()
         => new TestMetadataV2GraphBuilder()
             .AddResource(
                 "res-layer-1",
@@ -240,5 +386,5 @@ public sealed class Wfs20SingleFeatureETagTests
                 layerIndex: 1,
                 storageBindingId: "binding-layer-1",
                 publicationType: MetadataV2LayerType.OgcCollection)
-            .BuildProvider();
+            .Build();
 }

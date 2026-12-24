@@ -49,7 +49,7 @@ internal static class PostgresPolicyStoreHelpers
         ArgumentException.ThrowIfNullOrWhiteSpace(query.Layer);
 
         await using var connection = await query.ConnectionProvider
-            .OpenNpgsqlConnectionAsync(cancellationToken)
+            .OpenLookupNpgsqlConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
         await using var command = CreateEffectivePolicyCommand(connection, query);
 
@@ -98,7 +98,7 @@ internal static class PostgresPolicyStoreHelpers
             """;
 
         await using var connection = await connectionProvider
-            .OpenNpgsqlConnectionAsync(cancellationToken)
+            .OpenLookupNpgsqlConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         BindLayerParameters(command.Parameters, services, scope.Layer);
@@ -124,7 +124,7 @@ internal static class PostgresPolicyStoreHelpers
         var sql = LayerPolicySql(query.SelectColumns, query.Table, services);
 
         await using var connection = await query.ConnectionProvider
-            .OpenNpgsqlConnectionAsync(cancellationToken)
+            .OpenLookupNpgsqlConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         BindLayerParameters(command.Parameters, services, query.Layer);

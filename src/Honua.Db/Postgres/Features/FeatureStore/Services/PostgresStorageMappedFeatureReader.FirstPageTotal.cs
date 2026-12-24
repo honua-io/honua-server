@@ -4,7 +4,9 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -73,20 +75,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private static readonly ScopedPlannerStatement FirstPageTotalPlan = new(
         SerialCountPlanWithoutJit.Settings, "SELECT ALL /* honua:first-page-total */");
 
-    private const string UniqueKeyIndexSql = """
-        SELECT EXISTS (
-            SELECT 1 FROM pg_catalog.pg_index key_index
-            JOIN pg_catalog.pg_attribute key_column
-              ON key_column.attrelid = key_index.indrelid AND key_column.attnum = key_index.indkey[0]
-            WHERE key_index.indrelid = pg_catalog.to_regclass($1)
-              AND key_index.indisunique AND key_index.indisvalid AND key_index.indisready
-              AND key_index.indnkeyatts = 1 AND key_index.indpred IS NULL AND key_index.indexprs IS NULL
-              AND key_column.attname = $2 AND key_column.attnotnull)
-        """;
+    private static readonly string PrimaryKeyProbeSql = "SELECT " + PrimaryKeyExistsSql("$1", "$2");
 
     private readonly record struct KeyIndexProbe
     {
-        public required bool HasUniqueKey { get; init; }
+        public required bool HasPrimaryKey { get; init; }
 
         public required long CheckedAt { get; init; }
     }
@@ -94,26 +87,81 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private bool CanReadFirstPageWithTotal(FeatureQuery query, NpgsqlConnectionLease connection) =>
         connection.Transaction is null &&
         query.Offset.GetValueOrDefault() == 0 &&
-        ShouldUseSerialSpatialPlan(query) &&
         !query.IncludeReadStateToken &&
+        (CanSharePointMatches(query) || CanShareFilteredMatches(query)) &&
+        CanUsePrimaryKeyPaging() && !MapsMatchedTotalColumn();
+
+    private bool CanSharePointMatches(FeatureQuery query) =>
+        ShouldUseSerialSpatialPlan(query) &&
+        // A short first page already proves its total. For very small native windows avoid
+        // materializing and rejoining keys. A full page still gets the ordinary exact count.
+        !CanReuseTinyPointPlan(query) &&
         query.SpatialFilter is { ReturnDistance: false } viewport &&
         TryGetSmallintComparison(query) is null &&
         !IsKnownOverBudget(viewport);
 
-    private string OverBudgetKey(SpatialFilter viewport) => string.Create(
-        CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}|{viewport.Srid}");
+    // With requests queued, share the expensive exact predicate between page and count.
+    // The expression only selects the plan. AppendFilter still applies the entire secured query.
+    private bool CanShareFilteredMatches(FeatureQuery query) =>
+        query.SqlFilter?.SourceExpression is { } expression &&
+        _preferSerialBoundedSpatialReads is not false && _preferSerialSourceSpatialCounts is not false &&
+        IsLineOrPolygonSource() && _layerDiscriminatorColumn is null && CanUseScopedSpatialPlan(query) &&
+        query.Limit is > 0 and <= MaxAutomaticSerialCountLimit && query.StatementBudget is null &&
+        string.IsNullOrWhiteSpace(query.Where) && query.TextSearch is null && query.TemporalFilter is null &&
+        query.ObjectIds is null && query.TopFilter is null && HasDefaultPlannerOrder(query) &&
+        IsSharedSpatialPredicate(query, expression) && IsAdmissionSaturated() && !IsKnownOverBudget(null);
 
-    private static double ViewportArea(SpatialFilter viewport) =>
-        (viewport.EnvelopeMaxX.GetValueOrDefault() - viewport.EnvelopeMinX.GetValueOrDefault()) *
-        (viewport.EnvelopeMaxY.GetValueOrDefault() - viewport.EnvelopeMinY.GetValueOrDefault());
+    private static bool IsSharedSpatialPredicate(FeatureQuery query, FilterExpression expression) => expression switch
+    {
+        SpatialPredicate { Operator: SpatialOperator.Intersects, Left: PropertyReference, Right: GeometryLiteral } =>
+            query.SpatialFilter is null,
+        BinaryExpression
+        {
+            Left: FunctionCall { FunctionName: var name },
+            Operator: BinaryOperator.LessThanOrEqual,
+            Right: Literal
+        } => name.Equals("ST_Distance", StringComparison.OrdinalIgnoreCase) &&
+             query.SpatialFilter is { ReturnDistance: false } && HasSimpleViewport(query),
+        _ => false
+    };
 
-    private bool IsKnownOverBudget(SpatialFilter viewport) =>
+    private bool CanReadUnfilteredPageWithTotal(FeatureQuery query, NpgsqlConnectionLease connection) =>
+        connection.Transaction is null && System.Transactions.Transaction.Current is null &&
+        query.SpatialFilter is null && HasOnlySpatialPredicate(query) && _layerDiscriminatorColumn is null &&
+        query.Limit is > 0 and <= MaxKeySeekPageSize &&
+        (query.Offset is > 0 || (query.Offset.GetValueOrDefault() == 0 && IsAdmissionSaturated())) &&
+        !query.Distinct && query.StatementBudget is null && !query.IncludeReadStateToken &&
+        query.VersionContext is not { IsDefault: false } && HasDefaultPlannerOrder(query) &&
+        _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
+        CanUsePrimaryKeyPaging() && !MapsMatchedTotalColumn();
+
+    // Only filtered first pages materialize and rejoin matching keys.
+    private static bool UsesMatchedKeys(FeatureQuery query) =>
+        query.SpatialFilter is not null || query.SqlFilter is not null;
+
+    // The count and the physical page columns share the same projection.
+    private bool MapsMatchedTotalColumn() =>
+        _mapping.PrimaryKeyColumn.Trim() == MatchedTotalColumn ||
+        _mapping.GeometryColumn?.Trim() == MatchedTotalColumn ||
+        _mapping.AttributesColumn?.Trim() == MatchedTotalColumn ||
+        _resource.SchemaFields.Any(static field => SourceColumnOf(field) == MatchedTotalColumn);
+
+    // Filtered shapes have no comparable viewport area. Cool down that source separately.
+    private string OverBudgetKey(SpatialFilter? viewport) => string.Create(
+        CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}|{viewport?.Srid}");
+
+    private static double ViewportArea(SpatialFilter? viewport) => viewport is { } bounds
+        ? (bounds.EnvelopeMaxX.GetValueOrDefault() - bounds.EnvelopeMinX.GetValueOrDefault()) *
+          (bounds.EnvelopeMaxY.GetValueOrDefault() - bounds.EnvelopeMinY.GetValueOrDefault())
+        : 0;
+
+    private bool IsKnownOverBudget(SpatialFilter? viewport) =>
         OverBudgetViewports.TryGetValue(OverBudgetKey(viewport), out var known) &&
         Environment.TickCount64 - known.SeenAt < OverBudgetLifetime.TotalMilliseconds &&
         ViewportArea(viewport) >= known.Area;
 
     // Density varies across a table, so this only ever lowers the remembered area within its lifetime.
-    private void RememberOverBudget(SpatialFilter viewport)
+    private void RememberOverBudget(SpatialFilter? viewport)
     {
         var now = Environment.TickCount64;
         var seen = new OverBudgetViewport { Area = ViewportArea(viewport), SeenAt = now };
@@ -127,30 +175,30 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     }
 
     // Returns null when the caller must read the page and count separately.
-    private async Task<QueryResult<Feature>?> TryReadFirstPageWithTotalAsync(
+    private async Task<QueryResult<Feature>?> TryReadPageWithTotalAsync(
         FeatureQuery query, NpgsqlConnectionLease connection, CancellationToken cancellationToken)
     {
-        if (!await HasUniqueKeyIndexAsync(connection, cancellationToken).ConfigureAwait(false))
+        if (!await HasPrimaryKeyAsync(connection, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
 
         try
         {
-            var options = new FeatureReadOpenOptions(
-                FeatureReadPagingMode.FirstPageWithTotal, FeatureReadPlanMode.AllowSerial, connection);
-            await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
+            await using var session = await OpenPageWithTotalAsync(query, connection, cancellationToken).ConfigureAwait(false);
             using var rows = await ReadFeatureRowsAsync(session, maxServedRows: null, cancellationToken).ConfigureAwait(false);
-            var total = session.MatchedTotal.GetValueOrDefault();
-            if (!IsExactFirstPage(query, rows.Count, total))
+            var offset = query.Offset.GetValueOrDefault();
+            var total = TotalOf(query, session, rows.Count);
+            if (!IsExactPage(query, rows.Count, total))
             {
                 return null;
             }
 
             ReportOmittedGeometries(session.OmittedGeometryCount, query);
-            return rows.Count == 0
-                ? QueryResult<Feature>.Empty()
-                : QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), rows.Count < total);
+            var page = QueryResult<Feature>.Create(total, rows.ToImmutable(rows.Count), (long)offset + rows.Count < total);
+            RememberLastTotal(query, ScannedRows(session.TotalBasis, total));
+            await RememberPageTotalAsync(session, connection, cancellationToken).ConfigureAwait(false);
+            return page;
         }
         catch (PostgresException exception) when (
             !cancellationToken.IsCancellationRequested && IsNativeCachedResultTypeChange(exception))
@@ -163,43 +211,66 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
     }
 
-    // The key index can be dropped or replaced inside the probe lifetime. A page that is not
-    // exactly the first rows of the counted matches is discarded instead of being trusted.
-    private bool IsExactFirstPage(FeatureQuery query, int rowCount, long total)
+    private async Task<FeatureReadSession> OpenPageWithTotalAsync(
+        FeatureQuery query, NpgsqlConnectionLease connection, CancellationToken cancellationToken)
     {
+        var plan = UsesMatchedKeys(query) ? FeatureReadPlanMode.AllowSerial : FeatureReadPlanMode.Default;
+        var options = new FeatureReadOpenOptions(FeatureReadPagingMode.PageWithTotal, plan, connection)
+        {
+            SkippedRows = await FindSkippedRowsAsync(connection, query, cancellationToken).ConfigureAwait(false)
+        };
+        return await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    private long TotalOf(FeatureQuery query, FeatureReadSession session, int rowCount) =>
+        query.Offset.GetValueOrDefault() == 0 && !UsesMatchedKeys(query) && rowCount < query.Limit.GetValueOrDefault()
+            ? rowCount
+            : session.MatchedTotal.GetValueOrDefault();
+
+    private bool IsExactPage(FeatureQuery query, int rowCount, long total)
+    {
+        if (!UsesMatchedKeys(query))
+        {
+            // An empty later page carries no count. Let the ordinary path resolve that case.
+            var offset = query.Offset.GetValueOrDefault();
+            return (offset == 0 || rowCount > 0) && rowCount == Math.Min(total - offset, query.Limit.GetValueOrDefault());
+        }
+
         if (total > MaxFirstPageTotalMatches)
         {
-            RememberOverBudget(query.SpatialFilter.GetValueOrDefault());
+            RememberOverBudget(_resource.ReadGeometryType() == MetadataV2GeometryType.Point ? query.SpatialFilter : null);
             return false;
         }
 
-        return rowCount == Math.Min(total, query.Limit.GetValueOrDefault());
+        // No rows can mean an empty viewport or a failed live key check. The ordinary page
+        // resolves both cases and proves a short page's total without a separate count.
+        return rowCount > 0 && rowCount == Math.Min(total, query.Limit.GetValueOrDefault());
     }
 
-    // Joining keys back is only exact, and only cheap, through a unique index on a non-null key.
-    // Views and tables without one keep the separate page and count.
-    private async Task<bool> HasUniqueKeyIndexAsync(NpgsqlConnectionLease connection, CancellationToken cancellationToken)
+    // Skip the combined statement on views and other ineligible sources. A cached positive
+    // only permits an attempt, since the key can change before the page is read.
+    private async Task<bool> HasPrimaryKeyAsync(NpgsqlConnectionLease connection, CancellationToken cancellationToken)
     {
         var key = string.Create(CultureInfo.InvariantCulture, $"{_connection?.Id}|{_qualifiedTableName}|{_mapping.PrimaryKeyColumn}");
         var now = Environment.TickCount64;
         if (KeyIndexProbes.TryGetValue(key, out var probe) && now - probe.CheckedAt < KeyIndexProbeLifetime.TotalMilliseconds)
         {
-            return probe.HasUniqueKey;
+            return probe.HasPrimaryKey;
         }
 
-        await using var command = new NpgsqlCommand(UniqueKeyIndexSql, connection.Connection);
+        await using var command = new NpgsqlCommand(PrimaryKeyProbeSql, connection.Connection);
         command.Parameters.AddWithValue(_qualifiedTableName);
-        command.Parameters.AddWithValue(_mapping.PrimaryKeyColumn);
-        var hasUniqueKey = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
-        KeyIndexProbes[key] = new KeyIndexProbe { HasUniqueKey = hasUniqueKey, CheckedAt = now };
+        command.Parameters.AddWithValue(_mapping.PrimaryKeyColumn.Trim());
+        var hasPrimaryKey = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+        KeyIndexProbes[key] = new KeyIndexProbe { HasPrimaryKey = hasPrimaryKey, CheckedAt = now };
         DropExpired(KeyIndexProbes, static known => known.CheckedAt, KeyIndexProbeLifetime);
-        return hasUniqueKey;
+        return hasPrimaryKey;
     }
 
-    private SqlBuilder BuildSessionSelect(FeatureQuery query, FeatureReadPagingMode paging) =>
-        paging == FeatureReadPagingMode.FirstPageWithTotal
-            ? BuildFeatureSelectCore(query, (FeatureSelectProjection.FirstPageWithTotal, ProbeLimit: false), comparison: null)
-            : BuildFeatureSelect(query, paging == FeatureReadPagingMode.ProbeNextPage);
+    private SqlBuilder BuildSessionSelect(FeatureQuery query, FeatureReadOpenOptions options) =>
+        options.PagingMode == FeatureReadPagingMode.PageWithTotal
+            ? BuildPageWithTotalSelect(query, options)
+            : BuildFeatureSelect(query, options.PagingMode == FeatureReadPagingMode.ProbeNextPage);
 
     private readonly record struct PagedSourceColumns(IReadOnlyList<string> Columns, IReadOnlyList<string> OuterOrder);
 
@@ -213,18 +284,74 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         sql.Append(CultureInfo.InvariantCulture, $"""
              LIMIT {MaxFirstPageTotalMatches + 1})
             SELECT {string.Join(", ", page.Columns)}, (SELECT COUNT(*) FROM matched) AS {MatchedTotalColumn}
-            FROM {source} JOIN (SELECT {_primaryKeyColumn} FROM matched ORDER BY {_primaryKeyColumn} ASC
+            FROM {source} AS page_rows JOIN (SELECT {_primaryKeyColumn} FROM matched
+            WHERE {PrimaryKeyExistsSql(sql)} ORDER BY {_primaryKeyColumn} ASC
             """);
         AppendPagination(sql, query);
+        // Bound the rejoin before sorting or decoding. One excess row is enough to reject the page.
+        var bound = sql.AddParameter(checked(query.Limit.GetValueOrDefault() + 1));
         sql.Append(CultureInfo.InvariantCulture,
-            $") AS page_keys USING ({_primaryKeyColumn})) AS page_source ORDER BY {string.Join(", ", page.OuterOrder)}");
+            $") AS page_keys USING ({_primaryKeyColumn}) LIMIT {bound}) AS page_source ORDER BY {string.Join(", ", page.OuterOrder)}");
+    }
+
+    private void AppendFilteredCount(SqlBuilder sql, FeatureQuery query)
+    {
+        if (IsWholeTable(query))
+        {
+            AppendTableTotal(sql);
+            return;
+        }
+
+        sql.Append(CultureInfo.InvariantCulture, $"SELECT COUNT(*)::bigint FROM {BuildFeatureSource(query, sql)}");
+        AppendFilter(sql, query);
+    }
+
+    private void AppendMatchedTotal(SqlBuilder sql, FeatureQuery query)
+    {
+        AppendMatchedTotalColumn(sql, query);
+        if (sql.ReusesTableTotal && IsWholeTable(query))
+        {
+            AppendTotalBasis(sql);
+        }
+    }
+
+    private void AppendMatchedTotalColumn(SqlBuilder sql, FeatureQuery query)
+    {
+        if (UsesMatchedKeys(query) || query.Offset is >= MinKeySeekOffset)
+        {
+            sql.Append(CultureInfo.InvariantCulture, ", page_source.").Append(MatchedTotalColumn);
+            return;
+        }
+
+        // A short first page proves its own total. PostgreSQL only runs the scalar
+        // subquery if the last requested row exists. Later pages always need it.
+        var first = query.Offset.GetValueOrDefault() == 0;
+        if (first)
+        {
+            var limit = sql.AddParameter(query.Limit.GetValueOrDefault());
+            sql.Append(CultureInfo.InvariantCulture, $", CASE WHEN ROW_NUMBER() OVER () = {limit} THEN (");
+        }
+        else
+        {
+            sql.Append(CultureInfo.InvariantCulture, ", (");
+        }
+
+        AppendFilteredCount(sql, query);
+        sql.Append(CultureInfo.InvariantCulture, first ? ") ELSE 0 END AS " : ") AS ").Append(MatchedTotalColumn);
     }
 
     private static void ReadMatchedTotal(FeatureReadSession session, NpgsqlDataReader reader)
     {
-        if (session.MatchedTotal is 0)
+        if (session.MatchedTotal is not 0)
         {
-            session.MatchedTotal = reader.GetInt64(reader.GetOrdinal(MatchedTotalColumn));
+            return;
+        }
+
+        session.MatchedTotal = reader.GetInt64(reader.GetOrdinal(MatchedTotalColumn));
+        if (session.ReadsTotalBasis && session.MatchedTotal is not 0)
+        {
+            var basis = reader.GetOrdinal(TotalBasisColumn);
+            session.TotalBasis = reader.IsDBNull(basis) ? null : reader.GetString(basis);
         }
     }
 }

@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Styling.Abstractions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -138,10 +139,24 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
         LayerRegistration registration,
         CancellationToken cancellationToken)
     {
+        if (_policyStore is not IRegisteredLayerPolicyLookup lookup ||
+            await TryGetRolelessScopeAsync(resource, registration.ConnectionId, cancellationToken).ConfigureAwait(false) is not { } scope)
+        {
+            return null;
+        }
+
+        var result = await lookup.TryGetRegisteredLayerPoliciesAsync(registration.Registry, scope.Query, cancellationToken)
+            .ConfigureAwait(false);
+        return result is null ? null
+            : new RegisteredLayerMasks(ResolveRolelessMasks(resource, scope.Principal, result.Policies), result.Connection);
+    }
+
+    private async ValueTask<(ClaimsPrincipal Principal, RegisteredLayerQuery Query)?> TryGetRolelessScopeAsync(
+        MetadataV2Object resource, string connectionId, CancellationToken cancellationToken)
+    {
         var context = _httpContextAccessor.HttpContext;
         var layer = resource.Metadata.Name;
-        if (_policyStore is not IRegisteredLayerPolicyLookup lookup || context is null ||
-            string.IsNullOrWhiteSpace(layer) ||
+        if (context is null || string.IsNullOrWhiteSpace(layer) ||
             RbacRoleClaims.Enumerate(context.User, _rbacOptions, context.RequestServices).Count != 0)
         {
             return null;
@@ -149,12 +164,32 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
 
         var principal = context.User;
         var services = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
-        var query = new RegisteredLayerQuery(registration.ConnectionId,
-            RowLevelSecurityFilterSource.ResolveLookupServices(services), layer);
-        var result = await lookup.TryGetRegisteredLayerPoliciesAsync(registration.Registry, query, cancellationToken)
-            .ConfigureAwait(false);
-        return result is null ? null
-            : new RegisteredLayerMasks(ResolveRolelessMasks(resource, principal, result.Policies), result.Connection);
+        return (principal, new RegisteredLayerQuery(connectionId,
+            RowLevelSecurityFilterSource.ResolveLookupServices(services), layer));
+    }
+
+    internal sealed class CallerStyleLookup(
+        FieldMaskSource masks, MetadataV2Object resource, IRegisteredStylePolicyLookup catalog) : IRegisteredLayerStyleLookup
+    {
+        internal MetadataV2Object? CallerResource { get; private set; }
+
+        public async Task<RegisteredLayerStyle?> TryGetRegisteredLayerStyleAsync(
+            LayerRegistration registration, int layerId, CancellationToken cancellationToken)
+        {
+            var scope = await masks.TryGetRolelessScopeAsync(resource, registration.ConnectionId, cancellationToken)
+                .ConfigureAwait(false);
+            if (scope is null)
+            {
+                return null;
+            }
+
+            var query = new RegisteredStylePolicyQuery(layerId, masks.PolicyStore, scope.Value.Query)
+            {
+                ApplyPolicies = rows => CallerResource = resource.WithSchemaFieldsHidden(
+                    masks.ResolveRolelessMasks(resource, scope.Value.Principal, rows))
+            };
+            return await catalog.TryGetStyleWithPoliciesAsync(registration.Registry, query, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private ImmutableArray<string> ResolveRolelessMasks(

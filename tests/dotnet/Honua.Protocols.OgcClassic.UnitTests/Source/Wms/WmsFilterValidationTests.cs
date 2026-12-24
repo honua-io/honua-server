@@ -159,8 +159,7 @@ public sealed class WmsFilterValidationTests
         context.Request.QueryString = new QueryString("?VERSION=1.3.0");
         return WmsRequestHandlers.TranslateWmsLayerFilter(
             context,
-            new FilterExpressionService(new FilterExpressionTranslator(_sql)),
-            resource,
+            (new FilterExpressionService(new FilterExpressionTranslator(_sql)), new(resource)),
             filter);
     }
 
