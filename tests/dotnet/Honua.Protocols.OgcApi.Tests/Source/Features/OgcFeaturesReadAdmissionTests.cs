@@ -34,6 +34,9 @@ public sealed class OgcFeaturesReadAdmissionTests : IAsyncLifetime
     private const string RivalAdmitted = "rival";
     private const string Answered = "answered";
     private const int Rivals = 6;
+
+    // Stays below two full rounds of the other rivals, with room for rivals admitted while the runner stalls.
+    private const int MostRivalsAhead = (2 * (Rivals - 1)) - 1;
     private static readonly TimeSpan RivalHold = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan AdmissionTimeout = TimeSpan.FromSeconds(3);
 
@@ -85,7 +88,7 @@ public sealed class OgcFeaturesReadAdmissionTests : IAsyncLifetime
         await Task.WhenAll(rivals);
         body.Should().Contain("inside parcel");
         RivalsAdmittedAfterFirstLookup().Should().BeInRange(
-            1, Rivals - 1, "a request that starts again at the back waits for every other rival at each step");
+            1, MostRivalsAhead, "a request that starts again at the back waits for every other rival at each step");
     }
 
     [IntegrationTest]

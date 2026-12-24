@@ -99,10 +99,11 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         (await ReadPointsWhenPrefetchIsAsync("0")).Should().Equal((49d, 0d));
     }
 
-    // The shared database runs PostgreSQL 18, where the override never applies.
+    // The override applies only before PostgreSQL 18, and the shared database can be newer.
     private async Task<PostgreSqlContainer> UsePostgreSql17Async()
     {
-        var database = new PostgreSqlBuilder("postgis/postgis:17-3.5").Build();
+        const string image = "mirror.gcr.io/postgis/postgis:17-3.5@sha256:8dfee83d8bd4c2873dc4a233c13ba2799a44f2edb16a0552d58715917fac32ba";
+        var database = new PostgreSqlBuilder(image).Build();
         try
         {
             await database.StartAsync();

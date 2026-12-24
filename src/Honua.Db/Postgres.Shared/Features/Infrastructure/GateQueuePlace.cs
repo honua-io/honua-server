@@ -10,7 +10,8 @@ namespace Honua.Db.Postgres.Features.Infrastructure;
 // wait never buys a second feature read or an unlimited run of lookups.
 internal sealed class GateQueuePlace(QueryConcurrencyGate gate)
 {
-    // The longest chain is role grants, masks, registration, managed-table check, policies, then the read.
+    // Covers role grants, masks, registration, managed-table check, policies, then the read. A caller with
+    // roles on a layer that several services publish can need more mask lookups, and then waits at the back again.
     internal const int MaxFollowUpSteps = 5;
 
     private readonly object _sync = new();
