@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -13,19 +12,19 @@ namespace Honua.Server.Tests.Features.Protocols.Grpc;
 public sealed partial class GrpcIntegrationTests
 {
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(1)]
+    [InlineData(0)]
     [Operation(Operations.Query)]
     [Endpoint("POST /geospatial.v1.FeatureService/DescribeService")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/DescribeService")]
-    public async Task DescribeService_PairedPublications_ReturnsEachNativeLayerOnce(bool stacFirst)
+    public async Task DescribeService_PairedPublications_ReturnsEachNativeLayerOnce(int stacPosition)
     {
         var baseline = await _client!.DescribeServiceAsync(new Proto.DescribeServiceRequest
         {
             ServiceId = WebAppFixture.TestServiceId
         }, _headers);
         baseline.Layers.Should().NotBeEmpty();
-        AddPairedDiscoveryPublications(stacFirst);
+        _fixture.AddStacPublicationsToTestService(stacPosition);
 
         var response = await _client.DescribeServiceAsync(new Proto.DescribeServiceRequest
         {
@@ -39,31 +38,6 @@ public sealed partial class GrpcIntegrationTests
         var pagedLayers = await ReadDiscoveryPagesAsync(baseline.Layers.Count);
         pagedLayers.Should().Equal(response.Layers);
         await AssertDiscoveryMatchesLayerMetadataAsync(pagedLayers);
-    }
-
-    private void AddPairedDiscoveryPublications(bool stacFirst)
-    {
-        var serviceId = _fixture.GetCurrentV2GraphSnapshot().Graph.Services.Single(service =>
-            service.Metadata.Name == WebAppFixture.TestServiceId &&
-            service.Protocols.Contains(ServiceProtocols.Grpc, StringComparer.OrdinalIgnoreCase)).Metadata.Id;
-        _fixture.MutateV2Graph(graph => graph with
-        {
-            Publications = graph.Publications.SelectMany(publication =>
-            {
-                if (publication.ServiceId != serviceId || !publication.LayerIndex.HasValue)
-                {
-                    return new[] { publication };
-                }
-
-                var stac = publication with
-                {
-                    Metadata = publication.Metadata with { Id = $"stac-{publication.Metadata.Id}" },
-                    PublicationType = MetadataV2LayerType.StacCollection,
-                    IsPrimary = false
-                };
-                return stacFirst ? new[] { stac, publication } : new[] { publication, stac };
-            }).ToArray()
-        });
     }
 
     private async Task AssertDiscoveryMatchesLayerMetadataAsync(IEnumerable<Proto.LayerSummary> summaries)

@@ -45,9 +45,8 @@ internal sealed partial class HonuaFeatureService
         {
             return null;
         }
-        foreach (var publication in snapshot.PublicationsForService(layer.Service.Metadata.Id)
-                     .Where(publication => publication.ResourceId == relationship.RelatedResourceId &&
-                                           publication.LayerIndex.HasValue && snapshot.IsRoutable(publication, GrpcProtocolName))
+        foreach (var publication in ServedLayers(layer.Service, snapshot, context)
+                     .Where(publication => publication.ResourceId == relationship.RelatedResourceId)
                      .OrderBy(publication => publication.LayerIndex))
         {
             var related = snapshot.ResolveResource(publication)!;

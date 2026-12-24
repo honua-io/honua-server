@@ -46,7 +46,7 @@ internal sealed class ServiceRelationshipIdAllocator
             {
                 var id = GeoServicesRelationshipId.Effective(existing);
                 state.UsedIds.Add(id);
-                state.Register(BuildEntry(resource.Metadata.Id, existing), id);
+                state.Register(BuildEntry(resource.Metadata.Id, existing), new IdAssignment(id, id));
             }
         }
     }
@@ -55,10 +55,10 @@ internal sealed class ServiceRelationshipIdAllocator
     {
         var services = CollectServices(allocation.OriginResourceId, allocation.RelatedResourceId);
         var entry = BuildEntry(allocation);
-        var reciprocalId = FindReciprocalId(services, entry);
+        var reciprocalId = FindUnpairedReciprocalId(services, (entry, allocation.PreferredId));
         if (reciprocalId.HasValue)
         {
-            Record(services, entry, reciprocalId.Value);
+            Record(services, entry, new IdAssignment(reciprocalId.Value, allocation.PreferredId));
             return reciprocalId.Value;
         }
 
@@ -66,26 +66,28 @@ internal sealed class ServiceRelationshipIdAllocator
         var chosen = allocation.PreferredId >= 0 && !usedIds.Contains(allocation.PreferredId)
             ? allocation.PreferredId
             : Enumerable.Range(0, usedIds.Count + 1).First(id => !usedIds.Contains(id));
-        Record(services, entry, chosen);
+        Record(services, entry, new IdAssignment(chosen, allocation.PreferredId));
         return chosen;
     }
 
     internal bool IsIdUsedByAnotherClass(RelationshipAllocationRequest allocation, int candidateId)
+        => IsUsedByAnotherClass(CollectStates(allocation), BuildEntry(allocation).Key, candidateId);
+
+    // Parallel relationships share a class, so an id can also be taken by another relationship on the same side.
+    internal bool IsIdTakenOnSameSide(RelationshipAllocationRequest allocation, int candidateId)
     {
-        var services = CollectServices(allocation.OriginResourceId, allocation.RelatedResourceId);
         var entry = BuildEntry(allocation);
-
-        foreach (var serviceId in services)
-        {
-            if (_stateByService.TryGetValue(serviceId, out var state)
-                && state.IsUsedByAnotherClass(entry.Key, candidateId))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return CollectStates(allocation).Any(state => state.AssignmentsOf(entry).Any(assignment => assignment.Id == candidateId));
     }
+
+    private ServiceIdState[] CollectStates(RelationshipAllocationRequest allocation)
+        => CollectStates(CollectServices(allocation.OriginResourceId, allocation.RelatedResourceId));
+
+    private ServiceIdState[] CollectStates(HashSet<string> services)
+        => [.. services.Where(_stateByService.ContainsKey).Select(serviceId => _stateByService[serviceId])];
+
+    private static bool IsUsedByAnotherClass(ServiceIdState[] states, RelationshipClassKey key, int candidateId)
+        => states.Any(state => state.IsUsedByAnotherClass(key, candidateId));
 
     private static bool IsActivePublication(MetadataV2Layer publication)
         => publication.Status is null
@@ -123,49 +125,30 @@ internal sealed class ServiceRelationshipIdAllocator
         return used;
     }
 
-    private int? FindReciprocalId(HashSet<string> services, RelationshipEntry entry)
+    // Each declaration pairs with one declaration of the other side. Parallel relationships of one class are told
+    // apart by the id they asked for, which both sides of a source relationship share.
+    private int? FindUnpairedReciprocalId(HashSet<string> services, (RelationshipEntry Entry, int PreferredId) request)
     {
-        int? matched = null;
-        foreach (var serviceId in services)
-        {
-            if (!_stateByService.TryGetValue(serviceId, out var state)
-                || state.FindReciprocalId(entry) is not { } reciprocalId)
-            {
-                continue;
-            }
-
-            if (matched.HasValue && matched.Value != reciprocalId)
-            {
-                return null;
-            }
-
-            matched = reciprocalId;
-        }
-
-        if (!matched.HasValue)
-        {
-            return null;
-        }
-
-        foreach (var serviceId in services)
-        {
-            if (_stateByService.TryGetValue(serviceId, out var state)
-                && state.IsUsedByAnotherClass(entry.Key, matched.Value))
-            {
-                return null;
-            }
-        }
-
-        return matched;
+        var states = CollectStates(services);
+        var pairedIds = states.SelectMany(state => state.AssignmentsOf(request.Entry))
+            .Select(assignment => assignment.Id)
+            .ToHashSet();
+        var unpaired = states.SelectMany(state => state.AssignmentsOf(request.Entry.OtherSide))
+            .Where(assignment => !pairedIds.Contains(assignment.Id)
+                && !IsUsedByAnotherClass(states, request.Entry.Key, assignment.Id))
+            .OrderByDescending(assignment => assignment.RequestedId == request.PreferredId)
+            .ThenBy(assignment => assignment.Id)
+            .ToArray();
+        return unpaired is [var reciprocal, ..] ? reciprocal.Id : null;
     }
 
-    private void Record(HashSet<string> services, RelationshipEntry entry, int assignedId)
+    private void Record(HashSet<string> services, RelationshipEntry entry, IdAssignment assignment)
     {
         foreach (var serviceId in services)
         {
             var state = GetOrCreateState(serviceId);
-            state.UsedIds.Add(assignedId);
-            state.Register(entry, assignedId);
+            state.UsedIds.Add(assignment.Id);
+            state.Register(entry, assignment);
         }
     }
 
@@ -219,11 +202,7 @@ internal sealed class ServiceRelationshipIdAllocator
     }
 
     private static RelationshipSide ResolveSide(string? role)
-        => role?.Trim() is { } value
-           && (value.Equals("destination", StringComparison.OrdinalIgnoreCase)
-               || value.Equals("esriRelRoleDestination", StringComparison.OrdinalIgnoreCase))
-            ? RelationshipSide.Destination
-            : RelationshipSide.Origin;
+        => GeoServicesRelationshipRole.IsDestination(role) ? RelationshipSide.Destination : RelationshipSide.Origin;
 
     internal sealed record RelationshipAllocationRequest
     {
@@ -256,7 +235,15 @@ internal sealed class ServiceRelationshipIdAllocator
         Composite
     }
 
-    private readonly record struct RelationshipEntry(RelationshipClassKey Key, RelationshipSide Side);
+    private readonly record struct RelationshipEntry(RelationshipClassKey Key, RelationshipSide Side)
+    {
+        public RelationshipEntry OtherSide => this with
+        {
+            Side = Side == RelationshipSide.Origin ? RelationshipSide.Destination : RelationshipSide.Origin
+        };
+    }
+
+    private readonly record struct IdAssignment(int Id, int RequestedId);
 
     private sealed record RelationshipClassKey
     {
@@ -277,25 +264,29 @@ internal sealed class ServiceRelationshipIdAllocator
     {
         public HashSet<int> UsedIds { get; } = [];
 
-        private readonly Dictionary<RelationshipClassKey, (RelationshipSide Side, int Id)> _byClass = new();
-        private readonly Dictionary<int, HashSet<RelationshipClassKey>> _classesById = new();
+        private readonly Dictionary<RelationshipEntry, List<IdAssignment>> _assignments = [];
+        private readonly Dictionary<int, HashSet<RelationshipClassKey>> _classesById = [];
 
-        public void Register(RelationshipEntry entry, int id)
+        public void Register(RelationshipEntry entry, IdAssignment assignment)
         {
-            _byClass.TryAdd(entry.Key, (entry.Side, id));
-            if (!_classesById.TryGetValue(id, out var classes))
+            if (!_assignments.TryGetValue(entry, out var assignments))
+            {
+                assignments = [];
+                _assignments[entry] = assignments;
+            }
+
+            assignments.Add(assignment);
+            if (!_classesById.TryGetValue(assignment.Id, out var classes))
             {
                 classes = [];
-                _classesById[id] = classes;
+                _classesById[assignment.Id] = classes;
             }
 
             classes.Add(entry.Key);
         }
 
-        public int? FindReciprocalId(RelationshipEntry entry)
-            => _byClass.TryGetValue(entry.Key, out var existing) && existing.Side != entry.Side
-                ? existing.Id
-                : null;
+        public List<IdAssignment> AssignmentsOf(RelationshipEntry entry)
+            => _assignments.TryGetValue(entry, out var assignments) ? assignments : [];
 
         public bool IsUsedByAnotherClass(RelationshipClassKey key, int id)
             => _classesById.TryGetValue(id, out var classes)
