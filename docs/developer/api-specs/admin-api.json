@@ -28156,7 +28156,7 @@
           "Import"
         ],
         "summary": "Create Upload Session",
-        "description": "Creates a resumable upload for one file. Repeating the same request with the same Idempotency-Key returns the existing session with its stored parts, whatever its state. The server fixes the part size. Available when file storage uses the Local provider and the server has a PostgreSQL system database. Platform administrators only; agents are refused.",
+        "description": "Creates a resumable upload for one file. Repeating the same request with the same Idempotency-Key returns the existing session with its stored parts, whatever its state. The server fixes the part size. Available when file storage uses the Local or S3 provider and the server has a PostgreSQL system database. Platform administrators only; agents are refused.",
         "operationId": "createUploadSession",
         "parameters": [
           {
@@ -28239,7 +28239,40 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/TooManyRequests"
+            "description": "The server already has its maximum number of open sessions (`upload.session_limit`), or the caller is rate limited; retry after the `Retry-After` header.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/UploadProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "The file does not fit in the space allowed for staged uploads (`upload.staged_bytes_limit`); the request is not retried automatically.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           }
         }
       }
@@ -62092,7 +62125,9 @@
                   "upload.content_rejected",
                   "upload.content_lost",
                   "upload.storage_unavailable",
-                  "upload.insufficient_storage"
+                  "upload.insufficient_storage",
+                  "upload.session_limit",
+                  "upload.staged_bytes_limit"
                 ]
               },
               "retryable": {

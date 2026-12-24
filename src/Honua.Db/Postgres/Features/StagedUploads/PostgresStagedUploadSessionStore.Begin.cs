@@ -14,30 +14,59 @@ internal sealed partial class PostgresStagedUploadSessionStore
 
     public Task<StagedUploadBeginning> BeginAsync(
         StagedUploadRequest request, StagedUploadTerms terms, CancellationToken cancellationToken = default)
-        => database.ReadAsync(async query =>
+        => database.InTransactionAsync(async query =>
         {
             var fingerprint = Fingerprint(request);
-            var sessionId = Guid.NewGuid();
-            var candidate = new NewSession { SessionId = sessionId, Request = request, Terms = terms, Fingerprint = fingerprint };
-            var created = await InsertSessionAsync(query, candidate).ConfigureAwait(false);
-            if (!created)
+            await LockAdmissionAsync(query).ConfigureAwait(false);
+            if (await FindReplayedSessionAsync(query, request, fingerprint).ConfigureAwait(false) is { } existing)
             {
-                sessionId = await FindReplayedSessionAsync(query, request, fingerprint).ConfigureAwait(false);
+                var replayed = await ReadWithPartsAsync(query, new StagedUploadSessionKey(request.OwnerId, existing)).ConfigureAwait(false);
+                return new StagedUploadBeginning { Session = replayed, IsReplay = true };
             }
 
-            var key = new StagedUploadSessionKey(request.OwnerId, sessionId);
-            var stored = await database.ReadSessionAsync(query, key, StagedUploadDatabase.NoLock).ConfigureAwait(false);
-            var parts = created ? [] : await ReadPartsAsync(query, sessionId).ConfigureAwait(false);
-            return new StagedUploadBeginning { Session = stored with { Parts = parts }, IsReplay = !created };
+            await EnsureCapacityAsync(query, request.SizeBytes, terms.Limits).ConfigureAwait(false);
+            var sessionId = Guid.NewGuid();
+            var candidate = new NewSession { SessionId = sessionId, Request = request, Terms = terms, Fingerprint = fingerprint };
+            await InsertSessionAsync(query, candidate).ConfigureAwait(false);
+            var created = await ReadWithPartsAsync(query, new StagedUploadSessionKey(request.OwnerId, sessionId)).ConfigureAwait(false);
+            return new StagedUploadBeginning { Session = created, IsReplay = false };
         }, cancellationToken);
 
-    private async Task<bool> InsertSessionAsync(PostgresCommandContext query, NewSession session)
+    // Statements after this lock see every session admitted by another server, so two requests cannot both take the last slot.
+    private async Task LockAdmissionAsync(PostgresCommandContext query)
+    {
+        await using var command = query.Command("SELECT pg_advisory_xact_lock(hashtextextended(@scope, 0))");
+        command.Parameters.AddWithValue("scope", $"staged-upload-admission:{database.Sessions}");
+        await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
+    }
+
+    // A closed session counts until its files are removed, so aborting and starting again cannot exceed the limit.
+    private async Task EnsureCapacityAsync(PostgresCommandContext query, long sizeBytes, StagedUploadLimits limits)
+    {
+        await using var command = query.Command($"""
+            SELECT count(*) FILTER (WHERE state = 'uploading' AND expires_at > clock_timestamp()),
+                COALESCE(sum(size_bytes), 0)::bigint
+            FROM {database.Sessions} WHERE state IN ('uploading', 'completed') OR cleanup_pending
+            """);
+        await using var reader = await command.ExecuteReaderAsync(query.CancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(query.CancellationToken).ConfigureAwait(false);
+        if (reader.GetInt64(0) >= limits.MaxOpenSessions)
+        {
+            throw StagedUploadException.SessionLimitReached();
+        }
+
+        if (sizeBytes > limits.MaxStagedBytes - reader.GetInt64(1))
+        {
+            throw StagedUploadException.StagedBytesLimitReached();
+        }
+    }
+
+    private async Task InsertSessionAsync(PostgresCommandContext query, NewSession session)
     {
         await using var command = query.Command($"""
             INSERT INTO {database.Sessions} (session_id, owner_id, idempotency_key, request_sha256, file_name,
                 media_type, size_bytes, content_sha256, part_size_bytes, expires_at)
             VALUES (@session, @owner, @key, @fingerprint, @fileName, @mediaType, @size, @digest, @partSize, now() + @lifetime)
-            ON CONFLICT (owner_id, idempotency_key) DO NOTHING
             """);
         var request = session.Request;
         command.Parameters.AddWithValue("session", session.SessionId);
@@ -50,10 +79,10 @@ internal sealed partial class PostgresStagedUploadSessionStore
         command.Parameters.AddWithValue("digest", request.Sha256);
         command.Parameters.AddWithValue("partSize", session.Terms.PartSizeBytes);
         command.Parameters.AddWithValue("lifetime", session.Terms.Lifetime);
-        return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false) == 1;
+        await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<Guid> FindReplayedSessionAsync(PostgresCommandContext query, StagedUploadRequest request, byte[] fingerprint)
+    private async Task<Guid?> FindReplayedSessionAsync(PostgresCommandContext query, StagedUploadRequest request, byte[] fingerprint)
     {
         await using var command = query.Command(
             $"SELECT session_id, request_sha256 FROM {database.Sessions} WHERE owner_id = @owner AND idempotency_key = @key");
@@ -62,7 +91,7 @@ internal sealed partial class PostgresStagedUploadSessionStore
         await using var reader = await command.ExecuteReaderAsync(query.CancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(query.CancellationToken).ConfigureAwait(false))
         {
-            throw new StagedUploadException(StagedUploadFailure.NotFound, "Upload session was not found.");
+            return null;
         }
 
         return CryptographicOperations.FixedTimeEquals(reader.GetFieldValue<byte[]>(1), fingerprint)

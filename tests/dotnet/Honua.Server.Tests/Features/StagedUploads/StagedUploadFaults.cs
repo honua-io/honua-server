@@ -95,3 +95,14 @@ internal sealed class FailingSessionDeletes(IStagedContentStore inner, Guid fail
             ? throw new InvalidOperationException("The store refused this session.")
             : base.DeleteAllAsync(sessionId, cancellationToken);
 }
+
+internal sealed class StorageOutage
+{
+    public bool IsActive { get; set; }
+}
+
+internal sealed class InterruptibleDeletes(IStagedContentStore inner, StorageOutage outage) : DelegatingContentStore(inner)
+{
+    public override Task DeleteAllAsync(Guid sessionId, CancellationToken cancellationToken = default)
+        => outage.IsActive ? throw StagedUploadException.StorageUnavailable() : base.DeleteAllAsync(sessionId, cancellationToken);
+}

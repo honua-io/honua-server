@@ -6,21 +6,25 @@ using Microsoft.Extensions.Logging;
 
 namespace Honua.Infrastructure.StagedUploads;
 
+internal readonly record struct StagedUploadSweepItem(StagedUploadCleanupKind Kind, Guid SessionId);
+
 // One session's failure never stops a sweep: its row keeps the work for the next sweep, and the rest go on.
 internal sealed partial class StagedUploadSweepGuard(ILogger logger)
 {
-    public async Task RunAsync(Guid sessionId, Func<Task> work, CancellationToken cancellationToken)
+    public async Task RunAsync(StagedUploadSweepItem item, Func<Task> work, CancellationToken cancellationToken)
     {
         try
         {
             await work().ConfigureAwait(false);
+            StagedUploadMetrics.RecordCleaned(item.Kind);
         }
         catch (Exception exception) when (IsSessionFailure(exception, cancellationToken))
         {
+            StagedUploadMetrics.RecordCleanupFailed(item.Kind);
             // The content store has already logged an unavailable store.
             if (exception is not StagedUploadException { Failure: StagedUploadFailure.StorageUnavailable })
             {
-                SessionSweepFailed(logger, sessionId, exception.GetType().Name);
+                SessionSweepFailed(logger, item.SessionId, exception.GetType().Name);
             }
         }
     }

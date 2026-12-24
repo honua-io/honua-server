@@ -41,8 +41,6 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
             // The operation failed after it was admitted. Record the failure before the
             // exception leaves this middleware — the global exception handler runs further up
             // and maps the response the audit layer would otherwise never see.
-            // The record is written with an independent token so a torn-down request still
-            // leaves the row behind.
             var faultStatus = ExceptionMapper.Map(pipelineException).StatusCode;
             var faultDescriptor = ResolveDescriptor(context, faultStatus);
             if (faultDescriptor is not null)
@@ -53,8 +51,7 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
                         context,
                         faultDescriptor,
                         faultStatus,
-                        requestedAt),
-                    CancellationToken.None).ConfigureAwait(false);
+                        requestedAt)).ConfigureAwait(false);
             }
 
             throw;
@@ -96,7 +93,7 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
             ? HttpAuditEventFactory.CreateDescriptorEvent(context, descriptor, status, requestedAt)
             : HttpAuditEventFactory.CreateAuthOutcomeEvent(context, status, requestedAt, includeLineage: true);
 
-        await TryRecordAsync(context, auditEvent, context.RequestAborted).ConfigureAwait(false);
+        await TryRecordAsync(context, auditEvent).ConfigureAwait(false);
     }
 
     // The generic admin row, including one renamed after its catalog operation, only stands in for handlers that
@@ -128,7 +125,8 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
             ResolveDescriptor(context, ExceptionMapper.Map(exception).StatusCode) is not null;
     }
 
-    private static async Task TryRecordAsync(HttpContext context, AuditEvent auditEvent, CancellationToken cancellationToken)
+    // The operation has already happened, so its row is written even when the client has gone.
+    private static async Task TryRecordAsync(HttpContext context, AuditEvent auditEvent)
     {
         var auditLog = context.RequestServices.GetService<IAuditLog>();
         if (auditLog is null)
@@ -138,7 +136,7 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
 
         try
         {
-            await auditLog.RecordAsync(auditEvent, cancellationToken).ConfigureAwait(false);
+            await auditLog.RecordAsync(auditEvent, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
         {
