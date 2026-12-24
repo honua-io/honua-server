@@ -16,7 +16,7 @@ public sealed class RasterWebMercatorSqlTests
         sql.Should().StartWith("ST_Transform(CASE ST_GeometryType(ST_Envelope(r.raster))");
         sql.Should().Contain("LEAST(GREATEST(ST_Y(ST_Envelope(r.raster)), -85.0511287798066), 85.0511287798066)");
         sql.Should().Contain(
-            "ELSE ST_ClipByBox2D(ST_Envelope(r.raster), ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326)) END, 3857)");
+            "ELSE ST_ClipByBox2D(ST_Envelope(r.raster), ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326)) END END, 3857)");
     }
 
     [UnitTest]

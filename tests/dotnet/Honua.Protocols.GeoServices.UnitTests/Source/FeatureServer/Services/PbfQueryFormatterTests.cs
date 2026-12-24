@@ -810,6 +810,34 @@ public sealed partial class PbfQueryFormatterTests
 
     // ── Helpers ─────────────────────────────────────────────────
 
+    [Theory]
+    [InlineData("GEOMETRYCOLLECTION(POLYGON((0 0,0 1,1 1,0 0)),POLYGON((5 5,5 6,6 6,5 5)))", "MULTIPOLYGON(((0 0,0 1,1 1,0 0)),((5 5,5 6,6 6,5 5)))")]
+    [InlineData("GEOMETRYCOLLECTION(LINESTRING(0 0,1 1),MULTILINESTRING((2 2,3 3)))", "MULTILINESTRING((0 0,1 1),(2 2,3 3))")]
+    [InlineData("GEOMETRYCOLLECTION(POINT(0 0),POINT(1 1))", "MULTIPOINT((0 0),(1 1))")]
+    public void FormatAsPbf_CollectionOfOneKind_EncodesTheMultipartGeometry(string collection, string multipart)
+    {
+        FormatShape(collection).Should().Equal(FormatShape(multipart));
+    }
+
+    [Fact]
+    public void FormatAsPbf_MixedCollection_WritesTheFeatureWithoutGeometry()
+    {
+        var queryResult = GetFirstLengthDelimitedField(FormatShape("GEOMETRYCOLLECTION(POINT(0 0),LINESTRING(0 0,1 1))"), fieldNumber: 2);
+        var feature = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(queryResult, fieldNumber: 1), fieldNumber: 15);
+
+        FindFirstLengthDelimitedField(feature, fieldNumber: 1).Should().NotBeNull();
+        FindFirstLengthDelimitedField(feature, fieldNumber: 2).Should().BeNull();
+    }
+
+    private byte[] FormatShape(string wkt)
+    {
+        var wkb = new WKBWriter().Write(new WKTReader().Read(wkt));
+        var feature = Feature.Create(1, wkb, new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
+        return _sut.FormatAsPbf(
+            QueryResult<Feature>.Create(1, [feature]), CreatePointLayer(), returnGeometry: true, outputSrid: null,
+            returnZ: false, returnM: false, geometryPrecision: null, maxAllowableOffset: null, outFields: null).response;
+    }
+
     private static MetadataV2Object CreatePointLayer() =>
         CreateLayer(
             [new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false }],

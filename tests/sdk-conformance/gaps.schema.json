@@ -28,6 +28,16 @@
             "description": "The gap counts only for a run that reports a failure with a message and leaves out the observations named here. A value that is wrong is never excused.",
             "const": true
           },
+          "expectedError": {
+            "description": "Goes with onlyUnanswered: text that the message of the failed run has to contain, such as the class or code of the error the ticket describes. Another error is not excused.",
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "reason": {
+            "description": "Why the values are wrong, for a gap that excuses wrong values.",
+            "type": "string",
+            "minLength": 1
+          },
           "cause": {
             "description": "What has to change: the SDK or the server.",
             "enum": ["sdk", "server"]

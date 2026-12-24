@@ -407,18 +407,16 @@ public sealed class AuditFixGeoServicesBatch2Tests
         await bufResult.ExecuteAsync(bufCtx);
         await opService.DidNotReceive().BufferAsync(Arg.Any<byte[]>(), Arg.Any<int>(), double.PositiveInfinity, Arg.Any<bool>(), Arg.Any<CancellationToken>());
 
-        // GADV-08A & 08B: ExtendToTrimLine reaches separated trim line and handles extreme coords without NaN crash
-        var extendMethod = typeof(GeometryServiceHandler).GetMethod("ExtendToTrimLine", BindingFlags.Static | BindingFlags.NonPublic);
-        extendMethod.Should().NotBeNull();
+        // GADV-08A & 08B: trimExtend reaches separated trim line and handles extreme coords without NaN crash
         var factory = new GeometryFactory();
         var separatedLine = factory.CreateLineString([new Coordinate(0, 0), new Coordinate(1, 0)]);
         var trimLine = factory.CreateLineString([new Coordinate(10, -5), new Coordinate(10, 5)]);
-        var extended = (LineString)extendMethod!.Invoke(null, [separatedLine, trimLine, factory, separatedLine.Coordinates])!;
+        var extended = GeometryServiceHandler.TrimOrExtend(separatedLine, trimLine);
         extended.Coordinates[^1].X.Should().BeApproximately(10.0, 1e-9);
 
         var extremeLine = factory.CreateLineString([new Coordinate(-1e160, 0), new Coordinate(1e160, 0)]);
         var extremeTrim = factory.CreateLineString([new Coordinate(2e160, -1e160), new Coordinate(2e160, 1e160)]);
-        var act = () => extendMethod.Invoke(null, [extremeLine, extremeTrim, factory, extremeLine.Coordinates]);
+        var act = () => GeometryServiceHandler.TrimOrExtend(extremeLine, extremeTrim);
         act.Should().NotThrow();
     }
 

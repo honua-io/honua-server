@@ -91,6 +91,24 @@ public sealed class GeometryServiceTransformation
 
     [JsonPropertyName("name")]
     public string? Name { get; init; }
+
+    [JsonPropertyName("geoTransforms")]
+    public GeometryServiceTransformationStep[]? GeoTransforms { get; init; }
+}
+
+public sealed class GeometryServiceTransformationStep
+{
+    [JsonPropertyName("wkid")]
+    public int? Wkid { get; init; }
+
+    [JsonPropertyName("latestWkid")]
+    public int? LatestWkid { get; init; }
+
+    [JsonPropertyName("name")]
+    public string? Name { get; init; }
+
+    [JsonPropertyName("transformForward")]
+    public bool TransformForward { get; init; }
 }
 
 public sealed class GeometryServiceToGeoCoordinateStringResponse

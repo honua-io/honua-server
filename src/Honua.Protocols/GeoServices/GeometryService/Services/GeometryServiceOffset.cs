@@ -15,6 +15,9 @@ namespace Honua.Protocols.GeoServices.GeometryService.Services;
 // positive distance on the left of a line, so both branches negate the distance.
 internal static class GeometryServiceOffset
 {
+    // bevelRatio does not apply to mitred corners: they are drawn up to this many distances out.
+    private const double MitreLimit = 10d;
+
     public static Geometry Draw(Geometry geometry, JoinStyle joinStyle, OffsetParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(geometry);
@@ -22,8 +25,7 @@ internal static class GeometryServiceOffset
 
         var distance = parameters.OffsetDistance;
         var quadrantSegments = NtsBufferParameters.DefaultQuadrantSegments;
-        var mitreLimit = parameters.BevelRatio;
-        var bufferParameters = new NtsBufferParameters(quadrantSegments, EndCapStyle.Round, joinStyle, mitreLimit);
+        var bufferParameters = new NtsBufferParameters(quadrantSegments, EndCapStyle.Round, joinStyle, MitreLimit);
         if (geometry is IPolygonal)
         {
             return parameters.OverlayBudget.Buffer(geometry, -distance, bufferParameters);
@@ -37,6 +39,6 @@ internal static class GeometryServiceOffset
             parameters.OverlayBudget.Buffer(geometry.GetGeometryN(part), Math.Abs(distance), bufferParameters);
         }
 
-        return OffsetCurve.GetCurve(geometry, -distance, quadrantSegments, joinStyle, mitreLimit);
+        return OffsetCurve.GetCurve(geometry, -distance, quadrantSegments, joinStyle, MitreLimit);
     }
 }

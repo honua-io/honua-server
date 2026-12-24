@@ -154,7 +154,7 @@ internal static partial class MapServerEndpoints
                     token.ThrowIfCancellationRequested();
                     var renderResult = await RenderRasterTileV2Async(
                         context,
-                        ResolveExportServiceSrid(plan.Service, plan.Layers.Select(static layer => layer.Layer).ToArray()),
+                        plan.Service.ResolveSrid(plan.Layers.Select(static layer => layer.Layer.Resource)),
                         plan.RenderLayers,
                         tile.Z,
                         tile.Y,
