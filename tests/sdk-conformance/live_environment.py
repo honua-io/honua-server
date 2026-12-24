@@ -176,7 +176,7 @@ class LiveEnvironmentTests(unittest.TestCase):
         self.assertEqual(count(EDITABLE_LAYER), EXPECTED["layers"]["editable"]["count"] - 1)
         hashes = [entry["headerSha256"] for entry in control("GET", "/log")
                   if entry["event"] == "request" and entry["path"].endswith("/ApplyEdits")]
-        self.assertEqual(hashes, [{"idempotency-key": hashlib.sha256(key.encode()).hexdigest()}] * 2)
+        self.assertEqual(hashes, [{"idempotency-key": hash_of([key])}] * 2)
 
     def test_grpc_reads_pass_through_the_proxy_and_its_prefix(self):
         query_of_one_group = [(2, POINTS_LAYER), (3, "category = 'group-3'")]

@@ -27,7 +27,17 @@ ANSWER_KEY = {"layers": {
     "points_900": {"count": 900}, "points_filtered": {"count": 600},
     "crossed_first": {"count": 40, "idsSha256": "first"}, "crossed_second": {"count": 60, "idsSha256": "second"}},
     "queries": {"group3InView": {"idsSha256": "view"},
-                "largeAmounts": {"count": 300, "idsSha256": "large", "matchingIds": [5, 6]}}}
+                "largeAmounts": {"count": 300, "idsSha256": "large", "matchingIds": [5, 6]},
+                "largeThinAmounts": {"count": 10049, "idsSha256": "thin"}},
+    "processes": {
+        "buffer": {"projected": {"count": 12, "idsSha256": "zones", "areaSum": 5000}},
+        "dissolve": {"projected": {"groups": [{"group": "a", "count": 4, "sum": 50}], "areaSum": 700}},
+        "simplify": {"projected": {"count": 12, "idsSha256": "zones", "vertexCount": 48}},
+        "project": {"projected": {"count": 12, "idsSha256": "zones", "sampleVertices": [[-157, 21], [-157, 22], [-156, 22]]}},
+        **{name: {"projected": {"count": 12, "idsSha256": "zones", "matchCount": 2, "carried": ["1 a", "1 b"]},
+                  "twoFilters": {"count": 12, "idsSha256": "zones", "matchCount": 2, "carried": ["1 a", "1 b"]}}
+           for name in ("spatialJoin", "enrich")},
+        "copy": {"projected": {"count": 12, "namesSha256": "names"}}}}
 
 DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE = {
     "saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250, "loadedAmountSum": 900,
@@ -225,6 +235,55 @@ class AlternativeOutcomeTests(unittest.TestCase):
             ("secondOriginRequestCount", 1), ("refusedWithTypedError", False), ("changedLinkCount", 0)]))
         self.assert_outcomes("R13", OutcomeExpectation(
             {"route": "redirect"}, {**refused, "changedLinkCount": 0}, [("changedLinkCount", 1)]))
+
+    def test_a_process_result_with_one_wrong_part(self):
+        found = {"rowCount": 12, "idsSha256": "zones"}
+        ended = {"acceptedRunCount": 1, "endedInTime": True}
+        groups = [{"group": "a", "count": 4, "sum": 50}]
+        matched = {**found, "matchCount": 2, "carried": ["1 a", "1 b"]}
+        ids_wrong = [("rowCount", 13), ("idsSha256", "other")]
+        matches_wrong = [*ids_wrong, ("matchCount", 1), ("carried", ["1 a"]), ("carried", ["1 b", "1 a"])]
+        for scenario_id, name, answer, wrong_values in (
+                ("R22", "projected", {**found, "areaSum": 5050}, [*ids_wrong, ("areaSum", 4800), ("areaSum", 0)]),
+                ("R23", "projected", {"groups": groups, "areaSum": 700}, [
+                    ("groups", []), ("groups", [{**groups[0], "count": 5}]), ("groups", [{**groups[0], "sum": 51}]), ("areaSum", 710)]),
+                ("R24", "projected", {**found, "vertexCount": 48}, [*ids_wrong, ("vertexCount", 96)]),
+                ("R25", "projected", {**found, "sampleVertices": [[-157, 21], [-157, 22], [-156, 22]]},
+                 [*ids_wrong, ("sampleVertices", [[21, -157], [22, -157], [22, -156]]), ("sampleVertices", [])]),
+                ("R26", "projected", matched, matches_wrong), ("R27", "twoFilters", matched, matches_wrong),
+                ("R28", "projected", {"rowCount": 12, "namesSha256": "names"}, [("rowCount", 0), ("namesSha256", "other")])):
+            with self.subTest(scenario_id):
+                self.assert_outcomes(scenario_id, OutcomeExpectation({"input": name}, {**answer, **ended}, [
+                    *wrong_values, ("acceptedRunCount", 0), ("acceptedRunCount", 2), ("endedInTime", False)]))
+
+    def test_an_empty_input_has_an_empty_result(self):
+        nothing = {"rowCount": 0, "idsSha256": hashlib.sha256(b"").hexdigest(), "acceptedRunCount": 1, "endedInTime": True}
+        for scenario_id, name, own in (
+                ("R22", "noMatch", {"areaSum": 0}), ("R24", "noMatch", {"vertexCount": 0}),
+                ("R25", "emptyLayer", {"sampleVertices": []}),
+                ("R26", "noMatch", {"matchCount": 0, "carried": []}), ("R27", "noMatch", {"matchCount": 0, "carried": []})):
+            with self.subTest(scenario_id):
+                self.assert_outcomes(scenario_id, OutcomeExpectation({"input": name}, {**nothing, **own}, [
+                    ("rowCount", 90), ("idsSha256", "all"), ("endedInTime", False),
+                    *((field, 1 if value == 0 else [[1, 2]]) for field, value in own.items())]))
+
+    def test_the_life_of_a_job(self):
+        self.assert_outcomes("R29", OutcomeExpectation(
+            {}, {"waitEndedWith": "cancelled-error", "serverStatus": "dismissed", "endedInTime": True},
+            [("waitEndedWith", "result"), ("serverStatus", "running"), ("endedInTime", False)]))
+        self.assert_outcomes("R30", OutcomeExpectation(
+            {}, {"waitEndedWith": "timeout-error", "waitedSeconds": 2.1, "startedRunCount": 1},
+            [("waitEndedWith", "result"), ("waitedSeconds", 1), ("waitedSeconds", 60), ("startedRunCount", 2)]))
+        whole = {"rowCount": 10049, "idsSha256": "thin"}
+        self.assert_outcomes("R31", OutcomeExpectation(
+            {}, {**whole, "restartCount": 1, "startedRunCount": 1},
+            [("rowCount", 5000), ("idsSha256", "part"), ("restartCount", 0), ("startedRunCount", 2)]))
+        failed = {"waitEndedWith": "failed-error", "rowCount": 0, "idsSha256": hashlib.sha256(b"").hexdigest(), "endedInTime": True}
+        self.assert_outcomes("R32", OutcomeExpectation(
+            {}, failed, [("waitEndedWith", "result"), ("rowCount", 5000), ("idsSha256", "part"), ("endedInTime", False)]))
+        self.assert_outcomes("R32", OutcomeExpectation(
+            {}, {**failed, **whole, "waitEndedWith": "result"},
+            [("waitEndedWith", "failed-error"), ("rowCount", 5000), ("rowCount", 0), ("idsSha256", "part")]))
 
     def test_writes_without_a_key(self):
         reported = {"newRowCount": 1, "requestCount": 1, "distinctKeyCount": 0, "outcome": "unknown"}
