@@ -1156,15 +1156,13 @@ public static partial class VersionManagementServerEndpoints
 
     private static async Task<MetadataV2Service?> FindServiceAsync(string serviceId, ContextToken call)
     {
-        if (call.Context.RequestServices.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
-        {
-            return null;
-        }
-
-        var snapshot = await graphProvider.GetCurrentAsync(call.CancellationToken).ConfigureAwait(false);
-        return snapshot.Graph.Services.FirstOrDefault(service =>
-            string.Equals(service.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(service.EffectivePublicName, serviceId, StringComparison.OrdinalIgnoreCase));
+        var validation = await FeatureServerResourceValidationHelpers.ValidateServiceV2Async(
+            call.Context.RequestServices.GetRequiredService<IResourceValidator>(),
+            serviceId,
+            call.Context,
+            logger: null,
+            call.CancellationToken).ConfigureAwait(false);
+        return validation.IsValid ? validation.Service : null;
     }
 
     private static async Task<VersionConflictInfo[]> RedactConflictsAsync(
