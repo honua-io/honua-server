@@ -787,7 +787,7 @@ internal sealed partial class DeployWorkflowService
 
     private static WorkflowOperationRecord DeferTransientSubmission(
         WorkflowOperationRecord operation, DeployProviderTransientException failure)
-        => DeployWorkflowReconciler.WithTransientDeferral(operation, DateTimeOffset.UtcNow, failure.Message) with
+        => DeployWorkflowReconciler.WithTransientDeferral(operation, DateTimeOffset.UtcNow, failure) with
         {
             UpdatedAt = DateTimeOffset.UtcNow,
             CompletedAt = null

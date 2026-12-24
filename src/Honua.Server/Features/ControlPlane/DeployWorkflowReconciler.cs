@@ -31,8 +31,8 @@ internal sealed partial class DeployWorkflowReconciler(
                 UpdatedAt = DateTimeOffset.UtcNow
             };
             if (!await workflowStore.TrySetAsync(preparing, cancellationToken: cancellationToken).ConfigureAwait(false)) return;
-            var claimed = await workflowStore.GetAsync(operation.OperationId, cancellationToken).ConfigureAwait(false);
-            if (claimed is null || claimed.CurrentPhase != ICheckpointedDeployBackend.PreparingPhase) return;
+            // The claim is not read back: an error on that read would leave a migration that never started looking interrupted.
+            var claimed = preparing with { Version = preparing.Version + 1 };
             var checkpoint = await backend.PrepareCheckpointAsync(claimed, cancellationToken).ConfigureAwait(false);
             var prepared = claimed with
             {
@@ -42,7 +42,7 @@ internal sealed partial class DeployWorkflowReconciler(
                 Deploy = claimed.Deploy! with { CurrentRevision = checkpoint.StableRevision },
                 UpdatedAt = DateTimeOffset.UtcNow
             };
-            await workflowStore.TrySetAsync(prepared, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await SaveStepOutcomeAsync(prepared, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -79,7 +79,7 @@ internal sealed partial class DeployWorkflowReconciler(
                         ? operation.Deploy.TrafficExposedAt ?? DateTimeOffset.UtcNow : operation.Deploy.TrafficExposedAt
                 }
             };
-            await workflowStore.TrySetAsync(exposed, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await SaveStepOutcomeAsync(exposed, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -102,7 +102,7 @@ internal sealed partial class DeployWorkflowReconciler(
                 CompletedAt = result.Status is WorkflowOperationStatus.Failed or WorkflowOperationStatus.ManualInterventionRequired
                     ? DateTimeOffset.UtcNow : null
             };
-            await workflowStore.TrySetAsync(activated, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await SaveStepOutcomeAsync(activated, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -173,8 +173,10 @@ internal sealed partial class DeployWorkflowReconciler(
             Log.DeployAdmissionRefused(logger, operationId, ex.Message);
             await RecordAdmissionRefusalAsync(reconciledVersion, ex, reconciliationCancellation.Token).ConfigureAwait(false);
         }
-        catch (DeployProviderTransientException ex)
+        catch (Exception ex) when (ex is DeployProviderTransientException ||
+            (!reconciliationCancellation.IsCancellationRequested && ReleaseReconciliationTransientErrors.IsTransient(ex)))
         {
+            Log.TransientErrorDeferred(logger, operationId, DescribeTransientFailure(ex));
             await RecordTransientDeferralAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException ||
@@ -187,12 +189,12 @@ internal sealed partial class DeployWorkflowReconciler(
 
     private async Task ReconcileStoredOperationAsync(WorkflowOperationRecord stored, CancellationToken cancellationToken)
     {
-        // A pass that gets through without a transient provider error ends the retry streak. Steps that
+        // A pass that gets through without a transient error ends the retry streak. Steps that
         // write their own record start from the cleared copy, and a pass that writes nothing saves it.
         var operation = WithoutTransientDeferral(stored);
         var updated = await EvaluateDeployOperationAsync(operation, cancellationToken).ConfigureAwait(false) ?? operation;
         if (!Equals(updated, stored)
-            && await workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false))
+            && await SaveStepOutcomeAsync(updated, cancellationToken).ConfigureAwait(false))
         {
             Log.WorkflowOperationReconciled(logger, stored.OperationId, updated.Status.ToString());
         }
@@ -377,6 +379,11 @@ internal sealed partial class DeployWorkflowReconciler(
         catch (OperationCanceledException) when (reconciliationCancellation.IsCancellationRequested)
         {
             // Lease or caller cancellation won the race; skip the stale write and let the next pass decide.
+        }
+        catch (Exception ex) when (ReleaseReconciliationTransientErrors.IsTransient(ex))
+        {
+            // The store is unavailable too, so the next pass starts from the record as it was.
+            Log.WorkflowOperationReconcileFailed(logger, operation.OperationId, ex);
         }
     }
 
@@ -1290,10 +1297,10 @@ internal sealed partial class DeployWorkflowReconciler(
         public static partial void WorkflowOperationPollLoopFailed(ILogger logger, Exception exception);
 
         [LoggerMessage(9029, LogLevel.Warning, "Deploy workflow operation {OperationId} will be retried next pass: {Reason}")]
-        public static partial void TransientProviderErrorDeferred(ILogger logger, string operationId, string reason);
+        public static partial void TransientErrorDeferred(ILogger logger, string operationId, string reason);
 
-        [LoggerMessage(9028, LogLevel.Error, "Deploy workflow operation {OperationId} needs manual intervention after transient provider errors past the retry limit: {Reason}")]
-        public static partial void TransientProviderErrorEscalated(ILogger logger, string operationId, string reason);
+        [LoggerMessage(9028, LogLevel.Error, "Deploy workflow operation {OperationId} needs manual intervention after transient errors past the retry limit: {Reason}")]
+        public static partial void TransientErrorEscalated(ILogger logger, string operationId, string reason);
 
         [LoggerMessage(9026, LogLevel.Debug, "Deploy workflow reconciliation lease was lost for operation {OperationId}; another node may continue processing.")]
         public static partial void WorkflowOperationLeaseLost(ILogger logger, string operationId);
