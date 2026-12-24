@@ -7,6 +7,7 @@ using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.ControlPlane;
+using Honua.Core.Geometries;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -165,11 +166,7 @@ internal sealed partial class GeometryFormatConvertJobExecutor : IProcessExecuto
                 // and a WKB-only consumer rejects the SRID flag or misreads the type
                 // word it sets. The SRID is reported on the envelope instead; ask for
                 // 'ewkt' when the SRID must travel inside the value.
-                var writer = new WKBWriter(
-                    ByteOrder.LittleEndian,
-                    handleSRID: false,
-                    emitZ: HasOrdinate(geometry, Ordinate.Z),
-                    emitM: HasOrdinate(geometry, Ordinate.M));
+                var writer = new GeometryWkbWriter { WritesZ = HasOrdinate(geometry, Ordinate.Z), WritesM = HasOrdinate(geometry, Ordinate.M) };
                 return (Convert.ToBase64String(writer.Write(geometry)), "base64");
             default:
                 throw new ArgumentOutOfRangeException(nameof(target), target, "Unsupported target encoding.");

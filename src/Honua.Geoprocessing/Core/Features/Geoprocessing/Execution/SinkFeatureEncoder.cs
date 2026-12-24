@@ -5,9 +5,9 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Honua.Core.Geometries;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -42,7 +42,7 @@ internal static partial class SinkFeatureEncoder
         ArgumentNullException.ThrowIfNull(geometry);
         var detector = new OrdinateDetector();
         geometry.Apply(detector);
-        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: detector.HasZ, emitM: detector.HasM)
+        return new GeometryWkbWriter { WritesZ = detector.HasZ, WritesM = detector.HasM }
             .Write(geometry);
     }
 

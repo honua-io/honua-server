@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.Text.Json;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries.Utilities;
-using NetTopologySuite.IO;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 using Npgsql;
 using NpgsqlTypes;
@@ -39,7 +38,7 @@ internal sealed partial class StreamingFileImportService
         public required List<IFeature> Features { get; init; }
         public int SourceSrid { get; init; }
         public int TargetSrid { get; init; }
-        public required WKBWriter WkbWriter { get; init; }
+        public required GeometryWkbWriter WkbWriter { get; init; }
         public ImportLoadMode LoadMode { get; init; }
         public required IReadOnlyList<string> KeyColumns { get; init; }
         public required GeometryRepairTally RepairTally { get; init; }
@@ -464,7 +463,7 @@ internal sealed partial class StreamingFileImportService
 
     private WkbGateResult CreateWkb(
         IFeature feature,
-        WKBWriter wkbWriter,
+        GeometryWkbWriter wkbWriter,
         GeometryRepairTally repairTally,
         int targetSrid)
     {
@@ -708,9 +707,9 @@ internal sealed partial class StreamingFileImportService
         return null;
     }
 
-    private static WKBWriter SelectWkbWriter(
+    private static GeometryWkbWriter SelectWkbWriter(
         NetTopologySuite.Geometries.Geometry geometry,
-        WKBWriter plainWriter,
+        GeometryWkbWriter plainWriter,
         IImportGeometrySource? sourceGeometry)
     {
         var (hasZ, hasM) = DetectZm(geometry);
@@ -721,7 +720,7 @@ internal sealed partial class StreamingFileImportService
             return plainWriter;
         }
 
-        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
+        return new GeometryWkbWriter { WritesZ = hasZ, WritesM = hasM };
     }
 
     private static readonly GateIssue Unrepairable = GateIssue.Rejected(ImportRowCategories.InvalidGeometry, GateReasons.Unrepairable);

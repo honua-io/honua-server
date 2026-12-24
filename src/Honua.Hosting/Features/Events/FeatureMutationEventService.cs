@@ -242,7 +242,7 @@ internal sealed class FeatureMutationEventService(
             mutationFeature is not null)
         {
             // Pass layerSrid as the enrichment fallback so mutation paths whose default
-            // WKBWriter does not embed SRID (gRPC ApplyEdits, WFS Transaction) still
+            // GeometryWkbWriter does not embed SRID (gRPC ApplyEdits, WFS Transaction) still
             // emit geometry/geometryCrs to streaming subscribers.
             var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(mutationFeature, layerSrid, _logger);
             geometryEnvelope ??= enrichment.GeometryEnvelope;

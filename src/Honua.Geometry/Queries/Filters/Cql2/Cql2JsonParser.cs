@@ -5,9 +5,9 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Core.Queries.Filters.Cql2;
 
@@ -646,7 +646,7 @@ public sealed class Cql2JsonParser
             var geometry = FilterParserGeometryGuard.ParseGeoJsonGeometry(geoJson, "CQL2-JSON geometry literal");
             var srid = ResolveGeometrySrid(element, geometry);
             geometry.SRID = srid;
-            var writer = new WKBWriter();
+            var writer = new GeometryWkbWriter();
             var wkb = writer.Write(geometry);
 
             return new GeometryLiteral(wkb, srid, geoJson);
@@ -682,7 +682,7 @@ public sealed class Cql2JsonParser
         var srid = explicitSrid ?? DefaultSrid;
         var geometryFactory = NtsGeometryServices.Instance.CreateGeometryFactory(srid: srid);
         var geometry = CreateBboxGeometry(geometryFactory, minX, minY, maxX, maxY, srid, explicitSrid.HasValue);
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         var wkb = writer.Write(geometry);
 
         return new GeometryLiteral(wkb, srid, element.GetRawText());
