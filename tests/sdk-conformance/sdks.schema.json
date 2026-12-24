@@ -135,6 +135,14 @@
           },
           "additionalProperties": false
         },
+        "missingRunners": {
+          "description": "The scenarios of the suite version the SDK pins that its runner has no code for, with the reason. A scenario added since is not listed. This is information only: every one of them stays required.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/reason"
+          }
+        },
         "pagesByOffset": {
           "description": "The transports whose replies hold a next link that the SDK ignores, because it asks for the next page by offset.",
           "type": "array",

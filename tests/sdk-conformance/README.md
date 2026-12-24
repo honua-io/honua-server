@@ -291,7 +291,10 @@ SDK ships and, for each, the values of the parameters `readPath`, `path` and `so
 applies when all of its values are listed for its transport, so `offline-download` runs on `grpc` only for an SDK that can
 download a layer over gRPC. An SDK that gains a transport or a read path adds it there. One that starts to follow the next
 links of a transport takes it out of `pagesByOffset`. `notApplicable` gives the reason for each transport that a scenario
-asks of the SDK and the SDK does not ship, such as `ogc-processes` without a geoprocessing package.
+asks of the SDK and the SDK does not ship, such as `ogc-processes` without a geoprocessing package. `missingRunners` names
+the scenarios of the suite version an SDK pins that its runner has no code for, with the reason. A scenario of a newer version
+is not listed, because no runner has it before the SDK moves its pin. The list excuses nothing: these scenarios stay required,
+so that SDK is red at their tier.
 
 The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
 skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result

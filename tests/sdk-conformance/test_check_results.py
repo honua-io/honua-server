@@ -18,7 +18,7 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
 from cases import (  # noqa: E402
-    READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
+    READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, label, required_counts)
 from check_results import (  # noqa: E402
     Exam, InvalidInput, coverage_problem, gap_list_problems, problem_with, read, repository_suite, stale_part)
 from json_schema import load_json, schema_errors  # noqa: E402
@@ -489,6 +489,18 @@ class RepositoryFilesTests(unittest.TestCase):
                     self.assertEqual(wrong(case, in_file), {"readerLoaded"})
                     self.assertEqual(wrong(case, {**whole_file, "readerLoaded": True}), {"rowCount", "orderedIdsSha256"})
                     self.assertEqual(wrong(case, {**live, "readerLoaded": True}), {"rowCount", "orderedIdsSha256"})
+
+    def test_a_missing_runner_names_a_scenario_of_the_sdk_and_excuses_nothing(self):
+        self.assertEqual(set(self.suite.sdks["dotnet"]["missingRunners"]), {"R16", "W10"})
+        for sdk, support in self.suite.sdks.items():
+            cases = list(cases_for(self.suite, sdk))
+            for scenario in support.get("missingRunners", {}):
+                with self.subTest(sdk=sdk, scenario=scenario):
+                    without_code = [label(scenario, case.transport, case.parameters) for case in cases if case.scenario["id"] == scenario]
+                    self.assertTrue(without_code)
+                    run = {"sdk": sdk, "suiteVersion": self.scenarios["version"], "results": []}
+                    problems = Exam(self.suite._replace(gaps=[]), sdk, "nightly", {}, TODAY).problems_in(run)
+                    self.assertLessEqual({f"{name} has no result" for name in without_code}, set(problems))
 
     def test_an_offline_download_over_grpc_that_ends_early_fails_even_when_it_reports_success(self):
         answer_key = {"layers": {"replica": {"count": 2500, "idsSha256": "all"}}}
