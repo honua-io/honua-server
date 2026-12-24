@@ -45,7 +45,6 @@ public sealed class WebMercatorAntimeridianSqlTests(PostgresFixture fixture)
             .OrderBy(part => part.MinX)
             .SelectMany(part => new[] { part.MinX / DegreeMeters, part.MaxX / DegreeMeters })
             .ToArray();
-        edges.Should().HaveCount(expected.Length);
-        edges.Zip(expected).Should().OnlyContain(pair => Math.Abs(pair.First - pair.Second) < 1e-6);
+        edges.Should().Equal(expected, (actual, wanted) => Math.Abs(actual - wanted) < 1e-6);
     }
 }
