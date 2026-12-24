@@ -131,21 +131,16 @@ public sealed class FormXlsFormMapperTests
     }
 
     [UnitTheory]
-    [InlineData("begin_group", false)]
-    [InlineData("begin group", false)]
-    [InlineData("begin_repeat", true)]
-    [InlineData("begin repeat", true)]
-    public void ToPackage_GroupWithoutRules_BecomesASection(string type, bool repeatable)
-    {
-        var package = Import(
-            Row(2, type, "rounds", "label", "Rounds"),
-            Row(3, "text", "name", "relevant", "1 = 1"),
-            Row(4, EndOf(type)));
+    [InlineData("begin_group")]
+    [InlineData("begin group")]
+    public void ToPackage_GroupWithoutRules_BecomesASingleSection(string type)
+        => ImportSection(type).Repeatable.Should().BeFalse();
 
-        package.Sections.Should().ContainSingle()
-            .Which.Should().Match<FormSectionDefinition>(section => section.SectionId == "rounds" && section.Repeatable == repeatable);
-        package.Fields.Should().ContainSingle().Which.RelevanceExpression.Should().Be("1 = 1");
-    }
+    [UnitTheory]
+    [InlineData("begin_repeat")]
+    [InlineData("begin repeat")]
+    public void ToPackage_RepeatWithoutRules_BecomesARepeatableSection(string type)
+        => ImportSection(type).Repeatable.Should().BeTrue();
 
     [UnitTest]
     public void ToPackage_Expressions_AreCarriedUnderTheXlsFormLanguage()
@@ -278,6 +273,17 @@ public sealed class FormXlsFormMapperTests
     }
 
     private static string EndOf(string type) => type.Replace("begin", "end", StringComparison.Ordinal);
+
+    private static FormSectionDefinition ImportSection(string type)
+    {
+        var package = Import(
+            Row(2, type, "rounds", "label", "Rounds"),
+            Row(3, "text", "name", "relevant", "1 = 1"),
+            Row(4, EndOf(type)));
+
+        package.Fields.Should().ContainSingle().Which.RelevanceExpression.Should().Be("1 = 1");
+        return package.Sections.Should().ContainSingle(static section => section.SectionId == "rounds").Subject;
+    }
 
     private static void ShouldReportOnly(XlsFormResult<FormPackageDocument> result, int rowNumber, string column)
     {
