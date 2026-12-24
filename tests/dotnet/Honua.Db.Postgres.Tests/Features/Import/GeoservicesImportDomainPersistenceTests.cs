@@ -22,7 +22,7 @@ using Moq;
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
 [Collection("Database")]
-public sealed class GeoservicesImportDomainPersistenceTests(PostgresFixture fixture)
+public sealed partial class GeoservicesImportDomainPersistenceTests(PostgresFixture fixture)
 {
     [Fact]
     public async Task ImportLayerAsync_WithCodedValueAndRangeDomains_PersistsThemOntoPublishedMetadataV2Field()
@@ -113,10 +113,11 @@ public sealed class GeoservicesImportDomainPersistenceTests(PostgresFixture fixt
         }
     }
 
-    private GeoservicesImportService CreateService(PostgresMetadataV2GraphStore graphStore, string dataSchema)
+    private GeoservicesImportService CreateService(
+        PostgresMetadataV2GraphStore graphStore, string dataSchema, HttpMessageHandler? source = null)
     {
         var restClient = new GeoServicesRestClient(
-            new HttpClient(new DomainFeatureServerHandler()),
+            new HttpClient(source ?? new DomainFeatureServerHandler()),
             NullLogger<GeoServicesRestClient>.Instance,
             (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
 
