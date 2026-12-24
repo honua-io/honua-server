@@ -40,4 +40,11 @@ public class TileLimits
         get => TileGenerationTimeout;
         set => TileGenerationTimeout = value;
     }
+
+    public TileLimits WithMaxTileSize(long maxTileSize)
+    {
+        var limits = (TileLimits)MemberwiseClone();
+        limits.MaxTileSize = maxTileSize;
+        return limits;
+    }
 }

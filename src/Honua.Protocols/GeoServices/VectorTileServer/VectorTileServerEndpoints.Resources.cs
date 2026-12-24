@@ -404,7 +404,7 @@ internal static partial class VectorTileServerEndpoints
         }
     }
 
-    // A font stack with no served font, or a range that is not bundled, is not-found rather than an empty glyph stack.
+    // A renderer drops the whole tile when a glyph request fails, so every font stack is drawn with the bundled face.
     private static async Task<IResult> HandleGetGlyphRange(HttpContext context, string fontstack, string range)
     {
         var serviceError = await ValidateVectorTileServiceAsync(context);
