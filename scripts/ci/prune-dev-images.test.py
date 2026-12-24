@@ -109,6 +109,29 @@ class PinnedDigestTests(unittest.TestCase):
             self.pin(digest)
         self.assertEqual(MODULE.pinned_digests(self.root), set(digests))
 
+    def pin_on_two_branches(self, digests):
+        """Pins the first digest, the second on another branch and the third on the branch that is left checked out."""
+        base, landed, kept = digests
+        self.pin(base)
+        self.git("branch", "work")
+        self.git("checkout", "--quiet", "-b", "landed")
+        self.pin(landed)
+        self.git("checkout", "--quiet", "work")
+        self.pin(kept)
+
+    def test_a_pin_that_a_merge_dropped_counts(self):
+        digests = [f"sha256:{letter * 64}" for letter in "abc"]
+        self.pin_on_two_branches(digests)
+        self.git("merge", "--quiet", "--strategy", "ours", "--message", "keep", "landed")
+        self.assertEqual(MODULE.pinned_digests(self.root), set(digests))
+
+    def test_a_pin_that_only_a_merge_commit_wrote_counts(self):
+        *digests, resolved = [f"sha256:{letter * 64}" for letter in "abce"]
+        self.pin_on_two_branches(digests)
+        self.git("merge", "--quiet", "--strategy", "ours", "--no-commit", "landed")
+        self.pin(resolved)
+        self.assertEqual(MODULE.pinned_digests(self.root), {*digests, resolved})
+
     def test_unknown_pins_stop_the_run(self):
         with self.assertRaises(MODULE.PruneError):
             MODULE.pinned_digests(self.root)
@@ -230,9 +253,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(prune["permissions"], {"contents": "read", "packages": "write"})
 
     def test_the_prune_checkout_holds_every_file_its_self_test_reads(self):
-        checkout = self.jobs["prune"]["steps"][0]["with"]["sparse-checkout"].split()
+        options = self.jobs["prune"]["steps"][0]["with"]
+        self.assertEqual(options["fetch-depth"], "0")
+        checkout = options["sparse-checkout"].split()
         for path in ("scripts/ci/prune-dev-images.py", "scripts/ci/gh_api.py",
-                     ".github/workflows/dev-image.yml", ".github/workflows/ci.yml"):
+                     ".github/workflows/dev-image.yml", ".github/workflows/ci.yml", MODULE.SUITE_LOCK):
             self.assertIn(path, checkout)
 
 
