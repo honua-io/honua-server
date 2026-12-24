@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -94,7 +94,7 @@
       },
       "steps": [
         "Set the page size.",
-        "For path read, read the whole points_50k layer. For path offline-download, download the replica layer for offline use.",
+        "For path read, read the whole points_50k layer. For path offline-download, download the replica layer for offline use, on transport grpc with a download whose pages come over gRPC.",
         "Collect the id of every row."
       ],
       "observations": {

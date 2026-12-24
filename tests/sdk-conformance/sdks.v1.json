@@ -3,12 +3,12 @@
   "sdks": {
     "dotnet": {
       "repository": "honua-io/honua-sdk-dotnet",
-      "requiredCases": {"pr": 183, "nightly": 191, "candidate": 191},
+      "requiredCases": {"pr": 187, "nightly": 195, "candidate": 195},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "read", "live"],
         "odata": ["collect", "stream", "read", "live"],
-        "grpc": ["collect", "stream", "read", "live"],
+        "grpc": ["collect", "stream", "read", "offline-download", "live"],
         "replica-sync": ["offline-download"],
         "geoparquet": ["geoparquet-export"],
         "flatgeobuf": ["flatgeobuf-file"],
@@ -17,12 +17,12 @@
     },
     "python": {
       "repository": "honua-io/honua-sdk-python",
-      "requiredCases": {"pr": 187, "nightly": 195, "candidate": 195},
+      "requiredCases": {"pr": 191, "nightly": 199, "candidate": 199},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "data-frame", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "data-frame", "read", "live"],
         "odata": ["collect", "stream", "table", "data-frame", "read", "live"],
-        "grpc": ["collect", "stream", "table", "data-frame", "read", "live"],
+        "grpc": ["collect", "stream", "table", "data-frame", "read", "offline-download", "live"],
         "replica-sync": ["offline-download"],
         "geoparquet": ["geoparquet-export"],
         "flatgeobuf": ["flatgeobuf-file"],
@@ -46,11 +46,11 @@
     },
     "mobile": {
       "repository": "honua-io/honua-mobile",
-      "requiredCases": {"pr": 138, "nightly": 144, "candidate": 144},
+      "requiredCases": {"pr": 142, "nightly": 148, "candidate": 148},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "read", "live"],
         "ogc-features": ["collect", "stream", "read", "live"],
-        "grpc": ["collect", "stream", "read", "live"],
+        "grpc": ["collect", "stream", "read", "offline-download", "live"],
         "replica-sync": ["offline-download"],
         "geoparquet": ["geoparquet-export"]
       }

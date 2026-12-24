@@ -179,12 +179,14 @@ python3 tests/sdk-conformance/seed.py server-edit --dsn "$DSN"
 | `FileStorage__Provider` | `Local` | Attachments: W09. The Development settings already choose it |
 | `Capabilities__Experimental__realtime.feature-streams__Enabled` | `true` | Live updates: W10 |
 
-Two details of offline sync:
+Three details of offline sync:
 
 - The capability manifest reports `sync.offline` as available only to a caller that may edit and names a workspace:
   `GET /api/v1/capabilities/manifest?workspaceId=sdk-conformance` with an `X-API-Key` header. An anonymous call, or one
   without `workspaceId`, reports `available: false` with a reason code.
 - Creating a replica needs an authenticated caller, even though the service accepts anonymous reads and edits.
+- The call `DownloadReplicaPage` refuses a page size above 500. A client that downloads with it splits the larger pages
+  of R02.
 
 ## Fault proxy and second origin
 
@@ -272,9 +274,9 @@ python3 tests/sdk-conformance/check_results.py results.json --sdk python --tier 
 
 What applies to an SDK is the intersection of the scenario list and `sdks.v1.json`. That file lists every transport the
 SDK ships and, for each, the values of the parameters `readPath`, `path` and `source` it can run there. A combination
-applies when all of its values are listed for its transport, so `offline-download` runs on `replica-sync` only. An SDK
-that gains a transport or a read path adds it there. One that starts to follow the next links of a transport takes it out
-of `pagesByOffset`.
+applies when all of its values are listed for its transport, so `offline-download` runs on `grpc` only for an SDK that can
+download a layer over gRPC. An SDK that gains a transport or a read path adds it there. One that starts to follow the next
+links of a transport takes it out of `pagesByOffset`.
 
 The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
 skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result

@@ -384,6 +384,19 @@ class RepositoryFilesTests(unittest.TestCase):
             with self.subTest(sdk=sdk):
                 self.assertEqual({case.transport for case in cases_for(self.suite, sdk)}, set(support["readPaths"]))
 
+    def test_an_offline_download_over_grpc_that_ends_early_fails_even_when_it_reports_success(self):
+        answer_key = {"layers": {"replica": {"count": 2500, "idsSha256": "all"}}}
+        for sdk, page_sizes in (("dotnet", [5, 100, 1000, 5000]), ("python", [5, 100, 1000, 5000]), ("mobile", [5, 100, 1000, 5000]), ("js", [])):
+            downloads = [case for case in cases_for(self.suite, sdk) if case.scenario["id"] == "R02"
+                         and case.transport == "grpc" and case.parameters["path"] == "offline-download"]
+            self.assertEqual([case.parameters["pageSize"] for case in downloads], page_sizes, sdk)
+            for case in downloads:
+                with self.subTest(sdk=sdk, **case.parameters):
+                    whole = {"status": "passed", "observations": {"rowCount": 2500, "idsSha256": "all"}}
+                    first_page = {"status": "passed", "observations": {"rowCount": case.parameters["pageSize"], "idsSha256": "some"}}
+                    self.assertIsNone(problem_with(case, whole, answer_key))
+                    self.assertEqual(problem_with(case, first_page, answer_key).observations, {"rowCount", "idsSha256"})
+
     def test_a_gap_can_name_an_observation_of_any_combination_it_covers(self):
         dashboard = gap(scenario="R01", transport="odata", observations=["saysPartial"])
         self.assertIsNone(coverage_problem(dashboard, self.suite))

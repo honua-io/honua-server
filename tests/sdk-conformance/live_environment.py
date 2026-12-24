@@ -15,12 +15,17 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 import unittest
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import grpc
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "faults"))
+
+from grpc_messages import texts_of  # noqa: E402
 
 SERVICE = "/rest/services/sdk_conformance/FeatureServer"
 READY_SECONDS_LIMIT = 180
@@ -172,6 +177,16 @@ class LiveEnvironmentTests(unittest.TestCase):
         self.assertEqual(raised.exception.code(), grpc.StatusCode.UNAVAILABLE)
         self.assertEqual([entry["path"] for entry in control("GET", "/log") if entry["event"] == "request"],
                          [f"{prefix}{FEATURE_SERVICE}/QueryFeatures" for prefix in ("", "/gis", "")])
+
+    def test_a_replica_downloads_over_grpc_in_pages(self):
+        rows, page_token, row_counts = 1, 3, []
+        following = []
+        while not row_counts or following:
+            page = call("DownloadReplicaPage", (2, REPLICA_LAYER), *following, (5, 500))
+            row_counts.append(len(list(texts_of(page, rows))))
+            following = [(4, token.decode()) for token in texts_of(page, page_token)]
+        self.assertEqual(sum(row_counts), EXPECTED["layers"]["replica"]["count"])
+        self.assertGreater(len(row_counts), 1)
 
     def test_next_links_stay_under_the_prefix_and_can_lead_away(self):
         page = f"/ogc/features/collections/{POINTS_LAYER}/items?limit=5"
