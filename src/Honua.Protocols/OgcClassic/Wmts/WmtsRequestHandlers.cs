@@ -1032,25 +1032,25 @@ internal static partial class WmtsRequestHandlers
             mapX + toleranceX,
             mapY + toleranceY);
 
-        var gridSrid = gridGeometry.Srid;
-        var serviceSrid = service.ResolveSrid(layer.Resource);
-        if (serviceSrid != gridSrid)
+        var remaining = Math.Min(featureCount, 1000);
+        var format = new WmtsFeatureInfoFormatOptions
         {
-            var clickExtentTransform = await TryTransformExtentAsync(
-                context,
-                clickExtent,
-                gridSrid,
-                serviceSrid,
-                cancellationToken);
-            if (!clickExtentTransform.IsSuccess)
-            {
-                return CreateWmtsExceptionReport(context,
-                    "InvalidParameterValue",
-                    "TileMatrixSet",
-                    clickExtentTransform.Error ?? "Invalid spatial reference.");
-            }
+            LayerName = layer.Identifier,
+            HiddenFields = layer.Resource.HiddenSchemaFieldNames(),
+            InfoFormat = infoFormat,
+            Limit = remaining
+        };
+        var serviceSrid = service.ResolveSrid(layer.Resource);
+        var (searchExtent, clickExtentError) = await TryTransformQueryExtentAsync(
+            context, clickExtent, (gridGeometry.Srid, serviceSrid), cancellationToken).ConfigureAwait(false);
+        if (clickExtentError is not null)
+        {
+            return CreateWmtsExceptionReport(context, "InvalidParameterValue", "TileMatrixSet", clickExtentError);
+        }
 
-            clickExtent = clickExtentTransform.Extent;
+        if (searchExtent is not { } layerClickExtent)
+        {
+            return FormatWmtsFeatureInfoResponse([], format);
         }
 
         var defaultFeatureReader = fallbackFeatureReader ?? context.RequestServices.GetRequiredService<IFeatureReader>();
@@ -1059,8 +1059,7 @@ internal static partial class WmtsRequestHandlers
                 context,
                 new WmtsLayerReaderTarget(service, layer, defaultFeatureReader),
                 cancellationToken).ConfigureAwait(false);
-        var spatialFilter = CreateBboxSpatialFilter(clickExtent, serviceSrid);
-        var remaining = Math.Min(featureCount, 1000);
+        var spatialFilter = CreateBboxSpatialFilter(layerClickExtent, serviceSrid);
         var (featureQuery, queryError) = BuildWmtsFeatureInfoQuery(
             context,
             layer,
@@ -1078,15 +1077,7 @@ internal static partial class WmtsRequestHandlers
 
         using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
         var queryResult = await featureReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
-        return FormatWmtsFeatureInfoResponse(
-            queryResult.Items,
-            new WmtsFeatureInfoFormatOptions
-            {
-                LayerName = layer.Identifier,
-                HiddenFields = layer.Resource.HiddenSchemaFieldNames(),
-                InfoFormat = infoFormat,
-                Limit = remaining
-            });
+        return FormatWmtsFeatureInfoResponse(queryResult.Items, format);
     }
 
     private static WmtsLayer[] ResolveWmtsLayers(MetadataV2GraphSnapshot snapshot, MetadataV2Service service, HttpContext context)

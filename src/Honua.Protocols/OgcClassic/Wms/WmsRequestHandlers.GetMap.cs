@@ -237,24 +237,19 @@ internal static partial class WmsRequestHandlers
             // The feature store stores geometries in this CRS, so the request bbox is
             // reprojected into it before the SpatialFilter is issued.
             var serviceSrid = service.ResolveSrid(layer.Resource);
-            var queryExtent = requestedExtent;
-            if (requestSrid != serviceSrid)
+            var (queryExtent, extentError) = await TryTransformQueryExtentAsync(
+                context, requestedExtent, (requestSrid, serviceSrid), cancellationToken).ConfigureAwait(false);
+            if (extentError is not null)
             {
-                var extentTransformResult = await TryTransformExtentAsync(
-                    context,
-                    requestedExtent,
-                    requestSrid,
-                    serviceSrid,
-                    cancellationToken);
-                if (!extentTransformResult.IsSuccess)
-                {
-                    return CreateWmsServiceException(context, "InvalidCRS", extentTransformResult.Error ?? "Invalid spatial reference.");
-                }
-
-                queryExtent = extentTransformResult.Extent;
+                return CreateWmsServiceException(context, "InvalidCRS", extentError);
             }
 
-            var spatialFilter = CreateBboxSpatialFilter(queryExtent, serviceSrid);
+            if (queryExtent is not { } searchExtent)
+            {
+                continue;
+            }
+
+            var spatialFilter = CreateBboxSpatialFilter(searchExtent, serviceSrid);
             var geometryType = layer.Resource.ReadGeometryType();
 
             if (singleStyle is not { } layerStyle)
