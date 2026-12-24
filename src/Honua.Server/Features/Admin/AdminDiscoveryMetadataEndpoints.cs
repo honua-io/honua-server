@@ -31,15 +31,19 @@ internal static class AdminDiscoveryMetadataEndpoints
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin")
             .WithApiVersionSet().HasApiVersion(1, 0)
             .WithTags("Admin", "Metadata").RequireAdminAuthorization();
-        group.MapGet("/metadata/layers/{storageLayerId:int}/discovery", GetLayerAsync)
-            .WithName("GetAdminLayerDiscovery");
+        var layerDiscoveryRead = AdminHttpOperationRouteBinding.ForApi(
+            "admin.metadata.layer-discovery.get", string.Empty, "/metadata/layers/{storageLayerId:int}/discovery");
+        group.MapMethods(layerDiscoveryRead.RoutePattern, layerDiscoveryRead.Methods, GetLayerAsync)
+            .WithAdminOperation(layerDiscoveryRead.Definition);
         var layerDiscovery = AdminHttpOperationRouteBinding.ForApi(
             "admin.metadata.layer-discovery.set", string.Empty, "/metadata/layers/{storageLayerId:int}/discovery");
         group.MapMethods(layerDiscovery.RoutePattern, layerDiscovery.Methods, UpdateLayerAsync)
             .WithAdminOperation(layerDiscovery.Definition)
             .AddAgentApprovalFilter(AgentApprovalFilter.MetadataDiscovery);
-        group.MapGet("/services/{serviceName}/discovery", GetServiceAsync)
-            .WithName("GetAdminServiceDiscovery");
+        var serviceDiscoveryRead = AdminHttpOperationRouteBinding.ForApi(
+            "admin.metadata.service-discovery.get", string.Empty, "/services/{serviceName}/discovery");
+        group.MapMethods(serviceDiscoveryRead.RoutePattern, serviceDiscoveryRead.Methods, GetServiceAsync)
+            .WithAdminOperation(serviceDiscoveryRead.Definition);
         var serviceDiscovery = AdminHttpOperationRouteBinding.ForApi(
             "admin.metadata.service-discovery.set", string.Empty, "/services/{serviceName}/discovery");
         group.MapMethods(serviceDiscovery.RoutePattern, serviceDiscovery.Methods, UpdateServiceAsync)

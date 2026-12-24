@@ -46,20 +46,7 @@ internal sealed class OperatorAuthorizationEvaluator(
             return AccessDecision.Allowed();
         }
 
-        // A scoped admin API key (role "scoped-admin-key", not "admin") never has an
-        // operator-RBAC role registered in IRoleStore, so without this it always fell
-        // through to "no operator-eligible roles" and lost every operator-gated read —
-        // including admin:read-only and admin:read+admin:approve keys reading durable
-        // jobs. Its admin:* grant already authorized the read at the shared
-        // AdminPermissionRequirement layer; honour that same grant here for Read so a
-        // scoped read (or approve, which implies read) key is not double-gated by a
-        // second, unrelated authorization model. Mutating operations stay excluded:
-        // only admin:write/admin:manage confer the "admin" role that isAdmin bypasses.
-        if (roleNames.Any(role => string.Equals(role, AdminApiKeyPermission.ScopedAdminRole, StringComparison.OrdinalIgnoreCase))
-            && ((request.Operation == OperatorOperation.Read
-                    && AdminApiKeyPermission.ResolveAccessLevel(principal) >= AdminApiKeyPermission.AdminAccessLevel.Read)
-                || (request is { ResourceType: OperatorResourceType.PublishedService, Operation: OperatorOperation.Publish }
-                    && AdminApiKeyPermission.ResolveAccessLevel(principal) == AdminApiKeyPermission.AdminAccessLevel.Write)))
+        if (IsAllowedByApiKeyGrants(principal, roleNames, request))
         {
             OperatorAuthorizationLog.ScopedAdminReadBypassed(logger, userId, request.ResourceType, request.Operation);
             return AccessDecision.Allowed();
@@ -144,6 +131,30 @@ internal sealed class OperatorAuthorizationEvaluator(
         return AccessDecision.Forbidden(
             $"No matching operator permission for {request.ResourceType}.{request.Operation}.");
     }
+
+    // An API key has no role in IRoleStore: its own grants, already enforced by the admin endpoints, decide here.
+    // Every other mutating operation needs the admin role.
+    private static bool IsAllowedByApiKeyGrants(
+        ClaimsPrincipal principal, IReadOnlyCollection<string> roleNames, OperatorAuthorizationRequest request)
+    {
+        var isCatalogDiscovery = request is { ResourceType: OperatorResourceType.Catalog, Operation: OperatorOperation.Discover };
+        if (HasRole(roleNames, AdminApiKeyPermission.ScopedAdminRole))
+        {
+            var accessLevel = AdminApiKeyPermission.ResolveAccessLevel(principal);
+            return ((request.Operation == OperatorOperation.Read || isCatalogDiscovery)
+                    && accessLevel >= AdminApiKeyPermission.AdminAccessLevel.Read)
+                || (request is { ResourceType: OperatorResourceType.PublishedService, Operation: OperatorOperation.Publish }
+                    && accessLevel == AdminApiKeyPermission.AdminAccessLevel.Write);
+        }
+
+        // Catalog discovery lists only the layers and services the key's read grants cover.
+        return isCatalogDiscovery
+            && HasRole(roleNames, LayerScopedWriteKey.ScopedKeyRole)
+            && LayerScopedWriteKey.HasReadGrant(principal);
+    }
+
+    private static bool HasRole(IReadOnlyCollection<string> roleNames, string expected)
+        => roleNames.Any(role => string.Equals(role, expected, StringComparison.OrdinalIgnoreCase));
 
     // An API-key principal has neither NameIdentifier nor sub, so the subject falls through the key id and then the key name; otherwise every key shares one empty subject.
     private static string? ResolveGrantSubjectId(ClaimsPrincipal principal)

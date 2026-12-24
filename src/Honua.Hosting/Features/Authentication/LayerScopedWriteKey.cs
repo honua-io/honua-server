@@ -207,6 +207,14 @@ internal static class LayerScopedWriteKey
         AdminApiKeyPermission.ApprovedOperationRole,
     ];
 
+    public static bool HasReadGrant(ClaimsPrincipal principal)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        return principal.FindAll("permission").Any(claim =>
+            claim.Value.Trim().StartsWith(ReadPermissionPrefix, StringComparison.OrdinalIgnoreCase)
+            && !IsMalformedResourceGrant(claim.Value));
+    }
+
     public static bool AllowsRead(ClaimsPrincipal principal, string? serviceName, string? layerName)
     {
         ArgumentNullException.ThrowIfNull(principal);

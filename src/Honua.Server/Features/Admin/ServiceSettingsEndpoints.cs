@@ -66,9 +66,9 @@ internal static partial class ServiceSettingsEndpoints
             .WithDisplayName("Update Access Policy")
             .AddAgentApprovalFilter(AgentApprovalFilter.AccessPolicy);
 
-        var timeInfo = AdminHttpOperationRouteBinding.ForApi("admin.services.timeinfo.set", "/services");
-        group.MapMethods(timeInfo.RoutePattern, timeInfo.Methods, HandleUpdateTimeInfo)
-            .WithAdminOperation(timeInfo.Definition).WithDisplayName("Update Time Info");
+        group.MapPut("/{serviceName}/timeinfo", HandleUpdateTimeInfo)
+            .WithName("updateServiceTimeInfo")
+            .WithDisplayName("Update Time Info");
 
         MapServiceSettingsCapsEndpoints(group);
         MapServiceLayerMetadataEndpoints(group);
@@ -361,33 +361,25 @@ internal static partial class ServiceSettingsEndpoints
         }
     }
 
-    private static Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>
-        HandleUpdateTimeInfo(
-            string serviceName,
-            UpdateTimeInfoRequest request,
-            ILogger<ServiceSettingsEndpointsLog> logger,
-            HttpContext context)
+    private static ProblemHttpResult HandleUpdateTimeInfo(
+        string serviceName,
+        UpdateTimeInfoRequest request,
+        ILogger<ServiceSettingsEndpointsLog> logger)
     {
-        // GAP: the v1 admin path exposed a service-scope time-info
-        // editor that was actually applied to every layer on the service. In the V2
-        // graph temporal metadata lives on MetadataV2Object.Temporal — there is no
-        // service-level slot. Rather than silently fan-out across resources (which
-        // would mask field-typed validation gaps) we refuse the operation and direct
-        // callers to the per-layer endpoint until a service-level temporal extension
-        // is designed.
+        // Metadata v2 stores temporal metadata per resource. Applying one service-level value to every layer
+        // would hide field-type errors, so the request is refused.
         _ = request;
         ServiceSettingsLog.UpdateTimeInfoFailed(
             logger,
             LogValueRedactor.SanitizeForLog(serviceName),
             new NotSupportedException(
                 "Service-level TimeInfo has no Metadata v2 representation. Use the per-layer endpoint."));
-        return Task.FromResult<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>(
-            TypedResults.Problem(
-                title: "Service-level TimeInfo update not supported",
-                detail:
-                    "Service-scope TimeInfo is not representable in the Metadata v2 graph. " +
-                    "Use PUT /admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata instead.",
-                statusCode: StatusCodes.Status501NotImplemented));
+        return TypedResults.Problem(
+            title: "Service-level TimeInfo update not supported",
+            detail:
+                "Service-scope TimeInfo is not representable in the Metadata v2 graph. " +
+                "Use PUT /admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata instead.",
+            statusCode: StatusCodes.Status501NotImplemented);
     }
 
     private static async Task<IResult>

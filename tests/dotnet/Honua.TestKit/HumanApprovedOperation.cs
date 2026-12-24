@@ -28,9 +28,9 @@ internal static class HumanApprovedOperation
     }
 
     internal static async Task<JsonElement> ApproveAndReadHandleAsync(
-        WebAppFixture fixture, string proposalId, string expectedApprovalStatus = "Succeeded")
+        WebAppFixture fixture, string proposalId, string expectedApprovalStatus = "Succeeded", Func<HttpClient>? createClient = null)
     {
-        using var human = await EmulatedHumanApprovalSession.CreateClientAsync(fixture.Services, () => fixture.CreateClient());
+        using var human = await EmulatedHumanApprovalSession.CreateClientAsync(fixture.Services, createClient ?? (() => fixture.CreateClient()));
         (await ApproveAsync(human, proposalId)).Should().Be(expectedApprovalStatus);
         return await ReadHandleAsync(fixture, human, proposalId);
     }

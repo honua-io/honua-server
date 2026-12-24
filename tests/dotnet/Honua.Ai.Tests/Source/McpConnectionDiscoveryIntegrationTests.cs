@@ -25,6 +25,17 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests
     [Endpoint("POST /mcp")]
     public async Task ConnectionDiscovery_AdminAndNonAdminKeys_MatchRestPermissionsAndReturnOnlySafeFields()
     {
+        await WithPublishedLayerAsync(async context =>
+        {
+            foreach (var grant in DiscoveryGrants) await AssertDiscoveryGrantAsync(context, grant);
+            (await ListToolNamesAsync(context.Admin, "full")).Should().Contain("honua_admin_connection_layers_list");
+            foreach (var view in ConnectionDiscoveryViews)
+                (await ListToolNamesAsync(context.Admin, view)).Should().Contain(ConnectionDiscoveryTools, view);
+        });
+    }
+
+    private static async Task WithPublishedLayerAsync(Func<DiscoveryContext, Task> assert)
+    {
         await using var fixture = CreateConnectionDiscoveryFixture();
         await fixture.InitializeAsync();
         var previousSecret = Environment.GetEnvironmentVariable(SecretVariable);
@@ -37,12 +48,7 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests
             Environment.SetEnvironmentVariable(SecretVariable, connectionDatabase);
             using var admin = fixture.CreateAdminClient();
             var data = await CreateDiscoveryDataAsync(admin, connectionDatabase, name);
-            var context = new DiscoveryContext(fixture, admin, data);
-            foreach (var grant in DiscoveryGrants) await AssertDiscoveryGrantAsync(context, grant);
-            (await ListToolNamesAsync(admin, "full")).Should().Contain("honua_admin_connection_layers_list");
-            foreach (var view in new[] { "configure", "setup", "full" })
-                (await ListToolNamesAsync(admin, view)).Should().Contain(
-                    ["honua_admin_connections_list", "honua_admin_connection_tables_list"], view);
+            await assert(new DiscoveryContext(fixture, admin, data));
         }
         finally
         {
@@ -58,16 +64,20 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests
     private sealed record DiscoveryGrant(string Permission, HttpStatusCode Status);
     private sealed record DiscoveryAccess(DiscoveryContext Context, HttpClient Client, DiscoveryGrant Grant);
     private sealed record DiscoveryRead(string Name, string Path, object Arguments);
+    private static readonly string[] ConnectionDiscoveryViews = ["configure", "setup", "full"];
+    private static readonly string[] ConnectionDiscoveryTools = ["honua_admin_connections_list", "honua_admin_connection_tables_list"];
     private static readonly DiscoveryGrant[] DiscoveryGrants =
     [
         new("admin:*", HttpStatusCode.OK), new("admin:read", HttpStatusCode.OK), new("admin:write", HttpStatusCode.OK),
         new("read:*", HttpStatusCode.Forbidden), new("ops:read", HttpStatusCode.Forbidden)
     ];
 
-    private WebAppFixture CreateConnectionDiscoveryFixture() =>
-        new WebAppFixture().WithProductionJobSubstrate().UseKestrel().ConfigureWebHost(builder =>
+    private static WebAppFixture CreateConnectionDiscoveryFixture() =>
+        new WebAppFixture().WithProductionJobSubstrate().UseKestrel(ListenOnLoopback).ConfigureWebHost(builder =>
         {
             builder.UseSetting("Licensing:DevGrantEdition", "Pro");
+            builder.UseSetting("Public:BaseUrl", "https://localhost");
+            builder.UseSetting("Security:DisableHttpsRedirection", "true");
             builder.UseSetting("HONUA_DEV_AUTH", "false");
             builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
             builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
