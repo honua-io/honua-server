@@ -22,6 +22,7 @@ public sealed class RefusedLayerInvariantAnalyzer : DiagnosticAnalyzer
             "Honua.Ai",
             "Honua.Io",
             "Honua.Protocols",
+            "Honua.Import",
             "Honua.Scene");
 
     private static readonly ImmutableHashSet<string> FieldMaskAssemblies =
@@ -32,6 +33,7 @@ public sealed class RefusedLayerInvariantAnalyzer : DiagnosticAnalyzer
             "Honua.Io",
             "Honua.Protocols",
             "Honua.Hosting",
+            "Honua.Import",
             "Honua.Scene");
 
     internal static readonly DiagnosticDescriptor BroadCatchRule = new(
