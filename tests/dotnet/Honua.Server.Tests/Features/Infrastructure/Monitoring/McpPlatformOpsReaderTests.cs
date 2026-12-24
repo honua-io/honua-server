@@ -830,6 +830,33 @@ public sealed partial class McpPlatformOpsReaderTests
         gateway.ProposalCalls.Should().Be(0);
     }
 
+    [UnitTheory]
+    [Operation(Operations.TestInfrastructure)]
+    [InlineData(" fill-owner ", new[] { "owner_name" })]
+    [InlineData(null, new string[0])]
+    public async Task ProposeMetadataRelease_DataPopulateWorkload_DeclaresTheNewFieldAsTheOnlyFieldItWrites(
+        string? workload, string[] declared)
+    {
+        var gateway = ConvergenceGateway();
+        using var services = CreateServices(gateway, new StaticExecutorCatalog([OperationClass.MetadataRelease]));
+
+        await CreateReader(services: services).ProposeMetadataReleaseAsync(
+            CreatePrincipal(),
+            new McpMetadataReleaseMutationArgument
+            {
+                PackageId = "package-1",
+                TargetEnvironment = "production",
+                ResourceSemanticId = "parcels",
+                NewFieldName = " owner_name ",
+                DataPopulateWorkloadId = workload,
+            },
+            CancellationToken.None);
+
+        using var payload = JsonDocument.Parse(gateway.LastRequest!.ExecutionPayload!);
+        payload.RootElement.GetProperty("dataPopulateFields").EnumerateArray()
+            .Select(static field => field.GetString()).Should().Equal(declared);
+    }
+
     private static RecordingGateway ConvergenceGateway() => new(new OperationGatewayResult
     {
         Outcome = OperationGatewayOutcome.ProposalCreated,

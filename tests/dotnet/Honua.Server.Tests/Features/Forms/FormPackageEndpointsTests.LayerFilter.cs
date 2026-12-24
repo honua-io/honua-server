@@ -46,4 +46,30 @@ public sealed partial class FormPackageEndpointsTests
         rejected.ValidationIssues.Should().ContainSingle(issue => issue.Code == "targetFeatureNotFound");
         await AssertNothingWrittenAsync(changedName);
     }
+
+    [IntegrationTheory]
+    [Operation(Operations.Update)]
+    [Endpoint("POST /api/v1/forms/{formId}/submissions")]
+    [InlineData(FormSubmissionOperations.Update)]
+    [InlineData(FormSubmissionOperations.Delete)]
+    public async Task SubmitForm_HiddenRowOnALayerWithoutEditRules_IsRejectedAsNotFound(string operation)
+    {
+        const string storedName = "Stored behind the filter without rules";
+        var stored = await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, storedName);
+        _fixture.HideRowsThroughTheTestLayer();
+        await _fixture.UpdateV2ResourceAsync(WebAppFixture.TestLayerId, static resource => resource with
+        {
+            AttributeRules = [],
+            ContingentValueGroups = [],
+            Subtypes = null,
+            OwnerEditPolicy = null,
+        });
+        var published = await PublishPackageAsync(CreatePackageThatAllows("Own filter without rules", operation));
+        var submission = CreateSubmission($"layer-filter-{operation}", "Changed", operation, targetFeatureId: stored);
+
+        var rejected = await SubmitAsync(published, submission, HttpStatusCode.BadRequest);
+
+        rejected.ValidationIssues.Should().ContainSingle(issue => issue.Code == "targetFeatureNotFound");
+        (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, storedName)).Should().Be(1);
+    }
 }

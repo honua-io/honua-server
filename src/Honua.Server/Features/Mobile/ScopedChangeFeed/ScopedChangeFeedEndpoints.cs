@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Licensing;
@@ -79,6 +80,8 @@ internal static class ScopedChangeFeedEndpoints
         var options = ResolveOptions(context.RequestServices.GetService<IConfiguration>());
         var service = new ScopedChangeFeedService(args.ChangeTracker, new CanonicalScopedChangeFeatureSource(reader, access), options);
 
+        // Only a platform administrator reaches this route, and it addresses the dataset, not a published layer.
+        using var wholeResource = LayerDefinitionFilterScope.PushWholeResource();
         ScopedChangeFeedResponse response;
         try
         {

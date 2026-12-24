@@ -283,6 +283,9 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         // every declared LayerId parameter and its read/write operation; the enrichment
         // guard additionally resolves the indirect dataset layer and returns source/dataset
         // pins that close the publication-to-dispatch TOCTOU window.
+        var requestedPlan = plan;
+        plan = (await _authorizer.InputLayers.ResolveNamesAsync(plan, new(_processCatalog, principal), cancellationToken)
+            .ConfigureAwait(false)).Plan;
         await _authorizer.EnsurePlanLayerAccessAsync(principal, plan, _processCatalog, cancellationToken)
             .ConfigureAwait(false);
 
@@ -294,8 +297,9 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         // The bound plan is RETURNED, not discarded. Authoring surfaces must persist it so a
         // later admin-carrying reconcile tick enforces the requester's bindings rather than
         // deriving new ones from the dataset's current target.
-        return await _authorizer.EnsureLayerReadAccessAsync(plan, principal, cancellationToken)
+        plan = await _authorizer.EnsureLayerReadAccessAsync(plan, principal, cancellationToken)
             .ConfigureAwait(false);
+        return JobInputLayerBinder.WithRequestedNames(plan, requestedPlan, _processCatalog);
     }
 
     public PlanValidationResult ValidatePlan(AnalysisPlan plan, ClaimsPrincipal principal)
@@ -782,6 +786,11 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         ValidatePlanStructure(plan);
         EnsurePlanExecutable(plan);
 
+        var requestedPlan = plan;
+        var inputPlan = await _authorizer.InputLayers
+            .ResolveNamesAsync(plan, new(processCatalog, authorizationPrincipal), cancellationToken).ConfigureAwait(false);
+        plan = inputPlan.Plan;
+
         // Custom-code submissions are parameter-driven: the catalog step is only a
         // resource-scope carrier and is not dispatched as the job's executable process.
         // Keep the capability gate on every catalog-executed submission, including the
@@ -903,6 +912,10 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                     .EnsureLayerReadAccessAsync(plan, authorizationPrincipal, cancellationToken)
                     .ConfigureAwait(false);
             }
+
+            resolvedSecurityContext = await _authorizer.InputLayers.RecordGrantedLayersAsync(
+                inputPlan with { Plan = plan }, new(processCatalog, authorizationPrincipal, resolvedSecurityContext), cancellationToken).ConfigureAwait(false);
+            requestedPlan = JobInputLayerBinder.WithRequestedNames(plan, requestedPlan, processCatalog);
         }
         catch (GeoprocessingAuthorizationException ex)
             when (membershipResult.HasRemovedRoles)
@@ -956,7 +969,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         if (!resumingApproved)
         {
             await EnsureApprovedAsync(
-                principal, plan, idempotencyKey, protocolMetadata, isCustomCode,
+                principal, requestedPlan, idempotencyKey, protocolMetadata, isCustomCode,
                 resolvedSecurityContext, processCatalog, gpExecution, cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -968,7 +981,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         var requiredRuntimeProfile = isCustomCode
             ? CustomCodeJobContract.RuntimeProfile
             : ResolveRequiredRuntimeProfile(plan, processCatalog);
-        var requestFingerprint = CreateRequestFingerprint(plan);
+        var requestFingerprint = CreateRequestFingerprint(requestedPlan);
         var workload = await _dispatcher.ResolveWorkloadAsync(
             isCustomCode,
             requiredRuntimeProfile,

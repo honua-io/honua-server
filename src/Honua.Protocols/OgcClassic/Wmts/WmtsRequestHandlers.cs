@@ -1495,7 +1495,7 @@ internal static partial class WmtsRequestHandlers
                 var layerId = layer.Identifier;
                 var layerPath = Uri.EscapeDataString(layerId);
                 var isQueryable = IsWmtsLayerQueryable(layer);
-                MetadataV2TemporalRange? layerTemporalRange = wmtsTemporalRanges.TryGetValue(layer.StorageLayerId, out var fetchedRange)
+                MetadataV2TemporalRange? layerTemporalRange = wmtsTemporalRanges.TryGetValue(layer.Publication.Metadata.Id, out var fetchedRange)
                     ? fetchedRange
                     : null;
                 var dimensions = GetWmtsDimensionDefinitionsFromRange(layer, layerTemporalRange);
@@ -1711,7 +1711,7 @@ internal static partial class WmtsRequestHandlers
         }
     }
 
-    private static async Task<Dictionary<int, MetadataV2TemporalRange>> PrefetchWmtsTemporalRangesAsync(
+    private static async Task<Dictionary<string, MetadataV2TemporalRange>> PrefetchWmtsTemporalRangesAsync(
         HttpContext context,
         IReadOnlyList<WmtsLayerReaderTarget> targets,
         ILogger logger,
@@ -1736,12 +1736,12 @@ internal static partial class WmtsRequestHandlers
             cancellationToken).ConfigureAwait(false);
 
         var temporalLayers = temporalTargets.Select(static target => target.Layer).ToArray();
-        var dict = new Dictionary<int, MetadataV2TemporalRange>(temporalLayers.Length);
+        var dict = new Dictionary<string, MetadataV2TemporalRange>(temporalLayers.Length, StringComparer.Ordinal);
         for (var i = 0; i < temporalLayers.Length; i++)
         {
             if (results[i] is { } range)
             {
-                dict[temporalLayers[i].StorageLayerId] = range;
+                dict[temporalLayers[i].Publication.Metadata.Id] = range;
             }
         }
 
@@ -1758,6 +1758,7 @@ internal static partial class WmtsRequestHandlers
         try
         {
             var layerReader = await ResolveLayerReaderAsync(context, target, cancellationToken).ConfigureAwait(false);
+            using var layerScope = LayerDefinitionFilterScope.Push(layer.Publication);
             return await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
                 layer.Resource,
                 layer.StorageLayerId,
@@ -2097,6 +2098,7 @@ internal static partial class WmtsRequestHandlers
                 return (null, null);
             }
 
+            using var layerScope = LayerDefinitionFilterScope.Push(layer.Publication);
             var range = await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
                 layer.Resource, layer.StorageLayerId, featureReader, cancellationToken).ConfigureAwait(false);
             if (range is null || !range.Value.HasExtent || range.Value.Max is null)

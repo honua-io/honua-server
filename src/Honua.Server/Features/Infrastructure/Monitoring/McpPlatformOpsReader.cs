@@ -283,14 +283,18 @@ internal sealed class McpPlatformOpsReader(
     {
         await EnsureMutationAuthorizedAsync(principal, OperatorResourceType.Deployment, OperatorOperation.Publish, cancellationToken).ConfigureAwait(false);
         EnsurePlatformDeployAuthority(principal, OperatorOperation.Publish);
+        var newFieldName = Clean(argument.NewFieldName) ?? throw new GeoprocessingValidationException("'newFieldName' is required.");
+        var dataPopulateWorkloadId = Clean(argument.DataPopulateWorkloadId);
         var payload = new MetadataReleaseExecutionPayload
         {
             PackageId = Clean(argument.PackageId) ?? throw new GeoprocessingValidationException("'packageId' is required."),
             TargetEnvironment = Clean(argument.TargetEnvironment) ?? throw new GeoprocessingValidationException("'targetEnvironment' is required."),
             ResourceSemanticId = Clean(argument.ResourceSemanticId) ?? throw new GeoprocessingValidationException("'resourceSemanticId' is required."),
-            NewFieldName = Clean(argument.NewFieldName) ?? throw new GeoprocessingValidationException("'newFieldName' is required."),
+            NewFieldName = newFieldName,
             NewFieldType = Clean(argument.NewFieldType),
-            DataPopulateWorkloadId = Clean(argument.DataPopulateWorkloadId),
+            DataPopulateWorkloadId = dataPopulateWorkloadId,
+            // The tool's contract limits the workload to the new field, the only one a release may populate.
+            DataPopulateFields = dataPopulateWorkloadId is null ? [] : [newFieldName],
             ScriptId = Clean(argument.ScriptId),
         };
         var serialized = JsonSerializer.Serialize(payload, MetadataReleaseExecutionPayloadJsonContext.Default.MetadataReleaseExecutionPayload);

@@ -488,9 +488,7 @@ public static partial class OgcMapsEndpoints
             return resolution.Error;
         }
 
-        var layerId = resolution.Collection.LayerId;
-
-        return await handler.GetMapTileSetsAsync(layerId, context: context, cancellationToken);
+        return await handler.GetMapTileSetsAsync(resolution.Collection, context: context, cancellationToken);
     }
 
     private static async Task<IResult> GetCollectionMapTileSet(
@@ -507,9 +505,7 @@ public static partial class OgcMapsEndpoints
             return resolution.Error;
         }
 
-        var layerId = resolution.Collection.LayerId;
-
-        return await handler.GetMapTileSetAsync(layerId, tileMatrixSetId, context: context, cancellationToken);
+        return await handler.GetMapTileSetAsync(resolution.Collection, tileMatrixSetId, context: context, cancellationToken);
     }
 
     private readonly record struct MapsCollectionResolution(RequestedMapCollection Collection, IResult? Error)

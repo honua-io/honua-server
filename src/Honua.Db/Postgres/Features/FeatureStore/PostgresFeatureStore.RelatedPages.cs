@@ -64,8 +64,7 @@ internal sealed partial class PostgresFeatureStoreRefactored
         }
 
         var originFilter = await ResolveEnforcedSqlFilterAsync(request.OriginLayerId, cancellationToken).ConfigureAwait(false);
-        using var relatedFilterScope = LayerDefinitionFilterScope.Push(
-            request.RelatedPublication ?? LayerDefinitionFilterScope.Current);
+        using var relatedFilterScope = LayerDefinitionFilterScope.NameOrKeep(request.RelatedPublication);
         var relatedFilter = request.RelatedLayerId is int filterLayerId
             ? await ResolveEnforcedSqlFilterAsync(filterLayerId, cancellationToken).ConfigureAwait(false)
             : null;

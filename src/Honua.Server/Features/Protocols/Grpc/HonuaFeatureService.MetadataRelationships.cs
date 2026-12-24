@@ -47,7 +47,8 @@ internal sealed partial class HonuaFeatureService
         }
         foreach (var publication in ServedLayers(layer.Service, snapshot, context)
                      .Where(publication => publication.ResourceId == relationship.RelatedResourceId)
-                     .OrderBy(publication => publication.LayerIndex))
+                     .OrderByDescending(publication => publication.IsPrimary)
+                     .ThenBy(publication => publication.LayerIndex))
         {
             var related = snapshot.ResolveResource(publication)!;
             // honua-allow: HN0006b TryGetRelatedVisibleFieldsAsync checks field-mask refusal immediately below and omits refused related layers.

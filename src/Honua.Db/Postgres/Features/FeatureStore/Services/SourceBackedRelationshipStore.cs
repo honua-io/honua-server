@@ -113,6 +113,7 @@ internal sealed class SourceBackedRelationshipStore(
         return (FeatureProviderQueryRouter.CreateReader(binding with { NamedLayer = null }), DataProviderNames.Normalize(binding.Provider.ProviderName) == DataProviderNames.Postgis);
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<QueryResult<Feature>> QueryReadersAsync(
         IFeatureReader originReader,
         IFeatureReader destinationReader,
@@ -197,8 +198,7 @@ internal sealed class SourceBackedRelationshipStore(
             outFields = outFields!.Value.Add(query.DestinationForeignKeyField);
         }
 
-        using var relatedFilterScope = LayerDefinitionFilterScope.Push(
-            query.RelatedPublication ?? LayerDefinitionFilterScope.Current);
+        using var relatedFilterScope = LayerDefinitionFilterScope.NameOrKeep(query.RelatedPublication);
         var children = await destinationReader.QueryAsync(relatedLayerId, new FeatureQuery
         {
             Where = string.IsNullOrWhiteSpace(query.Where) ? joinWhere : $"({query.Where}) AND ({joinWhere})",

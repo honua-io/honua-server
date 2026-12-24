@@ -517,9 +517,11 @@ internal static partial class ServiceCollectionExtensions
         // Register field profiling service for style suggestions
         services.AddScoped<IFieldProfilingService>(serviceProvider =>
             new PostgresFieldProfilingService(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>(),
-                serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]));
+                new(
+                    serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                    LayerReadSecurityResolver.FromServices(serviceProvider),
+                    serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]),
+                serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>()));
 
         AddTableDiscoveryServices(services, configuration);
 

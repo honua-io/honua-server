@@ -9,6 +9,7 @@ namespace Honua.Core.Features.FeatureStore.Abstractions;
 // Nulls and geometries larger than one EWKB Point ZM with SRID (41 bytes)
 // can be skipped without invoking either callback.
 // The consumer can draw and reset its buffer before requesting the next batch.
+[RequiresPublishedLayerScope]
 public interface IRasterPointBatchReader : IRasterGeometryReader
 {
     IAsyncEnumerable<int> StreamRasterPointBatchesAsync(

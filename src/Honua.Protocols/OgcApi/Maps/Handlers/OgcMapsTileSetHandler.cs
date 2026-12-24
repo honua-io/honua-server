@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
@@ -32,10 +33,11 @@ internal sealed class OgcMapsTileSetHandler
     }
 
     public async Task<IResult> GetMapTileSetsAsync(
-        int layerId,
+        RequestedMapCollection requested,
         HttpContext? context = null,
         CancellationToken cancellationToken = default)
     {
+        var layerId = requested.LayerId;
         using var scope = HonuaTelemetryScope.StartFeature(
             "metadata",
             HonuaTelemetry.Protocols.OgcMaps,
@@ -46,19 +48,20 @@ internal sealed class OgcMapsTileSetHandler
         {
             var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             var (collection, accessError) = await OgcMapsResourceResolver.ResolveAuthorizedCollectionAsync(
-                snapshot, (new RequestedMapCollection(layerId), context, _logger), cancellationToken).ConfigureAwait(false);
+                snapshot, (requested, context, _logger), cancellationToken).ConfigureAwait(false);
             if (accessError is not null)
             {
                 return accessError;
             }
             var (resource, service) = collection!;
+            var collectionId = CollectionIdOf(snapshot, requested);
 
             var basePathPrefix = ResolveBasePathPrefix(context);
-            var relativeTilesListPath = $"/ogc/maps/collections/{layerId}/map/tiles";
+            var relativeTilesListPath = $"/ogc/maps/collections/{collectionId}/map/tiles";
             var tilesListPath = BuildPath(basePathPrefix, relativeTilesListPath);
             var tileMatrixSetBasePath = BuildPath(basePathPrefix, "/ogc/tiles/tileMatrixSets");
             var includeOgcTilesLinks = IsOgcApiTilesEnabled(service);
-            var tileSets = BuildTileSets(layerId, resource.Metadata.Name, basePathPrefix, tileMatrixSetBasePath, includeOgcTilesLinks);
+            var tileSets = BuildTileSets((layerId, collectionId), resource.Metadata.Name, basePathPrefix, tileMatrixSetBasePath, includeOgcTilesLinks);
 
             var response = new TileSetsList
             {
@@ -74,7 +77,7 @@ internal sealed class OgcMapsTileSetHandler
                     },
                     new OgcLink
                     {
-                        Href = BuildPath(basePathPrefix, $"/ogc/maps/collections/{layerId}/map"),
+                        Href = BuildPath(basePathPrefix, $"/ogc/maps/collections/{collectionId}/map"),
                         Rel = "parent",
                         Type = MediaTypes.Png,
                         Title = "Collection map"
@@ -102,11 +105,12 @@ internal sealed class OgcMapsTileSetHandler
     }
 
     public async Task<IResult> GetMapTileSetAsync(
-        int layerId,
+        RequestedMapCollection requested,
         string tileMatrixSetId,
         HttpContext? context = null,
         CancellationToken cancellationToken = default)
     {
+        var layerId = requested.LayerId;
         using var scope = HonuaTelemetryScope.StartFeature(
             "metadata",
             HonuaTelemetry.Protocols.OgcMaps,
@@ -118,17 +122,18 @@ internal sealed class OgcMapsTileSetHandler
         {
             var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             var (collection, accessError) = await OgcMapsResourceResolver.ResolveAuthorizedCollectionAsync(
-                snapshot, (new RequestedMapCollection(layerId), context, _logger), cancellationToken).ConfigureAwait(false);
+                snapshot, (requested, context, _logger), cancellationToken).ConfigureAwait(false);
             if (accessError is not null)
             {
                 return accessError;
             }
             var (resource, service) = collection!;
+            var collectionId = CollectionIdOf(snapshot, requested);
 
             var basePathPrefix = ResolveBasePathPrefix(context);
             var tileMatrixSetBasePath = BuildPath(basePathPrefix, "/ogc/tiles/tileMatrixSets");
             var includeOgcTilesLinks = IsOgcApiTilesEnabled(service);
-            var tileSet = BuildTileSets(layerId, resource.Metadata.Name, basePathPrefix, tileMatrixSetBasePath, includeOgcTilesLinks)
+            var tileSet = BuildTileSets((layerId, collectionId), resource.Metadata.Name, basePathPrefix, tileMatrixSetBasePath, includeOgcTilesLinks)
                 .FirstOrDefault(candidate => string.Equals(
                     candidate.TileMatrixSetId,
                     tileMatrixSetId,
@@ -166,20 +171,26 @@ internal sealed class OgcMapsTileSetHandler
             ? StandardErrorHelpers.CreateInternalServerError(context, message)
             : Results.Problem(message, statusCode: 500);
 
+    // The storage number of the dataset while it leads back to this layer.
+    private static string CollectionIdOf(MetadataV2GraphSnapshot snapshot, RequestedMapCollection requested)
+        => requested.Source is not { } source || SharedLayerName.ForStorageNumber(snapshot, requested.LayerId).Means(source.Publication)
+            ? requested.LayerId.ToString(CultureInfo.InvariantCulture)
+            : Uri.EscapeDataString(source.Publication.Metadata.Id);
+
     private static TileSet[] BuildTileSets(
-        int layerId,
+        (int LayerId, string CollectionId) collection,
         string? layerName,
         string basePathPrefix,
         string tileMatrixSetBasePath,
         bool includeOgcTilesLinks)
     {
         var displayName = string.IsNullOrWhiteSpace(layerName)
-            ? $"Layer {layerId}"
+            ? $"Layer {collection.LayerId}"
             : layerName;
 
         return OgcTileMatrixSetDescriptors.Supported
             .Select(descriptor => BuildTileSet(
-                layerId,
+                collection.CollectionId,
                 displayName,
                 basePathPrefix,
                 tileMatrixSetBasePath,
@@ -189,7 +200,7 @@ internal sealed class OgcMapsTileSetHandler
     }
 
     private static TileSet BuildTileSet(
-        int layerId,
+        string collectionId,
         string displayName,
         string basePathPrefix,
         string tileMatrixSetBasePath,
@@ -198,10 +209,10 @@ internal sealed class OgcMapsTileSetHandler
     {
         var tileSetPath = BuildPath(
             basePathPrefix,
-            $"/ogc/maps/collections/{layerId}/map/tiles/{descriptor.Id}");
+            $"/ogc/maps/collections/{collectionId}/map/tiles/{descriptor.Id}");
         var tileTemplate = BuildPath(
             basePathPrefix,
-            $"/ogc/tiles/collections/{layerId}/tiles/{descriptor.Id}/{{tileMatrix}}/{{tileRow}}/{{tileCol}}?f=png");
+            $"/ogc/tiles/collections/{collectionId}/tiles/{descriptor.Id}/{{tileMatrix}}/{{tileRow}}/{{tileCol}}?f=png");
         var links = new List<OgcLink>
         {
             new()

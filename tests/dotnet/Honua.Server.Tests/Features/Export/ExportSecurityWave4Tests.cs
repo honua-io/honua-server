@@ -154,7 +154,7 @@ public sealed class ExportSecurityWave4Tests
     }
 
     [UnitTest]
-    public async Task ResolveJobStreamAsync_CrossTenantSubmitter_ThrowsInvalidOperationException()
+    public async Task ResolveJobSourceAsync_CrossTenantSubmitter_ThrowsInvalidOperationException()
     {
         var validator = CreateValidator("svc-b", 0, serviceTenant: "tenant-b", resourceTenant: "tenant-b");
         await using var services = new ServiceCollection()
@@ -179,7 +179,7 @@ public sealed class ExportSecurityWave4Tests
             ServiceLayerIndex = 0
         };
 
-        var act = () => ExportLayerReader.ResolveJobStreamAsync(services, job, CancellationToken.None);
+        var act = () => ExportLayerReader.ResolveJobSourceAsync(services, job, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*no longer accessible to the export submitter*");
@@ -330,12 +330,12 @@ public sealed class ExportSecurityWave4Tests
         queuedJob!.Submitter!.TenantId.Should().Be("public");
         queuedJob.SubmitterHasPlatformAdminAuthority.Should().BeTrue();
 
-        var resolvedStream = await ExportLayerReader.ResolveJobStreamAsync(services, queuedJob, CancellationToken.None);
-        resolvedStream.Should().BeSameAs(streamingStore);
+        var resolvedStream = await ExportLayerReader.ResolveJobSourceAsync(services, queuedJob, CancellationToken.None);
+        resolvedStream.Stream.Should().BeSameAs(streamingStore);
     }
 
     [UnitTest]
-    public async Task ResolveJobStreamAsync_TenantBoundAdminTargetingPlatformLayer_StillThrowsEvenIfFlagSet()
+    public async Task ResolveJobSourceAsync_TenantBoundAdminTargetingPlatformLayer_StillThrowsEvenIfFlagSet()
     {
         var validator = CreateValidator("platform-svc", 0, serviceTenant: null, resourceTenant: null);
         var tenantOptions = new TenantContextOptions { Enabled = true, DefaultTenantId = "public" };
@@ -367,7 +367,7 @@ public sealed class ExportSecurityWave4Tests
             SubmitterHasPlatformAdminAuthority = true
         };
 
-        var act = () => ExportLayerReader.ResolveJobStreamAsync(services, job, CancellationToken.None);
+        var act = () => ExportLayerReader.ResolveJobSourceAsync(services, job, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*no longer accessible to the export submitter*");

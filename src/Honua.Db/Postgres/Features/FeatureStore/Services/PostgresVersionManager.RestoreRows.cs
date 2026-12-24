@@ -79,6 +79,7 @@ internal sealed partial class PostgresVersionManager
         _ => 3,
     };
 
+    [RequiresPublishedLayerScope]
     private async Task<VersionRestoreRowsResult> RestoreRowsUnderLockAsync(
         VersionRestoreRowsRequest request,
         VersionRowTarget[] targets,
@@ -113,27 +114,14 @@ internal sealed partial class PostgresVersionManager
         return new VersionRestoreRowsResult(restored, branchGen, outcomes);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<Dictionary<int, SqlFragment>> ResolveRestoreWriteFiltersAsync(
         VersionRowTarget[] targets,
         CancellationToken cancellationToken)
     {
-        var filters = new Dictionary<int, SqlFragment>();
-        if (_readSecurity is null)
-        {
-            return filters;
-        }
-
-        foreach (var layerId in targets.Select(static t => t.LayerId).Distinct())
-        {
-            var rls = await _readSecurity.ResolveRowLevelSecurityFilterAsync(layerId, cancellationToken)
-                .ConfigureAwait(false);
-            if (rls is not null)
-            {
-                filters[layerId] = rls;
-            }
-        }
-
-        return filters;
+        var filters = await ResolveLayerFiltersAsync(targets.Select(static target => target.LayerId), cancellationToken)
+            .ConfigureAwait(false);
+        return filters.Where(static entry => entry.Value is not null).ToDictionary(static entry => entry.Key, static entry => entry.Value!);
     }
 
     private static async Task<(long CommonAncestorGeneration, long BranchGeneration)> PrepareRestoreTransactionAsync(

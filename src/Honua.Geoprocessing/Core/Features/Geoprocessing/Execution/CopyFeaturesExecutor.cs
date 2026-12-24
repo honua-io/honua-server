@@ -6,6 +6,7 @@ using System.Globalization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.DependencyInjection;
@@ -67,6 +68,10 @@ internal sealed partial class CopyFeaturesExecutor(
         {
             // Caller-facing selector rejection (e.g. an unsupported where): fails the same way every attempt.
             return LayerComputationBudget.Refusal($"Invalid {HandledProcessId} inputs: {ex.Message}");
+        }
+        catch (PublishedLayerNotNamedException ex)
+        {
+            return LayerComputationBudget.Refusal($"{ex.Message} Name the layer as 'service/layer number'.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

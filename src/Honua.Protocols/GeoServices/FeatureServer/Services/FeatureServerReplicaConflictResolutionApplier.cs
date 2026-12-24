@@ -141,29 +141,10 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
     }
 
     public async Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-        int storageLayerId,
-        long objectId,
+        ReplicaConflictRow row,
         CancellationToken cancellationToken = default)
     {
-        var current = await _featureReader
-            .GetAsync(storageLayerId, objectId, cancellationToken)
-            .ConfigureAwait(false);
-        return current is { } row
-            ? new ReplicaConflictRowSnapshot(
-                Exists: true,
-                FeatureStateToken.FromReadSnapshot(row),
-                FeatureServerEndpoints.CaptureStateEnvelope(row))
-            : new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null);
-    }
-
-    public async Task<ReplicaConflictRowSnapshot> CaptureStateTokenAsync(
-        string serviceId,
-        int publicLayerId,
-        int storageLayerId,
-        long objectId,
-        CancellationToken cancellationToken = default)
-    {
-        var identity = await ResolveLayerAsync(serviceId, publicLayerId, cancellationToken).ConfigureAwait(false);
+        var identity = await ResolveLayerAsync(row.ServiceId, row.PublicLayerId, cancellationToken).ConfigureAwait(false);
         if (identity is null)
         {
             return new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null);
@@ -174,15 +155,15 @@ internal sealed class FeatureServerReplicaConflictResolutionApplier : IReplicaCo
                 _featureReader,
                 _filterExpressionService,
                 identity.Value.Resource,
-                storageLayerId,
-                objectId,
+                row.StorageLayerId,
+                row.ObjectId,
                 cancellationToken)
             .ConfigureAwait(false);
-        return current is { } row
+        return current is { } stored
             ? new ReplicaConflictRowSnapshot(
                 Exists: true,
-                FeatureStateToken.FromReadSnapshot(row),
-                FeatureServerEndpoints.CaptureStateEnvelope(row))
+                FeatureStateToken.FromReadSnapshot(stored),
+                FeatureServerEndpoints.CaptureStateEnvelope(stored))
             : new ReplicaConflictRowSnapshot(Exists: false, StateToken: null, StateJson: null);
     }
 

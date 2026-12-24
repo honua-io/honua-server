@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Scene;
@@ -66,6 +67,64 @@ public sealed partial class SceneTilesPublishExecutorTests
 
         await AssertSourceLayerRefusedAsync(new ServiceCollection().AddSingleton(rowPolicies));
     }
+
+    [UnitTest]
+    public async Task Execute_LayersOfTheDatasetShowDifferentRows_IsRefusedBeforeReadingFeatures()
+    {
+        _metadataProvider.SetGraph(PublishAs(BuildSceneGraph(), null, "name = 'open'"));
+        _featureSource.Features = SamplePolygons();
+
+        var act = () => _executor.RunDirectAsync(BuildIntent(), CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<ValidationException>();
+        ex.And.Message.Should().StartWith(SceneGenerationErrorCodes.SourceLayerRestricted).And.Contain("different filters");
+        _featureSource.StreamInvocationCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    public async Task Execute_LayersOfTheDatasetShowTheSameRows_ReadsAsOneOfThem()
+    {
+        _metadataProvider.SetGraph(PublishAs(BuildSceneGraph(), "name = 'open'", "name = 'open'"));
+        _featureSource.Features = SamplePolygons();
+
+        await _executor.RunDirectAsync(BuildIntent(), CancellationToken.None);
+
+        _featureSource.LastLayer!.PublishedLayer!.PermanentFilter!.Expression.Should().Be("name = 'open'");
+    }
+
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData(null, "name = 'open'")]
+    [InlineData("name = 'open'", null)]
+    public async Task Execute_PrimaryLayerIsWithdrawn_IsRefusedBeforeReadingFeatures(string? primaryFilter, string? otherFilter)
+    {
+        var graph = PublishAs(BuildSceneGraph(), primaryFilter, otherFilter);
+        var primary = graph.Publications[0];
+        var withdrawn = primary with { IsPrimary = true, Status = primary.Status with { Lifecycle = MetadataV2LifecycleStatus.Retired } };
+        _metadataProvider.SetGraph(graph with { Publications = [withdrawn, graph.Publications[1]] });
+        _featureSource.Features = SamplePolygons();
+
+        var act = () => _executor.RunDirectAsync(BuildIntent(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<ValidationException>();
+        _featureSource.StreamInvocationCount.Should().Be(0);
+    }
+
+    private static MetadataV2Graph PublishAs(MetadataV2Graph graph, params string?[] layerFilters) => graph with
+    {
+        Services = [new MetadataV2Service { Metadata = new MetadataV2ObjectMetadata { Id = "svc", Name = "svc" } }],
+        Publications =
+        [
+            .. layerFilters.Select((filter, index) => new MetadataV2Layer
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = $"layer-{index}", Name = $"layer-{index}" },
+                ServiceId = "svc",
+                ResourceId = graph.Resources[0].Metadata.Id,
+                LayerIndex = index,
+                PermanentFilter = filter is null ? null : new MetadataV2PermanentFilter { Expression = filter },
+            }),
+        ],
+    };
 
     [Theory]
     [Trait("Tier", "Fast")]

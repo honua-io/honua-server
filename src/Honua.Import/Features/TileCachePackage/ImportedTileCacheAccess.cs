@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
@@ -61,9 +62,27 @@ internal static class ImportedTileCacheAccess
             }
         }
 
-        // A package built outside this server carries no record of the read scope it was built with.
-        var archive = ImmutableArchive.Unscoped(sources[0].Resource);
-        return await ImmutableArchiveReadPolicy.AllowsCallerAsync(context, archive, cancellationToken).ConfigureAwait(false);
+        return await ReadsEveryLayerInFullAsync(context, sources, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A package built outside this server carries no record of the read scope it was built with, so every layer the
+    // identifier binds to must be one the caller reads in full.
+    private static async Task<bool> ReadsEveryLayerInFullAsync(
+        HttpContext context,
+        IReadOnlyList<ImportedTileCacheSource> sources,
+        CancellationToken cancellationToken)
+    {
+        foreach (var source in sources)
+        {
+            using var layerScope = LayerDefinitionFilterScope.Push(source.Publication);
+            if (!await ImmutableArchiveReadPolicy.AllowsCallerAsync(
+                    context, ImmutableArchive.Unscoped(source.Resource), cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     internal static IReadOnlyList<ImportedTileCacheSource> ResolveSources(

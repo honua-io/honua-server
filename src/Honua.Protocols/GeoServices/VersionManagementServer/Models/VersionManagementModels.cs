@@ -127,7 +127,11 @@ public sealed class VersionConflictFieldDiffInfo
 // Conflict images are opaque attribute JSON and geometry WKT and carry no SQL or provider internals.
 public sealed class VersionConflictInfo
 {
+    // The storage layer number, which every layer of the dataset shares.
     public int LayerId { get; init; }
+
+    // The numbers of the service's layers that show this conflict. A resolution names one of them when their filters differ.
+    public int[] ServiceLayerIds { get; init; } = [];
 
     public long ObjectId { get; init; }
 

@@ -35,6 +35,36 @@ public sealed class Wfs20LegacyFilterRewriteTests
             .Which.PropertyName.Should().Be("category");
     }
 
+    [UnitTheory]
+    [InlineData("escape")]
+    [InlineData("escapeChar")]
+    public void NormalizeOgcFilterEncoding_LikeWithAnEscapeCharacter_MatchesTheEscapedCharacterLiterally(string attribute)
+    {
+        var filter = $"""
+            <ogc:Filter xmlns:ogc="http://www.opengis.net/ogc">
+              <ogc:PropertyIsLike wildCard="*" singleChar="?" {attribute}="!"><ogc:PropertyName>name</ogc:PropertyName><ogc:Literal>A!**</ogc:Literal></ogc:PropertyIsLike>
+            </ogc:Filter>
+            """;
+
+        var expression = Fes20Parser.ParseFilter(Wfs20Handler.NormalizeOgcFilterEncoding(filter)!);
+
+        expression.Should().BeOfType<BinaryExpression>()
+            .Which.Right.Should().BeOfType<Literal>()
+            .Which.Value.Should().Be("A*%");
+    }
+
+    [UnitTest]
+    public void NormalizeOgcFilterEncoding_GmlObjectId_ReadsAsAResourceId()
+    {
+        const string advertised = """<ogc:Filter xmlns:ogc="http://www.opengis.net/ogc" xmlns:gml="http://www.opengis.net/gml"><ogc:GmlObjectId gml:id="roads.7"/></ogc:Filter>""";
+        const string resourceId = """<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:ResourceId rid="roads.7"/></fes:Filter>""";
+
+        var normalized = Wfs20Handler.NormalizeOgcFilterEncoding(advertised);
+
+        Fes20Parser.ParseFilter(normalized!).Should().BeEquivalentTo(
+            Fes20Parser.ParseFilter(resourceId), static options => options.RespectingRuntimeTypes());
+    }
+
     [UnitTest]
     public void NormalizeOgcFilterEncoding_Fes20Filter_IsReturnedUnchanged()
     {

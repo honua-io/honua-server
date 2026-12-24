@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Capabilities;
 using Honua.Geoprocessing;
@@ -27,6 +28,15 @@ public sealed class McpErrorMappingTests
     private const int JsonRpcInvalidRequest = -32600;
     private const int JsonRpcParseError = -32700;
     private const int JsonRpcResourceNotFound = -32002;
+
+    [UnitTest]
+    public void PublishedLayerNotNamedException_MapsToInvalidArgument()
+    {
+        var error = McpErrorMapper.Map(new PublishedLayerNotNamedException("parcels"));
+
+        error.Data!.Code.Should().Be(McpErrorMapper.Codes.InvalidArgument);
+        error.Message.Should().Contain("parcels");
+    }
 
     [UnitTest]
     public void AuthorizationException_RequiringAuthentication_MapsToUnauthenticatedWithReauthFlag()

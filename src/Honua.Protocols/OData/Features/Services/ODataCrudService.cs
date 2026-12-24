@@ -67,6 +67,7 @@ internal sealed partial class ODataCrudService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    [RequiresPublishedLayerScope]
     public Task<ODataCrudResult<Dictionary<string, object?>>> GetFeatureAsync(
         int layerId,
         long objectId,
@@ -74,6 +75,7 @@ internal sealed partial class ODataCrudService
         CancellationToken cancellationToken = default)
         => GetFeatureAsync(layerId, objectId, baseUrl, _featureReader, layerId, cancellationToken);
 
+    [RequiresPublishedLayerScope]
     public Task<ODataCrudResult<Dictionary<string, object?>>> GetFeatureAsync(
         int layerId,
         long objectId,
@@ -83,6 +85,7 @@ internal sealed partial class ODataCrudService
         CancellationToken cancellationToken = default)
         => GetFeatureAsync(layerId, objectId, baseUrl, reader, storageLayerId, null, cancellationToken);
 
+    [RequiresPublishedLayerScope]
     public async Task<ODataCrudResult<Dictionary<string, object?>>> GetFeatureAsync(
         int layerId,
         long objectId,
@@ -142,6 +145,7 @@ internal sealed partial class ODataCrudService
         }
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<ODataCrudResult<Dictionary<string, object?>>> CreateFeatureAsync(
         ODataCreateRequest request, CancellationToken cancellationToken = default)
     {
@@ -254,6 +258,7 @@ internal sealed partial class ODataCrudService
         }
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<ODataCrudResult<Dictionary<string, object?>>> UpdateFeatureAsync(
         ODataUpdateRequest request, CancellationToken cancellationToken = default)
     {
@@ -456,6 +461,7 @@ internal sealed partial class ODataCrudService
         }
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<ODataCrudResult<object>> DeleteFeatureAsync(
         ODataDeleteRequest request, CancellationToken cancellationToken = default)
     {
@@ -620,6 +626,7 @@ internal sealed partial class ODataCrudService
         return GeometryProcessingResult.Valid(geometryValidation.Geometry);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<UnifiedEditResult> ExecuteEditAsync(
         ODataMutationTarget target, ODataEditRequest request, CancellationToken cancellationToken)
     {

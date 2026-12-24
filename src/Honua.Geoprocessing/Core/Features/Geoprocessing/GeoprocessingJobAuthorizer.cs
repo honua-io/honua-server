@@ -41,6 +41,7 @@ internal sealed class GeoprocessingJobAuthorizer
         _scopeAuthorizer = scopeAuthorizer;
         _layerAccessAuthorizer = layerAccessAuthorizer;
         _layerAccessGuard = layerAccessGuard;
+        InputLayers = new JobInputLayerBinder(layerAccessAuthorizer, httpContextAccessor, layerAccessGuard.ServiceScopeFactory);
         _httpContextAccessor = httpContextAccessor;
         _principalMembershipSource = principalMembershipSource;
         _logger = logger;
@@ -143,6 +144,8 @@ internal sealed class GeoprocessingJobAuthorizer
         ClaimsPrincipal principal,
         CancellationToken cancellationToken)
         => _layerAccessGuard.EnsureLayerReadAccessAsync(plan, principal, cancellationToken);
+
+    public JobInputLayerBinder InputLayers { get; }
 
     public Task EnsureGPServerExecutionAuthorizedAsync(
         ClaimsPrincipal principal,

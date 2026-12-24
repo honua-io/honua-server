@@ -49,6 +49,7 @@ internal static partial class MapServerEndpoints
         public static DynamicJoinLookup Empty { get; } =
             new(new Dictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>>(StringComparer.Ordinal));
 
+        [RequiresPublishedLayerScope]
         public static async Task<DynamicJoinLookup> BuildAsync(
             IFeatureReader featureReader,
             int rightStorageLayerId,

@@ -185,6 +185,7 @@ internal static class OgcFeatureIdentifierResolver
         return true;
     }
 
+    [RequiresPublishedLayerScope]
     public static Task<ResolvedFeature?> ResolveAsync(
         IFeatureReader featureReader,
         IQueryProcessor queryProcessor,
@@ -195,6 +196,7 @@ internal static class OgcFeatureIdentifierResolver
         CancellationToken cancellationToken)
         => ResolveAsync(featureReader, queryProcessor, snapshot, publication, resource, featureId, false, cancellationToken);
 
+    [RequiresPublishedLayerScope]
     public static async Task<ResolvedFeature?> ResolveAsync(
         IFeatureReader featureReader,
         IQueryProcessor queryProcessor,
@@ -261,6 +263,7 @@ internal static class OgcFeatureIdentifierResolver
         return null;
     }
 
+    [RequiresPublishedLayerScope]
     public static async Task<IReadOnlyDictionary<string, ResolvedFeature>> ResolveManyAsync(
         IFeatureReader featureReader,
         IQueryProcessor queryProcessor,

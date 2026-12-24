@@ -50,12 +50,7 @@ internal sealed partial class PostgresFeatureLayerCopyService(
         var snapshot = await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resource = ResolveFeatureResource(snapshot, sourceLayerId);
         var tenantId = JobSecurityScope.Current?.Submitter?.TenantId;
-        var publication = snapshot.Graph.Publications.FirstOrDefault(publication =>
-            publication.ResourceId == resource.Metadata.Id && snapshot.IsRoutable(publication)
-            && snapshot.ResolveStorageLayerId(publication, resource) == sourceLayerId
-            && snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidateService)
-            && MetadataV2TenantVisibility.IsVisibleToTenant(publication, resource, candidateService, tenantId))
-            ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
+        var publication = SelectLayerToCopy(snapshot, resource, sourceLayerId);
         var service = snapshot.Index.ServicesById[publication.ServiceId];
         var serviceName = service.Metadata.Name;
         var binding = await router.ResolveBindingAsync(snapshot, service, resource, publication,
@@ -118,6 +113,7 @@ internal sealed partial class PostgresFeatureLayerCopyService(
             // Selection, permanent filters, RLS, field masking and geometry ordinates
             // remain owned by the canonical reader. No source table SQL is duplicated.
             var copyQuery = query with { IncludeZ = true, IncludeM = true, OutputSrid = srid };
+            using var layerScope = LayerDefinitionFilterScope.Push(publication);
             await foreach (var feature in UnsupportedWhereSelection.Explain(
                 source.StreamFeaturesAsync(sourceLayerId, copyQuery, cancellationToken),
                 copyQuery.SqlFilter is null ? query.Where : null,
@@ -201,6 +197,42 @@ internal sealed partial class PostgresFeatureLayerCopyService(
             await CleanupAsync(connectionString, schema, table, cleanup.Token).ConfigureAwait(false);
             throw;
         }
+    }
+
+    // The copy joins the service of the layer it is read through, so it must hold only rows that this layer shows. An
+    // administrator's job that named no layer copies the whole dataset, which only a layer without a filter shows.
+    private static MetadataV2Layer SelectLayerToCopy(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Object resource,
+        int sourceLayerId)
+    {
+        var visible = snapshot.Graph.Publications.Where(publication =>
+            publication.ResourceId == resource.Metadata.Id && snapshot.IsRoutable(publication)
+            && snapshot.ResolveStorageLayerId(publication, resource) == sourceLayerId
+            && snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidateService)
+            && MetadataV2TenantVisibility.IsVisibleToTenant(publication, resource, candidateService, JobSecurityScope.Current?.Submitter?.TenantId))
+            .ToArray();
+        if (visible.Length == 0)
+        {
+            throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
+        }
+
+        if (JobSecurityScope.Current?.InputLayerFor(sourceLayerId) is { } inputLayer)
+        {
+            return visible.FirstOrDefault(layer => string.Equals(layer.Metadata.Id, inputLayer, StringComparison.Ordinal))
+                ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
+        }
+
+        if (LayerReadSecurityTarget.FindUnambiguousLayer(snapshot, resource) is not null)
+        {
+            return visible[0];
+        }
+
+        var showsWholeDataset = JobSecurityScope.Current is { SubmitterIsAdministrator: true }
+            ? visible.FirstOrDefault(layer => LayerReadSecurityTarget.ForLayer(snapshot, resource, layer).PermanentFilters()
+                .ToHashSet().SetEquals(new LayerReadSecurityTarget(resource).PermanentFilters()))
+            : null;
+        return showsWholeDataset ?? throw new PublishedLayerNotNamedException(resource.Metadata.Id);
     }
 
     private async Task CleanupAsync(string connectionString, string schema, string table, CancellationToken cancellationToken)
