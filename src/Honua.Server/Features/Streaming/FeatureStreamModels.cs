@@ -265,6 +265,8 @@ internal sealed record FeatureStreamStatusFrame
     public string? SubscriptionId { get; init; }
 
     public long? Cursor { get; init; }
+
+    public string? ResumeCursor => Cursor is { } cursor ? FeatureStreamCursor.Format(cursor) : null;
 }
 
 internal sealed record FeatureStreamErrorFrame

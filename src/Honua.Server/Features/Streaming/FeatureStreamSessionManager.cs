@@ -705,6 +705,9 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
             && entry.TryAdvanceSubscriptionPollCursor(subscriptionId, generation, cursor);
     }
 
+    public FeatureStreamDeliveredCursorWindow? GetDeliveredWindow(Guid sessionId, string subscriptionId, long generation)
+        => _sessions.TryGetValue(sessionId, out var entry) ? entry.GetDeliveredWindow(subscriptionId, generation) : null;
+
     public bool TryMarkSubscriptionLiveDelivered(Guid sessionId, string subscriptionId, long generation, long cursor)
     {
         return _sessions.TryGetValue(sessionId, out var entry)
@@ -1204,18 +1207,21 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
             }
         }
 
-        public bool TryMarkSubscriptionLiveDelivered(string subscriptionId, long generation, long cursor)
+        public FeatureStreamDeliveredCursorWindow? GetDeliveredWindow(string subscriptionId, long generation)
         {
-            FeatureStreamDeliveredCursorWindow? window;
             lock (_subscriptionLock)
             {
-                if (!_subscriptions.TryGetValue(subscriptionId, out var current) ||
-                    current.Generation != generation)
-                {
-                    return false;
-                }
+                return _subscriptions.TryGetValue(subscriptionId, out var current) && current.Generation == generation
+                    ? current.DeliveredWindow
+                    : null;
+            }
+        }
 
-                window = current.DeliveredWindow;
+        public bool TryMarkSubscriptionLiveDelivered(string subscriptionId, long generation, long cursor)
+        {
+            if (GetDeliveredWindow(subscriptionId, generation) is not { } window)
+            {
+                return false;
             }
 
             window.MarkDelivered(cursor);
@@ -1223,21 +1229,7 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
         }
 
         public bool IsSubscriptionCursorHandled(string subscriptionId, long generation, long cursor)
-        {
-            FeatureStreamDeliveredCursorWindow? window;
-            lock (_subscriptionLock)
-            {
-                if (!_subscriptions.TryGetValue(subscriptionId, out var current) ||
-                    current.Generation != generation)
-                {
-                    return false;
-                }
-
-                window = current.DeliveredWindow;
-            }
-
-            return window.IsHandled(cursor);
-        }
+            => GetDeliveredWindow(subscriptionId, generation)?.IsHandled(cursor) ?? false;
 
         public SubscriptionMatch[] GetMatchingSubscriptions(
             FeatureStreamEnvelope envelope,

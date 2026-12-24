@@ -111,6 +111,7 @@ internal static partial class FeatureStreamEndpoints
                     continue;
                 }
 
+                liveDelivered?.MarkDelivered(evt.Cursor);
                 delivered++;
             }
 

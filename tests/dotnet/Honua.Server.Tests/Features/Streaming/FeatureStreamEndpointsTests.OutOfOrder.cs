@@ -67,7 +67,7 @@ public sealed partial class FeatureStreamEndpointsTests
 
         var wsClient = _fixture.CreateWebSocketClient();
         using var ws = await wsClient.ConnectAsync(
-            new Uri("ws://localhost/api/v1/streaming/features?clientLabel=ws-out-of-order"),
+            new Uri("ws://localhost/api/v1/streaming/features?layers=0&clientLabel=ws-out-of-order"),
             cts.Token);
         _ = await ReceiveWebSocketJsonAsync(ws, cts.Token);
         await WaitForSessionAsync(sessionManager, "ws-out-of-order", cts.Token);

@@ -36,6 +36,29 @@ internal static partial class FeatureStreamEndpoints
         string? SnapshotReason,
         long PreAddCursor);
 
+    private sealed class ControlSubscriptionReplay
+    {
+        public required FeatureStreamDependencies Dependencies { get; init; }
+
+        public required ILogger Logger { get; init; }
+
+        public required WebSocket Socket { get; init; }
+
+        public required FeatureStreamSession Session { get; init; }
+
+        public required StreamSubscriptionFilter? Filter { get; init; }
+
+        public required string SubscriptionId { get; init; }
+
+        public required long Generation { get; init; }
+
+        public void Advance(long cursor)
+            => Dependencies.SessionManager.TryAdvanceSubscriptionPollCursor(Session.SessionId, SubscriptionId, Generation, cursor);
+
+        public void Activate()
+            => Dependencies.SessionManager.TryUnpauseSubscription(Session.SessionId, SubscriptionId);
+    }
+
     private readonly record struct WebSocketRetentionGate(
         WebSocket Socket,
         FeatureStreamSession Session,
@@ -140,6 +163,78 @@ internal static partial class FeatureStreamEndpoints
 
         return new WebSocketReplayPlan(requested, snapshotReason.Reason, preAddCursor.Value);
     }
+
+    private static Task<long> ReplayControlSubscriptionAsync(
+        ControlSubscriptionReplay replay,
+        long fromCursor,
+        CancellationToken cancellationToken)
+        => ReplayToWebSocketAsync(
+            replay.Socket,
+            replay.Session.WriteLock,
+            replay.Dependencies.EventStore,
+            fromCursor,
+            replay.Dependencies.Options.Value.ReplayBatchSize,
+            replay.Logger,
+            replay.Session.SessionId,
+            cancellationToken,
+            replay.Filter,
+            replay.SubscriptionId,
+            replay.Dependencies.SessionManager,
+            replay.Generation,
+            replay.Dependencies.SessionManager.GetDeliveredWindow(
+                replay.Session.SessionId, replay.SubscriptionId, replay.Generation));
+
+    // The recovery position is set before the subscription becomes active, so the sweep never starts
+    // before it. The sweep after activation covers a change that was broadcast just before it.
+    private static async Task StartLiveDeliveryAsync(
+        ControlSubscriptionReplay replay,
+        long? sentThrough,
+        CancellationToken cancellationToken)
+    {
+        if (sentThrough is not { } cursor)
+        {
+            replay.Activate();
+            return;
+        }
+
+        try
+        {
+            long previousCursor;
+            do
+            {
+                previousCursor = cursor;
+                cursor = await ReplayControlSubscriptionAsync(replay, cursor, cancellationToken).ConfigureAwait(false);
+            }
+            while (cursor > previousCursor);
+        }
+        catch (Exception exception) when (IsClientGone(exception, cancellationToken))
+        {
+            // The session is ending; activate the subscription so that it does not stay paused.
+        }
+
+        replay.Advance(cursor);
+        replay.Activate();
+
+        try
+        {
+            replay.Advance(await ReplayControlSubscriptionAsync(replay, cursor, cancellationToken).ConfigureAwait(false));
+        }
+        catch (Exception exception) when (IsClientGone(exception, cancellationToken))
+        {
+            // The session is ending.
+        }
+    }
+
+    private static bool IsClientGone(Exception exception, CancellationToken cancellationToken)
+        => exception is WebSocketException
+            || (exception is OperationCanceledException && cancellationToken.IsCancellationRequested);
+
+    // Null when a replay or a baseline comes before live delivery: its own frames then carry the position.
+    private static long? LiveStartCursor(
+        FeatureStreamCursor requested,
+        FeatureStreamSubscriptionMode mode,
+        long liveCursor)
+        => requested.Position.HasValue || IsSnapshotMode(mode) ? null : liveCursor;
 
     private static FeatureStreamCursor ReadControlCursor(JsonElement cursor) => cursor.ValueKind switch
     {
