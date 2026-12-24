@@ -209,16 +209,28 @@ public sealed class GeometryOutputProcessorTests
     }
 
     [UnitTest]
-    public void ApplyLimitsInPlace_MeasuredCoordinates_RoundsAllOrdinatesAwayFromZero()
+    public void ApplyGeoServicesLimitsInPlace_MeasuredPoint_RoundsOnlyXAndYAwayFromZero()
     {
         var owned = new Point(new CoordinateZM(-1.125, 1.125, -2.125, 2.125));
 
-        GeometryOutputProcessor.ApplyLimitsInPlace(owned, _roundingLimits);
+        GeometryOutputProcessor.ApplyGeoServicesLimitsInPlace(owned, _roundingLimits);
 
         owned.X.Should().Be(-1.13);
         owned.Y.Should().Be(1.13);
-        owned.Z.Should().Be(-2.13);
-        owned.M.Should().Be(2.13);
+        owned.Z.Should().Be(-2.125);
+        owned.M.Should().Be(2.125);
+    }
+
+    [UnitTest]
+    public void ApplyGeoServicesLimitsInPlace_MeasuredLine_RoundsOnlyXAndYOfEveryVertex()
+    {
+        var owned = new LineString(
+            [new CoordinateZM(-1.125, 1.125, -2.125, 2.125), new CoordinateZM(3.375, -3.375, 4.625, -4.625)]);
+
+        GeometryOutputProcessor.ApplyGeoServicesLimitsInPlace(owned, _roundingLimits);
+
+        var vertices = owned.Coordinates.Select(static vertex => (vertex.X, vertex.Y, vertex.Z, vertex.M));
+        vertices.Should().Equal((-1.13, 1.13, -2.125, 2.125), (3.38, -3.38, 4.625, -4.625));
     }
 
     [UnitTest]
