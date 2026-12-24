@@ -17,7 +17,7 @@ namespace Honua.Db.Postgres.Tests.Features.Authorization;
 [Collection("Database")]
 [Protocol(ProtocolNames.TestQuality)]
 [Operation(Operations.TestInfrastructure)]
-public sealed class PolicyLookupAdmissionTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed class PolicyLookupAdmissionTests(PostgresFixture fixture) : IAsyncLifetime, IDisposable
 {
     private readonly QueryConcurrencyGate _gate = new(new ConnectionLimits
     {
@@ -35,11 +35,12 @@ public sealed class PolicyLookupAdmissionTests(PostgresFixture fixture) : IAsync
         _provider = new CachingDatabaseConnectionProvider(fixture.DataSource, _log, concurrencyGate: _gate);
     }
 
-    public async Task DisposeAsync()
+    public Task DisposeAsync() => fixture.DropSchemaAsync(_schema);
+
+    public void Dispose()
     {
-        _provider.Dispose();
+        _provider?.Dispose();
         _gate.Dispose();
-        await fixture.DropSchemaAsync(_schema);
     }
 
     [IntegrationTest]
