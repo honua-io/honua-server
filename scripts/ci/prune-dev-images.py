@@ -49,7 +49,7 @@ def updated(version: dict) -> dt.datetime:
 def pinned_digests(repository: Path = REPOSITORY_ROOT) -> set[str]:
     """The digest of every server image in the history of the suite's lock file. Needs a checkout with full history."""
     history = subprocess.run(
-        ["git", "-C", str(repository), "log", "--full-history", "--diff-merges=separate", "--patch", "--format=", "--", SUITE_LOCK],
+        ["git", "-C", str(repository), "log", "--diff-merges=separate", "--patch", "--format=", "--", SUITE_LOCK],
         capture_output=True, text=True, check=False)
     shallow = subprocess.run(
         ["git", "-C", str(repository), "rev-parse", "--is-shallow-repository"], capture_output=True, text=True, check=False)
