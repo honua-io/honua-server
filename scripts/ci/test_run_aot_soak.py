@@ -152,12 +152,18 @@ class RunAotSoakTests(unittest.TestCase):
         self.assertFalse(data["gates"]["error_rate_ok"])
         self.assertGreater(data["summary"]["error_count"], 0)
 
+    def test_worker_makes_one_request_when_the_deadline_has_passed(self) -> None:
+        cfg = self.mod.SoakConfig(base_url=self._start_server(FakeSoakState()))
+        samples = self.mod._worker_loop(0, cfg, time.monotonic() - 1.0)
+        self.assertEqual([(sample.route, sample.ok) for sample in samples], [("featureserver_json", True)])
+
     def _run_failing_soak(self, state: FakeSoakState) -> dict[str, object]:
         base_url = self._start_server(state)
+        one_worker_per_route = len(self.mod.build_routes(self.mod.SoakConfig(base_url=base_url)))
         with tempfile.TemporaryDirectory() as tmp:
             scorecard_path = Path(tmp) / "soak-fail.json"
             code = self.mod.main([
-                "--base-url", base_url, "--duration", "0.25", "--concurrency", "4",
+                "--base-url", base_url, "--duration", "0.25", "--concurrency", str(one_worker_per_route),
                 "--scorecard", str(scorecard_path),
             ])
             self.assertEqual(code, 1)

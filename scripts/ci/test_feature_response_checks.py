@@ -114,7 +114,18 @@ class ParquetFeatureCheckTests(unittest.TestCase):
             return next(chunk[parquet.CHUNK_METADATA] for chunk in chunks
                         if chunk[parquet.CHUNK_METADATA][parquet.COLUMN_PATH] == [name.encode()])
 
+        def put_dictionary_first(footer: dict) -> None:
+            name = column(footer, "name")
+            chunk_start = name[parquet.COLUMN_DATA_OFFSET]
+            _, data_end = parquet._read_footer(samples.QUERY_PARQUET[1])
+            name.update({
+                parquet.COLUMN_DICTIONARY_OFFSET: chunk_start,
+                parquet.COLUMN_DATA_OFFSET: data_end - 1,
+                parquet.COLUMN_COMPRESSED_BYTES: data_end - chunk_start,
+            })
+
         self.assertTrue(self._check_changed_footer(lambda footer: None)[0])
+        self.assertTrue(self._check_changed_footer(put_dictionary_first)[0])
         for name, change in {
             "five rows": lambda footer: footer.update({parquet.FILE_ROW_COUNT: 5}),
             "no row group": lambda footer: footer.update({parquet.FILE_ROW_GROUPS: []}),

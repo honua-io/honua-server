@@ -23,7 +23,8 @@ LONG_LIST_SIZE = 15
 FILE_ROW_COUNT, FILE_ROW_GROUPS = 3, 4
 GROUP_COLUMNS, GROUP_ROW_COUNT = 1, 3
 CHUNK_METADATA = 3
-COLUMN_PATH, COLUMN_VALUE_COUNT, COLUMN_COMPRESSED_BYTES, COLUMN_DATA_OFFSET, COLUMN_STATISTICS = 3, 5, 7, 9, 12
+COLUMN_PATH, COLUMN_VALUE_COUNT, COLUMN_COMPRESSED_BYTES, COLUMN_DATA_OFFSET = 3, 5, 7, 9
+COLUMN_DICTIONARY_OFFSET, COLUMN_STATISTICS = 11, 12
 STATISTICS_NULL_COUNT = 3
 
 SEEDED_COLUMNS = SEEDED_ATTRIBUTES | {"geometry"}
@@ -71,7 +72,9 @@ def _require_seeded_columns(group: ThriftStruct, data_end: int) -> None:
         require(column[COLUMN_VALUE_COUNT] == group[GROUP_ROW_COUNT], f"column {name} does not hold one value per row")
         null_count = column[COLUMN_STATISTICS][STATISTICS_NULL_COUNT]
         require(null_count == 0, f"column {name} holds {null_count} null values")
-        chunk_end = column[COLUMN_DATA_OFFSET] + column[COLUMN_COMPRESSED_BYTES]
+        # The compressed size covers the dictionary page, which comes before the data pages. 0 means there is none.
+        chunk_start = column.get(COLUMN_DICTIONARY_OFFSET) or column[COLUMN_DATA_OFFSET]
+        chunk_end = chunk_start + column[COLUMN_COMPRESSED_BYTES]
         require(chunk_end <= data_end, f"column {name} ends after the data")
 
 
