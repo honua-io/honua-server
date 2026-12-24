@@ -301,26 +301,21 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         response.Headers.GetValues("Warning").Should().ContainSingle(value => value.Contains("Nearest value used", StringComparison.Ordinal));
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("current")]
+    [InlineData("2000-01-01T00:00:00Z,2000-01-01T00:00:30Z")]
     [Operation(Operations.Wms)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
-    public async Task Wms_GetMap_CiteAutosLayer_WithTimeCurrent_BypassesGenericParser()
+    public async Task Wms_GetMap_DeclaredTimeDimension_RefusesAValueTheLayerDoesNotShow(string time)
     {
-        // The generic OgcTemporalFilterParser must be bypassed when the request
-        // targets a layer that declares its own time dimension, or it would
-        // reject tokens like "current".
         _fixture.SetV2ResourceExtension(WebAppFixture.TestLayerId, "wms", DeclaredDimensionJson.WmsTime);
 
         var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TIME=current");
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TIME={time}");
 
-        // Without the bypass this would be HTTP 400 with InvalidDimensionValue
-        // because OgcTemporalFilterParser cannot parse "current". The bypass
-        // lets the request fall through to standard rendering, so the
-        // response is the layer's full-extent image.
-        var content = await response.Content.ReadAsByteArrayAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(content));
-        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        content.Should().Contain("code=\"InvalidDimensionValue\"");
     }
 
     [IntegrationTest]
@@ -349,23 +344,6 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         content.Should().Contain("ServiceExceptionReport");
         content.Should().Contain("InvalidDimensionValue");
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.Wms)]
-    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
-    public async Task Wms_GetMap_CiteAutosLayer_WithCsvTimeInstants_BypassesGenericParser()
-    {
-        // Comma-separated TIME instants are valid for a declared multi-value
-        // dimension but rejected by OgcTemporalFilterParser (only RFC 3339
-        // instants/intervals). Verify the bypass also covers this form.
-        _fixture.SetV2ResourceExtension(WebAppFixture.TestLayerId, "wms", DeclaredDimensionJson.WmsTime);
-
-        var response = await _fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX=-90,-180,90,180&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TIME=2000-01-01T00:00:00Z,2000-01-01T00:00:30Z");
-
-        var content = await response.Content.ReadAsByteArrayAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(content));
     }
 
     private Task ConfigureLayerAsTimeAwareAsync()

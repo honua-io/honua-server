@@ -35,6 +35,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SkiaSharp;
 using static Honua.Infrastructure.Rendering.RasterMapRenderingPipeline;
 using static Honua.Protocols.Ogc.Classic.OgcClassicRequestHelpers;
+using BoundingBoxOrdinates = Honua.Core.Features.Validation.BoundingBoxOrdinates;
 
 using Honua.Core.Features.Metadata.Services;
 
@@ -478,6 +479,12 @@ internal static partial class WmsRequestHandlers
         ILogger logger,
         CancellationToken cancellationToken)
     {
+        var (warnings, dimensionError) = ReadDeclaredDimensionValues(query, layers);
+        if (dimensionError is not null)
+        {
+            return (null, [], CreateWmsServiceException(context, "InvalidDimensionValue", dimensionError));
+        }
+
         WmsTemporalSelection?[]? temporalSelections = null;
         for (var i = 0; i < layers.Length; i++)
         {
@@ -508,12 +515,11 @@ internal static partial class WmsRequestHandlers
         // request containing only static layers into an InvalidDimensionValue.
         if (temporalSelections is null)
         {
-            return (null, [], null);
+            return (null, [.. warnings], null);
         }
 
         var timeParam = GetQueryValue(query, "TIME");
         var hasExplicitTime = !string.IsNullOrWhiteSpace(timeParam);
-        var warnings = new List<string>();
         DateTimeOffset? requestedStart;
         DateTimeOffset? requestedEnd;
 
@@ -891,22 +897,25 @@ internal static partial class WmsRequestHandlers
         }
 
         // WMS requires strictly increasing BBOX ordinates, including for geographic
-        // CRSes. Range validation is intentionally deferred: GetMap must return a
-        // blank image when the requested area lies outside the CRS domain.
-        if (!RasterParsingHelpers.TryParseBoundingBox(
-                bbox,
-                ResolveWmsBboxAxisOrder(version, crsDefinition.AxisOrder),
-                isGeographic: false,
-                out var minX,
-                out var minY,
-                out var maxX,
-                out var maxY))
+        // CRSes. A box may reach past the CRS domain by any distance: that part of the
+        // map is blank.
+        if (bbox.Length > RasterParsingHelpers.MaxBboxLength ||
+            RasterParsingHelpers.ReadBoundingBox(
+                BoundingBoxOrdinates.Parse(bbox),
+                ResolveWmsBboxAxisOrder(version, crsDefinition.AxisOrder)) is not { } box ||
+            !IsIncreasingBox(box))
         {
             return false;
         }
 
-        extent = new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY);
+        extent = new SkiaMapRenderer.RenderExtent(box.MinX, box.MinY, box.MaxX, box.MaxY);
         return true;
+    }
+
+    private static bool IsIncreasingBox(BoundingBox box)
+    {
+        var (width, height) = (box.MaxX - box.MinX, box.MaxY - box.MinY);
+        return width > 0 && height > 0 && double.IsFinite(width) && double.IsFinite(height);
     }
 
     internal static bool TryParseWmsCrs(string? crs, out int srid, out string normalizedCrs)
