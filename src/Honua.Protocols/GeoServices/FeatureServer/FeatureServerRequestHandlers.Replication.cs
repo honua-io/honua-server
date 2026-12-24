@@ -1091,22 +1091,10 @@ internal static partial class FeatureServerEndpoints
         // Honoring it prevents the download cursor from jumping over edits committed
         // between the client's extractChanges call and this acknowledgment, which
         // would silently never be delivered to the replica.
-        long? acknowledgedServerGen = null;
-        var replicaServerGenRaw = GetValueString(values, "replicaServerGen");
-        if (!string.IsNullOrWhiteSpace(replicaServerGenRaw))
+        var (acknowledgedServerGen, serverGenError) = ReadAcknowledgedServerGen(values);
+        if (serverGenError is not null)
         {
-            if (!long.TryParse(
-                    replicaServerGenRaw.Trim(),
-                    System.Globalization.NumberStyles.Integer,
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    out var parsedServerGen) ||
-                parsedServerGen < 0)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    "replicaServerGen must be a non-negative integer.");
-            }
-
-            acknowledgedServerGen = parsedServerGen;
+            return StandardErrorHelpers.CreateBadRequest(context, serverGenError);
         }
 
         // Defaults to true so a client that omits rollbackOnFailure gets atomic per-layer apply;
@@ -2302,6 +2290,23 @@ internal static partial class FeatureServerEndpoints
 
     private static readonly AuthorizationOperation[] _replicaWriteOperations =
         [AuthorizationOperation.Update, AuthorizationOperation.Insert, AuthorizationOperation.Delete];
+
+    private static (long? Generation, string? Error) ReadAcknowledgedServerGen(IReadOnlyDictionary<string, StringValues> values)
+    {
+        var raw = GetValueString(values, "replicaServerGen");
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return (null, null);
+        }
+
+        return long.TryParse(
+                raw.Trim(),
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var generation) && generation >= 0
+            ? (generation, null)
+            : (null, "replicaServerGen must be a non-negative integer.");
+    }
 
     private static IResult? RequireAccessToEach(ResourceAccessSet access, IEnumerable<ReplicaLayerV2> layers)
         => layers.Select(layer => access.RequireAccess(layer.Resource)).FirstOrDefault(static error => error is not null);
