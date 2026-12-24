@@ -173,14 +173,23 @@ internal sealed class RasterExecutionRecorder
     }
 }
 
-internal readonly record struct ArtifactIoTally(long Bytes, long Requests, long Failures, double Seconds)
+internal readonly record struct ArtifactIoTally
 {
-    public static ArtifactIoTally operator +(ArtifactIoTally left, ArtifactIoTally right)
-        => new(
-            left.Bytes + right.Bytes,
-            left.Requests + right.Requests,
-            left.Failures + right.Failures,
-            left.Seconds + right.Seconds);
+    public long Bytes { get; init; }
+
+    public long Requests { get; init; }
+
+    public long Failures { get; init; }
+
+    public double Seconds { get; init; }
+
+    public static ArtifactIoTally operator +(ArtifactIoTally left, ArtifactIoTally right) => new()
+    {
+        Bytes = left.Bytes + right.Bytes,
+        Requests = left.Requests + right.Requests,
+        Failures = left.Failures + right.Failures,
+        Seconds = left.Seconds + right.Seconds,
+    };
 
     public T? WhenUsed<T>(T value)
         where T : struct

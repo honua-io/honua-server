@@ -7,16 +7,12 @@ using OpenTelemetry.Trace;
 
 namespace Honua.ServiceDefaults;
 
-/// <summary>What a worker process exports itself.</summary>
 public enum WorkerTelemetrySignals
 {
-    /// <summary>Metrics and traces, for a worker that runs many jobs.</summary>
     MetricsAndTraces,
 
-    /// <summary>
-    /// Traces only, for a process that runs one job and exits. Its counters would each appear once
-    /// and never increase, and every process would add a new set of series.
-    /// </summary>
+    // For a process that runs one job and exits. Its counters would each appear once and never
+    // increase, and every process would add a new set of series.
     Traces,
 }
 
@@ -25,19 +21,9 @@ public static partial class Extensions
     private const string OtlpEndpointKey = "OTEL_EXPORTER_OTLP_ENDPOINT";
     private const string OtlpHeadersKey = "OTEL_EXPORTER_OTLP_HEADERS";
 
-    /// <summary>
-    /// Exports a headless worker's metrics and traces over OTLP. A worker has no HTTP listener to
-    /// scrape, so nothing is registered until an OTLP endpoint is configured.
-    /// </summary>
-    /// <remarks>
-    /// Outgoing HTTP and database instrumentation and log export stay off: a worker's requests carry
-    /// bucket hosts and object keys, and its logs carry tool arguments. Spans follow
-    /// <c>Tracing:SamplingRatio</c> alone; adaptive sampling measures request load.
-    /// </remarks>
-    /// <param name="builder">The worker host builder.</param>
-    /// <param name="serviceName">The service name reported on every exported signal.</param>
-    /// <param name="signals">The signals this process exports.</param>
-    /// <returns>The same builder.</returns>
+    // A worker has no HTTP listener to scrape, so it pushes, and only to a configured endpoint.
+    // Outgoing HTTP and database instrumentation and log export stay off: a worker's requests carry
+    // bucket hosts and object keys, and its logs carry tool arguments.
     public static IHostApplicationBuilder AddWorkerTelemetry(
         this IHostApplicationBuilder builder, string serviceName, WorkerTelemetrySignals signals)
     {
@@ -71,15 +57,19 @@ public static partial class Extensions
 
         if (tracingOptions.Enabled)
         {
-            telemetry.WithTracing(tracing => tracing
-                .SetSampler(CreateRatioSampler(tracingOptions))
-                .AddSource(_activitySourceNames)
-                .AddProcessor(new SpanSanitizingProcessor(tracingOptions))
-                .AddOtlpExporter());
+            telemetry.WithTracing(tracing => ConfigureWorkerTracing(tracing, tracingOptions));
         }
 
         return builder;
     }
+
+    // Adaptive sampling measures request load, which a worker does not have.
+    private static void ConfigureWorkerTracing(TracerProviderBuilder tracing, TracingOptions options)
+        => tracing
+            .SetSampler(CreateRatioSampler(options))
+            .AddSource(_activitySourceNames)
+            .AddProcessor(new SpanSanitizingProcessor(options))
+            .AddOtlpExporter();
 
     // The exporter appends the per-signal path of OTLP over HTTP only to an endpoint it reads from
     // configuration itself; an endpoint set on its options is used unchanged for every signal.

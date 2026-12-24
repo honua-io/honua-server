@@ -17,7 +17,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
 
     private readonly FrozenDictionary<string, IProcessExecutor> _handlers;
     private readonly ILogger<GdalDispatchJobExecutor> _logger;
-    private readonly MeasuredOutputObjectStore? _outputStore;
+    private readonly Honua.Core.Features.Geoprocessing.Abstractions.IGeoprocessingOutputObjectStore? _outputStore;
     private readonly Microsoft.Extensions.Options.IOptionsMonitor<Honua.Core.Features.Geoprocessing.Domain.GeoprocessingOutputStagingOptions>? _stagingOptions;
     private readonly Microsoft.Extensions.Options.IOptionsMonitor<GdalWorkerOptions>? _workerOptions;
 
@@ -33,7 +33,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
 
         _handlers = ProcessExecutorRouteTable.Build(executors);
         _logger = logger;
-        _outputStore = outputStore is null ? null : new MeasuredOutputObjectStore(outputStore);
+        _outputStore = outputStore;
         _stagingOptions = stagingOptions;
         _workerOptions = workerOptions;
     }
@@ -241,9 +241,8 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
                         $"Staged raster input '{staged.ArtifactReference}' size exceeds configured MaxStagedArtifactBytes={options.MaxStagedArtifactBytes}.");
                 }
 
-                if (!await _outputStore.TryAcquireReadLeaseAsync(
-                        objectKey,
-                        staging.ReadLeaseDuration,
+                if (!await ArtifactStoreMeter.MeasureLeaseAsync(
+                        () => _outputStore.TryAcquireReadLeaseAsync(objectKey, staging.ReadLeaseDuration, cancellationToken),
                         cancellationToken).ConfigureAwait(false))
                 {
                     return new StagedRasterHydration(
@@ -252,8 +251,8 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
                         $"Staged raster input '{staged.ArtifactReference}' is unavailable for a protected read.");
                 }
 
-                await using var source = await _outputStore.OpenReadAsync(objectKey, cancellationToken)
-                    .ConfigureAwait(false);
+                await using var source = await ArtifactStoreMeter.MeasureOpenAsync(
+                    () => _outputStore.OpenReadAsync(objectKey, cancellationToken), cancellationToken).ConfigureAwait(false);
                 if (source is null)
                 {
                     return new StagedRasterHydration(

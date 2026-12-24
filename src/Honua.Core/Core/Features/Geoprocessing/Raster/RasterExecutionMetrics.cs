@@ -5,14 +5,10 @@ using System.Diagnostics.Metrics;
 
 namespace Honua.Core.Features.Geoprocessing.Raster;
 
-/// <summary>Records the metrics of one finished raster execution from its summary.</summary>
-/// <remarks>
-/// Every instrument leaves its unit unset: the exporter would otherwise rename the series that the
-/// dashboards and alerts query.
-/// </remarks>
+// Every instrument leaves its unit unset: the exporter would otherwise rename the series that the
+// dashboards and alerts query.
 public static class RasterExecutionMetrics
 {
-    /// <summary>The meter that carries every raster execution instrument.</summary>
     public const string MeterName = "Honua.Worker.Gdal.RasterExecution";
 
     private const long Mebibyte = 1024 * 1024;
@@ -75,11 +71,8 @@ public static class RasterExecutionMetrics
     private static readonly Histogram<long> PeakScratch = RasterMeter.CreateHistogram(
         RasterExecutionTelemetry.Metrics.WorkerPeakScratch, unit: null, "Peak scratch bytes of one execution.", tags: null, ByteSizes);
 
-    /// <summary>
-    /// Publishes the alerted counters at zero. A counter that first appears at one has no earlier
-    /// sample, so <c>increase()</c> would miss the first failure of a class.
-    /// </summary>
-    /// <param name="placement">The placement whose executions this process records.</param>
+    // A counter that first appears at one has no earlier sample, so increase() would miss the first
+    // failure of a class.
     public static void PublishZeroCounts(RasterExecutionPlacement placement)
     {
         foreach (var failureClass in Enum.GetValues<RasterTelemetryFailureClass>())
@@ -87,9 +80,6 @@ public static class RasterExecutionMetrics
             Failures.Add(0, RasterExecutionTelemetry.CreateFailureMetricTags(placement, failureClass));
         }
     }
-
-    /// <summary>Records every measurement the summary holds; an unobserved value records nothing.</summary>
-    /// <param name="summary">The finished execution.</param>
     public static void Record(RasterExecutionTelemetrySummary summary)
     {
         ArgumentNullException.ThrowIfNull(summary);
@@ -141,43 +131,50 @@ public static class RasterExecutionMetrics
     private static void RecordArtifactIo(RasterExecutionTelemetrySummary summary)
     {
         var actual = summary.Actual;
-        RecordOperation(
-            RasterTelemetryIoOperation.Read, actual.ArtifactReadBytes, actual.ArtifactReadSeconds,
-            (actual.ArtifactReadRequestCount, actual.ArtifactReadFailureCount));
-        RecordOperation(
-            RasterTelemetryIoOperation.Write, actual.ArtifactWriteBytes, actual.ArtifactWriteSeconds,
-            (actual.ArtifactWriteRequestCount, actual.ArtifactWriteFailureCount));
-
-        RecordCacheResult(RasterTelemetryCacheResult.Hit, actual.CacheHitCount);
-        RecordCacheResult(RasterTelemetryCacheResult.Miss, actual.CacheMissCount);
-        RecordCacheResult(RasterTelemetryCacheResult.Bypass, actual.CacheBypassCount);
-
-        void RecordOperation(
-            RasterTelemetryIoOperation operation, long? bytes, double? seconds, (long? Total, long? Failed) requests)
+        RecordOperation(summary.Placement, new ArtifactOperationTotals(RasterTelemetryIoOperation.Read)
         {
-            if (requests.Total is not > 0)
-            {
-                return;
-            }
+            Requests = actual.ArtifactReadRequestCount ?? 0,
+            Failures = actual.ArtifactReadFailureCount ?? 0,
+            Bytes = actual.ArtifactReadBytes ?? 0,
+            Seconds = actual.ArtifactReadSeconds ?? 0,
+        });
+        RecordOperation(summary.Placement, new ArtifactOperationTotals(RasterTelemetryIoOperation.Write)
+        {
+            Requests = actual.ArtifactWriteRequestCount ?? 0,
+            Failures = actual.ArtifactWriteFailureCount ?? 0,
+            Bytes = actual.ArtifactWriteBytes ?? 0,
+            Seconds = actual.ArtifactWriteSeconds ?? 0,
+        });
 
-            var failed = requests.Failed ?? 0;
-            var succeededTags = RasterExecutionTelemetry.CreateArtifactIoMetricTags(
-                summary.Placement, operation, RasterTelemetryOutcome.Succeeded);
-            ArtifactIoBytes.Add(bytes ?? 0, succeededTags);
-            ArtifactIoRequests.Add(requests.Total.Value - failed, succeededTags);
-            ArtifactIoRequests.Add(failed, RasterExecutionTelemetry.CreateArtifactIoMetricTags(
-                summary.Placement, operation, RasterTelemetryOutcome.Failed));
-            ArtifactIoDuration.Record(seconds ?? 0, RasterExecutionTelemetry.CreateArtifactIoMetricTags(
-                summary.Placement, operation, failed > 0 ? RasterTelemetryOutcome.Failed : RasterTelemetryOutcome.Succeeded));
+        RecordCacheResult(summary, RasterTelemetryCacheResult.Hit, actual.CacheHitCount);
+        RecordCacheResult(summary, RasterTelemetryCacheResult.Miss, actual.CacheMissCount);
+        RecordCacheResult(summary, RasterTelemetryCacheResult.Bypass, actual.CacheBypassCount);
+    }
+
+    private static void RecordOperation(RasterExecutionPlacement placement, ArtifactOperationTotals totals)
+    {
+        if (totals.Requests == 0)
+        {
+            return;
         }
 
-        void RecordCacheResult(RasterTelemetryCacheResult result, long? count)
+        var succeeded = RasterExecutionTelemetry.CreateArtifactIoMetricTags(
+            placement, totals.Operation, RasterTelemetryOutcome.Succeeded);
+        var failed = RasterExecutionTelemetry.CreateArtifactIoMetricTags(
+            placement, totals.Operation, RasterTelemetryOutcome.Failed);
+        ArtifactIoBytes.Add(totals.Bytes, succeeded);
+        ArtifactIoRequests.Add(totals.Requests - totals.Failures, succeeded);
+        ArtifactIoRequests.Add(totals.Failures, failed);
+        ArtifactIoDuration.Record(totals.Seconds, totals.Failures > 0 ? failed : succeeded);
+    }
+
+    private static void RecordCacheResult(
+        RasterExecutionTelemetrySummary summary, RasterTelemetryCacheResult result, long? count)
+    {
+        if (count is > 0)
         {
-            if (count is > 0)
-            {
-                CacheOperations.Add(count.Value, RasterExecutionTelemetry.CreateCacheMetricTags(
-                    summary.Placement, result, summary.Outcome));
-            }
+            CacheOperations.Add(count.Value, RasterExecutionTelemetry.CreateCacheMetricTags(
+                summary.Placement, result, summary.Outcome));
         }
     }
 
@@ -196,5 +193,16 @@ public static class RasterExecutionMetrics
                 histogram.Record(observed, tags);
             }
         }
+    }
+
+    private sealed record ArtifactOperationTotals(RasterTelemetryIoOperation Operation)
+    {
+        public long Requests { get; init; }
+
+        public long Failures { get; init; }
+
+        public long Bytes { get; init; }
+
+        public double Seconds { get; init; }
     }
 }

@@ -125,9 +125,9 @@ internal static partial class GdalArtifactPublisher
                 await using var source = new FileStream(
                     outputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
                 await using var bounded = new BoundedReadStream(source, options.MaxStagedArtifactBytes);
-                content = await staged.Store
-                    .WriteAsync(objectKey, bounded, mediaType, cancellationToken)
-                    .ConfigureAwait(false);
+                content = await ArtifactStoreMeter.MeasureWriteAsync(
+                    () => staged.Store.WriteAsync(objectKey, bounded, mediaType, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
             }
             catch (ArtifactByteLimitException ex)
             {

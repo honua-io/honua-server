@@ -57,7 +57,7 @@ internal static class RasterQueueAge
     private static IEnumerable<Measurement<double>> Observe()
         => _latest.Select(age => new Measurement<double>(
             age.Value,
-            RasterExecutionTelemetry.CreateEstimateMetricTags(
+            RasterExecutionTelemetry.CreateQueueAgeMetricTags(
                 age.Key,
                 age.Key == RasterExecutionPlacement.Batch
                     ? RasterTelemetryBackendFamily.AwsBatch

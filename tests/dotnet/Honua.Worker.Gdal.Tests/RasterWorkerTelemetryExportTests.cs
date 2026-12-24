@@ -72,33 +72,35 @@ public sealed class RasterWorkerTelemetryExportTests
     {
         await using var collector = await OtlpCaptureServer.StartAsync();
 
-        await RunOneJobAsync("OTEL_EXPORTER_OTLP_ENDPOINT", collector.Endpoint, signals: WorkerTelemetrySignals.Traces);
+        await RunOneJobAsync(
+            new WorkerExport("OTEL_EXPORTER_OTLP_ENDPOINT", collector.Endpoint, WorkerTelemetrySignals.Traces),
+            () => Task.CompletedTask);
 
         collector.Paths.Should().BeEquivalentTo("/v1/traces");
         collector.Traces.Should().Contain(RasterExecutionTelemetry.Activities.Run);
     }
 
-    private static async Task RunOneJobAsync(
-        string endpointSetting,
-        string endpoint,
-        Func<Task>? work = null,
-        WorkerTelemetrySignals signals = WorkerTelemetrySignals.MetricsAndTraces)
+    private static Task RunOneJobAsync(string endpointSetting, string endpoint, Func<Task>? work = null)
+        => RunOneJobAsync(
+            new WorkerExport(endpointSetting, endpoint, WorkerTelemetrySignals.MetricsAndTraces), work ?? (() => Task.CompletedTask));
+
+    private static async Task RunOneJobAsync(WorkerExport export, Func<Task> work)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            [endpointSetting] = endpoint,
+            [export.EndpointSetting] = export.Endpoint,
             ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
             ["Tracing:SamplingRatio"] = "1",
         });
-        builder.AddWorkerTelemetry(GdalWorkerTelemetry.ServiceName, signals);
+        builder.AddWorkerTelemetry(GdalWorkerTelemetry.ServiceName, export.Signals);
         builder.Services.AddOptions<GdalWorkerOptions>();
         builder.Services.AddHostedService<RasterWorkerMetricsService>();
 
         using var host = builder.Build();
         await host.StartAsync();
         var executor = new GdalDispatchJobExecutor(
-            [new WorkingProcessExecutor(work ?? (() => Task.CompletedTask))],
+            [new WorkingProcessExecutor(work)],
             NullLogger<GdalDispatchJobExecutor>.Instance);
         var result = await executor.ExecuteAsync(CreateJob(), new RecordingJobExecutionContext("export-job"), CancellationToken.None);
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
@@ -125,6 +127,8 @@ public sealed class RasterWorkerTelemetryExportTests
             },
         },
     };
+
+    private sealed record WorkerExport(string EndpointSetting, string Endpoint, WorkerTelemetrySignals Signals);
 
     private sealed class WorkingProcessExecutor(Func<Task> work) : IProcessExecutor
     {

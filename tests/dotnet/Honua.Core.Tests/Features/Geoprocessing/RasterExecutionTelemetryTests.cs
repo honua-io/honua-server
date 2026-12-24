@@ -136,9 +136,7 @@ public sealed class RasterExecutionTelemetryTests
             RasterExecutionPlacement.Local,
             RasterTelemetryAdmissionClass.Accepted,
             RasterTelemetryOutcome.Succeeded),
-        RasterExecutionTelemetry.CreateFailureMetricTags(
-            RasterExecutionPlacement.Batch,
-            RasterTelemetryFailureClass.ScratchCapacity),
+        RasterExecutionTelemetry.CreateFailureMetricTags(RasterExecutionPlacement.Batch, RasterTelemetryFailureClass.Input),
         RasterExecutionTelemetry.CreatePromotionMetricTags(
             RasterExecutionPlacement.Batch,
             RasterTelemetryOutcome.Promoted),
@@ -149,9 +147,7 @@ public sealed class RasterExecutionTelemetryTests
         RasterExecutionTelemetry.CreateQueueAgeMetricTags(
             RasterExecutionPlacement.Batch,
             RasterTelemetryBackendFamily.AwsBatch),
-        RasterExecutionTelemetry.CreateEstimateMetricTags(
-            RasterExecutionPlacement.Local,
-            RasterTelemetryBackendFamily.LocalNative),
+        RasterExecutionTelemetry.CreateEstimateMetricTags(RasterExecutionPlacement.Local, RasterTelemetryBackendFamily.LocalNative),
         RasterExecutionTelemetry.CreateArtifactIoMetricTags(
             RasterExecutionPlacement.Batch,
             RasterTelemetryIoOperation.RangeRead,
