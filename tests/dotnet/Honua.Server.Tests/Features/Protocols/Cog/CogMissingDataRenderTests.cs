@@ -28,6 +28,9 @@ public sealed class CogMissingDataRenderTests : IDisposable
     private const int Size = 256;
     private const byte Value = 200;
 
+    // No real tile starts at the beginning of its file.
+    private const int HeaderBytes = 8;
+
     private readonly CogControlGridCache _grids = new();
     private readonly MemoryCache _cache = new(new MemoryCacheOptions());
 
@@ -72,7 +75,7 @@ public sealed class CogMissingDataRenderTests : IDisposable
         var metadata = Describe(samples.Length, bandCount: 1);
         var masked = metadata with
         {
-            OverviewLevels = [metadata.OverviewLevels[0] with { Mask = new CogLevelMask([samples.Length], [mask.Length], "NONE") }],
+            OverviewLevels = [metadata.OverviewLevels[0] with { Mask = new CogLevelMask([HeaderBytes + samples.Length], [mask.Length], "NONE") }],
         };
 
         using var bitmap = await RenderAsync(([.. samples, .. mask], masked), new TileIndex(0, 0, 0), new() { ["bands"] = ["1"] });
@@ -90,7 +93,7 @@ public sealed class CogMissingDataRenderTests : IDisposable
         Compression: "NONE",
         TileWidth: Size,
         TileHeight: Size,
-        OverviewLevels: [new CogOverviewLevel(0, Size, Size, 0, [0], [tileBytes])],
+        OverviewLevels: [new CogOverviewLevel(0, Size, Size, 0, [HeaderBytes], [tileBytes])],
         Extent: WorldExtent());
 
     private static RasterExtent WorldExtent()
@@ -101,7 +104,7 @@ public sealed class CogMissingDataRenderTests : IDisposable
 
     private async Task<SKBitmap> RenderAsync((byte[] Data, CogMetadata Metadata) file, TileIndex tile, Dictionary<string, IReadOnlyList<string>> parameters)
     {
-        var reader = new CountingRangeReader(file.Data);
+        var reader = new CountingRangeReader([.. new byte[HeaderBytes], .. file.Data]);
         var metadataReader = Substitute.For<ICogMetadataReader>();
         metadataReader.ReadMetadataAsync(default!, default!, default!, default).ReturnsForAnyArgs(file.Metadata);
         var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
