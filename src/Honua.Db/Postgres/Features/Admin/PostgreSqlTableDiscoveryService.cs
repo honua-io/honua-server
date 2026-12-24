@@ -208,8 +208,7 @@ internal sealed class PostgreSqlTableDiscoveryService(
 
     private const string ManagedFeatureTableLookupSql = """
         SELECT candidate.schema, candidate.table_name, candidate.geometry_column,
-               candidate.geometry_type, candidate.srid, candidate.is_geography,
-               coalesce(attribute.attnotnull, false) AS is_geometry_required
+               candidate.geometry_type, candidate.srid, candidate.is_geography
         FROM (
             SELECT
                 f_table_schema as schema,
@@ -531,7 +530,8 @@ internal sealed class PostgreSqlTableDiscoveryService(
 
     private const string PostGisTableLookupSql = """
         SELECT candidate.schema, candidate.table_name, candidate.geometry_column,
-               candidate.geometry_type, candidate.srid, candidate.is_geography
+               candidate.geometry_type, candidate.srid, candidate.is_geography,
+               coalesce(attribute.attnotnull, false) AS is_geometry_required
         FROM (
             SELECT
                 f_table_schema as schema,
