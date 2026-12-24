@@ -164,6 +164,53 @@ public sealed partial class FeatureServerReplicaDeliveryWindowTests
         uploaded.GetProperty("appliedUpdates").GetInt32().Should().Be(1, uploaded.GetRawText());
     }
 
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_LostResyncStartFollowedByAnotherLayer_StartsAgain()
+    {
+        const long firstObjectId = 7_610_000_000;
+        var (replicaId, held) = await CreateTwoLayerReplicaAsync("lost-layer-start");
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -80.0, latitude: -60.0);
+        var otherHeld = await ReadObjectGenerationAsync(firstObjectId + 100);
+        await SetCompactedThroughAsync(otherHeld);
+        try
+        {
+            var lost = await SyncLayersAsync(replicaId, (0, held, "download"), (1, otherHeld, "none"));
+            var otherLayer = await SyncLayersAsync(replicaId, (0, held, "none"), (1, otherHeld, "download"));
+            var retried = await SyncLayersAsync(replicaId, (0, held, "download"), (1, otherHeld, "none"));
+
+            IsFlagged(lost, "fullResyncRequired").Should().BeTrue();
+            IsFlagged(otherLayer, "fullResyncRequired").Should().BeTrue("the client still states the generation from before the resync");
+            IsFlagged(retried, "fullResyncRequired").Should().BeTrue();
+        }
+        finally
+        {
+            await SetCompactedThroughAsync(0);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_PerReplicaDownloadsSomeLayers_IsRefused()
+    {
+        var created = await PostJsonAsync("createReplica", new { replicaName = "partial-per-replica", layers = "0,1", syncModel = "perReplica", f = "json" });
+
+        using var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/synchronizeReplica",
+            new FormUrlEncodedContent(new Dictionary<string, string?>
+            {
+                ["replicaID"] = created.GetProperty("replicaID").GetString(),
+                ["syncLayers"] = "[{\"id\":0,\"syncDirection\":\"download\"}]",
+                ["f"] = "json"
+            }));
+
+        (await response.Content.ReadAsStringAsync()).Should().Contain("syncModel perLayer");
+    }
+
     private void AllowUpdates()
     {
         _fixture.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Query", "Update", "Sync"]);

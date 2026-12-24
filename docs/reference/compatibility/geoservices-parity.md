@@ -208,7 +208,8 @@ Contract details:
 
 - A `syncDirection` on a `syncLayers` entry (`download`, `upload`, `bidirectional` or `none`) overrides the
   request's `syncDirection` for that layer. When only the entries carry a direction, layers without one are
-  not synchronized. Edits for a layer that does not upload are rejected with a 400.
+  not synchronized. Edits for a layer that does not upload are rejected with a 400. Only a
+  `perLayer` replica can download some of its layers; a `perReplica` replica rejects that with a 400.
 - A layer that does not download keeps the generation the client sent for it. `layerServerGens` leaves out a
   layer that the request neither synchronizes nor sends a `serverGen` for. Send the `serverGen` of every
   layer, so that the replica's cursor can advance past changes the client already holds.

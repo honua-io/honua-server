@@ -1066,6 +1066,10 @@ internal static partial class FeatureServerEndpoints
         var syncLayerGens = parsedSyncLayers.LayerServerGens;
         var directions = ResolveSyncDirections(requestedDirection, parsedSyncLayers.LayerDirections, publicLayerIds);
         var syncDirection = directions.Overall;
+        if (DescribePartialDownload(replica, directions, publicLayerIds) is { } partialDownloadError)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, "Invalid syncLayers parameter", [partialDownloadError]);
+        }
 
         var editsJson = GetValueString(values, "edits");
         var isDownloadDirection = directions.DownloadLayerIds.Count > 0;

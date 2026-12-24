@@ -98,6 +98,14 @@ internal static partial class FeatureServerEndpoints
         })];
     }
 
+    // A perReplica client holds one generation for all layers, so a download of some layers could never move it forward.
+    private static string? DescribePartialDownload(ReplicaState replica, ReplicaSyncDirections directions, int[] layerIds)
+        => directions.DownloadLayerIds.Count > 0
+            && !layerIds.All(directions.DownloadLayerIds.Contains)
+            && !string.Equals(replica.SyncModel, "perLayer", StringComparison.OrdinalIgnoreCase)
+                ? "Only a replica with syncModel perLayer can download some of its layers. Use the same download direction for every layer."
+                : null;
+
     private static string? DescribeEditsOutsideUpload(
         ImmutableArray<ReplicaUploadLayerEdits> layerEdits,
         ReplicaSyncDirections directions)

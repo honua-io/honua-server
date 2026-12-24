@@ -191,10 +191,13 @@ internal static partial class FeatureServerEndpoints
             .ToDictionary();
         var plan = await ResolveCompactedDownloadPlanAsync(
             context.ChangeTracker,
-            new CompactionWindowRequest(
-                ResyncOf(request.Replica).ForClientHolding(heldByLayer.Values),
-                sinceByLayer,
-                request.Bounds.CurrentGen),
+            new CompactionWindowRequest
+            {
+                Resync = ResyncOf(request.Replica),
+                HeldGenerations = heldByLayer.Values,
+                SinceByLayer = sinceByLayer,
+                CurrentGeneration = request.Bounds.CurrentGen,
+            },
             cancellationToken);
         var (extract, error) = await DeliverExtractWindowAsync(
             context.HttpContext,
@@ -238,7 +241,7 @@ internal static partial class FeatureServerEndpoints
             ThroughGeneration = reachedByLayer.Values.Min(),
             ExceededTransferLimit = extract.ExceededTransferLimit,
             StartsFullResync = plan.StartsFullResync,
-            NextResync = plan.Resync.AfterDelivering(reachedByLayer.Values)
+            NextResync = plan.Resync.AfterDelivering(extract.ThroughByLayer.Values)
         };
     }
 

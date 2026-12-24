@@ -84,10 +84,13 @@ internal static partial class FeatureServerEndpoints
         public bool StartsFullResync { get; init; }
     }
 
-    private readonly record struct CompactionWindowRequest(
-        ResyncProgress Resync,
-        Dictionary<int, long> SinceByLayer,
-        long CurrentGeneration);
+    private sealed record CompactionWindowRequest
+    {
+        public required ResyncProgress Resync { get; init; }
+        public required IReadOnlyCollection<long> HeldGenerations { get; init; }
+        public required Dictionary<int, long> SinceByLayer { get; init; }
+        public required long CurrentGeneration { get; init; }
+    }
 
     private readonly record struct ReplicaResyncTransition(ReplicaState Replica, ResyncProgress Next);
 
@@ -129,15 +132,17 @@ internal static partial class FeatureServerEndpoints
         CompactionWindowRequest request,
         CancellationToken cancellationToken)
     {
-        var held = SmallestHeldGeneration(request.SinceByLayer.Values);
+        var resync = request.Resync.ForClientHolding(request.HeldGenerations);
+        // Every layer counts, because the request after a lost start can download a different one.
+        var held = SmallestHeldGeneration(request.HeldGenerations);
         // A client that lost the first response of a full resync asks again from where it was before the resync.
-        var repeatsResyncStart = held is not null && held == request.Resync.Origin;
+        var repeatsResyncStart = held is not null && held == resync.Origin;
         var compactedThrough = await changeTracker.GetCompactedThroughGenerationAsync(cancellationToken);
         var missesCompactedChanges = request.SinceByLayer.Values.Any(
-            since => since > 0 && since < compactedThrough && !request.Resync.Continues(since));
+            since => since > 0 && since < compactedThrough && !resync.Continues(since));
         if (!repeatsResyncStart && !missesCompactedChanges)
         {
-            return new CompactionDownloadPlan(request.Resync);
+            return new CompactionDownloadPlan(resync);
         }
 
         foreach (var layerId in request.SinceByLayer.Keys.ToArray())
@@ -206,10 +211,13 @@ internal static partial class FeatureServerEndpoints
     {
         var plan = await ResolveCompactedDownloadPlanAsync(
             services.ChangeTracker,
-            new CompactionWindowRequest(
-                ResyncOf(request.Replica).ForClientHolding(request.SinceByLayer.Values),
-                request.SinceByLayer,
-                request.CurrentGeneration),
+            new CompactionWindowRequest
+            {
+                Resync = ResyncOf(request.Replica),
+                HeldGenerations = request.SinceByLayer.Values,
+                SinceByLayer = request.SinceByLayer,
+                CurrentGeneration = request.CurrentGeneration,
+            },
             cancellationToken);
         var returnIdsOnly = request.ReturnShape == ExtractReturnShape.IdsOnly;
         var (extract, extractError) = await DeliverExtractWindowAsync(
