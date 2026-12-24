@@ -742,13 +742,17 @@ internal static partial class FeatureStreamEndpoints
 
                     var projection = ProjectSnapshotFeature(
                         feature,
-                        serviceId,
-                        descriptor.LayerId,
-                        layerSrid,
-                        filter,
-                        snapshotId,
-                        subscriptionId,
-                        baselineCursor);
+                        new SnapshotLayerScope
+                        {
+                            ServiceId = serviceId,
+                            LayerId = descriptor.LayerId,
+                            LayerSrid = layerSrid,
+                            Filter = filter,
+                            SnapshotId = snapshotId,
+                            SubscriptionId = subscriptionId,
+                            BaselineCursor = baselineCursor,
+                        },
+                        logger);
                     if (projection is null)
                     {
                         continue;
@@ -890,44 +894,50 @@ internal static partial class FeatureStreamEndpoints
         }
     }
 
+    private sealed record SnapshotLayerScope
+    {
+        public required string ServiceId { get; init; }
+        public required int LayerId { get; init; }
+        public int? LayerSrid { get; init; }
+        public required StreamSubscriptionFilter Filter { get; init; }
+        public required string SnapshotId { get; init; }
+        public required string SubscriptionId { get; init; }
+        public required long BaselineCursor { get; init; }
+    }
+
     private static SnapshotFeatureProjection? ProjectSnapshotFeature(
         Feature feature,
-        string serviceId,
-        int layerId,
-        int? layerSrid,
-        StreamSubscriptionFilter filter,
-        string snapshotId,
-        string subscriptionId,
-        long baselineCursor)
+        SnapshotLayerScope scope,
+        ILogger logger)
     {
         var objectId = feature.ObjectId ?? feature.Id;
-        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, layerSrid);
+        var enrichment = FeatureChangeEventEnrichment.FromFeatureSnapshot(feature, scope.LayerSrid, logger);
         var rawAttributes = FeatureStreamPublisher.ParseAttributes(enrichment.PropertiesJson);
 
         // Evaluate the subscription predicate against an insert-shaped envelope: the same
         // representation and the same rules the live broadcast path uses.
         var probe = new FeatureStreamEnvelope
         {
-            EventId = snapshotId,
-            Cursor = baselineCursor,
+            EventId = scope.SnapshotId,
+            Cursor = scope.BaselineCursor,
             Timestamp = DateTimeOffset.UtcNow,
-            ServiceId = serviceId,
-            LayerId = layerId,
+            ServiceId = scope.ServiceId,
+            LayerId = scope.LayerId,
             ObjectId = objectId,
             FeatureId = objectId.ToString(CultureInfo.InvariantCulture),
             Operation = "insert",
             Protocol = "snapshot",
-            RequestId = snapshotId,
-            SubscriptionId = subscriptionId,
+            RequestId = scope.SnapshotId,
+            SubscriptionId = scope.SubscriptionId,
             Attributes = rawAttributes
         };
 
-        if (!filter.Matches(probe, enrichment.GeometryEnvelope, enrichment.PropertiesJson))
+        if (!scope.Filter.Matches(probe, enrichment.GeometryEnvelope, enrichment.PropertiesJson))
         {
             return null;
         }
 
-        var delivered = filter.PrepareDelivery(probe);
+        var delivered = scope.Filter.PrepareDelivery(probe);
         if (delivered is null)
         {
             return null;
@@ -939,11 +949,11 @@ internal static partial class FeatureStreamEndpoints
             : null;
 
         return new SnapshotFeatureProjection(
-            snapshotId,
-            subscriptionId,
-            baselineCursor,
-            serviceId,
-            layerId,
+            scope.SnapshotId,
+            scope.SubscriptionId,
+            scope.BaselineCursor,
+            scope.ServiceId,
+            scope.LayerId,
             delivered.FeatureId,
             objectId,
             geometry,
