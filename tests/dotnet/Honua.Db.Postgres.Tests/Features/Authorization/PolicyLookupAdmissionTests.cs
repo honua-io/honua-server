@@ -26,8 +26,7 @@ public sealed class PolicyLookupAdmissionTests(PostgresFixture fixture) : IAsync
         ConnectionAcquisitionTimeoutSeconds = 1
     });
 
-    private readonly ILogger<CachingDatabaseConnectionProvider> _log =
-        Substitute.For<ILogger<CachingDatabaseConnectionProvider>>();
+    private readonly ILogger _log = Substitute.For<ILogger>();
     private string _schema = null!;
     private CachingDatabaseConnectionProvider _provider = null!;
 
@@ -35,7 +34,10 @@ public sealed class PolicyLookupAdmissionTests(PostgresFixture fixture) : IAsync
     {
         _log.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
         _schema = await fixture.CreateIsolatedSchemaAsync(nameof(PolicyLookupAdmissionTests));
-        _provider = new CachingDatabaseConnectionProvider(fixture.DataSource, _log, concurrencyGate: _gate);
+        var logs = Substitute.For<ILoggerFactory>();
+        logs.CreateLogger(Arg.Any<string>()).Returns(_log);
+        _provider = new CachingDatabaseConnectionProvider(
+            fixture.DataSource, new Logger<CachingDatabaseConnectionProvider>(logs), concurrencyGate: _gate);
     }
 
     public Task DisposeAsync() => fixture.DropSchemaAsync(_schema);
