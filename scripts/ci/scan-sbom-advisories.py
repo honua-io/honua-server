@@ -376,8 +376,14 @@ def main(argv: list[str] | None = None) -> int:
         fixed_version=normalize_semver(args.fixed_version) if args.fixed_version else None,
         fixed_digest=normalize_digest(args.fixed_digest) if args.fixed_digest else None,
     )
+    trivy_dir = args.trivy_dir or "."
+    trivy_files = sorted(glob.glob(os.path.join(trivy_dir, "*.trivy.json")))
+    if not trivy_files:
+        _write_text(args.summary_md, "### Shipped-SBOM Vulnerability Watch\n\nNothing was scanned.\n")
+        print(f"::error::No *.trivy.json report in {trivy_dir}; nothing was scanned.", file=sys.stderr)
+        return 1
     policy = ScanPolicy(load_vex_index(args.vex), load_kev_cves(args.kev_file), scope)
-    advisories = build_advisories(sorted(glob.glob(os.path.join(args.trivy_dir or ".", "*.trivy.json"))), policy)
+    advisories = build_advisories(trivy_files, policy)
     _write_text(args.output, json.dumps(advisories, indent=2))
     _write_text(args.summary_md, render_markdown(advisories))
     if (target := resolve_dispatch_target(args)) is not None:
