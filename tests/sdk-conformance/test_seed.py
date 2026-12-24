@@ -285,6 +285,18 @@ class SeededDatabaseTests(unittest.TestCase):
         self.assertLess(joined["twoFilters"]["matchCount"], processes["enrich"]["twoFilters"]["matchCount"])
         self.assertGreater(joined["projected"]["matchCount"], joined["projected"]["count"])
 
+    def test_a_process_result_is_compared_to_a_thousandth_or_a_centimetre(self):
+        checks = [check for scenario in SCENARIOS["scenarios"] if scenario["id"] in ("R22", "R23", "R25")
+                  for check in scenario["assertions"] if "tolerance" in check]
+        self.assertEqual(len(checks), 8)
+        for check in checks:
+            with self.subTest(check["expected"]):
+                _, process, name, member = check["expected"]["key"].split(".")
+                answer = self.answer_key["processes"][process][name]
+                in_degrees = answer.get("targetSrid") == 4326
+                largest = answer[member] / 1000 if member == "areaSum" else 0.0000001 if in_degrees else 0.01
+                self.assertLessEqual(check["tolerance"], largest)
+
     def test_a_process_that_takes_a_layer_id_for_a_stored_one_reads_another_layer(self):
         layers = self.answer_key["layers"]
         for name, other in (("crossed_first", "crossed_second"), ("crossed_second", "crossed_first")):
