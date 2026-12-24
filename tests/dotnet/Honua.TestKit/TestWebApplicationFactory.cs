@@ -435,13 +435,12 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             while (true)
             {
                 if (!_replicas.TryGetValue(replicaId, out var current) ||
-                    current.ResyncTargetGeneration != update.Expected ||
-                    (update.Next is { } next && current.LastSyncGeneration >= next))
+                    current.ResyncTargetGeneration != update.Expected)
                 {
                     return Task.FromResult(false);
                 }
 
-                if (_replicas.TryUpdate(replicaId, current with { ResyncTargetGeneration = update.Next }, current))
+                if (_replicas.TryUpdate(replicaId, current with { ResyncTargetGeneration = update.Next, ResyncOriginGeneration = update.NextOrigin }, current))
                 {
                     return Task.FromResult(true);
                 }
@@ -510,13 +509,12 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
             while (true)
             {
                 if (!_records.TryGetValue(replicaId, out var current) ||
-                    current.ResyncTargetGeneration != update.Expected ||
-                    (update.Next is { } next && current.LastSyncGeneration >= next))
+                    current.ResyncTargetGeneration != update.Expected)
                 {
                     return Task.FromResult(false);
                 }
 
-                if (_records.TryUpdate(replicaId, current with { ResyncTargetGeneration = update.Next }, current))
+                if (_records.TryUpdate(replicaId, current with { ResyncTargetGeneration = update.Next, ResyncOriginGeneration = update.NextOrigin }, current))
                 {
                     return Task.FromResult(true);
                 }
