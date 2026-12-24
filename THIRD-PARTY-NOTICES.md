@@ -184,13 +184,14 @@ The raster colormap catalogue (`src/Honua.Core/Core/Features/Raster/Rendering/Co
 
 | Colour tables | Source | License |
 |---|---|---|
-| `afmhot`, `autumn`, `binary`, `bone`, `brg`, `bwr`, `cividis`, `cmrmap`, `cool`, `coolwarm`, `copper`, `cubehelix`, `flag`, `gnuplot`, `gnuplot2`, `gray`, `hot`, `hsv`, `inferno`, `jet`, `magma`, `nipy_spectral`, `ocean`, `pink`, `plasma`, `prism`, `rainbow`, `seismic`, `spring`, `summer`, `tab10`, `tab20`, `tab20b`, `tab20c`, `terrain`, `turbo`, `twilight`, `twilight_shifted`, `viridis`, `winter` | matplotlib 3.11.2, https://matplotlib.org/ | Matplotlib license (below) |
+| `afmhot`, `autumn`, `binary`, `bone`, `brg`, `bwr`, `cividis`, `cmrmap`, `cool`, `coolwarm`, `copper`, `cubehelix`, `flag`, `gnuplot`, `gnuplot2`, `gray`, `hot`, `hsv`, `inferno`, `jet`, `magma`, `nipy_spectral`, `ocean`, `pink`, `plasma`, `prism`, `rainbow`, `seismic`, `spring`, `summer`, `tab10`, `tab20`, `tab20b`, `tab20c`, `terrain`, `twilight`, `twilight_shifted`, `viridis`, `winter` | matplotlib 3.11.2, https://matplotlib.org/ | Matplotlib license (below) |
 | `blues`, `brbg`, `bugn`, `bupu`, `gnbu`, `greens`, `greys`, `oranges`, `orrd`, `piyg`, `prgn`, `pubu`, `pubugn`, `puor`, `purd`, `purples`, `rdbu`, `rdgy`, `rdpu`, `rdylbu`, `rdylgn`, `reds`, `spectral`, `ylgn`, `ylgnbu`, `ylorbr`, `ylorrd`, `accent`, `dark2`, `paired`, `pastel1`, `pastel2`, `set1`, `set2`, `set3` | ColorBrewer schemes, https://colorbrewer2.org/, as distributed by matplotlib 3.11.2 | Apache-2.0; Copyright (c) 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University |
 | `gist_earth`, `gist_gray`, `gist_heat`, `gist_ncar`, `gist_rainbow`, `gist_stern`, `gist_yarg` | Yorick and Gist palettes, as distributed by matplotlib 3.11.2 | Yorick license (below) |
 | `wistia` | Wistia heatmap palette, https://github.com/wistia/heatmap-palette, as distributed by matplotlib 3.11.2 | MIT; Copyright (c) 2014 jringenberg (below) |
+| `turbo` | Turbo colormap by Anton Mikhailov, as distributed by matplotlib 3.11.2 | Apache-2.0; Copyright 2019 Google LLC |
 | `algae`, `amp`, `balance`, `curl`, `deep`, `delta`, `dense`, `diff`, `haline`, `ice`, `matter`, `oxy`, `phase`, `rain`, `solar`, `speed`, `tarn`, `tempo`, `thermal`, `topo`, `turbid` | cmocean 4.0.3, https://github.com/matplotlib/cmocean | MIT; Copyright (c) 2015 Kristen M. Thyng (below) |
 
-The ColorBrewer schemes are licensed under the Apache License, Version 2.0 (below). They are distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+The ColorBrewer schemes and the Turbo colormap are licensed under the Apache License, Version 2.0 (below). They are distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 ### Apache License 2.0
 

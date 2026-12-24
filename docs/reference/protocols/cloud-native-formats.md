@@ -113,7 +113,7 @@ that mean the same rendering get the same `ETag`, whichever spelling they use. D
 | `colormapName` or `colormap_name` | A colormap id for a single output band. |
 | `colormap` | Your own colours for a single output band: `{"1":[255,0,0],"2":[0,0,255,128]}` or intervals `[[[0,10],[255,0,0,255]]]`. |
 | `nodata` | The value to treat as missing, in place of the one the file declares. |
-| `resampling` | `nearest` (default) or `bilinear`. |
+| `resampling` | `nearest` (default) or `bilinear`. Blended samples of whole-number files are rounded to whole numbers. |
 | `returnMask` or `return_mask` | `false` draws missing pixels opaque black. The default leaves them transparent. |
 
 `GET /api/v1/raster/colormaps` lists the colormap ids, and `GET /api/v1/raster/colormaps/{colormapId}` returns the 256
@@ -125,6 +125,7 @@ A colormap given in `colormap` is matched to the sample values, or to the rescal
 Values it does not list are transparent. An interval includes its lower bound and excludes its upper bound.
 An expression that divides by zero, or names a band that is missing at a pixel, leaves the pixel transparent.
 In a file whose zero means white, `rescale`, `colormap`, `colormapName` and `expression` work on the stored numbers. JPEG tiles have no opacity, so transparent pixels are black.
+Web Mercator tiles that have to be blended, reprojected or masked are 512 pixels wide when the file's own tiles are, and 256 otherwise.
 
 A request that cannot be drawn answers `400` with one of these codes. An error in an expression also has
 `position` (the character offset in `expression`) or `jsonPointer` (the entry in `expressionJson`; empty for the whole expression).

@@ -26,7 +26,13 @@ internal static class CogTileDecoder
 
         if (context.RenderSpec is { IsDefault: false } spec)
         {
-            return RenderStoredTile(context, spec, assembled);
+            var rendered = RenderStoredTile(context, spec, assembled);
+            if (rendered is { } tile)
+            {
+                CogLog.CogTileServed(logger, context.RegistrationId, context.Tile.Z, context.Tile.Y, context.Tile.X, tile.Data.Length, context.MetadataSource);
+            }
+
+            return rendered;
         }
 
         var metadata = context.Metadata;

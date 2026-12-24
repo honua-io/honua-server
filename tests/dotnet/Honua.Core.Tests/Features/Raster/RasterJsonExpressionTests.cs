@@ -63,6 +63,17 @@ public sealed class RasterJsonExpressionTests
         Bind("expressionJson", "[1,2,3,4]").Error.Should().BeNull();
     }
 
+    // protects=both expression forms share one depth limit; fails_when=a flat list of cases nests deeper than the text form
+    // may; no_claim=other operators, which nest as they are written.
+    [UnitTest]
+    public void TryBind_Cases_CountTowardsTheDepthLimit()
+    {
+        Bind("expressionJson", Cases(16)).Error.Should().BeNull();
+        Bind("expressionJson", Cases(17)).Error!.JsonPointer.Should().Be("/33");
+
+        static string Cases(int pairs) => $"[\"case\",{string.Join(',', Enumerable.Repeat("1,2", pairs))},[\"band\",1]]";
+    }
+
     // protects=authors find their mistake; fails_when=malformed input is accepted, throws another exception or loses its
     // location; no_claim=the wording of the message.
     [UnitTheory]

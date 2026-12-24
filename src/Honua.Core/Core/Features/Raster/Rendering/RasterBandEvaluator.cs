@@ -88,12 +88,14 @@ internal static class RasterBandEvaluator
         var outputs = expression.Outputs.Select(_ => new double[pixelCount]).ToArray();
         var visible = new bool[pixelCount];
         var pixel = 0;
+        Predicate<double[]> hasValue = HasValue;
+        Func<string?, int, double> readOperand = ReadOperand;
         for (; pixel < pixelCount; pixel++)
         {
-            visible[pixel] = block.Mask[pixel] != 0 && Array.TrueForAll(operands, HasValue);
+            visible[pixel] = block.Mask[pixel] != 0 && Array.TrueForAll(operands, hasValue);
             for (var output = 0; output < outputs.Length && visible[pixel]; output++)
             {
-                var value = (float)RasterExpressionEvaluator.EvaluateNode(expression.Outputs[output], ReadOperand);
+                var value = (float)RasterExpressionEvaluator.EvaluateNode(expression.Outputs[output], readOperand);
                 outputs[output][pixel] = value;
                 visible[pixel] = float.IsFinite(value);
             }

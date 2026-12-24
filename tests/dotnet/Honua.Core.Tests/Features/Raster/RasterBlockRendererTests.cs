@@ -99,6 +99,17 @@ public sealed class RasterBlockRendererTests
         Render(Block(RasterSampleType.Unsigned8, [1]), "expression", "b1/10", "colormap", colormap).Should().Equal(1, 2, 3, 255);
     }
 
+    // protects=a sample equal to an interval's lower bound gets its colour; fails_when=0.7 at single precision falls below
+    // the bound 0.7; no_claim=rescaled values, which are whole levels.
+    [UnitTest]
+    public void RenderRgba_FractionalIntervalBounds_IncludeSinglePrecisionValues()
+    {
+        const string intervals = "[[[0.5,0.7],[4,5,6,255]],[[0.7,1],[1,2,3,255]]]";
+
+        Render(Block(RasterSampleType.Floating32, [0.7f]), "colormap", intervals).Should().Equal(1, 2, 3, 255);
+        Render(Block(RasterSampleType.Unsigned8, [7]), "expression", "b1/10", "colormap", intervals).Should().Equal(1, 2, 3, 255);
+    }
+
     // protects=an expression never uses a pixel with missing data; fails_when=a branch that skips the missing band draws
     // the pixel on some routes; no_claim=bands the expression does not name.
     [UnitTest]

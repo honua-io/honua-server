@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Abstractions;
@@ -63,6 +64,24 @@ public sealed class CogRenderedTileTests : IDisposable
         var differences = nearest.Pixels.Zip(bilinear.Pixels, static (left, right) => Math.Abs(left.Red - right.Red)).ToArray();
         differences.Should().Contain(static difference => difference > 0);
         differences.Average().Should().BeLessThan(2);
+    }
+
+    // protects=a colour given for every stored value colours every blended pixel; fails_when=the fraction of a blend misses its
+    // whole number and leaves a hole; no_claim=files that store fractions.
+    [UnitTest]
+    public async Task ResolveStandaloneTileAsync_ColourPerValueOnBlendedTile_LeavesNoHoles()
+    {
+        var greys = Enumerable.Range(0, 256).ToDictionary(static value => $"{value}", static value => new[] { value, value, value });
+        var bound = RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["colormap"] = [JsonSerializer.Serialize(greys)],
+            ["resampling"] = ["bilinear"],
+        });
+
+        using var coloured = await RenderAsync(bound.Spec!);
+
+        using var plain = await RenderAsync(new RasterRenderSpec { IsDefault = false, Resampling = RasterResampling.Bilinear });
+        coloured.Pixels.Should().Equal(plain.Pixels);
     }
 
     // protects=a blended value that happens to equal the nodata code is still data; fails_when=the code is compared after

@@ -33,6 +33,13 @@ internal static class CogRenderedTileEncoder
         return RasterTileImageEncoder.Encode(rgba, (block.Width, block.Height), output.Format);
     }
 
+    // Blending whole numbers gives fractions the file cannot store, which a colour given per value would miss. The mask
+    // already hides missing samples, and a blended value may equal the nodata code by chance.
+    public static RasterBlock AtStoredPrecision(RasterBlock block)
+        => block.SourceSampleType is RasterSampleType.Floating32 or RasterSampleType.Floating64
+            ? block with { NoData = null }
+            : block with { NoData = null, Bands = block.Bands.Select(static band => Array.ConvertAll(band, Math.Round)).ToArray() };
+
     // Palette entries, inks and luma-chroma values are not colours. A decoded JPEG tile is RGB whatever the file stores.
     public static RasterRenderError? FindColourModelError(RasterRenderSpec spec, CogMetadata source)
         => IsMapped(spec) || source.PhotometricInterpretation is MinIsWhite or MinIsBlack or Rgb || source.Compression.Equals("JPEG", StringComparison.OrdinalIgnoreCase)

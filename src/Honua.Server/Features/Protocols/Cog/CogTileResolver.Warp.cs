@@ -108,8 +108,7 @@ internal sealed partial class CogTileResolver
         RasterBlock block,
         (CogTileOutputFormat Format, RasterExtent Extent) output)
         => serve.Request.RenderSpec is { IsDefault: false } spec
-            // The mask already hides missing samples; a blended value may equal the nodata code by chance.
-            ? CogRenderedTileEncoder.Encode(block with { NoData = null }, serve.Pinned.Metadata, (spec, output.Format))
+            ? CogRenderedTileEncoder.Encode(CogRenderedTileEncoder.AtStoredPrecision(block), serve.Pinned.Metadata, (spec, output.Format))
             : CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, output);
 
     private static RasterRenderError? FindRenderError(PinnedServeRequest serve)

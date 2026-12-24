@@ -111,7 +111,11 @@ internal static partial class RasterJsonExpressionParser
                 throw Fail("Operator 'case' expects condition and value pairs followed by a fallback.", operation.Pointer);
             }
 
-            var parsed = operands.Select(ParseNode).ToArray();
+            // Each further pair is a conditional inside the one before it.
+            var lastPair = (operands.Length / 2) - 1;
+            var parsed = operands
+                .Select((operand, index) => ParseNode(operand with { Depth = operand.Depth + Math.Min(index / 2, lastPair) }))
+                .ToArray();
             var result = parsed[^1];
             for (var pair = parsed.Length - 3; pair >= 0; pair -= 2)
             {

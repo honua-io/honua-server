@@ -43,7 +43,9 @@ public static class RasterBlockRenderer
         var bands = planes.Bands;
         if (spec.ColormapIntervals is { } intervals)
         {
-            var ordered = intervals.OrderBy(static interval => interval.Min).ThenBy(static interval => interval.Max).ToArray();
+            var ordered = intervals.OrderBy(static interval => interval.Min).ThenBy(static interval => interval.Max)
+                .Select(interval => interval with { Min = planes.AtSamplePrecision(interval.Min), Max = planes.AtSamplePrecision(interval.Max) })
+                .ToArray();
             return (pixel, target) => WriteInterval(ordered, Rescale(spec, bands[0][pixel], 0), target);
         }
 
