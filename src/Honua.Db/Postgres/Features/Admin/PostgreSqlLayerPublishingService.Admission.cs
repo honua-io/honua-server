@@ -3,6 +3,8 @@
 
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.FileImport;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -36,6 +38,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         ArgumentNullException.ThrowIfNull(request);
         var transaction = (NpgsqlTransaction)scope.Transaction;
         var connection = transaction.Connection!;
+        var target = (scope.Schema, scope.PhysicalTable);
+        await RequireServableAsGeographyAsync(
+            transaction, target, request.GeometryColumn,
+            await ReadPublishedSridsAsync(transaction, target, cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
         if (await FindExistingLayerAsync(
                 connection, transaction, new SourceTableKey(null, scope.Schema, scope.PhysicalTable), cancellationToken)
             .ConfigureAwait(false) is not null)
@@ -54,6 +61,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         ThrowIfPublishValidationFailed(validation, createEditableCopy: false);
 
         var publishedSrid = PublishedSrid(validation.ServiceSrid, request, validation.SourceSrid);
+        await RequireServableAsGeographyAsync(transaction, target, validation.GeometryColumn, [publishedSrid], cancellationToken)
+            .ConfigureAwait(false);
         if (validation.SourceSrid is not (> 0 and var sourceSrid) || sourceSrid == publishedSrid)
         {
             return;
@@ -73,6 +82,55 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 extent,
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task<int[]> ReadPublishedSridsAsync(
+        NpgsqlTransaction transaction, (string Schema, string Table) source, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand($"""
+            SELECT COALESCE(array_agg(DISTINCT COALESCE(NULLIF(srid, 0), @defaultSrid)), ARRAY[]::int[])
+            FROM {LayersTable}
+            WHERE table_schema = @schema AND table_name = ANY(@tables) AND source_connection_id IS NULL;
+            """, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("defaultSrid", DefaultPublishedSrid);
+        command.Parameters.AddWithValue("schema", source.Schema);
+        command.Parameters.AddWithValue("tables", PublishedImportLayers.BoundTables(source.Table));
+        return (int[])(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+    }
+
+    // The features table indexes each served geometry as geography, so rows it cannot index fail a publish or a refresh.
+    private static async Task RequireServableAsGeographyAsync(
+        NpgsqlTransaction transaction,
+        (string Schema, string Table) source,
+        string? geometryColumn,
+        int[] servedSrids,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(geometryColumn))
+        {
+            return;
+        }
+
+        foreach (var srid in servedSrids)
+        {
+            var served = BuildCanonicalGeometryExpression($"src.{SqlIdentifier.QuoteIdentifier(geometryColumn)}");
+            await using var command = new NpgsqlCommand($"""
+                SELECT count(ST_Transform({served}, {CatalogExtentSrid})::geography)
+                FROM {SqlIdentifier.QuoteIdentifier(source.Schema)}.{SqlIdentifier.QuoteIdentifier(source.Table)} src;
+                """, transaction.Connection, transaction)
+            {
+                CommandTimeout = 0
+            };
+            command.Parameters.AddWithValue("srid", srid);
+            try
+            {
+                await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (PostgresException ex) when (AntipodalEdgeRefusal.Matches(ex))
+            {
+                throw AntipodalEdgeRefusal.Create();
+            }
+        }
     }
 
     private static int PublishedSrid(int? serviceSrid, LayerPublishRequest request, int? sourceSrid)

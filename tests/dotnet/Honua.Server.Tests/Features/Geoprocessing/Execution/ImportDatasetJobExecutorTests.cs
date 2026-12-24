@@ -356,8 +356,8 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         var second = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-mixed-second"));
 
         second.Status.Should().Be(ExecutionJobStatus.Failed);
-        second.ErrorMessage.Should().Contain("existing rows were kept");
         (await ReadImportedNamesAsync()).Should().Equal("Earlier point", "Earlier line");
+        second.ErrorMessage.Should().Contain("existing rows were kept");
     }
 
     [IntegrationTest]
@@ -381,8 +381,8 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         var second = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-area-second"));
 
         second.Status.Should().Be(ExecutionJobStatus.Failed);
-        second.ErrorMessage.Should().Contain("existing rows were kept");
         (await ReadImportedNamesAsync()).Should().Equal(rowsBefore);
+        second.ErrorMessage.Should().Contain("existing rows were kept");
     }
 
     [IntegrationTest]
@@ -403,6 +403,32 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
             "table", $"{QuoteIdentifier(_operationalSchema)}.{QuoteIdentifier(ImportedTableNames.Current(_tableName))}");
         (await command.ExecuteScalarAsync()).Should().Be(true);
     }
+
+    [IntegrationTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_ReplacementRowsNoLayerCanServe_KeepsTheRowsAlreadyInTheTable(bool alreadyPublished)
+    {
+        await StagePolygonAsync("Earlier", alreadyPublished ? "[[0,0],[1,0],[1,1],[0,0]]" : PoleToPoleRing);
+        (await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-antipodal-first")))
+            .Status.Should().Be(alreadyPublished ? ExecutionJobStatus.Succeeded : ExecutionJobStatus.Failed);
+        await StagePolygonAsync("Later", PoleToPoleRing);
+
+        var second = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-antipodal-second"));
+
+        second.Status.Should().Be(ExecutionJobStatus.Failed);
+        (await ReadImportedNamesAsync()).Should().Equal("Earlier");
+        second.ErrorMessage.Should().Contain("180 degrees apart");
+    }
+
+    private const string PoleToPoleRing = "[[-180,-90],[180,-90],[180,90],[-180,90],[-180,-90]]";
+
+    private Task StagePolygonAsync(string name, string ring) => File.WriteAllTextAsync(_stagedFilePath, $$$"""
+        {"type":"FeatureCollection","features":[
+        {"type":"Feature","geometry":{"type":"Polygon","coordinates":[{{{ring}}}]},"properties":{"name":"{{{name}}}"}}]}
+        """);
 
     [IntegrationTest]
     [Operation(Operations.Create)]

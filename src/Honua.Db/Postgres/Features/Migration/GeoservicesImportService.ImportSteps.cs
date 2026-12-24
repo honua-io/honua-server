@@ -147,6 +147,8 @@ internal sealed partial class GeoservicesImportService
                 : null;
             if (replacingExistingTarget)
             {
+                // A publish of this table finishes first, or waits until the import has committed.
+                await ImportedDatasetSpatialMetadata.LockTargetAsync(transaction, (targetSchema, request.TableName), cancellationToken);
                 await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
                     transaction, publishedTarget, publishingServiceName, cancellationToken);
                 // Readers keep the prior rows during the transfer; writers wait for the swap rather than
@@ -366,10 +368,10 @@ internal sealed partial class GeoservicesImportService
                 sourceCountBeforeTransfer,
                 cancellationToken);
 
-            if (replacingExistingTarget && SourceFeaturesNotReceived(sourceSnapshot, featuresProcessed) is > 0 and var missing)
+            if (replacingExistingTarget && DescribeIncompleteRead(sourceSnapshot, featuresProcessed) is { } incompleteRead)
             {
-                throw new GeoservicesImportAbortedException(string.Create(CultureInfo.InvariantCulture,
-                    $"The source returned {featuresProcessed} feature(s), {missing} fewer than it reports, so the existing table '{request.TableName}' was kept."));
+                throw new GeoservicesImportAbortedException(
+                    $"{incompleteRead}, so the existing table '{request.TableName}' was kept.");
             }
 
             await AdvanceObjectIdSequenceAsync(transaction, (targetSchema, loadTable), cancellationToken);
@@ -382,7 +384,7 @@ internal sealed partial class GeoservicesImportService
             if (replacingExistingTarget)
             {
                 await SwapStagingIntoTargetAsync(connection, targetSchema, loadTable, request.TableName, cancellationToken);
-                // The swap holds the table exclusively, so a publish that read the earlier rows has committed by now.
+                // A layer can move to another service without publishing the table again.
                 await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
                     transaction, publishedTarget, publishingServiceName, cancellationToken);
             }
@@ -897,10 +899,18 @@ internal sealed partial class GeoservicesImportService
     }
 
     // A source that shrank while it was read is complete at its lower count.
-    private static long SourceFeaturesNotReceived(MigrationFidelitySourceSnapshotInput source, int received)
-        => source.CountBeforeTransfer is { } before
-            ? Math.Min(before, source.CountAfterTransfer ?? before) - received
-            : (source.CountAfterTransfer ?? received) - received;
+    private static string? DescribeIncompleteRead(MigrationFidelitySourceSnapshotInput source, int received)
+    {
+        var counts = new[] { source.CountBeforeTransfer, source.CountAfterTransfer }.OfType<long>().ToArray();
+        if (counts.Length == 0)
+        {
+            return received == 0 ? "The source returned no features and did not report how many it holds" : null;
+        }
+
+        return counts.Min() > received
+            ? string.Create(CultureInfo.InvariantCulture, $"The source returned {received} of the {counts.Min()} feature(s) it reports")
+            : null;
+    }
 
     private static GeoservicesImportResult BuildReplacementRefusedResult(
         GeoservicesImportRequest request,

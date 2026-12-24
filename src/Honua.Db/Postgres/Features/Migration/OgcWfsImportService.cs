@@ -395,7 +395,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                     break;
                 }
 
-                reportedTotal = page.NumberMatched ?? reportedTotal;
+                // A total below what was already received cannot describe this result.
+                reportedTotal = page.NumberMatched >= startIndex ? page.NumberMatched : reportedTotal;
                 if (page.Features.Count == 0)
                 {
                     break;

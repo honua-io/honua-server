@@ -147,6 +147,61 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
     }
 
     [Fact]
+    public async Task ImportLayerAsync_ReplacementReceivesNothingAndNoCount_KeepsThePriorTarget()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferUncounted");
+        try
+        {
+            await SeedPriorTargetAsync(schemaName);
+            var handler = new TransferFeatureServerHandler(["CCC", "DDD"]) { FeaturesReturned = 0, FailEveryCount = true };
+
+            var result = await CreateService(handler, targetSchema: schemaName).ImportLayerAsync(BuildRequest(schemaName));
+
+            (await ReadCodesAsync(schemaName)).Should().Equal("AAA", "BBB");
+            result.ErrorMessage.Should().Contain("was kept");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [Fact]
+    public async Task ImportLayerAsync_ReplacingExistingTarget_HoldsTheLockAPublishOfTheTableTakes()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferPublishLock");
+        try
+        {
+            await SeedPriorTargetAsync(schemaName);
+            bool? publishCouldStart = null;
+            var handler = new TransferFeatureServerHandler(["CCC", "DDD"])
+            {
+                SupportsPagination = false,
+                OnObjectIdWindow = _ => publishCouldStart = PublishLockIsFree(schemaName)
+            };
+
+            var result = await CreateService(handler, targetSchema: schemaName).ImportLayerAsync(BuildRequest(schemaName) with { BatchSize = 1 });
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            publishCouldStart.Should().BeFalse("a publish must not read rows the import is about to replace");
+            PublishLockIsFree(schemaName).Should().BeTrue("the import releases the table when it commits");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private bool PublishLockIsFree(string schemaName)
+    {
+        using var connection = fixture.DataSource.OpenConnection();
+        using var transaction = connection.BeginTransaction();
+        using var command = new NpgsqlCommand("SELECT pg_try_advisory_xact_lock(hashtextextended(@key, 0))", connection, transaction);
+        command.Parameters.AddWithValue("key", $"honua.file-import.replace:{schemaName}.{TableName}");
+        return (bool)command.ExecuteScalar()!;
+    }
+
+    [Fact]
     public async Task ImportLayerAsync_SourceShrinksWhileItIsReplaced_ReplacesThePriorTarget()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferShrunk");
@@ -653,6 +708,8 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
 
         public bool FailCountAfterDiscovery { get; init; }
 
+        public bool FailEveryCount { get; init; }
+
         public long[]? ObjectIdsAfterFirstEnumeration { get; init; }
 
         public TimeSpan? DelayCountAfterDiscovery { get; init; }
@@ -692,7 +749,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
             else if (pathAndQuery.Contains("returnCountOnly=true", StringComparison.Ordinal))
             {
                 var later = Interlocked.Increment(ref _countRequests) > 1;
-                if (later && FailCountAfterDiscovery)
+                if (FailEveryCount || (later && FailCountAfterDiscovery))
                 {
                     throw new HttpRequestException("Source count unavailable.");
                 }

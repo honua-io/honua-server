@@ -372,9 +372,11 @@ public sealed partial class OgcWfsImportServiceTests(PostgresFixture fixture)
     }
 
     [Theory]
-    [InlineData("\"numberMatched\":3")]
-    [InlineData("\"numberMatched\":\"unknown\"")]
-    public async Task ImportFeaturesAsync_OverwriteFromAnIncompleteResponse_KeepsThePriorRows(string emptyPageCount)
+    [InlineData("\"numberMatched\":3", true)]
+    [InlineData("\"numberMatched\":0", true)]
+    [InlineData("\"numberMatched\":\"unknown\"", false)]
+    public async Task ImportFeaturesAsync_OverwriteFromAnIncompleteResponse_KeepsThePriorRows(
+        string emptyPageCount, bool followsAPageOfFeatures)
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync("wfs_incomplete");
         try
@@ -396,7 +398,7 @@ public sealed partial class OgcWfsImportServiceTests(PostgresFixture fixture)
             var emptyPage = $$"""{"type":"FeatureCollection",{{emptyPageCount}},"features":[]}""";
             var firstPage = BuildPointFeatureCollection(("Only page", 9, -155, 19))
                 .Replace("\"numberMatched\":1", "\"numberMatched\":3", StringComparison.Ordinal);
-            string[] responses = emptyPageCount.EndsWith('3') ? [firstPage, emptyPage] : [emptyPage];
+            string[] responses = followsAPageOfFeatures ? [firstPage, emptyPage] : [emptyPage];
             using var truncatedClient = new HttpClient(new SequencedWfsHandler(responses));
             var result = await CreateService(truncatedClient, BuildPointInventory(), targetSchema: schemaName).ImportFeaturesAsync(request);
 
