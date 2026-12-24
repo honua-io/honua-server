@@ -15,15 +15,10 @@ internal static class GeoServicesWhereClause
         MetadataV2Object callerResource,
         string whereClause)
     {
-        var parseResult = filterExpressionService.Parse(FilterLanguage.GeoServicesSql, whereClause);
+        var parseResult = Parse(filterExpressionService, callerResource, whereClause);
         if (!parseResult.IsSuccess)
         {
             return GeoServicesWhereTranslation.Failure(parseResult.ErrorMessage ?? "Invalid filter parameter.");
-        }
-
-        if (parseResult.Expression is { } expression && IsBareNonBooleanField(expression, callerResource))
-        {
-            return GeoServicesWhereTranslation.Failure("Invalid where clause.");
         }
 
         var translationResult = filterExpressionService.Translate(
@@ -34,14 +29,18 @@ internal static class GeoServicesWhereClause
             : GeoServicesWhereTranslation.Failure(translationResult.ErrorMessage ?? "Invalid filter parameter.");
     }
 
-    // The parser refuses arithmetic and non-boolean functions, but it cannot know a field's type.
-    private static bool IsBareNonBooleanField(FilterExpression expression, MetadataV2Object callerResource)
-        => expression switch
-        {
-            UnaryExpression { Operator: UnaryOperator.Not } negation => IsBareNonBooleanField(negation.Operand, callerResource),
-            PropertyReference field => callerResource.FindVisibleSchemaField(field.PropertyName)?.Type != MetadataV2FieldType.Boolean,
-            _ => false
-        };
+    // For a caller that combines the clause with other conditions before translating it.
+    internal static FilterParseResult Parse(
+        IFilterExpressionService filterExpressionService,
+        MetadataV2Object callerResource,
+        string whereClause)
+    {
+        var parseResult = filterExpressionService.Parse(FilterLanguage.GeoServicesSql, whereClause);
+        return parseResult is { IsSuccess: true, Expression: { } expression }
+            && !GeoServicesBooleanExpression.IsBoolean(expression, callerResource)
+                ? FilterParseResult.Failure("Invalid where clause.")
+                : parseResult;
+    }
 }
 
 internal readonly record struct GeoServicesWhereTranslation

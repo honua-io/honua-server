@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -123,7 +124,7 @@ public sealed class FeatureServerRound5P2TopAndH3Tests
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryH3Async(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Do<H3AggregationQuery>(q => captured = q), Arg.Any<CancellationToken>())
             .Returns(BuildH3Rows(maxCells + 1));
-        var context = FeatureServerRound5P2TestHost.BuildHttpContext(reader, HonuaEdition.Pro, maxH3CellsPerQuery: maxCells);
+        var context = FeatureServerRound5P2TestHost.BuildHttpContext(reader, HonuaEdition.Pro, new QueryLimits { MaxH3CellsPerQuery = maxCells });
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
             ["resolution"] = "7",
@@ -146,7 +147,7 @@ public sealed class FeatureServerRound5P2TopAndH3Tests
         var reader = Substitute.For<IFeatureReader>();
         reader.QueryH3Async(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<H3AggregationQuery>(), Arg.Any<CancellationToken>())
             .Returns(BuildH3Rows(maxCells));
-        var context = FeatureServerRound5P2TestHost.BuildHttpContext(reader, HonuaEdition.Pro, maxH3CellsPerQuery: maxCells);
+        var context = FeatureServerRound5P2TestHost.BuildHttpContext(reader, HonuaEdition.Pro, new QueryLimits { MaxH3CellsPerQuery = maxCells });
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
             ["resolution"] = "7",

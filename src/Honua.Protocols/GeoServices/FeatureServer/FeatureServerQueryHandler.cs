@@ -32,6 +32,7 @@ using Honua.Protocols.GeoServices.MapServer;
 using Honua.Infrastructure.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Parsing;
@@ -1582,7 +1583,7 @@ internal sealed partial class FeatureServerQueryHandler(
         FilterExpression? filterExpression = null;
         if (!string.IsNullOrWhiteSpace(validatedParams.Where))
         {
-            var parseResult = _filterExpressionService.Parse(FilterLanguage.GeoServicesSql, validatedParams.Where);
+            var parseResult = GeoServicesWhereClause.Parse(_filterExpressionService, resource, validatedParams.Where);
             if (!parseResult.IsSuccess)
             {
                 return (null, null, StandardErrorHelpers.CreateBadRequest(context,
@@ -1594,13 +1595,6 @@ internal sealed partial class FeatureServerQueryHandler(
             if (filterExpression != null && IsNoOpFilterExpression(filterExpression))
             {
                 filterExpression = null;
-            }
-
-            if (filterExpression != null && !FilterExpressionHelpers.IsBooleanFilterExpression(filterExpression))
-            {
-                return (null, null, StandardErrorHelpers.CreateBadRequest(context,
-                    ErrorMessages.Validation.InvalidParameter,
-                    ["Invalid where clause."]));
             }
         }
 

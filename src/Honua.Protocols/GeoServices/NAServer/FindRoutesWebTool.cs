@@ -59,7 +59,7 @@ internal static class FindRoutesWebTool
                 translated, NAServerInputCaps.FromConfiguration(configuration, limits));
             request = request with
             {
-                TravelMode = NAServerMetadata.ResolveAdvertisedTravelMode(request.TravelMode, capabilities)
+                TravelMode = AdvertisedTravelMode.Resolve(request.TravelMode, capabilities)
             };
             var capabilityError = RoutingRequestValidation.ValidateCapabilities(
                 capabilities, request.Barriers, request.TravelMode);

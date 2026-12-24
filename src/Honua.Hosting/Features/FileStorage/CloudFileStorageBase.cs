@@ -8,7 +8,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 
 namespace Honua.FileStorage;
 
-internal abstract class CloudFileStorageBase : ICloudFileStorage
+internal abstract partial class CloudFileStorageBase : ICloudFileStorage
 {
     private const int DefaultMaxTrackedBatches = 1024;
     private static readonly TimeSpan DefaultBatchIndexRetention = TimeSpan.FromHours(1);
@@ -60,6 +60,7 @@ internal abstract class CloudFileStorageBase : ICloudFileStorage
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var totalBytes = request.SizeBytes ?? (request.Content.CanSeek ? request.Content.Length : 0);
         UploadCancellationTokens[request.UploadId] = cancellation;
+        _ = CancelWhenRequestedElsewhereAsync(request.UploadId, cancellation);
         var progress = await InitializeUploadProgressAsync(request, totalBytes, cancellationToken);
         return (cancellation, totalBytes, progress);
     }
@@ -536,7 +537,7 @@ internal abstract class CloudFileStorageBase : ICloudFileStorage
             try
             {
                 await _progressStore
-                    .SetProgressAsync(_uploadId, progress, TimeSpan.FromHours(1), CancellationToken.None)
+                    .TrySetUnlessEndedAsync(progress, TimeSpan.FromHours(1), CancellationToken.None)
                     .ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -573,7 +574,7 @@ internal abstract class CloudFileStorageBase : ICloudFileStorage
             return true;
         }
 
-        return false;
+        return await CancelElsewhereAsync(uploadId, cancellationToken).ConfigureAwait(false);
     }
 
     protected virtual async Task CleanupCancelledUploadResourcesAsync(string uploadId, CancellationToken cancellationToken)

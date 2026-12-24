@@ -36,7 +36,7 @@ Authorization, including OAuth scope restrictions, is checked again before repla
 |---|---|---|
 | GET | `/api/v1/admin/import/uploads` | List active uploads |
 | GET | `/api/v1/admin/import/uploads/{uploadId}/progress` | Get upload progress |
-| POST | `/api/v1/admin/import/uploads/{uploadId}/cancel` | Cancel an upload |
+| POST | `/api/v1/admin/import/uploads/{uploadId}/cancel` | Cancel an upload. Any server instance accepts the request; when another instance is receiving the upload, it stops within a few seconds, and an upload that finishes first is reported as completed. Returns `404` for an unknown or finished upload. |
 | GET | `/api/v1/admin/import/jobs` | List active import jobs |
 | GET | `/api/v1/admin/import/jobs/{jobId}` | Get import job status |
 | POST | `/api/v1/admin/import/jobs/{jobId}/cancel` | Cancel an import job |

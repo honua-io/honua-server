@@ -536,6 +536,13 @@ public static partial class OidcAuthenticationExtensions
                     var logger = context.HttpContext.RequestServices.GetRequiredService<ILogger<OidcAuthenticationOptions>>();
                     OidcAuthenticationLog.JwtAuthenticationFailed(logger, context.Exception.Message);
                     MarkBearerFailureIfApplicable(context.HttpContext);
+
+                    // The bearer handler rethrows an exception that leaves the event without a result.
+                    if (context.Exception is OidcDiscoveryUnavailableException)
+                    {
+                        context.Fail(context.Exception);
+                    }
+
                     return Task.CompletedTask;
                 },
                 OnTokenValidated = async context =>
@@ -742,7 +749,7 @@ public static partial class OidcAuthenticationExtensions
         return new MultiAuthorityConfigurationManager(discoveryAuthorities, policy, refreshOptions);
     }
 
-    private static void AttachJwksAutoRefresh(
+    internal static void AttachJwksAutoRefresh(
         JwtBearerOptions options,
         MultiAuthorityConfigurationManager manager)
     {

@@ -81,7 +81,7 @@ internal sealed class RoutingJobExecutor(
             var capabilities = await routing.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
             var effectiveLimits = limitsOptions?.Value ?? scope.ServiceProvider.GetService<IOptions<LimitsOptions>>()?.Value;
             var barriers = ReadBarriers(inputs, effectiveLimits);
-            var mode = ReadTravelMode(inputs.GetValueOrDefault("travel_mode"));
+            var mode = AdvertisedTravelMode.Resolve(ReadTravelMode(inputs.GetValueOrDefault("travel_mode")), capabilities);
             var capabilityError = RoutingRequestValidation.ValidateCapabilities(capabilities, barriers, mode);
             if (capabilityError is not null)
             {

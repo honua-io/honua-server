@@ -11,6 +11,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
@@ -352,24 +353,14 @@ internal static partial class FeatureServerEndpoints
             if (!string.IsNullOrWhiteSpace(layerQuery?.Where))
             {
                 var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-                var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, layerQuery.Where);
-                if (!parseResult.IsSuccess)
+                var translation = GeoServicesWhereClause.Translate(filterService, layer.Resource, layerQuery.Where);
+                if (!translation.IsSuccess)
                 {
-                    error = $"Layer {layer.PublicLayerId} where clause is invalid: {parseResult.ErrorMessage ?? "invalid filter syntax."}";
+                    error = $"Layer {layer.PublicLayerId} where clause is invalid: {translation.Error}";
                     return false;
                 }
 
-                if (parseResult.Expression is not null)
-                {
-                    var translationResult = filterService.Translate(parseResult.Expression, layer.Resource.WithoutHiddenSchemaFields());
-                    if (!translationResult.IsSuccess)
-                    {
-                        error = $"Layer {layer.PublicLayerId} where clause is invalid: {translationResult.ErrorMessage ?? "invalid filter syntax."}";
-                        return false;
-                    }
-
-                    sqlFilter = translationResult.SqlFilter;
-                }
+                sqlFilter = translation.SqlFilter;
             }
 
             if (scope.Geometry is not null && (layerQuery?.UseGeometry ?? true))

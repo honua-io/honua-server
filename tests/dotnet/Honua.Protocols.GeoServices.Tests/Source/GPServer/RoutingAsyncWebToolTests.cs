@@ -249,13 +249,34 @@ public sealed class RoutingAsyncWebToolTests
     [InlineData("SolveLocationAllocation", "Facilities", "Demand_Points")]
     [Operation(Operations.Create)]
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/submitJob")]
-    public async Task SubmitJob_AdvertisedTravelModeJson_ReachesCanonicalProviderAsName(string task, string first, string second)
+    public Task SubmitJob_AdvertisedTravelModeJson_ReachesCanonicalProviderAsName(string task, string first, string second)
+        => AssertTravelModeReachesProviderAsDrivingAsync(task, new()
+        {
+            [first] = FirstPoint,
+            [second] = SecondPoint,
+            ["Travel_Mode"] = """{"name":"driving","id":"stable-profile-id","type":"CAR","impedanceAttributeName":"TravelTime","timeAttributeName":"TravelTime","distanceAttributeName":"Kilometers","restrictionAttributeNames":[],"attributeParameterValues":[],"useHierarchy":false,"uturnAtJunctions":"esriNFSBAllowBacktrack","simplificationTolerance":10,"simplificationToleranceUnits":"esriMeters"}"""
+        });
+
+    [IntegrationTheory]
+    [InlineData("FindClosestFacilities", "Incidents", "Facilities")]
+    [InlineData("GenerateOriginDestinationCostMatrix", "Origins", "Destinations")]
+    [InlineData("SolveLocationAllocation", "Facilities", "Demand_Points")]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/submitJob")]
+    public Task SubmitJob_AdvertisedTravelModeId_ReachesCanonicalProviderAsName(string task, string first, string second)
+        => AssertTravelModeReachesProviderAsDrivingAsync(task, new()
+        {
+            [first] = FirstPoint,
+            [second] = SecondPoint,
+            ["Travel_Mode"] = AdvertisedTravelMode.CreateId("driving")
+        });
+
+    private async Task AssertTravelModeReachesProviderAsDrivingAsync(string task, Dictionary<string, string> inputs)
     {
         var provider = Provider();
         var fixture = await _routing.StartCaseAsync(provider);
         using var client = fixture.CreateAdminClient();
-        const string mode = """{"name":"driving","id":"stable-profile-id","type":"CAR","impedanceAttributeName":"TravelTime","timeAttributeName":"TravelTime","distanceAttributeName":"Kilometers","restrictionAttributeNames":[],"attributeParameterValues":[],"useHierarchy":false,"uturnAtJunctions":"esriNFSBAllowBacktrack","simplificationTolerance":10,"simplificationToleranceUnits":"esriMeters"}""";
-        var jobId = await SubmitAsync(client, task, new() { [first] = FirstPoint, [second] = SecondPoint, ["Travel_Mode"] = mode });
+        var jobId = await SubmitAsync(client, task, inputs);
         using var terminal = await GPServerJobWait.UntilRestSucceededAsync(client, JobPath(task, jobId), jobId,
             fixture.GetService<IExecutionJobStore>());
         var request = provider.ReceivedCalls().Single(call => call.GetMethodInfo().Name.StartsWith("Solve", StringComparison.Ordinal)).GetArguments()[0];

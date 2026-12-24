@@ -40,31 +40,31 @@ public sealed class NAServerWave2RegressionTests
     }
 
     [UnitTest]
-    public void ResolveAdvertisedTravelMode_ResolvesHashAndOrdinalAndExactName()
+    public void Resolve_ResolvesHashAndOrdinalAndExactName()
     {
         var capabilities = new RoutingProviderCapabilities
         {
             SupportedTravelModes = ["driving", "walking"],
         };
-        var hash = NAServerMetadata.TravelModeId("walking");
+        var hash = AdvertisedTravelMode.CreateId("walking");
 
-        NAServerMetadata.ResolveAdvertisedTravelMode("DRIVING", capabilities).Should().Be("driving");
-        NAServerMetadata.ResolveAdvertisedTravelMode(hash, capabilities).Should().Be("walking");
-        NAServerMetadata.ResolveAdvertisedTravelMode("1", capabilities).Should().Be("driving");
-        NAServerMetadata.ResolveAdvertisedTravelMode("2", capabilities).Should().Be("walking");
-        NAServerMetadata.ResolveAdvertisedTravelMode("99", capabilities).Should().Be("99");
-        NAServerMetadata.ResolveAdvertisedTravelMode("unknown", capabilities).Should().Be("unknown");
+        AdvertisedTravelMode.Resolve("DRIVING", capabilities).Should().Be("driving");
+        AdvertisedTravelMode.Resolve(hash, capabilities).Should().Be("walking");
+        AdvertisedTravelMode.Resolve("1", capabilities).Should().Be("driving");
+        AdvertisedTravelMode.Resolve("2", capabilities).Should().Be("walking");
+        AdvertisedTravelMode.Resolve("99", capabilities).Should().Be("99");
+        AdvertisedTravelMode.Resolve("unknown", capabilities).Should().Be("unknown");
     }
 
     [UnitTest]
-    public void ResolveAdvertisedTravelMode_PrefersLiteralModeNameOverOrdinalIndex()
+    public void Resolve_PrefersLiteralModeNameOverOrdinalIndex()
     {
         var capabilities = new RoutingProviderCapabilities
         {
             SupportedTravelModes = ["driving", "1"],
         };
 
-        NAServerMetadata.ResolveAdvertisedTravelMode("1", capabilities).Should().Be("1");
+        AdvertisedTravelMode.Resolve("1", capabilities).Should().Be("1");
     }
 
     [UnitTest]
