@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Db.Postgres.Features.Observability;
 using Honua.TestKit.Attributes;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Observability;
 
@@ -61,6 +62,34 @@ public sealed partial class PostgresOpsHealthRollupStoreTests
         });
 
     [IntegrationTest]
+    public async Task DownsampleAndPrune_WhileAnotherReplicaRunsMaintenance_RollsUpSamplesWrittenMeanwhile()
+        => await WithStoreAsync(async (store, schema) =>
+        {
+            await store.WriteSampleAsync(CalmSample("replica-a", Hour));
+            await store.DownsampleAndPruneAsync(Hour.AddMinutes(1), OpsHealthRollupRetentionPolicy.Default);
+
+            Task[] passes;
+            await using (var connection = await fixture.DataSource.OpenConnectionAsync())
+            await using (var transaction = await connection.BeginTransactionAsync())
+            {
+                await using var lockCoarseRows = new NpgsqlCommand(
+                    $"SELECT 1 FROM \"{schema}\".ops_health_rollup_latency WHERE tier > 0 FOR UPDATE", connection, transaction);
+                await lockCoarseRows.ExecuteNonQueryAsync();
+                passes = [.. Enumerable.Range(2, 2).Select(minute =>
+                    store.DownsampleAndPruneAsync(Hour.AddMinutes(minute), OpsHealthRollupRetentionPolicy.Default))];
+                await WaitForBlockedSessionsAsync(passes.Length);
+                await store.WriteSampleAsync(IncidentSample("replica-a", Hour.AddMinutes(1)));
+                await transaction.CommitAsync();
+            }
+
+            await Task.WhenAll(passes);
+            foreach (var tier in CoarseTiers)
+            {
+                (await SummarizeAsync(store, tier, Hour)).Should().Be(Incident, "{0}", tier);
+            }
+        });
+
+    [IntegrationTest]
     public async Task DownsampleAndPrune_FirstPassAfterLongStop_IncludesSamplesWrittenSinceLastPass()
         => await WithStoreAsync(async store =>
         {
@@ -110,13 +139,26 @@ public sealed partial class PostgresOpsHealthRollupStoreTests
             }
         });
 
-    private async Task WithStoreAsync(Func<PostgresOpsHealthRollupStore, Task> test)
+    private async Task WaitForBlockedSessionsAsync(int count)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await using var command = fixture.DataSource.CreateCommand(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+        while ((long)(await command.ExecuteScalarAsync(timeout.Token))! < count)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(50), timeout.Token);
+        }
+    }
+
+    private Task WithStoreAsync(Func<PostgresOpsHealthRollupStore, Task> test) => WithStoreAsync((store, _) => test(store));
+
+    private async Task WithStoreAsync(Func<PostgresOpsHealthRollupStore, string, Task> test)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresOpsHealthRollupStoreTests));
         try
         {
             await EnsureSchemaAsync(schema);
-            await test(new PostgresOpsHealthRollupStore(new TestConnectionProvider(fixture.DataSource, schema), schema));
+            await test(new PostgresOpsHealthRollupStore(new TestConnectionProvider(fixture.DataSource, schema), schema), schema);
         }
         finally
         {

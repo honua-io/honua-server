@@ -27,9 +27,9 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
 
     // 1-minute rows are pruned by whole hours, so a coarse row written by the pass that pruned its hour, or later, is final:
     // 1-minute rows that appear for that hour afterwards cover only part of it.
-    private const string StoredRowPrecedesSourcePruning = """
+    private static readonly string StoredRowPrecedesSourcePruning = $"""
         extract(epoch FROM stored.bucket_start)
-            >= floor((extract(epoch FROM stored.updated_at) - @one_minute_retention_seconds) / 3600) * 3600
+            >= floor((extract(epoch FROM stored.updated_at) - @one_minute_retention_seconds) / {HourSeconds}) * {HourSeconds}
         """;
 
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
@@ -134,6 +134,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await WaitForOtherMaintenanceAsync(transaction, cancellationToken).ConfigureAwait(false);
         var pass = new MaintenancePass(transaction, now, policy.OneMinuteRetention);
 
         await DownsampleLatencyAsync(pass, FiveMinuteRollup, cancellationToken).ConfigureAwait(false);
@@ -361,6 +362,15 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
             """;
 
         await using var command = CreateDownsampleCommand(sql, pass, target);
+        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Replicas run maintenance independently. Taking turns stops a pass that read the 1-minute rows earlier from
+    // overwriting coarse rows that a later pass built from more of them.
+    private async Task WaitForOtherMaintenanceAsync(NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended(@lock_key, 0))", transaction.Connection, transaction);
+        command.Parameters.AddWithValue("lock_key", NpgsqlDbType.Text, $"honua.ops_health_rollup_maintenance:{_latencyTable}");
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
