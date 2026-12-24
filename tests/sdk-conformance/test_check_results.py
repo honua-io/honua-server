@@ -386,6 +386,25 @@ class RepositoryFilesTests(unittest.TestCase):
                 self.assertFalse(is_excused("passed", without_sum))
                 self.assertFalse(is_excused("failed", {**without_sum, "shownCount": 2000}))
 
+    def test_a_refused_batch_may_leave_the_rows_as_they_were_but_not_change_others(self):
+        row = {"id": 1, "name": "first", "priority": 2, "amount": 10.25, "details": {"index": 1}}
+        answer_key = {"layers": {"editable": {"count": 100, "firstRow": row}}}
+        case = next(case for case in cases_for(self.suite, "python")
+                    if case.scenario["id"] == "W01" and case.transport == "grpc")
+        gaps = [listed for listed in self.suite.gaps if listed["sdk"] == "python" and case.is_covered_by(listed)]
+        unchanged = {"rowCount": 100, "updatedStatus": "open", "updatedName": "first", "updatedPriority": 2,
+                     "updatedAmount": 10.25, "updatedDetails": {"index": 1}, "deletedRowCount": 1}
+
+        def is_excused(message="HonuaGrpcError: gRPC NOT_FOUND: Feature with objectid 726999999 was not found.", **changes):
+            result = {"status": "failed", "message": message, "observations": {**unchanged, **changes}}
+            return problem_with(case, result, answer_key).is_excused_by(gaps)
+
+        self.assertTrue(is_excused())
+        self.assertFalse(is_excused("HonuaGrpcError: gRPC UNAVAILABLE: connection refused"))
+        for wrong in ({"rowCount": 99}, {"updatedName": None}, {"updatedAmount": 0}, {"outcomeCount": 3}, {"addedAmount": 0}):
+            with self.subTest(wrong=wrong):
+                self.assertFalse(is_excused(**wrong))
+
     def test_every_supported_value_occurs_in_the_scenario_list(self):
         values = {value for scenario in self.scenarios["scenarios"] for name in READ_PATH_PARAMETERS
                   for value in scenario.get("parameters", {}).get(name, [])}
