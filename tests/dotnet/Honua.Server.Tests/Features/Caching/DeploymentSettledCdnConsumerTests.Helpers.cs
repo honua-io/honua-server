@@ -76,12 +76,12 @@ public sealed partial class DeploymentSettledCdnConsumerTests
             new PurgeableEcsServices(new ConfigurationDeployTargetRegistry(options), ServingTask(null)));
     }
 
-    private static DeploymentSettledCdnConsumer HostWithoutTargets(JobStoreDatabase database, IAwsEcsClient ecs,
-        ICdnInvalidator cdn, string? ownService)
+    private static DeploymentSettledCdnConsumer HostWithoutTargets(JobStoreDatabase database,
+        (IAwsEcsClient Ecs, ICdnInvalidator Cdn) aws, string? ownService)
     {
         var options = Substitute.For<IOptionsMonitor<ControlPlaneOptions>>();
         options.CurrentValue.Returns(new ControlPlaneOptions());
-        return new(database, ecs, new CdnInvalidationService(cdn, NullLogger<CdnInvalidationService>.Instance),
+        return new(database, aws.Ecs, new CdnInvalidationService(aws.Cdn, NullLogger<CdnInvalidationService>.Instance),
             new PurgeableEcsServices(new ConfigurationDeployTargetRegistry(options), ServingTask(ownService)));
     }
 

@@ -40,12 +40,12 @@ internal sealed record JobExecutionCallbacks(
 internal sealed record JobExecutionCoordination(
     ExecutionJobCancellationTokens CancellationTokens,
     PollWakeSignal<IJobQueue>? Wake = null,
-    IOptions<JobWorkerOptions>? WorkerOptions = null,
-    ITaskDeploymentProbe? DeploymentProbe = null);
+    IOptions<JobWorkerOptions>? WorkerOptions = null);
 
 internal sealed record JobExecutionRuntime(
     JobExecutionCoordination Coordination,
-    ILogger<JobExecutionService> Logger);
+    ILogger<JobExecutionService> Logger,
+    ITaskDeploymentProbe? DeploymentProbe = null);
 
 internal sealed record JobReconciliationContext(
     IJobStoreClock? StoreClock = null,

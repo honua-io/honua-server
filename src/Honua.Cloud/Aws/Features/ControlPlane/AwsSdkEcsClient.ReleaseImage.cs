@@ -23,13 +23,11 @@ internal sealed partial class AwsSdkEcsClient
     }
 
     public async Task<string?> DescribeTaskDeploymentAsync(
-        string cluster,
-        string taskArn,
-        string? region,
+        EcsTaskAddress task,
         CancellationToken cancellationToken = default)
     {
-        var response = await GetClient(region).DescribeTasksAsync(
-                new DescribeTasksRequest { Cluster = cluster, Tasks = [taskArn] },
+        var response = await GetClient(task.Region).DescribeTasksAsync(
+                new DescribeTasksRequest { Cluster = task.ClusterArn, Tasks = [task.TaskArn] },
                 cancellationToken)
             .ConfigureAwait(false);
         return response.Tasks?.SingleOrDefault()?.StartedBy is { Length: > 0 } deployment ? deployment : null;

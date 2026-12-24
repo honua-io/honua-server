@@ -16,8 +16,7 @@ internal sealed class EcsTaskDeploymentProbe(IEcsServingTask servingTask, IAwsEc
             return TaskDeploymentState.Unknown;
         }
 
-        _ownDeployment ??= await ecs.DescribeTaskDeploymentAsync(
-            task.ClusterArn, task.TaskArn, task.Region, cancellationToken).ConfigureAwait(false);
+        _ownDeployment ??= await ecs.DescribeTaskDeploymentAsync(task, cancellationToken).ConfigureAwait(false);
         if (_ownDeployment is null)
         {
             return TaskDeploymentState.Unknown;

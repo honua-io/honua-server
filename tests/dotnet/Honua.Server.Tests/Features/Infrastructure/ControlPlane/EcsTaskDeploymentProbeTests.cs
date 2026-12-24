@@ -14,26 +14,17 @@ public sealed class EcsTaskDeploymentProbeTests
     private const string ClusterArn = "arn:aws-us-gov:ecs:us-gov-west-1:123456789012:cluster/main";
 
     [UnitTheory]
-    [InlineData("ecs-svc/own", "IN_PROGRESS", 1, TaskDeploymentState.Current)]
-    [InlineData("ecs-svc/new", "IN_PROGRESS", 0, TaskDeploymentState.Current)]
-    [InlineData("ecs-svc/new", "FAILED", 1, TaskDeploymentState.Current)]
-    [InlineData("ecs-svc/new", "IN_PROGRESS", 1, TaskDeploymentState.Superseded)]
-    [InlineData("ecs-svc/new", "COMPLETED", 2, TaskDeploymentState.Superseded)]
-    public async Task ReadAsync_ComparesTheTasksDeploymentWithThePrimary(
-        string primary, string rollout, int running, object expected)
-    {
-        var ecs = Ecs(new AwsEcsDeploymentState
-        {
-            DeploymentId = primary,
-            Status = "PRIMARY",
-            RolloutState = rollout,
-            RunningCount = running
-        }, new AwsEcsDeploymentState { DeploymentId = "ecs-svc/own", Status = "ACTIVE", RunningCount = 1 });
+    [InlineData("ecs-svc/own", "IN_PROGRESS", 1)]
+    [InlineData("ecs-svc/new", "IN_PROGRESS", 0)]
+    [InlineData("ecs-svc/new", "FAILED", 1)]
+    public async Task ReadAsync_NoReplacementCanTakeWork_IsCurrent(string primary, string rollout, int running)
+        => Assert.Equal(TaskDeploymentState.Current, await ReadAsync(primary, rollout, running));
 
-        var state = await Probe(ecs, "honua").ReadAsync(CancellationToken.None);
-
-        Assert.Equal(expected, state);
-    }
+    [UnitTheory]
+    [InlineData("IN_PROGRESS")]
+    [InlineData("COMPLETED")]
+    public async Task ReadAsync_AnotherPrimaryDeploymentRuns_IsSuperseded(string rollout)
+        => Assert.Equal(TaskDeploymentState.Superseded, await ReadAsync("ecs-svc/new", rollout, 1));
 
     [UnitTest]
     public async Task ReadAsync_NoServiceOrNoDeploymentListed_IsUnknown()
@@ -65,6 +56,12 @@ public sealed class EcsTaskDeploymentProbeTests
         Assert.Null(EcsTaskAddress.From(metadata.RootElement)!.ServiceArn);
     }
 
+    private static Task<TaskDeploymentState> ReadAsync(string primary, string rollout, int running)
+        => Probe(Ecs(
+            new AwsEcsDeploymentState { DeploymentId = primary, Status = "PRIMARY", RolloutState = rollout, RunningCount = running },
+            new AwsEcsDeploymentState { DeploymentId = "ecs-svc/own", Status = "ACTIVE", RunningCount = 1 }), "honua")
+            .ReadAsync(CancellationToken.None);
+
     private static EcsTaskDeploymentProbe Probe(IAwsEcsClient ecs, string? serviceName)
     {
         var task = Substitute.For<IEcsServingTask>();
@@ -75,7 +72,7 @@ public sealed class EcsTaskDeploymentProbeTests
     private static IAwsEcsClient Ecs(params AwsEcsDeploymentState[] deployments)
     {
         var ecs = Substitute.For<IAwsEcsClient>();
-        ecs.DescribeTaskDeploymentAsync(ClusterArn, TaskArn, "us-gov-west-1", Arg.Any<CancellationToken>())
+        ecs.DescribeTaskDeploymentAsync(new EcsTaskAddress(ClusterArn, TaskArn, "honua"), Arg.Any<CancellationToken>())
             .Returns("ecs-svc/own");
         ecs.DescribeServiceAsync(ClusterArn, "honua", "us-gov-west-1", Arg.Any<CancellationToken>())
             .Returns(new AwsEcsServiceState { ServiceName = "honua", Status = "ACTIVE", Deployments = [.. deployments] });

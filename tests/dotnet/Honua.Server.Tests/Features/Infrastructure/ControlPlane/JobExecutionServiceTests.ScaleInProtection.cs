@@ -136,21 +136,31 @@ public sealed partial class JobExecutionServiceTests
         Assert.False(await lab.AdvanceOneMinuteAsync());
     }
 
-    [UnitTheory]
-    [InlineData(HttpStatusCode.BadRequest, false)]
-    [InlineData(HttpStatusCode.OK, true)]
-    public async Task ScaleInProtection_RefusedEnable_IsAskedAgainByTheNextJob(HttpStatusCode status, bool declines)
+    [UnitTest]
+    public async Task ScaleInProtection_RefusedEnable_IsAskedAgainByTheNextJob()
     {
         using var lab = new ProtectionLab();
-        lab.Agent.Status = status;
-        lab.Agent.Declines = declines;
+        lab.Agent.Status = HttpStatusCode.BadRequest;
 
+        Assert.Equal(2, await CountEnablesOfTwoOverlappingJobsAsync(lab));
+    }
+
+    [UnitTest]
+    public async Task ScaleInProtection_EnableDeclinedWithStatus200_IsAskedAgainByTheNextJob()
+    {
+        using var lab = new ProtectionLab();
+        lab.Agent.Declines = true;
+
+        Assert.Equal(2, await CountEnablesOfTwoOverlappingJobsAsync(lab));
+    }
+
+    private static async Task<int> CountEnablesOfTwoOverlappingJobsAsync(ProtectionLab lab)
+    {
         var first = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(30));
         var second = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(10));
         await first.DisposeAsync();
         await second.DisposeAsync();
-
-        Assert.Equal(2, lab.Agent.Bodies.Count(body => body.Contains("\"ProtectionEnabled\":true", StringComparison.Ordinal)));
+        return lab.Agent.Bodies.Count(body => body.Contains("\"ProtectionEnabled\":true", StringComparison.Ordinal));
     }
 
     [UnitTest]

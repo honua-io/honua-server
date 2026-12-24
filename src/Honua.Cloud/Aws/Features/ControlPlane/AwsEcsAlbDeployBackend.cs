@@ -198,11 +198,7 @@ internal interface IAwsEcsClient
             "ECS task describe is not available on this client."));
 
     // The deployment that started the task, or null when ECS does not list the task yet.
-    Task<string?> DescribeTaskDeploymentAsync(
-        string cluster,
-        string taskArn,
-        string? region,
-        CancellationToken cancellationToken = default)
+    Task<string?> DescribeTaskDeploymentAsync(EcsTaskAddress task, CancellationToken cancellationToken = default)
         => System.Threading.Tasks.Task.FromException<string?>(new NotSupportedException(
             "ECS task describe is not available on this client."));
 }
