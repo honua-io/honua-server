@@ -350,10 +350,10 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
     // PROJ builds round the last bits of a projected coordinate differently.
     private static void AssertProjectedLikePostGis(
-        IReadOnlyList<(double X, double Y)> actual, IReadOnlyList<(double X, double Y)> expected)
+        List<(double X, double Y)> actual, (double X, double Y)[] expected)
     {
-        actual.Should().HaveCount(expected.Count);
-        for (var i = 0; i < expected.Count; i++)
+        actual.Should().HaveCount(expected.Length);
+        for (var i = 0; i < expected.Length; i++)
         {
             actual[i].X.Should().BeApproximately(expected[i].X, 0.000001);
             actual[i].Y.Should().BeApproximately(expected[i].Y, 0.000001);
