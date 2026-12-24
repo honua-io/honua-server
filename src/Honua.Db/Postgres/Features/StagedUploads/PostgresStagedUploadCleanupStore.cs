@@ -57,6 +57,18 @@ internal sealed class PostgresStagedUploadCleanupStore(StagedUploadDatabase data
             return await command.ExecuteNonQueryAsync(query.CancellationToken).ConfigureAwait(false);
         }, cancellationToken);
 
+    // A closed session has no close time of its own; its tombstone started then.
+    public Task<TimeSpan?> GetOldestPendingAgeAsync(TimeSpan tombstoneRetention, CancellationToken cancellationToken = default)
+        => database.ReadAsync(async query =>
+        {
+            await using var command = query.Command($"""
+                SELECT GREATEST(clock_timestamp() - min(COALESCE(purge_after - @tombstone, completed_at)), interval '0')
+                FROM {database.Sessions} WHERE cleanup_pending HAVING count(*) > 0
+                """);
+            command.Parameters.AddWithValue("tombstone", tombstoneRetention);
+            return await command.ExecuteScalarAsync(query.CancellationToken).ConfigureAwait(false) as TimeSpan?;
+        }, cancellationToken);
+
     public Task<IReadOnlyList<Guid>> ListPurgeableAsync(CancellationToken cancellationToken = default)
         => ListAsync(
             $"SELECT session_id FROM {database.Sessions} WHERE purge_after <= clock_timestamp() ORDER BY purge_after LIMIT @limit",

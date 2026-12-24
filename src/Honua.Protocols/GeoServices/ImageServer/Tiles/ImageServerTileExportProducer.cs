@@ -145,14 +145,22 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         CancellationToken cancellationToken)
     {
         var lookup = await context.CogResolver!.GetTileForLayerAsync(
-            context.LayerId, tile.Level, tile.Row, tile.Column, context.RasterFormat, cancellationToken).ConfigureAwait(false);
+            new CogLayerTileRequest
+            {
+                LayerId = context.LayerId,
+                Level = tile.Level,
+                Row = tile.Row,
+                Col = tile.Column,
+                Format = context.RasterFormat,
+            },
+            cancellationToken).ConfigureAwait(false);
         if (lookup.EditionGateHit)
         {
             throw new InvalidOperationException(
                 "COG Serving requires an active Pro entitlement. Install a license that includes 'raster.cloud-cog-serving'.");
         }
 
-        return lookup.Result is { Data.Length: > 0 } cogTile ? cogTile.Data : null;
+        return lookup.GetResultOrThrow() is { Data.Length: > 0 } cogTile ? cogTile.Data : null;
     }
 
     private static async IAsyncEnumerable<TilePackageWriter.PackagedTile> RenderTilesAsync(

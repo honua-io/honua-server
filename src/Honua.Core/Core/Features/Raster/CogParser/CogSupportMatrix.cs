@@ -2,66 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Tiles;
 
 namespace Honua.Core.Features.Raster.CogParser;
-
-public enum CogTileOutputFormat
-{
-    Png = 0,
-    Jpeg = 1,
-    WebP = 2,
-    Tiff = 3,
-    Cog = 4,
-    Raw = 5
-}
-
-public enum CogSupportDisposition
-{
-    DirectServe = 0,
-    UnsupportedCrs = 1,
-    UnsupportedTileMatrixSet = 2,
-    UnsupportedCompression = 3,
-    UnsupportedPredictor = 4,
-    UntiledSource = 5,
-    UnsupportedSampleLayout = 6,
-    UnsupportedOutputFormat = 7,
-    MisalignedGrid = 8,
-    InvalidSource = 9
-}
-
-public sealed record CogSupportMatrixCell
-{
-    public required string Compression { get; init; }
-
-    public required int Predictor { get; init; }
-
-    public required string PixelType { get; init; }
-
-    public required int BandCount { get; init; }
-
-    public required int PhotometricInterpretation { get; init; }
-
-    public required int PlanarConfiguration { get; init; }
-
-    public required int Srid { get; init; }
-
-    public required CogTileOutputFormat[] OutputFormats { get; init; }
-
-    public required string FixtureName { get; init; }
-}
-
-public sealed record CogSupportEvaluation
-{
-    public required bool IsSupported { get; init; }
-
-    public required CogSupportDisposition Disposition { get; init; }
-
-    public required string Code { get; init; }
-
-    public required string Reason { get; init; }
-
-    public string? PromotionProcessId { get; init; }
-}
 
 public static class CogSupportMatrix
 {
@@ -71,9 +14,6 @@ public static class CogSupportMatrix
         [CogTileOutputFormat.Png, CogTileOutputFormat.Jpeg, CogTileOutputFormat.WebP, CogTileOutputFormat.Tiff, CogTileOutputFormat.Cog];
 
     private static readonly CogTileOutputFormat[] JpegOnlyFormats = [CogTileOutputFormat.Jpeg];
-
-    public static IReadOnlyList<string> SupportedTileMatrixSets { get; } =
-        ["WebMercatorQuad", "GoogleMapsCompatible"];
 
     public static IReadOnlyList<string> SupportedCompressions { get; } =
         ["NONE", "DEFLATE", "LZW", "ZSTD", "JPEG"];
@@ -106,28 +46,31 @@ public static class CogSupportMatrix
             "rotated or sheared transform. Rebuild it with gdal_translate -of COG -co TILING_SCHEME=GoogleMapsCompatible."
     };
 
-    public static bool IsSupportedTileMatrixSet(string? tileMatrixSetId)
+    // GoogleMapsCompatible is the well-known alias of WebMercatorQuad; every other set must be registered.
+    public static string? ResolveTileMatrixSetId(string? requestedId, ITileMatrixSetRegistry registry)
     {
-        if (string.IsNullOrWhiteSpace(tileMatrixSetId))
+        ArgumentNullException.ThrowIfNull(registry);
+        if (string.IsNullOrWhiteSpace(requestedId))
         {
-            return false;
+            return null;
         }
 
-        return string.Equals(tileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(tileMatrixSetId, "GoogleMapsCompatible", StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(requestedId, "GoogleMapsCompatible", StringComparison.OrdinalIgnoreCase))
+        {
+            return TileMatrixSetRegistry.WebMercatorQuadId;
+        }
+
+        return registry.TryGet(requestedId, out var entry) ? entry.Id : null;
     }
 
-    public static CogSupportEvaluation EvaluateTileMatrixSet(string? tileMatrixSetId)
+    public static CogSupportEvaluation UnregisteredTileMatrixSet(string? requestedId, ITileMatrixSetRegistry registry)
     {
-        if (IsSupportedTileMatrixSet(tileMatrixSetId))
-        {
-            return Supported();
-        }
-
+        ArgumentNullException.ThrowIfNull(registry);
         return Unsupported(
             CogSupportDisposition.UnsupportedTileMatrixSet,
             "COG_UNSUPPORTED_TMS",
-            $"Tile matrix set '{tileMatrixSetId}' is not directly supported for managed COG serving. Supported gridsets: WebMercatorQuad, GoogleMapsCompatible.");
+            $"Tile matrix set '{requestedId}' is not registered on this server. Registered sets: " +
+            $"{string.Join(", ", registry.All.Select(static entry => entry.Id))}. Add others under TileMatrixSets:Catalog or TileMatrixSets:Custom.");
     }
 
     public static CogSupportEvaluation Evaluate(CogMetadata metadata, CogTileOutputFormat format)
@@ -142,12 +85,74 @@ public static class CogSupportMatrix
     public static CogSupportEvaluation EvaluateForWarpedServe(CogMetadata metadata, CogTileOutputFormat format)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        if (metadata.TileWidth <= 0 || metadata.TileHeight <= 0 || metadata.OverviewLevels.Length == 0)
+        if (EvaluateWarpedSource(metadata) is { } sourceFailure)
         {
-            return Unsupported(
-                CogSupportDisposition.UntiledSource,
-                "COG_UNTILED_SOURCE",
-                "Managed COG tile serving requires an internally tiled GeoTIFF with at least one IFD.");
+            return sourceFailure;
+        }
+
+        var encodable = format switch
+        {
+            CogTileOutputFormat.Raw => false,
+            CogTileOutputFormat.Tiff or CogTileOutputFormat.Cog => true,
+            _ => IsJpeg(metadata) || CogTileEncoder.CanEncodeDisplaySamples(metadata),
+        };
+        return encodable
+            ? Supported()
+            : Unsupported(
+                CogSupportDisposition.UnsupportedOutputFormat,
+                "COG_UNSUPPORTED_OUTPUT_FORMAT",
+                $"{metadata.PixelType} samples cannot be encoded as {format} without a rendering rule. Request format=tiff to receive the sample values.");
+    }
+
+    public static CogSupportEvaluation RenderParametersOnWarpedTile { get; } = Unsupported(
+        CogSupportDisposition.UnsupportedOutputFormat,
+        "COG_WARPED_RENDER_UNSUPPORTED",
+        "Render parameters apply only to tiles stored on the WebMercatorQuad grid; this tile has to be reprojected. Request it without render parameters.");
+
+    // Whether any tile of the source can be served, directly or reprojected, whatever format a request asks for.
+    public static CogSupportEvaluation EvaluateSource(CogMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        if (!IsOnWebMercatorGrid(metadata))
+        {
+            return EvaluateTileIndex(metadata) ?? EvaluateWarpedSource(metadata) ?? Supported();
+        }
+
+        return EvaluateTileIndex(metadata)
+            ?? EvaluateGeoreferencing(metadata)
+            ?? EvaluateMasks(metadata)
+            ?? EvaluateContainerStructure(metadata)
+            ?? EvaluateCodecAndLayout(metadata)
+            ?? EvaluateJpegLayout(metadata)
+            ?? Supported();
+    }
+
+    // True when stored tiles can be handed out unchanged. A 3857 source without a usable extent keeps the direct path.
+    public static bool IsOnWebMercatorGrid(CogMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        return metadata.Srid == 3857
+            && (!CogWebMercatorGrid.IsKnown(metadata) || CogWebMercatorGrid.IsAligned(metadata))
+            && metadata.OverviewLevels.All(level => TileSizeOf(metadata, level) == (metadata.TileWidth, metadata.TileHeight));
+    }
+
+    // Overviews may be stored in smaller tiles than the full-resolution image.
+    public static CogMetadata DescribeLevel(CogMetadata metadata, CogOverviewLevel level)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        ArgumentNullException.ThrowIfNull(level);
+        var (width, height) = TileSizeOf(metadata, level);
+        return metadata with { TileWidth = width, TileHeight = height };
+    }
+
+    private static (int Width, int Height) TileSizeOf(CogMetadata metadata, CogOverviewLevel level)
+        => level is { TileWidth: > 0, TileHeight: > 0 } ? (level.TileWidth, level.TileHeight) : (metadata.TileWidth, metadata.TileHeight);
+
+    private static CogSupportEvaluation? EvaluateWarpedSource(CogMetadata metadata)
+    {
+        if (EvaluateTiling(metadata) is { } untiled)
+        {
+            return untiled;
         }
 
         if (metadata.Srid <= 0)
@@ -155,57 +160,103 @@ public static class CogSupportMatrix
             return Unsupported(
                 CogSupportDisposition.UnsupportedCrs,
                 "COG_UNSUPPORTED_CRS",
-                "Warped COG tile serving requires a positive source SRID.");
+                "The file does not declare an EPSG coordinate reference system, so its tiles cannot be placed on a map. " +
+                "Assign one, for example with gdal_translate -a_srs EPSG:<code> -of COG.");
         }
 
-        if (format != CogTileOutputFormat.Png)
-        {
-            return Unsupported(
-                CogSupportDisposition.UnsupportedOutputFormat,
-                "COG_UNSUPPORTED_OUTPUT_FORMAT",
-                $"Warped COG tile serving supports PNG output only (requested {format}).");
-        }
-
-        return EvaluateCodecAndLayout(metadata)
-            ?? EvaluateJpegLayout(metadata)
-            ?? Supported();
-    }
-
-    // Whether any tile of the source can be served directly, whatever format a request asks for.
-    public static CogSupportEvaluation EvaluateSource(CogMetadata metadata)
-    {
-        ArgumentNullException.ThrowIfNull(metadata);
-
-        return EvaluateContainerStructure(metadata)
+        return EvaluateGeoreferencing(metadata)
+            ?? EvaluateMasks(metadata)
             ?? EvaluateCodecAndLayout(metadata)
             ?? EvaluateJpegLayout(metadata)
-            ?? EvaluateGridAlignment(metadata)
-            ?? Supported();
+            ?? EvaluateWarpedSamples(metadata);
     }
 
-    private static CogSupportEvaluation? EvaluateGridAlignment(CogMetadata metadata)
+    // Drawing a file without its mask would show hidden pixels as data.
+    private static CogSupportEvaluation? EvaluateMasks(CogMetadata metadata)
+        => metadata.OverviewLevels.All(static level => level.Mask is not { } mask
+            || (mask.IsUsable && mask.Compression != "JPEG" && TileDecompressor.IsSupported(mask.Compression)))
+            ? null
+            : Unsupported(
+                CogSupportDisposition.UnsupportedSampleLayout,
+                "COG_UNSUPPORTED_MASK",
+                "The file has an internal mask that cannot be read: it must be one bit per pixel, tiled like its image and compressed without JPEG. Rebuild it with gdal_translate -of COG.");
+
+    private static CogSupportEvaluation? EvaluateGeoreferencing(CogMetadata metadata)
     {
-        if (!CogWebMercatorGrid.IsKnown(metadata) || CogWebMercatorGrid.IsAligned(metadata))
+        var extent = metadata.Extent;
+        var isPixelGrid = (extent.XMin, extent.YMin, extent.XMax, extent.YMax).Equals((0d, 0d, (double)metadata.Width, (double)metadata.Height));
+        return !isPixelGrid && extent.XMax > extent.XMin && extent.YMax > extent.YMin
+            ? null
+            : Unsupported(
+                CogSupportDisposition.InvalidSource,
+                "COG_NOT_GEOREFERENCED",
+                "The file has no geotransform, so its pixels cannot be placed on a map. Warp files that only carry ground control points, for example with gdalwarp -of COG.");
+    }
+
+    private static CogSupportEvaluation? EvaluateWarpedSamples(CogMetadata metadata)
+    {
+        var supportedType = metadata.PixelType is "uint8" or "int8" or "uint16" or "int16" or "uint32" or "int32" or "float32" or "float64";
+        if (!supportedType)
         {
-            return null;
+            return Unsupported(
+                CogSupportDisposition.UnsupportedSampleLayout,
+                "COG_UNSUPPORTED_SAMPLE_TYPE",
+                $"Sample type {metadata.PixelType} cannot be reprojected without losing precision. " +
+                "Convert the file to an 8-, 16- or 32-bit integer or a floating-point type, for example with gdal_translate -ot Float64 -of COG.");
         }
 
-        return Unsupported(
-            CogSupportDisposition.MisalignedGrid,
-            "COG_MISALIGNED_GRID",
-            "Managed COG tile serving requires the full-resolution tiles to sit on the WebMercatorQuad grid. " +
-            "Rebuild the file with gdal_translate -of COG -co TILING_SCHEME=GoogleMapsCompatible, " +
-            "or import it as a GeoTIFF raster instead.");
+        var supportedBands = IsJpeg(metadata)
+            || (metadata.BandCount == 1 && metadata.PhotometricInterpretation is 0 or 1)
+            || (metadata.BandCount == 3 && metadata.PhotometricInterpretation == 2);
+        return supportedBands
+            ? null
+            : Unsupported(
+                CogSupportDisposition.UnsupportedSampleLayout,
+                "COG_UNSUPPORTED_BAND_LAYOUT",
+                $"Reprojected COG tiles support one grayscale band or three RGB bands (found {metadata.BandCount} band(s), photometric {metadata.PhotometricInterpretation}). " +
+                "Select the bands before registering, for example with gdal_translate -b 1 -b 2 -b 3 -colorinterp red,green,blue -of COG.");
+    }
+
+    private static bool IsJpeg(CogMetadata metadata)
+        => string.Equals(metadata.Compression, "JPEG", StringComparison.Ordinal);
+
+    private static CogSupportEvaluation? EvaluateTiling(CogMetadata metadata)
+        => metadata.TileWidth > 0 && metadata.TileHeight > 0 && metadata.OverviewLevels.Length > 0
+            ? null
+            : Unsupported(
+                CogSupportDisposition.UntiledSource,
+                "COG_UNTILED_SOURCE",
+                "Managed COG tile serving requires an internally tiled GeoTIFF with at least one IFD.");
+
+    // A striped file has no tile index at all; a truncated one cannot serve every tile.
+    private static CogSupportEvaluation? EvaluateTileIndex(CogMetadata metadata)
+    {
+        if (EvaluateTiling(metadata) is { } untiled)
+        {
+            return untiled;
+        }
+
+        return metadata.OverviewLevels.All(level => HasWholeTileIndex(metadata, level))
+            ? null
+            : Unsupported(
+                CogSupportDisposition.UntiledSource,
+                "COG_UNTILED_SOURCE",
+                "The file is not internally tiled or its tile index is incomplete. Rebuild it with gdal_translate -of COG.");
+    }
+
+    private static bool HasWholeTileIndex(CogMetadata metadata, CogOverviewLevel level)
+    {
+        var (tileWidth, tileHeight) = TileSizeOf(metadata, level);
+        var expected = (((long)level.Width + tileWidth - 1) / tileWidth) * (((long)level.Height + tileHeight - 1) / tileHeight);
+        return expected > 0 && level.TileOffsets.Length >= expected && level.TileByteCounts.Length >= expected
+            && (level.Mask is not { IsUsable: true } mask || (mask.TileOffsets.Length >= expected && mask.TileByteCounts.Length >= expected));
     }
 
     private static CogSupportEvaluation? EvaluateContainerStructure(CogMetadata metadata)
     {
-        if (metadata.TileWidth <= 0 || metadata.TileHeight <= 0 || metadata.OverviewLevels.Length == 0)
+        if (EvaluateTiling(metadata) is { } untiled)
         {
-            return Unsupported(
-                CogSupportDisposition.UntiledSource,
-                "COG_UNTILED_SOURCE",
-                "Managed COG tile serving requires an internally tiled GeoTIFF with at least one IFD.");
+            return untiled;
         }
 
         if (metadata.Srid != 3857)
@@ -231,6 +282,14 @@ public static class CogSupportMatrix
                 $"Compression '{metadata.Compression}' is not supported for managed COG tile serving.");
         }
 
+        if (metadata.OverviewLevels.Any(level => level.Compression is { } stored && !string.Equals(stored, metadata.Compression, StringComparison.Ordinal)))
+        {
+            return Unsupported(
+                CogSupportDisposition.UnsupportedCompression,
+                "COG_MIXED_COMPRESSION",
+                "The overviews use a different compression from the full-resolution image. Rebuild the file with one compression, for example with gdal_translate -of COG -co COMPRESS=DEFLATE.");
+        }
+
         if (metadata.Predictor is not (0 or 1 or 2))
         {
             return Unsupported(
@@ -252,7 +311,7 @@ public static class CogSupportMatrix
 
     private static CogSupportEvaluation EvaluateFormatCompatibility(CogMetadata metadata, CogTileOutputFormat format)
     {
-        if (string.Equals(metadata.Compression, "JPEG", StringComparison.Ordinal))
+        if (IsJpeg(metadata))
         {
             return EvaluateJpegCompatibility(metadata, format);
         }
@@ -275,13 +334,13 @@ public static class CogSupportMatrix
 
     private static CogSupportEvaluation? EvaluateJpegLayout(CogMetadata metadata)
     {
-        if (!string.Equals(metadata.Compression, "JPEG", StringComparison.Ordinal))
+        if (!IsJpeg(metadata))
         {
             return null;
         }
 
         var validJpegLayout = metadata.BitsPerSample == 8
-            && ((metadata.BandCount == 1 && metadata.PhotometricInterpretation is 0 or 1)
+            && ((metadata.BandCount == 1 && metadata.PhotometricInterpretation == 1)
                 || (metadata.BandCount == 3 && metadata.PhotometricInterpretation is 2 or 6));
         return validJpegLayout
             ? null

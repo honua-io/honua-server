@@ -155,7 +155,8 @@ internal static partial class OgcApiFeaturesImportEndpoints
             AllowedServiceHostSuffixes = allowedHostSuffixes,
             Filter = request.Filter,
             Bbox = request.Bbox,
-            Datetime = request.Datetime
+            Datetime = request.Datetime,
+            AcceptMovedSource = request.AcceptMovedSource ?? false
         };
 
         var result = await importService.ImportCollectionAsync(importRequest, cancellationToken).ConfigureAwait(false);
@@ -222,4 +223,6 @@ internal sealed record OgcApiFeaturesImportApiRequest
     public double[]? Bbox { get; init; }
 
     public string? Datetime { get; init; }
+
+    public bool? AcceptMovedSource { get; init; }
 }

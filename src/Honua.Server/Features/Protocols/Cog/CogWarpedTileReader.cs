@@ -4,65 +4,70 @@
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Warp;
 using Honua.Core.Features.Rasters.Warp;
 using Honua.Core.Features.Tiles;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
 internal sealed partial class CogWarpedTileReader : ICogWarpedReader
 {
     internal const int MaxConcurrentRangeReads = 4;
-    internal const string MissingOverviewBudgetMessage =
-        "Source has no overview at this zoom; build overviews or request a higher zoom.";
+    internal const string CompressedBudgetMessage =
+        "The source tiles behind this tile exceed the compressed read limit; build overviews or request a higher zoom.";
+    internal const string DecodedBudgetMessage =
+        "The source pixels behind this tile exceed the decoded memory limit; build overviews, request a higher zoom or publish fewer bands.";
+    internal const string UnsupportedCodecMessage = "The source tiles use a compression this server cannot decode.";
 
     private readonly IEnumerable<ICloudRangeReader> _rangeReaders;
     private readonly ITileMatrixSetRegistry _tileMatrixSets;
     private readonly CogControlGridTransformer _gridTransformer;
+    private readonly RasterDynamicTilingOptions _options;
 
     public CogWarpedTileReader(
         IEnumerable<ICloudRangeReader> rangeReaders,
         ITileMatrixSetRegistry tileMatrixSets,
-        CogControlGridTransformer gridTransformer)
+        CogControlGridTransformer gridTransformer,
+        IOptions<RasterDynamicTilingOptions> options)
     {
         _rangeReaders = rangeReaders;
         _tileMatrixSets = tileMatrixSets;
         _gridTransformer = gridTransformer;
+        _options = options.Value;
     }
 
-    public async ValueTask<RasterBlock?> ReadTileAsync(
-        CogRegistration registration,
-        RasterWindowRequest request,
+    public async ValueTask<WarpedTileReadResult> ReadTileAsync(
+        WarpedTileReadRequest request,
         CancellationToken cancellationToken)
     {
-        var outcome = await ReadAdmittedTileAsync(
-            new WarpedTileReadRequest { Registration = registration, Request = request },
-            cancellationToken).ConfigureAwait(false);
-        return outcome.Block;
-    }
-
-    internal async ValueTask<WarpedTileReadResult> ReadAdmittedTileAsync(
-        WarpedTileReadRequest readRequest,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(readRequest);
-        ArgumentNullException.ThrowIfNull(readRequest.Registration);
-        ArgumentNullException.ThrowIfNull(readRequest.Request);
-        if (RasterWarpPlanner.ValidateRequest(readRequest.Request) is { } validationError)
+        ArgumentNullException.ThrowIfNull(request);
+        if (RasterWarpPlanner.ValidateRequest(request.Window) is { } validationError)
         {
-            throw new ArgumentException(validationError, nameof(readRequest));
+            throw new ArgumentException(validationError, nameof(request));
         }
 
-        if (PrepareReadPlan(readRequest.Registration, readRequest.Request) is not { } prepared)
+        if (PrepareReadPlan(request.Registration, request.Window) is not { } prepared)
         {
             return new WarpedTileReadResult();
         }
 
-        var grid = await _gridTransformer.BuildGridAsync(prepared.GridRequest, cancellationToken).ConfigureAwait(false);
-        return grid is null
-            ? new WarpedTileReadResult()
-            : await ExecuteWarpedReadAsync(prepared, (grid, readRequest.AdmitAsync), cancellationToken).ConfigureAwait(false);
+        var mapping = await _gridTransformer.BuildGridAsync(prepared.GridRequest, cancellationToken).ConfigureAwait(false);
+        if (mapping.Grid is not { } grid)
+        {
+            return new WarpedTileReadResult { Failure = mapping.Failure };
+        }
+
+        try
+        {
+            return await ExecuteWarpedReadAsync(prepared, (grid, request.AdmitAsync), cancellationToken).ConfigureAwait(false);
+        }
+        catch (UnsupportedTileCodecException)
+        {
+            return new WarpedTileReadResult { Failure = new CogTileFailure(CogTileFailureReason.UnsupportedCodec, UnsupportedCodecMessage) };
+        }
     }
 
     private PreparedWarpRead? PrepareReadPlan(CogRegistration registration, RasterWindowRequest request)
@@ -73,8 +78,7 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         }
 
         ValidateRequestedBands(request.BandIndexes, metadata.BandCount);
-        var geometry = ResolveGeometry(request.Target);
-        if (geometry is null || TileMath.GetTileBounds(geometry, request.Target.TileCol, request.Target.TileRow, request.Target.TileMatrix) is not { } bounds)
+        if (ResolveTileBounds(request.Target) is not { } tile)
         {
             return null;
         }
@@ -85,8 +89,8 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
             Request = request,
             Metadata = metadata,
             ETag = etag,
-            TileBounds = bounds,
-            GridRequest = BuildGridRequest(request, metadata, (geometry.Srid, bounds)),
+            TileBounds = tile.Bounds,
+            GridRequest = BuildGridRequest(request, metadata, (tile.Srid, tile.Bounds)),
         };
     }
 
@@ -95,69 +99,88 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         (CogControlGrid Grid, Func<RasterWorkEstimate, CancellationToken, ValueTask<RasterAdmissionDecision?>>? AdmitAsync) execution,
         CancellationToken cancellationToken)
     {
-        var overview = SelectOverview(prepared.Metadata, execution.Grid, (prepared.TileBounds, prepared.Request.TileSize));
-        if (overview is null)
+        if (SelectOverview(prepared.Metadata, execution.Grid.OutputResolution) is not { } overview)
         {
             return new WarpedTileReadResult();
         }
 
-        var sourceGrid = BuildSourceGridSpec(prepared.Metadata, overview);
+        var levelMetadata = CogSupportMatrix.DescribeLevel(prepared.Metadata, overview);
+        var sourceGrid = BuildSourceGridSpec(levelMetadata, overview);
         var sampleGrid = BuildSampleGrid(prepared, execution.Grid, sourceGrid);
-        if (ComputePixelWindow(sampleGrid) is not { } window)
+        if (ComputePixelWindow(sampleGrid, sourceGrid) is not { } window)
         {
             return new WarpedTileReadResult();
         }
 
-        var plan = RasterWarpPlanner.PlanSourceTiles(window, sourceGrid, prepared.Request.Resampling);
+        var plan = RasterWarpPlanner.PlanSourceTiles(window, sourceGrid, prepared.Request.Resampling, _options.MaxSourceTilesPerOutputTile);
         if (plan.ExceededBudget)
         {
-            return new WarpedTileReadResult { BudgetExceededMessage = MissingOverviewBudgetMessage };
+            return BudgetExceeded(RasterWarpPlanner.MissingOverviewMessage);
         }
 
-        if (plan.Tiles.Count == 0)
+        if (DecodedSampleBytes(levelMetadata, plan.Window, sampleGrid) > _options.MaxDecodedBytesPerOutputTile)
         {
-            return new WarpedTileReadResult();
+            return BudgetExceeded(DecodedBudgetMessage);
         }
 
-        var context = new WarpReadContext { Registration = prepared.Registration, Metadata = prepared.Metadata, Overview = overview, ETag = prepared.ETag };
-        return await AdmitAndExecutePlanAsync(prepared, (context, sampleGrid, plan.Tiles, execution.AdmitAsync), cancellationToken).ConfigureAwait(false);
+        var context = new WarpReadContext { Registration = prepared.Registration, Metadata = levelMetadata, Overview = overview, ETag = prepared.ETag };
+        return await AdmitAndExecutePlanAsync(prepared, (context, sampleGrid, plan, execution.AdmitAsync), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static WarpedTileReadResult BudgetExceeded(string message)
+        => new() { Failure = new CogTileFailure(CogTileFailureReason.BudgetExceeded, message) };
+
+    // Source and output planes are held as doubles together with the one stored tile being unpacked.
+    private static double DecodedSampleBytes(CogMetadata metadata, SourcePixelWindow window, SampleCoordinateGrid output)
+    {
+        var sourcePixels = (window.MaxX - window.MinX) * (window.MaxY - window.MinY);
+        var outputPixels = (double)output.OutputWidth * output.OutputHeight;
+        var storedTilePixels = (double)metadata.TileWidth * metadata.TileHeight;
+        return metadata.BandCount
+            * (((sourcePixels + outputPixels) * sizeof(double)) + (storedTilePixels * Math.Max(1, metadata.BitsPerSample / 8)));
     }
 
     private async ValueTask<WarpedTileReadResult> AdmitAndExecutePlanAsync(
         PreparedWarpRead prepared,
-        (WarpReadContext Context, SampleCoordinateGrid SampleGrid, IReadOnlyList<SourceTileCoord> Tiles, Func<RasterWorkEstimate, CancellationToken, ValueTask<RasterAdmissionDecision?>>? AdmitAsync) plan,
+        (WarpReadContext Context, SampleCoordinateGrid SampleGrid, SourceTilePlan Source, Func<RasterWorkEstimate, CancellationToken, ValueTask<RasterAdmissionDecision?>>? AdmitAsync) plan,
         CancellationToken cancellationToken)
     {
-        var tilesPerRow = (plan.Context.Overview.Width + plan.Context.Metadata.TileWidth - 1) / plan.Context.Metadata.TileWidth;
-        var ranges = BuildTileByteRanges(plan.Context.Overview, plan.Tiles, tilesPerRow);
-        if (ranges is null)
+        if (LocateStoredTiles(plan.Context, plan.Source.Tiles) is not { } stored)
         {
-            return new WarpedTileReadResult();
+            return new WarpedTileReadResult { ReadFailed = true };
         }
 
-        var coalesced = RasterWarpPlanner.CoalesceByteRanges(ranges);
+        var coalesced = RasterWarpPlanner.CoalesceByteRanges(stored.Ranges);
+        if (Math.Max(coalesced.Sum(static range => range.Length), stored.Ranges.Sum(static range => range.Length)) > _options.MaxCompressedBytesPerOutputTile)
+        {
+            return BudgetExceeded(CompressedBudgetMessage);
+        }
+
         using var admission = plan.AdmitAsync is null
             ? null
-            : await plan.AdmitAsync(BuildWorkEstimate(prepared, ranges, coalesced.Count), cancellationToken).ConfigureAwait(false);
+            : await plan.AdmitAsync(BuildWorkEstimate(prepared, stored.Ranges, coalesced.Count), cancellationToken).ConfigureAwait(false);
         if (admission is not null && !admission.IsAdmitted)
         {
             return new WarpedTileReadResult { AdmissionDenial = admission };
         }
 
-        var assembled = await ReadAndAssemblePlanesAsync(plan.Context, (plan.Tiles, ranges, coalesced), cancellationToken).ConfigureAwait(false);
-        return new WarpedTileReadResult { Block = assembled is null ? null : BuildRasterBlock(prepared, assembled, plan.SampleGrid) };
+        var assembled = await ReadAndAssemblePlanesAsync(plan.Context, (stored, coalesced, plan.Source.Window), cancellationToken).ConfigureAwait(false);
+        return assembled is null
+            ? new WarpedTileReadResult { ReadFailed = true }
+            : new WarpedTileReadResult { Block = BuildRasterBlock(prepared, assembled, plan.SampleGrid) };
     }
 
-    private GridGeometry? ResolveGeometry(RasterWindowTileTarget target)
+    // WebMercatorQuad is defined at every zoom the tile routes accept, beyond the levels the registry lists.
+    private (int Srid, TileBounds Bounds)? ResolveTileBounds(RasterWindowTileTarget target)
     {
-        if (_tileMatrixSets.TryGetGeometry(target.TileMatrixSetId, target.TileMatrix, out var geometry))
+        if (string.Equals(target.TileMatrixSetId, TileMatrixSetRegistry.WebMercatorQuadId, StringComparison.OrdinalIgnoreCase))
         {
-            return geometry;
+            return (3857, TileMath.GetTileBounds(target.TileCol, target.TileRow, target.TileMatrix));
         }
 
-        return string.Equals(target.TileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase)
-            && _tileMatrixSets.TryGetGeometry("WebMercatorQuad", Math.Max(target.TileMatrix, 0), out var fallback)
-            ? fallback
+        return _tileMatrixSets.TryGetGeometry(target.TileMatrixSetId, target.TileMatrix, out var geometry)
+            && geometry.GetTileBounds(target.TileCol, target.TileRow, target.TileMatrix) is { } bounds
+            ? (geometry.Srid, bounds)
             : null;
     }
 
@@ -174,33 +197,24 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
             OutputSize = request.TileSize,
             BufferPixels = request.BufferPixels,
             Bounds = ExpandBounds(target.Bounds, request.TileSize, request.BufferPixels),
+            OutputPixelSizeX = (target.Bounds.XMax - target.Bounds.XMin) / request.TileSize,
+            OutputPixelSizeY = (target.Bounds.YMax - target.Bounds.YMin) / request.TileSize,
             OutputSrid = target.OutputSrid,
             SourceSrid = metadata.Srid,
+            SourceExtent = metadata.Extent,
             SourcePixelSizeX = (metadata.Extent.XMax - metadata.Extent.XMin) / metadata.Width,
             SourcePixelSizeY = (metadata.Extent.YMax - metadata.Extent.YMin) / metadata.Height,
         };
 
-    private static CogOverviewLevel? SelectOverview(
-        CogMetadata metadata,
-        CogControlGrid grid,
-        (TileBounds Bounds, int TileSize) target)
+    private static CogOverviewLevel? SelectOverview(CogMetadata metadata, double outputResolution)
     {
-        var bounds = target.Bounds;
-        var cx = 0.5 * (bounds.XMin + bounds.XMax);
-        var cy = 0.5 * (bounds.YMin + bounds.YMax);
-        var px = (bounds.XMax - bounds.XMin) / target.TileSize;
-        var py = (bounds.YMax - bounds.YMin) / target.TileSize;
-        var p00 = grid.Sample(cx, cy);
-        var p10 = grid.Sample(cx + px, cy);
-        var p01 = grid.Sample(cx, cy - py);
-        var outputRes = RasterWarpPlanner.ComputeOutputResolution(
-            new Vector2D(p10.X - p00.X, p10.Y - p00.Y),
-            new Vector2D(p01.X - p00.X, p01.Y - p00.Y));
         var candidates = metadata.OverviewLevels
             .Select(level => ((metadata.Extent.XMax - metadata.Extent.XMin) / level.Width,
                 (metadata.Extent.YMax - metadata.Extent.YMin) / level.Height))
             .ToArray();
-        var selectedIndex = OverviewLevelSelector.SelectByResolution(outputRes, candidates);
+        var selectedIndex = double.IsFinite(outputResolution)
+            ? OverviewLevelSelector.SelectByResolution(outputResolution, candidates)
+            : -1;
         return selectedIndex >= 0
             ? metadata.OverviewLevels[selectedIndex]
             : metadata.OverviewLevels.FirstOrDefault(level => level.Level == 0);
@@ -236,18 +250,20 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         return new SampleCoordinateGrid { OutputWidth = size, OutputHeight = size, SourceX = sx, SourceY = sy };
     }
 
-    private static SourcePixelWindow? ComputePixelWindow(SampleCoordinateGrid grid)
+    // Null when no output pixel centre falls inside the source.
+    private static SourcePixelWindow? ComputePixelWindow(SampleCoordinateGrid grid, SourceGridSpec source)
     {
         double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
         double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
         for (var i = 0; i < grid.SourceX.Length; i++)
         {
-            if (double.IsFinite(grid.SourceX[i]) && double.IsFinite(grid.SourceY[i]))
+            var (x, y) = (grid.SourceX[i], grid.SourceY[i]);
+            if (x >= 0 && x < source.Width && y >= 0 && y < source.Height)
             {
-                minX = Math.Min(minX, grid.SourceX[i]);
-                minY = Math.Min(minY, grid.SourceY[i]);
-                maxX = Math.Max(maxX, grid.SourceX[i]);
-                maxY = Math.Max(maxY, grid.SourceY[i]);
+                minX = Math.Min(minX, x);
+                minY = Math.Min(minY, y);
+                maxX = Math.Max(maxX, x);
+                maxY = Math.Max(maxY, y);
             }
         }
 
@@ -264,7 +280,7 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
 
     private async ValueTask<AssembledPlanes?> ReadAndAssemblePlanesAsync(
         WarpReadContext context,
-        (IReadOnlyList<SourceTileCoord> Tiles, ByteRange[] Ranges, IReadOnlyList<ByteRange> Coalesced) plan,
+        (StoredTiles Stored, IReadOnlyList<ByteRange> Coalesced, SourcePixelWindow Window) plan,
         CancellationToken cancellationToken)
     {
         var reader = _rangeReaders.FirstOrDefault(r => r.Provider == context.Registration.Provider);
@@ -274,116 +290,27 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         }
 
         var pinned = new CogPinnedRangeReader(reader, context.ETag);
-        var tileBytes = await ReadTilesBytesAsync((pinned, context), (plan.Ranges, plan.Coalesced), cancellationToken).ConfigureAwait(false);
+        var tileBytes = await ReadTilesBytesAsync((pinned, context), (plan.Stored.Ranges, plan.Coalesced), cancellationToken).ConfigureAwait(false);
         if (tileBytes is null)
         {
             return null;
         }
 
-        var assembled = CreateClippedPlanes(context, plan.Tiles);
-        if (assembled is null)
+        var assembled = CreateWindowPlanes(context.Metadata, plan.Window);
+        foreach (var (coord, rangeIndex) in plan.Stored.Image)
         {
-            return null;
-        }
-
-        for (var i = 0; i < plan.Tiles.Count; i++)
-        {
-            if (!CopyTileIntoBands(context.Metadata, context.Overview, (tileBytes[i], plan.Tiles[i], assembled)))
+            if (rangeIndex is { } index && !CopyTileIntoBands(context.Metadata, context.Overview, (tileBytes[index], coord, assembled)))
             {
                 return null;
             }
+        }
+
+        foreach (var (coord, rangeIndex) in plan.Stored.Mask)
+        {
+            ApplyLevelMask(context, (rangeIndex is { } index ? tileBytes[index] : [], coord, assembled));
         }
 
         return assembled;
-    }
-
-    private static async ValueTask<byte[][]?> ReadTilesBytesAsync(
-        (CogPinnedRangeReader Reader, WarpReadContext Context) source,
-        (ByteRange[] Ranges, IReadOnlyList<ByteRange> Coalesced) plan,
-        CancellationToken cancellationToken)
-    {
-        var count = plan.Coalesced.Count;
-        var chunks = new byte[count][];
-        if (count == 1)
-        {
-            chunks[0] = await source.Reader.ReadRangeAsync(
-                source.Context.Registration.Bucket,
-                source.Context.Registration.ObjectKey,
-                plan.Coalesced[0].Offset,
-                (int)plan.Coalesced[0].Length,
-                cancellationToken).ConfigureAwait(false);
-        }
-        else if (count > 1)
-        {
-            using var gate = new SemaphoreSlim(MaxConcurrentRangeReads, MaxConcurrentRangeReads);
-            var tasks = new Task[count];
-            for (var i = 0; i < count; i++)
-            {
-                var index = i;
-                var range = plan.Coalesced[index];
-                tasks[index] = ReadOneRangeAsync(source, (gate, range, chunks, index), cancellationToken);
-            }
-
-            await Task.WhenAll(tasks).ConfigureAwait(false);
-        }
-
-        return SliceRanges(plan.Ranges, plan.Coalesced, chunks);
-    }
-
-    private static async Task ReadOneRangeAsync(
-        (CogPinnedRangeReader Reader, WarpReadContext Context) source,
-        (SemaphoreSlim Gate, ByteRange Range, byte[][] Chunks, int Index) slot,
-        CancellationToken cancellationToken)
-    {
-        await slot.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            slot.Chunks[slot.Index] = await source.Reader.ReadRangeAsync(
-                source.Context.Registration.Bucket,
-                source.Context.Registration.ObjectKey,
-                slot.Range.Offset,
-                (int)slot.Range.Length,
-                cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            slot.Gate.Release();
-        }
-    }
-
-    private static ByteRange[]? BuildTileByteRanges(CogOverviewLevel overview, IReadOnlyList<SourceTileCoord> tiles, int tilesPerRow)
-    {
-        var ranges = new ByteRange[tiles.Count];
-        for (var i = 0; i < tiles.Count; i++)
-        {
-            var idx = (tiles[i].Row * tilesPerRow) + tiles[i].Col;
-            if (idx < 0 || idx >= overview.TileOffsets.Length || idx >= overview.TileByteCounts.Length || overview.TileByteCounts[idx] <= 0)
-            {
-                return null;
-            }
-
-            ranges[i] = new ByteRange(overview.TileOffsets[idx], overview.TileByteCounts[idx]);
-        }
-
-        return ranges;
-    }
-
-    private static byte[][] SliceRanges(ByteRange[] ranges, IReadOnlyList<ByteRange> coalesced, byte[][] chunks)
-    {
-        var result = new byte[ranges.Length][];
-        for (var i = 0; i < ranges.Length; i++)
-        {
-            var cIdx = 0;
-            while (coalesced[cIdx].End < ranges[i].End)
-            {
-                cIdx++;
-            }
-
-            var start = (int)(ranges[i].Offset - coalesced[cIdx].Offset);
-            result[i] = chunks[cIdx].AsSpan(start, (int)ranges[i].Length).ToArray();
-        }
-
-        return result;
     }
 
     private static SourceGridSpec BuildSourceGridSpec(CogMetadata metadata, CogOverviewLevel overview)
@@ -409,6 +336,10 @@ internal sealed partial class CogWarpedTileReader : ICogWarpedReader
         public required CogOverviewLevel Overview { get; init; }
         public required string ETag { get; init; }
     }
+
+    private readonly record struct StoredTile(SourceTileCoord Coord, int? RangeIndex);
+
+    private sealed record StoredTiles(IReadOnlyList<StoredTile> Image, IReadOnlyList<StoredTile> Mask, ByteRange[] Ranges);
 
     private sealed record AssembledPlanes
     {

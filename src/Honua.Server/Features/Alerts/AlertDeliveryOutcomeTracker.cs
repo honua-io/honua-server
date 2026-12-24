@@ -11,15 +11,22 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
 {
     internal const int DefaultWindowSize = 20;
     internal const int DefaultUnhealthyConsecutiveFailures = 3;
+    internal static readonly TimeSpan RecentOutcomeAge = TimeSpan.FromHours(1);
 
+    // One failed attempt that a later one made good is an ordinary retry, not a degraded channel.
+    private const int DegradedRecoveredFailures = 2;
+
+    private readonly TimeProvider _clock;
     private readonly int _windowSize;
     private readonly int _unhealthyThreshold;
     private readonly ConcurrentDictionary<AlertChannelType, ChannelWindow> _channels = new();
 
     public AlertDeliveryOutcomeTracker(
+        TimeProvider clock,
         int windowSize = DefaultWindowSize,
         int unhealthyThreshold = DefaultUnhealthyConsecutiveFailures)
     {
+        ArgumentNullException.ThrowIfNull(clock);
         if (windowSize < 1)
         {
             throw new ArgumentOutOfRangeException(nameof(windowSize), "Window size must be positive.");
@@ -30,6 +37,7 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
             throw new ArgumentOutOfRangeException(nameof(unhealthyThreshold), "Unhealthy threshold must be positive.");
         }
 
+        _clock = clock;
         _windowSize = windowSize;
         _unhealthyThreshold = unhealthyThreshold;
     }
@@ -48,9 +56,10 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
 
     public AlertDeliveryHealthSnapshot GetSnapshot()
     {
+        var recentSince = _clock.GetUtcNow() - RecentOutcomeAge;
         var channels = _channels
             .OrderBy(static pair => pair.Key)
-            .Select(static pair => pair.Value.Snapshot(pair.Key))
+            .Select(pair => pair.Value.Snapshot(pair.Key, recentSince))
             .ToArray();
 
         return new AlertDeliveryHealthSnapshot
@@ -62,15 +71,18 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
         };
     }
 
+    private enum DeliveryResult
+    {
+        Succeeded,
+        Failed,
+    }
+
+    private readonly record struct Outcome(DateTimeOffset At, DeliveryResult Result);
+
     private sealed class ChannelWindow(int capacity, int unhealthyThreshold)
     {
         private readonly Lock _gate = new();
-        private readonly bool[] _outcomes = new bool[capacity];
-        private int _nextIndex;
-        private int _count;
-        private int _successCount;
-        private int _failureCount;
-        private int _consecutiveFailures;
+        private readonly Queue<Outcome> _outcomes = new(capacity);
         private DateTimeOffset? _lastSuccessAt;
         private DateTimeOffset? _lastFailureAt;
         private string? _lastFailureSummary;
@@ -79,12 +91,7 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
         {
             lock (_gate)
             {
-                EvictIfFull();
-                _outcomes[_nextIndex] = true;
-                _nextIndex = (_nextIndex + 1) % _outcomes.Length;
-                _count++;
-                _successCount++;
-                _consecutiveFailures = 0;
+                Record(new(timestamp, DeliveryResult.Succeeded));
                 _lastSuccessAt = timestamp;
             }
         }
@@ -93,28 +100,26 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
         {
             lock (_gate)
             {
-                EvictIfFull();
-                _outcomes[_nextIndex] = false;
-                _nextIndex = (_nextIndex + 1) % _outcomes.Length;
-                _count++;
-                _failureCount++;
-                _consecutiveFailures++;
+                Record(new(timestamp, DeliveryResult.Failed));
                 _lastFailureAt = timestamp;
                 _lastFailureSummary = summary ?? AlertDeliveryErrorSummaries.Failed;
             }
         }
 
-        public AlertDeliveryChannelHealthSnapshot Snapshot(AlertChannelType channel)
+        public AlertDeliveryChannelHealthSnapshot Snapshot(AlertChannelType channel, DateTimeOffset recentSince)
         {
             lock (_gate)
             {
+                var recent = _outcomes.Where(outcome => outcome.At > recentSince).ToArray();
+                var recentFailures = recent.Count(static outcome => outcome.Result == DeliveryResult.Failed);
+                var consecutiveFailures = _outcomes.Reverse().TakeWhile(static outcome => outcome.Result == DeliveryResult.Failed).Count();
                 return new AlertDeliveryChannelHealthSnapshot
                 {
                     ChannelType = channel,
-                    Status = Classify(),
-                    RecentSuccessCount = _successCount,
-                    RecentFailureCount = _failureCount,
-                    ConsecutiveFailureCount = _consecutiveFailures,
+                    Status = Classify(recentFailures, consecutiveFailures),
+                    RecentSuccessCount = recent.Length - recentFailures,
+                    RecentFailureCount = recentFailures,
+                    ConsecutiveFailureCount = consecutiveFailures,
                     LastSuccessAt = _lastSuccessAt,
                     LastFailureAt = _lastFailureAt,
                     LastFailureSummary = _lastFailureSummary,
@@ -122,43 +127,32 @@ internal sealed class AlertDeliveryOutcomeTracker : IAlertDeliveryHealthTracker
             }
         }
 
-        private void EvictIfFull()
+        private void Record(Outcome outcome)
         {
-            if (_count < _outcomes.Length)
+            if (_outcomes.Count == capacity)
             {
-                return;
+                _outcomes.Dequeue();
             }
 
-            if (_outcomes[_nextIndex])
-            {
-                _successCount--;
-            }
-            else
-            {
-                _failureCount--;
-            }
-
-            _count--;
-            if (_consecutiveFailures > _failureCount)
-            {
-                _consecutiveFailures = _failureCount;
-            }
+            _outcomes.Enqueue(outcome);
         }
 
-        private AlertDeliverySinkHealthStatus Classify()
+        // A persistent failure stays until a delivery succeeds; anything milder needs recent evidence.
+        private AlertDeliverySinkHealthStatus Classify(int recentFailures, int consecutiveFailures)
         {
-            if (_count == 0)
-            {
-                return AlertDeliverySinkHealthStatus.Unknown;
-            }
-
-            if (_consecutiveFailures >= unhealthyThreshold)
+            if (consecutiveFailures >= unhealthyThreshold)
             {
                 return AlertDeliverySinkHealthStatus.Unhealthy;
             }
 
-            return _failureCount > 0
-                ? AlertDeliverySinkHealthStatus.Degraded
+            var lastAttemptFailed = consecutiveFailures > 0;
+            if (recentFailures >= DegradedRecoveredFailures || (lastAttemptFailed && recentFailures > 0))
+            {
+                return AlertDeliverySinkHealthStatus.Degraded;
+            }
+
+            return lastAttemptFailed
+                ? AlertDeliverySinkHealthStatus.Unknown
                 : AlertDeliverySinkHealthStatus.Healthy;
         }
     }

@@ -2,13 +2,22 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementServer;
@@ -128,6 +137,71 @@ public sealed class VersionManagementMissingOpsEndpointTests
         purgeDoc.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
         purgeDoc.RootElement.GetProperty("purgedSessionCount").GetInt32().Should().Be(2);
         purgeDoc.RootElement.GetProperty("lockReleased").GetBoolean().Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.VersionManagement)]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/startEditing")]
+    [Endpoint("POST /rest/services/{serviceId}/VersionManagementServer/versions/{versionGuid}/reconcile")]
+    public async Task Reconcile_WithOwnEditSessionUnderResolvedOwner_DoesNotSelfLock()
+    {
+        await using var fixture = CreateSubjectOnlyFixture();
+        await fixture.InitializeAsync();
+        using var client = fixture.CreateClient();
+        using var createForm = Form(("versionName", $"selflock_{Guid.NewGuid():N}"), ("accessPermission", "public"), ("f", "json"));
+        using var create = await client.PostAsync($"{ServiceBase}/create", createForm);
+        var createBody = await create.Content.ReadAsStringAsync();
+        create.StatusCode.Should().Be(HttpStatusCode.OK, createBody);
+        createBody.Should().NotContain("\"error\"");
+        using var doc = JsonDocument.Parse(createBody);
+        var versionGuid = doc.RootElement.GetProperty("versionInfo").GetProperty("versionGuid").GetString()!;
+
+        using var editForm = Form(("f", "json"));
+        using var edit = await client.PostAsync($"{ServiceBase}/versions/{versionGuid}/startEditing", editForm);
+        edit.StatusCode.Should().Be(HttpStatusCode.OK, await edit.Content.ReadAsStringAsync());
+
+        using var reconcileForm = Form(("f", "json"));
+        using var reconcile = await client.PostAsync($"{ServiceBase}/versions/{versionGuid}/reconcile", reconcileForm);
+        var reconcileBody = await reconcile.Content.ReadAsStringAsync();
+        reconcile.StatusCode.Should().Be(HttpStatusCode.OK, reconcileBody);
+        reconcileBody.Should().NotContain("\"error\"");
+    }
+
+    private static WebAppFixture CreateSubjectOnlyFixture() =>
+        new WebAppFixture().WithTestLicense(HonuaEdition.Enterprise).ConfigureWebHost(builder =>
+        {
+            builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddAuthentication()
+                    .AddScheme<AuthenticationSchemeOptions, SubjectOnlyAuthHandler>(SubjectOnlyAuthHandler.SchemeName, _ => { });
+                services.PostConfigureAll<AuthenticationOptions>(options =>
+                {
+                    options.DefaultAuthenticateScheme = SubjectOnlyAuthHandler.SchemeName;
+                    options.DefaultChallengeScheme = SubjectOnlyAuthHandler.SchemeName;
+                    options.DefaultScheme = SubjectOnlyAuthHandler.SchemeName;
+                });
+            });
+        });
+
+    private static FormUrlEncodedContent Form(params (string Key, string Value)[] fields) =>
+        new(fields.Select(f => new KeyValuePair<string, string>(f.Key, f.Value)));
+
+    private sealed class SubjectOnlyAuthHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options,
+        ILoggerFactory logger,
+        UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        public const string SchemeName = "SubjectOnlyTest";
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var identity = new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "sub-alice"), new Claim(ClaimTypes.Role, "admin")],
+                SchemeName);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+        }
     }
 
     [IntegrationTest]

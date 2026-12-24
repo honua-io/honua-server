@@ -109,7 +109,7 @@ internal static class ImageServerCogRasters
     public static bool IsEntitled(HttpContext context)
         => context.RequestServices.GetService<ILicenseEntitlementService>()?.CheckEntitlement(Entitlement).IsActive ?? true;
 
-    // GeoTransform is north-up: the tile path serves only axis-aligned EPSG:3857 COGs.
+    // GeoTransform is north-up: registration refuses rotated or sheared COGs.
     internal static RasterInfo Describe(CogRegistration registration)
     {
         var metadata = registration.Metadata ?? throw new ArgumentException("The COG has not been scanned.", nameof(registration));

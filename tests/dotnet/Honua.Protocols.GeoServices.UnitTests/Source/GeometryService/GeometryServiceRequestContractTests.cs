@@ -184,7 +184,7 @@ public sealed partial class GeometryServiceRequestContractTests
 
     // Answers every call with its first geometry, or with a round number.
     private static IGeometryOperationService WorkingEngine()
-        => Engine(call => call.Args()[0] is byte[][] geometries ? geometries[0] : (byte[])call.Args()[0]!, () => 1000d);
+        => Engine(call => call.Args()[0] is IEnumerable<byte[]> geometries ? geometries.First() : (byte[])call.Args()[0]!, () => 1000d);
 
     private static IGeometryOperationService FailingEngine(Exception failure)
         => Engine(_ => throw failure, () => throw failure);
@@ -197,6 +197,7 @@ public sealed partial class GeometryServiceRequestContractTests
         engine.SimplifyAsync(default!, default, default, default).ReturnsForAnyArgs(geometry);
         engine.ProjectAsync(default!, default, default, default(CancellationToken)).ReturnsForAnyArgs(geometry);
         engine.ProjectAsync(default!, default, default, default(DatumTransformationSelection), default).ReturnsForAnyArgs(geometry);
+        engine.ProjectManyAsync(default!, default, default).ReturnsForAnyArgs(call => EachItem(call, _ => geometry(call)));
         engine.MakeValidAsync(default!, default, default).ReturnsForAnyArgs(geometry);
         engine.UnionAsync(default!, default, default).ReturnsForAnyArgs(geometry);
         engine.IntersectAsync(default!, default!, default, default).ReturnsForAnyArgs(geometry);
@@ -205,9 +206,14 @@ public sealed partial class GeometryServiceRequestContractTests
         engine.SegmentizeGeodesicAsync(default!, default, default, default).ReturnsForAnyArgs(geometry);
         engine.AreaAsync(default!, default, default).ReturnsForAnyArgs(_ => measure());
         engine.LengthAsync(default!, default, default).ReturnsForAnyArgs(_ => measure());
+        engine.AreaManyAsync(default!, default, default).ReturnsForAnyArgs(call => EachItem(call, _ => measure()));
+        engine.LengthManyAsync(default!, default, default).ReturnsForAnyArgs(call => EachItem(call, _ => measure()));
         engine.DistanceAsync(default!, default!, default, default).ReturnsForAnyArgs(_ => measure());
         return engine;
     }
+
+    private static IReadOnlyList<TResult> EachItem<TResult>(NSubstitute.Core.CallInfo call, Func<byte[], TResult> answer)
+        => [.. call.ArgAt<IReadOnlyList<byte[]>>(0).Select(answer)];
 
     private static async Task<string[]> RecordedAnswersAsync()
     {

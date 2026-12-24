@@ -279,10 +279,12 @@ def test_weights_presigned_redirect_strips_api_key_and_supports_range_resume(tmp
 
     assert dest.read_bytes() == weights_bytes
     assert seen[0][1] == "d" * 64
-    # X-Api-Key MUST NOT be forwarded to the S3 pre-signed URL
+    # X-Api-Key MUST NOT be forwarded to the S3 pre-signed URL; retry refreshes via the broker.
     assert seen[1][1] is None
-    assert seen[2][1] is None
-    assert seen[2][2] == "bytes=10-"
+    assert "honua.example.test" in seen[2][0]
+    assert seen[2][1] == "d" * 64
+    assert seen[3][1] is None
+    assert seen[3][2] == "bytes=10-"
 
 
 def test_loader_rejects_external_module_before_executing_top_level_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

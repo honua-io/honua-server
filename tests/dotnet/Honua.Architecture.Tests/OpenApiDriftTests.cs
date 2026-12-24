@@ -98,6 +98,21 @@ public sealed class OpenApiDriftTests
     }
 
     [ArchitectureTest]
+    public void EdrOpenApiSpec_AlignsWithEndpointRegistry()
+    {
+        var edrSpecEndpoints = LoadOpenApiEndpoints(ResolveOpenApiPath("ogc-edr-openapi.json"));
+        var edrRegistryEndpoints = EndpointRegistry.All
+            .Where(endpoint => endpoint.Path.StartsWith("/edr", StringComparison.OrdinalIgnoreCase))
+            .Select(endpoint => FormatKey(endpoint.Method, endpoint.Path))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        AssertSpecMatchesRegistry(
+            "OGC API EDR",
+            edrSpecEndpoints,
+            edrRegistryEndpoints);
+    }
+
+    [ArchitectureTest]
     public void AdminApiSpec_DoesNotAdvertiseRemovedManifestApplyOrExportPaths()
     {
         using var document = JsonDocument.Parse(File.ReadAllText(ResolveDeveloperOpenApiPath("admin-api.json")));

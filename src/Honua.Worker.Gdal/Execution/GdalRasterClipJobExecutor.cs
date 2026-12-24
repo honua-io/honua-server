@@ -182,12 +182,7 @@ internal sealed partial class GdalRasterClipJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid clip inputs: {postInfoDecision.Error}");
             }
 
-            var sourceNoData = sourceInfoJson is null ? null : GdalNoData.ParseBandNoData(sourceInfoJson);
-            if (sourceNoData.HasValue)
-            {
-                args.Add("-dstnodata");
-                args.Add(sourceNoData.Value.ToString("R", CultureInfo.InvariantCulture));
-            }
+            _ = GdalNoData.TryAppendWarpNoData(args, sourceInfoJson);
             sourceInput.AddReadPin(args);
             args.Add(inputPath);
             args.Add(warpedPath);

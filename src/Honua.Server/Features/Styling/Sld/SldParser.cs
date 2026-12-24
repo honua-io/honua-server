@@ -508,11 +508,11 @@ internal static class SldParser
             return $"{{{propertyName.Value.Trim()}}}";
         }
 
-        if (labelElement.Elements().Any(e => e.Name.LocalName == "Function"))
+        if (labelElement.Elements().FirstOrDefault(e => e.Name.LocalName != "Literal") is { } expression)
         {
             diagnostics.Add(Warn(
-                "Function",
-                "Label uses an OGC Function expression; only PropertyName references are converted.",
+                expression.Name.LocalName,
+                $"Label uses an OGC {expression.Name.LocalName} expression; only PropertyName references are converted.",
                 ruleName));
             return null;
         }
@@ -525,7 +525,7 @@ internal static class SldParser
         => labelElement.Nodes().Any(node =>
             node != propertyName
             && (node is XText textNode && !string.IsNullOrWhiteSpace(textNode.Value)
-                || node is XElement elem && elem.Name.LocalName is "PropertyName" or "Function"));
+                || node is XElement));
 
     private static SldFill? ParseFill(
         XElement? fill,

@@ -61,7 +61,8 @@ internal static class AlertsServiceCollectionExtensions
         // "Honua" meter (created via IMeterFactory), injected into the writer, dispatcher, and
         // ops-notification composition instead of a process-global static.
         services.AddSingleton<AlertPipelineMetrics>();
-        services.TryAddSingleton<IAlertDeliveryHealthTracker>(_ => new AlertDeliveryOutcomeTracker());
+        services.TryAddSingleton<IAlertDeliveryHealthTracker>(static provider =>
+            new AlertDeliveryOutcomeTracker(provider.GetRequiredService<TimeProvider>()));
         services.AddScoped<AlertDispatchWriter>();
         services.AddScoped<IAlertPipeline, AlertPipeline>();
         services.AddScoped<IAlertEvaluator, DefaultAlertEvaluator>();

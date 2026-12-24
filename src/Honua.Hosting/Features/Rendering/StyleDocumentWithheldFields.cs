@@ -67,14 +67,14 @@ internal static partial class StyleDocumentWithheldFields
     }
 
     // A layer's stylesheet uses that layer's withheld fields; a standalone catalog style unions withheld fields across bound layers.
-    public static async Task<string> WithoutWithheldStylesheetAsync(HttpContext context, string styleId, OgcStylesheet stylesheet)
+    public static async Task<OgcStylesheet> WithoutWithheldStylesheetAsync(HttpContext context, string styleId, OgcStylesheet stylesheet)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(stylesheet);
         var cancellationToken = context.RequestAborted;
         if (context.RequestServices.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
         {
-            return stylesheet.Content;
+            return stylesheet;
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -86,7 +86,7 @@ internal static partial class StyleDocumentWithheldFields
 
         if (styledResources.Length == 0)
         {
-            return stylesheet.Content;
+            return stylesheet;
         }
 
         var combined = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -98,7 +98,7 @@ internal static partial class StyleDocumentWithheldFields
         return StripStylesheet(stylesheet, combined);
     }
 
-    public static async Task<string> WithoutWithheldStylesheetAsync(
+    public static async Task<OgcStylesheet> WithoutWithheldStylesheetAsync(
         HttpContext context, MetadataV2Object resource, OgcStylesheet stylesheet)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -108,13 +108,58 @@ internal static partial class StyleDocumentWithheldFields
         return StripStylesheet(stylesheet, withheld);
     }
 
-    private static string StripStylesheet(OgcStylesheet stylesheet, IReadOnlySet<string> withheld)
-        => stylesheet.Encoding switch
+    private static OgcStylesheet StripStylesheet(OgcStylesheet stylesheet, IReadOnlySet<string> withheld)
+    {
+        if (withheld.Count == 0)
         {
-            OgcStyleEncoding.GlStyle => WithoutWithheldMapLibre(stylesheet.Content, withheld) ?? EmptyMapLibreStyle,
-            OgcStyleEncoding.GeoServicesDrawingInfo => WithoutWithheldDrawingInfo(stylesheet.Content, withheld),
-            _ => WithoutWithheldSld(stylesheet.Content, withheld),
+            return stylesheet;
+        }
+
+        return stylesheet.Encoding switch
+        {
+            OgcStyleEncoding.GlStyle => stylesheet with
+            {
+                Content = WithoutWithheldMapLibre(stylesheet.Content, withheld) ?? EmptyMapLibreStyle,
+            },
+            OgcStyleEncoding.GeoServicesDrawingInfo => stylesheet with
+            {
+                Content = WithoutWithheldDrawingInfo(stylesheet.Content, withheld),
+            },
+            _ => StripSldStylesheet(stylesheet, withheld),
         };
+    }
+
+    // The canonical style names the layers this caller may not see, including those SLD could not express, so neither the
+    // rules nor the diagnostics name one. Without it no diagnostic can be attributed, so none is served.
+    private static OgcStylesheet StripSldStylesheet(OgcStylesheet stylesheet, IReadOnlySet<string> withheld)
+    {
+        if (stylesheet.CanonicalMapLibreJson is not { } canonical || TryParse(canonical) is not JsonObject style)
+        {
+            return stylesheet with { Content = WithoutWithheldSld(stylesheet.Content, withheld), Diagnostics = null };
+        }
+
+        var withheldLayerIds = (style["layers"] as JsonArray)?.OfType<JsonObject>()
+            .Where(layer => IsWithheldLayer(layer, withheld))
+            .Select(static layer => layer["id"] is JsonValue id && id.TryGetValue<string>(out var text) ? text : null)
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .Select(static id => id!)
+            .ToHashSet(StringComparer.Ordinal) ?? [];
+        return stylesheet with
+        {
+            Content = WithoutWithheldSld(stylesheet.Content, withheld, withheldLayerIds),
+            Diagnostics = stylesheet.Diagnostics?
+                .Where(diagnostic => !withheldLayerIds.Any(id => NamesStyleLayer(diagnostic, id)))
+                .ToArray(),
+        };
+    }
+
+    // Diagnostics name a style layer as "[id]" after the construct or as "'id'" in the message.
+    private static bool NamesStyleLayer(string diagnostic, string layerId)
+        => diagnostic.Contains($"[{layerId}]", StringComparison.Ordinal)
+            || diagnostic.Contains($"'{layerId}'", StringComparison.Ordinal);
+
+    private static bool IsWithheldLayer(JsonObject layer, IReadOnlySet<string> withheld)
+        => StyleReferences(layer["filter"], withheld);
 
     private static async Task<MetadataV2Object[]> ResolveBoundCatalogResourcesAsync(
         HttpContext context, MetadataV2GraphSnapshot snapshot, string styleId)
@@ -193,14 +238,14 @@ internal static partial class StyleDocumentWithheldFields
         if (style["layers"] is JsonArray layers)
         {
             style["layers"] = new JsonArray([.. layers.OfType<JsonObject>()
-                .Where(layer => !StyleReferences(layer["filter"], withheld))
+                .Where(layer => !IsWithheldLayer(layer, withheld))
                 .Select(layer => WithoutReferencingProperties((JsonObject)layer.DeepClone(), withheld))]);
             return style.ToJsonString();
         }
 
         if (style["type"] is not null)
         {
-            if (StyleReferences(style["filter"], withheld))
+            if (IsWithheldLayer(style, withheld))
             {
                 return EmptyMapLibreStyle;
             }
@@ -248,7 +293,8 @@ internal static partial class StyleDocumentWithheldFields
     }
 
     // A rule filtered on a withheld field is dropped; a symbolizer reading one (a label, a rotation) is dropped from its rule.
-    public static string WithoutWithheldSld(string sld, IReadOnlySet<string> withheld)
+    // A rule named after a withheld style layer is dropped even when SLD could not carry the layer's filter.
+    public static string WithoutWithheldSld(string sld, IReadOnlySet<string> withheld, IReadOnlySet<string>? withheldRuleNames = null)
     {
         ArgumentNullException.ThrowIfNull(withheld);
         if (withheld.Count == 0)
@@ -264,6 +310,7 @@ internal static partial class StyleDocumentWithheldFields
         var referencing = document.Descendants()
             .Where(element => SldElementReferences(element, withheld))
             .Select(RemovalTarget)
+            .Concat(document.Descendants().Where(element => IsRuleNamed(element, withheldRuleNames)))
             .Distinct()
             .ToArray();
         foreach (var element in referencing.Where(element => !element.Ancestors().Any(referencing.Contains)))
@@ -359,6 +406,11 @@ internal static partial class StyleDocumentWithheldFields
         => element.Name.LocalName == "PropertyName"
             ? withheld.Contains(element.Value.Trim())
             : !element.HasElements && NamesWithheldField(null, element.Value, withheld);
+
+    private static bool IsRuleNamed(XElement element, IReadOnlySet<string>? names)
+        => names is { Count: > 0 }
+            && element.Name.LocalName == "Rule"
+            && element.Elements().Any(child => child.Name.LocalName == "Name" && names.Contains(child.Value));
 
     private static XElement RemovalTarget(XElement reference)
     {

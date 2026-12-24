@@ -12,6 +12,7 @@ using Honua.Core.Features.Infrastructure.Validation;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
 using Parquet;
+using Parquet.File.Values.Primitives;
 using Parquet.Schema;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -135,19 +136,7 @@ internal static class GeoParquetReader
                 var attributes = new AttributesTable();
                 foreach (var (name, data) in attributeData)
                 {
-                    var value = data.GetValue(row);
-                    if (value is DateTimeOffset dto)
-                    {
-                        attributes.Add(name, dto);
-                    }
-                    else if (value is DateTime dt)
-                    {
-                        attributes.Add(name, new DateTimeOffset(dt, TimeSpan.Zero));
-                    }
-                    else
-                    {
-                        attributes.Add(name, value);
-                    }
+                    attributes.Add(name, ToAttributeValue(data.GetValue(row)));
                 }
 
                 foreach (var (name, values) in nestedAttributes)
@@ -293,6 +282,25 @@ internal static class GeoParquetReader
         string? UnsupportedReason,
         double? CoordinateEpoch = null,
         bool Crs84Implied = false);
+
+    private static object? ToAttributeValue(object? value) => value switch
+    {
+        DateTime timestamp => new DateTimeOffset(timestamp, TimeSpan.Zero),
+        Interval interval => ToIsoDuration(interval),
+        _ => value,
+    };
+
+    // Months, days and milliseconds stay separate because neither a month nor a day has a fixed length. The format
+    // stores all three as unsigned numbers.
+    private static string ToIsoDuration(Interval interval)
+    {
+        var months = interval.Months == 0 ? string.Empty : FormattableString.Invariant($"{(uint)interval.Months}M");
+        var days = interval.Days == 0 ? string.Empty : FormattableString.Invariant($"{(uint)interval.Days}D");
+        var time = interval.Millis == 0 && (months + days).Length > 0
+            ? string.Empty
+            : FormattableString.Invariant($"T{(uint)interval.Millis / 1000m:0.###}S");
+        return $"P{months}{days}{time}";
+    }
 
     private static async Task<ParquetReader> CreateReaderAsync(
         Stream stream, IReadOnlyList<ParquetGeospatialColumn> nativeColumns, CancellationToken cancellationToken)

@@ -162,7 +162,7 @@ internal sealed partial class GeometryBufferJobExecutor(
             return BufferOutcome.Invalid(limitError);
         }
 
-        return units.IsGeographic && GeographicSridClassifier.IsGeodesicDistanceSafeSrid(inputs.Srid)
+        return CrsMeasurementFrame.MeasuresOnWgs84Unchanged(units, inputs.Srid)
             ? BufferOutcome.Of(GeodesicGeometryOperations.BufferGeodesic(geometry, distanceMeters, cancellationToken))
             : await BufferThroughGeodeticFrameAsync(geometry, distanceMeters, cancellationToken).ConfigureAwait(false);
     }

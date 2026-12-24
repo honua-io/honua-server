@@ -187,6 +187,15 @@ reported as unreachable. A provider failure does not stop public map serving.
 Checks use a five-second request budget and a 64 KiB response limit. Restore the
 provider or correct its configuration, then allow the five-minute cache to expire.
 
+Alert-sink checks read the attributes of the configured SNS topic or SQS queue
+(`sns:GetTopicAttributes`, `sqs:GetQueueAttributes`). A role that may send but not
+read them is not reported as a failure. While deliveries succeed, they show that the
+sink works; otherwise the check's evidence source is `unavailable`. The
+`alert-delivery-degraded` finding follows the deliveries themselves. It opens when the
+last attempt failed or at least two attempts failed within the past hour. A retry that
+succeeds clears a single failure. Three failures in a row are `Critical` until a
+delivery succeeds.
+
 Release checks compare the running assembly version with the public latest
 stable release, including numeric `rc.N` ordering. A missing release produces no
 notice; a failed release-feed read produces a sanitized `self-check-unavailable`

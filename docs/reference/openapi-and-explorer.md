@@ -14,6 +14,7 @@ Honua serves OpenAPI documents at runtime for each protocol surface, ships pinne
 | --- | --- |
 | `GET /openapi.json` | OGC API Features (the default document). |
 | `GET /ogc/coverages/openapi.json` | OGC API Coverages. |
+| `GET /edr/openapi.json` | OGC API EDR, when that Preview surface is enabled. |
 | `GET /ogc/tiles/openapi.json` | OGC API Tiles. |
 | `GET /ogc/maps/openapi.json` | OGC API Maps. |
 | `GET /ogc/styles/openapi.json` | OGC API Styles. |
@@ -25,7 +26,7 @@ Runtime documents reflect the running build and base URL — use them for client
 
 ## Interactive explorer (`/docs`)
 
-A Scalar-based explorer is mapped at `/docs` with documents for Features, Coverages, Tiles, Maps, Processes, and the Admin API.
+A Scalar-based explorer is mapped at `/docs` with documents for Features, Coverages, Tiles, Maps, Processes, and the Admin API. EDR is listed when that Preview surface is enabled.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

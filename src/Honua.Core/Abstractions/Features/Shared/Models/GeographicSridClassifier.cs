@@ -46,9 +46,25 @@ public static class GeographicSridClassifier
         4759,   // NAD83(NSRS2007)
     ];
 
+    // The registered transformation of each of these to WGS 84 leaves coordinates unchanged.
+    public static readonly ImmutableArray<int> Wgs84AlignedSrids =
+    [
+        4167,   // NZGD2000
+        4171,   // RGF93
+        4490,   // CGCS2000
+        4612,   // JGD2000
+        4619,   // SWEREF99
+        4674,   // SIRGAS 2000
+        4979,   // WGS 84 (3D)
+        6668,   // JGD2011
+        7844,   // GDA2020
+    ];
+
     private static readonly FrozenSet<int> GeographicSridSet = GeographicSrids.ToFrozenSet();
 
     private static readonly FrozenSet<int> GeodesicDistanceSafeSridSet = GeodesicDistanceSafeSrids.ToFrozenSet();
+
+    private static readonly FrozenSet<int> Wgs84AlignedSridSet = Wgs84AlignedSrids.ToFrozenSet();
 
     // These geocentric codes are metres from the geocentre and must not be treated as latitude and longitude by the range heuristic.
     private static readonly FrozenSet<int> GeocentricSridsInGeographicBlock = new[] { 4936, 4978, 4984 }.ToFrozenSet();
@@ -66,4 +82,7 @@ public static class GeographicSridClassifier
 
     public static bool IsGeodesicDistanceSafeSrid(int srid)
         => GeodesicDistanceSafeSridSet.Contains(srid);
+
+    public static bool IsWgs84AlignedSrid(int srid)
+        => Wgs84AlignedSridSet.Contains(srid);
 }

@@ -1,8 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Internal;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -167,6 +169,9 @@ internal sealed class ImageServerMetadataHandler
                 ? ImageServerTileInfoBuilder.Build(tileMetadataOptions.MaxLevel)
                 : null;
 
+            var maskedFields = await ImageServerCatalogSecurity.TryResolveMasksAsync(context, resolved.Resource, cancellationToken)
+                .ConfigureAwait(false);
+
             // Build service info response
             var serviceInfo = new ImageServerServiceInfo
             {
@@ -233,7 +238,7 @@ internal sealed class ImageServerMetadataHandler
                 DefaultMosaicMethod = ImageServerMosaicRule.DefaultMosaicMethod,
                 SortField = ImageServerMosaicRule.DefaultSortField,
                 MosaicOperator = MapMosaicOperator(mergeStrategy),
-                TimeInfo = BuildTimeInfo(ImageServerV2Lookups.ReadTimeFieldHints(resolved.Resource), rasters),
+                TimeInfo = BuildTimeInfo(ImageServerV2Lookups.ReadTimeFieldHints(resolved.Resource), rasters, maskedFields),
                 HasMultidimensions = multidimensionalInfo is { Variables.Length: > 0 },
                 MultidimensionalInfo = multidimensionalInfo is { Variables.Length: > 0 } ? multidimensionalInfo : null
             };
@@ -248,6 +253,10 @@ internal sealed class ImageServerMetadataHandler
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
@@ -350,9 +359,10 @@ internal sealed class ImageServerMetadataHandler
 
     private static ImageServerTimeInfo? BuildTimeInfo(
         (string? StartTimeField, string? EndTimeField, string? TrackIdField) timeHints,
-        IReadOnlyList<RasterInfo> rasters)
+        IReadOnlyList<RasterInfo> rasters,
+        ImmutableArray<string> maskedFields)
     {
-        if (ImageServerCatalogTime.Resolve(timeHints, rasters) is not { } time)
+        if (ImageServerCatalogTime.Resolve(timeHints, rasters, maskedFields) is not { } time)
         {
             return null;
         }

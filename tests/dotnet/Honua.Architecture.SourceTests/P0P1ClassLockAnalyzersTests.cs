@@ -87,6 +87,16 @@ public sealed class P0P1ClassLockAnalyzersTests
                 protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new System.NotImplementedException();
             }
 
+            public sealed class FakeBatchCommand : DbBatchCommand
+            {
+                public FakeBatchCommand() { }
+                public FakeBatchCommand(string commandText) { CommandText = commandText; }
+                public override string CommandText { get; set; } = string.Empty;
+                public override CommandType CommandType { get; set; }
+                public override int RecordsAffected => 0;
+                protected override DbParameterCollection DbParameterCollection => throw new System.NotImplementedException();
+            }
+
             public sealed class QueryRunner
             {
                 private const string FixedTable = "items";
@@ -107,6 +117,34 @@ public sealed class P0P1ClassLockAnalyzersTests
                     cmd.CommandText = $"SELECT * FROM {Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier(tableName)}";
                     cmd.CommandText = $"SELECT * FROM {JobStoreDatabase.Table("jobs")}";
                 }
+
+                public void RunBatchAndDataSource(FakeBatchCommand batch, DbDataSource dataSource, string batchInput)
+                {
+                    batch.CommandText = $"SELECT * FROM {batchInput}";
+                    _ = new FakeBatchCommand("SELECT * FROM " + batchInput);
+                    _ = dataSource.CreateCommand($"SELECT * FROM {batchInput}");
+
+                    _ = dataSource.CreateCommand();
+                    _ = dataSource.CreateCommand($"SELECT * FROM {FixedTable}");
+                    _ = new FakeBatchCommand($"SELECT * FROM {Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier(batchInput)}");
+                }
+
+                public void RunSelfConcatenation(FakeCommand cmd, string baseInput, bool flag)
+                {
+                    var paged = BuildBase(baseInput);
+                    paged = paged + " LIMIT 10";
+                    cmd.CommandText = paged;
+
+                    var optional = BuildOptional(baseInput);
+                    cmd.CommandText = flag ? optional : optional + " LIMIT 10";
+
+                    var opaque = BuildUnchanged(baseInput);
+                    cmd.CommandText = flag ? opaque : opaque;
+                }
+
+                private static string BuildBase(string value) => value;
+                private static string BuildOptional(string value) => value;
+                private static string BuildUnchanged(string value) => value;
 
                 public void RunBypassCases(FakeCommand cmd, string userInput, TargetTable target)
                 {
@@ -272,13 +310,16 @@ public sealed class P0P1ClassLockAnalyzersTests
             new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
         var hn0002 = diagnostics.Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId).ToArray();
 
-        Assert.Equal(21, hn0002.Length);
+        Assert.Equal(26, hn0002.Length);
         Assert.All(hn0002, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
         var messages = hn0002.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Equal(5, messages.Count(m => m.Contains("'tableName'", StringComparison.Ordinal)));
         Assert.Single(messages, m => m.Contains("'limit'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'rawWhere'", StringComparison.Ordinal));
         Assert.Equal(10, messages.Count(m => m.Contains("'userInput'", StringComparison.Ordinal)));
+        Assert.Equal(3, messages.Count(m => m.Contains("'batchInput'", StringComparison.Ordinal)));
+        Assert.Single(messages, m => m.Contains("'BuildBase(baseInput)'", StringComparison.Ordinal));
+        Assert.Single(messages, m => m.Contains("'BuildOptional(baseInput)'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'_qualifiedTable'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'target.QualifiedTable'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'Sample.SqlIdentifier.QuoteIdentifier(userInput)'", StringComparison.Ordinal));

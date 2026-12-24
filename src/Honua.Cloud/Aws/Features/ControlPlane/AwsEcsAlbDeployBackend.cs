@@ -701,9 +701,9 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             // whatever share the rule currently carries if the prior rollout left
             // the rule in a non-zero canary state, and ensures that if the ALB
             // call fails the ECS service has not yet been mutated.
-            var startingFromZeroTasks = IsStartingFromZeroTasks(spec, canaryServiceState);
-            var canaryShare = startingFromZeroTasks ? 0 : (canaryWeight ?? 100);
-            if (!startingFromZeroTasks || HasNonZeroCanaryWeight(originalRuleState, target))
+            var holdsTrafficOnStable = IsStartingWithoutServingTasks(spec, canaryServiceState);
+            var canaryShare = holdsTrafficOnStable ? 0 : (canaryWeight ?? 100);
+            if (!holdsTrafficOnStable || HasNonZeroCanaryWeight(originalRuleState, target))
             {
                 await SetCanaryShareAsync(target, canaryShare, cancellationToken).ConfigureAwait(false);
                 albWeightsShifted = true;
@@ -744,8 +744,8 @@ internal sealed partial class AwsEcsAlbDeployBackend(
                 Status = WorkflowOperationStatus.Submitted,
                 ProviderOperationId = $"{target.Cluster}:{target.CanaryService}",
                 ObservedRevision = observedTaskDefinition,
-                Message = startingFromZeroTasks
-                    ? FormatZeroTaskSubmissionMessage(target, spec)
+                Message = holdsTrafficOnStable
+                    ? FormatHeldSubmissionMessage(target, spec)
                     : FormatRoutedSubmissionMessage(target, spec, canaryWeight)
             };
         }
@@ -1030,18 +1030,19 @@ internal sealed partial class AwsEcsAlbDeployBackend(
             return await ObserveUnsettledCanaryAsync(context, albWeights, cancellationToken).ConfigureAwait(false);
         }
 
-        if (ShouldObserveZeroTrafficTaskDefinition(operation, albWeights, serviceState))
+        if (AwaitsFirstTraffic(operation, albWeights))
         {
             return await ObserveZeroTrafficTaskDefinitionAsync(context, cancellationToken).ConfigureAwait(false);
         }
 
-        return new DeployObservation
+        var converging = new DeployObservation
         {
             Status = WorkflowOperationStatus.Reconciling,
             ProviderOperationId = operation.ProviderOperationId,
             ObservedRevision = primaryRevision,
             Message = $"ECS canary service '{target.CanaryService}' is converging on ALB weights (canaryWeight={albWeights.CanaryShare}, stableWeight={albWeights.StableShare}, sum={albWeights.Sum}{(albWeights.HasUnexpectedTargets ? ", unexpected target groups" : string.Empty)})."
         };
+        return albWeights.MatchesExpectedShare(0) ? ObserveBoundedWait(operation, converging) : converging;
     }
 
     private async Task<DeployObservation> ObserveSingleServiceImageAsync(

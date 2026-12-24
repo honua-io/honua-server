@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Net;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -74,6 +75,40 @@ public sealed class StaticMapPublicationTenantTests : IAsyncLifetime
         }
         await _reader.Received(includeVisibleAlias ? 1 : 0)
             .QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTheory]
+    [InlineData("")]
+    [InlineData("?layers={0}")]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /static/{serviceId}/{center}/{dimensions}.{format}")]
+    public async Task StaticMap_LayerAlsoPublishedToStac_IsReadOnce(string queryFormat)
+    {
+        var validator = _fixture.GetService<IResourceValidator>();
+        var service = (await validator.ValidateServiceV2Async(WebAppFixture.TestServiceId, ServiceProtocols.MapServer)).Resource!;
+        var snapshot = _fixture.GetCurrentV2GraphSnapshot();
+        var layer = snapshot.PublicationsForService(service.Metadata.Id)
+            .First(publication => publication.LayerIndex == WebAppFixture.TestLayerId);
+        var publications = snapshot.Graph.Publications
+            .Where(publication => publication.ServiceId != service.Metadata.Id)
+            .Append(layer)
+            .Append(layer with
+            {
+                Metadata = layer.Metadata with { Id = layer.Metadata.Id + "-stac" },
+                PublicationType = MetadataV2LayerType.StacCollection,
+                IsPrimary = false
+            })
+            .ToList();
+        var provider = (TestMetadataV2GraphProvider)_fixture.GetService<IMetadataV2GraphProvider>();
+        provider.SetGraph(snapshot.Graph with { Revision = snapshot.Graph.Revision + 1, Publications = publications }, schema: _fixture.CurrentSchema);
+        _reader.ClearReceivedCalls();
+        var query = string.Format(CultureInfo.InvariantCulture, queryFormat, WebAppFixture.TestLayerId);
+
+        using var response = await _fixture.Client.GetAsync(
+            $"/static/{WebAppFixture.TestServiceId}/-122.4194,37.7749,12/64x64.png{query}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await _reader.Received(1).QueryAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 
     private static async Task<SKBitmap> DecodeStaticMapPngAsync(HttpResponseMessage response)

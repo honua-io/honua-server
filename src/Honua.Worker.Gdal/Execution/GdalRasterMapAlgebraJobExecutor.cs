@@ -99,7 +99,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             // Second segment is a fixed relative literal filename, so it can never be
             // rooted and silently discard workspace.
             var outputPath = Path.Join(workspace, "output.tif");
-            string? firstInputInfoJson = null;
+            var sourceNoData = new List<double?>(sources.Count);
             var inputPaths = new List<string>(sources.Count);
             var args = new List<string>(sources.Count * 2 + 8);
             for (var i = 0; i < sources.Count; i++)
@@ -116,10 +116,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
                 }
 
                 inputPaths.Add(inputPath);
-                if (i == 0)
-                {
-                    firstInputInfoJson = probe.RawJson;
-                }
+                sourceNoData.Add(GdalNoData.ParseBandNoData(probe.RawJson ?? string.Empty));
                 args.Add($"-{letter}");
                 args.Add(inputPath);
             }
@@ -135,8 +132,7 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             // every masked output pixel to NaN in gdal_calc.py (NaN * 0 == NaN), so
             // fall back to the finite type default probe whenever the inherited
             // sentinel is missing or non-finite. --hideNoData is never used.
-            var effectiveNoData = explicitNoData
-                ?? (firstInputInfoJson is null ? null : GdalNoData.ParseBandNoData(firstInputInfoJson));
+            var effectiveNoData = explicitNoData ?? sourceNoData[0];
             if (effectiveNoData is { } nodata && !double.IsFinite(nodata))
             {
                 effectiveNoData = null;
@@ -178,7 +174,17 @@ internal sealed partial class GdalRasterMapAlgebraJobExecutor(
             // directly (numpy is applied last and wins any collision). The module
             // name `numpy` is NOT bound by that construction — it only resolves
             // today because gdal_array happens to import it.
-            args.Add($"--calc=(lambda value: nan_to_num(value.astype(float64),nan={noDataCalcLiteral},posinf={noDataCalcLiteral},neginf={noDataCalcLiteral}) if issubdtype(value.dtype,inexact) else value)(asarray({calc}))");
+            var definedCalc = $"(lambda value: nan_to_num(value.astype(float64),nan={noDataCalcLiteral},posinf={noDataCalcLiteral},neginf={noDataCalcLiteral}) if issubdtype(value.dtype,inexact) else value)(asarray({calc}))";
+            for (var i = 0; i < sourceNoData.Count; i++)
+            {
+                if (sourceNoData[i] is { } inputNoData)
+                {
+                    definedCalc = GdalNoData.WrapNonFiniteSourceMask(
+                        definedCalc, new((char)('A' + i), inputNoData, noDataCalcLiteral!));
+                }
+            }
+
+            args.Add($"--calc={definedCalc}");
             args.Add($"--NoDataValue={noDataCliLiteral}");
 
             args.Add("--overwrite");

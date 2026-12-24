@@ -20,7 +20,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wps20;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Wps202)]
-public sealed class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixture>,
+public sealed partial class Wps20EndpointsTests : IClassFixture<Wps20EndpointsTests.Fixture>,
     IClassFixture<Wps20EndpointsTests.CanonicalRejectionHost>,
     IClassFixture<Wps20EndpointsTests.InvalidContractHost>
 {

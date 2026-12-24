@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from edr_ets_catalog import DEFAULT_MAX_AGE_SECONDS, ETS_COMMIT, SUITE_NAME
 
@@ -91,6 +93,10 @@ def validate_config(path: Path) -> tuple[str | None, list[str]]:
     iut = entries.get("iut", "")
     if not iut or not iut.rstrip("/").endswith("/edr"):
         return digest, ["CITE configuration iut entry must target an /edr endpoint"]
+    if not urlsplit(entries.get("apiDefinition", "")).netloc:
+        return digest, ["CITE configuration apiDefinition entry must be an absolute URI"]
+    if not re.fullmatch(r"[1-9][0-9]*", entries.get("noofcollections", "")):
+        return digest, ["CITE configuration noofcollections entry must be positive or the suite skips every query test"]
     return digest, []
 
 

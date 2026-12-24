@@ -68,7 +68,8 @@ public sealed class ImageServerExportTilesCogTests
     {
         _rasterStore.QueryRastersAsync(default, default, default).ReturnsForAnyArgs(Array.Empty<RasterInfo>());
         _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([CreateCogRegistration()]);
-        _tileResolver.GetTileForLayerAsync(1, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), RasterFormat.PNG, Arg.Any<CancellationToken>())
+        _tileResolver.GetTileForLayerAsync(
+                Arg.Is<CogLayerTileRequest>(tile => tile.LayerId == 1 && tile.Format == RasterFormat.PNG), Arg.Any<CancellationToken>())
             .Returns(new CogTileLookup(
                 new RasterResult { Data = TinyPng, ContentType = "image/png", Width = 1, Height = 1 },
                 EditionGateHit: false));
@@ -172,6 +173,39 @@ public sealed class ImageServerExportTilesCogTests
         await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status501NotImplemented);
     }
 
+    // protects=an export never omits tiles the server refused to render; fails_when=the package is stored without them;
+    // no_claim=tiles the COG does not cover, which are still skipped.
+    [UnitTheory]
+    [Operation(Operations.Export)]
+    [InlineData(false, StatusCodes.Status400BadRequest, "raster_budget_exceeded")]
+    [InlineData(true, StatusCodes.Status503ServiceUnavailable, "could not be read")]
+    public async Task ExportTilesAsync_RefusedOrUnreadableCogTile_FailsInsteadOfPackagingAGap(bool readFailed, int status, string message)
+    {
+        _tileResolver.GetTileForLayerAsync(Arg.Any<CogLayerTileRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new CogTileLookup(null, false)
+            {
+                ReadFailed = readFailed,
+                Failure = readFailed ? null : new CogTileFailure(CogTileFailureReason.BudgetExceeded, "Build overviews."),
+            });
+        var handler = new ImageServerExportTilesHandler(
+            _graphProvider, _rasterStore, NullLogger<ImageServerExportTilesHandler>.Instance, _storage);
+        var context = CreateContext();
+        var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["format"] = "png",
+            ["levels"] = "0",
+            ["exportExtent"] = "-180,-85,180,85",
+        };
+
+        var result = await handler.ExportTilesAsync(context, 1, values, CancellationToken.None);
+
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+        await result.ExecuteAsync(context);
+        System.Text.Encoding.UTF8.GetString(body.ToArray()).Should().Contain($"\"code\":{status}").And.Contain(message);
+        await _storage.DidNotReceive().UploadAsync(Arg.Any<FileUploadRequest>(), Arg.Any<CancellationToken>());
+    }
+
     [UnitTest]
     [Operation(Operations.Export)]
     public async Task ProduceAsync_CogOnlyLayer_PackagesCogTiles()
@@ -206,7 +240,8 @@ public sealed class ImageServerExportTilesCogTests
         await producer.ProduceAsync(plan, output, CancellationToken.None);
 
         output.Length.Should().BeGreaterThan(0);
-        await _tileResolver.Received().GetTileForLayerAsync(1, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>());
+        await _tileResolver.Received().GetTileForLayerAsync(
+            new CogLayerTileRequest { LayerId = 1, Level = 0, Row = 0, Col = 0, Format = RasterFormat.PNG }, Arg.Any<CancellationToken>());
     }
 
     private DefaultHttpContext CreateContext(Action<IServiceCollection>? configure = null)

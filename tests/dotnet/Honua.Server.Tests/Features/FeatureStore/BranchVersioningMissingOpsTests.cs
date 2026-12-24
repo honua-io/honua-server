@@ -231,17 +231,16 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
         await store.DeleteAsync(PointsLayerId, deletedBoth.Id, CancellationToken.None);
         await store.UpdateAsync(PointsLayerId, BuildFeature("DefaultDiverged", (6.9, 6.9), diverged.Id), CancellationToken.None);
 
+        var (beforeGen, beforeMaxChangeGen) = await CaptureRestoreBaselineAsync(manager, version.VersionId);
         var result = await manager.RestoreRowsAsync(new VersionRestoreRowsRequest
         {
             VersionId = version.VersionId,
-            Rows =
-            [
-                new VersionRowTarget(PointsLayerId, deletedBoth.Id),
-                new VersionRowTarget(PointsLayerId, diverged.Id),
-            ],
+            Rows = [new VersionRowTarget(PointsLayerId, deletedBoth.Id), new VersionRowTarget(PointsLayerId, diverged.Id)],
         }, CancellationToken.None);
 
         result.RestoredCount.Should().Be(2);
+        await VerifyRestoreAdvancedChangesAsync(manager, (version.VersionId, beforeGen, beforeMaxChangeGen), (deletedBoth.Id, diverged.Id));
+
         var branchRows = await store.QueryAsync(PointsLayerId, new FeatureQuery { VersionContext = ctx }, CancellationToken.None);
         branchRows.Items.Select(NameOf).Should().BeEquivalentTo(["BaseDeleted", "BaseDiverged"]);
 
@@ -251,6 +250,61 @@ public sealed partial class BranchVersioningMissingOpsTests : IClassFixture<Priv
             Rows = [new VersionRowTarget(PointsLayerId, diverged.Id)],
             Moment = version.CommonAncestorGeneration + 12345,
         })).Should().ThrowAsync<NotSupportedException>();
+    }
+
+    private async Task<(long BranchGen, long MaxChangeGen)> CaptureRestoreBaselineAsync(PostgresVersionManager manager, Guid versionId)
+    {
+        var lookup = new VersionIdentityLookup(versionId.ToString(), "alice", VersionVisibilityScope.IncludePrivate);
+        var beforeRestore = await manager.ResolveVisibleAsync(lookup, CancellationToken.None);
+        beforeRestore.Should().NotBeNull();
+        return (beforeRestore!.Value.BranchGeneration, await ReadMaxChangeGenerationAsync(versionId));
+    }
+
+    private async Task VerifyRestoreAdvancedChangesAsync(
+        PostgresVersionManager manager,
+        (Guid VersionId, long BranchGen, long MaxChangeGen) baseline,
+        (long DeletedId, long DivergedId) objectIds)
+    {
+        var lookup = new VersionIdentityLookup(baseline.VersionId.ToString(), "alice", VersionVisibilityScope.IncludePrivate);
+        var afterVersion = await manager.ResolveVisibleAsync(lookup, CancellationToken.None);
+        afterVersion.Should().NotBeNull();
+        afterVersion!.Value.BranchGeneration.Should().BeGreaterThan(baseline.BranchGen);
+        afterVersion.Value.BranchGeneration.Should().BeGreaterThan(baseline.MaxChangeGen);
+
+        var recorded = await ReadChangeOperationsAfterAsync(baseline.VersionId, baseline.MaxChangeGen);
+        // trigger_track_version_edits records one feature_changes row per UPDATE on honua.version_edits:
+        // deletedBoth rewritten as op 1 (insert), diverged rewritten as op 2 (update).
+        recorded.Should().BeEquivalentTo(new (long, short)[] { (objectIds.DeletedId, 1), (objectIds.DivergedId, 2) });
+    }
+
+    private async Task<long> ReadMaxChangeGenerationAsync(Guid versionId)
+    {
+        await using var conn = await OpenSchemaConnectionAsync();
+        await using var maxCmd = new NpgsqlCommand(
+            "SELECT COALESCE(MAX(generation), 0) FROM honua.feature_changes WHERE version_id = @version", conn);
+        maxCmd.Parameters.AddWithValue("version", versionId);
+        return (long)(await maxCmd.ExecuteScalarAsync(CancellationToken.None))!;
+    }
+
+    private async Task<List<(long ObjectId, short Operation)>> ReadChangeOperationsAfterAsync(Guid versionId, long beforeGen)
+    {
+        await using var conn = await OpenSchemaConnectionAsync();
+        await using var cmd = new NpgsqlCommand("""
+            SELECT objectid, operation
+            FROM honua.feature_changes
+            WHERE version_id = @version AND generation > @beforeGen
+            ORDER BY generation
+            """, conn);
+        cmd.Parameters.AddWithValue("version", versionId);
+        cmd.Parameters.AddWithValue("beforeGen", beforeGen);
+        var recorded = new List<(long ObjectId, short Operation)>();
+        await using var reader = await cmd.ExecuteReaderAsync(CancellationToken.None);
+        while (await reader.ReadAsync(CancellationToken.None))
+        {
+            recorded.Add((reader.GetInt64(0), reader.GetInt16(1)));
+        }
+
+        return recorded;
     }
 
     [UnitTest]

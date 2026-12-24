@@ -1174,7 +1174,7 @@ else
         run_one_shard() {
             local shard_name="$1"
             local safe="${shard_name//[^A-Za-z0-9_]/_}"
-            local shard_json log_name filter max_cpu_count test_timeout_minutes csproj
+            local shard_json log_name filter max_cpu_count test_timeout_minutes csproj exclude_fast
             shard_json="$(resolved_shard_json "${shard_name}")"
             if [[ -z "${shard_json}" ]]; then
                 echo "unknown" > "${SHARD_STATUS_DIR}/${safe}.status"
@@ -1194,7 +1194,13 @@ else
             # monolith — matching CI. Without this, protocol-project shards run their filter against the
             # monolith locally and silently match zero tests.
             csproj="$(jq -r '.csproj // ""' <<< "${shard_json}")"
+            # As in PR Gate: only Honua.Server.Tests has its Fast tests in another step.
+            exclude_fast=false
+            if [[ "${csproj:-${MONOLITH_TEST_PROJECT}}" == "${MONOLITH_TEST_PROJECT}" ]]; then
+                exclude_fast=true
+            fi
             if HONUA_SERVER_TEST_SHARD_NAME="${shard_name}" \
+               HONUA_SERVER_TEST_EXCLUDE_FAST="${exclude_fast}" \
                HONUA_SERVER_TEST_CSPROJ="${csproj}" \
                HONUA_SERVER_TEST_CSPROJS="$(jq -c ' .csprojs // null' <<< "${shard_json}")" \
                HONUA_SERVER_TEST_FILTER="${filter}" \

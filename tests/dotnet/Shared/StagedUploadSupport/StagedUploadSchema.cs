@@ -19,6 +19,8 @@ internal sealed class StagedUploadSchema : IAsyncDisposable
     public static readonly TimeSpan Tombstone = TimeSpan.FromDays(7);
     public static readonly TimeSpan Retention = TimeSpan.FromDays(7);
 
+    public static readonly StagedUploadLimits AmpleLimits = new(MaxOpenSessions: 1000, MaxStagedBytes: 1_000_000);
+
     private readonly IIsolatedSchemaFixture _fixture;
     private readonly string _schema;
 

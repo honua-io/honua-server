@@ -28,18 +28,7 @@ public sealed class ExpandContractMigrationTests
             .ToDictionary(file => Path.GetRelativePath(root, file).Replace('\\', '/'), File.ReadAllText, StringComparer.Ordinal);
         baseline.Should().NotBeEmpty().And.BeSubsetOf(migrations.Keys.Select(ExpandContractMigrationRule.BaselineEntry));
 
-        var rule = new ExpandContractMigrationRule(baseline);
-        var existingTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var violations = new List<string>();
-        foreach (var migration in migrations.OrderBy(static entry => entry.Key, StringComparer.Ordinal))
-        {
-            violations.AddRange(
-                rule.FindViolations(migration.Key, migration.Value, existingTables)
-                    .Select(violation => $"{migration.Key}: {violation}"));
-            existingTables.UnionWith(MigrationSafetyClassifier.FindCreatedTables(migration.Value));
-        }
-
-        violations.Should().BeEmpty(
+        new ExpandContractMigrationRule(baseline).FindViolations(migrations).Should().BeEmpty(
             "the previous release must keep working on the new schema (docs/adr/0093-two-step-schema-migrations.md). " +
             $"Ship the additive half now, and the removal in a later release marked '{MigrationContractStep.MarkerConvention}'");
     }
@@ -47,7 +36,7 @@ public sealed class ExpandContractMigrationTests
     [ArchitectureTest]
     public void UpgradeFloor_IsTheNewestServerMigrationInTheExpandContractBaseline()
     {
-        const string serverMigrations = "src/Honua.Server/Migrations/";
+        const string serverMigrations = ExpandContractMigrationRule.ServerMigrations;
         var schema = Path.Join(ArchitectureTestHelpers.FindProjectRoot(Directory.GetCurrentDirectory()), "eng", "schema");
         var newestBaselineNumber = File.ReadAllLines(Path.Join(schema, "expand-contract-baseline.txt"))
             .Where(entry => entry.StartsWith(serverMigrations, StringComparison.Ordinal))
@@ -126,6 +115,11 @@ public sealed class ExpandContractMigrationTests
     [InlineData("ALTER TABLE layer_notes ADD COLUMN layer_id int, ADD CONSTRAINT fk_layers FOREIGN KEY (layer_id) REFERENCES honua.layers (id) ON DELETE SET NULL;", "constrain-existing-columns")]
     [InlineData("ALTER TABLE layer_notes ADD COLUMN layer_id int REFERENCES honua.layers (id);", "constrain-existing-columns")]
     [InlineData("ALTER TABLE layer_notes ADD COLUMN layer_id int, ADD CONSTRAINT fk_layers FOREIGN KEY (layer_id) REFERENCES honua.layers (id);", "constrain-existing-columns")]
+    [InlineData("CREATE TABLE layer_notes (id int PRIMARY KEY, layer_id int); ALTER TABLE layer_notes ADD CONSTRAINT fk FOREIGN KEY (layer_id) REFERENCES honua.layers (id);", "constrain-existing-columns")]
+    [InlineData("CREATE TABLE layer_notes (id int PRIMARY KEY); ALTER TABLE layer_notes ADD COLUMN layer_id int REFERENCES honua.layers (id);", "constrain-existing-columns")]
+    [InlineData("CREATE TABLE layer_notes (id int PRIMARY KEY, layer_id int NOT NULL); ALTER TABLE layer_notes ADD FOREIGN KEY (layer_id) REFERENCES honua.layers (id) ON DELETE SET NULL;", "constrain-existing-columns")]
+    [InlineData("CREATE TABLE layer_notes (id int PRIMARY KEY); ALTER TABLE layer_notes ADD COLUMN layer_id int REFERENCES honua.layers (id) ON DELETE SET NULL NOT NULL;", "constrain-existing-columns")]
+    [InlineData("CREATE TABLE layer_notes (id int PRIMARY KEY, layer_id int REFERENCES honua.layers (id) ON DELETE SET NULL); ALTER TABLE layer_notes ALTER COLUMN layer_id SET NOT NULL;", "constrain-existing-columns")]
     [InlineData("CREATE TEMP TABLE layers (id int); ALTER TABLE layers ADD CONSTRAINT ck CHECK (name IS NOT NULL);", "constrain-existing-columns")]
     [InlineData("CREATE TEMPORARY TABLE layers (id int); CREATE UNIQUE INDEX ux ON layers (name);", "constrain-existing-columns")]
     public void Rule_UnmarkedDestructiveOrNarrowingChange_IsRejected(string sql, string violation)
@@ -136,11 +130,48 @@ public sealed class ExpandContractMigrationTests
     [InlineData("CREATE TABLE IF NOT EXISTS $HonuaSchema$.layers (id int); CREATE UNIQUE INDEX ux ON $HonuaSchema$.layers (name);")]
     public void Rule_CreateTableIfNotExistsOnExistingTable_DoesNotExemptNarrowing(string sql)
     {
-        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "honua.layers" };
+        var existing = new MigrationSchemaObjects { Tables = { "honua.layers" } };
         _rule.FindViolations(NewMigration, sql, existing).Should().Contain("constrain-existing-columns");
     }
 
     [Theory]
+    [InlineData("CREATE TABLE $HonuaSchema$.layers (id int, slug text);", "")]
+    [InlineData("CREATE TABLE $HonuaSchema$.layers (id int);", "ALTER TABLE honua.layers ADD COLUMN IF NOT EXISTS slug text;")]
+    [InlineData("CREATE TABLE $HonuaSchema$.layers (id int);", "ALTER TABLE honua.layers ADD note text, ADD Slug text;")]
+    public void Rule_AddColumnIfNotExistsOnExistingColumn_DoesNotExemptNarrowing(string create, string alter)
+        => _rule.FindViolations(new Dictionary<string, string>
+        {
+            ["src/Honua.Server/Migrations/800_Layers.sql"] = create,
+            ["src/Honua.Server/Migrations/801_LayerSlug.sql"] = alter,
+            [NewMigration] = "ALTER TABLE honua.layers ADD COLUMN IF NOT EXISTS slug text; CREATE UNIQUE INDEX ux ON honua.layers (slug);",
+        }).Should().Equal($"{NewMigration}: constrain-existing-columns");
+
+    [Theory]
+    [InlineData("src/Honua.Server/Migrations/800_Layers.sql")]
+    [InlineData("src/Honua.Server/Migrations/900_Layers.sql")]
+    public void Rule_ProviderMigrationAfterAServerMigration_SeesItsTables(string serverMigration)
+    {
+        const string providerMigration = "src/Honua.Db/Postgres/Migrations/900_New.sql";
+        _rule.FindViolations(new Dictionary<string, string>
+        {
+            [providerMigration] = "CREATE TABLE IF NOT EXISTS $HonuaSchema$.layers (id int); CREATE UNIQUE INDEX ux ON honua.layers (name);",
+            [serverMigration] = "CREATE TABLE $HonuaSchema$.layers (id int, name text);",
+        }).Should().Equal($"{providerMigration}: constrain-existing-columns");
+    }
+
+    [Fact]
+    public void Rule_AddColumnIfNotExistsOnNewColumn_IsAccepted()
+        => _rule.FindViolations(new Dictionary<string, string>
+        {
+            ["src/Honua.Server/Migrations/800_Layers.sql"] = "CREATE TABLE $HonuaSchema$.layers (id int); CREATE TABLE $HonuaSchema$.maps (id int, slug text);",
+            [NewMigration] = "ALTER TABLE honua.layers ADD COLUMN IF NOT EXISTS slug text; CREATE UNIQUE INDEX ux ON honua.layers (slug);",
+        }).Should().BeEmpty();
+
+    [Theory]
+    [InlineData("CREATE TABLE layer_notes (id bigint PRIMARY KEY, layer_id bigint); ALTER TABLE layer_notes ADD CONSTRAINT fk FOREIGN KEY (layer_id) REFERENCES honua.layers (id) ON DELETE CASCADE;")]
+    [InlineData("CREATE TABLE layer_notes (id bigint PRIMARY KEY, layer_id bigint); ALTER TABLE layer_notes ADD CONSTRAINT fk FOREIGN KEY (layer_id) REFERENCES honua.layers (id) ON DELETE SET NULL;")]
+    [InlineData("CREATE TABLE layer_notes (id bigint PRIMARY KEY); ALTER TABLE layer_notes ADD COLUMN IF NOT EXISTS layer_id bigint REFERENCES honua.layers (id) ON DELETE SET NULL;")]
+    [InlineData("CREATE TABLE parents (id bigint PRIMARY KEY); CREATE TABLE children (id bigint PRIMARY KEY, parent_id bigint); ALTER TABLE children ADD FOREIGN KEY (parent_id) REFERENCES parents (id);")]
     [InlineData("CREATE TABLE notes (id bigint PRIMARY KEY, body text NOT NULL); CREATE UNIQUE INDEX ux ON notes (body);")]
     [InlineData("CREATE TABLE IF NOT EXISTS $HonuaSchema$.new_notes (id bigint PRIMARY KEY, code text NOT NULL); CREATE UNIQUE INDEX ux ON $HonuaSchema$.new_notes (code);")]
     [InlineData("CREATE TABLE parents (id bigint PRIMARY KEY); CREATE TABLE children (id bigint PRIMARY KEY, parent_id bigint REFERENCES parents (id));")]

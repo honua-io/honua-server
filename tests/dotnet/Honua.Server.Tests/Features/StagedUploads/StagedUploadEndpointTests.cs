@@ -6,8 +6,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using FluentAssertions;
+using Honua.Db.Postgres.Features.StagedUploads;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Tests.Infrastructure;
@@ -15,10 +15,12 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using static Honua.Server.Tests.Features.StagedUploads.UploadSessionClient;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
@@ -51,6 +53,36 @@ public sealed class StagedUploadEndpointTests(StagedUploadEndpointTests.SmallPar
 
         public HttpClient CreateClient(string apiKey)
             => Fixture.CreateClient(http => http.DefaultRequestHeaders.Add("X-API-Key", apiKey));
+
+        public async Task<AdminApiKeySecretResponse> CreateApiKeyAsync(params string[] permissions)
+        {
+            using var admin = CreateAdminClient();
+            using var response = await admin.PostAsJsonAsync(
+                "/api/v1/admin/api-keys", new CreateAdminApiKeyRequest { Name = $"uploader-{Guid.NewGuid():N}", Permissions = permissions });
+            await ShouldSucceedAsync(response);
+            return (await response.Content.ReadFromJsonAsync<ApiResponse<AdminApiKeySecretResponse>>())!.Data!;
+        }
+
+        // Reads the store directly, for sessions whose owner may not ask.
+        public async Task<IReadOnlyList<(int Number, string State)>> StoredPartsAsync(Guid sessionId)
+        {
+            await using var scope = Fixture.Services.CreateAsyncScope();
+            await using var connection = await scope.ServiceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>().OpenConnectionAsync();
+            var tables = scope.ServiceProvider.GetRequiredService<StagedUploadDatabase>();
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"""
+                SELECT p.part_number, s.state FROM {tables.Parts} p
+                JOIN {tables.Sessions} s USING (session_id) WHERE session_id = '{sessionId}' ORDER BY 1
+                """;
+            await using var reader = await command.ExecuteReaderAsync();
+            var parts = new List<(int, string)>();
+            while (await reader.ReadAsync())
+            {
+                parts.Add((reader.GetInt32(0), reader.GetString(1)));
+            }
+
+            return parts;
+        }
 
         public Task InitializeAsync() => Fixture.InitializeAsync();
 
@@ -182,7 +214,7 @@ public sealed class StagedUploadEndpointTests(StagedUploadEndpointTests.SmallPar
     {
         using var client = NewClient();
         var id = (await client.CreateSessionAsync(_content)).SessionId;
-        using var other = await NewOtherAdministratorAsync();
+        using var other = new UploadSessionClient(host.CreateClient((await host.CreateApiKeyAsync("admin:*")).Key));
 
         await ShouldFailAsync(await other.GetAsync(id), HttpStatusCode.NotFound, "upload.not_found");
         await ShouldFailAsync(await other.PutPartAsync(id, 1, "abcd"u8.ToArray()), HttpStatusCode.NotFound, "upload.not_found");
@@ -248,33 +280,11 @@ public sealed class StagedUploadEndpointTests(StagedUploadEndpointTests.SmallPar
 
     private UploadSessionClient NewClient() => new(host.CreateAdminClient());
 
-    private async Task<UploadSessionClient> NewOtherAdministratorAsync()
-    {
-        using var admin = host.CreateAdminClient();
-        using var response = await admin.PostAsJsonAsync(
-            "/api/v1/admin/api-keys", new CreateAdminApiKeyRequest { Name = $"uploader-{Guid.NewGuid():N}", Permissions = ["admin:*"] });
-        await UploadSessionClient.ShouldSucceedAsync(response);
-        var key = (await response.Content.ReadFromJsonAsync<ApiResponse<AdminApiKeySecretResponse>>())!.Data!.Key;
-        return new UploadSessionClient(host.CreateClient(key));
-    }
-
     private static async Task PutPartsAsync(UploadSessionClient client, Guid id, params int[] numbers)
     {
         foreach (var number in numbers)
         {
             await UploadSessionClient.ShouldSucceedAsync(await client.PutPartAsync(id, number, _content.Chunk(4).ElementAt(number - 1)));
-        }
-    }
-
-    private static async Task ShouldFailAsync(HttpResponseMessage response, HttpStatusCode status, string code)
-    {
-        using (response)
-        {
-            var body = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(status, body);
-            response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
-            using var problem = JsonDocument.Parse(body);
-            problem.RootElement.GetProperty("code").GetString().Should().Be(code);
         }
     }
 }

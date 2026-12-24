@@ -29,8 +29,8 @@ internal sealed record ImageServerCogExportRequest(ImageServerCogLayer Layer, Ex
 internal sealed record ImageServerCogExportResult(RasterResult? Image, IResult? Refusal);
 
 // Composes exportImage from the same pinned, decoded tiles the tile route serves, so a dynamic
-// ImageryLayer draws a COG-only layer. The tile route serves EPSG:3857 COGs aligned to the
-// GoogleMapsCompatible grid; each COG is read at its overview whose zoom is closest to (and not
+// ImageryLayer draws a COG-only layer. Only EPSG:3857 COGs aligned to the GoogleMapsCompatible
+// grid take part; each COG is read at its overview whose zoom is closest to (and not
 // coarser than) the requested resolution, over the part of the canvas it covers, and resampled.
 internal static class ImageServerCogExport
 {
@@ -48,7 +48,7 @@ internal static class ImageServerCogExport
         var registrations = resolver is null
             ? []
             : (await ImageServerCogRasters.ListCogOnlyAsync(context, request.Layer, cancellationToken).ConfigureAwait(false))
-                .Where(registration => registration.Metadata!.Srid == 3857)
+                .Where(registration => CogSupportMatrix.IsOnWebMercatorGrid(registration.Metadata!))
                 .ToArray();
         if (registrations.Length == 0)
         {
@@ -125,12 +125,18 @@ internal static class ImageServerCogExport
 
     internal static bool IsWebMercator(int? srid) => srid is null || SpatialReferenceExtensions.IsWebMercatorSrid(srid.Value);
 
+    internal static bool CanDraw(CogRegistration registration)
+        => registration.Metadata is { } metadata
+            && CogSupportMatrix.IsOnWebMercatorGrid(metadata)
+            && (metadata.Compression == "JPEG" || CanDecodeRawSamples(metadata))
+            && CogCanvas.ServableZooms([registration]).Length > 0;
+
     internal static bool CanDecodeRawSamples(CogMetadata metadata)
         => metadata.Compression != "JPEG" && CogTileEncoder.CanEncodeDisplaySamples(metadata);
 
     // Later registrations are drawn first so the first registration holding a pixel wins, as in
     // the tile route's layer lookup; transparent (NoData) pixels let the next COG show through.
-    private static RasterResult Compose(CogCanvas canvas, ConcurrentDictionary<TileRead, byte[]> tiles, RasterQuery query)
+    private static RasterResult Compose(CogCanvas canvas, ConcurrentDictionary<TileRead, TilePixels> tiles, RasterQuery query)
     {
         var imageInfo = new SKImageInfo(canvas.Width, canvas.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         using var surface = SKSurface.Create(imageInfo);
@@ -142,9 +148,7 @@ internal static class ImageServerCogExport
 
         foreach (var read in canvas.Reads.Reverse())
         {
-            using var image = tiles.TryGetValue(read, out var data)
-                ? DecodeTileImage(data, read.Registration.Metadata!)
-                : null;
+            using var image = tiles.TryGetValue(read, out var pixels) ? DecodeTileImage(pixels, read.Registration.Metadata!) : null;
             if (image is not null)
             {
                 surface.Canvas.DrawImage(image, canvas.Destination(read.Tile), sampling);
@@ -176,10 +180,10 @@ internal static class ImageServerCogExport
         }
     }
 
-    private static SKImage? DecodeTileImage(byte[] data, CogMetadata metadata)
-        => CanDecodeRawSamples(metadata)
-            ? CreateImageFromRawSamples(data, metadata)
-            : SKImage.FromEncodedData(data);
+    private static SKImage? DecodeTileImage(TilePixels pixels, CogMetadata metadata)
+        => pixels.Format == RasterFormat.Raw
+            ? CreateImageFromRawSamples(pixels.Data, metadata)
+            : SKImage.FromEncodedData(pixels.Data);
 
     // Converts decoded chunky samples via the shared CogTileEncoder RGBA8888 pipeline without PNG encode+decode.
     private static SKImage? CreateImageFromRawSamples(byte[] samples, CogMetadata metadata)
@@ -199,6 +203,8 @@ internal static class ImageServerCogExport
     // One grid tile of one COG; Order is the registration's position in store order.
     internal sealed record TileRead(int Order, CogRegistration Registration, TileAddress Tile);
 
+    internal sealed record TilePixels(byte[] Data, RasterFormat Format);
+
     // Reads tiles through the tile route's resolver. Each COG's first tile is read alone so its
     // metadata scan is cached before the rest are read in parallel. Format overrides the rendered
     // tile format (statistics read raw samples).
@@ -206,9 +212,9 @@ internal static class ImageServerCogExport
     {
         public RasterFormat? Format { get; init; }
 
-        public async Task<ConcurrentDictionary<TileRead, byte[]>> ReadAllAsync(IReadOnlyList<TileRead> reads, CancellationToken cancellationToken)
+        public async Task<ConcurrentDictionary<TileRead, TilePixels>> ReadAllAsync(IReadOnlyList<TileRead> reads, CancellationToken cancellationToken)
         {
-            var tiles = new ConcurrentDictionary<TileRead, byte[]>();
+            var tiles = new ConcurrentDictionary<TileRead, TilePixels>();
             var firsts = reads.GroupBy(read => read.Order).Select(group => group.First()).ToArray();
             foreach (var first in firsts)
             {
@@ -222,7 +228,7 @@ internal static class ImageServerCogExport
             return tiles;
         }
 
-        private async Task ReadIntoAsync(ConcurrentDictionary<TileRead, byte[]> tiles, TileRead read, CancellationToken cancellationToken)
+        private async Task ReadIntoAsync(ConcurrentDictionary<TileRead, TilePixels> tiles, TileRead read, CancellationToken cancellationToken)
         {
             var data = await TryReadAsync(read, cancellationToken).ConfigureAwait(false);
             if (data is not null)
@@ -233,7 +239,7 @@ internal static class ImageServerCogExport
 
         // JPEG COGs leave the tile route as image/jpeg only; raw-decodable COGs request Raw to avoid
         // redundant PNG encode+decode cycles; any other codec falls back to PNG.
-        private async Task<byte[]?> TryReadAsync(TileRead read, CancellationToken cancellationToken)
+        private async Task<TilePixels?> TryReadAsync(TileRead read, CancellationToken cancellationToken)
         {
             var metadata = read.Registration.Metadata!;
             var format = Format ?? (metadata.Compression == "JPEG"
@@ -243,7 +249,15 @@ internal static class ImageServerCogExport
             {
                 var result = await Resolver.GetTileAsync(read.Registration, read.Tile.Z, read.Tile.Y, read.Tile.X, format, cancellationToken)
                     .ConfigureAwait(false);
-                return result is { Data.Length: > 0 } found ? found.Data : null;
+                if (result is null && Format is null && format == RasterFormat.Raw)
+                {
+                    // Tiles along the edge and off-grid overviews are not stored as such; they are drawn as reprojected images.
+                    result = await Resolver.GetTileAsync(read.Registration, read.Tile.Z, read.Tile.Y, read.Tile.X, RasterFormat.PNG, cancellationToken)
+                        .ConfigureAwait(false);
+                    format = RasterFormat.PNG;
+                }
+
+                return result is { Data.Length: > 0 } found ? new TilePixels(found.Data, format) : null;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
             {

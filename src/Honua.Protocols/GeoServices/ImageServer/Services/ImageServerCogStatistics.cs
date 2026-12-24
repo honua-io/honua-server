@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Authentication;
@@ -26,7 +27,11 @@ internal sealed record ImageServerCogStatisticsRequest(ImageServerCogLayer Layer
 }
 
 // Per-band statistics and histograms in band order, or the refusal the request gets instead.
-internal sealed record ImageServerCogStatisticsResult(RasterStatistics[] Statistics, RasterHistogram[] Histograms, IResult? Refusal);
+internal sealed record ImageServerCogStatisticsResult(RasterStatistics[] Statistics, RasterHistogram[] Histograms, IResult? Refusal)
+{
+    // The first COG the default picture can draw, which it draws on top of the others.
+    public CogMetadata? TopCog { get; init; }
+}
 
 // Computes statistics of a layer whose imagery is only registered cloud COGs from each COG's
 // coarsest grid-aligned overview, read through the same pinned tile decoder the tile route uses.
@@ -45,16 +50,16 @@ internal static class ImageServerCogStatistics
         HttpContext context, ImageServerCogStatisticsRequest request, CancellationToken cancellationToken)
     {
         var resolver = context.RequestServices.GetService<ICogTileResolver>();
-        var registrations = resolver is null
+        var scanned = resolver is null
             ? []
-            : (await ImageServerCogRasters.ListCogOnlyAsync(context, request.Layer, cancellationToken).ConfigureAwait(false))
-                .Where(IsReadable)
-                .ToArray();
+            : await ImageServerCogRasters.ListCogOnlyAsync(context, request.Layer, cancellationToken).ConfigureAwait(false);
+        var registrations = scanned.Where(IsReadable).ToArray();
         if (registrations.Length == 0)
         {
             return null;
         }
 
+        var topCog = scanned.FirstOrDefault(ImageServerCogExport.CanDraw)?.Metadata;
         var bands = SelectBands(request.Bands, registrations);
         var selection = new CogSelection(registrations, bands);
         if (Refuse(context, request, selection) is { } refusal)
@@ -66,7 +71,7 @@ internal static class ImageServerCogStatistics
         var key = CacheKey(context, selection, request.BinCount);
         if (cache?.TryGetValue(key, out ImageServerCogStatisticsResult? cached) == true && cached is not null)
         {
-            return cached;
+            return cached with { TopCog = topCog };
         }
 
         var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(ImageServerCogStatistics).FullName!) ?? NullLogger.Instance;
@@ -77,12 +82,13 @@ internal static class ImageServerCogStatistics
         {
             cache?.Set(key, result, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = CacheLifetime, Size = 1 });
         }
-        return result;
+        return result with { TopCog = topCog };
     }
 
     // The tile decoder serves chunky EPSG:3857 COGs with lossless samples on the grid, as identify reads them.
     internal static bool IsReadable(CogRegistration registration)
-        => registration.Metadata is { Srid: 3857, Compression: not "JPEG", PlanarConfiguration: 1 } metadata
+        => registration.Metadata is { Compression: not "JPEG", PlanarConfiguration: 1 } metadata
+           && CogSupportMatrix.IsOnWebMercatorGrid(metadata)
            && metadata.BitsPerSample is 8 or 16 or 32 or 64
            && ImageServerCogExport.CogCanvas.ServableZooms([registration]).Length > 0;
 
@@ -164,7 +170,7 @@ internal static class ImageServerCogStatistics
         var tiles = await source.ReadAllAsync(reads, cancellationToken).ConfigureAwait(false);
         return reads
             .Where(tiles.ContainsKey)
-            .Select(read => new CogPixelBlock(read, tiles[read], registrations[..read.Order]))
+            .Select(read => new CogPixelBlock(read, tiles[read].Data, registrations[..read.Order]))
             .ToList();
     }
 
@@ -189,7 +195,7 @@ internal static class ImageServerCogStatistics
             }
 
             var overlappingEarlier = CollectOverlappingExtents(Earlier, bounds);
-            var noData = ImageServerCogIdentify.ParseFiniteNoData(metadata);
+            var noData = CogNoData.ParseFinite(metadata);
             Span<double> bandBuffer = metadata.BandCount <= MaxBands
                 ? stackalloc double[metadata.BandCount]
                 : new double[metadata.BandCount];
@@ -253,7 +259,7 @@ internal static class ImageServerCogStatistics
             {
                 var accumulator = accumulators[i];
                 var value = accumulator.Band <= bands.Length ? bands[accumulator.Band - 1] : double.NaN;
-                if (!double.IsFinite(value) || (hasNoData && ImageServerCogIdentify.IsExactMatch(value, noDataValue)))
+                if (!double.IsFinite(value) || (hasNoData && CogNoData.Matches(value, noDataValue)))
                 {
                     continue;
                 }

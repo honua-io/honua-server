@@ -56,6 +56,24 @@ public sealed class OgcStylesCaseAuthorizationTests
         encoded.All(static ch => ch is >= (char)0x20 and <= (char)0x7E).Should().BeTrue();
     }
 
+    [UnitTest]
+    public void FormatDiagnosticHeader_FewDiagnostics_ListsThemAll()
+        => OgcStylesEndpoints.FormatDiagnosticHeader(["first", "second"]).Should().Be("first | second");
+
+    [UnitTest]
+    public void FormatDiagnosticHeader_MoreThanAHeaderCanCarry_StopsAndCountsTheRest()
+    {
+        var diagnostics = Enumerable.Range(0, 400)
+            .Select(index => $"Warning (fill-color [layer-{index}]): Property 'fill-color' is a non-literal expression and was omitted from SLD output.")
+            .ToArray();
+
+        var parts = OgcStylesEndpoints.FormatDiagnosticHeader(diagnostics).Split(" | ");
+
+        string.Join(" | ", parts).Length.Should().BeLessThan(5 * 1024);
+        parts[0].Should().Be(diagnostics[0]);
+        parts[^1].Should().Be($"{diagnostics.Length - (parts.Length - 1)} more diagnostics omitted");
+    }
+
     private static DefaultHttpContext CreateViewerContext()
     {
         var services = new ServiceCollection()

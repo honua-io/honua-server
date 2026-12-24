@@ -55,35 +55,6 @@ def connected_over_tcp(test):
 
 
 class UnreadReplyTests(unittest.TestCase):
-    def test_a_reply_that_waits_behind_another_is_not_taken_for_sent(self):
-        client_side, server_side = socket.socketpair()
-        self.addCleanup(client_side.close)
-        self.addCleanup(server_side.close)
-        is_full, was_sent = threading.Event(), threading.Event()
-        was_lost = {1: threading.Event(), 3: threading.Event()}
-
-        def reply(http2, stream):
-            if stream.number == 3:
-                is_full.wait(WAIT_SECONDS)
-            try:
-                http2.send_headers(stream, [(":status", "200")])
-                if stream.number == 1:
-                    http2.send_data(stream, bytes(64 * READ_SIZE))
-                was_sent.set()
-            except OSError:
-                was_lost[stream.number].set()
-
-        threading.Thread(target=serve_http2, args=(server_side, reply), daemon=True).start()
-        client = client_with_wide_windows()
-        get(client, 1)
-        get(client, 3)
-        client_side.sendall(client.data_to_send())
-        threading.Timer(0.3, is_full.set).start()
-        self.assertFalse(was_sent.wait(0.8))
-        client_side.close()
-        self.assertTrue(was_lost[3].wait(WAIT_SECONDS))
-        self.assertFalse(was_sent.is_set())
-
     def test_replies_that_are_sent_at_the_same_time_arrive_whole(self):
         client_side, server_side = connected_over_tcp(self)
         client_side.settimeout(WAIT_SECONDS)

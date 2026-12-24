@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preserve trusted migration hashes, reject colliding new migration numbers, and admit a
+"""Preserve trusted migration hashes, admit only migrations that sort after every landed one, and admit a
 contract step only when the expand migration it completes has been released (ADR-0093)."""
 
 import argparse
@@ -8,7 +8,10 @@ from pathlib import PurePosixPath
 import re
 import subprocess
 
+# In the order the migration runner uses for two scripts with the same number.
 DIRECTORIES = ("src/Honua.Server/Migrations", "src/Honua.Db/Postgres/Migrations")
+CLAIM_ROOT = "eng/schema/migration-numbers"
+NEWEST_MIGRATION = f"{CLAIM_ROOT}/newest.txt"
 EXPAND_CONTRACT_BASELINE = "eng/schema/expand-contract-baseline.txt"
 RELEASED_SCHEMAS = "eng/schema/released-schemas.v1.json"
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -51,13 +54,12 @@ def claim_names_these_paths(trunk, path, expected):
 
 def reserved_numbers(trunk):
     """Claim files reserve a number even when the SQL has not landed yet."""
-    root = "eng/schema/migration-numbers"
     result = {}
-    for path in git_paths("ls-tree", "-r", "--name-only", "-z", trunk, "--", root):
+    for path in git_paths("ls-tree", "-r", "--name-only", "-z", trunk, "--", CLAIM_ROOT):
         item = PurePosixPath(path)
         if not re.fullmatch(r"\d+\.txt", item.name):
             continue
-        directory = str(item.relative_to(root).parent)
+        directory = str(item.relative_to(CLAIM_ROOT).parent)
         result.setdefault((directory, int(item.stem)), []).append(path)
     return result
 
@@ -115,28 +117,52 @@ def widened_baseline(head, trunk):
     return sorted(set(candidate.splitlines()) - set(trusted.splitlines()))
 
 
+def run_order(key):
+    directory, number = key
+    return number, DIRECTORIES.index(directory)
+
+
+def out_of_order(additions, landed, next_number):
+    """New installations run migrations by number, upgraded ones run what they lack last. Both orders must agree."""
+    newest_landed = max(landed, key=run_order, default=None)
+    return [f"{', '.join(paths)}: must sort after {', '.join(landed[newest_landed])}, which is already on trunk; "
+            f"next free number: {next_number:03d}. Renumber the new migration, its claim and its hash pin."
+            for key, paths in additions.items() if newest_landed and run_order(key) < run_order(newest_landed)]
+
+
+def newest_migration_not_recorded(additions, head):
+    """Every new migration edits one file, so of two pull requests that both passed, the second conflicts in Git."""
+    if not additions:
+        return []
+    newest = max(additions[max(additions, key=run_order)])
+    return [] if file_at(head, NEWEST_MIGRATION) == newest + "\n" else [
+        f"Set {NEWEST_MIGRATION} to exactly {newest} followed by a newline"]
+
+
 def check(base, head, trunk):
     ancestor = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
     additions = numbered(git_paths("diff", "--no-renames", "--diff-filter=A", "--name-only", "-z", ancestor, head, "--", *DIRECTORIES))
     existing = numbered(git_paths("ls-tree", "-r", "--name-only", "-z", trunk, "--", *DIRECTORIES))
-    for key, paths in reserved_numbers(trunk).items():
+    reserved = reserved_numbers(trunk)
+    next_number = max((number for _, number in existing.keys() | reserved.keys() | additions.keys()), default=0) + 1
+    failures = out_of_order(additions, existing, next_number) + newest_migration_not_recorded(additions, head)
+    for key, paths in reserved.items():
         existing.setdefault(key, []).extend(paths)
-    failures = unreleased_contract_steps(sorted(path for paths in additions.values() for path in paths), head, trunk)
+    failures += unreleased_contract_steps(sorted(path for paths in additions.values() for path in paths), head, trunk)
     exempted = widened_baseline(head, trunk)
     if exempted:
         failures.append(f"{EXPAND_CONTRACT_BASELINE} is frozen; it cannot exempt: " + ", ".join(exempted))
     changed_pins = changed_existing_pins(ancestor, head, trunk)
     if changed_pins:
         failures.append("Existing migration hash pins are immutable: " + ", ".join(changed_pins))
-    claim_root = "eng/schema/migration-numbers"
-    claims = git_paths("diff", "--no-renames", "--diff-filter=MDTT", "--name-only", "-z", ancestor, head, "--", claim_root)
+    claims = git_paths("diff", "--no-renames", "--diff-filter=MDTT", "--name-only", "-z", ancestor, head, "--", CLAIM_ROOT)
     changed_claims = [path for path in claims if re.fullmatch(r"\d+\.txt", PurePosixPath(path).name)]
     if changed_claims:
         failures.append("Migration number claims are immutable: " + ", ".join(changed_claims))
     for (directory, number), paths in additions.items():
         # A shared number claim makes concurrent successful PRs conflict in Git
         # when one lands, even with non-strict branch protection.
-        claim = f"{claim_root}/{directory}/{number:03d}.txt"
+        claim = f"{CLAIM_ROOT}/{directory}/{number:03d}.txt"
         expected = "\n".join(sorted(paths)) + "\n"
         actual = subprocess.run(["git", "show", f"{head}:{claim}"], capture_output=True, text=True)
         if actual.returncode or actual.stdout != expected:
@@ -146,7 +172,6 @@ def check(base, head, trunk):
             if not claim_names_these_paths(trunk, path, expected)
         ]
         if collisions or len(paths) > 1:
-            next_number = max(value for folder, value in existing.keys() | additions.keys() if folder == directory) + 1
             failures.append(
                 f"{', '.join(paths)}: migration number {number:03d} is already used by "
                 f"{', '.join(collisions or paths)}; next free number: {next_number:03d}. "

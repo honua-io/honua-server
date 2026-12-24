@@ -1,0 +1,116 @@
+{
+  "contractVersion": 1,
+  "errors": [
+    {
+      "code": "upload.completion_in_progress",
+      "status": 409,
+      "title": "Upload completion in progress",
+      "retryable": true,
+      "retryAfterSeconds": 5
+    },
+    {
+      "code": "upload.content_lost",
+      "status": 410,
+      "title": "Uploaded content lost",
+      "retryable": false
+    },
+    {
+      "code": "upload.content_rejected",
+      "status": 422,
+      "title": "Content rejected",
+      "retryable": false
+    },
+    {
+      "code": "upload.digest_mismatch",
+      "status": 422,
+      "title": "Digest mismatch",
+      "retryable": false
+    },
+    {
+      "code": "upload.expired",
+      "status": 410,
+      "title": "Upload session expired",
+      "retryable": false
+    },
+    {
+      "code": "upload.idempotency_conflict",
+      "status": 409,
+      "title": "Idempotency key conflict",
+      "retryable": false
+    },
+    {
+      "code": "upload.incomplete",
+      "status": 409,
+      "title": "Upload incomplete",
+      "retryable": false
+    },
+    {
+      "code": "upload.insufficient_storage",
+      "status": 507,
+      "title": "Insufficient upload storage",
+      "retryable": false
+    },
+    {
+      "code": "upload.invalid_request",
+      "status": 400,
+      "title": "Invalid upload request",
+      "retryable": false
+    },
+    {
+      "code": "upload.invalid_state",
+      "status": 409,
+      "title": "Upload session closed",
+      "retryable": false
+    },
+    {
+      "code": "upload.lease_not_held",
+      "status": 409,
+      "title": "Artifact lease not held",
+      "retryable": false
+    },
+    {
+      "code": "upload.not_found",
+      "status": 404,
+      "title": "Upload session not found",
+      "retryable": false
+    },
+    {
+      "code": "upload.part_conflict",
+      "status": 409,
+      "title": "Upload part conflict",
+      "retryable": false
+    },
+    {
+      "code": "upload.session_limit",
+      "status": 429,
+      "title": "Too many open uploads",
+      "retryable": true,
+      "retryAfterSeconds": 60
+    },
+    {
+      "code": "upload.size_mismatch",
+      "status": 422,
+      "title": "Size mismatch",
+      "retryable": false
+    },
+    {
+      "code": "upload.staged_bytes_limit",
+      "status": 507,
+      "title": "Staged upload limit reached",
+      "retryable": false
+    },
+    {
+      "code": "upload.storage_unavailable",
+      "status": 503,
+      "title": "Upload storage unavailable",
+      "retryable": true,
+      "retryAfterSeconds": 5
+    },
+    {
+      "code": "upload.too_large",
+      "status": 413,
+      "title": "Upload too large",
+      "retryable": false
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Shared.Models;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -263,42 +264,9 @@ internal sealed class ManagedBufferAggregateExecutor(
                 $"'sourceCrs' value '{rawCrs}' is not a recognized SRID or EPSG identifier");
     }
 
-    // Accepts a bare positive EPSG code ("4326"), standard EPSG identifiers/URIs, or CRS84 URIs.
     private static bool TryResolveSrid(string value, out int srid)
-    {
-        var trimmed = value.Trim();
-        if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid))
-        {
-            return srid > 0;
-        }
-
-        if (trimmed.Equals("CRS84", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("urn:ogc:def:crs:OGC:1.3:CRS84", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("http://www.opengis.net/def/crs/OGC/1.3/CRS84", StringComparison.OrdinalIgnoreCase))
-        {
-            srid = 4326;
-            return true;
-        }
-
-        string[] knownPrefixes =
-        [
-            "EPSG:",
-            "urn:ogc:def:crs:EPSG::",
-            "http://www.opengis.net/def/crs/EPSG/0/",
-            "https://www.opengis.net/def/crs/EPSG/0/",
-        ];
-        foreach (var prefix in knownPrefixes)
-        {
-            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                return int.TryParse(trimmed[prefix.Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out srid)
-                    && srid > 0;
-            }
-        }
-
-        srid = 0;
-        return false;
-    }
+        => (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid)
+            || CrsIdentifier.TryParseEpsgCode(value, out srid)) && srid > 0;
 
     private static List<string> ReadGroupByFields(StepInputReader inputs)
     {

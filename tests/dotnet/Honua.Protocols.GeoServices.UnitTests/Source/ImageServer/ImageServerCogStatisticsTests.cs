@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Models;
@@ -17,6 +18,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
+using SkiaSharp;
 using static Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer.ImageServerCogStatisticsData;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
@@ -219,18 +221,129 @@ public sealed class ImageServerCogStatisticsTests
     [Operation(Operations.Metadata)]
     public async Task Legend_CogOnlyLayer_StretchesOverTheCogBandOneRange()
     {
+        var legend = await GetLegendAsync();
+
+        legend.LegendType.Should().Be("Stretched");
+        legend.Legend.First().Values.Should().Equal(10, 14);
+        legend.Legend.Last().Values.Should().Equal(26, 30);
+    }
+
+    [UnitTheory]
+    [InlineData(8, 1, new byte[] { 10, 15, 20, 25, 30 })]
+    [InlineData(8, 0, new byte[] { 245, 240, 235, 230, 225 })]
+    [InlineData(16, 1, new byte[] { 0, 64, 128, 191, 255 })]
+    [InlineData(16, 0, new byte[] { 255, 191, 128, 64, 0 })]
+    [Operation(Operations.Metadata)]
+    public async Task Legend_GreyCog_ShowsTheGreysItsTilesDraw(int bits, int photometric, byte[] expected)
+    {
+        ServeGreyCog(bits, photometric, row => row < TileSize / 2 ? 10 : 30);
+
+        var legend = await GetLegendAsync();
+
+        legend.Legend.Select(ReadSwatch).Should().Equal(expected.Select(static grey => new SKColor(grey, grey, grey)));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task Legend_UniformSixteenBitCog_ShowsTheGreyItsTileDraws()
+    {
+        var (metadata, samples) = ServeGreyCog(bits: 16, photometric: 1, _ => 500);
+
+        var legend = await GetLegendAsync();
+
+        var drawn = CogTileEncoder.DecodeToRgba8888(samples, metadata)![0];
+        legend.Legend.Select(ReadSwatch).Should().Equal(new SKColor(drawn, drawn, drawn));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task Legend_JpegColorCogOverAReadableCog_DescribesTheCogOnTop()
+    {
+        var readable = Registration();
+        var jpeg = readable with { Id = 8, Metadata = readable.Metadata! with { Compression = "JPEG", PhotometricInterpretation = 6 } };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([jpeg, readable]);
+
+        (await GetLegendAsync()).LegendType.Should().Be("RGB Composite");
+    }
+
+    // protects=the legend describes the picture clients see; fails_when=a color file off the tile grid, which the default
+    // picture leaves out, decides the legend; no_claim=legends of reprojected files.
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task Legend_ColorCogOffTheTileGridOverAReadableCog_DescribesTheReadableCog()
+    {
+        var offGrid = OffGridRegistration();
+        var color = offGrid with { Metadata = offGrid.Metadata! with { PhotometricInterpretation = 2 } };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([color, Registration()]);
+
+        (await GetLegendAsync()).LegendType.Should().Be("Stretched");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task Legend_RgbCog_NamesTheBandOfEachDisplayChannel()
+    {
+        var registration = Registration();
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(
+            [registration with { Metadata = registration.Metadata! with { PhotometricInterpretation = 2 } }]);
+
+        var legend = await GetLegendAsync();
+
+        legend.LegendType.Should().Be("RGB Composite");
+        legend.Legend.Select(static entry => entry.Label).Should().Equal("Red: Band_1", "Green: Band_2", "Blue: Band_3");
+    }
+
+    private static CogRegistration OffGridRegistration()
+    {
+        var registration = Registration();
+        var metadata = registration.Metadata!;
+        var shifted = metadata.Extent with { XMin = metadata.Extent.XMin + 100, XMax = metadata.Extent.XMax + 100 };
+        return registration with { Id = 9, Metadata = metadata with { Extent = shifted } };
+    }
+
+    private (CogMetadata Metadata, byte[] Samples) ServeGreyCog(int bits, int photometric, Func<int, int> sampleOfRow)
+    {
+        var registration = Registration();
+        var metadata = registration.Metadata! with
+        {
+            BandCount = 1,
+            PixelType = $"uint{bits}",
+            BitsPerSample = bits,
+            PhotometricInterpretation = photometric,
+        };
+        var stride = bits / 8;
+        var samples = new byte[TileSize * TileSize * stride];
+        for (var pixel = 0; pixel < TileSize * TileSize; pixel++)
+        {
+            var sample = sampleOfRow(pixel / TileSize);
+            samples[pixel * stride] = (byte)sample;
+            if (stride == 2)
+            {
+                samples[(pixel * 2) + 1] = (byte)(sample >> 8);
+            }
+        }
+
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([registration with { Metadata = metadata }]);
+        _tileResolver.GetTileAsync(Arg.Any<CogRegistration>(), 11, 791, 327, RasterFormat.Raw, Arg.Any<CancellationToken>())
+            .Returns(RawTile(samples));
+        return (metadata, samples);
+    }
+
+    private async Task<LegendLayer> GetLegendAsync()
+    {
         var handler = new ImageServerLegendHandler(
             ImageServerTestFixtures.BuildGraphWithLayer(1),
             _rasterStore,
             new ImageServerLegendSwatchBuilder(),
             NullLogger<ImageServerLegendHandler>.Instance);
-
         var result = await handler.GetLegendAsync(CreateContext(), 1, CancellationToken.None, renderingRule: string.Empty);
+        return result.Should().BeOfType<JsonHttpResult<LegendResponse>>().Which.Value!.Layers.Single();
+    }
 
-        var legend = result.Should().BeOfType<JsonHttpResult<LegendResponse>>().Which.Value!.Layers.Single();
-        legend.LegendType.Should().Be("Stretched");
-        legend.Legend.First().Values.Should().Equal(10, 14);
-        legend.Legend.Last().Values.Should().Equal(26, 30);
+    private static SKColor ReadSwatch(LegendEntry entry)
+    {
+        using var bitmap = SKBitmap.Decode(Convert.FromBase64String(entry.ImageData));
+        return bitmap.GetPixel(bitmap.Width / 2, bitmap.Height / 2);
     }
 
     [UnitTest]
@@ -241,6 +354,20 @@ public sealed class ImageServerCogStatisticsTests
 
         ImageServerCogStatistics.IsReadable(registration).Should().BeTrue();
         ImageServerCogStatistics.IsReadable(jpeg).Should().BeFalse();
+    }
+
+    // protects=clients never get statistics of a file that is not read; fails_when=a Web Mercator file off the tile grid, whose
+    // stored tiles cannot be read, is described as a layer without values; no_claim=statistics of reprojected or damaged files.
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputeStatisticsHistograms_CogOffTheTileGrid_AnswersNotFoundInsteadOfEmptyStatistics()
+    {
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(new[] { OffGridRegistration() });
+        var context = CreateContext();
+
+        var result = await StatisticsHandler().ComputeAsync(context, 1, new Dictionary<string, StringValues>(), CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status404NotFound);
     }
 
     [UnitTest]

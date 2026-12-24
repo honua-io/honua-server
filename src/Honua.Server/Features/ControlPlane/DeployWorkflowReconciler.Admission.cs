@@ -76,7 +76,7 @@ internal sealed partial class DeployWorkflowReconciler
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<WorkflowOperationRecord> ApplyPostActivationProtectionWindowAsync(
+    private async Task<WorkflowOperationRecord> ApplyPostActivationProtectionWindowAsync(
         WorkflowOperationRecord current,
         IDeployBackend backend,
         CancellationToken cancellationToken)
@@ -85,10 +85,56 @@ internal sealed partial class DeployWorkflowReconciler
         {
             return await ApplyPostActivationProtectionWindowCoreAsync(current, backend, cancellationToken).ConfigureAwait(false);
         }
+        catch (DeployAdmissionBlockedException ex) when (IsAlarmHoldWithoutTelemetryGate(current.Deploy!, ex))
+        {
+            return await HoldForAlarmAsync(new ProtectedCandidate(current, backend), ex, cancellationToken).ConfigureAwait(false);
+        }
         catch (DeployAdmissionBlockedException ex)
         {
             return current with { ErrorMessage = ex.Message, UpdatedAt = DateTimeOffset.UtcNow };
         }
+    }
+
+    // An alarm that cannot be read blocks like a firing one. The start of the hold is carried in the deploy parameters, so
+    // one failed read does not undo a healthy deploy and a restart does not extend the hold.
+    internal const string AlarmHoldSinceParameterKey = "deployment.protection.alarm_hold_since";
+
+    internal static readonly TimeSpan ProtectedCandidateAlarmHoldLimit = TimeSpan.FromMinutes(5);
+
+    private readonly record struct ProtectedCandidate(WorkflowOperationRecord Operation, IDeployBackend Backend);
+
+    private async Task<WorkflowOperationRecord> HoldForAlarmAsync(
+        ProtectedCandidate candidate, DeployAdmissionBlockedException refusal, CancellationToken cancellationToken)
+    {
+        var current = candidate.Operation;
+        var now = DateTimeOffset.UtcNow;
+        var heldSince = ReadTimestamp(current.Deploy!, AlarmHoldSinceParameterKey) ?? now;
+        return now - heldSince >= ProtectedCandidateAlarmHoldLimit
+            ? await RollBackAsync(candidate, refusal.Message, cancellationToken).ConfigureAwait(false)
+            : current with
+            {
+                ErrorMessage = refusal.Message,
+                UpdatedAt = now,
+                Deploy = WithTimestamp(current.Deploy!, AlarmHoldSinceParameterKey, heldSince)
+            };
+    }
+
+    private Task<WorkflowOperationRecord> RollBackAsync(
+        ProtectedCandidate candidate, string? reason, CancellationToken cancellationToken)
+        => ApplyRollbackSignalsAsync(
+            candidate.Operation, candidate.Operation, candidate.Backend, false, false, true, reason,
+            telemetrySignalEvaluator, cancellationToken);
+
+    private static DeployOperationSpec WithoutAlarmHold(DeployOperationSpec spec)
+    {
+        if (!spec.Parameters.ContainsKey(AlarmHoldSinceParameterKey))
+        {
+            return spec;
+        }
+
+        var parameters = new Dictionary<string, string>(spec.Parameters, StringComparer.Ordinal);
+        parameters.Remove(AlarmHoldSinceParameterKey);
+        return spec with { Parameters = parameters };
     }
 
     private static bool IsAlarmHoldWithoutTelemetryGate(

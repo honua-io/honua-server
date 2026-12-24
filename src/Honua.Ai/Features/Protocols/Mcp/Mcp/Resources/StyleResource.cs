@@ -86,13 +86,13 @@ internal sealed class StyleResource : IMcpResource
                 continue;
             }
 
-            var body = await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, styleId, sheet)
+            var visible = await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, styleId, sheet)
                 .ConfigureAwait(false);
             encodings.Add(new McpStyleEncodingRef
             {
                 Encoding = wireName,
                 MediaType = sheet.MediaType,
-                InlineBody = encoding == OgcStyleEncoding.GlStyle ? StyleGlyphs.EnsureReferenced(body) : body,
+                InlineBody = encoding == OgcStyleEncoding.GlStyle ? StyleGlyphs.EnsureReferenced(visible.Content) : visible.Content,
             });
         }
 

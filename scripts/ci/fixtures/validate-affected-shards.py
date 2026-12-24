@@ -525,10 +525,9 @@ def check_wps_and_h3_tests_select_both_owners(config: dict[str, Any]) -> None:
 def check_non_runnable_tiers_are_not_credited(config: dict[str, Any]) -> int:
     """A changed test NO shard would execute must credit no shard at all.
 
-    Every shard runs `(<filter>)&Tier!=Slow&Tier!=Fast`
-    (scripts/ci/run-server-test-shard.sh; both exclusions default on and
-    pr-gate.yml overrides neither), so a class whose tests are all Fast or all
-    Slow is executed by no shard family no matter which one's
+    Honua.Server.Tests shards run `(<filter>)&Tier!=Slow&Tier!=Fast`
+    (scripts/ci/run-server-test-shard.sh), so one of its classes whose tests are
+    all Fast or all Slow is executed by no shard family no matter which one's
     `FullyQualifiedName` filter claims it. Crediting it anyway would hand that
     shard `test_class_hits` -- the top-priority ranking term -- for tests it
     never runs, and under a capped run_all answer that spends a slot a

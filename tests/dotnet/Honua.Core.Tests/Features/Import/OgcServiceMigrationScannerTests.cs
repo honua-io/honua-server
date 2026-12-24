@@ -289,6 +289,50 @@ public sealed class OgcServiceMigrationScannerTests
     }
 
     [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("Long Lat", "Lat Long")]
+    [InlineData("i j", "Lat Long")]
+    public async Task ScanSourceAsync_WcsGridAxesOrderedUnlikeEnvelope_RecordsBoundsAgainstEnvelopeAxes(
+        string gridAxes, string envelopeAxes)
+    {
+        var description = WcsDescribeCoverage
+            .Replace("<gml:axisLabels>Lat Long</gml:axisLabels>", $"<gml:axisLabels>{gridAxes}</gml:axisLabels>", StringComparison.Ordinal)
+            .Replace("axisLabels=\"Lat Long\"", $"axisLabels=\"{envelopeAxes}\"", StringComparison.Ordinal);
+
+        var axes = await ScanCoverageAxesAsync("WCS", description);
+
+        AssertAxisBounds(axes, "Lat", ("-90", "90"));
+        AssertAxisBounds(axes, "Long", ("-180", "180"));
+        axes.Should().NotContain(axis => (axis.Name == "i" || axis.Name == "j") && axis.Metadata.ContainsKey("lowerBound"));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ScanSourceAsync_WcsEnvelopeWithoutAxisLabels_RecordsBoundsInGridOrder()
+    {
+        var description = WcsDescribeCoverage.Replace(" axisLabels=\"Lat Long\"", string.Empty, StringComparison.Ordinal);
+
+        var axes = await ScanCoverageAxesAsync("WCS", description);
+
+        AssertAxisBounds(axes, "Lat", ("-90", "90"));
+        AssertAxisBounds(axes, "Long", ("-180", "180"));
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ScanSourceAsync_OgcApiCoverageWithThreeDimensionalBbox_RecordsBoundsPerAxis()
+    {
+        var collections = OgcApiCoveragesCollections
+            .Replace("[[-180, -90, 180, 90]]", "[[-180, -90, 0, 180, 90, 500]]", StringComparison.Ordinal);
+
+        var axes = await ScanCoverageAxesAsync("OGC API Coverages", collections);
+
+        AssertAxisBounds(axes, "x", ("-180", "180"));
+        AssertAxisBounds(axes, "y", ("-90", "90"));
+        AssertAxisBounds(axes, "z", ("0", "500"));
+    }
+
+    [Trait("Tier", "Fast")]
     [Fact]
     public async Task ScanSourceAsync_WcsDescribeCoverageFailure_LeavesAccessConstraintsEmptyAndFlagsManualReview()
     {
@@ -341,6 +385,26 @@ public sealed class OgcServiceMigrationScannerTests
             .Where(static dependency => dependency.Kind == "coverage-output-format")
             .Should().ContainSingle()
             .Which.Name.Should().Be("application/x-netcdf");
+    }
+
+    private static async Task<MigrationExternalDependency[]> ScanCoverageAxesAsync(string serviceType, string coverageDocument)
+    {
+        using var httpClient = new HttpClient(new CoverageDocumentHandler(coverageDocument));
+        var artifact = await CreateScanner(httpClient, CreateCrsRegistry()).ScanSourceAsync(new OgcServiceScanRequest
+        {
+            ServiceType = serviceType,
+            ServiceUrl = "https://example.com/coverages",
+            Version = serviceType == "WCS" ? "2.0.1" : null,
+            TimeoutSeconds = 10
+        });
+        return artifact.ExternalDependencies.Where(static dependency => dependency.Kind == "coverage-axis").ToArray();
+    }
+
+    private static void AssertAxisBounds(MigrationExternalDependency[] axes, string name, (string Lower, string Upper) bounds)
+    {
+        var metadata = axes.Should().ContainSingle(axis => axis.Name == name).Which.Metadata;
+        metadata["lowerBound"].Should().Be(bounds.Lower);
+        metadata["upperBound"].Should().Be(bounds.Upper);
     }
 
     private static OgcServiceMigrationScanner CreateScanner(HttpClient httpClient, Mock<ICrsRegistry> crsRegistry)
@@ -431,6 +495,18 @@ public sealed class OgcServiceMigrationScannerTests
             return Task.FromResult<System.Net.Http.HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(WfsCapabilities)
+            });
+        }
+    }
+
+    private sealed class CoverageDocumentHandler(string coverageDocument) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var isCapabilities = request.RequestUri!.Query.Contains("GetCapabilities", StringComparison.OrdinalIgnoreCase);
+            return Task.FromResult<HttpResponseMessage>(new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(isCapabilities ? WcsCapabilities : coverageDocument)
             });
         }
     }

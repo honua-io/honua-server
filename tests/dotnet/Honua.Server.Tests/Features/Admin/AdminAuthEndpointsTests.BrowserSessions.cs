@@ -371,6 +371,29 @@ public sealed partial class AdminAuthEndpointsTests
             using var after = await api.GetAsync("/api/v1/admin/config");
             after.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "a bearer minted from a session ends with it");
         }
+
+        [IntegrationTest]
+        [Endpoint("GET /api/v1/admin/auth/session")]
+        public async Task ExplicitApiKey_WithAmbientSessionCookie_DoesNotMixMetadataOrClearCookie()
+        {
+            await using var fixture = CreatePasswordTokenFixture();
+            await fixture.InitializeAsync();
+            using var browser = fixture.CreateClient();
+            browser.BaseAddress = new Uri("https://localhost");
+            await BrowserCsrf.SetHeaderAsync(browser);
+            using var signIn = await browser.PostAsJsonAsync("/api/v1/admin/auth/session", new { password = "test-admin-key" });
+            signIn.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+            using var withCookieAndKey = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/auth/session");
+            withCookieAndKey.Headers.Add("X-API-Key", "test-admin-key");
+            using var response = await browser.SendAsync(withCookieAndKey);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            response.Headers.Contains("Set-Cookie").Should().BeFalse();
+            var body = await response.Content.ReadFromJsonAsync(AdminAuthJsonContext.Default.AdminAuthSessionResponse);
+            body!.IsAuthenticated.Should().BeTrue();
+            body.ProviderKey.Should().Be(AuthenticationExtensions.ApiKeyScheme);
+            body.ExpiresAt.Should().BeNull();
+        }
     }
 
     private static WebAppFixture CreatePasswordTokenFixture() => CreateBaseFixture().ConfigureWebHost(builder =>

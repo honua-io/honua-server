@@ -15,7 +15,11 @@ internal sealed partial class StagedUploadMaintenanceService(
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => registrations.SupportsStagedUploads() ? base.ExecuteAsync(stoppingToken) : Task.CompletedTask;
 
-    protected override void ReportFailure(Exception exception) => MaintenanceFailed(logger, exception.GetType().Name);
+    protected override void ReportFailure(Exception exception)
+    {
+        StagedUploadMetrics.ReportOldestOrphanAge(null);
+        MaintenanceFailed(logger, exception.GetType().Name);
+    }
 
     [LoggerMessage(EventId = 5651, Level = LogLevel.Warning,
         Message = "Staged upload maintenance failed with {FailureType}; the next sweep retries it.")]

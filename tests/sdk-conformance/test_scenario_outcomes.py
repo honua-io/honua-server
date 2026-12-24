@@ -27,6 +27,11 @@ ANSWER_KEY = {"layers": {
     "points_filtered": {"count": 600}},
     "queries": {"group3InView": {"idsSha256": "view"}}}
 
+DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE = {
+    "saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250, "loadedAmountSum": 900,
+    "rank3Count": 7, "enabledCount": 8, "unknownCount": 9, "lateResponseCount": 1, "cancelledRequestCount": 0,
+    "staleDisplayCount": 0, "settledCount": 6, "settledAmountSum": 60, "failedLoadState": "error"}
+
 
 @dataclass(frozen=True)
 class OutcomeExpectation:
@@ -58,9 +63,11 @@ class AlternativeOutcomeTests(unittest.TestCase):
 
     def test_read_past_one_hundred_pages(self):
         complete = {"errorKind": "none", "rowCount": 100500, "idsSha256": "all", "invalidRowCount": 0,
-                    "distinctIdCount": 100500, "reportedPartial": False}
+                    "distinctIdCount": 100500, "reportedPartial": False, "outlastedTimeout": False}
         for mode in ("default", "slow-stream"):
-            self.assert_outcomes("R03", OutcomeExpectation({"mode": mode, "pageSize": 100}, complete, [
+            finished = {**complete, "outlastedTimeout": mode == "slow-stream"}
+            self.assert_outcomes("R03", OutcomeExpectation({"mode": mode, "pageSize": 100}, finished, [
+                ("outlastedTimeout", mode != "slow-stream"),
                 ("rowCount", 100100), ("distinctIdCount", 100100), ("idsSha256", "some"), ("errorKind", "other"),
                 ("reportedPartial", True), ("invalidRowCount", 1)]))
         stopped = {**complete, "errorKind": "limit", "rowCount": 0, "distinctIdCount": 0,
@@ -95,12 +102,9 @@ class AlternativeOutcomeTests(unittest.TestCase):
                 self.assertTrue(failures(collection, ScenarioRun({}, {**window, **held}, ANSWER_KEY)))
 
     def test_dashboard_totals(self):
-        complete = {"saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250,
-                    "loadedAmountSum": 900, "rank3Count": 7, "enabledCount": 8, "unknownCount": 9, "lateResponseCount": 1,
-                    "settledCount": 6, "settledAmountSum": 60, "failedLoadState": "error"}
+        complete = DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE
         self.assert_outcomes("U01", OutcomeExpectation({}, complete, [
-            ("saysPartial", True), ("shownCount", 0), ("shownAmountSum", 0), ("lateResponseCount", 0),
-            ("settledCount", 5), ("settledAmountSum", 0), ("failedLoadState", "empty"), ("lateResponseCount", 999999),
+            ("saysPartial", True), ("shownCount", 0), ("shownAmountSum", 0), ("failedLoadState", "empty"),
             ("loadedRowCount", 0), ("loadedRowCount", -50), ("loadedRowCount", 50251), ("loadedAmountSum", 0),
             ("loadedAmountSum", -999), ("loadedAmountSum", 901)]))
         self.assertTrue(failures(
@@ -115,6 +119,18 @@ class AlternativeOutcomeTests(unittest.TestCase):
                            {"shownAmountSum": 901, "loadedAmountSum": 901}):
             self.assertTrue(failures(
                 scenario_by_id("U01"), ScenarioRun({}, {**partial, **impossible}, ANSWER_KEY)))
+
+    def test_a_replaced_dashboard_query_may_be_cancelled_or_ignored_but_never_shown(self):
+        ignored = DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE
+        cancelled = {**ignored, "lateResponseCount": 0, "cancelledRequestCount": 1}
+        one_of_two_cancelled = {**ignored, "cancelledRequestCount": 1}
+        for accepted in (ignored, cancelled, one_of_two_cancelled):
+            self.assert_outcomes("U01", OutcomeExpectation({}, accepted, [
+                ("staleDisplayCount", 1), ("settledCount", 5), ("settledAmountSum", 50),
+                ("lateResponseCount", 21), ("lateResponseCount", -1),
+                ("cancelledRequestCount", 21), ("cancelledRequestCount", -1)]))
+        never_overtaken = {**ignored, "lateResponseCount": 0, "cancelledRequestCount": 0}
+        self.assertTrue(failures(scenario_by_id("U01"), ScenarioRun({}, never_overtaken, ANSWER_KEY)))
 
     def test_map_features(self):
         complete = {"defaultDrawnCount": 600, "saysPartial": False, "largeDrawnCount": 50250, "loadedRowCount": 50250,
@@ -173,8 +189,16 @@ class AlternativeOutcomeTests(unittest.TestCase):
     def test_repeated_work_has_a_limit(self):
         synchronized = {"localReadCount": 120, "olderValueCount": 0, "pendingAtCompletion": 0, "serverEditedCount": 60}
         self.assert_outcomes("W06", OutcomeExpectation({}, synchronized, [("localReadCount", 119), ("localReadCount", 999999)]))
-        recovered = {"serverEditedCount": 10, "appliedEditCount": 10, "unreportedFailureCount": 0, "backgroundRunCount": 1}
-        self.assert_outcomes("W07", OutcomeExpectation({}, recovered, [("backgroundRunCount", 0), ("backgroundRunCount", 999999)]))
+        recovered = {"serverEditedCount": 10, "appliedEditCount": 10, "unreportedFailureCount": 0, "backgroundRunCount": 1,
+                     "refusedConnectionCount": 24, "unauthorizedReplyCount": 1}
+        self.assert_outcomes("W07", OutcomeExpectation({}, recovered, [
+            ("backgroundRunCount", 0), ("backgroundRunCount", 999999), ("refusedConnectionCount", 0),
+            ("refusedConnectionCount", 999999), ("unauthorizedReplyCount", 0), ("unauthorizedReplyCount", 2)]))
+
+    def test_a_retry_that_met_no_refusal_proves_nothing(self):
+        ordered = {"finalStatus": "second", "pendingCount": 0, "refusedEditCount": 1}
+        self.assert_outcomes("W03", OutcomeExpectation({}, ordered, [
+            ("finalStatus", "first"), ("pendingCount", 1), ("refusedEditCount", 0), ("refusedEditCount", 2)]))
 
     def test_a_missing_or_mistyped_observation_fails(self):
         reported = {"newRowCount": 1, "requestCount": 1, "distinctKeyCount": 0, "outcome": "unknown"}

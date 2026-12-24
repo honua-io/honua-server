@@ -49,7 +49,7 @@ internal sealed class GeometryServiceVertexBudget
     }
 
     // True when one geometry may gain this many vertices. Nothing is counted: measurement
-    // builds, measures and drops one geometry at a time.
+    // holds one size-bounded batch of geometries at a time.
     public bool FitsOneGeometry(double estimatedVertices)
         => double.IsFinite(estimatedVertices) && estimatedVertices >= 0 && estimatedVertices <= PerGeometry;
 

@@ -28,6 +28,22 @@ public interface IGeometryOperationService
         CancellationToken ct = default)
         => ProjectAsync(wkb, fromSrid, toSrid, ct);
 
+    // The Many methods return one result per input, in input order, and fail as a whole when any input fails.
+    async Task<IReadOnlyList<byte[]>> ProjectManyAsync(
+        IReadOnlyList<byte[]> wkbs,
+        ProjectionSrids srids,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wkbs);
+        var projected = new byte[wkbs.Count][];
+        for (var i = 0; i < projected.Length; i++)
+        {
+            projected[i] = await ProjectAsync(wkbs[i], srids.Source, srids.Target, ct).ConfigureAwait(false);
+        }
+
+        return projected;
+    }
+
     Task<byte[]> MakeValidAsync(byte[] wkb, int srid, CancellationToken ct = default);
 
     Task<byte[]> UnionAsync(byte[][] wkbs, int srid, CancellationToken ct = default);
@@ -40,7 +56,31 @@ public interface IGeometryOperationService
 
     Task<double> AreaAsync(byte[] wkb, int srid, CancellationToken ct = default);
 
+    async Task<IReadOnlyList<double>> AreaManyAsync(IReadOnlyList<byte[]> wkbs, int srid, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wkbs);
+        var areas = new double[wkbs.Count];
+        for (var i = 0; i < areas.Length; i++)
+        {
+            areas[i] = await AreaAsync(wkbs[i], srid, ct).ConfigureAwait(false);
+        }
+
+        return areas;
+    }
+
     Task<double> LengthAsync(byte[] wkb, int srid, CancellationToken ct = default);
+
+    async Task<IReadOnlyList<double>> LengthManyAsync(IReadOnlyList<byte[]> wkbs, int srid, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(wkbs);
+        var lengths = new double[wkbs.Count];
+        for (var i = 0; i < lengths.Length; i++)
+        {
+            lengths[i] = await LengthAsync(wkbs[i], srid, ct).ConfigureAwait(false);
+        }
+
+        return lengths;
+    }
 
     Task<double> DistanceAsync(byte[] wkbA, byte[] wkbB, int srid, CancellationToken ct = default)
         => throw new NotSupportedException();

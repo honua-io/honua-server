@@ -267,6 +267,17 @@ public sealed class AuditLogMiddlewareUnitTests
     }
 
     [UnitTest]
+    public async Task AdminWrite_FinishedAfterTheClientHasGone_IsStillRecorded()
+    {
+        var context = BuildContext("POST", "/api/v{version:apiVersion}/admin/services", authenticated: true);
+        context.RequestAborted = new CancellationToken(canceled: true);
+
+        await InvokeAsync(context, finalStatus: StatusCodes.Status200OK);
+
+        _audit.Events.Should().ContainSingle().Which.Outcome.Should().Be(AuditOutcome.Success);
+    }
+
+    [UnitTest]
     public async Task SuccessfulRead_WithReadAuditOn_RecordsAuthenticatedCallerOnly()
     {
         var signedIn = EnableReadAuditing(BuildContext("GET", "/ogc/features/collections/{id}/items", authenticated: true));
@@ -647,6 +658,7 @@ public sealed class AuditLogMiddlewareUnitTests
 
         public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Events.Add(auditEvent);
             return Task.FromResult<string?>("audit-test");
         }

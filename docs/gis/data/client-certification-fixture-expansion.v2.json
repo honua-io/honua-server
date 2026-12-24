@@ -17,7 +17,7 @@
     "id": "honua.canonical-json-digest/v1",
     "description": "SHA-256 over the canonical compact sorted-key UTF-8 JSON serialization of spec."
   },
-  "specRevision": "sha256:33390b32d34d0731e6557890339109fa51a33611d57d8ee86f02a4c32cebfaef",
+  "specRevision": "sha256:7cd375e848e8492772bbf2d265e5fe1bd56aabcb4219a7b31c9259a493834086",
   "spec": {
     "scenarioFamilies": [
       {
@@ -120,9 +120,9 @@
           }
         },
         "owningCapabilityKey": "serve.ogc-api-features",
-        "owningCapabilityMaturity": {
-          "implemented": 20
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -151,9 +151,9 @@
           }
         },
         "owningCapabilityKey": "serve.wfs",
-        "owningCapabilityMaturity": {
-          "implemented": 2
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -181,9 +181,9 @@
           }
         },
         "owningCapabilityKey": "serve.geoservices-featureserver",
-        "owningCapabilityMaturity": {
-          "implemented": 50
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -208,9 +208,9 @@
           "invariant": "unadvertised CRS parameter is rejected with client error and no silent fallback"
         },
         "owningCapabilityKey": "serve.ogc-api-edr",
-        "owningCapabilityMaturity": {
-          "preview": 6
-        },
+        "owningCapabilityMaturity": [
+          "preview"
+        ],
         "owningCapabilityStatus": "preview",
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -239,9 +239,9 @@
           }
         },
         "owningCapabilityKey": "serve.ogc-api-features",
-        "owningCapabilityMaturity": {
-          "implemented": 20
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -265,9 +265,9 @@
           "invariant": "returned feature count never exceeds maxRecordCount and signals truncation"
         },
         "owningCapabilityKey": "serve.geoservices-featureserver",
-        "owningCapabilityMaturity": {
-          "implemented": 50
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -292,9 +292,9 @@
           "invariant": "invalid limit values never produce 500 or unbounded scans"
         },
         "owningCapabilityKey": "serve.ogc-api-features",
-        "owningCapabilityMaturity": {
-          "implemented": 20
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -318,9 +318,9 @@
           "invariant": "empty feature collection returned with consistent matched count and no next link"
         },
         "owningCapabilityKey": "serve.ogc-api-features",
-        "owningCapabilityMaturity": {
-          "implemented": 20
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -344,9 +344,9 @@
           "invariant": "oversized point arrays or axis sample requests fail cleanly within bounds"
         },
         "owningCapabilityKey": "serve.ogc-api-edr",
-        "owningCapabilityMaturity": {
-          "preview": 6
-        },
+        "owningCapabilityMaturity": [
+          "preview"
+        ],
         "owningCapabilityStatus": "preview",
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -369,10 +369,10 @@
           "invariant": "inverted or out-of-range bbox coordinates return 400 with sanitized error body"
         },
         "owningCapabilityKey": "serve.geoservices-imageserver",
-        "owningCapabilityMaturity": {
-          "implemented": 139,
-          "preview": 4
-        },
+        "owningCapabilityMaturity": [
+          "implemented",
+          "preview"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -397,9 +397,9 @@
           "invariant": "returned byte length equals requested inclusive range and matches full artifact slice"
         },
         "owningCapabilityKey": "raster.cloud-cog-serving",
-        "owningCapabilityMaturity": {
-          "implemented": 9
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -423,9 +423,9 @@
           "invariant": "HEAD headers match GET metadata and response body length is zero"
         },
         "owningCapabilityKey": "serve.vector-tiles",
-        "owningCapabilityMaturity": {
-          "implemented": 12
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -450,9 +450,9 @@
           "invariant": "conditional GET avoids re-transmitting unchanged tile/artifact payload"
         },
         "owningCapabilityKey": "serve.ogc-api-tiles",
-        "owningCapabilityMaturity": {
-          "implemented": 13
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -477,9 +477,9 @@
           "invariant": "out-of-bounds range requests fail cleanly without truncating or serving 200"
         },
         "owningCapabilityKey": "raster.cloud-cog-serving",
-        "owningCapabilityMaturity": {
-          "implemented": 9
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -503,9 +503,9 @@
           "invariant": "mismatched ETag prevents lost update and preserves persisted feature state"
         },
         "owningCapabilityKey": "editing.featureserver-edits",
-        "owningCapabilityMaturity": {
-          "implemented": 6
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -529,9 +529,9 @@
           "invariant": "unauthenticated access fails closed with zero leaked attributes or geometry"
         },
         "owningCapabilityKey": "identity.portal-sharing",
-        "owningCapabilityMaturity": {
-          "implemented": 25
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -556,9 +556,9 @@
           "invariant": "invalid credential never echoes raw token or authenticates fallback principal"
         },
         "owningCapabilityKey": "identity.portal-token",
-        "owningCapabilityMaturity": {
-          "implemented": 2
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -583,9 +583,9 @@
           "invariant": "expired token fails closed regardless of prior output cache state"
         },
         "owningCapabilityKey": "identity.portal-token",
-        "owningCapabilityMaturity": {
-          "implemented": 2
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -610,10 +610,10 @@
           "invariant": "insufficient-role caller cannot read or mutate portal_private or admin endpoints"
         },
         "owningCapabilityKey": "admin.control-plane",
-        "owningCapabilityMaturity": {
-          "implemented": 436,
-          "experimental": 2
-        },
+        "owningCapabilityMaturity": [
+          "experimental",
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -639,9 +639,9 @@
           "invariant": "tenant A principal cannot observe or enumerate tenant B records"
         },
         "owningCapabilityKey": "admin.multi-tenancy",
-        "owningCapabilityMaturity": {
-          "internal": 7
-        },
+        "owningCapabilityMaturity": [
+          "internal"
+        ],
         "owningCapabilityStatus": "internal",
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -667,9 +667,9 @@
           "invariant": "sanitized problem/error payload contains no internal implementation secrets"
         },
         "owningCapabilityKey": "identity.portal-sharing",
-        "owningCapabilityMaturity": {
-          "implemented": 25
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -696,9 +696,9 @@
           "invariant": "post-retry readback matches single-execution feature count and attributes"
         },
         "owningCapabilityKey": "editing.featureserver-edits",
-        "owningCapabilityMaturity": {
-          "implemented": 6
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -723,9 +723,9 @@
           "invariant": "failed transaction rolls back atomically with zero partial inserts or deletes"
         },
         "owningCapabilityKey": "serve.wfs",
-        "owningCapabilityMaturity": {
-          "implemented": 2
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [
@@ -750,9 +750,9 @@
           "invariant": "read-refresh-retry converges to latest committed revision with no silent overwrite"
         },
         "owningCapabilityKey": "editing.featureserver-edits",
-        "owningCapabilityMaturity": {
-          "implemented": 6
-        },
+        "owningCapabilityMaturity": [
+          "implemented"
+        ],
         "owningCapabilityStatus": null,
         "promotesMaturity": false,
         "applicableProtocols": [

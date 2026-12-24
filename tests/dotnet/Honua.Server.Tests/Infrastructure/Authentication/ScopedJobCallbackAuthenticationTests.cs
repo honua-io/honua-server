@@ -66,6 +66,17 @@ public sealed class ScopedJobCallbackAuthenticationTests
     }
 
     [IntegrationTest]
+    [Endpoint("GET /healthz/live")]
+    public async Task GpuProfileCapability_IsAcceptedOnReadinessProbe()
+    {
+        using var fixture = await CallbackFixture.CreateAsync(JobResourceAccess.Read, RuntimeProfiles.GpuPack);
+        using var client = fixture.CreateClient();
+
+        using var readiness = await client.GetAsync("/healthz/live");
+        readiness.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [IntegrationTest]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     [Endpoint("GET /api/v1/admin/connections")]
     public async Task ReadOnlyCapability_CannotWrite_OrUseAnAccompanyingAdminKey()
@@ -284,7 +295,7 @@ public sealed class ScopedJobCallbackAuthenticationTests
                 }));
         }
 
-        public static async Task<CallbackFixture> CreateAsync(JobResourceAccess access)
+        public static async Task<CallbackFixture> CreateAsync(JobResourceAccess access, string runtimeProfile = "custom-code")
         {
             var fixture = new CallbackFixture();
             var request = Request(access);
@@ -306,7 +317,7 @@ public sealed class ScopedJobCallbackAuthenticationTests
                     Backend = "aws-batch",
                     Kind = ExecutionJobKind.Geoprocessing,
                     WorkloadName = "callback-auth-test",
-                    RuntimeProfile = "custom-code",
+                    RuntimeProfile = runtimeProfile,
                     Parameters = new Dictionary<string, string> { ["env.HONUA_JOB_TOKEN"] = fixture.Token }
                 }
             };

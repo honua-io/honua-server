@@ -19,6 +19,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
@@ -318,6 +319,7 @@ public sealed class CogTileRenderSpecTests
             LayerAccessAuthorizer = Substitute.For<ILayerAccessAuthorizer>(),
             ProblemWriter = new CogUnsupportedProblemWriter(
                 new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(Substitute.For<IExecutionJobDefinitionRegistry>()))),
+            TileMatrixSets = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions())),
         });
         var context = new DefaultHttpContext();
         context.Request.QueryString = new QueryString(queryString);

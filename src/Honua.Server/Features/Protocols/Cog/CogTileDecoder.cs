@@ -218,7 +218,12 @@ internal static class CogTileDecoder
             return null;
         }
 
-        var info = new SKImageInfo(metadata.TileWidth, metadata.TileHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        return EncodeRgbaWithSkia(rgba, (metadata.TileWidth, metadata.TileHeight), outputFormat);
+    }
+
+    internal static byte[]? EncodeRgbaWithSkia(byte[] rgba, (int Width, int Height) size, CogTileOutputFormat outputFormat)
+    {
+        var info = new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         using var bitmap = new SKBitmap(info);
         Marshal.Copy(rgba, 0, bitmap.GetPixels(), rgba.Length);
         var skFormat = outputFormat == CogTileOutputFormat.WebP

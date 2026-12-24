@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
-using System.Globalization;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
@@ -15,51 +14,6 @@ namespace Honua.Server.Features.Protocols.Cog;
 
 internal sealed partial class CogWarpedTileReader
 {
-    internal static byte[]? EncodeBlockPng(RasterBlock block)
-        => EncodeBlockPng(block, metadata: null);
-
-    internal static byte[]? EncodeBlockPng(RasterBlock block, CogMetadata? metadata)
-    {
-        var pixelCount = block.Width * block.Height;
-        if (block.Bands.Count is not (1 or 3) || block.Mask.Length < pixelCount)
-        {
-            return null;
-        }
-
-        var rgba = new byte[pixelCount * 4];
-        var scale = block.SourceSampleType == RasterSampleType.Unsigned16 ? 255.0 / 65535.0 : 1.0;
-        var invertGray = block.Bands.Count == 1
-            && metadata is { PhotometricInterpretation: 0 }
-            && block.SourceSampleType is RasterSampleType.Unsigned8 or RasterSampleType.Unsigned16;
-        for (var i = 0; i < pixelCount; i++)
-        {
-            var rRaw = invertGray ? NormalizeGrayscale(block.Bands[0][i], block.SourceSampleType, metadata!) : block.Bands[0][i];
-            var r = ToByte(rRaw * scale);
-            var g = block.Bands.Count == 3 ? ToByte(block.Bands[1][i] * scale) : r;
-            var b = block.Bands.Count == 3 ? ToByte(block.Bands[2][i] * scale) : r;
-            var o = i * 4;
-            rgba[o] = r;
-            rgba[o + 1] = g;
-            rgba[o + 2] = b;
-            rgba[o + 3] = block.Mask[i];
-        }
-
-        return PngEncoder.Encode(rgba, block.Width, block.Height);
-    }
-
-    private static double NormalizeGrayscale(double value, RasterSampleType sampleType, CogMetadata metadata)
-    {
-        if (!double.IsFinite(value))
-        {
-            return value;
-        }
-
-        var bits = sampleType == RasterSampleType.Unsigned16 ? 16 : 8;
-        var max = bits == 16 ? ushort.MaxValue : byte.MaxValue;
-        var normalized = CogTileEncoder.NormalizeSample((int)Math.Clamp(Math.Round(value), 0, max), metadata with { BitsPerSample = bits });
-        return normalized;
-    }
-
     private static TileBounds ExpandBounds(TileBounds bounds, int tileSize, int bufferPixels)
     {
         if (bufferPixels <= 0)
@@ -115,23 +69,20 @@ internal sealed partial class CogWarpedTileReader
         });
     }
 
-    private static AssembledPlanes? CreateClippedPlanes(WarpReadContext context, IReadOnlyList<SourceTileCoord> tiles)
+    // Samples start as NaN so pixels of tiles the file does not store read as invalid.
+    private static AssembledPlanes CreateWindowPlanes(CogMetadata metadata, SourcePixelWindow window)
     {
-        var minCol = tiles.Min(t => t.Col);
-        var minRow = tiles.Min(t => t.Row);
-        var originX = minCol * context.Metadata.TileWidth;
-        var originY = minRow * context.Metadata.TileHeight;
-        var rawWidth = (tiles.Max(t => t.Col) - minCol + 1) * context.Metadata.TileWidth;
-        var rawHeight = (tiles.Max(t => t.Row) - minRow + 1) * context.Metadata.TileHeight;
-        var width = Math.Min(rawWidth, Math.Max(0, context.Overview.Width - originX));
-        var height = Math.Min(rawHeight, Math.Max(0, context.Overview.Height - originY));
-        if (width <= 0 || height <= 0)
+        var width = (int)(window.MaxX - window.MinX);
+        var height = (int)(window.MaxY - window.MinY);
+        var bands = new List<double[]>(metadata.BandCount);
+        for (var band = 0; band < metadata.BandCount; band++)
         {
-            return null;
+            var plane = new double[width * height];
+            Array.Fill(plane, double.NaN);
+            bands.Add(plane);
         }
 
-        var bands = Enumerable.Range(0, context.Metadata.BandCount).Select(_ => new double[width * height]).ToList();
-        return new AssembledPlanes { OriginX = originX, OriginY = originY, Width = width, Height = height, Bands = bands };
+        return new AssembledPlanes { OriginX = (int)window.MinX, OriginY = (int)window.MinY, Width = width, Height = height, Bands = bands };
     }
 
     private static bool CopyTileIntoBands(
@@ -149,7 +100,7 @@ internal sealed partial class CogWarpedTileReader
 
         var predictor = overview.Predictor > 0 ? overview.Predictor : metadata.Predictor;
         var layout = new TilePixelLayout(metadata.TileWidth, metadata.BandCount, metadata.BitsPerSample, predictor, metadata.IsLittleEndian);
-        var (decoded, contentType) = TileDecompressor.Decompress(sourceBytes, metadata.Compression, layout);
+        var (decoded, contentType) = TileDecompressor.Decompress(sourceBytes, metadata.Compression, layout, StoredTileBytes(metadata, metadata.BandCount * metadata.BitsPerSample));
         if (contentType == "image/jpeg")
         {
             if (CogTileDecoder.TryDecodeJpegForRender(decoded, contentType, metadata) is not { } jpeg)
@@ -164,26 +115,61 @@ internal sealed partial class CogWarpedTileReader
         return true;
     }
 
+    // A stored tile never unpacks to more than its own pixels, whatever its compressed stream claims.
+    private static int StoredTileBytes(CogMetadata metadata, int bitsPerPixel)
+    {
+        var rowBytes = (((long)metadata.TileWidth * bitsPerPixel) + 7) / 8;
+        return (int)Math.Clamp(rowBytes * metadata.TileHeight, 1, TileDecompressor.DefaultMaxDecompressedBytes);
+    }
+
+    // Pixels the mask clears, or that a mask tile missing from the file would describe, become invalid.
+    private static void ApplyLevelMask(WarpReadContext context, (byte[] RawTile, SourceTileCoord Coord, AssembledPlanes Assembled) target)
+    {
+        var (metadata, assembled) = (context.Metadata, target.Assembled);
+        var bits = target.RawTile.Length == 0
+            ? []
+            : TileDecompressor.Decompress(target.RawTile, context.Overview.Mask!.Compression, StoredTileBytes(metadata, 1)).Data;
+        var stride = (metadata.TileWidth + 7) / 8;
+        var tileOriginX = (target.Coord.Col * metadata.TileWidth) - assembled.OriginX;
+        var tileOriginY = (target.Coord.Row * metadata.TileHeight) - assembled.OriginY;
+        for (var y = Math.Max(0, -tileOriginY); y < Math.Min(metadata.TileHeight, assembled.Height - tileOriginY); y++)
+        {
+            for (var x = Math.Max(0, -tileOriginX); x < Math.Min(metadata.TileWidth, assembled.Width - tileOriginX); x++)
+            {
+                var position = (y * stride) + (x / 8);
+                if (position < bits.Length && (bits[position] & (0x80 >> (x % 8))) != 0)
+                {
+                    continue;
+                }
+
+                var index = ((tileOriginY + y) * assembled.Width) + tileOriginX + x;
+                assembled.Bands.ForEach(band => band[index] = double.NaN);
+            }
+        }
+    }
+
     private static void CopyDecodedSamples(
         CogMetadata metadata,
         byte[] decoded,
         (SourceTileCoord Coord, AssembledPlanes Assembled) target)
     {
         var bytesPerSample = Math.Max(1, metadata.BitsPerSample / 8);
-        var dstX0 = (target.Coord.Col * metadata.TileWidth) - target.Assembled.OriginX;
-        var dstY0 = (target.Coord.Row * metadata.TileHeight) - target.Assembled.OriginY;
-        var validWidth = Math.Min(metadata.TileWidth, target.Assembled.Width - dstX0);
-        var validHeight = Math.Min(metadata.TileHeight, target.Assembled.Height - dstY0);
+        var tileOriginX = (target.Coord.Col * metadata.TileWidth) - target.Assembled.OriginX;
+        var tileOriginY = (target.Coord.Row * metadata.TileHeight) - target.Assembled.OriginY;
+        var firstX = Math.Max(0, -tileOriginX);
+        var firstY = Math.Max(0, -tileOriginY);
+        var endX = Math.Min(metadata.TileWidth, target.Assembled.Width - tileOriginX);
+        var endY = Math.Min(metadata.TileHeight, target.Assembled.Height - tileOriginY);
         var bandCount = Math.Min(metadata.BandCount, target.Assembled.Bands.Count);
-        for (var y = 0; y < validHeight; y++)
+        for (var y = firstY; y < endY; y++)
         {
-            for (var x = 0; x < validWidth; x++)
+            for (var x = firstX; x < endX; x++)
             {
-                var dstIdx = ((dstY0 + y) * target.Assembled.Width) + dstX0 + x;
+                var targetIndex = ((tileOriginY + y) * target.Assembled.Width) + tileOriginX + x;
                 for (var b = 0; b < bandCount; b++)
                 {
                     var offset = (((y * metadata.TileWidth) + x) * metadata.BandCount + b) * bytesPerSample;
-                    target.Assembled.Bands[b][dstIdx] = ReadSample(decoded, offset, metadata);
+                    target.Assembled.Bands[b][targetIndex] = ReadSample(decoded, offset, metadata);
                 }
             }
         }
@@ -200,7 +186,9 @@ internal sealed partial class CogWarpedTileReader
             return null;
         }
 
-        var noData = prepared.Request.NoDataOverride ?? ParseNoData(prepared.Metadata.NoData);
+        var noData = prepared.Request.NoDataOverride is { } noDataOverride
+            ? CogNoData.AtSamplePrecision(prepared.Metadata, noDataOverride)
+            : CogNoData.ParseFinite(prepared.Metadata);
         var (resampledBands, mask) = ResampleSelectedBands(
             (prepared.Request.Resampling, selectedBands, noData),
             assembled,
@@ -288,7 +276,7 @@ internal sealed partial class CogWarpedTileReader
     {
         for (var i = 0; i < selectedBands.Length; i++)
         {
-            if (double.IsNaN(bands[selectedBands[i]][index]))
+            if (!double.IsFinite(bands[selectedBands[i]][index]))
             {
                 return true;
             }
@@ -306,7 +294,7 @@ internal sealed partial class CogWarpedTileReader
 
         for (var b = 0; b < bands.Count; b++)
         {
-            if (bands[b][index].CompareTo(code) != 0)
+            if (!CogNoData.Matches(bands[b][index], code))
             {
                 return false;
             }
@@ -368,23 +356,4 @@ internal sealed partial class CogWarpedTileReader
         (_, 64) => RasterSampleType.Floating64,
         _ => RasterSampleType.Unsigned8,
     };
-
-    private static double? ParseNoData(string? raw)
-        => double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
-
-    private static byte ToByte(double value) => double.IsFinite(value) ? (byte)Math.Clamp(Math.Round(value), 0, 255) : (byte)0;
-}
-
-internal sealed record WarpedTileReadRequest
-{
-    public required CogRegistration Registration { get; init; }
-    public required RasterWindowRequest Request { get; init; }
-    public Func<RasterWorkEstimate, CancellationToken, ValueTask<RasterAdmissionDecision?>>? AdmitAsync { get; init; }
-}
-
-internal sealed record WarpedTileReadResult
-{
-    public RasterBlock? Block { get; init; }
-    public RasterAdmissionDecision? AdmissionDenial { get; init; }
-    public string? BudgetExceededMessage { get; init; }
 }

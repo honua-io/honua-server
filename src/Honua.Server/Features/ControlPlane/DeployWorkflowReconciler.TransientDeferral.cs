@@ -89,8 +89,5 @@ internal sealed partial class DeployWorkflowReconciler
     }
 
     private static DateTimeOffset? ReadTransientFailureSince(DeployOperationSpec deploy)
-        => deploy.Parameters.TryGetValue(TransientFailureSinceParameterKey, out var raw) &&
-           DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var since)
-            ? since
-            : null;
+        => ReadTimestamp(deploy, TransientFailureSinceParameterKey);
 }
