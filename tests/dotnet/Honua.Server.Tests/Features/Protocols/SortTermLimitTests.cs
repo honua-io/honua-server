@@ -17,7 +17,7 @@ public sealed class SortTermLimitTests(EditableLayerRoundTrip roundTrip)
     : IClassFixture<EditableLayerRoundTrip>, IDisposable
 {
     private const string CountStatistic =
-        """[{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"total"}]""";
+        """[{"statisticType":"count","onStatisticField":"name","outStatisticFieldName":"total"}]""";
 
     private readonly HttpClient _client = roundTrip.Host.CreateAdminClient();
     private readonly PublishedEditableLayer _layer = roundTrip.Layer;

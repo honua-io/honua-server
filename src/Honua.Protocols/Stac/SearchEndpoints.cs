@@ -983,11 +983,7 @@ internal static partial class SearchEndpoints
 
     private static List<GlobalSearchCandidate> SortGlobalCandidates(
         IEnumerable<GlobalSearchCandidate> candidates, CancellationToken cancellationToken)
-        => [.. candidates.Order(Comparer<GlobalSearchCandidate>.Create((left, right) =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return CompareGlobalCandidates(left, right);
-        }))];
+        => [.. RequestedSort.OrderUntilCancelled(candidates, CompareGlobalCandidates, cancellationToken)];
 
     private static int CompareGlobalCandidates(GlobalSearchCandidate left, GlobalSearchCandidate right)
     {

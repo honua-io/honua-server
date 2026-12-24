@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 
 namespace Honua.Core.Features.Federation.Services;
 
@@ -26,15 +27,10 @@ public static class FeatureOrdering
             return features;
         }
 
-        return features
-            .OrderBy(
-                static feature => feature,
-                Comparer<Feature>.Create((left, right) =>
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return Compare(left, sort.Resource, right, sort.Resource, sort.OrderBy);
-                }))
-            .ToImmutableArray();
+        return [.. RequestedSort.OrderUntilCancelled(
+            features,
+            (left, right) => Compare(left, sort.Resource, right, sort.Resource, sort.OrderBy),
+            cancellationToken)];
     }
 
     public static int Compare(

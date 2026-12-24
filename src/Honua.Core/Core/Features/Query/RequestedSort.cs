@@ -42,6 +42,25 @@ public static class RequestedSort
             .ToArray();
     }
 
+    public static IReadOnlyList<TRow> OrderUntilCancelled<TRow>(
+        IEnumerable<TRow> rows, Comparison<TRow> comparison, CancellationToken cancellationToken)
+    {
+        var comparer = Comparer<TRow>.Create((left, right) =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return comparison(left, right);
+        });
+        try
+        {
+            return [.. rows.Order(comparer)];
+        }
+        catch (InvalidOperationException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The runtime's sort wraps what a comparer throws.
+            throw new OperationCanceledException(cancellationToken);
+        }
+    }
+
     private sealed class SortKeysComparer<TRow>(SortTerm<TRow>[] terms) : IComparer<object?[]>
     {
         public int Compare(object?[]? left, object?[]? right)

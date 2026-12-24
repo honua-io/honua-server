@@ -300,7 +300,7 @@ internal sealed partial class Wfs20Handler
 
         if (RequestedSort.ExceedsMaxTerms(sortBy))
         {
-            throw new ArgumentException(RequestedSort.TooManyTermsMessage("sortBy"));
+            throw new WfsQueryException("InvalidParameterValue", RequestedSort.TooManyTermsMessage("sortBy"), "sortBy");
         }
 
         var clauses = ImmutableArray.CreateBuilder<OrderByClause>();
