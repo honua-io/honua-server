@@ -16,13 +16,14 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Caching;
 
-internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDatabaseConnectionProvider, IDisposable
+internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDatabaseConnectionProvider, ILookupConnectionProvider, IDisposable
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly ILogger<CachingDatabaseConnectionProvider> _logger;
     private readonly ISchemaContext? _schemaContext;
     private readonly IActiveDbConnectionTracker? _activeDbConnectionTracker;
     private readonly QueryConcurrencyGate? _concurrencyGate;
+    private readonly GateQueuePlace? _queuePlace;
     private readonly ConnectionPoolMetrics? _connectionPoolMetrics;
     private int _acquiredSlots;
 
@@ -49,6 +50,7 @@ internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDataba
         _schemaContext = schemaContext;
         _activeDbConnectionTracker = activeDbConnectionTracker;
         _concurrencyGate = concurrencyGate;
+        _queuePlace = concurrencyGate is null ? null : new GateQueuePlace(concurrencyGate);
         _connectionPoolMetrics = connectionPoolMetrics;
 
         // Publish the admission ceiling as the pool size so ConnectionPoolMetrics can report a real
@@ -62,6 +64,13 @@ internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDataba
 
     public Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
         => OpenConnectionCoreAsync(_dataSource, null, applyPrimarySchema: true, cancellationToken);
+
+    public async Task<DbConnection> OpenLookupConnectionAsync(CancellationToken cancellationToken = default)
+    {
+        var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        _queuePlace?.Keep();
+        return connection;
+    }
 
     internal Task<DbConnection> OpenConnectionAsync(
         Func<(NpgsqlDataSource DataSource, IDisposable Acquisition)> acquireDataSource,
@@ -78,12 +87,12 @@ internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDataba
     {
         if (_concurrencyGate is not null)
         {
-            if (!await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false))
+            if (!await _queuePlace!.WaitAsync(cancellationToken).ConfigureAwait(false))
             {
                 _connectionPoolMetrics?.RecordConnectionTimeout();
-                ConnectionAcquisitionTimedOut(_logger, null);
+                QueryAdmissionTimedOut(_logger, _concurrencyGate.AcquisitionTimeoutSeconds);
                 throw new ServiceUnavailableException(
-                    "Connection acquisition timed out — server is under heavy load.",
+                    "Timed out waiting for a database query slot. All slots stayed busy.",
                     _concurrencyGate.AcquisitionTimeoutSeconds);
             }
 
@@ -262,6 +271,6 @@ internal sealed partial class CachingDatabaseConnectionProvider : IPrimaryDataba
     [LoggerMessage(3, LogLevel.Debug, "Started transaction with isolation level {IsolationLevel}")]
     private static partial void DatabaseTransactionStarted(ILogger logger, IsolationLevel isolationLevel);
 
-    [LoggerMessage(4, LogLevel.Warning, "Connection acquisition timed out — server is under heavy load")]
-    private static partial void ConnectionAcquisitionTimedOut(ILogger logger, Exception? exception);
+    [LoggerMessage(4, LogLevel.Warning, "No database query slot became free within {TimeoutSeconds} s (Limits:Connections:MaxConcurrentQueries); the request was refused before a connection was opened")]
+    private static partial void QueryAdmissionTimedOut(ILogger logger, int timeoutSeconds);
 }
