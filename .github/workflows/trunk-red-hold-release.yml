@@ -32,6 +32,7 @@ jobs:
     outputs:
       release: ${{ steps.verdict.outputs.release }}
       run_url: ${{ steps.verdict.outputs.run_url }}
+      run_attempt: ${{ steps.verdict.outputs.run_attempt }}
     steps:
       - name: Read the run's verdict once it settles
         id: verdict
@@ -54,6 +55,7 @@ jobs:
                 core.info(`${run.html_url} concluded ${run.conclusion}; ${fullTrunkRun ? 'checking the newest verdict' : 'holds stay'}.`);
                 core.setOutput('release', String(fullTrunkRun));
                 core.setOutput('run_url', run.html_url);
+                core.setOutput('run_attempt', String(run.run_attempt));
                 return;
               }
               await new Promise(resolve => setTimeout(resolve, 30000));
@@ -98,6 +100,8 @@ jobs:
         env:
           CLIENT_INTEROP_BLOCKS_TRUNK: ${{ vars.CLIENT_INTEROP_BLOCKS_TRUNK }}
           GREEN_RUN_URL: ${{ github.event.workflow_run.html_url || needs.dispatched-run.outputs.run_url }}
+          GREEN_RUN_ID: ${{ github.event.workflow_run.id || inputs.after_run }}
+          GREEN_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || needs.dispatched-run.outputs.run_attempt }}
         with:
           github-token: ${{ steps.bot.outputs.token }}
           script: |
@@ -134,7 +138,10 @@ jobs:
             }
             for (const [workflow_id, titles] of checks) {
               const newest = await newestFull(workflow_id, titles);
-              if (newest && newest.conclusion !== 'success') {
+              // The list can still show the attempt that just went green as running, which leaves the one before it.
+              const greenAttemptIsNewer = newest && String(newest.id) === process.env.GREEN_RUN_ID
+                && newest.run_attempt < Number(process.env.GREEN_RUN_ATTEMPT);
+              if (newest && newest.conclusion !== 'success' && !greenAttemptIsNewer) {
                 core.info(`Holds stay: ${newest.html_url} concluded ${newest.conclusion}.`);
                 return;
               }

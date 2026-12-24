@@ -9,7 +9,7 @@ const stepScript = name => workflow.split(`- name: ${name}\n`)[1].split('       
 const bridge = fs.readFileSync('.github/workflows/pull-request-event-bridge.yml', 'utf8');
 const script = stepScript('Enable auto-merge for the live pull request');
 const subjectScript = stepScript('Resolve the pull request behind the bridge event');
-const trunkScript = stepScript('Read the newest completed full CI run on trunk');
+const trunkScript = stepScript('Read the newest full CI verdict on trunk');
 const ready = () => ({
   id: 'PR_1', state: 'OPEN', isDraft: false, baseRefName: 'trunk', mergeStateStatus: 'BLOCKED',
   headRepository: { nameWithOwner: 'honua-io/honua-server' },
@@ -424,7 +424,7 @@ test('a dispatched run that is red, affected, off trunk or of another workflow l
   assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, path: '.github/workflows/pr-gate.yml' }), 'false');
 });
 
-async function releaseScriptRemoved(clientInteropBlocks, runsByWorkflow) {
+async function releaseScriptRemoved(clientInteropBlocks, runsByWorkflow, greenRun = { id: 41, run_attempt: 1 }) {
   const release = fs.readFileSync('.github/workflows/trunk-red-hold-release.yml', 'utf8');
   const releaseScript = release.split('          script: |\n').at(-1).replace(/^            /gm, '');
   const removed = [];
@@ -432,7 +432,10 @@ async function releaseScriptRemoved(clientInteropBlocks, runsByWorkflow) {
   await vm.runInNewContext(`(async () => {${releaseScript}})()`, {
     context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
     core: { info() {}, summary },
-    process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: clientInteropBlocks, GREEN_RUN_URL: 'https://runs/9' } },
+    process: { env: {
+      CLIENT_INTEROP_BLOCKS_TRUNK: clientInteropBlocks, GREEN_RUN_URL: 'https://runs/9',
+      GREEN_RUN_ID: String(greenRun.id), GREEN_RUN_ATTEMPT: String(greenRun.run_attempt),
+    } },
     github: {
       async paginate(method, request) {
         assert.equal(request.labels, 'trunk-red-hold');
@@ -469,4 +472,12 @@ test('a red full run that is run again holds pull requests until the new attempt
     assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [runAgain(99, 'CI full ', attempts), greenFullRun] }),
       verdict === 'success' ? RELEASED : [], attempts.join());
   }
+});
+test('the attempt that just went green releases holds while the run list still shows it as running', async () => {
+  const greenSecondAttempt = { id: 99, run_attempt: 2 };
+  const removedFor = (...runs) => releaseScriptRemoved('', { 'ci.yml': [...runs, greenFullRun] }, greenSecondAttempt);
+  const staleListing = runAgain(99, 'CI full ', ['failure', null]);
+  assert.deepEqual(await removedFor(staleListing), RELEASED);
+  assert.deepEqual(await removedFor(runAgain(99, 'CI full ', ['failure', 'success', 'failure'])), []);
+  assert.deepEqual(await removedFor(trunkRun(100, 'CI full ', 'failure'), staleListing), []);
 });
