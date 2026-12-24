@@ -134,7 +134,7 @@ internal static partial class FeatureServerEndpoints
 
             var result = await MetadataDocumentByteCache.GetOrBuildJsonAsync(
                 context,
-                CreateServiceMetadataCacheRequest(cacheInput).IndentedWhenRequested(context)).ConfigureAwait(false);
+                CreateServiceMetadataCacheRequest(cacheInput, context, cancellationToken).IndentedWhenRequested(context)).ConfigureAwait(false);
 
             FeatureServerLog.ServiceMetadataReturned(logger, service.Metadata.Name, cacheInput.Publications.Count);
             return result;
@@ -417,23 +417,33 @@ internal static partial class FeatureServerEndpoints
         };
     }
 
-    private static JsonMetadataCacheRequest<FeatureServerResponse> CreateServiceMetadataCacheRequest(
-        ServiceMetadataCacheKeyInput input) =>
+    internal static JsonMetadataCacheRequest<FeatureServerResponse> CreateServiceMetadataCacheRequest(
+        ServiceMetadataCacheKeyInput input,
+        HttpContext context,
+        CancellationToken cancellationToken) =>
         new()
         {
             CacheKey = FeatureServerMetadataCacheHelper.BuildServiceMetadataKey(input),
             TypeInfo = FeatureServerJsonContext.Default.FeatureServerResponse,
-            BuildAsync = () => Task.FromResult(MapServiceToResponseV2(
-                input.Service,
-                input.Publications,
-                new(input.Snapshot, input.WritableSources),
-                input.Limits,
-                supportsGeobufOutput: input.SupportsGeobufOutput,
-                supportsAttachmentUploads: input.SupportsAttachmentUploads,
-                branchVersioningEnabled: input.BranchVersioningEnabled,
-                versionManagementEnabled: input.VersionManagementEnabled,
-                offlineSyncEnabled: input.OfflineSyncEnabled,
-                versionManagementServerUrl: input.VersionManagementServerUrl))
+            BuildAsync = async () =>
+            {
+                var extent = await ResolveServiceExtentAsync(input, context, cancellationToken).ConfigureAwait(false);
+                return MapServiceToResponseV2(
+                    input.Service,
+                    input.Publications,
+                    new(input.Snapshot, input.WritableSources),
+                    input.Limits,
+                    supportsGeobufOutput: input.SupportsGeobufOutput,
+                    supportsAttachmentUploads: input.SupportsAttachmentUploads,
+                    branchVersioningEnabled: input.BranchVersioningEnabled,
+                    versionManagementEnabled: input.VersionManagementEnabled,
+                    offlineSyncEnabled: input.OfflineSyncEnabled,
+                    versionManagementServerUrl: input.VersionManagementServerUrl) with
+                {
+                    InitialExtent = extent,
+                    FullExtent = extent
+                };
+            }
         };
 
     private static JsonMetadataCacheRequest<LayerResponse> CreateLayerMetadataCacheRequest(LayerMetadataBuildArgs args) =>

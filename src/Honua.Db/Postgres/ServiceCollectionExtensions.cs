@@ -561,7 +561,10 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>(),
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(),
                 serviceProvider.GetService<ISchemaContext>(),
-                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
+                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>())
+            {
+                ServingRules = serviceProvider.GetServices<ILayerServingRule>()
+            });
         services.AddScoped<ILayerPublishingService>(static serviceProvider =>
             serviceProvider.GetRequiredService<PostgreSqlLayerPublishingService>());
         services.AddScoped<ILayerStatusWriter>(static serviceProvider =>

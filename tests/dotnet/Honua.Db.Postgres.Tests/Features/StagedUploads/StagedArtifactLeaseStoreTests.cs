@@ -127,7 +127,7 @@ public sealed class StagedArtifactLeaseStoreTests(PostgresFixture fixture) : IAs
     private async Task<StagedUploadSessionKey> BeginAsync(string idempotencyKey)
     {
         var request = StagedUploadSchema.Request("abcd"u8.ToArray()) with { IdempotencyKey = idempotencyKey };
-        var beginning = await _schema.NewSessionStore().BeginAsync(request, new StagedUploadTerms(4, TimeSpan.FromHours(1)));
+        var beginning = await _schema.NewSessionStore().BeginAsync(request, new StagedUploadTerms(4, TimeSpan.FromHours(1), StagedUploadSchema.AmpleLimits));
         return new StagedUploadSessionKey(request.OwnerId, beginning.Session.SessionId);
     }
 

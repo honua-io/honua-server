@@ -335,6 +335,122 @@ public class NetworkDatasetAdminEndpointsTests
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/network-datasets")]
+    public async Task Register_GeographicTables_AddsOneGeographyIndexToEach()
+    {
+        var network = await CreateNetworkTablesAsync(srid: 4326);
+
+        await RegisterAsync(network);
+        await RegisterAsync(network);
+
+        Assert.Equal(1, await CountGeographyIndexesAsync(network.EdgeTable));
+        Assert.Equal(1, await CountGeographyIndexesAsync(network.VertexTable));
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/network-datasets")]
+    public async Task Register_ProjectedTables_SucceedsWithoutGeographyIndexes()
+    {
+        var network = await CreateNetworkTablesAsync(srid: 3857);
+
+        await RegisterAsync(network);
+
+        Assert.Equal(0, await CountGeographyIndexesAsync(network.EdgeTable));
+        Assert.Equal(0, await CountGeographyIndexesAsync(network.VertexTable));
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/network-datasets")]
+    public async Task Register_LargeTable_SucceedsAndLeavesItUnindexed()
+    {
+        var network = await CreateNetworkTablesAsync(srid: 4326);
+        await ExecuteSqlAsync($"""
+            ALTER TABLE {network.EdgeTable} ADD COLUMN filler char(1500) DEFAULT '', ALTER COLUMN filler SET STORAGE PLAIN, SET (fillfactor = 10);
+            INSERT INTO {network.EdgeTable} (gid) SELECT generate_series(1, 17000);
+            """);
+
+        await RegisterAsync(network);
+
+        Assert.Equal(0, await CountGeographyIndexesAsync(network.EdgeTable));
+        Assert.Equal(1, await CountGeographyIndexesAsync(network.VertexTable));
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/network-datasets/{id}")]
+    public async Task Update_ToOtherTables_AddsGeographyIndexes()
+    {
+        var id = NewId("updidx");
+        (await _client.PostAsJsonAsync("/api/v1/admin/network-datasets", BuildValidRequest(id), _jsonOptions)).EnsureSuccessStatusCode();
+        var network = await CreateNetworkTablesAsync(srid: 4326);
+
+        var update = new UpdateNetworkDatasetRequest { EdgeTable = network.EdgeTable, VertexTable = network.VertexTable };
+        (await _client.PutAsJsonAsync($"/api/v1/admin/network-datasets/{id}", update, _jsonOptions)).EnsureSuccessStatusCode();
+
+        Assert.Equal(1, await CountGeographyIndexesAsync(network.EdgeTable));
+        Assert.Equal(1, await CountGeographyIndexesAsync(network.VertexTable));
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/network-datasets")]
+    public async Task IndexMigration_DatasetsAlreadyRegistered_AddsGeographyIndexesAndSkipsMissingTables()
+    {
+        var network = await CreateNetworkTablesAsync(srid: 4326);
+        await ExecuteSqlAsync($"""
+            INSERT INTO honua.network_datasets (id, name, edge_table, vertex_table)
+            VALUES ('{NewId("migidx")}', 'indexed by migration', '{network.EdgeTable}', '{network.VertexTable}'),
+                   ('{NewId("migmiss")}', 'tables not loaded', 'public.absent_edges', 'public.absent_vertices');
+            """);
+
+        await using var resource = typeof(Program).Assembly.GetManifestResourceStream(
+            "Honua.Server.Migrations.295_IndexRegisteredNetworkGeography.sql")!;
+        using var reader = new StreamReader(resource);
+        await ExecuteSqlAsync(await reader.ReadToEndAsync());
+
+        Assert.Equal(1, await CountGeographyIndexesAsync(network.EdgeTable));
+        Assert.Equal(1, await CountGeographyIndexesAsync(network.VertexTable));
+    }
+
+    private async Task<(string EdgeTable, string VertexTable)> CreateNetworkTablesAsync(int srid)
+    {
+        var prefix = $"public.net_{Guid.NewGuid():N}"[..24];
+        var network = (EdgeTable: prefix + "_edges", VertexTable: prefix + "_vertices");
+        await ExecuteSqlAsync($"""
+            CREATE TABLE {network.EdgeTable} (gid bigint PRIMARY KEY, source bigint, target bigint, the_geom geometry(LineString, {srid}));
+            CREATE TABLE {network.VertexTable} (id bigint PRIMARY KEY, the_geom geometry(Point, {srid}));
+            """);
+        return network;
+    }
+
+    private async Task RegisterAsync((string EdgeTable, string VertexTable) network)
+    {
+        var request = BuildValidRequest(NewId("idx"));
+        request.EdgeTable = network.EdgeTable;
+        request.VertexTable = network.VertexTable;
+        var response = await _client.PostAsJsonAsync("/api/v1/admin/network-datasets", request, _jsonOptions);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    private async Task ExecuteSqlAsync(string sql)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<long> CountGeographyIndexesAsync(string table)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*) FROM pg_indexes
+            WHERE schemaname || '.' || tablename = @table AND indexdef LIKE '%gist%geography%';
+            """;
+        command.Parameters.AddWithValue("table", table);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    [IntegrationTest]
     [Endpoint("PUT /api/v1/admin/network-datasets/{id}")]
     public async Task Update_UnsafeVertexTable_Returns400()
     {

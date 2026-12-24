@@ -10,6 +10,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -77,7 +78,7 @@ internal static class AnalyticsFeatureQueryFactory
         FilterExpression? whereExpression = null;
         if (!string.IsNullOrWhiteSpace(where))
         {
-            var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, where);
+            var parseResult = GeoServicesWhereClause.Parse(filterService, resource, where);
             if (!parseResult.IsSuccess)
             {
                 return LayerSelectionTranslation.Failure(

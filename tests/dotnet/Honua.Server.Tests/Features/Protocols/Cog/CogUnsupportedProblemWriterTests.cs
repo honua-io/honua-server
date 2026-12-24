@@ -53,7 +53,7 @@ public sealed class CogUnsupportedProblemWriterTests
             },
         ]);
         var writer = new CogUnsupportedProblemWriter(new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(workloads)));
-        return WriteAsync(writer, CogSupportMatrix.EvaluateTileMatrixSet("WorldCRS84Quad"));
+        return WriteAsync(writer, CogSupportMatrix.RenderParametersOnWarpedTile);
     }
 
     private static async Task<JsonDocument> WriteAsync(CogUnsupportedProblemWriter writer, CogSupportEvaluation evaluation)

@@ -191,6 +191,8 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
                 $"&LAYER={RasterWmtsLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
             response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
             (await response.Content.ReadAsByteArrayAsync()).Should().Equal(cogPng);
+
+            await AssertCogTileInWorldCrs84QuadAsync(fixture.Client, cogResolver, cogPng);
         }
         finally
         {
@@ -198,10 +200,38 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
         }
     }
 
+    // protects=WMTS asks for the COG tile of the requested matrix set and reports a refused one; fails_when=the grid tile is
+    // blank, uses Web Mercator indices or hides the refusal; no_claim=pixels of a reprojected tile.
+    private static async Task AssertCogTileInWorldCrs84QuadAsync(HttpClient client, ICogTileResolver cogResolver, byte[] cogPng)
+    {
+        const string url = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0"
+            + $"&LAYER={RasterWmtsLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WorldCRS84Quad&TILEMATRIX=0&TILEROW=0&TILECOL=";
+        var gridTile = new CogLayerTileRequest
+        {
+            LayerId = CogOnlyRasterStorageLayerId,
+            TileMatrixSetId = "WorldCRS84Quad",
+            Level = 0,
+            Row = 0,
+            Col = 0,
+            Format = RasterFormat.PNG,
+        };
+        cogResolver.GetTileForLayerAsync(gridTile, Arg.Any<CancellationToken>())
+            .Returns(new CogTileLookup(new RasterResult { Data = cogPng, ContentType = "image/png", Width = 256, Height = 256 }, false));
+        cogResolver.GetTileForLayerAsync(gridTile with { Col = 1 }, Arg.Any<CancellationToken>())
+            .Returns(new CogTileLookup(null, false) { Failure = new CogTileFailure(CogTileFailureReason.BudgetExceeded, "Build overviews.") });
+
+        (await client.GetByteArrayAsync(url + "0")).Should().Equal(cogPng);
+        using var refused = await client.GetAsync(url + "1");
+        refused.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("Build overviews.");
+    }
+
     private static ICogTileResolver CreateCogResolverStub(byte[] cogPng)
     {
         var cogResolver = Substitute.For<ICogTileResolver>();
-        cogResolver.GetTileForLayerAsync(CogOnlyRasterStorageLayerId, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>())
+        cogResolver.GetTileForLayerAsync(
+                new CogLayerTileRequest { LayerId = CogOnlyRasterStorageLayerId, Level = 0, Row = 0, Col = 0, Format = RasterFormat.PNG },
+                Arg.Any<CancellationToken>())
             .Returns(new CogTileLookup(
                 new RasterResult { Data = cogPng, ContentType = "image/png", Width = 256, Height = 256, Srid = 3857 },
                 EditionGateHit: false));

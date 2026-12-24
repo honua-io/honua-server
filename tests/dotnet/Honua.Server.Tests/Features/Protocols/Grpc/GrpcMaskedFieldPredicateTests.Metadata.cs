@@ -106,7 +106,7 @@ public sealed partial class GrpcMaskedFieldPredicateTests
     public async Task DescribeLayer_MaskedPrimaryKeyDoesNotLeakThroughFieldReferences()
     {
         _fieldMaskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(ImmutableArray.Create("OBJECTID", MaskedField));
+            .Returns(ImmutableArray.Create("OBJECTID", MaskedField, MaskedFlag));
         using var context = CreateCallContext();
         var response = await _sut.DescribeLayer(new Proto.DescribeLayerRequest
         {

@@ -4,10 +4,11 @@
     previous-image-compat.py applies --base-ref HEAD^1
     previous-image-compat.py run --base-ref HEAD^1 --candidate-dll <Honua.Server.dll> --output <dir>
 
-`run` migrates an empty PostGIS with the candidate build, starts the previous image on that
+`run` migrates an empty PostGIS with the previous image, loads the seed of the commit that image was
+built from, and migrates again with the candidate build. It then starts the previous image on that
 database, and reads and writes a seeded layer through it. The previous image is the newest entry of
 eng/schema/released-schemas.v1.json, or `nightly-aot` (the newest trunk commit whose full CI run
-passed) while that list is empty. Only a completed read, write and read-back exits 0; the verdict
+passed) while no upgradable release is published. A published release that the list lacks fails the run. Only a completed read, write and read-back exits 0; the verdict
 and its evidence are in <dir>/receipt.json. Needs Docker, git and the .NET runtime.
 """
 
@@ -32,6 +33,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 RECEIPT_SCHEMA = "honua.previous-image-compatibility/v1"
 NIGHTLY_IMAGE = "ghcr.io/honua-io/honua-server:nightly-aot"
 RELEASED_SCHEMAS = "eng/schema/released-schemas.v1.json"
+PUBLISHED_RELEASES = "https://api.github.com/repos/honua-io/honua-release/releases?per_page=100"
+RELEASE_NAME = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?(?:-rc\.(\d+))?")
 POSTGIS_IMAGE = "postgis/postgis:18-3.6"
 SEED_SQL = "tests/seed/base-schema.sql"
 SEEDED_LAYER = "rest/services/test_service/FeatureServer/0"
@@ -45,7 +48,6 @@ APPLIES_TO = (
     "src/Honua.Core/Core/Features/Infrastructure/Migrations/*",
     "src/Honua.Db/Postgres/Features/Infrastructure/Migrations/*",
     RELEASED_SCHEMAS,
-    SEED_SQL,
     "scripts/ci/previous-image-compat*",
 )
 
@@ -69,6 +71,32 @@ def previous_reference(released):
         return {"source": "nightly", "image": NIGHTLY_IMAGE, "revision": None}
     newest = releases[-1]
     return {"source": newest["release"], "image": newest["serverImage"], "revision": newest["serverRevision"]}
+
+
+def release_order(name):
+    """Order release names, a release candidate before its final release; None for any other tag."""
+    version = RELEASE_NAME.fullmatch(name)
+    if version is None:
+        return None
+    year, feature, patch, candidate = version.groups()
+    return int(year), int(feature), int(patch or 0), int(candidate) if candidate else float("inf")
+
+
+def published_releases():
+    headers = {"Accept": "application/vnd.github+json"}
+    if os.environ.get("GHCR_TOKEN"):
+        headers["Authorization"] = f"Bearer {os.environ['GHCR_TOKEN']}"
+    with urllib.request.urlopen(urllib.request.Request(PUBLISHED_RELEASES, headers=headers), timeout=30) as reply:
+        return [release["tag_name"] for release in json.load(reply) if not release["draft"]]
+
+
+def require_every_upgradable_release_listed(released, published):
+    floor = release_order(released["upgradeFloor"]["release"])
+    listed = {release["release"] for release in released["releases"]}
+    unlisted = sorted(name for name in published
+                      if name not in listed and (order := release_order(name)) is not None and order >= floor)
+    if unlisted:
+        raise Incompatible(f"published but missing from {RELEASED_SCHEMAS}: {', '.join(unlisted)}")
 
 
 def judge(evidence):
@@ -106,6 +134,11 @@ def docker(*arguments, **options):
 
 def git(*arguments):
     return run(["git", *arguments], cwd=REPO_ROOT, timeout=300).stdout.strip()
+
+
+def file_at(revision, path):
+    git("fetch", "--quiet", "--depth=1", "origin", revision)
+    return run(["git", "show", f"{revision}:{path}"], cwd=REPO_ROOT).stdout
 
 
 def changed_paths(base_ref, *filters):
@@ -255,6 +288,7 @@ def gather_evidence(arguments, receipt):
     database_port, server_port = free_port(), free_port()
     receipt["added_migrations"] = added_migrations(arguments.base_ref)
     released = json.loads((REPO_ROOT / RELEASED_SCHEMAS).read_text(encoding="utf-8"))
+    require_every_upgradable_release_listed(released, published_releases())
     receipt["previous"] = pull_previous(previous_reference(released))
     try:
         docker("network", "create", network)
@@ -265,7 +299,7 @@ def gather_evidence(arguments, receipt):
         )
         if previous_migration.returncode:
             raise Incompatible(f"the previous image migration run exited {previous_migration.returncode}; see previous-migrate.log")
-        psql(database, (REPO_ROOT / SEED_SQL).read_text(encoding="utf-8"), timeout=600)
+        psql(database, file_at(receipt["previous"]["revision"], SEED_SQL), timeout=600)
         migrate_with_candidate(arguments.candidate_dll.resolve(), database_port, arguments.output)
         receipt["journal"] = journal_of(database)
         start_previous(server, network, database, server_port, receipt["previous"]["image"])

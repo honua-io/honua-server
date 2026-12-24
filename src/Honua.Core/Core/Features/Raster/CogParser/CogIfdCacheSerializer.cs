@@ -9,7 +9,7 @@ namespace Honua.Core.Features.Raster.CogParser;
 
 public sealed record CogPersistedIfdCache
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     public int Version { get; init; } = CurrentVersion;
 
@@ -37,6 +37,14 @@ public sealed record CogPersistedOverviewLevel
     public byte[]? JpegTables { get; init; }
 
     public int Predictor { get; init; }
+
+    public int TileWidth { get; init; }
+
+    public int TileHeight { get; init; }
+
+    public string? Compression { get; init; }
+
+    public CogLevelMask? Mask { get; init; }
 }
 
 public static class CogIfdCacheSerializer
@@ -60,7 +68,11 @@ public static class CogIfdCacheSerializer
                 TileOffsets = level.TileOffsets,
                 TileByteCounts = level.TileByteCounts,
                 JpegTables = level.JpegTables,
-                Predictor = level.Predictor
+                Predictor = level.Predictor,
+                TileWidth = level.TileWidth,
+                TileHeight = level.TileHeight,
+                Compression = level.Compression,
+                Mask = level.Mask
             };
         }
 
@@ -109,7 +121,13 @@ public static class CogIfdCacheSerializer
                 persisted.TileOffsets,
                 persisted.TileByteCounts,
                 persisted.JpegTables,
-                persisted.Predictor);
+                persisted.Predictor)
+            {
+                TileWidth = persisted.TileWidth,
+                TileHeight = persisted.TileHeight,
+                Compression = persisted.Compression,
+                Mask = persisted.Mask,
+            };
         }
 
         return levels;

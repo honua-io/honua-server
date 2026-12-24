@@ -5,7 +5,8 @@ namespace Honua.Core.Features.Observability.Abstractions;
 
 public sealed record OpsHeartbeatHealthMetrics
 {
-    public required bool ReadinessHealthy { get; init; }
+    // Null when a task that is not ready reports while another task is ready.
+    public bool? ReadinessHealthy { get; init; }
 
     public bool? MigrationFailed { get; init; }
 

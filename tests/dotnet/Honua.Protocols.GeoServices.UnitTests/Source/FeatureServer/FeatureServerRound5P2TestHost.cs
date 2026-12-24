@@ -62,7 +62,7 @@ internal static class FeatureServerRound5P2TestHost
     public static DefaultHttpContext BuildHttpContext(
         IFeatureReader reader,
         HonuaEdition edition = HonuaEdition.Community,
-        int maxH3CellsPerQuery = 1000)
+        QueryLimits? limits = null)
     {
         var snapshot = BuildSnapshot();
         var services = BuildServiceProvider(new TestHostOptions
@@ -70,7 +70,7 @@ internal static class FeatureServerRound5P2TestHost
             Snapshot = snapshot,
             Reader = reader,
             Edition = edition,
-            MaxH3CellsPerQuery = maxH3CellsPerQuery
+            Limits = limits ?? new QueryLimits { MaxH3CellsPerQuery = 1000 }
         });
         var context = new DefaultHttpContext
         {
@@ -86,7 +86,7 @@ internal static class FeatureServerRound5P2TestHost
         public required MetadataV2GraphSnapshot Snapshot { get; init; }
         public required IFeatureReader Reader { get; init; }
         public required HonuaEdition Edition { get; init; }
-        public required int MaxH3CellsPerQuery { get; init; }
+        public required QueryLimits Limits { get; init; }
     }
 
     private static MetadataV2GraphSnapshot BuildSnapshot()
@@ -125,7 +125,7 @@ internal static class FeatureServerRound5P2TestHost
         services.AddSingleton(options.Reader);
         services.AddSingleton(Options.Create(new LimitsOptions
         {
-            Query = new QueryLimits { MaxH3CellsPerQuery = options.MaxH3CellsPerQuery }
+            Query = options.Limits
         }));
         return services.BuildServiceProvider();
     }

@@ -63,8 +63,9 @@ internal sealed partial class PostgreSqlLayerPublishingService : ILayerStatusWri
                 $"Layer status metadata v2 graph is invalid: {string.Join("; ", validation.Errors)}");
         }
 
-        return await PersistMetadataV2MutationAsync(
-                new MetadataV2GraphChange(graph, updated, expectedEtag), sharedMetadataTransaction, cancellationToken)
+        var graphChange = new MetadataV2GraphChange(graph, updated, expectedEtag);
+        RequireServable(graphChange);
+        return await PersistMetadataV2MutationAsync(graphChange, sharedMetadataTransaction, cancellationToken)
             .ConfigureAwait(false);
     }
 

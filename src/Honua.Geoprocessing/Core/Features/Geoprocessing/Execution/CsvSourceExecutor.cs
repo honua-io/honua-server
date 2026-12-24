@@ -3,7 +3,6 @@
 
 using System.Collections.Frozen;
 using System.Globalization;
-using System.Text;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -64,6 +63,10 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         try
         {
             parsed = ParseCsv(parsedInputs!, cancellationToken);
+        }
+        catch (TransformInputException ex)
+        {
+            return JobExecutionResult.InvalidInput($"Invalid {HandledProcessId} inputs: {ex.PublicMessage}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -279,101 +282,6 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         }
 
         return geometry;
-    }
-
-    private sealed class CsvRecordParser(string body, char delimiter)
-    {
-        private readonly List<string> _fields = [];
-        private readonly StringBuilder _current = new();
-        private bool _inQuotes;
-        private bool _recordHasField;
-        private int _index;
-
-        public List<string>? ReadNext(CancellationToken cancellationToken)
-        {
-            while (_index < body.Length)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var completed = _inQuotes ? StepQuoted() : StepUnquoted();
-                if (completed is not null)
-                {
-                    return completed;
-                }
-            }
-
-            return FlushPending();
-        }
-
-        private List<string>? StepQuoted()
-        {
-            var c = body[_index++];
-            if (c != '"')
-            {
-                _current.Append(c);
-                return null;
-            }
-
-            if (_index < body.Length && body[_index] == '"')
-            {
-                _current.Append('"');
-                _index++;
-            }
-            else
-            {
-                _inQuotes = false;
-            }
-
-            return null;
-        }
-
-        private List<string>? StepUnquoted()
-        {
-            var c = body[_index++];
-            if (c == '"')
-            {
-                _inQuotes = true;
-                _recordHasField = true;
-                return null;
-            }
-
-            if (c == delimiter)
-            {
-                _fields.Add(_current.ToString());
-                _current.Clear();
-                _recordHasField = true;
-                return null;
-            }
-
-            if (c is not ('\r' or '\n'))
-            {
-                _current.Append(c);
-                return null;
-            }
-
-            if (c == '\r' && _index < body.Length && body[_index] == '\n')
-            {
-                _index++;
-            }
-
-            return FlushPending();
-        }
-
-        private List<string>? FlushPending()
-        {
-            if (!_recordHasField && _current.Length == 0)
-            {
-                return null;
-            }
-
-            _fields.Add(_current.ToString());
-            _current.Clear();
-            var result = _fields.Count > 1 || !string.IsNullOrWhiteSpace(_fields[0])
-                ? new List<string>(_fields)
-                : null;
-            _fields.Clear();
-            _recordHasField = false;
-            return result;
-        }
     }
 
     private static IEnumerable<List<string>> ReadRecords(

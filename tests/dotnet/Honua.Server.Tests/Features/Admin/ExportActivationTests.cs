@@ -141,6 +141,67 @@ public sealed class ExportActivationTests
         (await store.BeginOperationAsync("op-1", retryRun, CancellationToken.None)).Should().BeNull();
     }
 
+    [UnitTest]
+    public async Task BeginOperation_FirstAttemptKilledBeforeStoringItsVersion_LetsTheRetryReserve()
+        => await AssertRetryReservesAfterKilledAttemptAsync(
+            ExportStore.Create(CreateConditionalStorage(), new CloudStorageOptions(), "test"));
+
+    [UnitTest]
+    public async Task BeginOperation_AttemptKilledWhileAnotherVersionIsCurrent_LetsTheRetryReserve()
+    {
+        var store = ExportStore.Create(CreateConditionalStorage(), new CloudStorageOptions(), "test");
+        await store.SwitchPointerAsync(
+            new ExportPointer("test", "v0", "v0/collection.json", DateTimeOffset.UtcNow), expectedETag: null, CancellationToken.None);
+
+        await AssertRetryReservesAfterKilledAttemptAsync(store);
+    }
+
+    private static async Task AssertRetryReservesAfterKilledAttemptAsync(ExportStore store)
+    {
+        var killed = new ExportVersionRun("test", "v1", "cap-1", DateTimeOffset.UtcNow);
+        var retry = new ExportVersionRun("test", "v2", "cap-2", DateTimeOffset.UtcNow.AddMinutes(2));
+
+        (await store.BeginOperationAsync("op-1", killed, CancellationToken.None)).Should().BeNull();
+
+        (await store.BeginOperationAsync("op-1", retry, CancellationToken.None)).Should().BeNull();
+        (await store.BeginOperationAsync("op-1", killed with { Version = "v3" }, CancellationToken.None))!
+            .Version.Should().Be("v2", "the retry now holds the reservation");
+    }
+
+    [UnitTheory]
+    [InlineData("recent attempt")]
+    [InlineData("stored version")]
+    [InlineData("current version")]
+    public async Task BeginOperation_PreviousAttemptMayHaveActivatedOrStillRun_KeepsItsReservation(string evidence)
+    {
+        var storage = CreateConditionalStorage();
+        var store = ExportStore.Create(storage, new CloudStorageOptions(), "test");
+        var previous = new ExportVersionRun("test", "v1", "cap-1", DateTimeOffset.UtcNow);
+        await store.BeginOperationAsync("op-1", previous, CancellationToken.None);
+        var stored = evidence switch
+        {
+            "stored version" => store.VersionKey("v1", ExportCollectionDocument.FileName),
+            "current version" => store.PointerKey,
+            _ => null
+        };
+        if (stored is not null)
+        {
+            using var content = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(
+                new ExportPointer("test", "v1", "v1/collection.json", DateTimeOffset.UtcNow),
+                ExportVersionJsonContext.Default.ExportPointer));
+            await storage.UploadIfMatchAsync(
+                new FileUploadRequest { Content = content, FileName = "stored.json", ContentType = "application/json", ObjectKeyOverride = stored },
+                null, CancellationToken.None);
+        }
+
+        var reserved = await store.BeginOperationAsync(
+            "op-1",
+            new ExportVersionRun("test", "v2", "cap-2", DateTimeOffset.UtcNow.AddMinutes(evidence == "recent attempt" ? 0 : 2)),
+            CancellationToken.None);
+
+        reserved!.Version.Should().Be("v1");
+    }
+
     private static ICloudFileStorage CreateConditionalStorage() => new ConditionalObjectStore().Storage;
 
     private sealed class ConditionalObjectStore
@@ -161,6 +222,8 @@ public sealed class ExportActivationTests
                     _objects.TryGetValue(call.ArgAt<string>(0), out var bytes) ? new MemoryStream(bytes) : null));
             Storage.GetMetadataAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(call => Task.FromResult(DescribeObject(call.ArgAt<string>(0))));
+            Storage.ExistsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(call => Task.FromResult(_objects.ContainsKey(call.ArgAt<string>(0))));
             Storage.DeleteIfMatchAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
                 .Returns(call => DeleteIfMatch(call.ArgAt<string>(0), call.ArgAt<string>(1)));
         }

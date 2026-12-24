@@ -10,7 +10,7 @@ using Honua.TestKit.Constants;
 
 namespace Honua.Server.Tests.Features.StagedUploads;
 
-// GC.GetTotalMemory covers the whole process, so this runs alone.
+// The managed heap belongs to the whole process, so this runs alone.
 [CollectionDefinition(nameof(StagedUploadMemoryTests), DisableParallelization = true)]
 public sealed class StagedUploadMemoryIsolation;
 
@@ -46,26 +46,42 @@ public sealed class StagedUploadMemoryTests : IAsyncLifetime
             Guid.NewGuid().ToString("N"));
         var id = (await UploadSessionClient.ReadSessionAsync(created)).SessionId;
         var partDigest = Digest(parts: 1);
-        var baseline = GC.GetTotalMemory(forceFullCollection: true);
+        var baseline = LiveBytes();
         long peak = 0;
 
         for (var number = 1; number <= PartCount; number++)
         {
-            using var response = await client.PutPartAsync(id, number, new SyntheticPart(), partDigest);
-            await UploadSessionClient.ShouldSucceedAsync(response);
-            peak = Math.Max(peak, GC.GetTotalMemory(forceFullCollection: false) - baseline);
+            var upload = client.PutPartAsync(id, number, new SyntheticPart(), partDigest);
+            peak = Math.Max(peak, await PeakLiveBytesAsync(upload) - baseline);
+            await UploadSessionClient.ShouldSucceedAsync(await upload);
         }
 
         var completion = client.CompleteSessionAsync(id);
-        while (!completion.IsCompleted)
-        {
-            peak = Math.Max(peak, GC.GetTotalMemory(forceFullCollection: false) - baseline);
-            await Task.Delay(50);
-        }
+        peak = Math.Max(peak, await PeakLiveBytesAsync(completion) - baseline);
 
         (await completion).SizeBytes.Should().Be((long)PartBytes * PartCount);
-        (GC.GetTotalMemory(forceFullCollection: true) - baseline).Should().BeLessThan(MaxRetainedBytes);
-        peak.Should().BeLessThan((long)PartBytes * PartCount / 4, "the file is streamed, never held");
+        peak.Should().BeLessThan(MaxRetainedBytes, "the file is streamed, never held");
+        (LiveBytes() - baseline).Should().BeLessThan(MaxRetainedBytes);
+    }
+
+    // Measured while the request runs, so content held only for its own request counts too.
+    private static async Task<long> PeakLiveBytesAsync(Task request)
+    {
+        var peak = LiveBytes();
+        while (!request.IsCompleted)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(5));
+            peak = Math.Max(peak, LiveBytes());
+        }
+
+        return peak;
+    }
+
+    // Uncollected garbage depends on how many processors the machine has, so only what is still in use counts.
+    private static long LiveBytes()
+    {
+        GC.Collect();
+        return GC.GetTotalMemory(forceFullCollection: false);
     }
 
     private static byte[] Digest(int parts)

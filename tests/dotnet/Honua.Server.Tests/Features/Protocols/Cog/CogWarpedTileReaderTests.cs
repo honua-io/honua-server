@@ -4,7 +4,9 @@
 using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Warp;
 using Honua.Core.Features.Rasters.Warp;
 using Honua.Core.Features.Tiles;
 using Honua.Server.Features.Protocols.Cog;
@@ -21,7 +23,7 @@ public sealed partial class CogWarpedTileReaderTests
     [UnitTest]
     public async Task BuildGridAsync_IdentityAnd4326To3857_ShortCircuitsAndCaches()
     {
-        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 });
         var transformer = new CogControlGridTransformer(transformService: null, cache);
         var request = new CogControlGridRequest
         {
@@ -31,8 +33,11 @@ public sealed partial class CogWarpedTileReaderTests
             TileCol = 0,
             OutputSize = 256,
             Bounds = TileMath.GetTileBounds(0, 0, 1),
+            OutputPixelSizeX = 78_271.5,
+            OutputPixelSizeY = 78_271.5,
             OutputSrid = 3857,
             SourceSrid = 4326,
+            SourceExtent = new RasterExtent { XMin = -180, YMin = -90, XMax = 180, YMax = 90 },
             SourcePixelSizeX = 0.703125,
             SourcePixelSizeY = 0.703125,
         };
@@ -40,9 +45,9 @@ public sealed partial class CogWarpedTileReaderTests
         var first = await transformer.BuildGridAsync(request, CancellationToken.None);
         var second = await transformer.BuildGridAsync(request, CancellationToken.None);
 
-        first.Should().NotBeNull();
+        first.Grid.Should().NotBeNull();
         second.Should().BeSameAs(first);
-        var center = first!.Sample(0.5 * (request.Bounds.XMin + request.Bounds.XMax), 0.5 * (request.Bounds.YMin + request.Bounds.YMax));
+        var center = first.Grid!.Sample(0.5 * (request.Bounds.XMin + request.Bounds.XMax), 0.5 * (request.Bounds.YMin + request.Bounds.YMax));
         center.X.Should().BeInRange(-180.0, 180.0);
         center.Y.Should().BeInRange(-85.1, 85.1);
     }
@@ -52,12 +57,13 @@ public sealed partial class CogWarpedTileReaderTests
     {
         var tile = Enumerable.Repeat((byte)180, 256 * 256).ToArray();
         var registration = NewGeographicRegistration(tile);
-        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 });
         var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
         var reader = new CogWarpedTileReader(
             [new InMemoryRangeReader(tile)],
             registry,
-            new CogControlGridTransformer(transformService: null, cache));
+            new CogControlGridTransformer(transformService: null, cache),
+            Options.Create(new RasterDynamicTilingOptions()));
         var request = new RasterWindowRequest
         {
             Target = new RasterWindowTileTarget { TileMatrixSetId = "WebMercatorQuad", TileMatrix = 0, TileRow = 0, TileCol = 0 },
@@ -65,7 +71,7 @@ public sealed partial class CogWarpedTileReaderTests
             Resampling = RasterResampling.Nearest,
         };
 
-        var block = await reader.ReadTileAsync(registration, request, CancellationToken.None);
+        var block = await ReadBlockAsync(reader, registration, request);
 
         block.Should().NotBeNull();
         block!.Width.Should().Be(256);
@@ -73,9 +79,8 @@ public sealed partial class CogWarpedTileReaderTests
         block.Bands.Should().ContainSingle();
         block.Mask.Should().Contain(255);
         block.Bands[0][0].Should().Be(180);
-        var png = CogWarpedTileReader.EncodeBlockPng(block);
-        png.Should().NotBeNull();
-        png!.AsSpan(0, 4).ToArray().Should().Equal(0x89, 0x50, 0x4E, 0x47);
+        var png = EncodePng(block, registration.Metadata!);
+        png.AsSpan(0, 4).ToArray().Should().Equal(0x89, 0x50, 0x4E, 0x47);
     }
 
     [UnitTest]
@@ -87,12 +92,13 @@ public sealed partial class CogWarpedTileReaderTests
         {
             Metadata = baseReg.Metadata! with { Extent = new RasterExtent { XMin = 10, YMin = 10, XMax = 20, YMax = 20 } },
         };
-        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 });
         var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
         var reader = new CogWarpedTileReader(
             [new InMemoryRangeReader(tile)],
             registry,
-            new CogControlGridTransformer(transformService: null, cache));
+            new CogControlGridTransformer(transformService: null, cache),
+            Options.Create(new RasterDynamicTilingOptions()));
         var request = new RasterWindowRequest
         {
             Target = new RasterWindowTileTarget { TileMatrixSetId = "WebMercatorQuad", TileMatrix = 2, TileRow = 0, TileCol = 0 },
@@ -100,28 +106,29 @@ public sealed partial class CogWarpedTileReaderTests
             Resampling = RasterResampling.Nearest,
         };
 
-        var block = await reader.ReadTileAsync(registration, request, CancellationToken.None);
+        var block = await ReadBlockAsync(reader, registration, request);
         block.Should().BeNull();
     }
 
     // Protects source-tile budget enforcement without leaking storage details.
-    // Fails when a tile without overviews returns null instead of BudgetExceededMessage.
+    // Fails when a tile without overviews returns null instead of a budget failure.
     // Does not cover full HTTP route middleware or MinIO integration.
     [UnitTest]
-    public async Task ReadAdmittedTileAsync_ExceedingMaxSourceTiles_ReturnsBudgetExceededWithoutStorageDetails()
+    public async Task ReadTileAsync_ExceedingMaxSourceTiles_ReturnsBudgetExceededWithoutStorageDetails()
     {
         var (registration, data) = NewTiledRegistration(new TiledFixtureSpec { TilesPerAxis = 5, GapBytes = 0, Bucket = "secret-bucket-name", Key = "private/path/no-overview.tif" });
-        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 });
         var reader = CreateWarpedReader(new InMemoryRangeReader(data), cache);
 
-        var outcome = await reader.ReadAdmittedTileAsync(
-            new WarpedTileReadRequest { Registration = registration, Request = WebMercatorZ0Request() },
+        var outcome = await reader.ReadTileAsync(
+            new WarpedTileReadRequest { Registration = registration, Window = WebMercatorZ0Request() },
             CancellationToken.None);
 
         outcome.Block.Should().BeNull();
-        outcome.BudgetExceededMessage.Should().Be(CogWarpedTileReader.MissingOverviewBudgetMessage);
-        outcome.BudgetExceededMessage.Should().NotContain("secret-bucket-name");
-        outcome.BudgetExceededMessage.Should().NotContain("private/path/no-overview.tif");
+        outcome.Failure!.Reason.Should().Be(CogTileFailureReason.BudgetExceeded);
+        outcome.Failure.Message.Should().Be(RasterWarpPlanner.MissingOverviewMessage);
+        outcome.Failure.Message.Should().NotContain("secret-bucket-name");
+        outcome.Failure.Message.Should().NotContain("private/path/no-overview.tif");
     }
 
     // Protects bounded concurrent fetching of disjoint coalesced byte ranges up to 4.
@@ -132,10 +139,10 @@ public sealed partial class CogWarpedTileReaderTests
     {
         var (registration, data) = NewTiledRegistration(new TiledFixtureSpec { TilesPerAxis = 3, GapBytes = 128 * 1024, Bucket = "test-bucket", Key = "disjoint.tif" });
         var probe = CreateConcurrencyProbe(data);
-        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 });
         var reader = CreateWarpedReader(probe.Reader, cache);
 
-        var block = await reader.ReadTileAsync(registration, WebMercatorZ0Request(), CancellationToken.None);
+        var block = await ReadBlockAsync(reader, registration, WebMercatorZ0Request());
 
         block.Should().NotBeNull();
         probe.ReadCount.Should().Be(9);
@@ -146,7 +153,8 @@ public sealed partial class CogWarpedTileReaderTests
         => new(
             [rangeReader],
             new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions())),
-            new CogControlGridTransformer(transformService: null, cache));
+            new CogControlGridTransformer(transformService: null, cache),
+            Options.Create(new RasterDynamicTilingOptions()));
 
     private static RasterWindowRequest WebMercatorZ0Request()
         => new()

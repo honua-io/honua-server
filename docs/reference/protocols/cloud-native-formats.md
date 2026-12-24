@@ -15,7 +15,7 @@ Honua's support for the cloud-native geospatial format family: what each format 
 
 | Format | Role | Register / produce | Serve / consume | Status |
 |---|---|---|---|---|
-| COG / GeoTIFF | Registered source + import | `POST /api/v1/admin/cloud-rasters` (S3/Azure, in place) or file import `POST /api/v1/admin/import/raster` | Public standalone tiles (`GET /api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{png\|jpg\|webp}`) and ImageServer WebMercatorQuad tile fallback; imported GeoTIFFs use the normal raster pipeline | COG direct tile serving live with persisted IFD/ETag cache and executable support matrix |
+| COG / GeoTIFF | Registered source + import | `POST /api/v1/admin/cloud-rasters` (S3/Azure, in place) or file import `POST /api/v1/admin/import/raster` | Public standalone tiles (`GET /api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{png\|jpg\|webp}`) and ImageServer tile fallback, in any registered tile matrix set; imported GeoTIFFs use the normal raster pipeline | COG tile serving live, direct from the WebMercatorQuad grid and reprojected from any other EPSG projection |
 | PMTiles | Produced artifact | Tile-operations jobs (`archive`, `publish`) — see [Publish tiles](../../guides/publish/publish-tiles.md) | `GET`/`HEAD /api/v1/tiles/pmtiles/{artifactId}` (HTTP range requests) | Serving live |
 | GeoParquet | Import + wire format | File import (`.parquet`, `.geoparquet`; GeoParquet 1.0, 1.1, and 2.0 including native Parquet `GEOMETRY`) | Layer export and Exports write GeoParquet 2.0 (native `GEOMETRY`, geospatial statistics; `format=geoparquet-1.1` for older readers); FeatureServer `f=parquet` stays GeoParquet 1.1.0 (shared response formatter) | Live |
 | GeoArrow | Wire format | — | FeatureServer `f=arrow` (Arrow IPC stream, shared response formatter) | Live |
@@ -35,17 +35,21 @@ uses the ImageServer tile fallback:
 
 In the authorized [API explorer](../openapi-and-explorer.md), run `POST /api/v1/admin/cloud-rasters` with `{"layerId":1,"name":"Imagery 2026","provider":"AwsS3","bucket":"my-rasters","objectKey":"imagery/2026.tif"}`.
 
-The registered object is considered only by the ImageServer WebMercatorQuad tile fallback after the
-PostGIS tile path. `exportImage`, `identify`, WCS 2.0.1, and OGC API Coverages do not read registered
-cloud COGs. The tile object must be an EPSG:3857, GoogleMapsCompatible-aligned COG; other grids fail
-closed rather than being reprojected. JPEG tiles serve with `format=jpg`: when the COG stores shared
+The tile routes use the registered object after the PostGIS tile path.
+`exportImage` and `identify` read only COGs stored on the EPSG:3857 WebMercatorQuad grid. WCS 2.0.1 and
+OGC API Coverages do not read registered COGs. A COG stored on the EPSG:3857 WebMercatorQuad grid
+serves its tiles as they are stored.
+A COG in any other EPSG projection, or off that grid, is reprojected for each tile with bilinear
+resampling; see [Reprojected tiles](#reprojected-tiles).
+
+JPEG tiles serve with `format=jpg`: when the COG stores shared
 JPEGTables (TIFF tag 347, GDAL's default `JPEGTABLESMODE=1`), the tables are spliced into each tile so every
 response is a complete JPEG stream. 8-bit chunky grayscale, RGB and YCbCr (GDAL's default for three-band
 JPEG COGs) tiles are supported; other JPEG layouts are not served. DEFLATE, LZW, ZSTD and uncompressed
-chunky unsigned 8-bit grayscale or RGB samples serve as lossless PNG (`format=png`, the default) with nodata transparency. 16-bit samples are display-stretched: each `png`, `jpg` or `webp` tile maps its own valid sample range to 8 bits, with nodata transparent in PNG. For scientific data, `format=tiff` or `format=cog` preserves unsigned, signed and floating-point samples in a single-tile GeoTIFF with nodata and EPSG:3857 georeferencing. Palettes, separate planes and JPEG conversion from decoded samples are unsupported. The default
-`format=png` does not transcode JPEG. When an object store reader is configured, registration reads the COG
-header and refuses a source no tile could serve (non-3857 CRS, off the WebMercatorQuad grid, untiled,
-unsupported codec or JPEG layout, unreadable header) with `422` and the support-matrix code below. Unsupported grids and output formats return GeoServices error code 404 from the tile fallback (an HTTP 200 error envelope); a successful metadata refresh does not guarantee tile delivery. Workflow detail: [Publish rasters](../../guides/publish/publish-rasters.md).
+chunky unsigned 8-bit grayscale or RGB samples serve as lossless PNG (`format=png`, the default) with nodata transparency. 16-bit samples are display-stretched: each `png`, `jpg` or `webp` tile maps its own valid sample range to 8 bits, with nodata transparent in PNG. For scientific data, `format=tiff` or `format=cog` preserves unsigned, signed and floating-point samples in a single-tile GeoTIFF with nodata and EPSG:3857 georeferencing. Palettes and separate planes are unsupported. The default
+`format=png` does not transcode JPEG tiles that are served as they are stored; tiles that have to be reprojected are available as PNG. When an object store reader is configured, registration reads the COG
+header and refuses a source no tile could serve (no EPSG code, untiled, unsupported codec, sample type,
+band or JPEG layout, unreadable header) with `422` and the support-matrix code below. A tile the source does not cover returns `404`; a successful metadata refresh does not guarantee tile delivery. Workflow detail: [Publish rasters](../../guides/publish/publish-rasters.md).
 
 TIFF floating-point predictor 3 is unsupported: prepare floating-point sources with predictor 1.
 Complex or undefined TIFF SampleFormat values and malformed JPEGTables are rejected
@@ -59,11 +63,41 @@ bounded by the unified raster admission policy, and backed by persisted IFD bloc
 metadata in `cloud_raster_catalog` so restarts serve without rescanning remote headers). An ETag
 change in cloud storage invalidates the cached IFD and refreshes metadata automatically.
 
-| Source codec | Predictor | Pixel layout | Supported CRS / TMS | Direct output formats | Unsupported behavior |
+| Source codec | Predictor | Pixel layout | Source grid | Output formats | Unsupported behavior |
 |---|---|---|---|---|---|
-| `NONE`, `DEFLATE`, `LZW`, `ZSTD` | `1` or `2` | Chunky `uint8` / `uint16` 1-band (MinIsBlack/MinIsWhite) or 3-band RGB | `EPSG:3857` (`WebMercatorQuad`, `GoogleMapsCompatible`) | `png`, `jpg`, `webp`, `tiff`/`cog` | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
-| `JPEG` (standalone or shared `JPEGTables`) | `1` | Chunky 8-bit 1-band grayscale or 3-band RGB / YCbCr | `EPSG:3857` (`WebMercatorQuad`, `GoogleMapsCompatible`) | `jpg` (zero-transcode pass-through) | `501 Not Implemented`; GDAL promotion hint when a native worker is registered |
-| Any non-3857 CRS, off-grid tiles, untiled TIFF, predictor `3`, planar `2`, float/palette display image | — | — | — | Not directly served | `422` at registration (`COG_UNSUPPORTED_CRS`, `COG_MISALIGNED_GRID`, …), otherwise `501 Not Implemented` (`application/problem+json`); GDAL promotion hint only when a native worker is registered |
+| `NONE`, `DEFLATE`, `LZW`, `ZSTD` | `1` or `2` | Chunky `uint8` / `uint16` 1-band (MinIsBlack/MinIsWhite) or 3-band RGB | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `png`, `jpg`, `webp`, `tiff`/`cog` | `501 Not Implemented` here, `415` on layer tile routes; GDAL promotion hint when a native worker is registered |
+| `JPEG` (standalone or shared `JPEGTables`) | `1` | Chunky 8-bit 1-band grayscale or 3-band RGB / YCbCr | Aligned `EPSG:3857`, requested in `WebMercatorQuad` or `GoogleMapsCompatible` | `jpg` (zero-transcode pass-through) | `501 Not Implemented` here, `415` on layer tile routes; GDAL promotion hint when a native worker is registered |
+| Any codec above | `1` or `2` | Chunky 1-band grayscale or 3-band RGB; 8-, 16- and 32-bit integers, 32- and 64-bit floats | Any EPSG code, or `EPSG:3857` off the grid, in any [registered tile matrix set](../configuration/tile-matrix-sets.md) | `png`, `jpg`, `webp` for unsigned 8- and 16-bit samples; `tiff`/`cog` for every sample type | `415` with `unsupported_codec` or `unsupported_sample_type` |
+| Untiled TIFF, predictor `3`, planar `2`, palette, no EPSG code or geotransform, overviews compressed differently from the image, an internal mask that is not one bit per pixel or not tiled like its image, 64-bit integers | — | — | — | Not served | `422` at registration (`COG_UNSUPPORTED_CRS`, `COG_UNSUPPORTED_SAMPLE_TYPE`, …); GDAL promotion hint only when a native worker is registered |
+
+### Reprojected tiles
+
+A reprojected tile reads the coarsest overview that is still as detailed as the tile, so build overviews
+for the zooms you want to serve, for example with `gdal_translate -of COG`. Nodata pixels stay transparent
+and never blend into their neighbours, and neither do pixels hidden by the file's internal mask. The mask
+is not applied to tiles that are served as they are stored. Longitudes run from -180 to 180: rewrap a file that covers
+0 to 360 before you register it. Files outside `EPSG:3857` and `EPSG:4326` use the PostGIS
+projection definitions.
+
+A tile that cannot be produced answers with a stable code, in the error format of the protocol that asked:
+
+| Status | Code | Meaning |
+|---|---|---|
+| `400` | `raster_budget_exceeded` | The tile needs more source data than one tile may read. Build overviews or request a higher zoom. |
+| `400` | `crs_transform_unavailable` | PostGIS cannot transform between the source projection and the tile matrix set. |
+| `400` | `unsupported_tile_size` | The tile matrix set declares tiles other than 256 x 256 or 512 x 512 pixels. |
+| `415` | `unsupported_codec` | The source tiles use a compression Honua does not decode. |
+| `415` | `unsupported_sample_type` | The samples cannot be encoded in the requested format. Request `tiff` for signed or floating-point data. |
+
+When several files of a layer touch the same tile, the first file with imagery there supplies the whole
+tile. Merge adjacent scenes into one file to avoid gaps along their shared edge. WMS maps draw every file up to 64 tile
+reads; beyond that, a layer whose files all need reprojection is drawn from its layer tiles. A file whose samples cannot
+be drawn is left out of a map as long as another file has imagery there.
+A tile matrix set with 512-pixel tiles can need more source tiles than the default limit of 16; raise the limit for it.
+
+The per-tile limits are `Raster__DynamicTiling__*` in
+[Environment variables](../configuration/environment-variables.md). Render parameters
+such as `rescale` apply only to tiles stored on the WebMercatorQuad grid; a reprojected tile refuses them with `501`.
 
 Imported rasters can be deleted (`DELETE /api/v1/admin/import/raster/{rasterId}`) and have their descriptive metadata updated (`PATCH /api/v1/admin/import/raster/{rasterId}` — `name`/`description`/`acquisitionDate`); cloud-registered COGs use `DELETE /api/v1/admin/cloud-rasters/{id}`. These admin operations are the canonical equivalents of GeoServices REST ImageServer's `deleteRasters`/`updateRaster` — see the [ImageServer admin-op mapping](../compatibility/imageserver-admin-mapping.md).
 

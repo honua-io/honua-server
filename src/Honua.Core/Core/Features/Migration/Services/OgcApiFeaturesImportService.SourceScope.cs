@@ -23,37 +23,67 @@ public sealed partial class OgcApiFeaturesImportService
         public required List<string> Warnings { get; init; }
     }
 
-    private async Task<(bool ScopeDriftDetected, string? ManualReviewReason, OgcApiFeaturesImportResult? ConflictResult)> CheckAndRecordScopeAsync(
-        ScopeCheckContext context,
-        CancellationToken cancellationToken)
+    private sealed record ScopeCheck(string SourceKey, string Signature)
+    {
+        public string? DriftReason { get; init; }
+
+        public OgcApiFeaturesImportResult? ConflictResult { get; init; }
+    }
+
+    private async Task<ScopeCheck> CheckScopeAsync(ScopeCheckContext context, CancellationToken cancellationToken)
     {
         var sourceKey = OgcApiFeaturesSourceScope.ComputeSourceKey(context.ServiceUri, context.Request.CollectionId);
         var filterScope = ComputeScopeSignature(context.Filters.Filter, context.Filters.Bbox, context.Filters.Datetime);
-        var scopeSignature = OgcApiFeaturesSourceScope.Encode(sourceKey, filterScope);
+        var check = new ScopeCheck(sourceKey, OgcApiFeaturesSourceScope.Encode(sourceKey, filterScope));
         var targetName = $"{context.Target.Schema}.{context.Target.Table}";
-        try
+        var prior = await ReadPriorScopeAsync(context.Target, cancellationToken).ConfigureAwait(false);
+        if (prior.SourceKey is not null && !string.Equals(prior.SourceKey, sourceKey, StringComparison.Ordinal))
         {
-            var prior = OgcApiFeaturesSourceScope.Parse(
-                await _sink.GetLastScopeSignatureAsync(context.Target, cancellationToken).ConfigureAwait(false));
-            if (prior.SourceKey is not null && !string.Equals(prior.SourceKey, sourceKey, StringComparison.Ordinal))
+            if (!context.Request.AcceptMovedSource)
             {
-                return (false, null, Failure(
-                    context.Request,
-                    OgcApiFeaturesTargetSourceConflictException.CreateSafeMessage(targetName),
-                    OgcApiFeaturesImportErrorCodes.TargetSourceConflict,
-                    context.Elapsed,
-                    target: targetName,
-                    warnings: context.Warnings));
+                return check with
+                {
+                    ConflictResult = Failure(
+                        context.Request,
+                        OgcApiFeaturesTargetSourceConflictException.CreateSafeMessage(targetName),
+                        OgcApiFeaturesImportErrorCodes.TargetSourceConflict,
+                        context.Elapsed,
+                        target: targetName,
+                        warnings: context.Warnings)
+                };
             }
 
-            var driftReason = RecordScopeDrift(context, (targetName, prior.FilterScope, filterScope));
-            await _sink.RecordScopeSignatureAsync(context.Target, scopeSignature, cancellationToken).ConfigureAwait(false);
-            return (driftReason is not null, driftReason, null);
+            context.Warnings.Add(
+                $"Target table '{targetName}' holds features imported from another address; acceptMovedSource lets this import continue it when the collection is the same.");
+        }
+
+        return check with { DriftReason = RecordScopeDrift(context, (targetName, prior.FilterScope, filterScope)) };
+    }
+
+    private async Task<OgcApiFeaturesSourceScope.ParsedScope> ReadPriorScopeAsync(
+        OgcApiFeaturesSinkTarget target, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return OgcApiFeaturesSourceScope.Parse(await _sink.GetLastScopeSignatureAsync(target, cancellationToken).ConfigureAwait(false));
         }
         catch (NotSupportedException)
         {
-            // Sink implementation explicitly opted out of scope tracking; treat as a first run.
-            return (false, null, null);
+            // The sink does not track scopes, so every run is a first run.
+            return OgcApiFeaturesSourceScope.Parse(null);
+        }
+    }
+
+    // Recorded only once there are rows to store: an import that stores nothing must not reserve the table for its source.
+    private async Task RecordScopeAsync(OgcApiFeaturesSinkTarget target, string signature, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _sink.RecordScopeSignatureAsync(target, signature, cancellationToken).ConfigureAwait(false);
+        }
+        catch (NotSupportedException)
+        {
+            // The sink does not track scopes.
         }
     }
 

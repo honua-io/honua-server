@@ -21,6 +21,7 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Events;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Security;
 using Honua.Infrastructure.Services;
@@ -1053,7 +1054,8 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         var filterService = requestServices.GetService<IFilterExpressionService>()
             ?? throw new InvalidOperationException("A where clause requires the shared filter expression service.");
 
-        var parse = filterService.Parse(FilterLanguage.GeoServicesSql, where);
+        var maskedFields = await MaskedFieldNamesAsync(resource, requestServices, cancellationToken).ConfigureAwait(false);
+        var parse = GeoServicesWhereClause.Parse(filterService, resource.WithSchemaFieldsHidden(maskedFields), where);
         if (!parse.IsSuccess || parse.Expression is null)
         {
             throw new RpcException(new Status(
@@ -1062,12 +1064,6 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         }
 
         var expression = parse.Expression;
-        if (!FilterExpressionHelpers.IsBooleanFilterExpression(expression))
-        {
-            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid where clause."));
-        }
-
-        var maskedFields = await MaskedFieldNamesAsync(resource, requestServices, cancellationToken).ConfigureAwait(false);
         try
         {
             FeatureQuerySecurity.ValidateFilterExpression(expression, maskedFields, "where");

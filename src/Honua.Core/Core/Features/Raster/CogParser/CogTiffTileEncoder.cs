@@ -3,6 +3,7 @@
 
 using System.Text;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Raster.CogParser;
 
@@ -30,7 +31,7 @@ public static class CogTiffTileEncoder
             : metadata.PixelType == $"int{bits}" ? 2
             : metadata.PixelType == $"float{bits}" && bits is 32 or 64 ? 3 : 0;
         if (sampleFormat == 0 || bits is not (8 or 16 or 32 or 64) || metadata.PlanarConfiguration != 1
-            || extent.Srid != 3857 || metadata.TileWidth % 16 != 0 || metadata.TileHeight % 16 != 0
+            || extent.Srid is not (> 0 and < ushort.MaxValue) || metadata.TileWidth % 16 != 0 || metadata.TileHeight % 16 != 0
             || !((metadata.BandCount == 1 && metadata.PhotometricInterpretation is 0 or 1)
                 || (metadata.BandCount == 3 && metadata.PhotometricInterpretation == 2)))
         {
@@ -60,8 +61,7 @@ public static class CogTiffTileEncoder
             (33550, 12, 3, TiffFieldValues.Doubles((extent.XMax - extent.XMin) / metadata.TileWidth,
                 (extent.YMax - extent.YMin) / metadata.TileHeight, 0)),
             (33922, 12, 6, TiffFieldValues.Doubles(0, 0, 0, extent.XMin, extent.YMax, 0)),
-            (34735, 3, 16, TiffFieldValues.Shorts(1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1,
-                3072, 0, 1, checked((ushort)extent.Srid)))
+            (34735, 3, 16, BuildGeoKeys((ushort)extent.Srid.Value))
         };
         if (metadata.NoData is not null)
         {
@@ -120,5 +120,18 @@ public static class CogTiffTileEncoder
         var trailer = stream.GetBuffer().AsSpan(tileOffset + samples.Length - BlockTrailerBytes, BlockTrailerBytes).ToArray();
         writer.Write(trailer);
         return stream.ToArray();
+    }
+
+    private static byte[] BuildGeoKeys(ushort srid)
+    {
+        const ushort projectedModel = 1;
+        const ushort geographicModel = 2;
+        const ushort projectedCrsKey = 3072;
+        const ushort geographicCrsKey = 2048;
+        var isGeographic = GeographicSridClassifier.IsGeographicSrid(srid);
+        return TiffFieldValues.Shorts(1, 1, 0, 3,
+            1024, 0, 1, isGeographic ? geographicModel : projectedModel,
+            1025, 0, 1, 1,
+            isGeographic ? geographicCrsKey : projectedCrsKey, 0, 1, srid);
     }
 }

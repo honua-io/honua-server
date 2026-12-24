@@ -146,6 +146,10 @@ internal sealed partial class HonuaFeatureService
         }
     }
 
+    private static IEnumerable<MetadataV2Layer> ServedLayers(
+        MetadataV2Service service, MetadataV2GraphSnapshot snapshot, ServerCallContext context)
+        => snapshot.LayersServedThrough(service, (GrpcProtocolName, TenantScopeHelpers.ResolveRequestTenantId(context.GetHttpContext())));
+
     private static async Task<List<GrpcLayerContext>> VisibleServiceLayersAsync(MetadataV2Service service,
         MetadataV2GraphSnapshot snapshot, ServerCallContext context)
     {

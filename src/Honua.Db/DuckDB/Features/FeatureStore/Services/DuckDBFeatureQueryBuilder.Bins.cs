@@ -184,6 +184,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder
         AppendSpatialFilter(sb, mapping, source.Query, ref paramIndex, parameters);
         sb.Append(CultureInfo.InvariantCulture,
             $") AS bin_source) AS binned_rows GROUP BY {RowBinIndexColumn}{numericBin.RangeGroupColumns} ORDER BY {RowBinIndexColumn}");
+        AppendPagination(sb, source.Query, ref paramIndex, parameters);
 
         return new ParameterizedQuery(sb.ToString(), parameters);
     }
@@ -201,6 +202,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder
         AppendWhereClause(sb, mapping, source.Query, ref paramIndex, parameters);
         AppendSpatialFilter(sb, mapping, source.Query, ref paramIndex, parameters);
         sb.Append(CultureInfo.InvariantCulture, $" GROUP BY {fieldExpr} ORDER BY {fieldExpr}");
+        AppendPagination(sb, source.Query, ref paramIndex, parameters);
 
         return new ParameterizedQuery(sb.ToString(), parameters);
     }

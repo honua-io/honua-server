@@ -67,24 +67,19 @@ public static class SceneQuadtreePartitioner
         double geometricError,
         SceneLodOptions options)
     {
-        var leafThresholdReached = memberIndices.Length <= options.MaxFeaturesPerTile;
+        var leafThresholdReached = memberIndices.Length <= options.MaxFeaturesPerTile
+            && FitsVertexLimit(memberIndices.Select(index => features[index]), options);
         var depthLimitReached = depth >= options.MaxDepth;
 
+        var cell = new TileCell
+        {
+            Bounds = (west, south, east, north),
+            Depth = depth,
+            GeometricError = geometricError,
+        };
         if (leafThresholdReached || depthLimitReached)
         {
-            // Leaf: carries every member feature in ascending original order.
-            var leafFeatures = MaterializeFeatures(features, memberIndices);
-            var leafWest = west;
-            var leafSouth = south;
-            var leafEast = east;
-            var leafNorth = north;
-            ExpandBoundsToFeatures(leafFeatures, ref leafWest, ref leafSouth, ref leafEast, ref leafNorth);
-            return new SceneTileNode(
-                leafWest, leafSouth, leafEast, leafNorth,
-                geometricError: LeafGeometricError(depth, geometricError),
-                depth,
-                leafFeatures,
-                children: Array.Empty<SceneTileNode>());
+            return BuildLeaf(features, memberIndices, cell);
         }
 
         // Interior node: split into four lon/lat quadrants about the envelope
@@ -114,9 +109,10 @@ public static class SceneQuadtreePartitioner
             }
         }
 
-        // If the split fails to separate features (all centroids coincide, or
-        // every feature falls into one quadrant past the depth budget), emit a
-        // leaf rather than recursing forever.
+        // One quadrant holding everything means the bounds are far wider than the
+        // members, as when one distant feature stretched them. Split the members'
+        // own envelope instead, at the same depth. Bounds that already are that
+        // envelope cannot separate the members, so they stay one leaf.
         var nonEmptyQuadrants =
             (sw.Count > 0 ? 1 : 0) +
             (se.Count > 0 ? 1 : 0) +
@@ -124,18 +120,17 @@ public static class SceneQuadtreePartitioner
             (ne.Count > 0 ? 1 : 0);
         if (nonEmptyQuadrants <= 1)
         {
-            var leafFeatures = MaterializeFeatures(features, memberIndices);
-            var leafWest = west;
-            var leafSouth = south;
-            var leafEast = east;
-            var leafNorth = north;
-            ExpandBoundsToFeatures(leafFeatures, ref leafWest, ref leafSouth, ref leafEast, ref leafNorth);
-            return new SceneTileNode(
-                leafWest, leafSouth, leafEast, leafNorth,
-                geometricError: LeafGeometricError(depth, geometricError),
-                depth,
-                leafFeatures,
-                children: Array.Empty<SceneTileNode>());
+            var envelope = CentroidEnvelope(centroids, memberIndices);
+            return envelope.Equals(cell.Bounds)
+                ? BuildLeaf(features, memberIndices, cell)
+                : BuildNode(
+                    features,
+                    centroids,
+                    memberIndices,
+                    envelope.West, envelope.South, envelope.East, envelope.North,
+                    depth,
+                    geometricError,
+                    options);
         }
 
         var childError = geometricError * 0.5;
@@ -151,7 +146,7 @@ public static class SceneQuadtreePartitioner
         // The interior node itself carries a thinned representative sample as a
         // coarse LOD (REPLACE refinement). Sampling strides the member set so
         // the sample is deterministic and spatially spread.
-        var sample = SampleFeatures(features, memberIndices, options.InteriorSampleCount);
+        var sample = SampleWithinVertexLimit(features, memberIndices, options);
 
         var nodeWest = west;
         var nodeSouth = south;
@@ -166,6 +161,50 @@ public static class SceneQuadtreePartitioner
             depth,
             sample,
             children);
+    }
+
+    private readonly record struct TileCell
+    {
+        public required (double West, double South, double East, double North) Bounds { get; init; }
+
+        public required int Depth { get; init; }
+
+        public required double GeometricError { get; init; }
+    }
+
+    // A leaf carries every member feature in ascending original order.
+    private static SceneTileNode BuildLeaf(
+        IReadOnlyList<SceneFeature> features,
+        int[] memberIndices,
+        TileCell cell)
+    {
+        var leafFeatures = MaterializeFeatures(features, memberIndices);
+        var (west, south, east, north) = cell.Bounds;
+        ExpandBoundsToFeatures(leafFeatures, ref west, ref south, ref east, ref north);
+        return new SceneTileNode(
+            west, south, east, north,
+            geometricError: LeafGeometricError(cell.Depth, cell.GeometricError),
+            cell.Depth,
+            leafFeatures,
+            children: Array.Empty<SceneTileNode>());
+    }
+
+    private static (double West, double South, double East, double North) CentroidEnvelope(
+        (double Lon, double Lat)[] centroids,
+        int[] memberIndices)
+    {
+        var (west, south) = centroids[memberIndices[0]];
+        var (east, north) = (west, south);
+        foreach (var index in memberIndices)
+        {
+            var (lon, lat) = centroids[index];
+            west = Math.Min(west, lon);
+            south = Math.Min(south, lat);
+            east = Math.Max(east, lon);
+            north = Math.Max(north, lat);
+        }
+
+        return (west, south, east, north);
     }
 
     private static void ExpandBoundsToFeatures(
@@ -250,6 +289,24 @@ public static class SceneQuadtreePartitioner
             result[i] = features[memberIndices[i]];
         }
         return result;
+    }
+
+    private static bool FitsVertexLimit(IEnumerable<SceneFeature> features, SceneLodOptions options)
+        => options.MaxVerticesPerTile == long.MaxValue
+            || features.Sum(feature => SceneOutputProjection.VertexCount(feature, options.Extrusion)) <= options.MaxVerticesPerTile;
+
+    private static SceneFeature[] SampleWithinVertexLimit(
+        IReadOnlyList<SceneFeature> features,
+        int[] memberIndices,
+        SceneLodOptions options)
+    {
+        var sample = SampleFeatures(features, memberIndices, options.InteriorSampleCount);
+        while (!FitsVertexLimit(sample, options))
+        {
+            sample = SampleFeatures(features, memberIndices, sample.Length / 2);
+        }
+
+        return sample;
     }
 
     private static SceneFeature[] SampleFeatures(

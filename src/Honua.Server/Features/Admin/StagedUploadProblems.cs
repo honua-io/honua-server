@@ -8,21 +8,29 @@ namespace Honua.Server.Features.Admin;
 
 internal static class StagedUploadProblems
 {
-    private const int RetryAfterSeconds = 5;
+    private const int ShortRetrySeconds = 5;
+    private const int SlotRetrySeconds = 60;
 
     // Exception messages are fixed text with no path, key or provider detail, so they are safe to return.
     public static IResult From(HttpContext context, StagedUploadException exception)
     {
         var (status, title, code) = Describe(exception.Failure);
-        var isRetryable = exception.Failure is StagedUploadFailure.CompletionInProgress or StagedUploadFailure.StorageUnavailable;
-        if (isRetryable)
+        var retryAfterSeconds = RetryAfterSeconds(exception.Failure);
+        if (retryAfterSeconds is { } seconds)
         {
-            context.Response.Headers.RetryAfter = RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            context.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         return ProblemDetailsHelpers.CreateProblem(
-            context, ProblemDetailsHelpers.AdminType, status, title, exception.Message, code, isRetryable, isRetryable ? RetryAfterSeconds : null);
+            context, ProblemDetailsHelpers.AdminType, status, title, exception.Message, code, retryAfterSeconds is not null, retryAfterSeconds);
     }
+
+    internal static int? RetryAfterSeconds(StagedUploadFailure failure) => failure switch
+    {
+        StagedUploadFailure.CompletionInProgress or StagedUploadFailure.StorageUnavailable => ShortRetrySeconds,
+        StagedUploadFailure.SessionLimitReached => SlotRetrySeconds,
+        _ => null,
+    };
 
     internal static (int Status, string Title, string Code) Describe(StagedUploadFailure failure) => failure switch
     {
@@ -45,6 +53,10 @@ internal static class StagedUploadProblems
             (StatusCodes.Status503ServiceUnavailable, "Upload storage unavailable", "upload.storage_unavailable"),
         StagedUploadFailure.InsufficientStorage =>
             (StatusCodes.Status507InsufficientStorage, "Insufficient upload storage", "upload.insufficient_storage"),
+        StagedUploadFailure.SessionLimitReached =>
+            (StatusCodes.Status429TooManyRequests, "Too many open uploads", "upload.session_limit"),
+        StagedUploadFailure.StagedBytesLimitReached =>
+            (StatusCodes.Status507InsufficientStorage, "Staged upload limit reached", "upload.staged_bytes_limit"),
         _ => throw new ArgumentOutOfRangeException(nameof(failure), failure, "Unknown staged upload failure."),
     };
 }

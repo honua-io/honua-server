@@ -157,7 +157,7 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
 
                 if (streamingByteEstimate > maxBytes)
                 {
-                    return JobExecutionResult.Failed(
+                    return LayerComputationBudget.Refusal(
                         $"{_processId} artifact size exceeds configured MaxArtifactBytes={maxBytes} during streaming.");
                 }
 
@@ -168,6 +168,15 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
         {
             // Caller-facing selector rejection (e.g. an unsupported where): fails the same way every attempt.
             return LayerComputationBudget.Refusal($"Invalid {_processId} inputs: {ex.Message}");
+        }
+        catch (DagSourceIncompleteReadException ex)
+        {
+            return LayerComputationBudget.Refusal($"{_processId} failed during read: {ex.Message}");
+        }
+        catch (TransformInputException ex)
+        {
+            // The remote service returned a feature that cannot be read, and returns it again on every attempt.
+            return LayerComputationBudget.Refusal($"{_processId} failed during read: {ex.PublicMessage}");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -190,7 +199,7 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
                 && request.OutputSrid is { } outputSrid ? [("srid", outputSrid)] : null);
         if (payload.Length > maxBytes)
         {
-            return JobExecutionResult.Failed(
+            return LayerComputationBudget.Refusal(
                 $"{_processId} artifact size {payload.Length} bytes exceeds configured MaxArtifactBytes={maxBytes}.");
         }
 

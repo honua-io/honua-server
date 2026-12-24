@@ -1,0 +1,96 @@
+{
+  "contractVersion": 1,
+  "scenarios": [
+    {
+      "name": "abort-removes-the-parts-and-keeps-a-tombstone",
+      "completed": false,
+      "steps": [
+        {"do": "abort", "expect": "ok"},
+        {"do": "abort", "expect": "ok"},
+        {"do": "sweep", "stored": false},
+        {"do": "get", "expect": "aborted"},
+        {"do": "claim", "holder": "job-1", "expect": "upload.invalid_state"},
+        {"do": "end-tombstone"},
+        {"do": "sweep"},
+        {"do": "get", "expect": "upload.not_found"}
+      ]
+    },
+    {
+      "name": "an-unfinished-upload-expires",
+      "completed": false,
+      "steps": [
+        {"do": "expire"},
+        {"do": "get", "expect": "expired"},
+        {"do": "sweep", "stored": false},
+        {"do": "complete", "expect": "upload.expired"},
+        {"do": "end-tombstone"},
+        {"do": "sweep"},
+        {"do": "get", "expect": "upload.not_found"}
+      ]
+    },
+    {
+      "name": "a-lease-is-claimed-renewed-and-released",
+      "completed": true,
+      "steps": [
+        {"do": "read", "holder": "job-1", "expect": "upload.lease_not_held"},
+        {"do": "claim", "holder": "job-1", "expect": "ok"},
+        {"do": "claim", "holder": "job-1", "expect": "ok"},
+        {"do": "renew", "holder": "job-1", "expect": "ok"},
+        {"do": "read", "holder": "job-1", "expect": "ok"},
+        {"do": "release", "holder": "job-1", "expect": "ok"},
+        {"do": "release", "holder": "job-1", "expect": "ok"},
+        {"do": "renew", "holder": "job-1", "expect": "upload.lease_not_held"},
+        {"do": "read", "holder": "job-1", "expect": "upload.lease_not_held"},
+        {"do": "sweep", "stored": true}
+      ]
+    },
+    {
+      "name": "a-lease-keeps-an-expired-artifact-until-the-last-holder-releases-it",
+      "completed": true,
+      "steps": [
+        {"do": "claim", "holder": "job-1", "expect": "ok"},
+        {"do": "claim", "holder": "job-2", "expect": "ok"},
+        {"do": "expire"},
+        {"do": "claim", "holder": "job-3", "expect": "upload.expired"},
+        {"do": "release", "holder": "job-1", "expect": "ok"},
+        {"do": "sweep", "stored": true},
+        {"do": "renew", "holder": "job-2", "expect": "ok"},
+        {"do": "read", "holder": "job-2", "expect": "ok"},
+        {"do": "release", "holder": "job-2", "expect": "ok"},
+        {"do": "sweep", "stored": false},
+        {"do": "get", "expect": "expired"},
+        {"do": "claim", "holder": "job-2", "expect": "upload.expired"}
+      ]
+    },
+    {
+      "name": "an-abandoned-lease-ends-by-itself",
+      "completed": true,
+      "steps": [
+        {"do": "claim", "holder": "job-1", "expect": "ok"},
+        {"do": "expire-leases"},
+        {"do": "renew", "holder": "job-1", "expect": "upload.lease_not_held"},
+        {"do": "read", "holder": "job-1", "expect": "upload.lease_not_held"},
+        {"do": "claim", "holder": "job-1", "expect": "ok"},
+        {"do": "expire"},
+        {"do": "expire-leases"},
+        {"do": "sweep", "stored": false},
+        {"do": "claim", "holder": "job-1", "expect": "upload.expired"}
+      ]
+    },
+    {
+      "name": "an-unleased-artifact-is-kept-for-its-retention-then-reclaimed",
+      "completed": true,
+      "steps": [
+        {"do": "sweep", "stored": true},
+        {"do": "get", "expect": "completed"},
+        {"do": "expire"},
+        {"do": "sweep", "stored": false},
+        {"do": "get", "expect": "expired"},
+        {"do": "end-tombstone"},
+        {"do": "sweep"},
+        {"do": "get", "expect": "upload.not_found"},
+        {"do": "claim", "holder": "job-1", "expect": "upload.not_found"}
+      ]
+    }
+  ]
+}

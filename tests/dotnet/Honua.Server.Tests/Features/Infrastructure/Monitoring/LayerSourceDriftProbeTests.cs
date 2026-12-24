@@ -177,9 +177,39 @@ public sealed class LayerSourceDriftProbeTests
         Assert.Equal(1, scan.FailedLayerChecks);
     }
 
-    private LayerValidationSourceDriftProbe CreateProbe(IEnumerable<LayerSource> layers)
+    [UnitTest]
+    public async Task ScanAsync_ColumnsOfTheSourceTableCannotBeRead_LeavesTheLayerUnchecked()
     {
-        var graph = new TestMetadataV2GraphProvider(BuildGraph(layers.ToArray()));
+        _discovery.DiscoverTableAsync(Arg.Any<DbConnection>(), Arg.Any<TableDiscoveryLookup>(), Arg.Any<CancellationToken>())
+            .Returns(new TableInfo { Schema = "public", Table = "source", Columns = [] });
+        var probe = CreateProbe([new(1)]);
+
+        var scan = await probe.ScanAsync(CancellationToken.None);
+
+        Assert.Empty(scan.DriftedLayers);
+        Assert.Equal([1], scan.UncheckedLayerIds);
+    }
+
+    [UnitTest]
+    public async Task ScanAsync_LayerIdThatMatchesTwoResources_LeavesTheLayerUnchecked()
+    {
+        var graph = BuildGraph([new(1), new(2)]);
+        var ambiguous = graph with
+        {
+            StorageBindings = graph.StorageBindings.Select(binding => binding with { StorageLayerId = 1 }).ToArray(),
+        };
+        var probe = CreateProbe(new TestMetadataV2GraphProvider(ambiguous));
+
+        var scan = await probe.ScanAsync(CancellationToken.None);
+
+        Assert.Equal([1], scan.UncheckedLayerIds);
+    }
+
+    private LayerValidationSourceDriftProbe CreateProbe(IEnumerable<LayerSource> layers)
+        => CreateProbe(new TestMetadataV2GraphProvider(BuildGraph(layers.ToArray())));
+
+    private LayerValidationSourceDriftProbe CreateProbe(TestMetadataV2GraphProvider graph)
+    {
         var validation = new LayerValidationService(
             new LayerValidationDependencies(_discovery, Substitute.For<IAdoNetDatabaseConnectionProvider>(), _connections),
             Substitute.For<IFilterExpressionService>(),

@@ -6,9 +6,11 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Tiles;
 using Honua.TestKit.Attributes;
 using NSubstitute;
 using Xunit;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Core.Tests.Raster.CogParser;
 
@@ -91,14 +93,50 @@ public sealed class CogSupportMatrixTests
         evaluation.PromotionProcessId.Should().Be("raster.resample");
     }
 
-    [UnitTest]
-    public void EvaluateSource_UtmCrs_RefusesWithSelfServeRemedy()
+    // protects=registration accepts projected sources the server can reproject; fails_when=a UTM source is
+    // refused again or a source without a CRS is accepted; no_claim=pixel accuracy of the reprojected tile.
+    [UnitTheory]
+    [InlineData(32610, true, "")]
+    [InlineData(4326, true, "")]
+    [InlineData(0, false, "COG_UNSUPPORTED_CRS")]
+    public void EvaluateSource_SourceCrs_AcceptsOnlyADeclaredReferenceSystem(int srid, bool supported, string code)
     {
-        var evaluation = CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { Srid = 32610 });
+        var evaluation = CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { Srid = srid });
 
-        evaluation.Code.Should().Be("COG_UNSUPPORTED_CRS");
-        evaluation.Reason.Should().Contain("EPSG:32610").And.Contain("gdalwarp").And.NotContain("durable GDAL");
+        evaluation.IsSupported.Should().Be(supported);
+        if (!supported)
+        {
+            evaluation.Code.Should().Be(code);
+        }
     }
+
+    // protects=a source no reprojected tile can come from is refused when it is registered; fails_when=one of
+    // these layouts registers and then fails every tile; no_claim=sources on the Web Mercator grid.
+    [UnitTheory]
+    [InlineData("int64", 64, 1, 1, "COG_UNSUPPORTED_SAMPLE_TYPE")]
+    [InlineData("uint64", 64, 1, 1, "COG_UNSUPPORTED_SAMPLE_TYPE")]
+    [InlineData("uint8", 8, 4, 2, "COG_UNSUPPORTED_BAND_LAYOUT")]
+    [InlineData("uint8", 8, 1, 3, "COG_UNSUPPORTED_BAND_LAYOUT")]
+    public void EvaluateSource_UnreprojectableSamples_RefusesTheSource(string pixelType, int bits, int bands, int photometric, string code)
+    {
+        var metadata = CreateBaseMetadata() with
+        {
+            Srid = 32610,
+            PixelType = pixelType,
+            BitsPerSample = bits,
+            BandCount = bands,
+            PhotometricInterpretation = photometric,
+        };
+
+        CogSupportMatrix.EvaluateSource(metadata).Code.Should().Be(code);
+    }
+
+    [UnitTheory]
+    [InlineData("LERC", 1, "COG_UNSUPPORTED_COMPRESSION")]
+    [InlineData("DEFLATE", 3, "COG_UNSUPPORTED_PREDICTOR")]
+    public void EvaluateSource_UndecodableUtmSource_RefusesTheCodec(string compression, int predictor, string code)
+        => CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { Srid = 32610, Compression = compression, Predictor = predictor })
+            .Code.Should().Be(code);
 
     [UnitTest]
     public void EvaluateSource_JpegCompressedWebMercator_IsServableWhateverTheRequestedFormat()
@@ -109,8 +147,29 @@ public sealed class CogSupportMatrixTests
         CogSupportMatrix.Evaluate(metadata, CogTileOutputFormat.Png).IsSupported.Should().BeFalse();
     }
 
+    // protects=files that cannot be drawn correctly are refused at registration; fails_when=a missing geotransform, other
+    // overview compression or an unusable mask is accepted; no_claim=damage inside the image data.
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void EvaluateSource_LayoutThatWouldDrawWrongly_IsRefused()
+    {
+        var source = CreateBaseMetadata() with { Srid = 32610 };
+        var level = source.OverviewLevels[0];
+        var pixelGrid = new RasterExtent { XMin = 0, YMin = 0, XMax = source.Width, YMax = source.Height };
+        CogMetadata With(CogOverviewLevel changed) => source with { OverviewLevels = [changed] };
+
+        CogSupportMatrix.EvaluateSource(source).IsSupported.Should().BeTrue();
+        CogSupportMatrix.EvaluateSource(source with { Extent = pixelGrid }).Code.Should().Be("COG_NOT_GEOREFERENCED");
+        CogSupportMatrix.EvaluateSource(CreateBaseMetadata() with { Extent = pixelGrid }).Code.Should().Be("COG_NOT_GEOREFERENCED");
+        CogSupportMatrix.EvaluateSource(With(level with { Compression = "JPEG" })).Code.Should().Be("COG_MIXED_COMPRESSION");
+        CogSupportMatrix.EvaluateSource(With(level with { Mask = new CogLevelMask([], [], "DEFLATE") })).Code.Should().Be("COG_UNTILED_SOURCE");
+        CogSupportMatrix.EvaluateSource(With(level with { Mask = new CogLevelMask(level.TileOffsets, level.TileByteCounts, "LERC") })).Code
+            .Should().Be("COG_UNSUPPORTED_MASK");
+        CogSupportMatrix.EvaluateSource(With(level with { Mask = CogLevelMask.Unusable })).Code.Should().Be("COG_UNSUPPORTED_MASK");
+    }
+
     [UnitTest]
-    public void EvaluateSource_OffGridWebMercator_RefusesAsMisaligned()
+    public void EvaluateSource_OffGridWebMercator_IsServedReprojected()
     {
         const double halfTile = 20037508.342789244;
         var aligned = CreateBaseMetadata() with
@@ -124,10 +183,9 @@ public sealed class CogSupportMatrixTests
             Extent = aligned.Extent with { XMin = aligned.Extent.XMin + (halfTile / 2), XMax = aligned.Extent.XMax + (halfTile / 2) },
         };
 
-        CogSupportMatrix.EvaluateSource(aligned).IsSupported.Should().BeTrue();
-        var refusal = CogSupportMatrix.EvaluateSource(shifted);
-        refusal.Disposition.Should().Be(CogSupportDisposition.MisalignedGrid);
-        refusal.Code.Should().Be("COG_MISALIGNED_GRID");
+        CogSupportMatrix.IsOnWebMercatorGrid(aligned).Should().BeTrue();
+        CogSupportMatrix.IsOnWebMercatorGrid(shifted).Should().BeFalse();
+        CogSupportMatrix.EvaluateSource(shifted).IsSupported.Should().BeTrue();
     }
 
     [UnitTest]
@@ -139,15 +197,17 @@ public sealed class CogSupportMatrixTests
     }
 
     [UnitTest]
-    public void EvaluateTileMatrixSet_NonWebMercator_FailsClosedWithPromotionHint()
+    public void ResolveTileMatrixSetId_RegisteredAliasedAndUnknownIds_ResolvesOnlyRegisteredSets()
     {
-        CogSupportMatrix.EvaluateTileMatrixSet("WebMercatorQuad").IsSupported.Should().BeTrue();
-        CogSupportMatrix.EvaluateTileMatrixSet("GoogleMapsCompatible").IsSupported.Should().BeTrue();
+        var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
 
-        var rejected = CogSupportMatrix.EvaluateTileMatrixSet("WorldCRS84Quad");
-        rejected.IsSupported.Should().BeFalse();
+        CogSupportMatrix.ResolveTileMatrixSetId("worldcrs84quad", registry).Should().Be("WorldCRS84Quad");
+        CogSupportMatrix.ResolveTileMatrixSetId("GoogleMapsCompatible", registry).Should().Be("WebMercatorQuad");
+        CogSupportMatrix.ResolveTileMatrixSetId("UTM33NWGS84Quad", registry).Should().BeNull("the set is not in the configured catalog");
+
+        var rejected = CogSupportMatrix.UnregisteredTileMatrixSet("UTM33NWGS84Quad", registry);
         rejected.Disposition.Should().Be(CogSupportDisposition.UnsupportedTileMatrixSet);
-        rejected.PromotionProcessId.Should().Be("raster.resample");
+        rejected.Reason.Should().Contain("UTM33NWGS84Quad").And.Contain("WorldCRS84Quad");
     }
 
     [UnitTheory]

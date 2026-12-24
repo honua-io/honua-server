@@ -18,6 +18,9 @@ public interface IStagedUploadCleanupStore
 
     Task MarkCleanedAsync(StagedUploadCleanup cleanup, CancellationToken cancellationToken = default);
 
+    // Null when no closed or completed session still has files to remove.
+    Task<TimeSpan?> GetOldestPendingAgeAsync(TimeSpan tombstoneRetention, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<Guid>> ListPurgeableAsync(CancellationToken cancellationToken = default);
 
     Task PurgeAsync(Guid sessionId, CancellationToken cancellationToken = default);

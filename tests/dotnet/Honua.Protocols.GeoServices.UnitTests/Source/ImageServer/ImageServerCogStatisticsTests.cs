@@ -266,6 +266,19 @@ public sealed class ImageServerCogStatisticsTests
         (await GetLegendAsync()).LegendType.Should().Be("RGB Composite");
     }
 
+    // protects=the legend describes the picture clients see; fails_when=a color file off the tile grid, which the default
+    // picture leaves out, decides the legend; no_claim=legends of reprojected files.
+    [UnitTest]
+    [Operation(Operations.Metadata)]
+    public async Task Legend_ColorCogOffTheTileGridOverAReadableCog_DescribesTheReadableCog()
+    {
+        var offGrid = OffGridRegistration();
+        var color = offGrid with { Metadata = offGrid.Metadata! with { PhotometricInterpretation = 2 } };
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns([color, Registration()]);
+
+        (await GetLegendAsync()).LegendType.Should().Be("Stretched");
+    }
+
     [UnitTest]
     [Operation(Operations.Metadata)]
     public async Task Legend_RgbCog_NamesTheBandOfEachDisplayChannel()
@@ -278,6 +291,14 @@ public sealed class ImageServerCogStatisticsTests
 
         legend.LegendType.Should().Be("RGB Composite");
         legend.Legend.Select(static entry => entry.Label).Should().Equal("Red: Band_1", "Green: Band_2", "Blue: Band_3");
+    }
+
+    private static CogRegistration OffGridRegistration()
+    {
+        var registration = Registration();
+        var metadata = registration.Metadata!;
+        var shifted = metadata.Extent with { XMin = metadata.Extent.XMin + 100, XMax = metadata.Extent.XMax + 100 };
+        return registration with { Id = 9, Metadata = metadata with { Extent = shifted } };
     }
 
     private (CogMetadata Metadata, byte[] Samples) ServeGreyCog(int bits, int photometric, Func<int, int> sampleOfRow)
@@ -333,6 +354,20 @@ public sealed class ImageServerCogStatisticsTests
 
         ImageServerCogStatistics.IsReadable(registration).Should().BeTrue();
         ImageServerCogStatistics.IsReadable(jpeg).Should().BeFalse();
+    }
+
+    // protects=clients never get statistics of a file that is not read; fails_when=a Web Mercator file off the tile grid, whose
+    // stored tiles cannot be read, is described as a layer without values; no_claim=statistics of reprojected or damaged files.
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task ComputeStatisticsHistograms_CogOffTheTileGrid_AnswersNotFoundInsteadOfEmptyStatistics()
+    {
+        _cogStore.ListByLayerAsync(1, Arg.Any<CancellationToken>()).Returns(new[] { OffGridRegistration() });
+        var context = CreateContext();
+
+        var result = await StatisticsHandler().ComputeAsync(context, 1, new Dictionary<string, StringValues>(), CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status404NotFound);
     }
 
     [UnitTest]

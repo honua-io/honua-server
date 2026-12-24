@@ -970,6 +970,9 @@ public sealed partial class TemporaryFileServiceTests : IDisposable
                 "Distributed import progress state is unavailable while attempting to set progress.");
         }
 
+        public Task<bool> TrySetUnlessEndedAsync(UploadProgress progress, TimeSpan ttl, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Distributed import progress state is unavailable while attempting to set progress.");
+
         public Task<UploadProgress?> GetProgressAsync(string uploadId, CancellationToken cancellationToken = default)
             => Task.FromResult<UploadProgress?>(null);
 

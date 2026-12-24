@@ -30,7 +30,7 @@ internal static partial class ImportEndpoints
         {
             try
             {
-                await progressStore.SetProgressAsync(uploadId, progress with { TenantId = tenantId }, TimeSpan.FromHours(1), CancellationToken.None);
+                await progressStore.TrySetUnlessEndedAsync(progress with { TenantId = tenantId }, TimeSpan.FromHours(1), CancellationToken.None);
             }
             // Intentionally generic: this is a best-effort progress update callback; a
             // failure to publish progress must not fail the underlying upload/import.

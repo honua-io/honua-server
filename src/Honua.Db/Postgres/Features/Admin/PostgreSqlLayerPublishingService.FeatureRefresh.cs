@@ -290,12 +290,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // folded into the canonical `attributes` JSONB (the primary key is included too, exactly
         // as MaterializeLayerFeaturesAsync does at publish). Order by the layer's field order so
         // the rebuilt JSONB matches the original snapshot shape.
-        var sourceColumns = tableInfo.Columns.ToDictionary(
-            column => column.Name,
-            StringComparer.OrdinalIgnoreCase);
-
+        var (exactLookup, caseInsensitiveLookup) = BuildColumnLookups(tableInfo.Columns);
         var selected = new List<SnapshotAttribute>(publishedAttributes.Count);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var published in publishedAttributes)
         {
             if (string.Equals(published.SourceColumn, geometryColumn, StringComparison.OrdinalIgnoreCase))
@@ -303,7 +300,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 continue;
             }
 
-            if (sourceColumns.TryGetValue(published.SourceColumn, out var column) && seen.Add(column.Name))
+            var (column, ambiguousMatches) = ResolveColumnByName(published.SourceColumn, exactLookup, caseInsensitiveLookup);
+            if (ambiguousMatches is not null)
+            {
+                throw AmbiguousColumn(published.FieldName, ambiguousMatches);
+            }
+
+            if (column is not null && seen.Add(column.Name))
             {
                 selected.Add(published with { SourceColumn = column.Name });
             }

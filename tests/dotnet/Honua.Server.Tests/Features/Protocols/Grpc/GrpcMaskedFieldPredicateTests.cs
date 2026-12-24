@@ -39,6 +39,7 @@ namespace Honua.Server.Tests.Features.Protocols.Grpc;
 public sealed partial class GrpcMaskedFieldPredicateTests
 {
     private const string MaskedField = "secret";
+    private const string MaskedFlag = "secret_flag";
 
     private readonly IResourceValidator _resourceValidator = Substitute.For<IResourceValidator>();
     private readonly IFeatureReader _featureReader = Substitute.For<IFeatureReader, IRelationshipStore>();
@@ -80,7 +81,7 @@ public sealed partial class GrpcMaskedFieldPredicateTests
 
         _fieldMaskSource
             .ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(ImmutableArray.Create(MaskedField));
+            .Returns(ImmutableArray.Create(MaskedField, MaskedFlag));
 
         _sqlFilterTranslator
             .Translate(Arg.Any<FilterExpression>(), Arg.Any<MetadataV2Object>())
@@ -197,6 +198,40 @@ public sealed partial class GrpcMaskedFieldPredicateTests
         AssertNoRead();
     }
 
+    [UnitTheory]
+    [InlineData("name = 'a' AND name")]
+    [InlineData("COALESCE(name, 'a')")]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/QueryFeatures")]
+    public async Task QueryFeatures_WhereIsNotACondition_IsRefusedBeforeAnyRead(string where)
+    {
+        var act = () => ExecuteAsync(where, QueryShape.CountOnly);
+
+        var exception = await act.Should().ThrowAsync<RpcException>();
+        exception.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+
+        AssertNoRead();
+    }
+
+    [UnitTheory]
+    [InlineData("{0}")]
+    [InlineData("name = 'a' AND {0}")]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/QueryFeatures")]
+    public async Task QueryFeatures_WhereIsAMaskedFlag_ReadsAsAnUndeclaredField(string where)
+    {
+        const string undeclared = "no_such_flag";
+        var maskedDetail = await RefusalDetailAsync(where.Replace("{0}", MaskedFlag, StringComparison.Ordinal));
+
+        maskedDetail.Replace(MaskedFlag, undeclared, StringComparison.Ordinal)
+            .Should().Be(await RefusalDetailAsync(where.Replace("{0}", undeclared, StringComparison.Ordinal)));
+        AssertNoRead();
+    }
+
+    private async Task<string> RefusalDetailAsync(string where)
+    {
+        var act = () => ExecuteAsync(where, QueryShape.CountOnly);
+        return (await act.Should().ThrowAsync<RpcException>()).Which.Status.Detail;
+    }
+
     private async Task ExecuteAsync(string where, QueryShape shape)
     {
         var request = new Proto.QueryFeaturesRequest
@@ -296,7 +331,8 @@ public sealed partial class GrpcMaskedFieldPredicateTests
                     Type = MetadataV2FieldType.String,
                     Length = 255,
                     Nullable = true
-                }
+                },
+                new MetadataV2Field { Name = MaskedFlag, Type = MetadataV2FieldType.Boolean, Nullable = true }
             ]
         };
 

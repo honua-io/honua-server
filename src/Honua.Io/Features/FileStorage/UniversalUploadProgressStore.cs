@@ -8,6 +8,8 @@ namespace Honua.FileStorage;
 
 internal sealed class UniversalUploadProgressStore : IUploadProgressStore
 {
+    private const int MaxCompareAndSetAttempts = 3;
+
     private readonly IUniversalProgressStore _progressStore;
 
     public UniversalUploadProgressStore(IUniversalProgressStore progressStore)
@@ -24,6 +26,31 @@ internal sealed class UniversalUploadProgressStore : IUploadProgressStore
         ArgumentException.ThrowIfNullOrWhiteSpace(uploadId);
         ArgumentNullException.ThrowIfNull(progress);
         return _progressStore.SetProgressAsync(uploadId, progress, ttl, cancellationToken);
+    }
+
+    public async Task<bool> TrySetUnlessEndedAsync(UploadProgress progress, TimeSpan ttl, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(progress);
+        var write = new OperationProgressWrite(progress.UploadId, progress, ttl);
+        var observedStatus = OperationStatus.Processing;
+        for (var attempt = 0; attempt < MaxCompareAndSetAttempts; attempt++)
+        {
+            var result = await _progressStore.TrySetProgressAsync(write, observedStatus, cancellationToken).ConfigureAwait(false);
+            if (result.Outcome == ProgressCompareAndSetOutcome.NotFound)
+            {
+                await _progressStore.SetProgressAsync(progress.UploadId, progress, ttl, cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+
+            if (result is not { Outcome: ProgressCompareAndSetOutcome.StatusMismatch, CurrentProgress.Status: OperationStatus.Queued or OperationStatus.Processing })
+            {
+                return result.Outcome == ProgressCompareAndSetOutcome.Updated;
+            }
+
+            observedStatus = result.CurrentProgress.Status;
+        }
+
+        return false;
     }
 
     public Task<UploadProgress?> GetProgressAsync(string uploadId, CancellationToken cancellationToken = default)

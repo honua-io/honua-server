@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <None Include="..\Honua.Core.Tests\Raster\CogParser\Fixtures\*" Link="CogFixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\fixtures\raster\titiler-golden\*" Link="ReprojectedCogFixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <PropertyGroup>

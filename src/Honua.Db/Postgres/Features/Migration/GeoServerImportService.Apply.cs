@@ -503,6 +503,13 @@ internal sealed partial class GeoServerImportService
                 $"Catalog layer {linkedLayer.StorageLayerId} already exists for target table {publishRequest.Schema}.{publishRequest.Table} and is linked to target service {linkedLayer.ServiceName}.",
                 linkedLayer.StorageLayerId);
         }
+        catch (LayerPublishingException refused) when (refused.ErrorKind == LayerPublishingErrorKind.Validation)
+        {
+            return CreateExecutionStepResult(
+                step,
+                "manual-review",
+                $"Catalog layer {existingLayerId} already exists, but it could not be linked to the target service: {refused.Message}");
+        }
         catch (LayerPublishingException)
         {
             return CreateExecutionStepResult(
@@ -604,15 +611,6 @@ internal sealed partial class GeoServerImportService
             return [];
         }
 
-        // Workspace scope: respect the operator's requested
-        // workspace scope so unrelated workspaces' data stores are not applied.
-        // When WorkspaceNames is set, only data stores in those workspaces are
-        // eligible. The FilterRequestedResources path keeps the
-        // datastore array workspace-agnostic, so the filter is re-applied here.
-        var scopedWorkspaceNames = request.WorkspaceNames is { Length: > 0 } names
-            ? new HashSet<string>(names, StringComparer.OrdinalIgnoreCase)
-            : null;
-
         var results = new List<MigrationApplyExecutionStepResult>(filteredResources.DataStores.Length);
         foreach (var dataStore in filteredResources.DataStores.OrderBy(static ds => GetDataStoreId(ds.WorkspaceName, ds.Name), StringComparer.Ordinal))
         {
@@ -623,32 +621,6 @@ internal sealed partial class GeoServerImportService
                 string.IsNullOrWhiteSpace(dataStore.WorkspaceName)
                     ? $"datastore-{dataStore.Name}"
                     : $"{dataStore.WorkspaceName}-{dataStore.Name}");
-
-            if (scopedWorkspaceNames is not null &&
-                !string.IsNullOrWhiteSpace(dataStore.WorkspaceName) &&
-                !scopedWorkspaceNames.Contains(dataStore.WorkspaceName))
-            {
-                results.Add(CreateExecutionStepResult(
-                    new MigrationApplyPlanStep
-                    {
-                        Sequence = 0,
-                        StepId = $"datasource:{sourceId}",
-                        SourceId = sourceId,
-                        Kind = "datastore",
-                        Action = "apply-data-source",
-                        Disposition = "manual-review",
-                        TargetServiceName = targetServiceName,
-                        TargetResourceName = dataStore.Name,
-                        Compatibility = new MigrationCompatibilityAssessment
-                        {
-                            Level = "manual-review",
-                            Reason = "Data-source apply rejected by workspace scope guard."
-                        }
-                    },
-                    "manual-review",
-                    $"Data-source apply for '{sourceId}' rejected: source workspace '{dataStore.WorkspaceName}' is outside the requested workspace scope (issue #1098)."));
-                continue;
-            }
 
             var syntheticStep = new MigrationApplyPlanStep
             {
@@ -780,18 +752,6 @@ internal sealed partial class GeoServerImportService
                 step,
                 "manual-review",
                 "The source style was not present in the filtered GeoServer discovery result.");
-        }
-
-        // Workspace scope: respect the operator's requested
-        // workspace scope so unrelated workspaces' styles are not applied.
-        if (request.WorkspaceNames is { Length: > 0 } scopedNames &&
-            !string.IsNullOrWhiteSpace(style.WorkspaceName) &&
-            !scopedNames.Contains(style.WorkspaceName, StringComparer.OrdinalIgnoreCase))
-        {
-            return CreateExecutionStepResult(
-                step,
-                "manual-review",
-                $"Style apply for '{step.SourceId}' rejected: source workspace '{style.WorkspaceName}' is outside the requested workspace scope (issue #1098).");
         }
 
         if (!request.ApplyMode || _catalogWriter == null)

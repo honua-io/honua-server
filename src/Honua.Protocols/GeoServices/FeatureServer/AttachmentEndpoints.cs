@@ -18,6 +18,7 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
@@ -219,22 +220,10 @@ internal static partial class AttachmentEndpoints
         if (!string.IsNullOrWhiteSpace(definitionExpression))
         {
             var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-            var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, definitionExpression);
-            if (!parseResult.IsSuccess)
-            {
-                await RouteValidationHelpers.WriteValidationErrorAsync(
-                    context,
-                    "definitionExpression is not a valid WHERE clause for this layer.");
-                return;
-            }
-
             // The caller's view of the layer: a masked field reads as an undeclared one, and a refused layer is refused.
             var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
                 context, resource.Value.Resource, cancellationToken).ConfigureAwait(false);
-            var translationResult = filterService.Translate(
-                parseResult.Expression,
-                callerResource.WithoutHiddenSchemaFields());
-            if (!translationResult.IsSuccess)
+            if (!GeoServicesWhereClause.Translate(filterService, callerResource, definitionExpression).IsSuccess)
             {
                 await RouteValidationHelpers.WriteValidationErrorAsync(
                     context,

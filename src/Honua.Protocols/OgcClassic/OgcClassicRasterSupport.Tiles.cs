@@ -3,7 +3,6 @@
 
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
-using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Tiles;
 using Honua.Infrastructure.Models;
@@ -38,6 +37,7 @@ internal static partial class OgcClassicRasterSupport
 
     private readonly record struct TileGridSpec
     {
+        public required string TileMatrixSetId { get; init; }
         public required TileBounds Bounds { get; init; }
         public required int Srid { get; init; }
         public required int Width { get; init; }
@@ -79,13 +79,10 @@ internal static partial class OgcClassicRasterSupport
             return postgisTile.Value;
         }
 
-        if (tileSpec.Mode == RasterTileGridMode.WebMercatorQuad)
+        var cogTile = await TryRenderCogTileAsync(context, (request, tileSpec.TileMatrixSetId), cancellationToken).ConfigureAwait(false);
+        if (cogTile is not null)
         {
-            var cogTile = await TryRenderCogTileAsync(context, request, cancellationToken).ConfigureAwait(false);
-            if (cogTile is not null)
-            {
-                return cogTile.Value;
-            }
+            return cogTile.Value;
         }
 
         return CreateTransparentTile(tileSpec.Width, tileSpec.Height);
@@ -99,6 +96,7 @@ internal static partial class OgcClassicRasterSupport
                 ?? throw new ArgumentOutOfRangeException(nameof(request), "Requested level is not part of the tile matrix set.");
             return new TileGridSpec
             {
+                TileMatrixSetId = custom.Id,
                 Bounds = bounds,
                 Srid = custom.Srid,
                 Width = custom.TileWidth,
@@ -111,6 +109,7 @@ internal static partial class OgcClassicRasterSupport
         {
             return new TileGridSpec
             {
+                TileMatrixSetId = TileMatrixSetRegistry.WorldCrs84QuadId,
                 Bounds = TileMath.GetTileBoundsGeographic(request.TileCol, request.TileRow, request.TileMatrix),
                 Srid = GeographicTileSrid,
                 Width = TileSize,
@@ -121,6 +120,7 @@ internal static partial class OgcClassicRasterSupport
 
         return new TileGridSpec
         {
+            TileMatrixSetId = TileMatrixSetRegistry.WebMercatorQuadId,
             Bounds = TileMath.GetTileBounds(request.TileCol, request.TileRow, request.TileMatrix),
             Srid = TileSrid,
             Width = TileSize,
@@ -223,30 +223,26 @@ internal static partial class OgcClassicRasterSupport
 
     private static async Task<RasterTileRenderResult?> TryRenderCogTileAsync(
         HttpContext context,
-        RasterTileRequest request,
+        (RasterTileRequest Request, string TileMatrixSetId) tile,
         CancellationToken cancellationToken)
     {
+        var request = tile.Request;
         var cogResolver = context.RequestServices.GetService<ICogTileResolver>();
-        if (cogResolver is null || request.Snapshot is null)
-        {
-            return null;
-        }
-
-        var storageLayerId = request.Snapshot.Index.PublicationsById.TryGetValue(request.PublicationId, out var publication)
-            ? request.Snapshot.ResolveStorageLayerId(publication)
-            : null;
-        if (storageLayerId is not { } lookupLayerId ||
-            CogPublicationBinding.Resolve(request.Snapshot, lookupLayerId)?.Metadata.Id != request.PublicationId)
+        if (cogResolver is null || ResolveBoundCogLayerId(request.Snapshot, request.PublicationId) is not { } lookupLayerId)
         {
             return null;
         }
 
         var lookup = await cogResolver.GetTileForLayerAsync(
-            lookupLayerId,
-            request.TileMatrix,
-            request.TileRow,
-            request.TileCol,
-            RasterFormat.PNG,
+            new CogLayerTileRequest
+            {
+                LayerId = lookupLayerId,
+                TileMatrixSetId = tile.TileMatrixSetId,
+                Level = request.TileMatrix,
+                Row = request.TileRow,
+                Col = request.TileCol,
+                Format = RasterFormat.PNG,
+            },
             cancellationToken).ConfigureAwait(false);
 
         if (lookup.EditionGateHit)
@@ -255,6 +251,11 @@ internal static partial class OgcClassicRasterSupport
                 context,
                 "COG Serving requires an active Pro entitlement. Install a license that includes 'raster.cloud-cog-serving'.",
                 ["entitlement: raster.cloud-cog-serving"]));
+        }
+
+        if (CogTileRefusalHttpResults.TryCreate(context, lookup) is { } refusal)
+        {
+            return RasterTileRenderResult.Failure(refusal);
         }
 
         return lookup.Result is { Data.Length: > 0 }
