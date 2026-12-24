@@ -28,6 +28,9 @@ public static class EpsgAxisOrderCatalog
             _ => AxisOrder.NorthEast
         };
 
+    public static AxisOrder ResolveAxisOrder(int epsgCode)
+        => ResolveOfficialEpsgAxisOrder(epsgCode) ?? AxisOrder.EastNorth;
+
     public static bool IsGeographic(int epsgCode)
         => _axes.Value.GetValueOrDefault(epsgCode) is LatitudeFirst or LongitudeFirst;
 

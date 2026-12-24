@@ -13,6 +13,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Query;
@@ -563,9 +564,7 @@ internal sealed partial class Wfs20Handler
             return definition.Value.AxisOrder;
         }
 
-        return SpatialReference.Create(outputSrid).IsGeographic
-            ? AxisOrder.NorthEast
-            : AxisOrder.EastNorth;
+        return EpsgAxisOrderCatalog.ResolveAxisOrder(outputSrid);
     }
 
     internal static bool IsCrs84Request(string? srsName)
