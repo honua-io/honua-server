@@ -247,6 +247,30 @@ public sealed class GeoServicesGeometryConverterAuditTests
     }
 
     [UnitTest]
+    public void ConvertPolygon_WithManyHolesAtOneVertexOfADetailedShell_ThrowsArgumentException()
+    {
+        var petals = Enumerable.Range(1, 4_000).SelectMany(i => new double[][] { [i, 10_000], [i + 0.5, 10_000], [0, 0] });
+        double[][] shell = [[0, 0], .. petals];
+        var holes = Enumerable.Range(1, 4).Select(i => new double[][] { [0, 0], [i, 9_000], [i + 0.4, 9_000], [0, 0] }.Reverse().ToArray());
+
+        AssertRefused([shell, .. holes]);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithManyHolesOutsideTheShells_KeepsEveryRing()
+    {
+        var outside = Enumerable.Range(0, 5_000).Select(i => CounterClockwiseSquare(i * 2, -10, (i * 2) + 1, -9));
+        var inside = Enumerable.Range(0, 5_000).Select(i => CounterClockwiseSquare(1, (i * 2) + 1, 9_999, (i * 2) + 2));
+
+        var converted = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+            new GeoServicesGeometry { Rings = [ClockwiseSquare(0, 0, 10_001, 10_001), .. outside, .. inside] });
+
+        var polygons = converted.Should().BeOfType<MultiPolygon>().Which.Geometries.Cast<Polygon>().ToArray();
+        polygons.Should().HaveCount(5_001);
+        polygons.Sum(polygon => polygon.NumInteriorRings).Should().Be(5_000);
+    }
+
+    [UnitTest]
     public void ConvertPolygon_WithManyNestedContours_PairsEachHoleWithItsShell()
     {
         var contours = Enumerable.Range(0, 400)

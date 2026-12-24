@@ -42,6 +42,24 @@ public sealed class EnvelopeIndexTests
         visitor.Items.Should().NotBeEmpty().And.HaveCountLessThan(5 * 16);
     }
 
+    [UnitTest]
+    public void Query_AfterEachAddedItem_FindsTheItemsThatALinearScanFinds()
+    {
+        var random = new Random(7);
+        var items = Enumerable.Range(0, 20).Select(_ => RandomEnvelope(random)).ToList();
+        var index = new GrowingEnvelopeIndex<Envelope>(items, static item => item);
+
+        for (var i = 0; i < 300; i++)
+        {
+            items.Add(RandomEnvelope(random));
+            index.Add(items[^1]);
+            var area = RandomEnvelope(random);
+            var visitor = new Collector(maxGroups: int.MaxValue);
+            index.Query(area, visitor);
+            visitor.Items.Should().BeEquivalentTo(items.Where(area.Intersects));
+        }
+    }
+
     private static Envelope RandomEnvelope(Random random)
     {
         var corner = new Coordinate(random.NextDouble() * 100, random.NextDouble() * 100);

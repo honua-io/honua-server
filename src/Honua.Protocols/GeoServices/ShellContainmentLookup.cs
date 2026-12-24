@@ -3,7 +3,6 @@
 
 using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.Index.Quadtree;
 
 namespace Honua.Protocols.GeoServices;
 
@@ -18,10 +17,9 @@ internal sealed class ShellContainmentLookup
     private readonly List<LinearRing> _shells;
     private readonly GeometryFactory _factory;
     private readonly List<ShellEntry> _entries;
-    private readonly EnvelopeIndex<ShellEntry> _index;
+    private readonly GrowingEnvelopeIndex<ShellEntry> _index;
     private readonly RingCoverageTester _coverage;
     private readonly ShellMatchCollector _collector;
-    private Quadtree<ShellEntry>? _promotedIndex;
 
     public Dictionary<LinearRing, List<LinearRing>> Assignments { get; } =
         new(ReferenceEqualityComparer.Instance);
@@ -39,7 +37,7 @@ internal sealed class ShellContainmentLookup
             _entries.Add(new ShellEntry(i, shells[i], factory.CreatePolygon(shells[i])));
         }
 
-        _index = new EnvelopeIndex<ShellEntry>(_entries, static entry => entry.Envelope);
+        _index = new GrowingEnvelopeIndex<ShellEntry>(_entries, static entry => entry.Envelope);
     }
 
     public void AssignHoles(List<LinearRing> holes)
@@ -102,8 +100,7 @@ internal sealed class ShellContainmentLookup
         _shells.Add(hole);
         var promotedEntry = new ShellEntry(_entries.Count, hole, holePolygon);
         _entries.Add(promotedEntry);
-        _promotedIndex ??= new Quadtree<ShellEntry>();
-        _promotedIndex.Insert(promotedEntry.Envelope, promotedEntry);
+        _index.Add(promotedEntry);
     }
 
     private void AddAssignment(LinearRing shell, LinearRing ring)
@@ -121,11 +118,6 @@ internal sealed class ShellContainmentLookup
     {
         _collector.Matches.Clear();
         _index.Query(envelope, _collector);
-        foreach (var promoted in _promotedIndex?.Query(envelope) ?? [])
-        {
-            _collector.Visit(promoted);
-        }
-
         return _collector.Matches;
     }
 

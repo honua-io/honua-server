@@ -10,7 +10,7 @@ using NetTopologySuite.Operation.RelateNG;
 
 namespace Honua.Protocols.GeoServices;
 
-// Tells whether one ring covers another. All tests of one geometry share a budget of work, because
+// Tells whether one ring covers another. The tests of all geometries of a request share a budget of work, because
 // rings that cross or touch each other in many places make a single test expensive.
 internal sealed class RingCoverageTester(long workLimit)
 {
@@ -84,6 +84,7 @@ internal sealed class RingCoverageTester(long workLimit)
     private sealed class CrossingDetector(RingCoverageTester tester) : MonotoneChainOverlapAction, IEnvelopeIndexVisitor<MonotoneChain>
     {
         private readonly RobustLineIntersector _intersector = new();
+        private readonly Dictionary<Coordinate, int> _touches = [];
 
         public MonotoneChain Current { get; set; } = null!;
 
@@ -109,7 +110,20 @@ internal sealed class RingCoverageTester(long workLimit)
             tester.Spend(1);
             _intersector.ComputeIntersection(seg1.P0, seg1.P1, seg2.P0, seg2.P1);
             HasCrossing |= _intersector.IsProper;
-            HasTouch |= _intersector.HasIntersection;
+            for (var i = 0; i < _intersector.IntersectionNum; i++)
+            {
+                AddTouch(_intersector.GetIntersection(i));
+            }
+        }
+
+        // The topology comparison orders the segments that meet at a point one by one, so every further
+        // touch at the same point costs more.
+        private void AddTouch(Coordinate point)
+        {
+            HasTouch = true;
+            var touches = _touches.GetValueOrDefault(point) + 1;
+            tester.Spend(touches);
+            _touches[point.Copy()] = touches;
         }
     }
 }

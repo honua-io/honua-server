@@ -39,6 +39,8 @@ public sealed class EnvelopeIndex<T>
         }
     }
 
+    internal IReadOnlyList<T> Items => _items;
+
     public void Query(Envelope area, IEnvelopeIndexVisitor<T> visitor)
     {
         ArgumentNullException.ThrowIfNull(area);
@@ -46,32 +48,26 @@ public sealed class EnvelopeIndex<T>
 
         var pending = new Stack<(int Level, int Group)>();
         pending.Push((_levels.Count - 1, 0));
-        while (pending.TryPop(out var group) && visitor.EnterGroup())
+        while (pending.TryPop(out var next) && visitor.EnterGroup())
         {
-            foreach (var match in Matches(group, area))
+            var (level, group) = next;
+            var envelopes = _levels[level];
+            var end = Math.Min((group + 1) * GroupSize, envelopes.Length);
+            for (var i = group * GroupSize; i < end; i++)
             {
-                if (group.Level == 0)
+                if (!envelopes[i].Intersects(area))
                 {
-                    visitor.Visit(_items[match]);
+                    continue;
+                }
+
+                if (level == 0)
+                {
+                    visitor.Visit(_items[i]);
                 }
                 else
                 {
-                    pending.Push((group.Level - 1, match));
+                    pending.Push((level - 1, i));
                 }
-            }
-        }
-    }
-
-    private IEnumerable<int> Matches((int Level, int Group) group, Envelope area)
-    {
-        var envelopes = _levels[group.Level];
-        var start = group.Group * GroupSize;
-        var end = Math.Min(start + GroupSize, envelopes.Length);
-        for (var i = start; i < end; i++)
-        {
-            if (envelopes[i].Intersects(area))
-            {
-                yield return i;
             }
         }
     }
@@ -81,11 +77,14 @@ public sealed class EnvelopeIndex<T>
     {
         var groups = (items.Length + GroupSize - 1) / GroupSize;
         var stripSize = Math.Max((int)Math.Ceiling(Math.Sqrt(groups)), 1) * GroupSize;
-        return items
-            .OrderBy(item => envelopeOf(item).MinX + envelopeOf(item).MaxX)
-            .Chunk(stripSize)
-            .SelectMany(strip => strip.OrderBy(item => envelopeOf(item).MinY + envelopeOf(item).MaxY))
-            .ToArray();
+        Array.Sort(Array.ConvertAll(items, item => envelopeOf(item).MinX + envelopeOf(item).MaxX), items);
+        var bottomUp = Array.ConvertAll(items, item => envelopeOf(item).MinY + envelopeOf(item).MaxY);
+        for (var start = 0; start < items.Length; start += stripSize)
+        {
+            Array.Sort(bottomUp, items, start, Math.Min(stripSize, items.Length - start));
+        }
+
+        return items;
     }
 
     private static Envelope Union(Envelope[] envelopes)
