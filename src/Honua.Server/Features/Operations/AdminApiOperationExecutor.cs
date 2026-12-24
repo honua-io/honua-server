@@ -174,31 +174,19 @@ internal sealed class AdminApiOperationExecutor : IOperationExecutor, IOperation
 
     private string GetFailureReason(OperationPolicyContext context, HttpResponseMessage response, string payload)
     {
-        var fallback = $"Admin API returned {(int)response.StatusCode} ({response.ReasonPhrase}).";
-        if (string.IsNullOrWhiteSpace(context.ApprovedProposalId) || !FolderOperationCredential.IsFolderMutation(OperationId))
-            return fallback;
-
-        var failure = response.StatusCode switch
+        FolderMutationFailure? folderRefusal = response.StatusCode switch
         {
             HttpStatusCode.PreconditionFailed => FolderMutationFailure.ApprovalSnapshotChanged,
             HttpStatusCode.Forbidden => FolderMutationFailure.RequesterAuthorizationChanged,
             _ => null
         };
-        if (failure is null)
-            return fallback;
-
-        try
-        {
-            using var document = JsonDocument.Parse(payload);
-            return document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("detail", out var detail) &&
-                detail.ValueKind == JsonValueKind.String && detail.GetString() == failure.Detail
-                ? failure.Detail : fallback;
-        }
-        catch (JsonException)
-        {
-            return fallback;
-        }
+        var isClassified = folderRefusal is not null
+            && !string.IsNullOrWhiteSpace(context.ApprovedProposalId)
+            && FolderOperationCredential.IsFolderMutation(OperationId)
+            && AdminApiFailureReason.ReadRawDetail(payload) == folderRefusal.Detail;
+        return isClassified
+            ? folderRefusal!.Detail
+            : AdminApiFailureReason.Describe(context, $"Admin API returned {(int)response.StatusCode} ({response.ReasonPhrase})", payload);
     }
 
     public async Task<OperationStatus> GetStatusAsync(OperationHandle handle, CancellationToken cancellationToken = default)
