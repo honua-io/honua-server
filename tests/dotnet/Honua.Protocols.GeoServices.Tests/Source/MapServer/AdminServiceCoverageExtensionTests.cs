@@ -37,9 +37,9 @@ public sealed class AdminServiceCoverageExtensionTests : MapServerEndpointTestBa
     {
         string[] protocols =
         [
-            MetadataV2ServiceProtocols.FeatureServer,
-            MetadataV2ServiceProtocols.MapServer,
-            MetadataV2ServiceProtocols.ImageServer,
+            ServiceProtocols.FeatureServer,
+            ServiceProtocols.MapServer,
+            ServiceProtocols.ImageServer,
         ];
         var graph = Fixture.GetCurrentV2GraphSnapshot().Graph;
         var services = graph.Services
