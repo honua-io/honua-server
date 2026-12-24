@@ -13,7 +13,7 @@ namespace Honua.Core.Queries.Filters.Fes20;
 // segment pairs that could cross.
 internal sealed class SurfacePatchMerger
 {
-    internal const long MaxCandidatePairsPerDocument = 100_000;
+    internal const long MaxCandidatePairsPerDocument = 25_000;
 
     private long _remainingPairs = MaxCandidatePairsPerDocument;
 

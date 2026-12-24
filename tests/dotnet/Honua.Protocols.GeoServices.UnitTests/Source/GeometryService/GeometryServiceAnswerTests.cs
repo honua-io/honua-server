@@ -70,9 +70,10 @@ public sealed class GeometryServiceAnswerTests
     [UnitTheory]
     [InlineData("geodesic", null, 1000 / FootMeters)]
     [InlineData("geodesic", "9001", 1000)]
+    [InlineData("preserveShape", null, 1000 / FootMeters)]
     [InlineData("ground", null, 1000)]
     [Operation(Operations.Area)]
-    public async Task AreasAndLengths_OnTheSpheroid_AnswersInTheCrsUnitOnlyForGeodesic(
+    public async Task AreasAndLengths_OnTheSpheroid_AnswersInTheCrsUnitExceptForGround(
         string calculationType, string? lengthUnit, double expectedLength)
     {
         _engine.ProjectAsync(default!, default, default, default(CancellationToken)).ReturnsForAnyArgs(call => (byte[])call.Args()[0]);
@@ -87,7 +88,7 @@ public sealed class GeometryServiceAnswerTests
             ["lengthUnit"] = lengthUnit
         });
 
-        var expectedArea = calculationType == "geodesic" ? 1000 / (FootMeters * FootMeters) : 1000;
+        var expectedArea = calculationType == "ground" ? 1000 : 1000 / (FootMeters * FootMeters);
         answer.GetProperty("areas")[0].GetDouble().Should().BeApproximately(expectedArea, 1e-6);
         answer.GetProperty("lengths")[0].GetDouble().Should().BeApproximately(expectedLength, 1e-6);
     }

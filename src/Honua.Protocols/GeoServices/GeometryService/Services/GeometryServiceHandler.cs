@@ -2617,10 +2617,10 @@ internal sealed partial class GeometryServiceHandler(
             DensifyInRequestCrs(geometries.Second, spatialContext, vertexBudget));
     }
 
-    // Without a unit a geodesic measure is in the unit of a projected CRS; ground and preserveShape stay in meters.
+    // Without a unit geodesic and preserveShape answer in the unit of a projected CRS; ground stays in meters.
     private static double ConvertSpheroidArea(double squareMeters, MeasurementParameters parameters, MeasurementSpatialContext spatialContext)
     {
-        if (parameters.CalculationType != MeasurementCalculationType.Geodesic || !string.IsNullOrWhiteSpace(parameters.AreaUnit))
+        if (parameters.CalculationType == MeasurementCalculationType.Ground || !string.IsNullOrWhiteSpace(parameters.AreaUnit))
         {
             return ConvertAreaFromMetersSquared(squareMeters, parameters.AreaUnit);
         }
@@ -2630,9 +2630,9 @@ internal sealed partial class GeometryServiceHandler(
     }
 
     private static double ConvertSpheroidPerimeter(double meters, MeasurementParameters parameters, MeasurementSpatialContext spatialContext)
-        => parameters.CalculationType == MeasurementCalculationType.Geodesic
-            ? meters / GroundLengthUnitMeters(parameters.LengthUnit, spatialContext)
-            : ConvertLengthFromMeters(meters, parameters.LengthUnit);
+        => parameters.CalculationType == MeasurementCalculationType.Ground
+            ? ConvertLengthFromMeters(meters, parameters.LengthUnit)
+            : meters / GroundLengthUnitMeters(parameters.LengthUnit, spatialContext);
 
     // Without a unit a ground length is in the unit of a projected CRS, or in meters on a geographic one.
     private static double GroundLengthUnitMeters(string? unit, MeasurementSpatialContext spatialContext)

@@ -454,7 +454,7 @@ Geometry Service request budgets:
 
 Known parameter-level caveats:
 
-- `areasAndLengths` and `lengths`: `calculationType=planar` selects the compatibility result (geographic axes use equatorial radius 6,371,000 m and do not apply cos(latitude); projected linear units are unchanged). `calculationType=ground` selects the ground result on the WGS 84 spheroid. `calculationType=geodesic` is the unchanged vertex-geodesic measure. `calculationType=preserveShape` returns ground metres of the shape sampled in the request CRS.
+- `areasAndLengths` and `lengths`: `calculationType=planar` selects the compatibility result (geographic axes use equatorial radius 6,371,000 m and do not apply cos(latitude); projected linear units are unchanged). `calculationType=ground` selects the ground result on the WGS 84 spheroid. `calculationType=geodesic` is the vertex-geodesic measure. `calculationType=preserveShape` measures the shape sampled in the request CRS on the spheroid.
 - `f` supports `json`/`pjson` only; `f=html` is rejected.
 - `clip` uses the envelope of the clip geometry, not its full shape.
 - `findTransformations` returns the applicable default from the shared GeoServices REST datum
@@ -465,9 +465,9 @@ Known parameter-level caveats:
 - `toGeoCoordinateString`/`fromGeoCoordinateString` support `MGRS` and `USNG`;
   `UTM`, `GARS`, `GEOREF`, `DD`, `DDM`, and `DMS` return a clear 400.
 - `distance` takes the same `calculationType` values as `lengths`. When it is omitted, `geodesic=true` measures on the spheroid; otherwise the distance is planar.
-- Without a unit, `densify` with `geodesic=true`, `areasAndLengths` with `calculationType=geodesic`,
-  and `distance` measured on the spheroid use the unit of a projected `sr` (squared for areas),
-  and metres on a geographic one.
+- Without a unit, `densify` with `geodesic=true`, `areasAndLengths` with `calculationType=geodesic`
+  or `preserveShape`, and `distance` measured on the spheroid use the unit of a projected `sr` (squared for areas),
+  and metres on a geographic one. `lengths`, and `areasAndLengths` with `calculationType=ground`, stay in metres.
 - `buffer` answers in `outSR`, else `bufferSR`, else `inSR`.
 - `trimExtend` extends both ends of each path. Of the `trimExtend.extendHow` flags, only 8 (keep the first
   end) and 16 (keep the last end) are applied. A polyline that is neither trimmed nor
@@ -489,7 +489,7 @@ the shared `IRoutingProvider` routing pipeline.
 Input coordinates are interpreted in the `spatialReference` that the GeoServices REST FeatureSet (or each of its geometries)
 declares on `stops`, `facilities`, `incidents`, `origins`, `destinations`, `demandPoints`, and the barrier parameters,
 exactly as GeoServices REST clients send them. Only the inputs the solve operation consumes are read, and `latestWkid`
-takes precedence over a legacy GeoServices REST `wkid`. Web Mercator aliases such as `102100` resolve to EPSG:3857. The Honua
+takes precedence over a legacy GeoServices REST `wkid`. Web Mercator aliases such as `102100` resolve to EPSG:3857. In Web Mercator output, the part of a line or polygon past the antimeridian is moved to the other edge of the map, and that shape is returned without Z and M. The Honua
 `inSR` extension applies only to input that declares no reference, and otherwise defaults to `outSR`. A request whose
 inputs declare different references, or whose `inSR` contradicts a declared reference, is rejected with a GeoServices
 400 rather than solved in a guessed reference.

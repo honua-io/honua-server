@@ -56,7 +56,7 @@ public sealed class Fes20CurveAndSurfaceTests
     [UnitTest]
     public void ParseFilter_ManySurfacesOfCrossingPatches_ShareOneBudget()
     {
-        var surface = CrossingPatches(teeth: 60);
+        var surface = CrossingPatches(teeth: 30);
         static string Intersects(string gml) => $"<fes:Intersects><fes:ValueReference>geom</fes:ValueReference>{gml}</fes:Intersects>";
         var filter = "<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\" xmlns:gml=\"http://www.opengis.net/gml/3.2\"><fes:Or>"
             + string.Concat(Enumerable.Repeat(Intersects(surface), 40)) + "</fes:Or></fes:Filter>";
