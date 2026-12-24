@@ -56,6 +56,17 @@ public sealed class CrsIdentifierTests
         "   ",
     ];
 
+    [UnitTheory]
+    [InlineData("http://www.opengis.net/def/crs/OGC/0/CRS84h", true)]
+    [InlineData("<http://www.opengis.net/def/crs/OGC/1.3/CRS84h>", true)]
+    [InlineData("urn:ogc:def:crs:OGC::CRS84h", true)]
+    [InlineData("CRS84h", true)]
+    [InlineData("http://www.opengis.net/def/crs/OGC/1.3/CRS84", false)]
+    [InlineData("EPSG:4979", false)]
+    [InlineData("", false)]
+    public void IsCrs84h_NamesTheCrsWithHeightsOnly(string identifier, bool expected)
+        => CrsIdentifier.IsCrs84h(identifier).Should().Be(expected);
+
     [UnitTest]
     public void IsWgs84_RecognizedWgs84Spellings_ReturnsTrue()
     {
