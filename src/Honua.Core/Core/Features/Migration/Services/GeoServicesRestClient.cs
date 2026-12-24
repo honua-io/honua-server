@@ -157,15 +157,15 @@ internal sealed partial class GeoServicesRestClient
                 credentials).ConfigureAwait(false);
             featureCount = checked((int)count);
         }
-        // Best-effort enrichment only: a failed count query still surfaces the rest of the
-        // layer metadata. Cancellation must propagate rather than be swallowed as a
+        // Best-effort enrichment only: a failed or timed-out count query still surfaces the rest of the
+        // layer metadata. Cancellation by the caller must propagate rather than be swallowed as a
         // "count unavailable" result.
         catch (InvalidOperationException ex)
             when (ex.Message.StartsWith("ArcGIS response error", StringComparison.Ordinal))
         {
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             Log.FeatureCountFailed(_logger, layerId, ex);
         }
