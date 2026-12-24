@@ -287,7 +287,7 @@ public class SceneWorkflowEndpointsTests : IAsyncLifetime
         return form;
     }
 
-    private static byte[] BuildValidTilesetZip()
+    internal static byte[] BuildValidTilesetZip()
     {
         var glb = ObjToGlbConverter.Convert(Encoding.UTF8.GetBytes(SampleObj)).GlbBytes;
         const double degToRad = Math.PI / 180.0;

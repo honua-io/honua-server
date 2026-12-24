@@ -4,13 +4,14 @@
 using System.Globalization;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Scene.Domain;
+using Honua.Core.Features.StagedUploads.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Scene;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Features.Admin.Scene;
 
-// Turns a scene limit into its typed problem response and gives back the capacity of a request that
+// Turns a scene limit or a refused staged upload into its typed problem response and gives back the capacity of a request that
 // was refused after admission but before its job started.
 internal sealed class SceneJobBudgetFilter : IEndpointFilter
 {
@@ -28,6 +29,10 @@ internal sealed class SceneJobBudgetFilter : IEndpointFilter
             unstartedOutcome = SceneJobOutcome.LimitExceeded;
             return CreateLimitProblem(http, ex.Diagnostic);
         }
+        catch (StagedUploadException ex)
+        {
+            return StagedUploadProblems.From(http, ex);
+        }
         catch (ServiceUnavailableException)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(http, StatusCodes.Status503ServiceUnavailable,
@@ -41,9 +46,9 @@ internal sealed class SceneJobBudgetFilter : IEndpointFilter
         }
     }
 
-    // Handlers map unexpected failures to a generic 500; these two carry their own response.
+    // Handlers map unexpected failures to a generic 500; these carry their own response.
     internal static bool HasOwnResponse(Exception exception)
-        => exception is SceneLimitExceededException or ServiceUnavailableException;
+        => exception is SceneLimitExceededException or ServiceUnavailableException or StagedUploadException;
 
     internal static ProblemLimit ToProblemLimit(SceneLimitDiagnostic diagnostic)
         => new()
@@ -91,4 +96,10 @@ internal static class SceneJobBudgetEndpointExtensions
             .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status507InsufficientStorage);
+
+    public static RouteHandlerBuilder AcceptStagedUpload(this RouteHandlerBuilder route)
+        => route
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status410Gone);
 }

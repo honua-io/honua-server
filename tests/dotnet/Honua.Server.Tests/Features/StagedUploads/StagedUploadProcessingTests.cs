@@ -268,7 +268,7 @@ public abstract partial class StagedUploadProcessingTests(PostgresFixture fixtur
         var reference = await NewCompleter(_schema.NewSessionStore()).CompleteAsync(key, default);
         var claim = new StagedArtifactClaim(reference.Reference, StagedUploadSchema.Owner, "job-1");
         var leases = NewLeases();
-        (await leases.ClaimAsync(claim, TimeSpan.FromMinutes(5))).Should().Be(reference);
+        (await leases.ClaimAsync(claim, TimeSpan.FromMinutes(5))).Should().Be(new StagedArtifact(reference, "terrain.las"));
         await _schema.ExpireSessionAsync(key.SessionId);
         await NewMaintenance().RunOnceAsync();
 

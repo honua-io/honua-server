@@ -11,10 +11,12 @@ namespace Honua.Infrastructure.StagedUploads;
 internal sealed class StagedArtifactLeases(
     IStagedArtifactLeaseStore leases, IStagedContentStore content, IOptions<StagedUploadOptions> options) : IStagedArtifactLeases
 {
-    public async Task<StagedArtifactReference> ClaimAsync(
+    public async Task<StagedArtifact> ClaimAsync(
         StagedArtifactClaim claim, TimeSpan duration, CancellationToken cancellationToken = default)
-        => StagedArtifactReference.For(
-            await leases.ClaimAsync(ToHold(claim), ValidDuration(duration), cancellationToken).ConfigureAwait(false));
+    {
+        var session = await leases.ClaimAsync(ToHold(claim), ValidDuration(duration), cancellationToken).ConfigureAwait(false);
+        return new StagedArtifact(StagedArtifactReference.For(session), session.Request.FileName);
+    }
 
     public Task RenewAsync(StagedArtifactClaim claim, TimeSpan duration, CancellationToken cancellationToken = default)
         => leases.RenewAsync(ToHold(claim), ValidDuration(duration), cancellationToken);

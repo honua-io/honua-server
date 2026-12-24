@@ -47,6 +47,7 @@ internal static partial class SceneWorkflowEndpoints
             .Produces<SceneArchiveIngestResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
             .EnforceSceneJobBudget()
+            .AcceptStagedUpload()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .WithMetadata(StreamedUploadEndpointMetadata.Instance)
@@ -60,6 +61,7 @@ internal static partial class SceneWorkflowEndpoints
             .Produces<SceneModelIngestResponse>(StatusCodes.Status201Created)
             .Produces<SceneJobAcceptedResponse>(StatusCodes.Status202Accepted)
             .EnforceSceneJobBudget()
+            .AcceptStagedUpload()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .WithMetadata(StreamedUploadEndpointMetadata.Instance)
@@ -127,27 +129,31 @@ internal static partial class SceneWorkflowEndpoints
         if (!context.Request.HasFormContentType)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                "Request must be multipart/form-data with a 'file' field carrying the ZIP/3TZ archive.");
+                "Request must be multipart/form-data with a 'file' or 'stagedReference' field naming the ZIP/3TZ archive.");
         }
 
-        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(
-            context, new SceneUploadLimit(SceneSourceKind.Archive, ImportPayloadSize.MaxSceneArchiveBytes), cancellationToken).ConfigureAwait(false);
+        var limit = new SceneUploadLimit(SceneSourceKind.Archive, ImportPayloadSize.MaxSceneArchiveBytes);
+        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(context, limit, cancellationToken).ConfigureAwait(false);
         if (form is null)
         {
             return formError!;
         }
-        var file = SceneIngestRequestHelpers.FindUpload(form);
+
         var asyncRequested = SceneIngestRequestHelpers.IsAsyncRequested(context, form);
         if (asyncRequested && !SceneIngestRequestHelpers.IsExperimentalAsyncEnabled(context))
         {
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var (fileBytes, fileError) = await ReadUploadedBytesAsync(file, "3D Tiles archive", cancellationToken).ConfigureAwait(false);
-        if (fileError is not null)
+        var (source, sourceError) = await SceneIngestSource.ResolveAsync(context, form, new SceneIngestInput(limit, "3D Tiles archive")).ConfigureAwait(false);
+        if (source is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, fileError);
+            return sourceError!;
         }
+
+        var readContent = asyncRequested
+            ? await source.OpenForQueuedJobAsync(context).ConfigureAwait(false)
+            : await source.ReadDuringRequestAsync(context).ConfigureAwait(false);
 
         if (!SceneIngestRequestHelpers.TryParseFormInt(form, "cacheMaxAgeSeconds", out var cacheMaxAge, out var cacheError))
         {
@@ -160,7 +166,7 @@ internal static partial class SceneWorkflowEndpoints
         }
 
         var request = new SceneTilesetArchiveImportRequest(
-            ArchiveBytes: fileBytes!,
+            ArchiveBytes: [],
             SceneId: SceneIngestRequestHelpers.NullIfEmpty(form["sceneId"]),
             DisplayName: SceneIngestRequestHelpers.NullIfEmpty(form["displayName"]),
             Description: SceneIngestRequestHelpers.NullIfEmpty(form["description"]),
@@ -179,7 +185,8 @@ internal static partial class SceneWorkflowEndpoints
                 work: async (services, ct) =>
                 {
                     var importer = services.GetRequiredService<SceneTilesetArchiveImporter>();
-                    var outcome = await importer.ImportAsync(request, ct).ConfigureAwait(false);
+                    var content = await readContent(services, ct).ConfigureAwait(false);
+                    var outcome = await importer.ImportAsync(request with { ArchiveBytes = content }, ct).ConfigureAwait(false);
                     return new SceneJobExecutionResult(
                         outcome.SceneId,
                         TileCount: null,
@@ -193,7 +200,8 @@ internal static partial class SceneWorkflowEndpoints
         var syncImporter = context.RequestServices.GetRequiredService<SceneTilesetArchiveImporter>();
         try
         {
-            var outcome = await syncImporter.ImportAsync(request, cancellationToken).ConfigureAwait(false);
+            var content = await readContent(context.RequestServices, cancellationToken).ConfigureAwait(false);
+            var outcome = await syncImporter.ImportAsync(request with { ArchiveBytes = content }, cancellationToken).ConfigureAwait(false);
             await SceneIngestRequestHelpers.InvalidateCacheBestEffortAsync(
                 context, outcome.SceneId, ex => SceneWorkflowLog.CacheInvalidationFailed(logger, outcome.SceneId, ex), cancellationToken).ConfigureAwait(false);
 
@@ -249,27 +257,31 @@ internal static partial class SceneWorkflowEndpoints
         if (!context.Request.HasFormContentType)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
-                "Request must be multipart/form-data with a 'file' field carrying the GLB, embedded glTF, or OBJ model.");
+                "Request must be multipart/form-data with a 'file' or 'stagedReference' field naming the GLB, embedded glTF, or OBJ model.");
         }
 
-        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(
-            context, new SceneUploadLimit(SceneSourceKind.Model, ImportPayloadSize.MaxSceneModelBytes), cancellationToken).ConfigureAwait(false);
+        var limit = new SceneUploadLimit(SceneSourceKind.Model, ImportPayloadSize.MaxSceneModelBytes);
+        var (form, formError) = await SceneUploadReader.AdmitAndReadFormAsync(context, limit, cancellationToken).ConfigureAwait(false);
         if (form is null)
         {
             return formError!;
         }
-        var file = SceneIngestRequestHelpers.FindUpload(form);
+
         var asyncRequested = SceneIngestRequestHelpers.IsAsyncRequested(context, form);
         if (asyncRequested && !SceneIngestRequestHelpers.IsExperimentalAsyncEnabled(context))
         {
             return SceneIngestRequestHelpers.CreateAsyncDisabledResult(context);
         }
 
-        var (fileBytes, fileName, fileError) = await ReadUploadedModelAsync(file, cancellationToken).ConfigureAwait(false);
-        if (fileError is not null)
+        var (source, sourceError) = await SceneIngestSource.ResolveAsync(context, form, new SceneIngestInput(limit, "3D model")).ConfigureAwait(false);
+        if (source is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, fileError);
+            return sourceError!;
         }
+
+        var readContent = asyncRequested
+            ? await source.OpenForQueuedJobAsync(context).ConfigureAwait(false)
+            : await source.ReadDuringRequestAsync(context).ConfigureAwait(false);
 
         if (!TryParsePlacement(form, out var placement, out var placementError))
         {
@@ -287,8 +299,8 @@ internal static partial class SceneWorkflowEndpoints
         }
 
         var request = new ModelSceneIngestRequest(
-            ModelBytes: fileBytes!,
-            FileName: fileName!,
+            ModelBytes: [],
+            FileName: source.FileName,
             Placement: placement!,
             SceneId: SceneIngestRequestHelpers.NullIfEmpty(form["sceneId"]),
             DisplayName: SceneIngestRequestHelpers.NullIfEmpty(form["displayName"]),
@@ -307,7 +319,8 @@ internal static partial class SceneWorkflowEndpoints
                 work: async (services, ct) =>
                 {
                     var executor = services.GetRequiredService<ModelScenePublishExecutor>();
-                    var outcome = await executor.IngestAsync(request, ct).ConfigureAwait(false);
+                    var content = await readContent(services, ct).ConfigureAwait(false);
+                    var outcome = await executor.IngestAsync(request with { ModelBytes = content }, ct).ConfigureAwait(false);
                     return new SceneJobExecutionResult(
                         outcome.SceneId,
                         TileCount: 1,
@@ -321,7 +334,8 @@ internal static partial class SceneWorkflowEndpoints
         var syncExecutor = context.RequestServices.GetRequiredService<ModelScenePublishExecutor>();
         try
         {
-            var outcome = await syncExecutor.IngestAsync(request, cancellationToken).ConfigureAwait(false);
+            var content = await readContent(context.RequestServices, cancellationToken).ConfigureAwait(false);
+            var outcome = await syncExecutor.IngestAsync(request with { ModelBytes = content }, cancellationToken).ConfigureAwait(false);
             await SceneIngestRequestHelpers.InvalidateCacheBestEffortAsync(
                 context, outcome.SceneId, ex => SceneWorkflowLog.CacheInvalidationFailed(logger, outcome.SceneId, ex), cancellationToken).ConfigureAwait(false);
 
@@ -495,33 +509,6 @@ internal static partial class SceneWorkflowEndpoints
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status500InternalServerError,
                 "Failed to retrieve scene asset lifecycle view.");
         }
-    }
-
-    private static async Task<(byte[]? Bytes, string? Error)> ReadUploadedBytesAsync(
-        IFormFile? file,
-        string label,
-        CancellationToken cancellationToken)
-    {
-        if (file is null || file.Length == 0)
-        {
-            return (null, $"A non-empty 'file' field carrying the {label} is required.");
-        }
-
-        var bytes = await SceneIngestRequestHelpers.ReadUploadAsync(file, cancellationToken).ConfigureAwait(false);
-        return (bytes, null);
-    }
-
-    private static async Task<(byte[]? Bytes, string? FileName, string? Error)> ReadUploadedModelAsync(
-        IFormFile? file,
-        CancellationToken cancellationToken)
-    {
-        if (file is null || file.Length == 0)
-        {
-            return (null, null, "A non-empty 'file' field carrying the 3D model is required.");
-        }
-
-        var bytes = await SceneIngestRequestHelpers.ReadUploadAsync(file, cancellationToken).ConfigureAwait(false);
-        return (bytes, file.FileName ?? "model.glb", null);
     }
 
     private static bool TryParsePlacement(IFormCollection form, out ModelPlacement? placement, out string? error)

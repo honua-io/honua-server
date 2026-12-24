@@ -18687,13 +18687,27 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "file"
+                "oneOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stagedReference"
+                    ]
+                  }
                 ],
                 "properties": {
                   "file": {
                     "type": "string",
                     "format": "binary"
+                  },
+                  "stagedReference": {
+                    "type": "string",
+                    "description": "Reference of a completed upload session, sent instead of file. Only the caller who uploaded it can use it.",
+                    "example": "honua-staged:v1:0f8fad5bd9cb469fa16570867728950e"
                   },
                   "sceneId": {
                     "type": "string",
@@ -18764,8 +18778,42 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "description": "The staged upload does not exist for this caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The scene id or display name is already registered; the staged upload was not completed (`upload.invalid_state`); or the server lost its hold on the staged upload while the request ran (`upload.lease_not_held`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/UploadProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The staged upload has expired (`upload.expired`) or its content is lost (`upload.content_lost`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -18838,14 +18886,30 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "file",
                   "longitude",
                   "latitude"
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stagedReference"
+                    ]
+                  }
                 ],
                 "properties": {
                   "file": {
                     "type": "string",
                     "format": "binary"
+                  },
+                  "stagedReference": {
+                    "type": "string",
+                    "description": "Reference of a completed upload session, sent instead of file. Only the caller who uploaded it can use it.",
+                    "example": "honua-staged:v1:0f8fad5bd9cb469fa16570867728950e"
                   },
                   "sceneId": {
                     "type": "string",
@@ -18953,8 +19017,42 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "description": "The staged upload does not exist for this caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The scene id or display name is already registered; the staged upload was not completed (`upload.invalid_state`); or the server lost its hold on the staged upload while the request ran (`upload.lease_not_held`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/UploadProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The staged upload has expired (`upload.expired`) or its content is lost (`upload.content_lost`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -19001,7 +19099,7 @@
           "Scenes"
         ],
         "summary": "Ingest CityGML Scene",
-        "description": "Uploads a CityGML document (multipart/form-data, `file` field, 64 MiB maximum) and converts it into a Building Scene Layer 3D Tiles tileset, registering the result as a servable scene. Enterprise-gated: an authenticated operator without the `scene.bim-ingest` entitlement receives 402. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
+        "description": "Uploads a CityGML document (multipart/form-data, `file` or `stagedReference` field, 64 MiB maximum) and converts it into a Building Scene Layer 3D Tiles tileset, registering the result as a servable scene. Enterprise-gated: an authenticated operator without the `scene.bim-ingest` entitlement receives 402. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
         "operationId": "ingestCityGmlScene",
         "parameters": [
           {
@@ -19026,8 +19124,17 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "file"
+                "oneOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stagedReference"
+                    ]
+                  }
                 ],
                 "properties": {
                   "async": {
@@ -19037,7 +19144,12 @@
                   "file": {
                     "type": "string",
                     "format": "binary",
-                    "description": "CityGML document to ingest. Required and non-empty; maximum 64 MiB."
+                    "description": "CityGML document to ingest. Non-empty; maximum 64 MiB."
+                  },
+                  "stagedReference": {
+                    "type": "string",
+                    "description": "Reference of a completed upload session, sent instead of file. Only the caller who uploaded it can use it.",
+                    "example": "honua-staged:v1:0f8fad5bd9cb469fa16570867728950e"
                   },
                   "sceneId": {
                     "type": "string",
@@ -19110,8 +19222,42 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "description": "The staged upload does not exist for this caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The scene id or display name is already registered; the staged upload was not completed (`upload.invalid_state`); or the server lost its hold on the staged upload while the request ran (`upload.lease_not_held`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/UploadProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The staged upload has expired (`upload.expired`) or its content is lost (`upload.content_lost`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -19158,7 +19304,7 @@
           "Scenes"
         ],
         "summary": "Ingest Point Cloud Scene",
-        "description": "Uploads a LAS/LAZ/COPC point cloud (multipart/form-data, `file` field, 256 MiB maximum) and converts it into a 3D Tiles point tileset (`.pnts` quadtree), registering the result as a servable scene. Compressed input and projected source CRSs are dispatched to the out-of-tree point-cloud translate worker when one is configured; without a compatible worker the request fails explicitly with 400. Enterprise-gated: an operator without the `scene.pointcloud-ingest` entitlement receives 402. Set servingFormat to copc to register a validated COPC upload directly for HTTP range reads. This mode requires a COPC source and returns 409 for LAS/LAZ requiring conversion. Direct COPC ingest is synchronous. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
+        "description": "Uploads a LAS/LAZ/COPC point cloud (multipart/form-data, `file` or `stagedReference` field, 256 MiB maximum) and converts it into a 3D Tiles point tileset (`.pnts` quadtree), registering the result as a servable scene. Compressed input and projected source CRSs are dispatched to the out-of-tree point-cloud translate worker when one is configured; without a compatible worker the request fails explicitly with 400. Enterprise-gated: an operator without the `scene.pointcloud-ingest` entitlement receives 402. Set servingFormat to copc to register a validated COPC upload directly for HTTP range reads. This mode requires a COPC source and returns 409 for LAS/LAZ requiring conversion. Direct COPC ingest is synchronous. Experimental async requires the server setting SceneGeneration:EnableExperimentalAsyncJobs and uses a bounded queue on the admitting instance. Capacity limits apply to synchronous and asynchronous requests. A refused limit returns a problem with code, retryable and limit: 413 when the source, output or point count is too large, 422 when the job ran past its time limit, 429 with Retry-After when the instance or deployment is full, and 507 when stored scene bytes have reached their limit. Asynchronous jobs report the same limit in their job status.",
         "operationId": "ingestPointCloudScene",
         "parameters": [
           {
@@ -19183,8 +19329,17 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "file"
+                "oneOf": [
+                  {
+                    "required": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "stagedReference"
+                    ]
+                  }
                 ],
                 "properties": {
                   "async": {
@@ -19194,7 +19349,12 @@
                   "file": {
                     "type": "string",
                     "format": "binary",
-                    "description": "LAS/LAZ/COPC point cloud to ingest. Required and non-empty; maximum 256 MiB."
+                    "description": "LAS/LAZ/COPC point cloud to ingest. Non-empty; maximum 256 MiB."
+                  },
+                  "stagedReference": {
+                    "type": "string",
+                    "description": "Reference of a completed upload session, sent instead of file. Only the caller who uploaded it can use it.",
+                    "example": "honua-staged:v1:0f8fad5bd9cb469fa16570867728950e"
                   },
                   "sceneId": {
                     "type": "string",
@@ -19294,8 +19454,42 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "404": {
+            "description": "The staged upload does not exist for this caller (`upload.not_found`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
+          },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The scene id or display name is already registered; the staged upload was not completed (`upload.invalid_state`); the server lost its hold on the staged upload while the request ran (`upload.lease_not_held`); or an untiled LAS/LAZ file was sent for direct COPC serving, which needs a conversion first.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/UploadProblem"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProblemDetails"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The staged upload has expired (`upload.expired`) or its content is lost (`upload.content_lost`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadProblem"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -28913,6 +29107,11 @@
           "sceneId": {
             "type": "string",
             "nullable": true
+          },
+          "sourceReference": {
+            "type": "string",
+            "nullable": true,
+            "description": "Reference of the staged upload the job reads; absent when the file came with the request."
           },
           "statusUrl": {
             "type": "string"
@@ -62127,7 +62326,8 @@
                   "upload.storage_unavailable",
                   "upload.insufficient_storage",
                   "upload.session_limit",
-                  "upload.staged_bytes_limit"
+                  "upload.staged_bytes_limit",
+                  "upload.lease_not_held"
                 ]
               },
               "retryable": {
