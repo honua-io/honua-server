@@ -36,20 +36,26 @@ class InvalidInput(ValueError):
 class Problem:
     """Why a combination is not green. Only a run that observed something wrong names observations.
 
-    The unanswered ones have no value, because the runner reports a failure instead.
+    The unanswered ones have no value, because the runner reports a failure instead and says why in its message.
     """
 
     text: str
     observations: frozenset[str] = frozenset()
     unanswered: frozenset[str] = frozenset()
+    message: str = ""
 
     def is_excused_by(self, gaps: list[dict[str, Any]]) -> bool:
         """A gap without observations excuses everything, the others together only the observations they name."""
         if any("observations" not in gap for gap in gaps):
             return True
-        excused = {name for gap in gaps for name in gap["observations"]
-                   if not gap.get("onlyUnanswered") or name in self.unanswered}
+        excused = {name for gap in gaps for name in self._excused_names(gap)}
         return bool(self.observations) and self.observations <= excused
+
+    def _excused_names(self, gap: dict[str, Any]) -> frozenset[str]:
+        named = frozenset(gap["observations"])
+        if not gap.get("onlyUnanswered"):
+            return named
+        return named & self.unanswered if gap.get("expectedError", "") in self.message else frozenset()
 
 
 Outcomes = list[tuple[Case, Problem | None]]
@@ -68,11 +74,14 @@ def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str
     if result["status"] == "skipped":
         return Problem(f"was skipped: {result.get('message', 'no reason given')}")
     broken = failures(case.scenario, ScenarioRun(case.parameters, result["observations"], answer_key))
+    message = result.get("message", "")
     if broken:
+        failure = f"; it reports a failure: {message}" if result["status"] == "failed" and message else ""
         return Problem(
-            "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken),
+            "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken) + failure,
             frozenset(check["actual"] for assertion in broken for check in checks_in(assertion)),
-            unanswered_in(case, result))
+            unanswered_in(case, result),
+            message)
     if result["status"] == "failed":
         return Problem(f"reports a failure: {result.get('message', 'no reason given')}")
     return None
@@ -99,6 +108,8 @@ def date_problem(gap: dict[str, Any], today: date) -> str | None:
 def coverage_problem(gap: dict[str, Any], suite: Suite) -> str | None:
     if gap.get("onlyUnanswered") and "observations" not in gap:
         return "counts only for unanswered observations and names none"
+    if "expectedError" in gap and not gap.get("onlyUnanswered"):
+        return "expects an error and does not count only for unanswered observations"
     covered = [case for case in cases_for(suite, gap["sdk"]) if case.is_covered_by(gap)]
     if not covered:
         return "covers no combination that applies to the SDK"
