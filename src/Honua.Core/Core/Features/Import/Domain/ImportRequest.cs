@@ -43,6 +43,9 @@ public sealed class ImportCommitScope
     public required string PhysicalTable { get; init; }
 
     public required int FeatureCount { get; init; }
+
+    // The import swaps out the rows of a table that already existed.
+    public bool ReplacesExistingTable { get; init; }
 }
 
 public delegate ValueTask ImportCommitParticipant(ImportCommitScope scope, CancellationToken cancellationToken);

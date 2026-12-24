@@ -32,7 +32,7 @@ internal static class PublishedImportLayers
     {
         var layersTable = SchemaSearchPath.QualifyTable("layers", table.MetadataSchema);
         var layers = new List<Layer>();
-        if (!await HasLayerCatalogAsync(transaction, table, cancellationToken).ConfigureAwait(false))
+        if (!await HasLayerCatalogAsync(transaction.Connection!, table, cancellationToken).ConfigureAwait(false))
         {
             return layers;
         }
@@ -58,12 +58,12 @@ internal static class PublishedImportLayers
         return layers;
     }
 
-    // A table backs one layer, so an import that will be published to a service is refused while a different
-    // service publishes the table: its rows would be replaced and the publish would then fail.
+    // An import that will be published to a service is refused while a layer outside that service reads the
+    // table, directly or through a geometry-family view: the import would change what that layer serves.
     public static async Task ThrowIfPublishedByAnotherServiceAsync(
         NpgsqlTransaction transaction, Table table, string? publishingServiceName, CancellationToken cancellationToken)
     {
-        if (publishingServiceName is null || !await HasLayerCatalogAsync(transaction, table, cancellationToken).ConfigureAwait(false))
+        if (publishingServiceName is null || !await HasLayerCatalogAsync(transaction.Connection!, table, cancellationToken).ConfigureAwait(false))
         {
             return;
         }
@@ -91,9 +91,9 @@ internal static class PublishedImportLayers
     }
 
     private static async Task<bool> HasLayerCatalogAsync(
-        NpgsqlTransaction transaction, Table table, CancellationToken cancellationToken)
+        NpgsqlConnection connection, Table table, CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand("SELECT to_regclass(@layers) IS NOT NULL", transaction.Connection, transaction);
+        await using var command = new NpgsqlCommand("SELECT to_regclass(@layers) IS NOT NULL", connection);
         command.Parameters.AddWithValue("@layers", SchemaSearchPath.QualifyTable("layers", table.MetadataSchema));
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
@@ -103,13 +103,9 @@ internal static class PublishedImportLayers
     {
         var layersTable = SchemaSearchPath.QualifyTable("layers", table.MetadataSchema);
         var names = new List<string>();
-        await using (var exists = new NpgsqlCommand("SELECT to_regclass(@layers) IS NOT NULL", connection))
+        if (!await HasLayerCatalogAsync(connection, table, cancellationToken).ConfigureAwait(false))
         {
-            exists.Parameters.AddWithValue("@layers", layersTable);
-            if (await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not true)
-            {
-                return names;
-            }
+            return names;
         }
 
         await using var command = new NpgsqlCommand($"""

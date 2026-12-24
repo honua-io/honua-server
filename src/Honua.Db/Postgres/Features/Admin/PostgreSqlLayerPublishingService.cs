@@ -297,24 +297,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         var validation = await ValidateTableForPublishCoreAsync(
                 connectionString,
-                new TablePublishValidationRequest
-                {
-                    AllowEmptyTable = request.AllowEmptyTable,
-                    ManagedStore = isManagedStore,
-                    ExactTypes = request.ExactTypes,
-                    TemporalColumn = request.TemporalColumn,
-                    Schema = schema,
-                    Table = table,
-                    LayerName = request.LayerName,
-                    ServiceName = serviceName,
-                    TargetSrid = request.Srid,
-                    GeometryColumn = request.GeometryColumn,
-                    GeometryType = request.GeometryType,
-                    PrimaryKey = request.PrimaryKey,
-                    Fields = request.Fields,
-                    ConnectionEndpointFingerprint = request.ConnectionEndpointFingerprint,
-                    CommittedSinkPublication = request.CommittedSinkPublication
-                },
+                BuildValidationRequest(request, (schema, table), serviceName),
                 cancellationToken,
                 databases)
             .ConfigureAwait(false);
@@ -386,11 +369,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var serviceSrid = await ResolveExistingServiceSridAsync(databases.Catalog, serviceName, cancellationToken)
             .ConfigureAwait(false);
         var sourceSrid = validation.SourceSrid is > 0 ? validation.SourceSrid : null;
-        var srid = serviceSrid ?? request.Srid ?? sourceSrid ?? 4326;
-        if (srid <= 0)
-        {
-            srid = 4326;
-        }
+        var srid = PublishedSrid(serviceSrid, request, sourceSrid);
         var storageSrid = sourceSrid ?? srid;
         var targetAreaOfUse = sourceSrid is { } source && source != srid
             ? await ReadAreaOfUseAsync(connection, srid, cancellationToken).ConfigureAwait(false)
@@ -882,7 +861,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             checks);
         var inspection = new SourceRowInspection
         {
-            Connection = connection,
+            Scope = new SourceScanScope(connection, databases.EnclosingTransaction),
             Source = new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = geometryColumn },
             TableInfo = tableInfo,
             Request = request,

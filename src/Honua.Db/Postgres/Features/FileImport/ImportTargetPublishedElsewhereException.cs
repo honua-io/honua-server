@@ -4,5 +4,5 @@
 namespace Honua.Db.Postgres.Features.FileImport;
 
 internal sealed class ImportTargetPublishedElsewhereException(string layerName) : InvalidOperationException(
-    $"Layer '{layerName}' in another service already publishes this table, so its rows were not changed. "
-    + "Import into that service, or choose a new table name.");
+    $"Layer '{layerName}' already publishes this table and does not belong to the requested service, so the rows were not changed. "
+    + "Import into the service that owns the layer, or choose a new table name.");

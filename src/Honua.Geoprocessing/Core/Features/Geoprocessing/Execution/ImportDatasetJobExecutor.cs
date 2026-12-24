@@ -200,18 +200,27 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             ? ResolveOperationalSchema(services)
             : request.TargetSchema.Trim();
         Guid? publishConnectionId = Guid.TryParse(request.ConnectionRef, out var parsedConnectionId) ? parsedConnectionId : null;
+        LayerPublishRequest PublishRequestFor(string schema, string table, ImportResult? imported = null) => new()
+        {
+            Schema = schema,
+            Table = table,
+            LayerName = request.LayerName,
+            Description = request.Description,
+            GeometryColumn = ImportTableGeometryColumn,
+            PrimaryKey = ImportTablePrimaryKey,
+            Fields = imported is null ? [] : BuildPublishedImportFields(imported.TypedColumns),
+            Srid = imported?.StoredSrid ?? request.TargetSrid,
+            StorageCrsCoordinateEpoch = imported?.StorageCrsCoordinateEpoch,
+            ServiceName = serviceName,
+            ConnectionId = publishConnectionId,
+            Enabled = true
+        };
+
         try
         {
             await publishingService.RequireImportCanBePublishedAsync(
                 connectionString,
-                new LayerPublishRequest
-                {
-                    Schema = operationalSchema,
-                    Table = ImportedTableNames.Current(request.TableName),
-                    LayerName = request.LayerName,
-                    ServiceName = serviceName,
-                    ConnectionId = publishConnectionId
-                },
+                PublishRequestFor(operationalSchema, ImportedTableNames.Current(request.TableName)),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (LayerPublishingException ex)
@@ -235,6 +244,8 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
 
         ImportResult importResult;
+        var replacementAdmission = new ReplacementAdmission(
+            publishingService, scope => PublishRequestFor(scope.Schema, scope.PhysicalTable));
         try
         {
             // Pass the staged file by path (not an open stream): this mirrors the
@@ -250,6 +261,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                 TargetSrid = request.TargetSrid,
                 LoadMode = ImportLoadMode.Replace,
                 PublishingServiceName = serviceName,
+                CommitParticipant = replacementAdmission.RequireAsync,
                 SourceKind = request.SourceUrl is null ? "file" : "url",
                 SourceUrl = request.SourceUrl
             };
@@ -262,6 +274,12 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         {
             Log.ImportFailed(_logger, job.OperationId, ex);
             return JobExecutionResult.Failed($"{HandledProcessId} failed during import: {ex.GetType().Name}.");
+        }
+
+        if (replacementAdmission.Refusal is { } replacementRefusal)
+        {
+            return JobExecutionResult.Failed(
+                $"{HandledProcessId} was refused and the existing rows were kept: {replacementRefusal.Message}");
         }
 
         if (!importResult.Success)
@@ -293,30 +311,13 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         var resolvedSchema = importResult.Schema is { Length: > 0 } importedSchema
             ? importedSchema
             : operationalSchema;
-        var storedSrid = importResult.StoredSrid ?? request.TargetSrid;
 
         PublishedLayerSummary publishedLayer;
         try
         {
             // Pass the physical primary key and each promoted attribute. An empty field
             // list would also publish created_at and the properties document.
-            var publishRequest = new LayerPublishRequest
-            {
-                Schema = resolvedSchema,
-                Table = physicalTable,
-                LayerName = request.LayerName,
-                Description = request.Description,
-                GeometryColumn = string.IsNullOrWhiteSpace(request.GeometryColumn)
-                    ? ImportTableGeometryColumn
-                    : request.GeometryColumn,
-                PrimaryKey = ImportTablePrimaryKey,
-                Fields = BuildPublishedImportFields(importResult.TypedColumns),
-                Srid = storedSrid,
-                StorageCrsCoordinateEpoch = importResult.StorageCrsCoordinateEpoch,
-                ServiceName = serviceName,
-                ConnectionId = publishConnectionId,
-                Enabled = true
-            };
+            var publishRequest = PublishRequestFor(resolvedSchema, physicalTable, importResult);
             var publication = new ImportedPublication
             {
                 Refresh = new(services, ex => Log.SnapshotRefreshFailed(_logger, job.OperationId, ex)),
@@ -516,6 +517,32 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         public required ImportResult Imported { get; init; }
     }
 
+    // The importer reports a failed commit participant without its reason, so the reason is kept here.
+    private sealed class ReplacementAdmission(
+        ILayerPublishingService publishingService, Func<ImportCommitScope, LayerPublishRequest> requestFor)
+    {
+        public LayerPublishingException? Refusal { get; private set; }
+
+        public async ValueTask RequireAsync(ImportCommitScope scope, CancellationToken cancellationToken)
+        {
+            if (!scope.ReplacesExistingTable)
+            {
+                return;
+            }
+
+            try
+            {
+                await publishingService.RequireImportedTableCanBePublishedAsync(scope, requestFor(scope), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (LayerPublishingException ex)
+            {
+                Refusal = ex;
+                throw;
+            }
+        }
+    }
+
     private static bool TryReadInputs(StepInputReader inputs, out ImportDatasetInputs request, out string error)
     {
         request = default!;
@@ -573,6 +600,14 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             rasterLayerId = parsedRasterLayerId;
         }
 
+        if (inputs.TryGet("geometryColumn", out var geometryColumn)
+            && !string.IsNullOrWhiteSpace(geometryColumn)
+            && !string.Equals(geometryColumn.Trim(), ImportTableGeometryColumn, StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"geometryColumn must be '{ImportTableGeometryColumn}', the column an import stores geometry in.";
+            return false;
+        }
+
         request = new ImportDatasetInputs
         {
             ConnectionRef = connectionRef,
@@ -581,7 +616,6 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             TableName = tableName,
             LayerName = layerName,
             Description = inputs.TryGet("description", out var description) ? description : null,
-            GeometryColumn = inputs.TryGet("geometryColumn", out var geometryColumn) ? geometryColumn : null,
             ServiceName = inputs.TryGet("serviceName", out var serviceName) ? serviceName : null,
             TargetSchema = inputs.TryGet("targetSchema", out var targetSchema) ? targetSchema : null,
             SourceUrl = inputs.TryGet("sourceUrl", out var sourceUrl) ? sourceUrl : null,
@@ -750,8 +784,6 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         public required string LayerName { get; init; }
 
         public string? Description { get; init; }
-
-        public string? GeometryColumn { get; init; }
 
         public string? ServiceName { get; init; }
 

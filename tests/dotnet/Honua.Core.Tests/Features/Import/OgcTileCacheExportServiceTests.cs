@@ -622,9 +622,9 @@ public sealed class OgcTileCacheExportServiceTests
             return Task.FromResult(OgcTileCacheWriteStatus.AlreadyPresent);
         }
 
-        public Task<int> ReplaceTilesAsync(
-            string tileCacheId,
-            IAsyncEnumerable<OgcTileCacheRecord> tiles,
+        public Task<OgcTileCacheReplacement> ReplaceCacheAsync(
+            OgcTileCacheDescriptor descriptor,
+            IAsyncEnumerable<Honua.Core.Features.TileCachePackage.Domain.TileCachePackageTile> tiles,
             CancellationToken cancellationToken = default)
             => throw new NotSupportedException("An export never replaces a cache.");
     }

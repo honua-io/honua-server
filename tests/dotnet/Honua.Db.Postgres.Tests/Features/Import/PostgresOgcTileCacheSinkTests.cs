@@ -35,7 +35,7 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
     }
 
     [Fact]
-    public async Task ImportAsync_PackageUnreadablePartWay_KeepsEveryTileOfTheEarlierImport()
+    public async Task ImportAsync_PackageUnreadableOrEmpty_KeepsEveryTileOfTheEarlierImport()
     {
         await ClearTileCachesAsync();
         var reader = new ScriptedPackageReader { Tiles = [(0, [1]), (1, [2])] };
@@ -50,11 +50,14 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
         var reimport = () => service.ImportAsync(PackageRequest());
 
         await reimport.Should().ThrowAsync<InvalidDataException>();
+        reader.Tiles = [];
+        reader.FailsAfterLastTile = false;
+        await reimport.Should().ThrowAsync<InvalidDataException>("a package without tiles must not empty the cache");
         (await ReadTileAsync(cacheId, 1, 0, 0)).Content.Should().Equal([1], "a package that failed part way must not replace a tile");
         (await ReadTileAsync(cacheId, 1, 1, 0)).Content.Should().Equal([2]);
         (await ReadTileAsync(cacheId, 1, 2, 0)).RowCount.Should().Be(0);
 
-        reader.FailsAfterLastTile = false;
+        reader.Tiles = [(0, [9]), (2, [8])];
         var completed = await service.ImportAsync(PackageRequest());
 
         completed.TilesImported.Should().Be(2);

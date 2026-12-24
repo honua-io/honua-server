@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Import.Domain;
 
 namespace Honua.Core.Features.Admin.Abstractions;
 
@@ -57,6 +58,14 @@ public interface ILayerPublishingService
     // this connection and request, so the caller refuses the import before any row is replaced.
     Task RequireImportCanBePublishedAsync(
         string connectionString,
+        LayerPublishRequest request,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
+    // Runs inside an import's own transaction, over the rows it is about to commit. Throws LayerPublishingException when
+    // those rows could not be published, so the import rolls back. A table that already has a layer is refreshed instead.
+    Task RequireImportedTableCanBePublishedAsync(
+        ImportCommitScope scope,
         LayerPublishRequest request,
         CancellationToken cancellationToken = default)
         => Task.CompletedTask;

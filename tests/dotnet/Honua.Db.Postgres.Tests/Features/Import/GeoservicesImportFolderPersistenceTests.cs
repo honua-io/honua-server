@@ -147,7 +147,7 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
 
             result.Success.Should().BeFalse();
             result.DataCommitted.Should().BeFalse();
-            result.ErrorMessage.Should().Contain("another service");
+            result.ErrorMessage.Should().Contain("does not belong to the requested service");
             result.PublishedLayerId.Should().BeNull();
             var after = await store.GetCurrentAsync();
             after.Etag.Should().Be(before.Etag);

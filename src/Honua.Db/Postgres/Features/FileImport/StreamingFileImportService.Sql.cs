@@ -368,7 +368,16 @@ internal sealed partial class StreamingFileImportService
             }
 
             await InvokeCommitParticipantAsync(
-                promotion.CommitParticipant, transaction, schemaName, tableName, promotion.FeatureCount, cancellationToken);
+                promotion.CommitParticipant,
+                new ImportCommitScope
+                {
+                    Transaction = transaction,
+                    Schema = schemaName,
+                    PhysicalTable = tableName,
+                    FeatureCount = promotion.FeatureCount,
+                    ReplacesExistingTable = expectedIdentity is not null
+                },
+                cancellationToken);
 
             await transaction.CommitSafelyAsync(cancellationToken);
         }
@@ -488,7 +497,15 @@ internal sealed partial class StreamingFileImportService
         await RecordNewKeyFieldAsync(transaction, append, cancellationToken);
 
         await InvokeCommitParticipantAsync(
-            append.CommitParticipant, transaction, schemaName, liveTableName, append.FeatureCount, cancellationToken);
+            append.CommitParticipant,
+            new ImportCommitScope
+            {
+                Transaction = transaction,
+                Schema = schemaName,
+                PhysicalTable = liveTableName,
+                FeatureCount = append.FeatureCount
+            },
+            cancellationToken);
         return fitWarnings;
     }
 
@@ -524,29 +541,9 @@ internal sealed partial class StreamingFileImportService
         await ImportedDatasetSpatialMetadata.RecordCommittingJobAsync(registry, appendOnceId, cancellationToken);
     }
 
-    private static async Task InvokeCommitParticipantAsync(
-        ImportCommitParticipant? participant,
-        NpgsqlTransaction transaction,
-        string schemaName,
-        string physicalTable,
-        int featureCount,
-        CancellationToken cancellationToken)
-    {
-        if (participant is null)
-        {
-            return;
-        }
-
-        await participant(
-            new ImportCommitScope
-            {
-                Transaction = transaction,
-                Schema = schemaName,
-                PhysicalTable = physicalTable,
-                FeatureCount = featureCount,
-            },
-            cancellationToken).ConfigureAwait(false);
-    }
+    private static ValueTask InvokeCommitParticipantAsync(
+        ImportCommitParticipant? participant, ImportCommitScope scope, CancellationToken cancellationToken)
+        => participant is null ? ValueTask.CompletedTask : participant(scope, cancellationToken);
 
     private static async Task<bool> TargetIsImporterOwnedAsync(
         NpgsqlConnection connection,

@@ -2,12 +2,16 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Import.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
 
 internal sealed partial class PostgreSqlLayerPublishingService
 {
+    private const int DefaultPublishedSrid = 4326;
+
     public async Task RequireImportCanBePublishedAsync(
         string connectionString, LayerPublishRequest request, CancellationToken cancellationToken = default)
     {
@@ -24,6 +28,76 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 + "Use a connection to the server's database.");
         }
     }
+
+    public async Task RequireImportedTableCanBePublishedAsync(
+        ImportCommitScope scope, LayerPublishRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(request);
+        var transaction = (NpgsqlTransaction)scope.Transaction;
+        var connection = transaction.Connection!;
+        if (await FindExistingLayerAsync(
+                connection, transaction, new SourceTableKey(null, scope.Schema, scope.PhysicalTable), cancellationToken)
+            .ConfigureAwait(false) is not null)
+        {
+            return;
+        }
+
+        // The import holds its table exclusively, so every read here stays on the import's own connection.
+        await using var databases = new PublicationDatabases(connection) { EnclosingTransaction = transaction };
+        var validation = await ValidateTableForPublishCoreAsync(
+                connection.ConnectionString,
+                BuildValidationRequest(request, (scope.Schema, scope.PhysicalTable), NormalizeServiceName(request.ServiceName)),
+                cancellationToken,
+                databases)
+            .ConfigureAwait(false);
+        ThrowIfPublishValidationFailed(validation, createEditableCopy: false);
+
+        var publishedSrid = PublishedSrid(validation.ServiceSrid, request, validation.SourceSrid);
+        if (validation.SourceSrid is not (> 0 and var sourceSrid) || sourceSrid == publishedSrid)
+        {
+            return;
+        }
+
+        // A server without the area-of-use function fails the read, which would otherwise abort the import.
+        const string savepoint = "area_of_use";
+        await transaction.SaveAsync(savepoint, cancellationToken).ConfigureAwait(false);
+        var area = await ReadAreaOfUseAsync(connection, publishedSrid, cancellationToken).ConfigureAwait(false);
+        await transaction.RollbackAsync(savepoint, cancellationToken).ConfigureAwait(false);
+        var extent = await ReadLayerExtentAsync(
+                connection, transaction, scope.Schema, scope.PhysicalTable, validation.GeometryColumn, sourceSrid,
+                managedLayerId: null, cancellationToken)
+            .ConfigureAwait(false);
+        await RequireWithinAreaOfUseAsync(
+                new AreaOfUseScan(area, transaction, sourceSrid) { Source = (scope.Schema, scope.PhysicalTable, validation.GeometryColumn) },
+                extent,
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static int PublishedSrid(int? serviceSrid, LayerPublishRequest request, int? sourceSrid)
+        => (serviceSrid ?? request.Srid ?? sourceSrid) is > 0 and var srid ? srid : DefaultPublishedSrid;
+
+    private static TablePublishValidationRequest BuildValidationRequest(
+        LayerPublishRequest request, (string Schema, string Table) source, string serviceName)
+        => new()
+        {
+            AllowEmptyTable = request.AllowEmptyTable,
+            ManagedStore = request.StorageMode == LayerStorageMode.Managed || request.CreateEditableCopy,
+            ExactTypes = request.ExactTypes,
+            TemporalColumn = request.TemporalColumn,
+            Schema = source.Schema,
+            Table = source.Table,
+            LayerName = request.LayerName,
+            ServiceName = serviceName,
+            TargetSrid = request.Srid,
+            GeometryColumn = request.GeometryColumn,
+            GeometryType = request.GeometryType,
+            PrimaryKey = request.PrimaryKey,
+            Fields = request.Fields,
+            ConnectionEndpointFingerprint = request.ConnectionEndpointFingerprint,
+            CommittedSinkPublication = request.CommittedSinkPublication
+        };
 
     private sealed record AdmittedPublication(string Schema, string Table, string ServiceName, PublicationScope Scope);
 

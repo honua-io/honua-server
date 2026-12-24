@@ -122,6 +122,50 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
         }
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ImportLayerAsync_ReplacementReceivesFewerFeaturesThanTheSourceReports_KeepsThePriorTarget(int featuresReturned)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferShort");
+        try
+        {
+            await SeedPriorTargetAsync(schemaName);
+            var handler = new TransferFeatureServerHandler(["CCC", "DDD"]) { FeaturesReturned = featuresReturned };
+
+            var result = await CreateService(handler, targetSchema: schemaName).ImportLayerAsync(BuildRequest(schemaName));
+
+            (await ReadCodesAsync(schemaName)).Should().Equal("AAA", "BBB");
+            result.Success.Should().BeFalse();
+            result.DataCommitted.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("was kept");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [Fact]
+    public async Task ImportLayerAsync_SourceShrinksWhileItIsReplaced_ReplacesThePriorTarget()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferShrunk");
+        try
+        {
+            await SeedPriorTargetAsync(schemaName);
+            var handler = new TransferFeatureServerHandler(["CCC", "DDD"]) { FeaturesReturned = 1, CountAfterDiscovery = 1 };
+
+            var result = await CreateService(handler, targetSchema: schemaName).ImportLayerAsync(BuildRequest(schemaName));
+
+            result.DataCommitted.Should().BeTrue(result.ErrorMessage);
+            (await ReadCodesAsync(schemaName)).Should().Equal("CCC");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     [Fact]
     public async Task ImportLayerAsync_ReplacementRefusedOrCancelled_LeavesNoStagingRelations()
     {
@@ -603,6 +647,8 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
 
         public Action<long>? OnObjectIdWindow { get; init; }
 
+        public int? FeaturesReturned { get; init; }
+
         public int? CountAfterDiscovery { get; init; }
 
         public bool FailCountAfterDiscovery { get; init; }
@@ -668,7 +714,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {
-                payload = FeaturePage(Enumerable.Range(1, codes.Length).Select(static id => (long)id).ToArray());
+                payload = FeaturePage(Enumerable.Range(1, FeaturesReturned ?? codes.Length).Select(static id => (long)id).ToArray());
             }
             else if (pathAndQuery.Contains("resultOffset=", StringComparison.Ordinal))
             {

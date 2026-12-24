@@ -91,38 +91,25 @@ public sealed class TileCachePackageImportServiceTests
     {
         public Dictionary<(int Z, int X, int Y), byte[]> Tiles { get; } = [];
 
-        public Task<string> EnsureTileCacheAsync(
+        public Task<string> EnsureTileCacheAsync(OgcTileCacheDescriptor descriptor, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("A package import replaces the whole cache.");
+
+        public Task<OgcTileCacheWriteStatus> WriteTileAsync(OgcTileCacheRecord record, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("A package import replaces the whole cache.");
+
+        public async Task<OgcTileCacheReplacement> ReplaceCacheAsync(
             OgcTileCacheDescriptor descriptor,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult("tilecache:basemap");
-
-        public Task<OgcTileCacheWriteStatus> WriteTileAsync(
-            OgcTileCacheRecord record,
-            CancellationToken cancellationToken = default)
-        {
-            var key = (record.Z, record.X, record.Y);
-            if (Tiles.ContainsKey(key))
-            {
-                return Task.FromResult(OgcTileCacheWriteStatus.AlreadyPresent);
-            }
-
-            Tiles[key] = record.Content;
-            return Task.FromResult(OgcTileCacheWriteStatus.Inserted);
-        }
-
-        public async Task<int> ReplaceTilesAsync(
-            string tileCacheId,
-            IAsyncEnumerable<OgcTileCacheRecord> tiles,
+            IAsyncEnumerable<TileCachePackageTile> tiles,
             CancellationToken cancellationToken = default)
         {
             var replacement = await tiles.ToListAsync(cancellationToken);
             Tiles.Clear();
             foreach (var tile in replacement)
             {
-                Tiles[(tile.Z, tile.X, tile.Y)] = tile.Content.ToArray();
+                Tiles[(tile.Z, tile.X, tile.Y)] = tile.Content;
             }
 
-            return replacement.Count;
+            return new OgcTileCacheReplacement("tilecache:basemap", replacement.Count);
         }
     }
 }

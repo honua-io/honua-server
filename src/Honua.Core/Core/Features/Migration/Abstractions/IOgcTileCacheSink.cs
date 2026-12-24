@@ -9,6 +9,7 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.TileCachePackage.Domain;
 
 namespace Honua.Core.Features.Migration.Abstractions;
 
@@ -23,13 +24,15 @@ public interface IOgcTileCacheSink
         OgcTileCacheRecord record,
         CancellationToken cancellationToken = default);
 
-    // Makes these tiles the whole content of the cache, in one transaction: when the sequence or a write fails,
-    // the earlier tiles stay as they were. Returns the number of tiles written.
-    Task<int> ReplaceTilesAsync(
-        string tileCacheId,
-        IAsyncEnumerable<OgcTileCacheRecord> tiles,
+    // Creates the cache or replaces everything it holds with these tiles, in one transaction: when reading or
+    // writing them fails, the earlier cache stays as it was.
+    Task<OgcTileCacheReplacement> ReplaceCacheAsync(
+        OgcTileCacheDescriptor descriptor,
+        IAsyncEnumerable<TileCachePackageTile> tiles,
         CancellationToken cancellationToken = default);
 }
+
+public sealed record OgcTileCacheReplacement(string TileCacheId, int TilesWritten);
 
 public sealed record OgcTileCacheDescriptor
 {

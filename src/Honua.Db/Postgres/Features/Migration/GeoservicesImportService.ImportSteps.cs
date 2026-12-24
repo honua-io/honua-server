@@ -366,6 +366,12 @@ internal sealed partial class GeoservicesImportService
                 sourceCountBeforeTransfer,
                 cancellationToken);
 
+            if (replacingExistingTarget && SourceFeaturesNotReceived(sourceSnapshot, featuresProcessed) is > 0 and var missing)
+            {
+                throw new GeoservicesImportAbortedException(string.Create(CultureInfo.InvariantCulture,
+                    $"The source returned {featuresProcessed} feature(s), {missing} fewer than it reports, so the existing table '{request.TableName}' was kept."));
+            }
+
             await AdvanceObjectIdSequenceAsync(transaction, (targetSchema, loadTable), cancellationToken);
             if (generatedObjectIds > 0)
             {
@@ -889,6 +895,12 @@ internal sealed partial class GeoservicesImportService
 
         return items.ToArray();
     }
+
+    // A source that shrank while it was read is complete at its lower count.
+    private static long SourceFeaturesNotReceived(MigrationFidelitySourceSnapshotInput source, int received)
+        => source.CountBeforeTransfer is { } before
+            ? Math.Min(before, source.CountAfterTransfer ?? before) - received
+            : (source.CountAfterTransfer ?? received) - received;
 
     private static GeoservicesImportResult BuildReplacementRefusedResult(
         GeoservicesImportRequest request,

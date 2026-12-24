@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Runtime.CompilerServices;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.TileCachePackage.Abstractions;
 using Honua.Core.Features.TileCachePackage.Domain;
@@ -83,7 +84,9 @@ public sealed partial class TileCachePackageImportService
             };
         }
 
-        var cacheId = await _sink.EnsureTileCacheAsync(
+        request.Package.Position = 0;
+        var tiles = _reader.ReadTilesAsync(request.Package, descriptor, minZoom, maxZoom, cancellationToken);
+        var replacement = await _sink.ReplaceCacheAsync(
             new OgcTileCacheDescriptor
             {
                 LayerIdentifier = request.TilesetId,
@@ -96,40 +99,43 @@ public sealed partial class TileCachePackageImportService
                 DataType = dataType,
                 Title = descriptor.Title
             },
+            RequireAnyTileAsync(tiles, cancellationToken),
             cancellationToken).ConfigureAwait(false);
 
-        request.Package.Position = 0;
-        var tiles = _reader
-            .ReadTilesAsync(request.Package, descriptor, minZoom, maxZoom, cancellationToken)
-            .Select(tile => new OgcTileCacheRecord
-            {
-                TileCacheId = cacheId,
-                Z = tile.Z,
-                X = tile.X,
-                Y = tile.Y,
-                ContentType = descriptor.ContentType,
-                Content = tile.Content,
-                SourceUrl = sourceUrl
-            });
-        var imported = await _sink.ReplaceTilesAsync(cacheId, tiles, cancellationToken).ConfigureAwait(false);
-
-        Log.ImportCompleted(_logger, cacheId, imported);
+        Log.ImportCompleted(_logger, replacement.TileCacheId, replacement.TilesWritten);
 
         return new TileCachePackageImportResult
         {
             Success = true,
-            TileCacheId = cacheId,
+            TileCacheId = replacement.TileCacheId,
             StorageFormat = descriptor.StorageFormat.ToString(),
             DataType = dataType,
             ContentType = descriptor.ContentType,
             TileMatrixSet = descriptor.TileMatrixSetIdentifier,
             MinZoom = minZoom,
             MaxZoom = maxZoom,
-            TilesImported = imported,
+            TilesImported = replacement.TilesWritten,
             TilesSkipped = 0,
             DryRun = false,
             Assumption = descriptor.Assumption
         };
+    }
+
+    // Fails before the replacement commits, so a package without tiles does not empty the cache.
+    private static async IAsyncEnumerable<TileCachePackageTile> RequireAnyTileAsync(
+        IAsyncEnumerable<TileCachePackageTile> tiles, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var any = false;
+        await foreach (var tile in tiles.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            any = true;
+            yield return tile;
+        }
+
+        if (!any)
+        {
+            throw new InvalidDataException("The tile-cache package holds no tiles in the requested zoom range.");
+        }
     }
 
     private static partial class Log
