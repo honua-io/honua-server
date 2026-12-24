@@ -11,6 +11,8 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 
+using System.Text.Json.Serialization;
+
 namespace Honua.Core.Features.Migration.Domain;
 
 public sealed record GeoServerServiceInfo
@@ -40,6 +42,9 @@ public sealed record GeoServerServiceInfo
     public GeoServerServiceEndpointInfo[] ServiceEndpoints { get; init; } = [];
 
     public GeoServerSecurityRule[] SecurityRules { get; init; } = [];
+
+    [JsonIgnore]
+    public bool SecurityRulesUnavailable { get; init; }
 
     public GeoServerMigrationCompatibility? CompatibilityAssessment { get; init; }
 

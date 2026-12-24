@@ -502,10 +502,15 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
 
         public bool FailNextPublish { get; init; }
 
+        public string? PublishRefusal { get; init; }
+
         public string? LinkRefusal { get; init; }
+
+        public Dictionary<int, PublishedLayerAccess> Access { get; } = [];
 
         public void SeedExistingLayer(string schema, string table, int layerId)
         {
+            Access[layerId] = new PublishedLayerAccess { Enabled = true };
             _publishedTargets[$"default:{schema}.{table}"] = CreateSummary(layerId, schema, table, "default");
         }
 
@@ -520,13 +525,7 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
             LayerPublishRequest request,
             CancellationToken cancellationToken = default)
         {
-            if (FailNextPublish)
-            {
-                throw new LayerPublishingException(
-                    LayerPublishingErrorKind.Unknown,
-                    "Publisher failed unexpectedly.");
-            }
-
+            ThrowIfPublishFails();
             var key = $"{request.ServiceName}:{request.Schema}.{request.Table}";
             var existingLayer = _publishedTargets.Values.FirstOrDefault(layer =>
                 string.Equals(layer.Schema, request.Schema, StringComparison.OrdinalIgnoreCase) &&
@@ -552,8 +551,28 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
                 request.Srid,
                 request.PrimaryKey);
             _publishedTargets[key] = published;
+            Access[published.StorageLayerId] = new PublishedLayerAccess { Enabled = request.Enabled, AccessPolicy = request.AccessPolicy };
             return Task.FromResult(published);
         }
+
+        private void ThrowIfPublishFails()
+        {
+            if (PublishRefusal is not null)
+            {
+                throw new LayerPublishingException(LayerPublishingErrorKind.Validation, PublishRefusal);
+            }
+
+            if (FailNextPublish)
+            {
+                throw new LayerPublishingException(LayerPublishingErrorKind.Unknown, "Publisher failed unexpectedly.");
+            }
+        }
+
+        public Task<PublishedLayerAccess?> FindLayerAccessAsync(
+            string connectionString,
+            PublishedLayerReference layer,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(Access.GetValueOrDefault(layer.LayerId));
 
         public Task<string?> FindLayerNameAsync(
             string connectionString,

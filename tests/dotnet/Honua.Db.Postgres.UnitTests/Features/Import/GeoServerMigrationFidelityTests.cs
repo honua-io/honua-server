@@ -85,6 +85,37 @@ public sealed class GeoServerMigrationFidelityTests
         result.ApplyPlan!.Steps.Should().ContainSingle(s => s.SourceId == "layer:demo:roads" && s.Disposition == "manual-review");
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("[]")]
+    [InlineData("""{"demo.roads.r":["ROLE_VIEWER"]}""")]
+    public async Task ImportConfigurationAsync_WithoutReadableSecurityRules_HoldsLayersAndReportsAPartialInventory(string? rules)
+    {
+        var responses = BuildBaseResponses();
+        responses.Remove("/geoserver/rest/security/acl/layers.json");
+        if (rules is not null)
+        {
+            responses["/geoserver/rest/security/acl/layers.json"] = rules;
+        }
+
+        var publisher = new RecordingPublisher();
+        using var handler = new DictionaryHttpHandler(responses);
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(httpClient, new ServiceStubs { Publisher = publisher.Object });
+
+        var result = await service.ImportConfigurationAsync(BuildApplyRequest());
+        var inventory = await service.ScanSourceAsync(new GeoServerDiscoveryRequest
+        {
+            GeoServerRestUrl = BuildApplyRequest().GeoServerRestUrl
+        });
+
+        publisher.Requests.Should().BeEmpty();
+        result.ApplyPlan!.Steps.Should().ContainSingle(step => step.SourceId == "layer:demo:roads" && step.Disposition == "manual-review");
+        result.ApplyPlan.ManualReviewItems.Should().Contain(item => item.Code == GeoServerSecurityRuleTranslator.RulesUnavailableCode);
+        inventory.ScanCompleteness.Status.Should().Be("partial");
+        inventory.ScanCompleteness.MissingArtifacts.Should().Contain("security-rules");
+    }
+
     [Fact]
     public async Task ImportConfigurationAsync_WithRestrictiveWildcardRule_HoldsForManualReviewInsteadOfPublishingOpen()
     {
@@ -282,6 +313,7 @@ public sealed class GeoServerMigrationFidelityTests
                     "defaultStyle":{"name":"roads_style","workspace":"demo"},
                     "resource":{"href":"https://geoserver.example.test/geoserver/rest/workspaces/demo/datastores/pg/featuretypes/roads.json"},
                     "srs":"EPSG:4326","latLonBoundingBox":{"minx":-122.5,"miny":37.7,"maxx":-122.3,"maxy":37.8,"crs":"EPSG:4326"}
+            ["/geoserver/rest/security/acl/layers.json"] = "{}",
                 }}
                 """,
             ["/geoserver/rest/layergroups.json"] = """{"layerGroups":{"layerGroup":""}}""",

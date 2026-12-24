@@ -1,6 +1,7 @@
 {
   "serviceUrl": "https://example.com/geoserver/rest",
   "responses": {
+    "/geoserver/rest/security/acl/layers.json": {},
     "/geoserver/rest/about/version.xml": "<about><resource name=\"GeoServer\"><Version>2.28.0</Version><Build-Timestamp>2026-01-15T10:30:00Z</Build-Timestamp><Git-Revision>abc123</Git-Revision></resource></about>",
     "/geoserver/rest/settings.json": {
       "global": {
