@@ -3,7 +3,6 @@
 
 using System.Data;
 using System.Data.Common;
-using System.Runtime.CompilerServices;
 using System.Text;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
@@ -16,6 +15,7 @@ using Honua.Db.Postgres.Features.Migration;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -38,27 +38,17 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
     public async Task ImportAsync_PackageUnreadableOrEmpty_KeepsEveryTileOfTheEarlierImport()
     {
         await ClearTileCachesAsync();
-        var reader = new ScriptedPackageReader { Tiles = [(0, [1]), (1, [2])] };
-        var service = new TileCachePackageImportService(
-            reader,
-            new PostgresOgcTileCacheSink(new FixtureConnectionProvider(fixture), NullLogger<PostgresOgcTileCacheSink>.Instance),
-            NullLogger<TileCachePackageImportService>.Instance);
-        var cacheId = (await service.ImportAsync(PackageRequest())).TileCacheId!;
+        var cacheId = (await ImportPackageAsync(Tiles((0, 1), (1, 2)))).TileCacheId!;
 
-        reader.Tiles = [(0, [9]), (2, [8])];
-        reader.FailsAfterLastTile = true;
-        var reimport = () => service.ImportAsync(PackageRequest());
-
-        await reimport.Should().ThrowAsync<InvalidDataException>();
-        reader.Tiles = [];
-        reader.FailsAfterLastTile = false;
-        await reimport.Should().ThrowAsync<InvalidDataException>("a package without tiles must not empty the cache");
+        var importCutShort = () => ImportPackageAsync(CutShortAfter(Tiles((0, 9), (2, 8))));
+        await importCutShort.Should().ThrowAsync<InvalidDataException>();
+        var importEmpty = () => ImportPackageAsync(Tiles());
+        await importEmpty.Should().ThrowAsync<InvalidDataException>("a package without tiles must not empty the cache");
         (await ReadTileAsync(cacheId, 1, 0, 0)).Content.Should().Equal([1], "a package that failed part way must not replace a tile");
         (await ReadTileAsync(cacheId, 1, 1, 0)).Content.Should().Equal([2]);
         (await ReadTileAsync(cacheId, 1, 2, 0)).RowCount.Should().Be(0);
 
-        reader.Tiles = [(0, [9]), (2, [8])];
-        var completed = await service.ImportAsync(PackageRequest());
+        var completed = await ImportPackageAsync(Tiles((0, 9), (2, 8)));
 
         completed.TilesImported.Should().Be(2);
         (await ReadTileAsync(cacheId, 1, 0, 0)).Content.Should().Equal([9]);
@@ -69,46 +59,47 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
     private static TileCachePackageImportRequest PackageRequest()
         => new() { Package = new MemoryStream([1]), FileName = "atomic.tpkx", TilesetId = "atomic-reimport" };
 
-    private sealed class ScriptedPackageReader : ITileCachePackageReader
+    private static ITileCachePackageReader PackageHolding(IAsyncEnumerable<TileCachePackageTile> tiles)
     {
-        public (int X, byte[] Content)[] Tiles { get; set; } = [];
-
-        public bool FailsAfterLastTile { get; set; }
-
-        public bool CanRead(string fileName) => true;
-
-        public Task<TileCachePackageDescriptor> ReadDescriptorAsync(Stream package, CancellationToken cancellationToken = default)
-            => Task.FromResult(new TileCachePackageDescriptor
-            {
-                StorageFormat = TileCacheStorageFormat.CompactV2,
-                DataType = TileCacheDataType.Raster,
-                ContentType = "image/png",
-                TileMatrixSetIdentifier = "WebMercatorQuad",
-                Wkid = 3857,
-                TileSize = 256,
-                MinLevel = 1,
-                MaxLevel = 1,
-                TileBundlesPath = "tile"
-            });
-
-        public async IAsyncEnumerable<TileCachePackageTile> ReadTilesAsync(
-            Stream package,
-            TileCachePackageDescriptor descriptor,
-            int minZoom,
-            int maxZoom,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        var descriptor = new TileCachePackageDescriptor
         {
-            foreach (var (x, content) in Tiles)
-            {
-                await Task.Yield();
-                yield return new TileCachePackageTile { Z = 1, X = x, Y = 0, Content = content };
-            }
+            StorageFormat = TileCacheStorageFormat.CompactV2,
+            DataType = TileCacheDataType.Raster,
+            ContentType = "image/png",
+            TileMatrixSetIdentifier = "WebMercatorQuad",
+            Wkid = 3857,
+            TileSize = 256,
+            MinLevel = 1,
+            MaxLevel = 1,
+            TileBundlesPath = "tile"
+        };
+        var reader = new Mock<ITileCachePackageReader>();
+        reader.Setup(package => package.CanRead(It.IsAny<string>())).Returns(true);
+        reader.Setup(package => package.ReadDescriptorAsync(It.IsAny<Stream>(), It.IsAny<CancellationToken>())).ReturnsAsync(descriptor);
+        reader.Setup(package => package.ReadTilesAsync(
+                It.IsAny<Stream>(), It.IsAny<TileCachePackageDescriptor>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns(tiles);
+        return reader.Object;
+    }
 
-            if (FailsAfterLastTile)
-            {
-                throw new InvalidDataException("The package ends inside a bundle.");
-            }
+    private Task<TileCachePackageImportResult> ImportPackageAsync(IAsyncEnumerable<TileCachePackageTile> tiles)
+        => new TileCachePackageImportService(
+                PackageHolding(tiles),
+                new PostgresOgcTileCacheSink(new FixtureConnectionProvider(fixture), NullLogger<PostgresOgcTileCacheSink>.Instance),
+                NullLogger<TileCachePackageImportService>.Instance)
+            .ImportAsync(PackageRequest());
+
+    private static IAsyncEnumerable<TileCachePackageTile> Tiles(params (int X, byte Value)[] tiles)
+        => tiles.Select(tile => new TileCachePackageTile { Z = 1, X = tile.X, Y = 0, Content = [tile.Value] }).ToAsyncEnumerable();
+
+    private static async IAsyncEnumerable<TileCachePackageTile> CutShortAfter(IAsyncEnumerable<TileCachePackageTile> tiles)
+    {
+        await foreach (var tile in tiles)
+        {
+            yield return tile;
         }
+
+        throw new InvalidDataException("The package ends inside a bundle.");
     }
 
     [Fact]

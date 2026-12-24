@@ -395,8 +395,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                     break;
                 }
 
-                // A total below what was already received cannot describe this result.
-                reportedTotal = page.NumberMatched >= startIndex ? page.NumberMatched : reportedTotal;
+                // A total below what has been received cannot describe this result.
+                reportedTotal = page.NumberMatched >= startIndex + page.Features.Count ? page.NumberMatched : reportedTotal;
                 if (page.Features.Count == 0)
                 {
                     break;
@@ -450,13 +450,11 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 perTypeWarnings.Add("Source features contained mixed geometry types; coercion to declared geometry type may have occurred.");
             }
 
-            var sourceReadToTheEnd = reportedTotal is { } total ? startIndex >= total : startIndex > 0;
-            if (classification == MigrationFidelityAutomationStatuses.Automated && !sourceReadToTheEnd &&
+            if (classification == MigrationFidelityAutomationStatuses.Automated &&
+                DescribeIncompleteRead(reportedTotal, startIndex) is { } incompleteRead &&
                 await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
             {
-                perTypeWarnings.Add(reportedTotal is null
-                    ? "The source returned no features and did not report how many it holds, so the existing table was kept."
-                    : $"The source reported {reportedTotal} feature(s) but returned {startIndex}, so the existing table was kept.");
+                perTypeWarnings.Add($"{incompleteRead}, so the existing table was kept.");
                 classification = MigrationFidelityAutomationStatuses.ManualReview;
             }
 
@@ -762,6 +760,13 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             .ToLowerInvariant();
         return stagingPrefix + tableName[..maxNameLength] + "_" + suffix;
     }
+
+    private static string? DescribeIncompleteRead(int? reportedTotal, int received) => reportedTotal switch
+    {
+        { } total when total > received => $"The source reported {total} feature(s) but returned {received}",
+        null when received == 0 => "The source returned no features and did not report how many it holds",
+        _ => null
+    };
 
     private static async Task AcquireTargetLockAsync(
         NpgsqlConnection connection,

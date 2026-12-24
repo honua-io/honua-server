@@ -127,33 +127,11 @@ internal sealed partial class PostgresOgcTileCacheSink : IOgcTileCacheSink
         await using var transaction = await lease.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await ImportStatementBudget.ApplyToStatementsAndLockWaitsAsync(transaction, cancellationToken).ConfigureAwait(false);
 
-        // Writing the cache's own row first makes two imports of one cache run one after the other.
-        await using (var ensure = CreateEnsureCommand(lease.Connection, descriptor))
-        {
-            await ExecuteWithinImportBudgetAsync(ensure, cancellationToken).ConfigureAwait(false);
-        }
-
-        await using (var clear = new NpgsqlCommand(
-            "DELETE FROM honua.tile_cache_entries WHERE tile_cache_id = @tile_cache_id;", lease.Connection))
-        {
-            clear.Parameters.AddWithValue("tile_cache_id", cacheId);
-            await ExecuteWithinImportBudgetAsync(clear, cancellationToken).ConfigureAwait(false);
-        }
-
+        await ClearCacheAsync(lease.Connection, descriptor, cancellationToken).ConfigureAwait(false);
         var written = 0;
         await foreach (var tile in tiles.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            var record = new OgcTileCacheRecord
-            {
-                TileCacheId = cacheId,
-                Z = tile.Z,
-                X = tile.X,
-                Y = tile.Y,
-                ContentType = descriptor.TileFormat,
-                Content = tile.Content,
-                SourceUrl = descriptor.SourceServiceUrl
-            };
-            await using var write = CreateWriteCommand(lease.Connection, record, """
+            await using var write = CreateWriteCommand(lease.Connection, RecordOf(tile, cacheId, descriptor), """
                 DO UPDATE SET
                     content_type = EXCLUDED.content_type,
                     content = EXCLUDED.content,
@@ -166,6 +144,29 @@ internal sealed partial class PostgresOgcTileCacheSink : IOgcTileCacheSink
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return new OgcTileCacheReplacement(cacheId, written);
     }
+
+    // Writing the cache's own row first makes two imports of one cache run one after the other.
+    private static async Task ClearCacheAsync(
+        NpgsqlConnection connection, OgcTileCacheDescriptor descriptor, CancellationToken cancellationToken)
+    {
+        await using var ensure = CreateEnsureCommand(connection, descriptor);
+        await ExecuteWithinImportBudgetAsync(ensure, cancellationToken).ConfigureAwait(false);
+        await using var clear = new NpgsqlCommand(
+            "DELETE FROM honua.tile_cache_entries WHERE tile_cache_id = @tile_cache_id;", connection);
+        clear.Parameters.AddWithValue("tile_cache_id", BuildTileCacheId(descriptor));
+        await ExecuteWithinImportBudgetAsync(clear, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static OgcTileCacheRecord RecordOf(TileCachePackageTile tile, string cacheId, OgcTileCacheDescriptor descriptor) => new()
+    {
+        TileCacheId = cacheId,
+        Z = tile.Z,
+        X = tile.X,
+        Y = tile.Y,
+        ContentType = descriptor.TileFormat,
+        Content = tile.Content,
+        SourceUrl = descriptor.SourceServiceUrl
+    };
 
     // The transaction's statement timeout bounds the command, not the client's shorter default.
     private static Task<int> ExecuteWithinImportBudgetAsync(NpgsqlCommand command, CancellationToken cancellationToken)

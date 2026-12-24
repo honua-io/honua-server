@@ -59,8 +59,7 @@ internal sealed partial class StreamingFileImportService
         }
         await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
             transaction,
-            new(_schemaConfiguration.MetadataSchema, options.Schema, options.Table),
-            options.Request.PublishingServiceName,
+            new(new(_schemaConfiguration.MetadataSchema, options.Schema, options.Table), options.Request.PublishingServiceName),
             cancellationToken);
         // A replace drops the live table. Prove ownership before resolving geometry:
         // an unowned table may have no geometry column, and that lookup would report

@@ -269,7 +269,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             connectionString, request.ConnectionEndpointFingerprint,
             request.CommittedSinkPublication, request.Schema, request.Table);
 
-        var (schema, table, serviceName, publicationScope) = await AdmitPublicationAsync(request, cancellationToken).ConfigureAwait(false);
+        var ((schema, table), serviceName, publicationScope) = await AdmitPublicationAsync(request, cancellationToken).ConfigureAwait(false);
         var isManagedStore = request.StorageMode == LayerStorageMode.Managed || request.CreateEditableCopy;
         var publicationCapabilities = ResolvePublicationCapabilities(
             request.Capabilities ?? (request.CreateEditableCopy ? _editableCapabilities : null), isManagedStore);

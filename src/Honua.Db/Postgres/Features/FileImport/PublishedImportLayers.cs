@@ -14,6 +14,9 @@ internal static class PublishedImportLayers
 {
     internal sealed record Table(string MetadataSchema, string Schema, string Name);
 
+    // ServiceName is null when the import will not be published.
+    internal sealed record IntendedPublication(Table Table, string? ServiceName);
+
     internal enum Binding
     {
         Table,
@@ -61,8 +64,9 @@ internal static class PublishedImportLayers
     // An import that will be published to a service is refused while a layer outside that service reads the
     // table, directly or through a geometry-family view: the import would change what that layer serves.
     public static async Task ThrowIfPublishedByAnotherServiceAsync(
-        NpgsqlTransaction transaction, Table table, string? publishingServiceName, CancellationToken cancellationToken)
+        NpgsqlTransaction transaction, IntendedPublication publication, CancellationToken cancellationToken)
     {
+        var (table, publishingServiceName) = publication;
         if (publishingServiceName is null || !await HasLayerCatalogAsync(transaction.Connection!, table, cancellationToken).ConfigureAwait(false))
         {
             return;

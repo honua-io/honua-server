@@ -338,13 +338,7 @@ internal sealed partial class StreamingFileImportService
                 (familyViews, replacedTable) = await ReplaceLiveTableAsync(transaction, (promotion, previousType), cancellationToken);
             }
 
-            // The swap holds the table exclusively, so a publish that read the earlier rows has committed by now.
-            await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
-                transaction,
-                new(_schemaConfiguration.MetadataSchema, schemaName, tableName),
-                promotion.PublishingServiceName,
-                cancellationToken);
-
+            await RequireNotPublishedElsewhereAsync(transaction, promotion, cancellationToken);
             if (expectedIdentity is null || previousType is not null)
             {
                 await RefreshImportedGeometryTypeAsync(
@@ -367,17 +361,7 @@ internal sealed partial class StreamingFileImportService
                     new(transaction, new(_schemaConfiguration.MetadataSchema, schemaName, tableName)), jobId, cancellationToken);
             }
 
-            await InvokeCommitParticipantAsync(
-                promotion.CommitParticipant,
-                new ImportCommitScope
-                {
-                    Transaction = transaction,
-                    Schema = schemaName,
-                    PhysicalTable = tableName,
-                    FeatureCount = promotion.FeatureCount,
-                    ReplacesExistingTable = expectedIdentity is not null
-                },
-                cancellationToken);
+            await InvokeCommitParticipantAsync(promotion.CommitParticipant, CommitScopeOf(transaction, promotion), cancellationToken);
 
             await transaction.CommitSafelyAsync(cancellationToken);
         }
@@ -387,6 +371,31 @@ internal sealed partial class StreamingFileImportService
             throw;
         }
     }
+
+    // The swap holds the table exclusively, so a publish that read the earlier rows has committed by now.
+    private Task RequireNotPublishedElsewhereAsync(
+        NpgsqlTransaction transaction, StagingPromotion promotion, CancellationToken cancellationToken)
+        => PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
+            transaction,
+            new(new(_schemaConfiguration.MetadataSchema, promotion.Schema, promotion.Table), promotion.PublishingServiceName),
+            cancellationToken);
+
+    private static ImportCommitScope CommitScopeOf(NpgsqlTransaction transaction, StagingPromotion promotion) => new()
+    {
+        Transaction = transaction,
+        Schema = promotion.Schema,
+        PhysicalTable = promotion.Table,
+        FeatureCount = promotion.FeatureCount,
+        ReplacesExistingTable = promotion.ExpectedIdentity is not null
+    };
+
+    private static ImportCommitScope CommitScopeOf(NpgsqlTransaction transaction, StagedAppend append) => new()
+    {
+        Transaction = transaction,
+        Schema = append.Schema,
+        PhysicalTable = append.LiveTable,
+        FeatureCount = append.FeatureCount
+    };
 
     private sealed record StagedAppend(string Schema, string LiveTable, string StagingTable)
     {
@@ -496,16 +505,7 @@ internal sealed partial class StreamingFileImportService
         await RecordAppendingJobAsync(transaction, append, cancellationToken);
         await RecordNewKeyFieldAsync(transaction, append, cancellationToken);
 
-        await InvokeCommitParticipantAsync(
-            append.CommitParticipant,
-            new ImportCommitScope
-            {
-                Transaction = transaction,
-                Schema = schemaName,
-                PhysicalTable = liveTableName,
-                FeatureCount = append.FeatureCount
-            },
-            cancellationToken);
+        await InvokeCommitParticipantAsync(append.CommitParticipant, CommitScopeOf(transaction, append), cancellationToken);
         return fitWarnings;
     }
 

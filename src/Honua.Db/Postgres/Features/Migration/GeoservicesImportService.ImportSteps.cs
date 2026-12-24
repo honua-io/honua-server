@@ -141,16 +141,10 @@ internal sealed partial class GeoservicesImportService
             var loadTable = replacingExistingTarget
                 ? BuildStagingTableName(request.TableName, jobId)
                 : request.TableName;
-            var publishedTarget = new PublishedImportLayers.Table(_schemaConfiguration.MetadataSchema, targetSchema, request.TableName);
-            var publishingServiceName = request.AutoPublish && !string.IsNullOrWhiteSpace(request.ServiceName)
-                ? request.ServiceName.Trim()
-                : null;
+            var intendedPublication = IntendedPublicationOf(request, targetSchema);
             if (replacingExistingTarget)
             {
-                // A publish of this table finishes first, or waits until the import has committed.
-                await ImportedDatasetSpatialMetadata.LockTargetAsync(transaction, (targetSchema, request.TableName), cancellationToken);
-                await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
-                    transaction, publishedTarget, publishingServiceName, cancellationToken);
+                await AdmitReplacementAsync(transaction, intendedPublication, cancellationToken);
                 // Readers keep the prior rows during the transfer; writers wait for the swap rather than
                 // committing edits the swap would silently discard.
                 await ImportTableOwnership.AssertExistingOwnedAsync(connection, targetSchema, request.TableName, cancellationToken);
@@ -368,10 +362,9 @@ internal sealed partial class GeoservicesImportService
                 sourceCountBeforeTransfer,
                 cancellationToken);
 
-            if (replacingExistingTarget && DescribeIncompleteRead(sourceSnapshot, featuresProcessed) is { } incompleteRead)
+            if (replacingExistingTarget)
             {
-                throw new GeoservicesImportAbortedException(
-                    $"{incompleteRead}, so the existing table '{request.TableName}' was kept.");
+                RequireCompleteRead(sourceSnapshot, featuresProcessed, request.TableName);
             }
 
             await AdvanceObjectIdSequenceAsync(transaction, (targetSchema, loadTable), cancellationToken);
@@ -385,8 +378,7 @@ internal sealed partial class GeoservicesImportService
             {
                 await SwapStagingIntoTargetAsync(connection, targetSchema, loadTable, request.TableName, cancellationToken);
                 // A layer can move to another service without publishing the table again.
-                await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
-                    transaction, publishedTarget, publishingServiceName, cancellationToken);
+                await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(transaction, intendedPublication, cancellationToken);
             }
 
             // Phase 4: Create spatial index
@@ -896,6 +888,28 @@ internal sealed partial class GeoservicesImportService
         }
 
         return items.ToArray();
+    }
+
+    private PublishedImportLayers.IntendedPublication IntendedPublicationOf(GeoservicesImportRequest request, string targetSchema)
+        => new(
+            new(_schemaConfiguration.MetadataSchema, targetSchema, request.TableName),
+            request.AutoPublish && !string.IsNullOrWhiteSpace(request.ServiceName) ? request.ServiceName.Trim() : null);
+
+    // A publish of this table finishes first, or waits until the import has committed.
+    private static async Task AdmitReplacementAsync(
+        NpgsqlTransaction transaction, PublishedImportLayers.IntendedPublication publication, CancellationToken cancellationToken)
+    {
+        await ImportedDatasetSpatialMetadata.LockTargetAsync(
+            transaction, (publication.Table.Schema, publication.Table.Name), cancellationToken);
+        await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(transaction, publication, cancellationToken);
+    }
+
+    private static void RequireCompleteRead(MigrationFidelitySourceSnapshotInput source, int received, string tableName)
+    {
+        if (DescribeIncompleteRead(source, received) is { } incompleteRead)
+        {
+            throw new GeoservicesImportAbortedException($"{incompleteRead}, so the existing table '{tableName}' was kept.");
+        }
     }
 
     // A source that shrank while it was read is complete at its lower count.

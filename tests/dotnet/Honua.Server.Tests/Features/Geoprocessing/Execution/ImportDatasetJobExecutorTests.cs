@@ -404,23 +404,39 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         (await command.ExecuteScalarAsync()).Should().Be(true);
     }
 
-    [IntegrationTheory]
-    [InlineData(true)]
-    [InlineData(false)]
+    [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /ogc/processes/{processId}/execution")]
-    public async Task ExecuteAsync_ReplacementRowsNoLayerCanServe_KeepsTheRowsAlreadyInTheTable(bool alreadyPublished)
+    public async Task ExecuteAsync_ReplacementRowsThePublishedLayerCannotServe_KeepsTheRowsAlreadyInTheTable()
     {
-        await StagePolygonAsync("Earlier", alreadyPublished ? "[[0,0],[1,0],[1,1],[0,0]]" : PoleToPoleRing);
+        await StagePolygonAsync("Earlier", "[[0,0],[1,0],[1,1],[0,0]]");
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-antipodal-first"));
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+
+        await AssertPoleToPoleReplacementIsRefusedAsync();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_ReplacementRowsNoLayerCouldServe_KeepsTheRowsAlreadyInTheTable()
+    {
+        await StagePolygonAsync("Earlier", PoleToPoleRing);
         (await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-antipodal-first")))
-            .Status.Should().Be(alreadyPublished ? ExecutionJobStatus.Succeeded : ExecutionJobStatus.Failed);
+            .Status.Should().Be(ExecutionJobStatus.Failed);
+
+        await AssertPoleToPoleReplacementIsRefusedAsync();
+    }
+
+    private async Task AssertPoleToPoleReplacementIsRefusedAsync()
+    {
         await StagePolygonAsync("Later", PoleToPoleRing);
 
-        var second = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-antipodal-second"));
+        var replacement = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-antipodal-second"));
 
-        second.Status.Should().Be(ExecutionJobStatus.Failed);
+        replacement.Status.Should().Be(ExecutionJobStatus.Failed);
         (await ReadImportedNamesAsync()).Should().Equal("Earlier");
-        second.ErrorMessage.Should().Contain("180 degrees apart");
+        replacement.ErrorMessage.Should().Contain("180 degrees apart");
     }
 
     private const string PoleToPoleRing = "[[-180,-90],[180,-90],[180,90],[-180,90],[-180,-90]]";

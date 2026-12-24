@@ -24,8 +24,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
         if (!databases.SourceIsCatalog)
         {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
+            throw InvalidPublication(
                 "Imported tables are stored in the server's own database, but this connection reaches another database. "
                 + "Use a connection to the server's database.");
         }
@@ -36,88 +35,98 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(request);
-        var transaction = (NpgsqlTransaction)scope.Transaction;
-        var connection = transaction.Connection!;
-        var target = (scope.Schema, scope.PhysicalTable);
-        await RequireServableAsGeographyAsync(
-            transaction, target, request.GeometryColumn,
-            await ReadPublishedSridsAsync(transaction, target, cancellationToken).ConfigureAwait(false),
-            cancellationToken).ConfigureAwait(false);
-        if (await FindExistingLayerAsync(
-                connection, transaction, new SourceTableKey(null, scope.Schema, scope.PhysicalTable), cancellationToken)
-            .ConfigureAwait(false) is not null)
+        var rows = new ImportedRows((NpgsqlTransaction)scope.Transaction, scope.Schema, scope.PhysicalTable)
         {
-            return;
+            GeometryColumn = request.GeometryColumn
+        };
+        var publishedSrids = await ReadPublishedSridsAsync(rows, cancellationToken).ConfigureAwait(false);
+        await RequireServableAsGeographyAsync(rows, publishedSrids, cancellationToken).ConfigureAwait(false);
+        if (await FindExistingLayerAsync(
+                rows.Connection, rows.Transaction, new SourceTableKey(null, rows.Schema, rows.Table), cancellationToken)
+            .ConfigureAwait(false) is null)
+        {
+            await RequireNewLayerCanBePublishedAsync(rows, request, cancellationToken).ConfigureAwait(false);
         }
+    }
 
-        // The import holds its table exclusively, so every read here stays on the import's own connection.
-        await using var databases = new PublicationDatabases(connection) { EnclosingTransaction = transaction };
+    // The import holds its table exclusively, so every read of its rows stays on the import's own connection.
+    private sealed record ImportedRows(NpgsqlTransaction Transaction, string Schema, string Table)
+    {
+        public string? GeometryColumn { get; init; }
+
+        public NpgsqlConnection Connection => Transaction.Connection!;
+    }
+
+    private async Task RequireNewLayerCanBePublishedAsync(
+        ImportedRows rows, LayerPublishRequest request, CancellationToken cancellationToken)
+    {
+        await using var databases = new PublicationDatabases(rows.Connection) { EnclosingTransaction = rows.Transaction };
         var validation = await ValidateTableForPublishCoreAsync(
-                connection.ConnectionString,
-                BuildValidationRequest(request, (scope.Schema, scope.PhysicalTable), NormalizeServiceName(request.ServiceName)),
+                rows.Connection.ConnectionString,
+                BuildValidationRequest(request, (rows.Schema, rows.Table), NormalizeServiceName(request.ServiceName)),
                 cancellationToken,
                 databases)
             .ConfigureAwait(false);
         ThrowIfPublishValidationFailed(validation, createEditableCopy: false);
 
         var publishedSrid = PublishedSrid(validation.ServiceSrid, request, validation.SourceSrid);
-        await RequireServableAsGeographyAsync(transaction, target, validation.GeometryColumn, [publishedSrid], cancellationToken)
-            .ConfigureAwait(false);
-        if (validation.SourceSrid is not (> 0 and var sourceSrid) || sourceSrid == publishedSrid)
+        var validatedRows = rows with { GeometryColumn = validation.GeometryColumn };
+        await RequireServableAsGeographyAsync(validatedRows, [publishedSrid], cancellationToken).ConfigureAwait(false);
+        if (validation.SourceSrid is > 0 and var sourceSrid && sourceSrid != publishedSrid)
         {
-            return;
+            await RequireWithinAreaOfUseAsync(validatedRows, (sourceSrid, publishedSrid), cancellationToken).ConfigureAwait(false);
         }
+    }
 
+    private static async Task RequireWithinAreaOfUseAsync(
+        ImportedRows rows, (int Source, int Published) srids, CancellationToken cancellationToken)
+    {
         // A server without the area-of-use function fails the read, which would otherwise abort the import.
         const string savepoint = "area_of_use";
-        await transaction.SaveAsync(savepoint, cancellationToken).ConfigureAwait(false);
-        var area = await ReadAreaOfUseAsync(connection, publishedSrid, cancellationToken).ConfigureAwait(false);
-        await transaction.RollbackAsync(savepoint, cancellationToken).ConfigureAwait(false);
+        await rows.Transaction.SaveAsync(savepoint, cancellationToken).ConfigureAwait(false);
+        var area = await ReadAreaOfUseAsync(rows.Connection, srids.Published, cancellationToken).ConfigureAwait(false);
+        await rows.Transaction.RollbackAsync(savepoint, cancellationToken).ConfigureAwait(false);
         var extent = await ReadLayerExtentAsync(
-                connection, transaction, scope.Schema, scope.PhysicalTable, validation.GeometryColumn, sourceSrid,
+                rows.Connection, rows.Transaction, rows.Schema, rows.Table, rows.GeometryColumn, srids.Source,
                 managedLayerId: null, cancellationToken)
             .ConfigureAwait(false);
         await RequireWithinAreaOfUseAsync(
-                new AreaOfUseScan(area, transaction, sourceSrid) { Source = (scope.Schema, scope.PhysicalTable, validation.GeometryColumn) },
+                new AreaOfUseScan(area, rows.Transaction, srids.Source) { Source = (rows.Schema, rows.Table, rows.GeometryColumn) },
                 extent,
                 cancellationToken)
             .ConfigureAwait(false);
     }
 
-    private async Task<int[]> ReadPublishedSridsAsync(
-        NpgsqlTransaction transaction, (string Schema, string Table) source, CancellationToken cancellationToken)
+    private async Task<int[]> ReadPublishedSridsAsync(ImportedRows rows, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
-            SELECT COALESCE(array_agg(DISTINCT COALESCE(NULLIF(srid, 0), @defaultSrid)), ARRAY[]::int[])
+            SELECT COALESCE(
+                array_agg(DISTINCT COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @defaultSrid)), ARRAY[]::int[])
             FROM {LayersTable}
             WHERE table_schema = @schema AND table_name = ANY(@tables) AND source_connection_id IS NULL;
-            """, transaction.Connection, transaction);
+            """, rows.Connection, rows.Transaction);
         command.Parameters.AddWithValue("defaultSrid", DefaultPublishedSrid);
-        command.Parameters.AddWithValue("schema", source.Schema);
-        command.Parameters.AddWithValue("tables", PublishedImportLayers.BoundTables(source.Table));
+        command.Parameters.AddWithValue("schema", rows.Schema);
+        command.Parameters.AddWithValue("tables", PublishedImportLayers.BoundTables(rows.Table));
         return (int[])(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
     // The features table indexes each served geometry as geography, so rows it cannot index fail a publish or a refresh.
     private static async Task RequireServableAsGeographyAsync(
-        NpgsqlTransaction transaction,
-        (string Schema, string Table) source,
-        string? geometryColumn,
-        int[] servedSrids,
-        CancellationToken cancellationToken)
+        ImportedRows rows, int[] servedSrids, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(geometryColumn))
+        if (string.IsNullOrWhiteSpace(rows.GeometryColumn))
         {
             return;
         }
 
+        var served = BuildCanonicalGeometryExpression($"src.{SqlIdentifier.QuoteIdentifier(rows.GeometryColumn)}");
         foreach (var srid in servedSrids)
         {
-            var served = BuildCanonicalGeometryExpression($"src.{SqlIdentifier.QuoteIdentifier(geometryColumn)}");
             await using var command = new NpgsqlCommand($"""
                 SELECT count(ST_Transform({served}, {CatalogExtentSrid})::geography)
-                FROM {SqlIdentifier.QuoteIdentifier(source.Schema)}.{SqlIdentifier.QuoteIdentifier(source.Table)} src;
-                """, transaction.Connection, transaction)
+                FROM {SqlIdentifier.QuoteIdentifier(rows.Schema)}.{SqlIdentifier.QuoteIdentifier(rows.Table)} src;
+                """, rows.Connection, rows.Transaction)
             {
                 CommandTimeout = 0
             };
@@ -157,50 +166,25 @@ internal sealed partial class PostgreSqlLayerPublishingService
             CommittedSinkPublication = request.CommittedSinkPublication
         };
 
-    private sealed record AdmittedPublication(string Schema, string Table, string ServiceName, PublicationScope Scope);
+    private sealed record AdmittedPublication((string Schema, string Table) Source, string ServiceName, PublicationScope Scope);
 
     // The refusals that need only the request and the current catalog, not the source table.
     private async Task<AdmittedPublication> AdmitPublicationAsync(LayerPublishRequest request, CancellationToken cancellationToken)
     {
-        var schema = request.Schema?.Trim();
-        var table = request.Table?.Trim();
-        if (string.IsNullOrWhiteSpace(schema) || string.IsNullOrWhiteSpace(table))
-        {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                "Schema and table are required.");
-        }
-
+        var source = RequireSourceTable(request);
         if (string.IsNullOrWhiteSpace(request.LayerName))
         {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                "Layer name is required.");
+            throw InvalidPublication("Layer name is required.");
         }
 
         if (request.ServiceLayerIndex is < 0)
         {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                "serviceLayerIndex must be zero or greater.");
+            throw InvalidPublication("serviceLayerIndex must be zero or greater.");
         }
 
         if (!LayerPublishSourceMetadataBounds.TryValidate(request, out var sourceMetadataError))
         {
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation, sourceMetadataError!);
-        }
-
-        if (!IsSafeIdentifier(schema) || !IsSafeIdentifier(table))
-        {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation,
-                "Schema or table contains invalid characters.");
-        }
-
-        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
-        {
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
-                CommittedSinkSchemaGate.RefusalMessage(_schemaConfiguration, schema, table));
+            throw InvalidPublication(sourceMetadataError!);
         }
 
         var serviceName = NormalizeServiceName(request.ServiceName);
@@ -208,6 +192,31 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var (scopeGraph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
         ValidatePublicationScope(scopeGraph, serviceName, publicationScope);
         PublishedServiceOrganization.RequirePublicNameForNewService(scopeGraph, serviceName, request);
-        return new(schema, table, serviceName, publicationScope);
+        return new(source, serviceName, publicationScope);
     }
+
+    private (string Schema, string Table) RequireSourceTable(LayerPublishRequest request)
+    {
+        var schema = request.Schema?.Trim();
+        var table = request.Table?.Trim();
+        if (string.IsNullOrWhiteSpace(schema) || string.IsNullOrWhiteSpace(table))
+        {
+            throw InvalidPublication("Schema and table are required.");
+        }
+
+        if (!IsSafeIdentifier(schema) || !IsSafeIdentifier(table))
+        {
+            throw InvalidPublication("Schema or table contains invalid characters.");
+        }
+
+        if (!CommittedSinkSchemaGate.Allows(_schemaConfiguration, _schemaContext?.CurrentSchema, schema))
+        {
+            throw InvalidPublication(CommittedSinkSchemaGate.RefusalMessage(_schemaConfiguration, schema, table));
+        }
+
+        return (schema, table);
+    }
+
+    private static LayerPublishingException InvalidPublication(string message)
+        => new(LayerPublishingErrorKind.Validation, message);
 }

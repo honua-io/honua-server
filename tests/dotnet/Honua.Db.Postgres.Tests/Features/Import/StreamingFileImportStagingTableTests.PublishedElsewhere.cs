@@ -12,12 +12,37 @@ namespace Honua.Db.Postgres.Tests.Features.Import;
 
 public sealed partial class StreamingFileImportStagingTableTests
 {
+    public static TheoryData<string> PublishedRelations => new()
+    {
+        OverwriteGuardPhysicalTable,
+        GeometryFamilyViewNames.ViewName(OverwriteGuardPhysicalTable, "Point"),
+    };
+
     [IntegrationTheory]
-    [InlineData("table", false)]
-    [InlineData("table", true)]
-    [InlineData("geometry-family view", false)]
-    public async Task ImportFileAsync_ReplaceForAServiceThatDoesNotPublishTheTable_LeavesLiveRows(
-        string publishedRelation, bool publishedDuringTheImport)
+    [MemberData(nameof(PublishedRelations))]
+    public Task ImportFileAsync_ReplaceForAServiceThatDoesNotPublishTheTable_LeavesLiveRows(string publishedRelation)
+        => AssertReplaceForAnotherServiceIsRefusedAsync((schema, owner) =>
+        {
+            CatalogLayer(owner, schema, publishedRelation);
+            return ReplaceForServiceAsync(schema, $"other_{Guid.NewGuid():N}");
+        });
+
+    [IntegrationTest]
+    public Task ImportFileAsync_AnotherServicePublishesTheTableDuringTheReplace_LeavesLiveRows()
+        => AssertReplaceForAnotherServiceIsRefusedAsync((schema, owner) =>
+        {
+            var cataloged = false;
+            return ReplaceForServiceAsync(schema, $"other_{Guid.NewGuid():N}", new InlineImportProgress(value =>
+            {
+                if (!cataloged && value.BatchesCommitted > 0)
+                {
+                    cataloged = true;
+                    CatalogLayer(owner, schema, OverwriteGuardPhysicalTable);
+                }
+            }));
+        });
+
+    private async Task AssertReplaceForAnotherServiceIsRefusedAsync(Func<string, string, Task<ImportResult>> replaceForAnotherService)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("replace_other_service");
         var owner = $"owner_{Guid.NewGuid():N}";
@@ -27,25 +52,9 @@ public sealed partial class StreamingFileImportStagingTableTests
             await SeedOverwriteGuardTargetAsync(schema);
             await MarkImporterOwnedAsync(schema, OverwriteGuardPhysicalTable);
             var before = await ReadOverwriteGuardRowsAsync(schema);
-            var relation = publishedRelation == "table"
-                ? OverwriteGuardPhysicalTable
-                : GeometryFamilyViewNames.ViewName(OverwriteGuardPhysicalTable, "Point");
-            if (!publishedDuringTheImport)
-            {
-                CatalogLayer(owner, schema, relation);
-            }
 
-            var cataloged = !publishedDuringTheImport;
-            var result = await ReplaceForServiceAsync(schema, $"other_{Guid.NewGuid():N}", new InlineImportProgress(value =>
-            {
-                if (!cataloged && value.BatchesCommitted > 0)
-                {
-                    cataloged = true;
-                    CatalogLayer(owner, schema, relation);
-                }
-            }));
+            var result = await replaceForAnotherService(schema, owner);
 
-            cataloged.Should().BeTrue("the case publishes the table while its rows are being staged");
             result.Success.Should().BeFalse();
             result.ErrorCode.Should().Be(ImportValidationErrorCodes.TargetPublishedElsewhere);
             result.ErrorMessage.Should().Contain(owner);

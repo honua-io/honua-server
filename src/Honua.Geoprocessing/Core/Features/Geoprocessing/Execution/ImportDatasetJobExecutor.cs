@@ -195,44 +195,12 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             return JobExecutionResult.Failed($"{HandledProcessId} destination denied: {destinationDenial}");
         }
 
-        var serviceName = string.IsNullOrWhiteSpace(request.ServiceName) ? "default" : request.ServiceName.Trim();
-        var operationalSchema = string.IsNullOrWhiteSpace(request.TargetSchema)
-            ? ResolveOperationalSchema(services)
-            : request.TargetSchema.Trim();
-        Guid? publishConnectionId = Guid.TryParse(request.ConnectionRef, out var parsedConnectionId) ? parsedConnectionId : null;
-        LayerPublishRequest PublishRequestFor(string schema, string table, ImportResult? imported = null) => new()
+        var target = new PublicationTarget(request, services);
+        var admission = new PublicationAdmission(publishingService, target);
+        if (await RefuseBeforeImportAsync(admission, (connectionString, job.OperationId), cancellationToken).ConfigureAwait(false)
+            is { } refusedBeforeImport)
         {
-            Schema = schema,
-            Table = table,
-            LayerName = request.LayerName,
-            Description = request.Description,
-            GeometryColumn = ImportTableGeometryColumn,
-            PrimaryKey = ImportTablePrimaryKey,
-            Fields = imported is null ? [] : BuildPublishedImportFields(imported.TypedColumns),
-            Srid = imported?.StoredSrid ?? request.TargetSrid,
-            StorageCrsCoordinateEpoch = imported?.StorageCrsCoordinateEpoch,
-            ServiceName = serviceName,
-            ConnectionId = publishConnectionId,
-            Enabled = true
-        };
-
-        try
-        {
-            await publishingService.RequireImportCanBePublishedAsync(
-                connectionString,
-                PublishRequestFor(operationalSchema, ImportedTableNames.Current(request.TableName)),
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (LayerPublishingException ex)
-        {
-            Log.PublishRefusedBeforeImport(_logger, job.OperationId, ex);
-            return JobExecutionResult.Failed($"{HandledProcessId} was refused before importing: {ex.Message}");
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Log.PublishRefusedBeforeImport(_logger, job.OperationId, ex);
-            return JobExecutionResult.Failed(
-                $"{HandledProcessId} failed before importing: the target connection could not be checked ({ex.GetType().Name}).");
+            return refusedBeforeImport;
         }
 
         // Step 2 + 3 — validate+chunk and import. The size guard runs
@@ -244,8 +212,6 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         await context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
 
         ImportResult importResult;
-        var replacementAdmission = new ReplacementAdmission(
-            publishingService, scope => PublishRequestFor(scope.Schema, scope.PhysicalTable));
         try
         {
             // Pass the staged file by path (not an open stream): this mirrors the
@@ -260,8 +226,8 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                 SourceSrid = request.SourceSrid,
                 TargetSrid = request.TargetSrid,
                 LoadMode = ImportLoadMode.Replace,
-                PublishingServiceName = serviceName,
-                CommitParticipant = replacementAdmission.RequireAsync,
+                PublishingServiceName = target.ServiceName,
+                CommitParticipant = admission.RequireReplacementAsync,
                 SourceKind = request.SourceUrl is null ? "file" : "url",
                 SourceUrl = request.SourceUrl
             };
@@ -276,7 +242,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             return JobExecutionResult.Failed($"{HandledProcessId} failed during import: {ex.GetType().Name}.");
         }
 
-        if (replacementAdmission.Refusal is { } replacementRefusal)
+        if (admission.ReplacementRefusal is { } replacementRefusal)
         {
             return JobExecutionResult.Failed(
                 $"{HandledProcessId} was refused and the existing rows were kept: {replacementRefusal.Message}");
@@ -310,14 +276,14 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             : importResult.PhysicalTableName!;
         var resolvedSchema = importResult.Schema is { Length: > 0 } importedSchema
             ? importedSchema
-            : operationalSchema;
+            : target.OperationalSchema;
 
         PublishedLayerSummary publishedLayer;
         try
         {
             // Pass the physical primary key and each promoted attribute. An empty field
             // list would also publish created_at and the properties document.
-            var publishRequest = PublishRequestFor(resolvedSchema, physicalTable, importResult);
+            var publishRequest = target.RequestFor(resolvedSchema, physicalTable, importResult);
             var publication = new ImportedPublication
             {
                 Refresh = new(services, ex => Log.SnapshotRefreshFailed(_logger, job.OperationId, ex)),
@@ -415,7 +381,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         try
         {
             await publishingService
-                .RefreshLayerExtentsAsync(connectionString, serviceName, publishConnectionId, cancellationToken)
+                .RefreshLayerExtentsAsync(connectionString, target.ServiceName, target.ConnectionId, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -457,7 +423,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                     ["sourceFile"] = request.FileName,
                     ["table"] = physicalTable,
                     ["layerId"] = publishedLayer.StorageLayerId.ToString(CultureInfo.InvariantCulture),
-                    ["serviceName"] = serviceName,
+                    ["serviceName"] = target.ServiceName,
                     ["featureCount"] = importResult.FeatureCount.ToString(CultureInfo.InvariantCulture),
                     ["tilesGenerated"] = tilesGenerated.ToString(CultureInfo.InvariantCulture)
                 }
@@ -515,32 +481,6 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         public required LayerPublishRequest Request { get; init; }
 
         public required ImportResult Imported { get; init; }
-    }
-
-    // The importer reports a failed commit participant without its reason, so the reason is kept here.
-    private sealed class ReplacementAdmission(
-        ILayerPublishingService publishingService, Func<ImportCommitScope, LayerPublishRequest> requestFor)
-    {
-        public LayerPublishingException? Refusal { get; private set; }
-
-        public async ValueTask RequireAsync(ImportCommitScope scope, CancellationToken cancellationToken)
-        {
-            if (!scope.ReplacesExistingTable)
-            {
-                return;
-            }
-
-            try
-            {
-                await publishingService.RequireImportedTableCanBePublishedAsync(scope, requestFor(scope), cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (LayerPublishingException ex)
-            {
-                Refusal = ex;
-                throw;
-            }
-        }
     }
 
     private static bool TryReadInputs(StepInputReader inputs, out ImportDatasetInputs request, out string error)
