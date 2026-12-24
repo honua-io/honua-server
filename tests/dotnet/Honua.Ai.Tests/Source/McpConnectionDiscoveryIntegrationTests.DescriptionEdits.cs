@@ -58,7 +58,7 @@ public sealed partial class McpConnectionDiscoveryIntegrationTests
         (await ReadDescriptionAsync(agent, toolPrefix, target)).GetProperty("etag").GetString().Should().Be(etag,
             "filing a proposal must not outdate the value it was filed with");
         var applied = await HumanApprovedOperation.ApproveAndReadHandleAsync(context.Fixture, proposalId,
-            createClient: () => CreateApprovalClient(context.Fixture));
+            () => CreateApprovalClient(context.Fixture));
         applied.GetProperty("status").GetString().Should().Be("Completed", applied.GetRawText());
 
         var changed = await ReadDescriptionAsync(agent, toolPrefix, target);

@@ -102,19 +102,23 @@ public sealed class McpReadOnlyKeyIntegrationTests(McpReadOnlyKeyFixture fixture
     }
 
     [IntegrationTheory]
-    [InlineData("read:*", true)]
-    [InlineData("read:test", true)]
-    [InlineData("read:another-service", false)]
+    [InlineData("read:*")]
+    [InlineData("read:test")]
     [Endpoint("POST /mcp")]
-    public async Task Discovery_KeyWithOnlyAReadGrant_FindsOnlyWhatTheGrantCovers(string readGrant, bool findsTestService)
+    public async Task Discovery_KeyWithOnlyACoveringReadGrant_FindsTheService(string readGrant)
     {
-        using var client = await CreateKeyClientAsync("agent", readGrant);
+        var (services, datasets) = await DiscoverTestServiceAsync(readGrant);
+        services.Should().Contain(WebAppFixture.TestServiceId);
+        datasets.Should().NotBeEmpty();
+    }
 
-        var resolved = Succeeded(await CallToolAsync(client, "honua_resolve_entity", ResolveTestService));
-        var grounded = Succeeded(await CallToolAsync(client, "honua_ground_candidates", GroundingGoal));
-
-        ServiceNames(resolved).Contains(WebAppFixture.TestServiceId).Should().Be(findsTestService);
-        (Candidates(grounded, "datasets").Length > 0).Should().Be(findsTestService, grounded.GetRawText());
+    [IntegrationTest]
+    [Endpoint("POST /mcp")]
+    public async Task Discovery_KeyWithOnlyAnotherServicesReadGrant_FindsNothing()
+    {
+        var (services, datasets) = await DiscoverTestServiceAsync("read:another-service");
+        services.Should().BeEmpty();
+        datasets.Should().BeEmpty();
     }
 
     [IntegrationTest]
@@ -180,6 +184,14 @@ public sealed class McpReadOnlyKeyIntegrationTests(McpReadOnlyKeyFixture fixture
         answer.TryGetProperty("result", out var result).Should().BeTrue(answer.GetRawText());
         result.GetProperty("isError").GetBoolean().Should().BeFalse(answer.GetRawText());
         return result.GetProperty("structuredContent");
+    }
+
+    private async Task<(string?[] Services, JsonElement[] Datasets)> DiscoverTestServiceAsync(string readGrant)
+    {
+        using var client = await CreateKeyClientAsync("agent", readGrant);
+        var resolved = Succeeded(await CallToolAsync(client, "honua_resolve_entity", ResolveTestService));
+        var grounded = Succeeded(await CallToolAsync(client, "honua_ground_candidates", GroundingGoal));
+        return (ServiceNames(resolved), Candidates(grounded, "datasets"));
     }
 
     private static string?[] ServiceNames(JsonElement resolved) =>
