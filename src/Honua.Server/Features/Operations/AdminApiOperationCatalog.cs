@@ -72,9 +72,10 @@ internal static class AdminApiOperationCatalog
         new("admin.services.settings.get", "Get service settings", HttpMethod.Get, "/services/{serviceName}/settings", "getServiceSettings", false),
         new("admin.services.protocols.set", "Set service protocols", HttpMethod.Put, "/services/{serviceName}/protocols", "updateServiceProtocols", true),
         new("admin.services.access-policy.set", "Set service access policy", HttpMethod.Put, "/services/{serviceName}/access-policy", "updateServiceAccessPolicy", true),
-        new("admin.services.timeinfo.set", "Set service time info", HttpMethod.Put, "/services/{serviceName}/timeinfo", "updateServiceTimeInfo", true),
         new("admin.services.layer-metadata.set", "Set service layer metadata", HttpMethod.Put, "/services/{serviceName}/layers/{serviceLayerIndex}/metadata", "updateLayerMetadata", true),
+        new("admin.metadata.layer-discovery.get", "Get layer discovery metadata", HttpMethod.Get, "/metadata/layers/{storageLayerId}/discovery", "getAdminLayerDiscovery", false),
         new("admin.metadata.layer-discovery.set", "Set layer discovery metadata", HttpMethod.Put, "/metadata/layers/{storageLayerId}/discovery", "updateAdminLayerDiscovery", true),
+        new("admin.metadata.service-discovery.get", "Get service discovery metadata", HttpMethod.Get, "/services/{serviceName}/discovery", "getAdminServiceDiscovery", false),
         new("admin.metadata.service-discovery.set", "Set service discovery metadata", HttpMethod.Put, "/services/{serviceName}/discovery", "updateAdminServiceDiscovery", true)
     ];
 

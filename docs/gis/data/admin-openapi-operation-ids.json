@@ -694,7 +694,7 @@
     },
     {
       "operationId": "getAdminLayerDiscovery",
-      "catalogOperationId": null,
+      "catalogOperationId": "admin.metadata.layer-discovery.get",
       "method": "GET",
       "path": "/metadata/layers/{storageLayerId}/discovery"
     },
@@ -802,7 +802,7 @@
     },
     {
       "operationId": "getAdminServiceDiscovery",
-      "catalogOperationId": null,
+      "catalogOperationId": "admin.metadata.service-discovery.get",
       "method": "GET",
       "path": "/services/{serviceName}/discovery"
     },
@@ -2926,7 +2926,7 @@
     },
     {
       "operationId": "updateServiceTimeInfo",
-      "catalogOperationId": "admin.services.timeinfo.set",
+      "catalogOperationId": null,
       "method": "PUT",
       "path": "/services/{serviceName}/timeinfo"
     },

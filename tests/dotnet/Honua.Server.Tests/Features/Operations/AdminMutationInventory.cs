@@ -12,6 +12,7 @@ internal static class AdminMutationInventory
         ReadOnlyPost,
         ControlPlaneOrAuth,
         MigrationBacklog,
+        NotImplemented,
     }
 
     internal sealed record Entry(string OpenApiOperationId, Classification Category, string Reason);
@@ -184,6 +185,7 @@ internal static class AdminMutationInventory
         new("updateRuntimeServerSettings", Classification.ControlPlaneOrAuth, "Platform administrator runtime server settings; agents are refused."),
         new("updateServiceMapServer", Classification.MigrationBacklog, "Pending ADR 0089 migration (Services family)."),
         new("updateServiceSettingsCaps", Classification.MigrationBacklog, "Pending ADR 0089 migration (Services family)."),
+        new("updateServiceTimeInfo", Classification.NotImplemented, "Answers 501; time info is set per layer."),
         new("updateShareExport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Share family)."),
         new("uploadLicense", Classification.ControlPlaneOrAuth, "Legacy operator license upload; admin.license.upload covers canonical upload."),
         new("validateClientCertificate", Classification.ReadOnlyPost, "Read-only client certificate validation; persists no state."),

@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Authorization;
 
-public sealed class OperatorAuthorizationEvaluatorTests
+public sealed partial class OperatorAuthorizationEvaluatorTests
 {
     private readonly TestRoleStore _roleStore = new();
     private readonly OperatorAuthorizationEvaluator _evaluator;

@@ -4413,7 +4413,7 @@
           "Services"
         ],
         "summary": "Update Service Time Info",
-        "description": "Update service-level temporal metadata fields.",
+        "description": "Not supported: every authorized request with a valid body returns 501. Set timeInfo per layer with PUT /services/{serviceName}/layers/{serviceLayerIndex}/metadata.",
         "operationId": "updateServiceTimeInfo",
         "parameters": [
           {
@@ -4436,16 +4436,6 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Updated service settings",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiResponseServiceSettingsResponse"
-                }
-              }
-            }
-          },
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
@@ -4455,11 +4445,18 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "501": {
+            "description": "Service-level time info is not supported. Set timeInfo per layer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareAdminProblemDetails"
+                }
+              }
+            }
           }
         }
       }
@@ -59927,7 +59924,7 @@
           "etag": {
             "type": "string",
             "minLength": 1,
-            "description": "Optimistic concurrency token supplied by the caller from the current layer discovery metadata."
+            "description": "The etag returned by the discovery read of the same layer or service. A write with an outdated value returns 409."
           },
           "title": {
             "type": "string",
