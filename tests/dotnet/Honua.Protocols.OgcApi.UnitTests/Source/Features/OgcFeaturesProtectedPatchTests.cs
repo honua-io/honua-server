@@ -242,14 +242,9 @@ public sealed partial class OgcFeaturesOwnerEditPolicyTests
 
         result.Status.Should().Be(StatusCodes.Status200OK);
         var updated = result.Batch!.Value.Updates.Single();
-        var mergedMeta = updated.Attributes["metadata"].Should().BeAssignableTo<IReadOnlyDictionary<string, object?>>().Subject;
-        mergedMeta.Should().ContainKey("keep").WhoseValue.Should().Be("original");
-        mergedMeta.Should().ContainKey("added").WhoseValue.Should().Be("new");
-        mergedMeta.Should().NotContainKey("removeMe");
-        var mergedNested = mergedMeta["nested"].Should().BeAssignableTo<IReadOnlyDictionary<string, object?>>().Subject;
-        mergedNested.Should().ContainKey("innerKeep").WhoseValue.Should().Be(1L);
-        mergedNested.Should().ContainKey("innerAdd").WhoseValue.Should().Be(3L);
-        mergedNested.Should().NotContainKey("innerRemove");
+        var metadata = updated.Attributes["metadata"].Should().BeOfType<JsonElement>().Subject;
+        JsonElement.DeepEquals(metadata, JsonElement.Parse("""{"keep":"original","nested":{"innerKeep":1,"innerAdd":3},"added":"new"}"""))
+            .Should().BeTrue(metadata.GetRawText());
     }
 
     [UnitTheory]
