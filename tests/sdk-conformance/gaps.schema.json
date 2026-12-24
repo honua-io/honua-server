@@ -31,7 +31,7 @@
           "expectedError": {
             "description": "Goes with onlyUnanswered: text that the message of the failed run has to contain, such as the class or code of the error the ticket describes. Another error is not excused.",
             "type": "string",
-            "minLength": 1
+            "pattern": "\\S"
           },
           "reason": {
             "description": "Why the values are wrong, for a gap that excuses wrong values.",

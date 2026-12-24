@@ -74,12 +74,14 @@ def problem_with(case: Case, result: dict[str, Any] | None, answer_key: dict[str
     if result["status"] == "skipped":
         return Problem(f"was skipped: {result.get('message', 'no reason given')}")
     broken = failures(case.scenario, ScenarioRun(case.parameters, result["observations"], answer_key))
+    message = result.get("message", "")
     if broken:
+        failure = f"; it reports a failure: {message}" if result["status"] == "failed" and message else ""
         return Problem(
-            "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken),
+            "does not satisfy " + "; ".join(json.dumps(assertion) for assertion in broken) + failure,
             frozenset(check["actual"] for assertion in broken for check in checks_in(assertion)),
             unanswered_in(case, result),
-            result.get("message", ""))
+            message)
     if result["status"] == "failed":
         return Problem(f"reports a failure: {result.get('message', 'no reason given')}")
     return None

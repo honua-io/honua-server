@@ -284,7 +284,9 @@ class ObservationGapTests(unittest.TestCase):
         self.assertEqual(self.check([{}] * 2, expecting, **reported), [])
         for message in ("RpcError: UNAVAILABLE: connection refused", "RpcError: not_found", ""):
             with self.subTest(message=message):
-                self.assertEqual(len(self.check([{}] * 2, expecting, **{**reported, "message": message})), 2)
+                problems = self.check([{}] * 2, expecting, **{**reported, "message": message})
+                self.assertEqual(len(problems), 2)
+                self.assertTrue(all(message in problem for problem in problems), problems)
         self.assertEqual(len(self.check([{"deleted": 0}] * 2, expecting, message=reported["message"])), 2)
 
     def test_a_gap_that_expects_an_error_counts_only_for_unanswered_observations(self):
@@ -404,6 +406,13 @@ class RepositoryFilesTests(unittest.TestCase):
         for wrong in ({"rowCount": 99}, {"updatedName": None}, {"updatedAmount": 0}, {"outcomeCount": 3}, {"addedAmount": 0}):
             with self.subTest(wrong=wrong):
                 self.assertFalse(is_excused(**wrong))
+
+    def test_an_expected_error_is_not_blank(self):
+        schema = load_json((SUITE_DIR / "gaps.schema.json").read_text(encoding="utf-8"))
+        for text, is_valid in (("NOT_FOUND", True), ("", False), (" ", False)):
+            with self.subTest(text=text):
+                listed = gap(observations=["deleted"], onlyUnanswered=True, expectedError=text)
+                self.assertEqual(not list(schema_errors({"gaps": [listed]}, schema)), is_valid)
 
     def test_every_supported_value_occurs_in_the_scenario_list(self):
         values = {value for scenario in self.scenarios["scenarios"] for name in READ_PATH_PARAMETERS
