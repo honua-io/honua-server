@@ -11,11 +11,10 @@ using Honua.Protocols.GeoServices.FeatureServer.Models;
 
 namespace Honua.Infrastructure.Services;
 
-internal class SpatialReferenceResolver
+internal partial class SpatialReferenceResolver
 {
-    private static readonly Regex _wktAuthorityNodeRegex = new(
-        @"(?:AUTHORITY|ID)\s*\[\s*""EPSG""\s*,\s*""?(\d{3,6})""?\s*\]",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    [GeneratedRegex(@"(?:AUTHORITY|ID)\s*\[\s*""EPSG""\s*,\s*""?(\d{3,6})""?\s*\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WktAuthorityNodeRegex();
 
     private static readonly string[] _wktRootKeywords =
     [
@@ -112,7 +111,7 @@ internal class SpatialReferenceResolver
                 continue;
             }
 
-            var matches = _wktAuthorityNodeRegex.Matches(member);
+            var matches = WktAuthorityNodeRegex().Matches(member);
             if (matches.Count > 0 &&
                 int.TryParse(matches[^1].Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out baseSrid))
             {

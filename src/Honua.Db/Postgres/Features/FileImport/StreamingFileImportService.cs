@@ -79,9 +79,9 @@ internal sealed partial class StreamingFileImportService : IFileImportService
         CompositeFormat.Parse("{0} feature(s) had invalid geometry that was repaired before import: each outer ring and hole was fixed on its own, splitting self-intersections, and holes were cut from the area they lie in.");
     private static readonly CompositeFormat _skippedInvalidGeometryWarningFormat =
         CompositeFormat.Parse("{0} feature(s) were skipped because their geometry was invalid or exceeded geometry size limits (SkipInvalidGeometry is enabled).");
-    private static readonly Regex _wktSridRegex = new(
-        @"SRID\s*=\s*(\d+)\s*;",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    [GeneratedRegex(@"SRID\s*=\s*(\d+)\s*;", RegexOptions.IgnoreCase)]
+    private static partial Regex WktSridRegex();
 
     private static bool IsListableGeoPackageLayerName(string name)
         => name.Length <= MaxGeoPackageLayerNameLength && !name.Any(char.IsControl);
