@@ -1,14 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Security.Claims;
 using Honua.Ai.Grounding;
 using Honua.Core.Features.Grounding.Abstractions;
 using Honua.Core.Features.Grounding.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Geoprocessing;
+using Honua.Tests.Telemetry;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -24,18 +23,11 @@ public sealed class GroundingServiceTelemetryTests
         var service = BuildService();
         var request = new GroundingRequest { Goal = "buffer the parcels layer by 100 meters" };
 
-        var activities = new ConcurrentQueue<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == "Honua",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activities.Enqueue
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture("Honua");
 
         await service.GroundAsync(request, BuildPrincipal(), CancellationToken.None);
 
-        Assert.Contains(activities, activity => activity.OperationName == "honua.grounding.ground");
+        capture.SingleActivity("honua.grounding.ground");
     }
 
     private static GroundingService BuildService()

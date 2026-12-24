@@ -1,13 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Metadata.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.Tests.Telemetry;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Tests.Features.Metadata.Services;
@@ -21,14 +21,7 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
     [UnitTest]
     public async Task PrevalidateAsync_WithPersistedPackageId_LoadsSnapshotsAndEmitsActivity()
     {
-        var activities = new List<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = static source => source.Name == "Honua.Core.Metadata",
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activity => activities.Add(activity),
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture("Honua.Core.Metadata");
 
         var store = new InMemoryMetadataReleasePackageStore();
         var package = BuildPackage();
@@ -47,9 +40,8 @@ public sealed class MetadataCompatibilityPrevalidationServiceTests
         report.Status.Should().Be(MetadataCompatibilityStatus.Blocked);
         report.ReleasePackageId.Should().Be(package.PackageId);
         report.Findings.Should().Contain(finding => finding.Code == MetadataCompatibilityCode.FieldMissing);
-        activities.Should().Contain(activity =>
-            activity.OperationName == "honua.metadata.compatibility.prevalidate" &&
-            activity.TagObjects.Any(tag => tag.Key == "metadata.finding.count"));
+        capture.SingleActivity("honua.metadata.compatibility.prevalidate")
+            .GetTagItem("metadata.finding.count").Should().NotBeNull();
     }
 
     [UnitTest]

@@ -12,6 +12,7 @@ using Honua.Db.MySql.Features.Infrastructure;
 using Honua.Db.MySql.Features.Security;
 using Honua.TestKit.Attributes;
 using Honua.Tests.ProviderUnitSupport;
+using Honua.Tests.Telemetry;
 using Microsoft.Extensions.Logging.Abstractions;
 using CoreSslMode = Honua.Core.Features.Security.Domain.SslMode;
 
@@ -57,14 +58,7 @@ public sealed class MySqlProviderBoundsTests
     [UnitTest]
     public async Task ExecuteCountQueryAsync_DbException_DoesNotLeakExceptionMessageToActivity()
     {
-        Activity? captured = null;
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == "Honua.MySql.FeatureDataAccess",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => captured = activity,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture("Honua.MySql.FeatureDataAccess");
 
         var provider = new ScriptedConnectionProvider(new ScriptedDbConnection([], new TestDbException("secret-sql-token")));
         var dataAccess = new MySqlFeatureDataAccess(provider, CreateRegistry(), null, NullLogger<MySqlFeatureDataAccess>.Instance);
@@ -72,9 +66,9 @@ public sealed class MySqlProviderBoundsTests
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => dataAccess.ExecuteCountQueryAsync(new ParameterizedQuery("SELECT COUNT(*)", []), new FeatureQuery(), TestLayerId, CancellationToken.None));
 
-        Assert.NotNull(captured);
-        Assert.Equal(ActivityStatusCode.Error, captured!.Status);
-        Assert.True(string.IsNullOrEmpty(captured.StatusDescription));
+        var span = Assert.Single(capture.Activities);
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.True(string.IsNullOrEmpty(span.StatusDescription));
     }
 
     [UnitTheory]

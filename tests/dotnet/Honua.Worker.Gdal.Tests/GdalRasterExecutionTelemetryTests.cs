@@ -111,16 +111,17 @@ public sealed class GdalRasterExecutionTelemetryTests
         };
 
         await GdalRasterExecutionTelemetry.EmitAsync(context, observation, CancellationToken.None);
+        capture.PhaseDurationRecorded.Should().BeTrue();
+        capture.RejectionRecorded.Should().BeTrue();
+        capture.RecordedTags.Should().NotBeEmpty();
+        capture.RecordedTags.Should().OnlyContain(tag => RasterExecutionTelemetry.IsAllowedMetricDimension(tag.Key));
+
         using (ActivityCapture.StartIndependentParent())
         {
             var unrelated = observation with { Outcome = RasterTelemetryOutcome.Succeeded, ReasonCode = "ok" };
             await GdalRasterExecutionTelemetry.EmitAsync(context, unrelated, CancellationToken.None);
         }
 
-        capture.PhaseDurationRecorded.Should().BeTrue();
-        capture.RejectionRecorded.Should().BeTrue();
-        capture.RecordedTags.Should().NotBeEmpty();
-        capture.RecordedTags.Should().OnlyContain(tag => RasterExecutionTelemetry.IsAllowedMetricDimension(tag.Key));
         var span = activities.SingleActivity(RasterExecutionTelemetry.Activities.Run);
         span.GetTagItem(RasterExecutionTelemetry.TraceAttributes.Placement).Should().Be("local");
         span.GetTagItem(RasterExecutionTelemetry.TraceAttributes.WorkerVersion).Should().NotBeNull();
