@@ -111,29 +111,31 @@ internal sealed class OperateStatusService
         }
 
         var operations = await _workflowStore.ListActiveAsync(WorkflowOperationKind.Deploy, cancellationToken).ConfigureAwait(false);
+        var history = new DeployHistoryReader(_workflowStore);
+        var parked = await history.CountParkedAsync(cancellationToken).ConfigureAwait(false);
+        var lastOutcome = await history.ReadLastOutcomeAsync(cancellationToken).ConfigureAwait(false);
 
         var byStatus = operations
             .GroupBy(o => o.Status)
             .ToDictionary(g => g.Key.ToString(), g => g.Count(), StringComparer.Ordinal);
+        if (parked > 0)
+        {
+            byStatus[nameof(WorkflowOperationStatus.ManualInterventionRequired)] = parked;
+        }
 
         var active = Count(byStatus, WorkflowOperationStatus.Submitted)
             + Count(byStatus, WorkflowOperationStatus.Reconciling)
             + Count(byStatus, WorkflowOperationStatus.RollbackRequested);
-
-        var lastOutcome = operations
-            .OrderByDescending(o => o.UpdatedAt)
-            .Select(o => o.Status.ToString())
-            .FirstOrDefault();
 
         return new OperateDeploysView
         {
             Source = source,
             Available = true,
             Active = active,
-            Parked = Count(byStatus, WorkflowOperationStatus.ManualInterventionRequired),
+            Parked = parked,
             AwaitingApproval = Count(byStatus, WorkflowOperationStatus.AwaitingApproval),
             ByStatus = byStatus,
-            LastOutcome = lastOutcome,
+            LastOutcome = lastOutcome?.ToString(),
         };
 
         static int Count(IReadOnlyDictionary<string, int> byStatus, WorkflowOperationStatus status)
