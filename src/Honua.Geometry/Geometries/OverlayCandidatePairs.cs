@@ -4,9 +4,7 @@
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Utilities;
-using NetTopologySuite.Index;
 using NetTopologySuite.Index.Chain;
-using NetTopologySuite.Index.HPRtree;
 
 namespace Honua.Core.Geometries;
 
@@ -14,7 +12,8 @@ namespace Honua.Core.Geometries;
 // Segments are grouped into monotone chains, which cannot cross themselves, and the chains are
 // indexed by envelope. Every chain whose envelope a query meets, and every pair of segments
 // whose envelopes overlap, is one unit of work; every crossing lies in one such pair, so the
-// count bounds the crossings an engine can find. Counting stops once the limit is passed: the
+// count bounds the crossings an engine can find. Counting stops once the limit is passed, and
+// when the queries compare many envelopes without a match, which counts as passing the limit: the
 // work is O(n log n + limit) and the memory O(n) for n segments. Inside one comparison of two
 // chains NTS also tests the envelopes of their halves; those tests are not counted, so one counted
 // unit can cost up to a few hundred cheap envelope tests.
@@ -23,6 +22,10 @@ public static class OverlayCandidatePairs
     // NTS compares two chains without a way to stop part-way, so a chain holds at most this many
     // segments and one comparison adds at most its square to the count.
     public const int MaxChainSegments = 64;
+
+    // Groups of envelopes the queries may compare for each chain, on average, besides one for each unit
+    // of the limit. Ordinary geometry needs a few.
+    private const int IndexGroupsPerChain = 32;
 
     // Returns the pairs counted, or a number past the limit once the limit is passed.
     public static long Count(IReadOnlyList<Geometry> inputs, long limit)
@@ -38,7 +41,7 @@ public static class OverlayCandidatePairs
     {
         ArgumentNullException.ThrowIfNull(inputs);
 
-        return CountWith(new CrossingCounter(limit), LinesOf(inputs));
+        return CountWith(new CrossingCounter(limit), BuildChains(LinesOf(inputs)));
     }
 
     // The same count over lines given as coordinates, such as the curves a buffer is about to node.
@@ -46,22 +49,16 @@ public static class OverlayCandidatePairs
     {
         ArgumentNullException.ThrowIfNull(lines);
 
-        return CountWith(new PairCounter(limit), lines);
+        var chains = BuildChains(lines);
+        return CountWith(new PairCounter(limit, indexGroups: (long)chains.Count * IndexGroupsPerChain), chains);
     }
 
     private static IEnumerable<Coordinate[]> LinesOf(IReadOnlyList<Geometry> inputs)
         => inputs.SelectMany(LinearComponentExtracter.GetLines).Select(static line => line.Coordinates);
 
-    private static long CountWith(Counter counter, IEnumerable<Coordinate[]> lines)
+    private static long CountWith(Counter counter, List<MonotoneChain> chains)
     {
-        var chains = BuildChains(lines);
-        var index = new HPRtree<MonotoneChain>();
-        foreach (var chain in chains)
-        {
-            index.Insert(chain.Envelope, chain);
-        }
-
-        index.Build();
+        var index = new EnvelopeIndex<MonotoneChain>(chains, static chain => chain.Envelope);
         foreach (var chain in chains)
         {
             if (counter.Spent)
@@ -94,7 +91,7 @@ public static class OverlayCandidatePairs
         return chains;
     }
 
-    private abstract class Counter(long limit) : MonotoneChainOverlapAction, IItemVisitor<MonotoneChain>
+    private abstract class Counter(long limit) : MonotoneChainOverlapAction, IEnvelopeIndexVisitor<MonotoneChain>
     {
         public MonotoneChain Current { get; set; } = null!;
 
@@ -102,18 +99,13 @@ public static class OverlayCandidatePairs
 
         public bool Spent => Total > limit;
 
-        // The index has no way to stop a query part-way; once the limit is passed the rest of
-        // the query is skipped here, which costs at most one visit per chain.
-        public void VisitItem(MonotoneChain item)
-        {
-            if (Spent)
-            {
-                return;
-            }
+        public virtual bool EnterGroup() => !Spent;
 
+        public void Visit(MonotoneChain item)
+        {
             // Each pair is counted once, from its lower chain. A visit from the higher chain, or to
             // itself, mirrors a counted one, so uncounted visits are at most the counted ones plus n.
-            if (item.Id <= Current.Id)
+            if (Spent || item.Id <= Current.Id)
             {
                 return;
             }
@@ -127,8 +119,21 @@ public static class OverlayCandidatePairs
         }
     }
 
-    private sealed class PairCounter(long limit) : Counter(limit)
+    private sealed class PairCounter(long limit, long indexGroups) : Counter(limit)
     {
+        private readonly long _limit = limit;
+        private long _remainingGroups = indexGroups + Math.Min(limit, long.MaxValue - indexGroups);
+
+        public override bool EnterGroup()
+        {
+            if (--_remainingGroups < 0)
+            {
+                Total = _limit + 1;
+            }
+
+            return base.EnterGroup();
+        }
+
         // The base action reads each candidate pair of segments and passes them here.
         public override void Overlap(LineSegment seg1, LineSegment seg2) => Total++;
 

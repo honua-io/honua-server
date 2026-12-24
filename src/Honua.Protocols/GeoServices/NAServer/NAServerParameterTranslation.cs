@@ -29,6 +29,8 @@ internal readonly record struct NAServerInputCaps(
     int MaxTotalBarrierVertices = RoutingBarrierValidation.DefaultMaxTotalBarrierVertices,
     int MaxPartsPerBarrier = RoutingBarrierValidation.DefaultMaxPartsPerBarrier)
 {
+    public GeometryConversionBudget BarrierConversion { get; } = new(maxCurveVertices: null);
+
     public static NAServerInputCaps Default => new(1000, 1000, 50, 1000);
 
     public static NAServerInputCaps FromConfiguration(
@@ -822,8 +824,10 @@ internal static partial class NAServerParameterTranslation
         Geometry polygonal;
         try
         {
-            polygonal = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
-                new GeoServicesGeometry { Rings = ringCoordinates });
+            polygonal = GeoServicesGeometryConverter.ConvertWithinBudget(
+                new GeoServicesGeometry { Rings = ringCoordinates },
+                srid: null,
+                caps.BarrierConversion);
         }
         catch (ArgumentException)
         {

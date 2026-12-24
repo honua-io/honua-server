@@ -1,10 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Geometries;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index;
 using NetTopologySuite.Index.Chain;
+using NetTopologySuite.Operation.RelateNG;
 
 namespace Honua.Protocols.GeoServices;
 
@@ -12,12 +14,15 @@ namespace Honua.Protocols.GeoServices;
 // rings that cross or touch each other in many places make a single test expensive.
 internal sealed class RingCoverageTester(long workLimit)
 {
-    // One unit is a candidate shell, a segment level with a tested point, a vertex looked up in the
-    // segment index of the covering ring, a pair of segments compared, or a vertex of either ring in a
-    // full topology comparison.
+    // One unit is a segment level with a tested point, a vertex of the tested ring, a group of envelopes
+    // compared in an index, a pair of chains or segments compared.
     internal const long DefaultWorkLimit = 10_000_000;
 
-    // A full topology comparison of two small rings still costs about this many units.
+    // Allows at most 1,000,000 candidate shells.
+    internal const int CandidateShellWork = 10;
+
+    // Each vertex of a ring in a full topology comparison, and the comparison itself.
+    private const int TopologyVertexWork = 4;
     private const int TopologyComparisonWork = 64;
 
     private long _remainingWork = workLimit;
@@ -48,22 +53,14 @@ internal sealed class RingCoverageTester(long workLimit)
             }
         }
 
-        return !crossings.HasTouch || CoversTouchingRing(shell.Polygon, ring);
+        return !crossings.HasTouch || CoversTouchingRing(shell, ring);
     }
 
     // Rings that only touch can still leave each other at a shared vertex.
-    private bool CoversTouchingRing(Geometry shell, Polygon ring)
+    private bool CoversTouchingRing(IndexedShell shell, Polygon ring)
     {
-        Spend(TopologyComparisonWork + shell.NumPoints + ring.NumPoints);
-        try
-        {
-            return shell.Covers(ring);
-        }
-        catch (TopologyException)
-        {
-            // A ring that crosses itself has no inside to compare.
-            return false;
-        }
+        Spend(TopologyComparisonWork + ((long)TopologyVertexWork * ring.NumPoints));
+        return shell.Topology.Evaluate(ring, RelatePredicate.Covers());
     }
 
     public void Spend(long work)
@@ -84,7 +81,7 @@ internal sealed class RingCoverageTester(long workLimit)
         }
     }
 
-    private sealed class CrossingDetector(RingCoverageTester tester) : MonotoneChainOverlapAction, IItemVisitor<MonotoneChain>
+    private sealed class CrossingDetector(RingCoverageTester tester) : MonotoneChainOverlapAction, IEnvelopeIndexVisitor<MonotoneChain>
     {
         private readonly RobustLineIntersector _intersector = new();
 
@@ -94,14 +91,17 @@ internal sealed class RingCoverageTester(long workLimit)
 
         public bool HasCrossing { get; private set; }
 
-        // One crossing settles the test, so the chains after it are skipped.
-        public void VisitItem(MonotoneChain item)
+        // One crossing settles the test.
+        public bool EnterGroup()
         {
             tester.Spend(1);
-            if (!HasCrossing)
-            {
-                Current.ComputeOverlaps(item, this);
-            }
+            return !HasCrossing;
+        }
+
+        public void Visit(MonotoneChain item)
+        {
+            tester.Spend(1);
+            Current.ComputeOverlaps(item, this);
         }
 
         public override void Overlap(LineSegment seg1, LineSegment seg2)

@@ -1,53 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.Index;
 using NetTopologySuite.Index.Quadtree;
-using NetTopologySuite.Index.Strtree;
 
 namespace Honua.Protocols.GeoServices;
 
-internal sealed class ShellContainmentBudget(long limit)
-{
-    private long _remaining = limit;
-    private bool _exceeded;
-
-    public bool TryConsume()
-    {
-        if (_remaining <= 0)
-        {
-            _exceeded = true;
-            return false;
-        }
-
-        _remaining--;
-        return true;
-    }
-
-    public void ConsumeOrThrow()
-    {
-        if (!TryConsume())
-        {
-            throw new ArgumentException("Polygon geometry exceeds shell containment complexity limit.");
-        }
-    }
-
-    public void ThrowIfExceeded()
-    {
-        if (_exceeded)
-        {
-            throw new ArgumentException("Polygon geometry exceeds shell containment complexity limit.");
-        }
-    }
-}
-
 internal sealed class ShellContainmentLookup
 {
-    // Caps cumulative envelope-overlap candidates across hole assignment and nested-shell detection
-    // so stacked or concentric rings cannot drive unbounded quadratic containment checks.
-    private const long MaxShellContainmentCandidates = 1_000_000;
-
     private static readonly Comparison<ShellEntry> _compareShellIndex =
         static (left, right) => left.Index.CompareTo(right.Index);
 
@@ -57,11 +18,9 @@ internal sealed class ShellContainmentLookup
     private readonly List<LinearRing> _shells;
     private readonly GeometryFactory _factory;
     private readonly List<ShellEntry> _entries;
-    private readonly STRtree<ShellEntry> _index;
-    private readonly ShellContainmentBudget _budget;
+    private readonly EnvelopeIndex<ShellEntry> _index;
     private readonly RingCoverageTester _coverage;
-    private readonly List<ShellEntry> _matches = [];
-    private readonly ShellMatchCollector _collector = new();
+    private readonly ShellMatchCollector _collector;
     private Quadtree<ShellEntry>? _promotedIndex;
 
     public Dictionary<LinearRing, List<LinearRing>> Assignments { get; } =
@@ -73,17 +32,14 @@ internal sealed class ShellContainmentLookup
         _factory = factory;
         _coverage = coverage;
         _entries = new List<ShellEntry>(shells.Count);
-        _index = new STRtree<ShellEntry>();
-        _budget = new ShellContainmentBudget(MaxShellContainmentCandidates);
+        _collector = new ShellMatchCollector(coverage);
 
         for (var i = 0; i < shells.Count; i++)
         {
-            var entry = new ShellEntry(i, shells[i], factory.CreatePolygon(shells[i]));
-            _entries.Add(entry);
-            _index.Insert(entry.Envelope, entry);
+            _entries.Add(new ShellEntry(i, shells[i], factory.CreatePolygon(shells[i])));
         }
 
-        _index.Build();
+        _index = new EnvelopeIndex<ShellEntry>(_entries, static entry => entry.Envelope);
     }
 
     public void AssignHoles(List<LinearRing> holes)
@@ -163,22 +119,14 @@ internal sealed class ShellContainmentLookup
 
     private List<ShellEntry> Query(Envelope envelope)
     {
-        _matches.Clear();
-        _collector.Reset(_matches, _budget);
+        _collector.Matches.Clear();
         _index.Query(envelope, _collector);
-        _budget.ThrowIfExceeded();
-
-        if (_promotedIndex is not null)
+        foreach (var promoted in _promotedIndex?.Query(envelope) ?? [])
         {
-            foreach (var promoted in _promotedIndex.Query(envelope))
-            {
-                _budget.ConsumeOrThrow();
-                _matches.Add(promoted);
-            }
+            _collector.Visit(promoted);
         }
 
-        _coverage.Spend(_matches.Count);
-        return _matches;
+        return _collector.Matches;
     }
 
     private LinearRing? FindSmallestShell(Envelope target, Predicate<ShellEntry> covers)
@@ -215,23 +163,20 @@ internal sealed class ShellContainmentLookup
         public IndexedShell Coverage => _coverage ??= new IndexedShell(Polygon);
     }
 
-    private sealed class ShellMatchCollector : IItemVisitor<ShellEntry>
+    private sealed class ShellMatchCollector(RingCoverageTester coverage) : IEnvelopeIndexVisitor<ShellEntry>
     {
-        private List<ShellEntry>? _matches;
-        private ShellContainmentBudget? _budget;
+        public List<ShellEntry> Matches { get; } = [];
 
-        public void Reset(List<ShellEntry> matches, ShellContainmentBudget budget)
+        public bool EnterGroup()
         {
-            _matches = matches;
-            _budget = budget;
+            coverage.Spend(1);
+            return true;
         }
 
-        public void VisitItem(ShellEntry item)
+        public void Visit(ShellEntry item)
         {
-            if (_budget!.TryConsume())
-            {
-                _matches!.Add(item);
-            }
+            coverage.Spend(RingCoverageTester.CandidateShellWork);
+            Matches.Add(item);
         }
     }
 }

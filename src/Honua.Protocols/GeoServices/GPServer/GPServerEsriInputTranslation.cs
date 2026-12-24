@@ -28,6 +28,7 @@ internal static class GPServerEsriInputTranslation
     {
         ArgumentNullException.ThrowIfNull(inputs);
 
+        var conversionBudget = new GeometryConversionBudget(maxCurveVertices);
         var translated = new Dictionary<string, string>(inputs.Count, StringComparer.OrdinalIgnoreCase);
         var anyTranslated = false;
         int? inputSpatialReference = null;
@@ -75,7 +76,7 @@ internal static class GPServerEsriInputTranslation
                 {
                     if (featureCollectionParameters?.Contains(key) == true)
                     {
-                        if (!TryConvertFeatureSet(root, maxCurveVertices, out var collection, out var collectionSrid, out var collectionError))
+                        if (!TryConvertFeatureSet(root, conversionBudget, out var collection, out var collectionSrid, out var collectionError))
                         {
                             return new GeoServicesInputTranslationResult(translated, false,
                                 $"Input '{key}': {collectionError}", inputSpatialReference);
@@ -136,7 +137,7 @@ internal static class GPServerEsriInputTranslation
                         { Translated = false };
                     }
 
-                    if (!TryConvertEsriGeometry(featureGeometry, setSr, maxCurveVertices, out var wkbBase64, out var sr, out var convertError))
+                    if (!TryConvertEsriGeometry(featureGeometry, setSr, conversionBudget, out var wkbBase64, out var sr, out var convertError))
                     {
                         return new GeoServicesInputTranslationResult(
                             translated,
@@ -155,7 +156,7 @@ internal static class GPServerEsriInputTranslation
                 // Bare esriGeometry JSON: point/polyline/polygon/multipoint/envelope.
                 if (IsEsriGeometryShape(root))
                 {
-                    if (!TryConvertEsriGeometry(root, parentSpatialReference: null, maxCurveVertices, out var wkbBase64, out var sr, out var convertError))
+                    if (!TryConvertEsriGeometry(root, parentSpatialReference: null, conversionBudget, out var wkbBase64, out var sr, out var convertError))
                     {
                         return new GeoServicesInputTranslationResult(
                             translated,
@@ -193,7 +194,7 @@ internal static class GPServerEsriInputTranslation
     }
 
     private static bool TryConvertFeatureSet(
-        JsonElement root, int? maxCurveVertices, out string value, out int? srid, out string? error)
+        JsonElement root, GeometryConversionBudget conversionBudget, out string value, out int? srid, out string? error)
     {
         value = string.Empty;
         srid = ReadSpatialReference(root);
@@ -240,7 +241,7 @@ internal static class GPServerEsriInputTranslation
                 }
                 else
                 {
-                    if (!TryConvertEsriGeometry(InheritDimensions(geometry, root), srid, maxCurveVertices, out var encoded, out var geometrySrid, out error))
+                    if (!TryConvertEsriGeometry(InheritDimensions(geometry, root), srid, conversionBudget, out var encoded, out var geometrySrid, out error))
                     {
                         return false;
                     }
@@ -331,7 +332,7 @@ internal static class GPServerEsriInputTranslation
     private static bool TryConvertEsriGeometry(
         JsonElement geometryElement,
         int? parentSpatialReference,
-        int? maxCurveVertices,
+        GeometryConversionBudget conversionBudget,
         out string wkbBase64,
         out int? spatialReference,
         out string? error)
@@ -370,7 +371,8 @@ internal static class GPServerEsriInputTranslation
 
         try
         {
-            var wkb = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry, srid, maxCurveVertices);
+            var wkb = GeoServicesGeometryConverter.WriteWkb(
+                GeoServicesGeometryConverter.ConvertWithinBudget(geometry, srid, conversionBudget));
             wkbBase64 = Convert.ToBase64String(wkb);
             spatialReference = srid;
             return true;

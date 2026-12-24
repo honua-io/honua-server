@@ -75,6 +75,22 @@ public sealed class GeometryServiceOverlayBudgetTests
 
     [UnitTest]
     [Operation(Operations.Intersect)]
+    public void QueriesThatCompareManyEnvelopesWithoutAMatch_PassTheLimit()
+    {
+        // Long lines between two rows of short ones: the groups of the index span the gap, no line meets another.
+        var longLines = Enumerable.Range(0, 60_000).Select(i => Line(0, 5_000 + (i * 0.001), 300_000));
+        var shortLines = Enumerable.Range(0, 60_000).Select(i => Line(i * 5, i % 2 == 0 ? 0 : 10_000, 1));
+
+        var count = OverlayCandidatePairs.Count([_factory.CreateMultiLineString([.. longLines, .. shortLines])], 1_000);
+
+        count.Should().BeGreaterThan(1_000);
+    }
+
+    private static LineString Line(double x, double y, double length)
+        => _factory.CreateLineString([new Coordinate(x, y), new Coordinate(x + length, y)]);
+
+    [UnitTest]
+    [Operation(Operations.Intersect)]
     public void TwoChainsAlongsideEachOther_CountTheirSegmentPairs()
     {
         // Two staircases of 64 steps, each one monotone chain, a quarter step apart: one chain pair,

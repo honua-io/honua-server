@@ -182,24 +182,6 @@ public sealed class GeoServicesGeometryConverterAuditTests
     }
 
     [UnitTest]
-    public void ShellContainmentBudget_AllowsExactLimitAndRejectsOneOver()
-    {
-        var collectorBudget = new ShellContainmentBudget(2);
-        collectorBudget.TryConsume().Should().BeTrue();
-        collectorBudget.TryConsume().Should().BeTrue();
-        collectorBudget.ThrowIfExceeded();
-        collectorBudget.TryConsume().Should().BeFalse();
-        var throwExceeded = () => collectorBudget.ThrowIfExceeded();
-        throwExceeded.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
-
-        var directBudget = new ShellContainmentBudget(2);
-        directBudget.ConsumeOrThrow();
-        directBudget.ConsumeOrThrow();
-        var throwConsume = () => directBudget.ConsumeOrThrow();
-        throwConsume.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
-    }
-
-    [UnitTest]
     public void ConvertPolygon_WithOverlappingSameOrientationShells_KeepsBothShells()
     {
         var geometry = new GeoServicesGeometry { Rings = [ClockwiseSquare(0, 0, 10, 10), ClockwiseSquare(5, 5, 15, 15)] };
@@ -249,6 +231,19 @@ public sealed class GeoServicesGeometryConverterAuditTests
             new GeoServicesGeometry { Rings = [WavyRing(new(0, 0), 1_500, vertices: 40_000), .. holes] });
 
         converted.Should().BeOfType<Polygon>().Which.NumInteriorRings.Should().Be(900);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithManyHolesTouchingADetailedShell_KeepsEveryHole()
+    {
+        var teeth = Enumerable.Range(0, 1_000).SelectMany(i => new double[][] { [i, 10], [i + 0.5, 9] });
+        double[][] shell = [[0, 0], .. teeth, [1_000, 10], [1_000, 0], [0, 0]];
+        var holes = Enumerable.Range(0, 1_000)
+            .Select(i => new double[][] { [i + 0.5, 9], [i + 0.3, 8], [i + 0.7, 8], [i + 0.5, 9] });
+
+        var converted = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(new GeoServicesGeometry { Rings = [shell, .. holes] });
+
+        converted.Should().BeOfType<Polygon>().Which.NumInteriorRings.Should().Be(1_000);
     }
 
     [UnitTest]

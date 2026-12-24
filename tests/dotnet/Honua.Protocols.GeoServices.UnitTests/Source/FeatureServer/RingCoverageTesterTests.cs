@@ -19,6 +19,11 @@ public sealed class RingCoverageTesterTests
     [UnitTheory]
     [InlineData(Square, "POLYGON((2 2,2 4,4 4,4 2,2 2))")]
     [InlineData(Square, "POLYGON((0 0,0 4,4 4,4 0,0 0))")]
+    [InlineData(Square, Square)]
+    [InlineData(Square, "POLYGON((0 5,2 6,2 4,0 5))")]
+    [InlineData(Square, "POLYGON((0 0,2 4,4 2,0 0))")]
+    [InlineData(Notched, "POLYGON((4 5,2 4,2 6,4 5))")]
+    [InlineData(Notched, "POLYGON((0 2,0 8,4 8,4 2,0 2))")]
     [Operation(Operations.Simplify)]
     public void Covers_RingInside_IsTrue(string shell, string ring) => Covers(shell, ring).Should().BeTrue();
 
@@ -26,6 +31,10 @@ public sealed class RingCoverageTesterTests
     [InlineData(Square, "POLYGON((20 2,20 4,22 4,22 2,20 2))")]
     [InlineData(Square, "POLYGON((5 5,5 15,15 15,15 5,5 5))")]
     [InlineData(Notched, "POLYGON((10 4,10 3,2 3,2 8,10 8,10 6,10 4))")]
+    [InlineData(Square, "POLYGON((0 2,0 8,-4 8,-4 2,0 2))")]
+    [InlineData(Square, "POLYGON((0 5,-2 6,-2 4,0 5))")]
+    [InlineData(Notched, "POLYGON((4 5,8 5.5,8 4.5,4 5))")]
+    [InlineData("POLYGON((2 2,2 4,4 4,4 2,2 2))", Square)]
     [Operation(Operations.Simplify)]
     public void Covers_RingThatLeavesTheShell_IsFalse(string shell, string ring) => Covers(shell, ring).Should().BeFalse();
 
