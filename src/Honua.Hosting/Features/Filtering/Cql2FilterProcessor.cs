@@ -1109,9 +1109,12 @@ internal sealed class Cql2FilterProcessor(
             .Where(static value => !IsNonNumericText(value as Literal))
             .Select(static value => value is Literal literal && TryCoerceLiteralToNumber(literal, out var number) ? number : value)
             .ToArray();
-        return ids.Length == 0
-            ? new Literal(binary.Operator == BinaryOperator.NotIn, LiteralType.Boolean)
-            : binary with { Left = new PropertyReference(idFieldName), Right = list with { Values = ids } };
+        if (ids.Length == 0)
+        {
+            return new Literal(binary.Operator == BinaryOperator.NotIn, LiteralType.Boolean);
+        }
+
+        return new BinaryExpression(new PropertyReference(idFieldName), binary.Operator, new ValueList(ids));
     }
 
     private static bool IsNonNumericText(Literal? literal)
