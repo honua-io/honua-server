@@ -606,7 +606,7 @@ class AffectedShardVerdictTests(unittest.TestCase):
                        "SERVER_PRODUCER_RESULT": "success", "AFFECTED_SHARDS_RESULT": result,
                        "PROTOCOL_CLIENT_RESULT": "skipped", "SERVING_SMOKE_RESULT": "skipped",
                        "POSTGRES_COMPAT_RESULT": "skipped", "AOT_PUBLISH_SMOKE_RESULT": "skipped",
-                       "PROTOCOL_PROFILES_RESULT": "skipped"}
+                       "PROTOCOL_PROFILES_RESULT": "skipped", "PREVIOUS_IMAGE_RESULT": "success"}
                 run = subprocess.run(["bash", "-c", command], env=env, capture_output=True)
                 self.assertEqual(run.returncode == 0, result == "success")
         env.update(GITHUB_EVENT_NAME="workflow_dispatch", AFFECTED_SHARDS_RESULT="skipped")
@@ -624,7 +624,7 @@ class AffectedShardVerdictTests(unittest.TestCase):
                                                 "AFFECTED_SHARDS_RESULT")},
                 "PROTOCOL_CLIENT_RESULT": "skipped", "SERVING_SMOKE_RESULT": "skipped",
                 "POSTGRES_COMPAT_RESULT": "skipped", "AOT_PUBLISH_SMOKE_RESULT": "skipped",
-                "PROTOCOL_PROFILES_RESULT": "skipped"}
+                "PROTOCOL_PROFILES_RESULT": "skipped", "PREVIOUS_IMAGE_RESULT": "success"}
         for job, variable in (("postgres-compat", "POSTGRES_COMPAT_RESULT"),
                               ("aot-publish-smoke", "AOT_PUBLISH_SMOKE_RESULT"),
                               ("protocol-profiles", "PROTOCOL_PROFILES_RESULT")):

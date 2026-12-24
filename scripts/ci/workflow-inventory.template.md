@@ -4,7 +4,7 @@ The GeoServices protocol test project owns `GeometryServiceAdmissionEndpointTest
 
 The `GeoServices Geometry VectorTile and Versioning 1` shard runs `GeometryServiceProjectTests`. Its datum projection cases share one PostGIS instance per PROJ grid profile, with a fresh application fixture for each case.
 
-`PR Gate / Previous image compatibility` applies the pull request's migrations to an empty PostGIS, starts the previous server image on it and requires a read and a write (ADR-0093). It reports on every ready pull request and does that work only when a migration or the gate itself changes. It is not in `required.needs`; branch protection can name it directly.
+`PR Gate / Previous image compatibility` applies the pull request's migrations to an empty PostGIS, starts the previous server image on it and requires a read and a write (ADR-0093). It reports on every ready pull request and does that work only when a migration or the gate itself changes. `PR Gate` fails on a ready pull request unless it succeeds.
 
 Shared OGC capabilities XML tests live in the Wms namespace and run in Maps Supporting. The WMS class/complement partition and its legacy budgets stay unchanged; Supporting also retains catalog metadata and cross-protocol XML source triggers.
 
