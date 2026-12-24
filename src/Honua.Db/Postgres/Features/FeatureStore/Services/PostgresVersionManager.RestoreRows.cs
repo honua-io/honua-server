@@ -86,7 +86,7 @@ internal sealed partial class PostgresVersionManager
         CancellationToken cancellationToken)
     {
         var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
-        var writeFilters = await ResolveRestoreWriteFiltersAsync(targets, cancellationToken).ConfigureAwait(false);
+        var writeFilters = await ResolveWriteFiltersAsync(targets, cancellationToken).ConfigureAwait(false);
         var (txConnection, dbTransaction) = await _connectionProvider
             .OpenTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
             .ConfigureAwait(false);
@@ -115,7 +115,7 @@ internal sealed partial class PostgresVersionManager
     }
 
     [RequiresPublishedLayerScope]
-    private async Task<Dictionary<int, SqlFragment>> ResolveRestoreWriteFiltersAsync(
+    private async Task<Dictionary<int, SqlFragment>> ResolveWriteFiltersAsync(
         VersionRowTarget[] targets,
         CancellationToken cancellationToken)
     {

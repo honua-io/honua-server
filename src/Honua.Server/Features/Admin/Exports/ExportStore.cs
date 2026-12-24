@@ -214,6 +214,14 @@ internal sealed class ExportStore
     public Task<ExportVersion?> ReadVersionAsync(string version, CancellationToken cancellationToken)
         => ReadCollectionAtAsync(VersionKey(version, ExportCollectionDocument.FileName), cancellationToken);
 
+    public async Task<string?> ReadPublicationIdAsync(ExportVersion version, CancellationToken cancellationToken)
+    {
+        var archive = await _storage.GetMetadataAsync(
+            VersionKey(version.Version, version.Artifacts.Pmtiles.Href), cancellationToken).ConfigureAwait(false);
+        return archive?.Metadata.FirstOrDefault(static entry => string.Equals(
+            entry.Key, PMTilesProxySourceResolver.PublicationIdMetadataKey, StringComparison.OrdinalIgnoreCase)).Value;
+    }
+
     private async Task<ExportVersion?> ReadCollectionAtAsync(string key, CancellationToken cancellationToken)
     {
         var collection = await ReadJsonAsync(key, ExportVersionJsonContext.Default.JsonObject, cancellationToken).ConfigureAwait(false);

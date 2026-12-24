@@ -204,19 +204,11 @@ internal sealed partial class PostgresVersionManager
         return new VersionConflictResolutionResult(resolved, remaining, CanPost: remaining == 0);
     }
 
-    public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default)
-    {
-        AgentFeatureWriteGuard.EnsureAllowed();
-        return RunUnderVersionLockAsync(
-            versionId,
-            (token, lockLost) => PostUnderLockAsync(versionId, (token, lockLost)),
-            cancellationToken);
-    }
-
     private async Task<VersionPostResult> PostUnderLockAsync(
-        Guid versionId,
+        PostScope scope,
         (CancellationToken Token, CancellationToken LockLost) tokens)
     {
+        var versionId = scope.VersionId;
         var (cancellationToken, lockLostToken) = tokens;
         using var activity = VersioningActivitySource.StartActivity("Version.Post", ActivityKind.Internal);
         activity?.SetTag("honua.version.id", versionId.ToString());
@@ -240,7 +232,7 @@ internal sealed partial class PostgresVersionManager
         await SetVersionStateAsync(versionId, VersionState.Posting, cancellationToken).ConfigureAwait(false);
         try
         {
-            var replay = await ReplayOverlayOntoDefaultAsync(versionId, cancellationToken).ConfigureAwait(false);
+            var replay = await ReplayOverlayOntoDefaultAsync(scope, cancellationToken).ConfigureAwait(false);
 
             // A clean CountPendingConflictsAsync only reflects the conflict set computed by the LAST
             // reconcile. The version lock serializes reconcile/post for THIS version but does not block
@@ -262,7 +254,12 @@ internal sealed partial class PostgresVersionManager
                 return new VersionPostResult(Posted: false, AppliedChanges: 0, ServerGeneration: 0, BlockedByConflicts: true);
             }
 
-            await AdvanceCommonAncestorAsync(versionId, replay.ServerGeneration, CancellationToken.None).ConfigureAwait(false);
+            // The rows left on the branch still have to reconcile against every DEFAULT edit since the old ancestor.
+            if (scope.Rows is null)
+            {
+                await AdvanceCommonAncestorAsync(versionId, replay.ServerGeneration, CancellationToken.None).ConfigureAwait(false);
+            }
+
             activity?.SetTag("honua.version.applied_changes", replay.Applied);
             activity?.SetTag("honua.version.server_generation", replay.ServerGeneration);
             activity?.SetTag("honua.version.outcome", "posted");
@@ -278,9 +275,10 @@ internal sealed partial class PostgresVersionManager
     }
 
     private async Task<OverlayReplayResult> ReplayOverlayOntoDefaultAsync(
-        Guid versionId,
+        PostScope scope,
         CancellationToken cancellationToken)
     {
+        var versionId = scope.VersionId;
         var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
 
         var (txConnection, dbTransaction) = await _connectionProvider
@@ -291,6 +289,8 @@ internal sealed partial class PostgresVersionManager
         await using var __ = transaction;
 
         await BlockBranchEditsAsync(transaction, versionId, cancellationToken).ConfigureAwait(false);
+        var postedRows = await ResolvePostedRowsAsync(
+            new SessionTx(connection, transaction, versionId), scope, cancellationToken).ConfigureAwait(false);
 
         // Optimistic-concurrency guard: an update/delete overlay row may only be replayed when the
         // LIVE DEFAULT row still matches the base image the branch captured on first touch. If DEFAULT was
@@ -318,12 +318,13 @@ internal sealed partial class PostgresVersionManager
               ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
             WHERE ve.version_id = @version
               AND ve.operation IN (1, 2, 3)
+              AND {PostedRowsSql}
             FOR UPDATE OF f
             """,
             connection)
         { Transaction = transaction })
         {
-            lockCommand.Parameters.AddWithValue("version", versionId);
+            postedRows.AddTo(lockCommand);
             await using var lockReader = await lockCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await lockReader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -339,6 +340,7 @@ internal sealed partial class PostgresVersionManager
             LEFT JOIN {featuresTable} f
               ON f.layer_id = ve.layer_id AND f.objectid = ve.objectid
             WHERE ve.version_id = @version
+              AND {PostedRowsSql}
               AND (
                 -- A promoted or branch insert whose target objectid already exists in DEFAULT
                 -- cannot be replayed without colliding; block the post as a conflict.
@@ -354,7 +356,7 @@ internal sealed partial class PostgresVersionManager
             connection)
         { Transaction = transaction })
         {
-            driftCommand.Parameters.AddWithValue("version", versionId);
+            postedRows.AddTo(driftCommand);
             await using var reader = await driftCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -377,11 +379,11 @@ internal sealed partial class PostgresVersionManager
         await using (var deleteCommand = new NpgsqlCommand(
             $"DELETE FROM {featuresTable} f USING honua.version_edits ve " +
             "WHERE ve.version_id = @version AND ve.operation = 3 AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
-            $"AND {DefaultMatchesBaseSql}",
+            $"AND {DefaultMatchesBaseSql} AND {PostedRowsSql}",
             connection)
         { Transaction = transaction })
         {
-            deleteCommand.Parameters.AddWithValue("version", versionId);
+            postedRows.AddTo(deleteCommand);
             applied += await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -391,11 +393,11 @@ internal sealed partial class PostgresVersionManager
             $"UPDATE {featuresTable} f SET geometry = ve.geometry, attributes = ve.attributes " +
             "FROM honua.version_edits ve " +
             "WHERE ve.version_id = @version AND ve.operation = 2 AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
-            $"AND {DefaultMatchesBaseSql}",
+            $"AND {DefaultMatchesBaseSql} AND {PostedRowsSql}",
             connection)
         { Transaction = transaction })
         {
-            updateCommand.Parameters.AddWithValue("version", versionId);
+            postedRows.AddTo(updateCommand);
             applied += await updateCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -403,20 +405,20 @@ internal sealed partial class PostgresVersionManager
         await using (var insertCommand = new NpgsqlCommand(
             $"INSERT INTO {featuresTable} (objectid, layer_id, geometry, attributes) " +
             "SELECT ve.objectid, ve.layer_id, ve.geometry, ve.attributes FROM honua.version_edits ve " +
-            "WHERE ve.version_id = @version AND ve.operation = 1",
+            $"WHERE ve.version_id = @version AND ve.operation = 1 AND {PostedRowsSql}",
             connection)
         { Transaction = transaction })
         {
-            insertCommand.Parameters.AddWithValue("version", versionId);
+            postedRows.AddTo(insertCommand);
             applied += await insertCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
         // Clear the overlay in the same transaction so a crash cannot leave a posted-but-not-cleared branch.
         await using (var clearCommand = new NpgsqlCommand(
-            "DELETE FROM honua.version_edits WHERE version_id = @version", connection)
+            $"DELETE FROM honua.version_edits ve WHERE ve.version_id = @version AND {PostedRowsSql}", connection)
         { Transaction = transaction })
         {
-            clearCommand.Parameters.AddWithValue("version", versionId);
+            postedRows.AddTo(clearCommand);
             await clearCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 

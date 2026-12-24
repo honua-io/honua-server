@@ -130,7 +130,7 @@ public sealed partial class ReplicaSyncService
                 var storageObjectIds = publicObjectIdsByStorageObjectId.Keys.ToHashSet();
                 var serverChanges = await _changeTracker
                     .GetChangesSinceAsync(
-                        request.BaseGeneration,
+                        layer.BaseGenerationWithin(request),
                         [layer.StorageLayerId],
                         storageObjectIds,
                         request.ReplicaId,
@@ -303,6 +303,8 @@ public sealed partial class ReplicaSyncService
                         };
                     }
                 }
+
+                ReclassifyConflictsWithoutServerRow(conflicts, layerConflictStartIndex, serverStates);
 
                 // The conflict record already exists, so make each captured envelope durable before
                 // the next cancellable operation. Deliberately do NOT stamp the resolution base yet:
@@ -528,6 +530,24 @@ public sealed partial class ReplicaSyncService
         _ => 2,
     };
 
+    private static void ReclassifyConflictsWithoutServerRow(
+        ImmutableArray<ReplicaSyncConflict>.Builder conflicts,
+        int layerConflictStartIndex,
+        Dictionary<(int PublicLayerId, long ObjectId), string> serverStates)
+    {
+        for (var index = layerConflictStartIndex; index < conflicts.Count; index++)
+        {
+            var conflict = conflicts[index];
+            if (!serverStates.ContainsKey((conflict.PublicLayerId, conflict.ObjectId)))
+            {
+                conflicts[index] = conflict with
+                {
+                    ConflictType = ReplicaConflictClassifier.ForMissingServerRow(conflict.ClientKind)
+                };
+            }
+        }
+    }
+
     private async Task PersistCapturedServerStatesAsync(
         ImmutableArray<ReplicaSyncConflict>.Builder conflicts,
         int layerConflictStartIndex,
@@ -557,7 +577,7 @@ public sealed partial class ReplicaSyncService
                 await _conflictRepository.TryUpdateDetectionStateAsync(
                         new ReplicaConflictDetectionUpdate(
                             conflictId,
-                            ConflictType: null,
+                            conflict.ConflictType,
                             ClientStateJson: null,
                             ServerStateJson: serverStateJson,
                             ClientEditApplied: null,
@@ -770,7 +790,7 @@ public sealed partial class ReplicaSyncService
             SyncOperationId = request.SyncOperationId,
             DeviceId = request.DeviceId,
             UserId = request.UserId,
-            ServerGeneration = request.BaseGeneration,
+            ServerGeneration = layer.BaseGenerationWithin(request),
             ClientEditApplied = false,
             // Written WITH the record, not attached afterwards. Under manual review the conflicting
             // edit is withheld, so this envelope is the only copy of the client's intent, and

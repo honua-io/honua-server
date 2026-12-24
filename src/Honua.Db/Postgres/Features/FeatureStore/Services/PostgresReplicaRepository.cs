@@ -105,8 +105,8 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
         ReplicaRecord record)
     {
         const string sql = """
-            INSERT INTO honua.replicas (replica_id, replica_name, service_id, owner_id, sync_model, layer_ids, created_at, last_sync_time, last_sync_generation, upload_base_generation, scope_definition, storage_layer_ids, resync_target_generation)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            INSERT INTO honua.replicas (replica_id, replica_name, service_id, owner_id, sync_model, layer_ids, created_at, last_sync_time, last_sync_generation, upload_base_generation, scope_definition, storage_layer_ids, resync_target_generation, resync_origin_generation)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             ON CONFLICT (replica_id) DO UPDATE SET
                 replica_name = EXCLUDED.replica_name,
                 sync_model = EXCLUDED.sync_model,
@@ -116,7 +116,8 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
                 upload_base_generation = EXCLUDED.upload_base_generation,
                 scope_definition = EXCLUDED.scope_definition,
                 storage_layer_ids = EXCLUDED.storage_layer_ids,
-                resync_target_generation = EXCLUDED.resync_target_generation
+                resync_target_generation = EXCLUDED.resync_target_generation,
+                resync_origin_generation = EXCLUDED.resync_origin_generation
             """;
 
         var command = new NpgsqlCommand(sql, connection, transaction);
@@ -142,12 +143,12 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
             Value = (object?)record.StorageLayerIds ?? DBNull.Value,
             NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Integer
         });
-        command.Parameters.Add(new NpgsqlParameter
-        {
-            Value = record.ResyncTargetGeneration.HasValue ? record.ResyncTargetGeneration.Value : DBNull.Value,
-            NpgsqlDbType = NpgsqlDbType.Bigint
-        });
+        AddNullableGeneration(command, record.ResyncTargetGeneration);
+        AddNullableGeneration(command, record.ResyncOriginGeneration);
     }
+
+    private static void AddNullableGeneration(NpgsqlCommand command, long? generation)
+        => command.Parameters.AddWithValue(NpgsqlDbType.Bigint, generation.HasValue ? generation.Value : DBNull.Value);
 
     public async Task<bool> TryUpdateSyncStateAsync(
         ReplicaRecord record,
@@ -163,7 +164,8 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
             SET last_sync_time = $2,
                 last_sync_generation = $3,
                 upload_base_generation = $4,
-                resync_target_generation = $7
+                resync_target_generation = $7,
+                resync_origin_generation = $8
             WHERE replica_id = $1
               AND last_sync_generation = $5
               AND upload_base_generation = $6
@@ -178,11 +180,8 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, record.UploadBaseGeneration);
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, expectedLastSyncGeneration);
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, expectedUploadBaseGeneration);
-        command.Parameters.Add(new NpgsqlParameter
-        {
-            Value = record.ResyncTargetGeneration.HasValue ? record.ResyncTargetGeneration.Value : DBNull.Value,
-            NpgsqlDbType = NpgsqlDbType.Bigint
-        });
+        AddNullableGeneration(command, record.ResyncTargetGeneration);
+        AddNullableGeneration(command, record.ResyncOriginGeneration);
 
         var rowsAffected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         return rowsAffected > 0;
@@ -195,18 +194,19 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
     {
         const string sql = """
             UPDATE honua.replicas
-            SET resync_target_generation = $2
+            SET resync_target_generation = $2,
+                resync_origin_generation = $4
             WHERE replica_id = $1
               AND resync_target_generation IS NOT DISTINCT FROM $3
-              AND ($2::BIGINT IS NULL OR last_sync_generation < $2)
             """;
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
 
         command.Parameters.AddWithValue(NpgsqlDbType.Text, replicaId);
-        command.Parameters.Add(new NpgsqlParameter { Value = update.Next.HasValue ? update.Next.Value : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint });
-        command.Parameters.Add(new NpgsqlParameter { Value = update.Expected.HasValue ? update.Expected.Value : DBNull.Value, NpgsqlDbType = NpgsqlDbType.Bigint });
+        AddNullableGeneration(command, update.Next);
+        AddNullableGeneration(command, update.Expected);
+        AddNullableGeneration(command, update.NextOrigin);
 
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
     }
@@ -215,7 +215,8 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
     {
         const string sql = """
             SELECT replica_id, replica_name, service_id, owner_id, sync_model, layer_ids,
-                   created_at, last_sync_time, last_sync_generation, upload_base_generation, scope_definition, storage_layer_ids, resync_target_generation
+                   created_at, last_sync_time, last_sync_generation, upload_base_generation, scope_definition, storage_layer_ids, resync_target_generation,
+                   resync_origin_generation
             FROM honua.replicas
             WHERE replica_id = $1
             """;
@@ -237,7 +238,8 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
     {
         const string sql = """
             SELECT replica_id, replica_name, service_id, owner_id, sync_model, layer_ids,
-                   created_at, last_sync_time, last_sync_generation, upload_base_generation, scope_definition, storage_layer_ids, resync_target_generation
+                   created_at, last_sync_time, last_sync_generation, upload_base_generation, scope_definition, storage_layer_ids, resync_target_generation,
+                   resync_origin_generation
             FROM honua.replicas
             WHERE lower(service_id) = lower($1)
             ORDER BY created_at DESC, replica_id ASC
@@ -272,7 +274,8 @@ internal sealed class PostgresReplicaRepository : IReplicaRepository
         UploadBaseGeneration = reader.GetInt64(9),
         ScopeDefinition = reader.IsDBNull(10) ? null : reader.GetString(10),
         StorageLayerIds = reader.IsDBNull(11) ? null : (int[])reader.GetValue(11),
-        ResyncTargetGeneration = reader.IsDBNull(12) ? null : reader.GetInt64(12)
+        ResyncTargetGeneration = reader.IsDBNull(12) ? null : reader.GetInt64(12),
+        ResyncOriginGeneration = reader.IsDBNull(13) ? null : reader.GetInt64(13)
     };
 
     public async Task<bool> RemoveAsync(string replicaId, CancellationToken cancellationToken = default)

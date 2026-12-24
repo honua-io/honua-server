@@ -204,6 +204,28 @@ Contract details:
   same-key retry receives `409`; this safety bias prevents duplicating rows that may already
   have committed.
 
+#### synchronizeReplica directions and restarts
+
+- A `syncDirection` on a `syncLayers` entry (`download`, `upload`, `bidirectional` or `none`) overrides the
+  request's `syncDirection` for that layer. When only the entries carry a direction, layers without one are
+  not synchronized. Edits for a layer that does not upload are rejected with a 400. Only a
+  `perLayer` replica can download some of its layers; a `perReplica` replica rejects that with a 400.
+- A layer that does not download keeps the generation the client sent for it. `layerServerGens` leaves out a
+  layer that the request neither synchronizes nor sends a `serverGen` for. Send the `serverGen` of every
+  layer, so that the replica's cursor can advance past changes the client already holds.
+- `fullResyncRequired: true` marks the response that starts a full resync. A client that never received it
+  repeats the request with the same `serverGen` for every layer and gets the start again, marked the same way.
+  The exception is a first window that ends exactly at the generation the client held before the resync: the
+  repeated request then continues from there without the mark.
+  The start resets every layer of the replica, including layers the request does not download. From then on,
+  send the generation that the response reports for every layer. Stating the lowest generation held before the
+  resync starts it again. A client that sends no generation cannot ask for a lost start again.
+- An upload that states a generation above 0 from before the change log was compacted is rejected with a 409, because
+  its conflicts can no longer be detected. Do a full download first, then upload the edits.
+- The client's own uploads are not sent back to it, including those made while a windowed initial download
+  or a full resync is running. A full resync does return the rows the client uploaded before it started,
+  because the client discards them at the start.
+
 #### synchronizeReplica upload retries
 
 `synchronizeReplica` uploads (`syncDirection=upload` or `bidirectional`) are at-most-once too. Field clients on flaky links re-send an upload whose response they never received, and
@@ -579,6 +601,13 @@ manager whose mutations return **501** rather than fabricating success.
 | `reconcile`, `post`, `resolveConflicts`, `inspectConflicts` | Implemented | Real reconcile/post over the Postgres version manager: `conflictResolution`/`resolutionPolicy`/`abortIfConflicts` and `conflictDetection` (including the GeoServices REST tokens) are honoured, `withPost=true` posts inline, and `async=true` returns 202 with a pollable job; lock contention returns 409 and an unsupported policy 400. `inspectConflicts` returns the pending conflict set with three-way base/DEFAULT/version images and per-field diffs; `resolveConflicts` applies per-feature `{layerId, objectId, choice}` resolutions. When the service publishes one dataset as layers with different filters, a resolution without a `serviceLayerId` goes through the primary layer of the dataset, and is refused when there is none. To use another layer, give one of the `serviceLayerIds` that `inspectConflicts` lists for the conflict as `serviceLayerId`. The named layer must allow updates and show every image of the row. Otherwise the resolution is refused; use a layer without a filter or a reconcile policy. |
 | `versions/{versionGuid}/jobs/{jobId}` | Implemented | Polls the durable job runner for an async reconcile/post; a job GUID belonging to another service or version returns 404. |
 | `startReading`, `stopReading`, `startEditing`, `stopEditing` | Partial | **Stateless acknowledgements**: Honua holds no GeoServices REST edit/read session and issues no session token, because edits land per-request via `gdbVersion` rather than inside a server-held session. `startEditing` does resolve the version, return its durable branch generation as `moment`, and return 409 mid-reconcile/post; `stopEditing` has no `saveEdits` semantics. A client that depends on session tokens will not get GeoServices REST behaviour. |
+
+`post` and `restoreRows` take `rows` as `[{layerId, objectIds}]`; `[{layerId, objectId}]` is accepted
+too. A `post` with `rows` posts the named rows only and leaves the rest of the version pending. Without
+`rows` it posts the whole version. A pending conflict on any row of the version blocks both. The
+layer that a request names must show every named row, before and after its edit. Otherwise the request is
+refused as a whole with a 403; a `post` with `async=true` returns 202 and its job ends as failed. Rows of
+one dataset named through layers with different filters are refused with a 400: send one request for each layer.
 
 ## Catalog / REST Info
 

@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementSer
 [Collection("Database")]
 [Protocol(TestProtocols.VersionManagementServer)]
 [Operation(Operations.VersionManagement)]
-public sealed class VersionManagementServerLayerRestrictionTests : IAsyncLifetime
+public sealed partial class VersionManagementServerLayerRestrictionTests : IAsyncLifetime
 {
     private const string ServiceId = BranchVersioningPublicationFixture.ServiceName;
     private const string VersionBase = "/rest/services/" + ServiceId + "/VersionManagementServer";
