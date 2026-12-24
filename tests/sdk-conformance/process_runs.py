@@ -16,6 +16,7 @@ import uuid
 
 TIMEOUT_SECONDS = 60
 MATCH_COUNT_FIELD = "JOIN_COUNT"
+WGS84 = 4326
 
 
 def hash_of(values: list[Any]) -> str:
@@ -107,7 +108,7 @@ def dissolve(client: ProcessClient, given: dict[str, Any]) -> dict[str, Any]:
 
 def simplify(client: ProcessClient, given: dict[str, Any]) -> dict[str, Any]:
     rows = client.rows("generalization.simplify-layer", {**client.selection(given), "tolerance": given["tolerance"]})
-    return {**observed_ids(rows), "vertexCount": sum(len(vertices_of(row)) for row in rows)}
+    return {**observed_ids(rows), "vertexCount": sum(len(vertices_of(row)) for row in rows), "areaSum": area_of(rows)}
 
 
 def project(client: ProcessClient, given: dict[str, Any]) -> dict[str, Any]:
@@ -140,9 +141,11 @@ def copy(client: ProcessClient, given: dict[str, Any]) -> dict[str, Any]:
         "sourceLayerId": selection.pop("layerId"), "targetLayerName": name, **selection})
     service = f"/rest/services/{given['service']}/FeatureServer"
     layer, = (layer["id"] for layer in client.call(f"{service}?f=json")["layers"] if layer["name"] == name)
-    page = client.call(f"{service}/{layer}/query?" + urlencode({"where": "1=1", "outFields": "name", "f": "json"}))
-    names = sorted(row["attributes"]["name"] for row in page["features"])
-    return {"rowCount": len(names), "namesSha256": hash_of(names)}
+    page = client.call(f"{service}/{layer}/query?" + urlencode({
+        "where": "1=1", "outFields": "name", "outSR": WGS84, "f": "geojson"}))
+    rows = sorted(page["features"], key=lambda row: row["properties"]["name"])
+    return {"rowCount": len(rows), "namesSha256": hash_of([row["properties"]["name"] for row in rows]),
+            "sampleVertices": vertices_of(rows[0]) if rows else []}
 
 
 SCENARIO_RUNS = {

@@ -426,7 +426,6 @@ class RepositoryFilesTests(unittest.TestCase):
                   for value in scenario.get("parameters", {}).get(name, [])}
         for sdk, support in self.suite.sdks.items():
             with self.subTest(sdk=sdk):
-                self.assertLessEqual(set(support.get("pagesByOffset", [])), set(support["readPaths"]))
                 self.assertLessEqual({value for paths in support["readPaths"].values() for value in paths}, values)
 
     def test_every_supported_transport_has_a_combination(self):

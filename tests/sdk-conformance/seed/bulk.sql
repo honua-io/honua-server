@@ -129,7 +129,8 @@ SELECT
         'amount', (n * 17) % 100)
 FROM generate_series(1, 150) AS n;
 
--- Neighbours in a row overlap by 500 metres. The middle of each side stands out by one metre, which a simplification removes.
+-- Neighbours in a row overlap by 500 metres. The middle of three sides stands out by one metre, which a simplification removes, and
+-- that of the fourth by 50, which it keeps.
 INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 SELECT
     720220000 + n,
@@ -137,7 +138,7 @@ SELECT
     ST_SetSRID(ST_MakePolygon(ST_MakeLine(ARRAY[
         ST_MakePoint(west, south), ST_MakePoint(west + 1500, south - 1), ST_MakePoint(west + 3000, south),
         ST_MakePoint(west + 3001, south + 1250), ST_MakePoint(west + 3000, south + 2500),
-        ST_MakePoint(west + 1500, south + 2501), ST_MakePoint(west, south + 2500),
+        ST_MakePoint(west + 1500, south + 2550), ST_MakePoint(west, south + 2500),
         ST_MakePoint(west - 1, south + 1250), ST_MakePoint(west, south)])), 26904),
     jsonb_build_object(
         'name', 'process zone ' || n, 'district', 'district-' || (1 + (n - 1) / 4), 'zone_code', 'Z' || lpad(n::text, 2, '0'), 'weight', n * 5)

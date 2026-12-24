@@ -22,6 +22,7 @@ sys.path.insert(0, str(SUITE_DIR))
 
 from assertions import ScenarioRun, failures, parameter_combinations  # noqa: E402
 from json_schema import load_json  # noqa: E402
+from process_runs import hash_of  # noqa: E402
 import seed  # noqa: E402
 
 SCENARIOS = load_json(seed.SCENARIOS_PATH.read_text(encoding="utf-8"))
@@ -33,10 +34,6 @@ CATALOG_LAYER = re.compile(r"^    \((\d+), '(\w+)', +'[^']+', +'\w+', \d+, (?:NU
 def seeded_layers():
     catalog = (SUITE_DIR / "seed/catalog.sql").read_text(encoding="utf-8")
     return {name: int(layer_id) for layer_id, name in CATALOG_LAYER.findall(catalog)}
-
-
-def hash_of(ids):
-    return hashlib.sha256(",".join(map(str, ids)).encode()).hexdigest()
 
 
 class SeedDefinitionTests(unittest.TestCase):
@@ -280,20 +277,26 @@ class SeededDatabaseTests(unittest.TestCase):
             "SELECT sum(ST_Area(geometry)), sum(ST_NPoints(geometry) - 1) FROM honua.features WHERE layer_id = 72022").fetchone()
         self.assertGreater(zones["areaSum"], stored_area + 100)
         self.assertLess(processes["dissolve"]["projected"]["areaSum"], stored_area - 100)
-        self.assertLess(processes["simplify"]["projected"]["vertexCount"], stored_vertices)
+        simplified = processes["simplify"]["projected"]
+        self.assertLess(simplified["vertexCount"], stored_vertices)
+        for tolerance in (0, 1, 100):
+            other_area, = self.connection.execute(
+                "SELECT sum(ST_Area(ST_SimplifyPreserveTopology(geometry, %s))) FROM honua.features WHERE layer_id = 72022",
+                (tolerance,)).fetchone()
+            self.assertGreater(abs(simplified["areaSum"] - other_area), 100)
         joined = processes["spatialJoin"]
         self.assertLess(joined["twoFilters"]["matchCount"], processes["enrich"]["twoFilters"]["matchCount"])
         self.assertGreater(joined["projected"]["matchCount"], joined["projected"]["count"])
 
     def test_a_process_result_is_compared_to_a_thousandth_or_a_centimetre(self):
-        checks = [check for scenario in SCENARIOS["scenarios"] if scenario["id"] in ("R22", "R23", "R25")
+        checks = [check for scenario in SCENARIOS["scenarios"] if scenario["id"] in ("R22", "R23", "R24", "R25", "R28")
                   for check in scenario["assertions"] if "tolerance" in check]
-        self.assertEqual(len(checks), 8)
+        self.assertEqual(len(checks), 13)
         for check in checks:
             with self.subTest(check["expected"]):
                 _, process, name, member = check["expected"]["key"].split(".")
                 answer = self.answer_key["processes"][process][name]
-                in_degrees = answer.get("targetSrid") == 4326
+                in_degrees = process == "copy" or answer.get("targetSrid") == 4326
                 largest = answer[member] / 1000 if member == "areaSum" else 0.0000001 if in_degrees else 0.01
                 self.assertLessEqual(check["tolerance"], largest)
 

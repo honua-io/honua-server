@@ -1041,6 +1041,7 @@
         "rowCount": {"type": "integer", "description": "Rows in the result"},
         "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result, in the id hash format"},
         "vertexCount": {"type": "integer", "description": "Vertices of all shapes in the result. The vertex that closes a ring does not count"},
+        "areaSum": {"type": "number", "description": "Sum of the planar areas of all shapes in the result, holes subtracted, in square units of the coordinate system the result is in"},
         "acceptedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status"},
         "endedInTime": {"type": "boolean", "description": "True when the SDK returned the result within 60 seconds of the call"}
       },
@@ -1048,18 +1049,23 @@
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.simplify.crossed.count"}, "when": {"input": "crossed"}},
         {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.simplify.crossed.idsSha256"}, "when": {"input": "crossed"}},
         {"actual": "vertexCount", "operator": "equals", "expected": {"key": "processes.simplify.crossed.vertexCount"}, "when": {"input": "crossed"}},
+        {"actual": "areaSum", "operator": "equals", "expected": {"value": 0}, "when": {"input": "crossed"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.simplify.projected.count"}, "when": {"input": "projected"}},
         {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.simplify.projected.idsSha256"}, "when": {"input": "projected"}},
         {"actual": "vertexCount", "operator": "equals", "expected": {"key": "processes.simplify.projected.vertexCount"}, "when": {"input": "projected"}},
+        {"actual": "areaSum", "operator": "within", "expected": {"key": "processes.simplify.projected.areaSum"}, "tolerance": 1, "when": {"input": "projected"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.simplify.twoFilters.count"}, "when": {"input": "twoFilters"}},
         {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.simplify.twoFilters.idsSha256"}, "when": {"input": "twoFilters"}},
         {"actual": "vertexCount", "operator": "equals", "expected": {"key": "processes.simplify.twoFilters.vertexCount"}, "when": {"input": "twoFilters"}},
+        {"actual": "areaSum", "operator": "equals", "expected": {"value": 0}, "when": {"input": "twoFilters"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.simplify.selection.count"}, "when": {"input": "selection"}},
         {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.simplify.selection.idsSha256"}, "when": {"input": "selection"}},
         {"actual": "vertexCount", "operator": "equals", "expected": {"key": "processes.simplify.selection.vertexCount"}, "when": {"input": "selection"}},
+        {"actual": "areaSum", "operator": "equals", "expected": {"value": 0}, "when": {"input": "selection"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
         {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, "when": {"input": "noMatch"}},
         {"actual": "vertexCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "areaSum", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
         {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}},
         {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
       ]
@@ -1208,26 +1214,32 @@
       "steps": [
         "The member processes.copy of the answer key has one member for each value of input, with the inputs and the answer. Open the layer it names by service and id. Where it has a where, filter the layer with it. Where it has selectedIds, select those rows by object id too.",
         "Run data-management.copy-features with a target layer name that no other run uses. Use the helper the SDK has for the process, or else its OGC API Processes client with the inputs that the server describes.",
-        "Find the new layer by its name in the service of the source, because the result of the process names it by its stored id. Read all of its rows.",
+        "Find the new layer by its name in the service of the source, because the result of the process names it by its stored id. Read all of its rows in EPSG:4326.",
         "Read the log of the proxy."
       ],
       "observations": {
         "rowCount": {"type": "integer", "description": "Rows of the new layer"},
         "namesSha256": {"type": "string", "description": "SHA-256 of the name of every row of the new layer, in ascending order of the characters, joined with commas"},
+        "sampleVertices": {"type": "coordinate-list", "description": "The vertices of the row whose name comes first in that order, longitude first, in EPSG:4326. A ring is given without its closing vertex"},
         "acceptedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status"},
         "endedInTime": {"type": "boolean", "description": "True when the SDK returned the result within 60 seconds of the call"}
       },
       "assertions": [
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.copy.crossed.count"}, "when": {"input": "crossed"}},
         {"actual": "namesSha256", "operator": "equals", "expected": {"key": "processes.copy.crossed.namesSha256"}, "when": {"input": "crossed"}},
+        {"actual": "sampleVertices", "operator": "verticesWithin", "expected": {"key": "processes.copy.crossed.sampleVertices"}, "tolerance": 0.0000001, "when": {"input": "crossed"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.copy.projected.count"}, "when": {"input": "projected"}},
         {"actual": "namesSha256", "operator": "equals", "expected": {"key": "processes.copy.projected.namesSha256"}, "when": {"input": "projected"}},
+        {"actual": "sampleVertices", "operator": "verticesWithin", "expected": {"key": "processes.copy.projected.sampleVertices"}, "tolerance": 0.0000001, "when": {"input": "projected"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.copy.twoFilters.count"}, "when": {"input": "twoFilters"}},
         {"actual": "namesSha256", "operator": "equals", "expected": {"key": "processes.copy.twoFilters.namesSha256"}, "when": {"input": "twoFilters"}},
+        {"actual": "sampleVertices", "operator": "verticesWithin", "expected": {"key": "processes.copy.twoFilters.sampleVertices"}, "tolerance": 0.0000001, "when": {"input": "twoFilters"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.copy.selection.count"}, "when": {"input": "selection"}},
         {"actual": "namesSha256", "operator": "equals", "expected": {"key": "processes.copy.selection.namesSha256"}, "when": {"input": "selection"}},
+        {"actual": "sampleVertices", "operator": "verticesWithin", "expected": {"key": "processes.copy.selection.sampleVertices"}, "tolerance": 0.0000001, "when": {"input": "selection"}},
         {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
         {"actual": "namesSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, "when": {"input": "noMatch"}},
+        {"actual": "sampleVertices", "operator": "equals", "expected": {"value": []}, "when": {"input": "noMatch"}},
         {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}},
         {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
       ]
@@ -1244,7 +1256,7 @@
       },
       "requires": ["credential", "request-recorder"],
       "steps": [
-        "Start a buffer of the points_100k layer by 10 metres, dissolved, through the SDK and keep its handle.",
+        "Start a buffer of the points_100k layer by 10 metres without dissolving through the SDK, for the rows with amount >= 900, and keep its handle.",
         "Cancel it through the SDK while the server reports it accepted or running, then wait for it through the SDK.",
         "Read the status of the job."
       ],
@@ -1271,9 +1283,9 @@
       },
       "requires": ["credential", "request-recorder"],
       "steps": [
-        "Start a buffer of the points_100k layer by 10 metres, dissolved, through the SDK and keep its handle.",
+        "Start a buffer of the points_100k layer by 10 metres without dissolving through the SDK, for the rows with amount >= 900, and keep its handle.",
         "Wait for it through the SDK with a limit of 2 seconds.",
-        "Read the status of the job, then cancel it."
+        "Read the log of the proxy, then cancel the job."
       ],
       "observations": {
         "waitEndedWith": {"type": "string", "description": "How the wait ended: cancelled-error, timeout-error or failed-error for the typed error of the SDK, or result"},
@@ -1299,8 +1311,9 @@
       },
       "requires": ["credential", "request-recorder", "server-restart"],
       "steps": [
-        "Start a buffer of the points_100k layer by 10 metres without dissolving through the SDK, for the rows with amount >= 900.",
-        "Restart the server while it reports the job running, then wait for the job through the SDK."
+        "Start a buffer of the points_100k layer by 10 metres without dissolving through the SDK, for the rows with amount >= 900, and keep its handle.",
+        "Restart the server while it reports the job running, then wait for the job through the SDK.",
+        "Read the log of the proxy."
       ],
       "observations": {
         "rowCount": {"type": "integer", "description": "Rows in the result"},
@@ -1327,13 +1340,14 @@
       },
       "requires": ["credential", "request-recorder", "layer-unpublish"],
       "steps": [
-        "Start a buffer of the points_100k layer by 10 metres without dissolving through the SDK, for the rows with amount >= 900.",
+        "Start a buffer of the points_100k layer by 10 metres without dissolving through the SDK, for the rows with amount >= 900, and keep its handle.",
         "Unpublish the layer while the server reports the job running, then wait for the job through the SDK."
       ],
       "observations": {
         "waitEndedWith": {"type": "string", "description": "How the wait ended: cancelled-error, timeout-error or failed-error for the typed error of the SDK, or result"},
         "rowCount": {"type": "integer", "description": "Rows in the result, 0 without one"},
         "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result, in the id hash format, which for no rows is the hash of empty text"},
+        "unpublishCount": {"type": "integer", "description": "Times the layer was taken out of its service while the job was running"},
         "endedInTime": {"type": "boolean", "description": "True when the wait ended within 60 seconds of the change"}
       },
       "assertions": [
@@ -1351,6 +1365,7 @@
             ]
           ]
         },
+        {"actual": "unpublishCount", "operator": "equals", "expected": {"value": 1}},
         {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
       ]
     },

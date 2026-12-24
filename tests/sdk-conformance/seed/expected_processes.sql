@@ -59,13 +59,18 @@ LANGUAGE sql STABLE AS $$
         GROUP BY 1) AS grouped
 $$;
 
+CREATE FUNCTION pg_temp.projected_vertices(shape geometry, target_srid integer, digits integer) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+    SELECT CASE GeometryType(shape)
+        WHEN 'POINT' THEN jsonb_build_array(jsonb_build_array(
+            round(ST_X(ST_Transform(shape, target_srid))::numeric, digits),
+            round(ST_Y(ST_Transform(shape, target_srid))::numeric, digits)))
+        ELSE pg_temp.vertices(shape, target_srid, digits) END
+$$;
+
 CREATE FUNCTION pg_temp.projected_sample(target_input text, target_srid integer, digits integer) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
-    SELECT CASE GeometryType(geometry)
-        WHEN 'POINT' THEN jsonb_build_array(jsonb_build_array(
-            round(ST_X(ST_Transform(geometry, target_srid))::numeric, digits),
-            round(ST_Y(ST_Transform(geometry, target_srid))::numeric, digits)))
-        ELSE pg_temp.vertices(geometry, target_srid, digits) END
+    SELECT pg_temp.projected_vertices(geometry, target_srid, digits)
     FROM process_input_rows WHERE input = target_input
     ORDER BY objectid LIMIT 1
 $$;
@@ -91,7 +96,9 @@ LANGUAGE sql STABLE AS $$
     SELECT jsonb_build_object(
         'count', count(*),
         'namesSha256', encode(sha256(convert_to(COALESCE(
-            string_agg(attributes ->> 'name', ',' ORDER BY attributes ->> 'name' COLLATE "C"), ''), 'UTF8')), 'hex'))
+            string_agg(attributes ->> 'name', ',' ORDER BY attributes ->> 'name' COLLATE "C"), ''), 'UTF8')), 'hex'),
+        'sampleVertices', COALESCE((array_agg(
+            pg_temp.projected_vertices(geometry, 4326, 9) ORDER BY attributes ->> 'name' COLLATE "C"))[1], '[]'))
     FROM process_input_rows WHERE input = target_input
 $$;
 
@@ -119,6 +126,8 @@ FROM (
             pg_temp.input_totals(input) || jsonb_build_object('vertexCount', (
                 SELECT COALESCE(sum(CASE GeometryType(geometry) WHEN 'POINT' THEN 1
                     ELSE ST_NPoints(ST_SimplifyPreserveTopology(geometry, tolerance)) - 1 END), 0)
+                FROM process_input_rows AS stored WHERE stored.input = listed.input), 'areaSum', (
+                SELECT COALESCE(sum(ST_Area(ST_SimplifyPreserveTopology(geometry, tolerance))), 0)
                 FROM process_input_rows AS stored WHERE stored.input = listed.input))
         FROM (VALUES
             ('crossed', 0.0001), ('projected', 5), ('twoFilters', 0.0001), ('selection', 0.0001), ('noMatch', 0.0001)

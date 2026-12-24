@@ -6,9 +6,9 @@ Honua API.
 
 | File | Purpose |
 |---|---|
-| `scenarios.v1.json` | The scenarios: reads R01 to R21, UI U01 to U04, writes W01 to W10 |
+| `scenarios.v1.json` | The scenarios: reads and processes R01 to R32, UI U01 to U04, writes W01 to W10 |
 | `scenarios.schema.json` | The shape of that file |
-| `seed.py`, `seed/*.sql` | Creates the services `sdk_conformance` and `sdk_conformance_crossed` and writes `expected.json` |
+| `seed.py`, `seed/*.sql` | Creates the services `sdk_conformance`, `sdk_conformance_crossed` and `sdk_conformance_processes` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
 | `faults/proxy.py`, `faults/exchange.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
@@ -127,6 +127,7 @@ or is missing.
 - A new layer in the seed, an exception, or a corrected assertion that no SDK could pass or that refused a right
   outcome raises the minor version too.
 - A variant that corrects how some combinations are judged, with the reason in its description, raises the minor version.
+  So does removing a variant that excused a run which proved nothing.
 - An observation that proves that the fault of a scenario took place, with its assertion, raises the minor version.
 - Any other changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
   `scenarios.v2.json`.
@@ -231,10 +232,10 @@ serve every input of a process. The seed computes the answers in PostGIS, never 
 
 R27 reads the dataset `conformance-zones`, which the seed registers for the layer `process_zones`.
 
-R28 publishes a new layer in the service of its source at every run. The seed neither reads nor removes these layers.
+R28 publishes a new layer in the service of its source at every run. Another seed takes these layers out of the service again and leaves their rows in the database.
 
 R29 to R32 cover the life of a job. They are `optional`, and the environment does not provide the `server-restart` and
-`layer-unpublish` that R31 and R32 require.
+`layer-unpublish` that R31 and R32 require. Their job takes about 20 seconds on a workstation.
 
 The raster and terrain processes need the native raster worker, an image of its own that the environment does not start.
 

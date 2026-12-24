@@ -143,6 +143,12 @@ def invalid_value_cases():
 
 
 class ScenarioListTests(unittest.TestCase):
+    def test_a_process_is_covered_by_a_scenario_that_runs_it(self):
+        for process in SCENARIOS["processes"]:
+            if "scenario" in process:
+                with self.subTest(process["id"]):
+                    self.assertIn(f"Run {process['id']} ", " ".join(scenario_by_id(process["scenario"])["steps"]))
+
     def test_document_matches_the_schema(self):
         self.assertEqual([], list(schema_errors(SCENARIOS, SCHEMA)))
 
