@@ -160,6 +160,12 @@ public sealed class GeoServicesWithheldFieldsTests
     [InlineData("is_active")]
     [InlineData("NOT is_active")]
     [InlineData("status = 1")]
+    [InlineData("COALESCE(is_active, FALSE)")]
+    [InlineData("NULLIF(is_active, status = 1)")]
+    [InlineData("IIF(status = 1, is_active, NULL)")]
+    [InlineData("CASE WHEN status = 1 THEN is_active ELSE FALSE END")]
+    [InlineData("CASE status WHEN 1 THEN TRUE END")]
+    [InlineData("COALESCE(status, 0) = 1 AND is_active")]
     public void TranslateCallerWhere_BooleanPredicate_IsTranslated(string where)
     {
         var (sqlFilter, error) = TranslateWithGeoServicesParser(where);
@@ -173,6 +179,18 @@ public sealed class GeoServicesWithheldFieldsTests
     [InlineData("NOT status")]
     [InlineData("UPPER(name)")]
     [InlineData("status + 1")]
+    [InlineData("status = 1 AND status")]
+    [InlineData("is_active OR status")]
+    [InlineData("COALESCE(status, 0)")]
+    [InlineData("COALESCE(is_active, 'x')")]
+    [InlineData("COALESCE(NULL, NULL)")]
+    [InlineData("NULLIF(status, 1)")]
+    [InlineData("IIF(status = 1, name, 'x')")]
+    [InlineData("IIF(status, TRUE, FALSE)")]
+    [InlineData("CASE WHEN status = 1 THEN 1 END")]
+    [InlineData("CASE WHEN status = 1 THEN TRUE ELSE 0 END")]
+    [InlineData("NOT CASE WHEN status = 1 THEN 1 END")]
+    [InlineData("status = 1 AND COALESCE(status, 0)")]
     public void TranslateCallerWhere_NonBooleanExpression_ReturnsBadRequest(string where)
     {
         var (sqlFilter, error) = TranslateWithGeoServicesParser(where);
@@ -275,6 +293,22 @@ public sealed class GeoServicesWithheldFieldsTests
         ok.Should().BeFalse();
         sqlFilter.Should().BeNull();
         error.Should().Contain("salary");
+    }
+
+    [UnitTest]
+    public void TryBuildLayerSqlFilter_WhereIsNotACondition_IsRejected()
+    {
+        var ok = MapServerEndpoints.TryBuildLayerSqlFilter(
+            new FilterExpressionService(Substitute.For<IFilterExpressionTranslator>()),
+            Resource,
+            where: "status = 1 AND status",
+            time: null,
+            timeRelation: null,
+            out _,
+            out var error);
+
+        ok.Should().BeFalse();
+        error.Should().Be("Invalid where clause.");
     }
 
     [UnitTest]

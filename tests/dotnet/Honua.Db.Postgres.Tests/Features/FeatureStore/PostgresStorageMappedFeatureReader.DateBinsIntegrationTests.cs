@@ -31,6 +31,22 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     }
 
     [Fact]
+    public async Task QueryDateBinsAsync_QueryLimit_ReturnsTheFirstBoundaries()
+    {
+        await SeedObservationsAsync();
+        var reader = CreateReader(additionalFields: ObservedAtField);
+
+        var rows = await reader.QueryDateBinsAsync(
+            1,
+            new FeatureQuery { Limit = 2 },
+            new DateBinDefinition { BinField = "observed_at", CalendarUnit = "month" });
+
+        rows.Select(row => row["boundary"]).Should().Equal(
+            new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2024, 2, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
     public async Task QueryDateBinsAsync_SourceSessionOutsideUtc_KeepsCalendarBoundariesInUtc()
     {
         await SeedObservationsAsync();

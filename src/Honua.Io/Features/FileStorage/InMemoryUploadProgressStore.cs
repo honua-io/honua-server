@@ -22,6 +22,17 @@ internal sealed class InMemoryUploadProgressStore : IUploadProgressStore
         return Task.CompletedTask;
     }
 
+    public Task<bool> TrySetUnlessEndedAsync(UploadProgress progress, TimeSpan ttl, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(progress);
+
+        CleanupExpiredEntries();
+        var entry = (Progress: progress, ExpiresAt: DateTimeOffset.UtcNow.Add(ttl));
+        var stored = _progressStore.AddOrUpdate(
+            progress.UploadId, entry, (_, current) => IsRunning(current.Progress) ? entry : current);
+        return Task.FromResult(ReferenceEquals(stored.Progress, progress));
+    }
+
     public Task<UploadProgress?> GetProgressAsync(string uploadId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(uploadId);
@@ -73,6 +84,9 @@ internal sealed class InMemoryUploadProgressStore : IUploadProgressStore
 
         return Task.FromResult<IReadOnlyList<UploadProgress>>(activeUploads);
     }
+
+    private static bool IsRunning(UploadProgress progress)
+        => progress.Status is OperationStatus.Queued or OperationStatus.Processing;
 
     private void CleanupExpiredEntries()
     {

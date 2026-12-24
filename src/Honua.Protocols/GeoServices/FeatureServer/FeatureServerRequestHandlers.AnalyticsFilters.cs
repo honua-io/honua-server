@@ -263,7 +263,7 @@ internal static partial class FeatureServerEndpoints
                 [translation.ErrorMessage ?? "Invalid time parameter."]));
         }
 
-        return AndAnalyticsSqlFilter(context, resource, filterService, query, translation.SqlFilter);
+        return AndAnalyticsSqlFilter(context, resource, query, translation.SqlFilter);
     }
 
     private static (FeatureQuery Query, IResult? Error) ApplyAnalyticsObjectIds(
@@ -295,13 +295,12 @@ internal static partial class FeatureServerEndpoints
                 [translation.ErrorMessage ?? "Invalid objectIds parameter."]));
         }
 
-        return AndAnalyticsSqlFilter(context, resource, filterService, query, translation.SqlFilter);
+        return AndAnalyticsSqlFilter(context, resource, query, translation.SqlFilter);
     }
 
     private static (FeatureQuery Query, IResult? Error) AndAnalyticsSqlFilter(
         HttpContext context,
         MetadataV2Object resource,
-        IFilterExpressionService filterService,
         FeatureQuery query,
         SqlFragment addition)
     {
@@ -315,30 +314,15 @@ internal static partial class FeatureServerEndpoints
             return (query with { SqlFilter = addition, Where = null }, null);
         }
 
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, query.Where);
-        if (!parseResult.IsSuccess)
+        var (whereFilter, error) = TranslateCallerWhere(context, resource, query.Where);
+        if (error is not null)
         {
-            return (query, StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid where clause",
-                [parseResult.ErrorMessage ?? "Invalid filter syntax."]));
-        }
-
-        if (parseResult.Expression is null)
-        {
-            return (query with { SqlFilter = addition, Where = null }, null);
-        }
-
-        var translation = filterService.Translate(parseResult.Expression, resource.WithoutHiddenSchemaFields());
-        if (!translation.IsSuccess || translation.SqlFilter is null)
-        {
-            return (query, StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid where clause",
-                [translation.ErrorMessage ?? "Invalid filter syntax."]));
+            return (query, error);
         }
 
         return (query with
         {
-            SqlFilter = SqlFragmentHelpers.CombineSqlFilters(translation.SqlFilter, addition),
+            SqlFilter = whereFilter is null ? addition : SqlFragmentHelpers.CombineSqlFilters(whereFilter, addition),
             Where = null
         }, null);
     }

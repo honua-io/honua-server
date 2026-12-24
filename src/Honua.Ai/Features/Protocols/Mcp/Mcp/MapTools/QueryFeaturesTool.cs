@@ -17,6 +17,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Filtering;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
 
@@ -462,18 +463,10 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
             return null;
         }
 
-        var parse = filterService.Parse(FilterLanguage.GeoServicesSql, where);
-        if (!parse.IsSuccess)
-        {
-            throw new GeoprocessingValidationException(
-                $"Invalid 'where' clause: {parse.ErrorMessage ?? "could not be parsed."}");
-        }
-
-        var translation = filterService.Translate(parse.Expression, layer.Resource.WithoutHiddenSchemaFields());
+        var translation = GeoServicesWhereClause.Translate(filterService, layer.Resource, where);
         if (!translation.IsSuccess)
         {
-            throw new GeoprocessingValidationException(
-                $"Invalid 'where' clause: {translation.ErrorMessage ?? "could not be translated."}");
+            throw new GeoprocessingValidationException($"Invalid 'where' clause: {translation.Error}");
         }
 
         return translation.SqlFilter;

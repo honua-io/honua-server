@@ -82,6 +82,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
 
         // Store cancellation token for potential cancellation
         UploadCancellationTokens[uploadId] = linkedCancellationSource;
+        _ = CancelWhenRequestedElsewhereAsync(uploadId, linkedCancellationSource);
 
         try
         {
@@ -160,7 +161,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
                     progressWriter = writer;
                     var progressTracker = new Progress<UploadProgress>(progress =>
                     {
-                        progress = progress with { TenantId = request.TenantId };
+                        progress = progress with { TenantId = request.TenantId, StartedAt = initialProgress.StartedAt };
                         writer.Report(progress);
                         ReportProgressToCaller(request.Progress, uploadId, progress);
                     });

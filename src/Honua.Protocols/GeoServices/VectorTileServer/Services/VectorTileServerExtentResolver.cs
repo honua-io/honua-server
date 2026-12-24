@@ -26,49 +26,21 @@ internal static class VectorTileServerExtentResolver
         var tilingSrid = tilingSpatialReference.LatestWkid ?? tilingSpatialReference.Wkid;
         var fallbackSrid = serviceSpatialReference?.ResolveSrid() ?? DefaultSrid;
 
-        double? xmin = null;
-        double? ymin = null;
-        double? xmax = null;
-        double? ymax = null;
-
-        foreach (var resource in resources)
-        {
-            var bbox = resource.ReadBbox();
-            if (bbox is null)
-            {
-                continue;
-            }
-
-            var projected = await transformService.TransformExtentAsync(
-                bbox.West,
-                bbox.South,
-                bbox.East,
-                bbox.North,
-                resource.ReadSrid() ?? fallbackSrid,
-                tilingSrid,
-                cancellationToken).ConfigureAwait(false);
-            if (projected is not { } extent)
-            {
-                continue;
-            }
-
-            xmin = xmin.HasValue ? Math.Min(xmin.Value, extent.MinX) : extent.MinX;
-            ymin = ymin.HasValue ? Math.Min(ymin.Value, extent.MinY) : extent.MinY;
-            xmax = xmax.HasValue ? Math.Max(xmax.Value, extent.MaxX) : extent.MaxX;
-            ymax = ymax.HasValue ? Math.Max(ymax.Value, extent.MaxY) : extent.MaxY;
-        }
-
-        if (!(xmin.HasValue && ymin.HasValue && xmax.HasValue && ymax.HasValue))
+        var union = await GeoServicesExtentUnion.ResolveAsync(
+            resources,
+            new ExtentUnionTarget(tilingSrid, fallbackSrid, transformService),
+            cancellationToken).ConfigureAwait(false);
+        if (union.Extent is not { } extent)
         {
             return null;
         }
 
         return new VectorTileExtent
         {
-            Xmin = xmin.Value,
-            Ymin = ymin.Value,
-            Xmax = xmax.Value,
-            Ymax = ymax.Value,
+            Xmin = extent.MinX,
+            Ymin = extent.MinY,
+            Xmax = extent.MaxX,
+            Ymax = extent.MaxY,
             SpatialReference = new VectorTileSpatialReference
             {
                 Wkid = tilingSpatialReference.Wkid,

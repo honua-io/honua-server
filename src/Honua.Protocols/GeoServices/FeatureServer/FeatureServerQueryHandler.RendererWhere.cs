@@ -6,6 +6,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 
@@ -38,7 +39,7 @@ internal sealed partial class FeatureServerQueryHandler
             return (default, InvalidWhere(context, validation.ErrorMessage));
         }
 
-        var parseResult = _filterExpressionService.Parse(FilterLanguage.GeoServicesSql, where);
+        var parseResult = GeoServicesWhereClause.Parse(_filterExpressionService, resource, where);
         if (!parseResult.IsSuccess)
         {
             return (default, InvalidWhere(context, parseResult.ErrorMessage));
@@ -48,11 +49,6 @@ internal sealed partial class FeatureServerQueryHandler
         if (expression is null || IsNoOpFilterExpression(expression))
         {
             return (default, null);
-        }
-
-        if (!FilterExpressionHelpers.IsBooleanFilterExpression(expression))
-        {
-            return (default, InvalidWhere(context, "Invalid where clause."));
         }
 
         var translation = _filterExpressionService.Translate(expression, resource.WithoutHiddenSchemaFields());

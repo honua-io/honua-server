@@ -21,6 +21,7 @@ using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
@@ -803,7 +804,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, input.WhereClause);
+        var parseResult = GeoServicesWhereClause.Parse(filterService, resource, input.WhereClause);
         if (!parseResult.IsSuccess)
         {
             return (input.Query, StandardErrorHelpers.CreateBadRequest(
@@ -2072,10 +2073,12 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        // where + expression both validate as GSR SQL filter expressions. Parse for
+        // where + expression both validate as GSR SQL filter expressions, but only a where has to be a condition. Parse for
         // syntax, then translate against the layer schema so unknown fields / type
         // mismatches are reported as invalid rather than passing a syntactic-only check.
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, sqlExpression);
+        var parseResult = string.Equals(sqlType, "where", StringComparison.OrdinalIgnoreCase)
+            ? GeoServicesWhereClause.Parse(filterService, resource, sqlExpression)
+            : filterService.Parse(FilterLanguage.GeoServicesSql, sqlExpression);
         if (!parseResult.IsSuccess)
         {
             return (false, parseResult.ErrorMessage ?? "Invalid SQL syntax.");

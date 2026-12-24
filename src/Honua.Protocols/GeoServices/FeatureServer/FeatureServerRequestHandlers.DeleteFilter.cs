@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Models;
 using Microsoft.Extensions.Primitives;
 
@@ -53,7 +54,7 @@ internal static partial class FeatureServerEndpoints
             var whereClause = GetValueString(Values, "where");
             var parsed = string.IsNullOrWhiteSpace(whereClause)
                 ? null
-                : filterService.Parse(FilterLanguage.GeoServicesSql, whereClause);
+                : GeoServicesWhereClause.Parse(filterService, resource, whereClause);
             if (parsed is { IsSuccess: false })
             {
                 return (query, InvalidWhere(context, parsed.ErrorMessage));
