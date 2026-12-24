@@ -54,40 +54,9 @@ internal static class LicenseGate
         IServiceProvider services,
         string entitlementKey)
     {
-        var capability = CapabilityKeyCatalog.All.FirstOrDefault(
-            item => string.Equals(item.Key, entitlementKey, StringComparison.OrdinalIgnoreCase));
-
-        var entitlementService = services.GetService<ILicenseEntitlementService>();
-        if (entitlementService is not null)
+        if (services.GetService<ILicenseEntitlementService>() is { } entitlementService)
         {
-            var decision = entitlementService.CheckEntitlement(entitlementKey);
-            if (decision.Mode != LicenseMode.Disabled &&
-                decision.Edition > HonuaEdition.Community && decision.ValidationState != LicenseValidationState.Valid)
-            {
-                return decision with { IsActive = false, UpgradeMessage = "A valid paid license is required. Renew the configured license." };
-            }
-            var routedExperimental = capability is not null &&
-                CapabilityKeyCatalog.RoutedExperimentalKeys.Any(
-                    item => string.Equals(item.Key, capability.Key, StringComparison.OrdinalIgnoreCase));
-            if (decision.IsActive || !routedExperimental || decision.Edition < capability!.Edition)
-            {
-                return decision;
-            }
-
-            // Routed experimental capabilities live in CapabilityKeyCatalog rather than
-            // FeatureCatalog so their maturity stays independent of deployability. Older
-            // entitlement providers derive their edition grants from FeatureCatalog; honor
-            // the canonical capability edition here until those providers consume the
-            // broader catalog directly. ONLY routed-experimental keys get this edition
-            // fallback: FeatureCatalog-derived keys can be entitlement-strict (e.g.
-            // ai.spec-apply), and overriding the provider's denial for them turns an
-            // entitlement gate into an edition gate and fails open.
-            return decision with
-            {
-                IsActive = true,
-                RequiredEdition = capability.Edition,
-                UpgradeMessage = string.Empty,
-            };
+            return CheckEntitlement(entitlementService, entitlementKey);
         }
 
         var statusProvider = services.GetService<ILicenseStatusProvider>();
@@ -103,6 +72,7 @@ internal static class LicenseGate
         }
 
         var status = statusProvider.GetCurrentStatus();
+        var capability = FindCapability(entitlementKey);
         var requiredEdition = capability?.Edition;
         var active = (status.Edition == HonuaEdition.Community || status.IsValid) && (status.Entitlements?.Any(
                 entitlement => entitlement.IsActive &&
@@ -123,6 +93,49 @@ internal static class LicenseGate
             requiredEdition,
             upgradeMessage);
     }
+
+    internal static LicenseEntitlementDecision CheckEntitlement(
+        ILicenseEntitlementService entitlementService,
+        string entitlementKey)
+    {
+        var decision = entitlementService.CheckEntitlement(entitlementKey);
+        if (decision.Mode != LicenseMode.Disabled &&
+            decision.Edition > HonuaEdition.Community && decision.ValidationState != LicenseValidationState.Valid)
+        {
+            return decision with { IsActive = false, UpgradeMessage = "A valid paid license is required. Renew the configured license." };
+        }
+
+        if (decision.IsActive ||
+            FindCapability(entitlementKey) is not { } capability ||
+            !CapabilityKeyCatalog.RoutedExperimentalKeys.Contains(capability))
+        {
+            return decision;
+        }
+
+        if (decision.Edition < capability.Edition)
+        {
+            return decision with { RequiredEdition = capability.Edition };
+        }
+
+        // Routed experimental capabilities live in CapabilityKeyCatalog rather than
+        // FeatureCatalog so their maturity stays independent of deployability. Older
+        // entitlement providers derive their edition grants from FeatureCatalog; honor
+        // the canonical capability edition here until those providers consume the
+        // broader catalog directly. ONLY routed-experimental keys get this edition
+        // fallback: FeatureCatalog-derived keys can be entitlement-strict (e.g.
+        // ai.spec-apply), and overriding the provider's denial for them turns an
+        // entitlement gate into an edition gate and fails open.
+        return decision with
+        {
+            IsActive = true,
+            RequiredEdition = capability.Edition,
+            UpgradeMessage = string.Empty,
+        };
+    }
+
+    private static CapabilityKeyDefinition? FindCapability(string entitlementKey)
+        => CapabilityKeyCatalog.All.FirstOrDefault(
+            item => string.Equals(item.Key, entitlementKey, StringComparison.OrdinalIgnoreCase));
 
     internal static RpcException CreateFailedPreconditionRpcException(
         IServiceProvider services,

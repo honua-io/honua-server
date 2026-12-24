@@ -124,6 +124,29 @@ normalization, scale/offset, noData/default declarations and reflective mesh
 transforms must be baked before publication; this adapter rejects them rather
 than silently changing values or winding.
 
+### I3S limits
+
+A scene is served as I3S only when its tiles are triangle meshes within these limits. A
+vertex counts once for each triangle that uses it, and detail levels count too.
+
+| Limit | Value |
+| --- | --- |
+| Vertices in one tile | 250,000 |
+| Vertices in one scene | 500,000 |
+| Bytes in one scene, both its files and the I3S data built from them | 64 MiB |
+| Tileset nodes in one scene | 4,096 |
+
+An extruded building with a square footprint has 36 vertices. Generation splits a polygon
+layer into several tiles when one tile would pass the limit, so up to about 12,000 such
+buildings fit in one scene. Publish a larger layer as several scenes. A single polygon over the
+tile limit cannot be split.
+
+For a scene outside these limits, or one with point or line geometry, the layer document has
+no `nodePages`, its `description` gives the reason, and requests for node pages, geometry,
+attributes, statistics and textures return `404` with the same reason. While `serve.i3s-scene`
+is on, `POST /api/v1/admin/scenes/generate` also returns the reason in `warnings`. The 3D Tiles
+of the scene are served as usual.
+
 > Open `https://server.example.com/api/scenes/downtown/resolve`, `https://server.example.com/scenes/downtown/tileset.json` in a browser.
 
 ## Scene dataset registry (admin)
@@ -136,7 +159,7 @@ All routes require admin authorization and return `application/problem+json` err
 | POST | `/api/v1/admin/scenes` | Register a dataset; returns `201` with the full record. |
 | GET | `/api/v1/admin/scenes/{id}` | Get by `datasetId` (Guid primary key). |
 | PUT | `/api/v1/admin/scenes/{id}` | Partial update; omitted/null fields keep current values, `clear*` sentinels clear nullable fields; `revision` increments. Changing `assetRoot` to another directory serves that directory as it is and detaches the published copy in object storage, so every node must be able to read the new directory. |
-| DELETE | `/api/v1/admin/scenes/{id}` | Soft-deactivate (status `inactive`); returns `204`. No physical delete. |
+| DELETE | `/api/v1/admin/scenes/{id}` | Soft-deactivate (status `inactive`); returns `204`. The record stays; the background sweep deletes the scene's published files from object storage. |
 | GET | `/api/v1/admin/scenes/{id}/resolve` | Serving metadata plus CesiumJS / `<honua-scene>` embed snippets. |
 | POST | `/api/v1/admin/scenes/generate` | Run the 3D Tiles generation pipeline; auto-registers the produced tileset. |
 
@@ -258,14 +281,14 @@ groups, and a retried, cancelled or crashed job is never counted twice:
 | Group | Meaning | Counts towards `MaxStoredBytes` |
 | --- | --- | --- |
 | `active` | Output of scenes that are being served | Yes |
-| `superseded` | Output of scenes that were deactivated or moved to other assets | Yes |
+| `superseded` | Output of scenes that were deactivated or moved to other assets, until the background sweep deletes it | Yes |
 | `abandoned` | Output that a job reserved and may have left behind when it stopped | Yes |
 | `reclaimed` | Output that is no longer in storage, or was never written | No |
 
 `unmeteredScenes` counts registered scenes whose size the server does not know, such
 as scenes registered from an existing asset root. In an object store, a background sweep
-deletes output that no scene serves (see [scene output storage](../../guides/publish/publish-3d-scenes.md#scene-output-storage));
-a deactivated scene keeps its output. A deployment that reaches `MaxStoredBytes` with only
+deletes output that no scene serves, a deactivated scene's included (see
+[scene output storage](../../guides/publish/publish-3d-scenes.md#scene-output-storage)). A deployment that reaches `MaxStoredBytes` with only
 served output needs a higher limit before it can publish again.
 
 Scene metrics use only the fixed labels `source_kind`, `outcome`, `limit` and `state`:

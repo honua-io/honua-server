@@ -26,6 +26,7 @@ using Honua.Import.FileImport;
 using Honua.Import.RasterImport;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Authentication.ClientCertificates;
+using Honua.Infrastructure.Licensing;
 using Honua.ControlPlane;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Security;
@@ -464,7 +465,8 @@ internal sealed class CapabilityManifestService(
                 configured: IsExperimentalEnabled("serve.3d-tiles-scene")),
             Capability("serve.i3s-scene", "scene", context,
                 maturity: CapabilityMaturity.Experimental,
-                configured: IsExperimentalEnabled("serve.i3s-scene")),
+                configured: IsExperimentalEnabled("serve.i3s-scene"),
+                entitlementKey: "serve.i3s-scene"),
             Capability("serve.3d-geovolumes", "scene", context,
                 maturity: CapabilityMaturity.Experimental,
                 configured: IsExperimentalEnabled("serve.3d-geovolumes")),
@@ -708,7 +710,7 @@ internal sealed class CapabilityManifestService(
                 RequiresWorkspace = true,
             },
             ["serve.3d-tiles-scene"] = new(),
-            ["serve.i3s-scene"] = new(),
+            ["serve.i3s-scene"] = new() { EntitlementKey = "serve.i3s-scene" },
             ["serve.3d-geovolumes"] = new(),
             ["scene.catalog"] = new(),
             ["scene.bim-ingest"] = new() { EntitlementKey = FeatureCatalog.SceneBimIngestKey },
@@ -899,7 +901,7 @@ internal sealed class CapabilityManifestService(
         {
             foreach (var requiredEntitlementKey in requiredEntitlementKeys)
             {
-                var decision = entitlementService.CheckEntitlement(requiredEntitlementKey);
+                var decision = LicenseGate.CheckEntitlement(entitlementService, requiredEntitlementKey);
                 if (!decision.IsActive)
                 {
                     available = false;
@@ -1605,16 +1607,16 @@ internal sealed class CapabilityManifestService(
         HonuaEdition? minimumEdition = null;
         foreach (var entitlementKey in entitlementKeys)
         {
-            var feature = FeatureCatalog.All.FirstOrDefault(item =>
+            var capability = CapabilityKeyCatalog.All.FirstOrDefault(item =>
                 string.Equals(item.Key, entitlementKey, StringComparison.OrdinalIgnoreCase));
-            if (feature is null)
+            if (capability is null)
             {
                 continue;
             }
 
-            if (!minimumEdition.HasValue || feature.MinimumEdition > minimumEdition.Value)
+            if (!minimumEdition.HasValue || capability.Edition > minimumEdition.Value)
             {
-                minimumEdition = feature.MinimumEdition;
+                minimumEdition = capability.Edition;
             }
         }
 

@@ -45,13 +45,7 @@ internal static class SceneExtrusionResolver
     }
 
     public static double? LookupNumericAttribute(SceneFeature feature, string fieldName)
-    {
-        if (!feature.Attributes.TryGetValue(fieldName, out var raw) || raw is null)
-        {
-            return null;
-        }
-
-        return raw switch
+        => feature.Attributes.FindAttribute(fieldName) switch
         {
             double d => d,
             float f => f,
@@ -62,7 +56,6 @@ internal static class SceneExtrusionResolver
             string s when double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) => v,
             _ => null
         };
-    }
 
     public static double ConvertVerticalToMeters(double value, string? unit)
         => MetadataV2VerticalUnits.ToMeters(value, unit);

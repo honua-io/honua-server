@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Domain;
 
 namespace Honua.Core.Features.Scene.Generation;
@@ -8,6 +9,11 @@ namespace Honua.Core.Features.Scene.Generation;
 public sealed record SceneLodOptions
 {
     public int MaxFeaturesPerTile { get; init; } = 2_000;
+
+    // One feature with more vertices than this still gets a tile of its own.
+    public long MaxVerticesPerTile { get; init; } = long.MaxValue;
+
+    public MetadataV2ExtrusionInfo? Extrusion { get; init; }
 
     public int MaxDepth { get; init; } = 12;
 
