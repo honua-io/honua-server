@@ -219,6 +219,95 @@ public sealed class GeometryEditOperationsTests
             .Should().BeTrue();
     }
 
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_TrimLineBehindTheStart_ExtendsTheStart()
+    {
+        var extended = GeometryServiceHandler.TrimOrExtend(Line((0, 0), (2, 0)), Line((-5, -2), (-5, 2)));
+
+        extended.EqualsExact(Line((-5, 0), (0, 0), (2, 0))).Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_TrimLineAroundThePath_ExtendsBothEndsToTheNearestPoint()
+    {
+        var around = Line((-5, -5), (-5, 5), (-9, 5), (-9, -9), (9, -9), (9, 5), (6, 5), (6, -5));
+
+        var extended = GeometryServiceHandler.TrimOrExtend(Line((0, 0), (2, 0)), around);
+
+        extended.EqualsExact(Line((-5, 0), (0, 0), (2, 0), (6, 0))).Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData(4, -2, 4, 2, 4.5, 0)]
+    [InlineData(3, 5, 9, 5, 0, 1)]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_NeitherTrimmedNorExtended_ReturnsAnEmptyPolyline(
+        double fromX, double fromY, double toX, double toY, double startX, double startY)
+    {
+        var line = Line((startX, startY), (startX, startY + 1));
+
+        GeometryServiceHandler.TrimOrExtend(line, Line((fromX, fromY), (toX, toY))).IsEmpty.Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_OnePathOutOfReach_KeepsItNextToTheExtendedPath()
+    {
+        var polyline = Factory.CreateMultiLineString([Line((0, 0), (2, 0)), Line((0, 50), (2, 50))]);
+
+        var extended = GeometryServiceHandler.TrimOrExtend(polyline, Line((5, -9), (5, 9)));
+
+        extended.EqualsExact(Factory.CreateMultiLineString([Line((0, 0), (2, 0), (5, 0)), Line((0, 50), (2, 50))])).Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_SelfCrossingPolyline_IsSplitOnlyByTheCutter()
+    {
+        var loop = Line((0, 0), (10, 0), (10, 10), (5, 10), (5, -10));
+
+        var pieces = GeometryServiceHandler.CutGeometry(loop, Line((2, -1), (2, 1)));
+
+        pieces.Should().HaveCount(2);
+        pieces[0].EqualsExact(Line((0, 0), (2, 0))).Should().BeTrue();
+        pieces[1].EqualsExact(Line((2, 0), (10, 0), (10, 10), (5, 10), (5, -10))).Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_PathsCrossingEachOther_AreSplitOnlyByTheCutter()
+    {
+        var paths = Factory.CreateMultiLineString([Line((0, 0), (10, 0)), Line((5, -5), (5, 5))]);
+
+        var pieces = GeometryServiceHandler.CutGeometry(paths, Line((2, -1), (2, 1)));
+
+        pieces.Select(piece => piece.Length).Should().BeEquivalentTo([2d, 8d, 10d]);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_ClosedPolyline_DoesNotSplitAtItsStart()
+    {
+        var closed = Line((0, 0), (0, 10), (10, 10), (10, 0), (0, 0));
+
+        var pieces = GeometryServiceHandler.CutGeometry(closed, Line((-1, 5), (11, 5)));
+
+        pieces.Select(piece => piece.Length).Should().BeEquivalentTo([20d, 20d]);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cut)]
+    public void Cut_CrossingRoundedOffAVertex_LeavesNoSliver()
+    {
+        var target = Line((0, 0), (0.1, 0.3), (1, 0.3));
+
+        var pieces = GeometryServiceHandler.CutGeometry(target, Line((0.1 + 1e-13, 0), (0.1 + 1e-13, 1)));
+
+        pieces.Should().HaveCount(2).And.OnlyContain(piece => piece.Length > 0.1);
+    }
+
     private static Polygon Square()
         => Factory.CreatePolygon(
         [

@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Configuration;
+using Honua.Core.Geometries;
 using Honua.Protocols.GeoServices.GeometryService.Services;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.Geometries;

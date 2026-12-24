@@ -7,7 +7,7 @@ using NetTopologySuite.Index;
 using NetTopologySuite.Index.Chain;
 using NetTopologySuite.Index.HPRtree;
 
-namespace Honua.Protocols.GeoServices.GeometryService.Services;
+namespace Honua.Core.Geometries;
 
 // Counts the pairs of segments that could cross, within and between the given geometries.
 // Segments are grouped into monotone chains, which cannot cross themselves, and the chains are
@@ -17,11 +17,11 @@ namespace Honua.Protocols.GeoServices.GeometryService.Services;
 // work is O(n log n + limit) and the memory O(n) for n segments. Inside one comparison of two
 // chains NTS also tests the envelopes of their halves; those tests are not counted, so one counted
 // unit can cost up to a few hundred cheap envelope tests.
-internal static class OverlayCandidatePairs
+public static class OverlayCandidatePairs
 {
     // NTS compares two chains without a way to stop part-way, so a chain holds at most this many
     // segments and one comparison adds at most its square to the count.
-    internal const int MaxChainSegments = 64;
+    public const int MaxChainSegments = 64;
 
     // Returns the pairs counted, or a number past the limit once the limit is passed.
     public static long Count(IReadOnlyList<Geometry> inputs, long limit)

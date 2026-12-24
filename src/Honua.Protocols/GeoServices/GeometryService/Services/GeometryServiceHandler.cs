@@ -32,8 +32,8 @@ internal sealed partial class GeometryServiceHandler(
     private const int MaxGeometriesPerRequestUpperBound = 1000;
     private const int MaxGeometryJsonLengthUpperBound = 10_000_000;
     private const int MaxRelationPairsPerRequest = 100_000;
+    private const double MaxSampledDistancePairs = 10_000_000;
     private const double MeanEarthRadiusMeters = 6_371_000d;
-    private const double DefaultBevelRatio = 10d;
 
     private const double PreserveShapeSegmentMeters = 10_000d;
 
@@ -598,14 +598,20 @@ internal sealed partial class GeometryServiceHandler(
             return srInput.Error;
         }
 
+        var (calculationType, calculationError) = ResolveMeasurementCalculationType(request.Values);
+        if (calculationError is not null)
+        {
+            return CreateError(request.Context, 400, calculationError);
+        }
+
         var parameters = new DistanceParameters
         {
             Geometry1Json = geometry1.Geometry!,
             Geometry2Json = geometry2.Geometry!,
             SR = srInput.Srid,
             DistanceUnit = GeometryServiceRequestParser.GetValue(request.Values, "distanceUnit"),
-            Geodesic = GeometryServiceRequestParser.ParseBool(
-                GeometryServiceRequestParser.GetValue(request.Values, "geodesic"))
+            CalculationType = calculationType,
+            VertexBudget = GeometryServiceVertexBudget.Create(request.Context)
         };
 
         var spatialContext = await ResolveMeasurementSpatialContextAsync(
@@ -739,7 +745,12 @@ internal sealed partial class GeometryServiceHandler(
             return srInput.Error;
         }
 
-        var (maxSegmentLengthNative, geodesicDensify, segmentError) = ParseDensifySegmentLength(request);
+        var spatialContext = await ResolveMeasurementSpatialContextAsync(
+            context.RequestServices,
+            srInput.Srid,
+            ct).ConfigureAwait(false);
+
+        var (maxSegmentLengthNative, geodesicDensify, segmentError) = ParseDensifySegmentLength(request, spatialContext);
         if (segmentError is not null)
         {
             return segmentError;
@@ -756,16 +767,13 @@ internal sealed partial class GeometryServiceHandler(
             ResultBudget = GeometryServiceResultBudget.Create(context, geomInput.Geometries)
         };
 
-        var spatialContext = await ResolveMeasurementSpatialContextAsync(
-            context.RequestServices,
-            parameters.SR,
-            ct).ConfigureAwait(false);
-
         GeometryServiceLog.RequestParsed(_logger, "densify", parameters.GeometryJsonStrings.Length, parameters.GeometryType);
         return await ExecuteDensifyAsync(parameters, spatialContext, request.Scope, ct).ConfigureAwait(false);
     }
 
-    private (double MaxSegmentLengthNative, bool Geodesic, IResult? Error) ParseDensifySegmentLength(GeometryOperationRequest request)
+    private (double MaxSegmentLengthNative, bool Geodesic, IResult? Error) ParseDensifySegmentLength(
+        GeometryOperationRequest request,
+        MeasurementSpatialContext spatialContext)
     {
         var values = request.Values;
         var (maxSegmentLength, segmentError) = ParseRequiredPositiveDouble(
@@ -778,8 +786,8 @@ internal sealed partial class GeometryServiceHandler(
         }
 
         // GSR densify spec: when geodesic=true, maxSegmentLength is expressed in
-        // lengthUnit (meters when omitted) rather than SR units; when geodesic=false
-        // (or omitted) maxSegmentLength is in SR units and lengthUnit is ignored.
+        // lengthUnit, which defaults to the unit of a projected SR and to meters on a geographic
+        // one; when geodesic=false (or omitted) it is in SR units and lengthUnit is ignored.
         // geodesic=true: maxSegmentLength is a ground length. Vertices are inserted
         // along the spheroid. geodesic=false keeps planar densify in SR units.
         var geodesicDensify = GeometryServiceRequestParser.ParseBool(GeometryServiceRequestParser.GetValue(values, "geodesic"));
@@ -787,7 +795,7 @@ internal sealed partial class GeometryServiceHandler(
         if (geodesicDensify)
         {
             var lengthUnit = GeometryServiceRequestParser.GetValue(values, "lengthUnit");
-            maxSegmentLengthNative = maxSegmentLength * GeometryServiceRequestParser.GetUnitMultiplier(lengthUnit);
+            maxSegmentLengthNative = maxSegmentLength * GroundLengthUnitMeters(lengthUnit, spatialContext);
             if (!double.IsFinite(maxSegmentLengthNative) || maxSegmentLengthNative <= 0)
             {
                 GeometryServiceLog.InvalidGeometryInput(_logger, "densify", "maxSegmentLength overflows after unit conversion.");
@@ -1041,7 +1049,6 @@ internal sealed partial class GeometryServiceHandler(
             OffsetDistance = offsetInput.Conversion.Value,
             OffsetUnit = offsetInput.OffsetUnit,
             OffsetHow = GeometryServiceRequestParser.GetValue(values, "offsetHow"),
-            BevelRatio = offsetInput.BevelRatio,
             MetricConversion = offsetInput.Conversion,
             ResultBudget = GeometryServiceResultBudget.Create(context, geomInput.Geometries),
             OverlayBudget = GeometryServiceOverlayBudget.Create(context)
@@ -1056,7 +1063,6 @@ internal sealed partial class GeometryServiceHandler(
     {
         public LocalMetricConversion Conversion { get; init; }
         public string? OffsetUnit { get; init; }
-        public double BevelRatio { get; init; }
         public IResult? Error { get; init; }
     }
 
@@ -1094,19 +1100,8 @@ internal sealed partial class GeometryServiceHandler(
             }
         }
 
-        return new OffsetInput { Conversion = conversion, OffsetUnit = offsetUnit, BevelRatio = ParseBevelRatio(values) };
+        return new OffsetInput { Conversion = conversion, OffsetUnit = offsetUnit };
     }
-
-    private static double ParseBevelRatio(IReadOnlyDictionary<string, StringValues> values)
-        => double.TryParse(
-                GeometryServiceRequestParser.GetValue(values, "bevelRatio")?.Trim(),
-                System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture,
-                out var bevelRatio)
-            && double.IsFinite(bevelRatio)
-            && bevelRatio > 0
-                ? bevelRatio
-                : DefaultBevelRatio;
 
     public Task<IResult> HandleAutoCompleteAsync(HttpContext context, CancellationToken ct)
         => ExecuteOperationAsync(new GeometryOperationSpec(context, "autoComplete", ExecuteAutoCompleteRequestAsync), ct);
@@ -1733,20 +1728,7 @@ internal sealed partial class GeometryServiceHandler(
 
         if (target is ILineal)
         {
-            // Node the target line against the cutter (union introduces vertices at every
-            // crossing) then line-merge: each maximal run between crossing points becomes a
-            // separate piece. This splits the target wherever the cutter crosses it.
-            var noded = target.Union(cutter);
-            var merger = new NetTopologySuite.Operation.Linemerge.LineMerger();
-            merger.Add(noded);
-            var merged = merger.GetMergedLineStrings().Cast<Geometry>().ToArray();
-
-            // Keep only pieces that belong to the original target (drop the cutter's own runs).
-            var targetArea = PreparedGeometryFactory.Prepare(target.Buffer(target.Length * 1e-9 + 1e-12));
-            var pieces = merged
-                .Where(targetArea.Contains)
-                .ToArray();
-            return pieces.Length > 1 ? pieces : Array.Empty<Geometry>();
+            return LineCutter.Cut(target, cutter);
         }
 
         return Array.Empty<Geometry>();
@@ -1754,8 +1736,8 @@ internal sealed partial class GeometryServiceHandler(
 
     private IResult ExecuteTrimExtend(TrimExtendParameters parameters, HonuaTelemetryScope scope)
     {
-        // parameters.ExtendHow is parsed but intentionally not honored here: trimExtend
-        // applies the default trim/extend behavior regardless of the extendHow bit flags.
+        // Of the extendHow flags, only the two that keep an end from being extended apply.
+        var extendableEnds = ParseExtendableEnds(parameters.ExtendHow);
         var trimLine = ReadGeometry(parameters.TrimExtendToJson);
         var writer = new WKBWriter();
 
@@ -1768,7 +1750,7 @@ internal sealed partial class GeometryServiceHandler(
         }
 
         var results = parameters.PolylineJsonStrings
-            .Select(polylineJson => parameters.ResultBudget.Add(writer.Write(TrimOrExtend(ReadChecked(polylineJson), trimLine))))
+            .Select(polylineJson => parameters.ResultBudget.Add(writer.Write(TrimOrExtend(ReadChecked(polylineJson), trimLine, extendableEnds))))
             .ToList();
 
         var response = ConvertToResponse(results, parameters.SR, "esriGeometryPolyline");
@@ -1777,11 +1759,21 @@ internal sealed partial class GeometryServiceHandler(
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceResponse, contentType: "application/json");
     }
 
-    // Trims a polyline at its intersection with the trim line, or extends the terminal
-    // segment of each path to reach the trim line when they do not currently intersect.
+    private static PathEnds ParseExtendableEnds(string? extendHow)
+    {
+        const int NoExtendAtFrom = 8;
+        const int NoExtendAtTo = 16;
+        _ = int.TryParse(extendHow, System.Globalization.CultureInfo.InvariantCulture, out var flags);
+        return ((flags & NoExtendAtFrom) == 0 ? PathEnds.From : PathEnds.None)
+            | ((flags & NoExtendAtTo) == 0 ? PathEnds.To : PathEnds.None);
+    }
+
+    // Trims a polyline at its intersection with the trim line, or extends both ends of each
+    // path to reach the trim line when they do not currently intersect. A polyline that is
+    // neither trimmed nor extended comes back empty.
     // GSR keeps the part to the left of the oriented trim line. Each path is trimmed or
     // extended on its own so no segment joins the end of one path to the start of the next.
-    internal static Geometry TrimOrExtend(Geometry polyline, Geometry trimLine)
+    internal static Geometry TrimOrExtend(Geometry polyline, Geometry trimLine, PathEnds extendableEnds = PathEnds.Both)
     {
         if (polyline.Coordinates.Length < 2)
         {
@@ -1790,11 +1782,11 @@ internal sealed partial class GeometryServiceHandler(
 
         if (!polyline.Intersects(trimLine) || trimLine.Coordinates.Length < 2)
         {
-            return MapPaths(polyline, path => ExtendToTrimLine(path, trimLine, path.Factory, path.Coordinates));
+            var extended = MapPaths(polyline, path => PathExtender.Extend(path, trimLine, extendableEnds));
+            return extended.NumPoints > polyline.NumPoints ? extended : polyline.Factory.CreateLineString();
         }
 
-        var trimmed = MapPaths(polyline, path => TrimToLeftOfLine(trimLine, path.Factory, path.Coordinates));
-        return trimmed.IsEmpty ? polyline : trimmed;
+        return MapPaths(polyline, path => TrimToLeftOfLine(trimLine, path.Factory, path.Coordinates));
     }
 
     private static Geometry MapPaths(Geometry polyline, Func<Geometry, Geometry> mapPath)
@@ -1857,137 +1849,6 @@ internal sealed partial class GeometryServiceHandler(
         }
 
         return AssembleKeptPieces(kept, factory);
-    }
-
-    // Extend: project the final segment forward until it meets the trim line.
-    private static Geometry ExtendToTrimLine(
-        Geometry polyline,
-        Geometry trimLine,
-        GeometryFactory factory,
-        Coordinate[] coords)
-    {
-        var last = coords[^1];
-        var prev = coords[^2];
-        var dx = last.X - prev.X;
-        var dy = last.Y - prev.Y;
-
-        double ux;
-        double uy;
-        if (double.IsFinite(dx) && double.IsFinite(dy))
-        {
-            var scale = Math.Max(Math.Abs(dx), Math.Abs(dy));
-            if (NumericTolerance.IsEffectivelyZero(scale))
-            {
-                return polyline;
-            }
-
-            var sx = dx / scale;
-            var sy = dy / scale;
-            var norm = Math.Sqrt((sx * sx) + (sy * sy));
-            if (!double.IsFinite(norm) || NumericTolerance.IsEffectivelyZero(norm))
-            {
-                return polyline;
-            }
-
-            ux = sx / norm;
-            uy = sy / norm;
-        }
-        else
-        {
-            // Difference overflowed on extreme finite coordinates; scale endpoints by 0.5 before subtracting.
-            var hdx = (last.X * 0.5d) - (prev.X * 0.5d);
-            var hdy = (last.Y * 0.5d) - (prev.Y * 0.5d);
-            var scale = Math.Max(Math.Abs(hdx), Math.Abs(hdy));
-            if (!double.IsFinite(scale) || NumericTolerance.IsEffectivelyZero(scale))
-            {
-                return polyline;
-            }
-
-            var sx = hdx / scale;
-            var sy = hdy / scale;
-            var norm = Math.Sqrt((sx * sx) + (sy * sy));
-            if (!double.IsFinite(norm) || NumericTolerance.IsEffectivelyZero(norm))
-            {
-                return polyline;
-            }
-
-            ux = sx / norm;
-            uy = sy / norm;
-        }
-
-        var combined = new Envelope(polyline.EnvelopeInternal);
-        combined.ExpandToInclude(trimLine.EnvelopeInternal);
-        var reach = combined.Width + combined.Height;
-        if (double.IsFinite(reach) && reach > 0)
-        {
-            var farX = last.X + (ux * reach);
-            var farY = last.Y + (uy * reach);
-            if (double.IsFinite(farX) && double.IsFinite(farY))
-            {
-                var ray = factory.CreateLineString(new[] { last, new Coordinate(farX, farY) });
-                var hit = ray.Intersection(trimLine);
-                if (!hit.IsEmpty && hit.Coordinate is not null)
-                {
-                    var extended = new Coordinate[coords.Length + 1];
-                    Array.Copy(coords, extended, coords.Length);
-                    extended[^1] = hit.Coordinate;
-                    return factory.CreateLineString(extended);
-                }
-
-                return polyline;
-            }
-        }
-
-        // Analytical fallback when coordinate magnitudes are so large that building a far-point ray would overflow.
-        if (TryIntersectRayWithLineString(last, ux, uy, trimLine.Coordinates, out var hitCoord))
-        {
-            var extended = new Coordinate[coords.Length + 1];
-            Array.Copy(coords, extended, coords.Length);
-            extended[^1] = hitCoord;
-            return factory.CreateLineString(extended);
-        }
-
-        return polyline;
-    }
-
-    private static bool TryIntersectRayWithLineString(
-        Coordinate origin,
-        double ux,
-        double uy,
-        Coordinate[] trimCoords,
-        out Coordinate hit)
-    {
-        hit = null!;
-        var bestT = double.PositiveInfinity;
-        for (var i = 1; i < trimCoords.Length; i++)
-        {
-            var a = trimCoords[i - 1];
-            var b = trimCoords[i];
-            var sx = b.X - a.X;
-            var sy = b.Y - a.Y;
-            var denom = (ux * sy) - (uy * sx);
-            if (!double.IsFinite(denom) || NumericTolerance.IsEffectivelyZero(denom))
-            {
-                continue;
-            }
-
-            var qpx = a.X - origin.X;
-            var qpy = a.Y - origin.Y;
-            var t = ((qpx * sy) - (qpy * sx)) / denom;
-            var u = ((qpx * uy) - (qpy * ux)) / denom;
-            if (double.IsFinite(t) && double.IsFinite(u) && t >= 0 && u >= 0 && u <= 1 && t < bestT)
-            {
-                var hx = a.X + (u * sx);
-                var hy = a.Y + (u * sy);
-                if (double.IsFinite(hx) && double.IsFinite(hy))
-                {
-                    bestT = t;
-                    hit = new Coordinate(hx, hy);
-                }
-            }
-        }
-
-        return !double.IsPositiveInfinity(bestT);
     }
 
     private static List<Coordinate> CutPointsAlongSegment(LineString segment, Geometry trimLine)
@@ -2676,15 +2537,8 @@ internal sealed partial class GeometryServiceHandler(
             datumCatalog.TryGetDefault(parameters.InSR, parameters.OutSR, out var selection) &&
             selection.Wkid is { } wkid)
         {
-            transformations =
-            [
-                new GeometryServiceTransformation
-                {
-                    Wkid = wkid,
-                    LatestWkid = wkid,
-                    Name = selection.Name
-                }
-            ];
+            var transformation = new GeometryServiceTransformation { Wkid = wkid, LatestWkid = wkid, Name = selection.Name };
+            transformations = [selection.TransformForward ? transformation : Reversed(transformation)];
         }
 
         var response = new GeometryServiceFindTransformationsResponse
@@ -2699,6 +2553,22 @@ internal sealed partial class GeometryServiceHandler(
             contentType: "application/json");
     }
 
+    // A bare transformation is applied forward, so one applied in reverse is listed as a composite.
+    private static GeometryServiceTransformation Reversed(GeometryServiceTransformation transformation)
+        => new()
+        {
+            GeoTransforms =
+            [
+                new GeometryServiceTransformationStep
+                {
+                    Wkid = transformation.Wkid,
+                    LatestWkid = transformation.LatestWkid,
+                    Name = transformation.Name,
+                    TransformForward = false
+                }
+            ]
+        };
+
     private async Task<IResult> ExecuteDistanceAsync(
         DistanceParameters parameters,
         MeasurementSpatialContext spatialContext,
@@ -2708,31 +2578,56 @@ internal sealed partial class GeometryServiceHandler(
         var geometry1 = ReadGeometry(parameters.Geometry1Json);
         var geometry2 = ReadGeometry(parameters.Geometry2Json);
 
-        double distanceMeters;
-        if (parameters.Geodesic)
+        double distance;
+        if (parameters.CalculationType == MeasurementCalculationType.Planar)
         {
-            var writer = new WKBWriter();
-            distanceMeters = await _operationService.DistanceAsync(
-                writer.Write(geometry1),
-                writer.Write(geometry2),
-                parameters.SR,
-                ct).ConfigureAwait(false);
+            distance = ConvertPlanarLengthFromNativeUnits(geometry1.Distance(geometry2), spatialContext, parameters.DistanceUnit);
         }
         else
         {
-            distanceMeters = geometry1.Distance(geometry2) * spatialContext.MetersPerNativeUnit;
+            var (wkb1, wkb2) = parameters.CalculationType == MeasurementCalculationType.PreserveShape
+                ? SampleShapes((geometry1, geometry2), spatialContext, parameters.VertexBudget)
+                : (new WKBWriter().Write(geometry1), new WKBWriter().Write(geometry2));
+            var meters = await _operationService.DistanceAsync(wkb1, wkb2, parameters.SR, ct).ConfigureAwait(false);
+            distance = meters / GroundLengthUnitMeters(parameters.DistanceUnit, spatialContext);
         }
-
-        var distance = string.IsNullOrWhiteSpace(parameters.DistanceUnit)
-            ? (parameters.Geodesic
-                ? distanceMeters
-                : geometry1.Distance(geometry2))
-            : ConvertLengthFromMeters(distanceMeters, parameters.DistanceUnit);
 
         var response = new GeometryServiceDistanceResponse { Distance = distance };
         GeometryServiceLog.MeasurementOperationCompleted(_logger, "distance", 1);
         scope.SetSuccess(1);
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceDistanceResponse, contentType: "application/json");
+    }
+
+    // A ground distance compares each segment of one geometry with each segment of the other.
+    private static (byte[] First, byte[] Second) SampleShapes(
+        (Geometry First, Geometry Second) geometries,
+        MeasurementSpatialContext spatialContext,
+        GeometryServiceVertexBudget vertexBudget)
+    {
+        double SampledVertices(Geometry geometry)
+            => geometry.NumPoints
+                + EstimateDensifiedVertices(geometry.Length, ResolvePreserveShapeSpacingNative(geometry, spatialContext), 1d);
+
+        if (SampledVertices(geometries.First) * SampledVertices(geometries.Second) > MaxSampledDistancePairs)
+        {
+            throw new GeometryServiceLimitException(
+                "The geometries are too detailed for calculationType=preserveShape. Use calculationType=geodesic or send simpler geometries.");
+        }
+
+        return (
+            DensifyInRequestCrs(geometries.First, spatialContext, vertexBudget),
+            DensifyInRequestCrs(geometries.Second, spatialContext, vertexBudget));
+    }
+
+    // Without a unit a ground length is in the unit of a projected CRS, or in meters on a geographic one.
+    private static double GroundLengthUnitMeters(string? unit, MeasurementSpatialContext spatialContext)
+    {
+        if (!string.IsNullOrWhiteSpace(unit))
+        {
+            return GeometryServiceRequestParser.GetUnitMultiplier(unit);
+        }
+
+        return spatialContext.IsGeographic ? 1d : spatialContext.MetersPerNativeUnit;
     }
 
     private IResult ExecuteRelation(RelationParameters parameters, HonuaTelemetryScope scope, CancellationToken ct)
@@ -2964,9 +2859,9 @@ internal sealed partial class GeometryServiceHandler(
 
     private async Task<IResult> ExecuteBufferAsync(BufferParameters parameters, HonuaTelemetryScope scope, CancellationToken ct)
     {
-        // bufferSR cascade: buffer in bufferSR ?? outSR ?? inSR, then project to outSR ?? inSR
+        // Buffer in bufferSR ?? outSR ?? inSR, then project to outSR ?? bufferSR ?? inSR.
         var bufferSrid = parameters.BufferSR ?? parameters.OutSR ?? parameters.InSR;
-        var outputSrid = parameters.OutSR ?? parameters.InSR;
+        var outputSrid = parameters.OutSR ?? parameters.BufferSR ?? parameters.InSR;
         var bufferedGeometries = new List<byte[]>();
         var inputWkbs = parameters.GeometryJsonStrings.Select(_geometryConverter.ConvertGeoServicesJsonToWkb).ToArray();
 

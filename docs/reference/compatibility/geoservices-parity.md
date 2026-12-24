@@ -423,6 +423,8 @@ Geometry Service request budgets:
 - Shape-preserving measurement (`calculationType=preserveShape` on `lengths` and
   `areasAndLengths`) samples each geometry. Each geometry is checked against the same
   per-geometry vertex limit before it is sampled; a geometry over it returns a 400 error.
+  `distance` samples both geometries under the same limit, and also returns a 400 error
+  when their sampled vertex counts multiply to more than 10,000,000.
 - Every operation that returns geometries counts the result geometries it builds. One
   request may build twice the geometry text it sent, or an allowance if that is larger:
   `Limits:Edits:MaxPayloadSize` for a signed-in caller and a quarter of it for a caller
@@ -458,9 +460,19 @@ Known parameter-level caveats:
 - `findTransformations` returns the applicable default from the shared GeoServices REST datum
   transformation catalog when the pair has a WKID-backed entry. `extentOfInterest`
   ranking and vertical transformations remain unsupported.
+  A transformation the catalog holds for the opposite direction is listed as a composite:
+  `{"geoTransforms":[{"wkid":...,"transformForward":false}]}`.
 - `toGeoCoordinateString`/`fromGeoCoordinateString` support `MGRS` and `USNG`;
   `UTM`, `GARS`, `GEOREF`, `DD`, `DDM`, and `DMS` return a clear 400.
-- `trimExtend.extendHow` and `offset.simplifyResult` are accepted but not applied.
+- `distance` takes the same `calculationType` values as `lengths`; `geodesic` applies when it is omitted.
+- Without a unit, `densify` with `geodesic=true`, and `distance` measured on the spheroid, use the
+  unit of a projected `sr` and metres on a geographic one.
+- `buffer` answers in `outSR`, else `bufferSR`, else `inSR`.
+- `trimExtend` extends both ends of each path. Of the `extendHow` flags, only 8 (keep the first
+  end) and 16 (keep the last end) are applied. A polyline that is neither trimmed nor
+  extended comes back empty.
+- `offset` draws mitred corners up to 10 times the distance and does not use `bevelRatio`;
+  `offset.simplifyResult` is accepted but not applied.
 - `project` honors the GeoServices REST `transformation`/`transformForward` controls for
   WKID-backed transformations in the shared catalog; custom WKT and multi-step
   composite transformations remain unsupported.
