@@ -99,9 +99,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
                 WHERE a.attrelid = pg_catalog.to_regclass({tableName}) AND a.attname = {columnName}
                   AND c.relkind IN ('r', 'p') AND NOT a.attisdropped
-                  AND a.atttypid = 'geometry'::regtype
+                  AND a.atttypid IN ('geometry'::regtype, 'geography'::regtype)
                   AND (a.atttypmod < 0
-                       OR pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(](Multi)?Point(,[0-9]+)?[)]$'))
+                       OR pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geo(metry|graphy)[(](Multi)?PointZ?M?(,[0-9]+)?[)]$'))
             THEN (SELECT count(*) FROM (SELECT 1 FROM {BuildFeatureSource(spec.EffectiveQuery, sql)}
             """);
         AppendTileSpatialFilter(sql, spec, expressions);
@@ -175,7 +175,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attname = {columnName} AND NOT a.attisdropped
             WHERE c.oid = pg_catalog.to_regclass({tableName}) AND c.relkind IN ('r', 'p') AND c.reltuples > 0
               AND a.atttypid = 'geometry'::regtype
-              AND pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(](Multi)?Point(,[0-9]+)?[)]$'
+              AND pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(](Multi)?PointZ?M?(,[0-9]+)?[)]$'
               AND EXISTS (SELECT 1 FROM pg_catalog.pg_stats s
                           WHERE s.schemaname = n.nspname AND s.tablename = c.relname AND s.attname = a.attname)
             """);
@@ -408,7 +408,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         (TileBuildSpec Spec, TileGeometryExpressions Geom, TileSelectParameters Select) tile,
         (string CellX, string CellY) grid)
     {
-        if (tile.Geom.FilterGeometry == tile.Geom.Geometry)
+        // The nearest-point probe of each cell needs an index on the planar geometry.
+        if (tile.Geom.FilterGeometry == tile.Geom.Geometry && !_resource.HasGeodesicGeometry())
         {
             AppendPointSampleTileSql(sql, tile);
             return;
@@ -474,12 +475,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             """);
     }
 
+    // The tile carries the key as its own objectid column, and a feature holds each key once.
+    private string? BuildTileAttributesExpression(FeatureQuery query, SqlBuilder sql)
+    {
+        var fields = GetStatementAttributeFields(sql, query)
+            .Where(field => !field.Name.Equals("objectid", StringComparison.Ordinal))
+            .ToArray();
+        return query.ExcludeAttributes || fields.Length == 0
+            ? null
+            : BuildAttributesJsonbExpression(
+                fields, useMapping: true, sql.AddParameter,
+                query.Distinct || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn) ? _primaryKeyColumn : null);
+    }
+
     private void AppendBoundedTileSql(
         SqlBuilder sql,
         TileBuildSpec spec,
         (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
-        var attributes = tile.Geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
+        var attributes = tile.Geom.Step.OmitAttributes ? null : BuildTileAttributesExpression(spec.EffectiveQuery, sql);
         var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
         var geomSql = MvtTileBudget.EncodeGeometry(
             tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
@@ -508,7 +522,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         TileBuildSpec spec,
         (TileGeometryExpressions Geom, TileSelectParameters Select) tile)
     {
-        var attributes = tile.Geom.Step.OmitAttributes ? null : BuildAttributesJsonbExpression(spec.EffectiveQuery, sql);
+        var attributes = tile.Geom.Step.OmitAttributes ? null : BuildTileAttributesExpression(spec.EffectiveQuery, sql);
         var attrColumn = attributes is null ? string.Empty : $",\n                        {attributes} AS attributes";
         var geomSql = MvtTileBudget.EncodeGeometry(
             tile.Geom.GeometryForTile, tile.Geom.OriginalGeometryForTile,
