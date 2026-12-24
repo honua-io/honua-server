@@ -121,7 +121,7 @@ internal sealed class LayerValidationSourceDriftProbe(
                 .ConfigureAwait(false);
             if (!validation.IsValid || validation.Resource is null)
             {
-                return LayerSourceDriftCheck.NoDrift;
+                return LayerSourceDriftCheck.Inconclusive;
             }
 
             if (HasError(validation.Resource, LayerValidationService.ConnectionCheckCode))

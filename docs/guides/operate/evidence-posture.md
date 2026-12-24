@@ -53,6 +53,10 @@ Durable proposal evidence stores bounded `evidence:<sourceId>:<observedAt>:<comp
 
 `evidencePosture` is additive and nullable. Existing clients that do not read it are unaffected, and every legacy top-level field (`generatedAt`, `detectedAt`, `partialResult`, `sourceErrors`, `available`, `hasMore`, `nextCursor`, `clusterReplicaCount`) keeps its previous meaning and remains truthful during the transition.
 
+## Timeline reads that stop early
+
+A timeline read that stops at its scan limit before it has checked every stored event, or that cannot read the progress of a job, is also `partial`: `partialResult` is `true` and `sourceErrors` names the source and the reason.
+
 ## Release events in the timeline
 
 Release events in `honua_operate_events` are kept in the memory of the server process that answers, so they start empty after a restart and never cover other replicas. A timeline read that could include them is therefore `partial`, with a `release` entry in `sourceErrors`. Request only the other event kinds for a read that release coverage does not limit, and read the deploy operations for release history.

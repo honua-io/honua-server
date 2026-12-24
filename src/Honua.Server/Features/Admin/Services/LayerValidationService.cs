@@ -105,6 +105,13 @@ internal sealed class LayerValidationService(
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
         }
 
+        // A relation that was just found has columns, so an empty list means that reading them failed.
+        if (table.Columns.Count == 0)
+        {
+            checks.Add(Error(TableDiscoveryCheckCode, "Columns of the mapped storage table could not be read.", storageMapping.QualifiedName));
+            return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
+        }
+
         checks.Add(Pass(
             "storage-table",
             $"Mapped storage table '{table.Schema}.{table.Table}' is discoverable."));

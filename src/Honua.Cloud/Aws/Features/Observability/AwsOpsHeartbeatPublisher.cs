@@ -62,12 +62,15 @@ internal sealed class AwsOpsHeartbeatPublisher(
         OpsHeartbeatHealthMetrics metrics,
         MetricEnvelope envelope)
     {
-        if (metrics.ReadinessHealthy)
+        if (metrics.ReadinessHealthy is { } readinessHealthy)
         {
-            datums.Add(CreateHeartbeatDatum(envelope.Dimensions, envelope.Timestamp));
-        }
+            if (readinessHealthy)
+            {
+                datums.Add(CreateHeartbeatDatum(envelope.Dimensions, envelope.Timestamp));
+            }
 
-        datums.Add(BuildCountDatum("ReadinessHealthy", metrics.ReadinessHealthy ? 1 : 0, envelope));
+            datums.Add(BuildCountDatum("ReadinessHealthy", readinessHealthy ? 1 : 0, envelope));
+        }
 
         if (metrics.MigrationFailed is { } migrationFailed)
         {
@@ -120,12 +123,14 @@ internal sealed class AwsOpsHeartbeatPublisher(
 
     private readonly record struct MetricEnvelope(List<Dimension> Dimensions, DateTime Timestamp);
 
-    private Task<PutMetricDataResponse> SendAsync(List<MetricDatum> metricData, CancellationToken cancellationToken)
-        => client.PutMetricDataAsync(new PutMetricDataRequest
-        {
-            Namespace = MetricNamespace,
-            MetricData = metricData,
-        }, cancellationToken);
+    private Task SendAsync(List<MetricDatum> metricData, CancellationToken cancellationToken)
+        => metricData.Count == 0
+            ? Task.CompletedTask
+            : client.PutMetricDataAsync(new PutMetricDataRequest
+            {
+                Namespace = MetricNamespace,
+                MetricData = metricData,
+            }, cancellationToken);
 
     private static List<Dimension> BuildDimensions(string stackName)
         => [new Dimension { Name = "StackName", Value = stackName }];
