@@ -29,10 +29,12 @@ You'll wire up health probes, Prometheus metrics, OpenTelemetry export, and the 
 
 ## Readiness probe contract
 
-Use `GET /healthz/ready` for load-balancer target-group health checks, deployment
-gating, and post-rollout synthetic probes. Keep container restart checks on
-`GET /healthz/live`, which returns `200 Healthy` without touching dependencies so a
-transient outage does not trigger cascading restarts.
+Use `GET /healthz/ready` for deployment gating, monitoring, and post-rollout synthetic
+probes. Point every check that can replace or restart an instance at
+`GET /healthz/live`, which returns `200 Healthy` without touching dependencies. That
+includes container health checks and, on ECS, the load balancer's target group: ECS
+replaces a task that fails its target-group check. With `/healthz/ready` there, a
+database outage makes ECS replace healthy tasks over and over.
 
 - **Method and access:** `GET` only (`405 Method Not Allowed` with `Allow: GET` for
   `POST`, `PUT`, `DELETE`, and `PATCH`). Anonymous and tenant-independent.
@@ -55,11 +57,13 @@ transient outage does not trigger cascading restarts.
   - Local checks (drain state, startup/migration state, alert heartbeats,
     feature-change event storage, and output-store attestation) run live on every
     request.
-- **Target-group and synthetic-probe settings:** Configure load-balancer health
-  checks for HTTP `200` on `/healthz/ready` with a timeout of `5 s`–`10 s` and an
+- **Target-group and synthetic-probe settings:** Configure ECS target-group health
+  checks for HTTP `200` on `/healthz/live` with a timeout of `5 s`–`10 s` and an
   interval of `15 s`–`30 s` (and `>= 2` consecutive failures to mark unhealthy).
-  Post-rollout synthetic probes should require HTTP `200` with body `Ready` and
-  record `X-Honua-Readiness-Reason` on non-`200` responses.
+  Use `/healthz/ready` in a load balancer only where a failed check takes the
+  instance out of rotation without replacing it. Post-rollout synthetic probes
+  should require HTTP `200` with body `Ready` and record
+  `X-Honua-Readiness-Reason` on non-`200` responses.
 
 | `X-Honua-Readiness-Reason` | Meaning |
 | --- | --- |

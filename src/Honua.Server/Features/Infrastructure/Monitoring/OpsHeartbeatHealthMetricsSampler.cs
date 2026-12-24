@@ -28,6 +28,10 @@ internal sealed partial class OpsHeartbeatHealthMetricsSampler(
     public Task<OpsHeartbeatHealthMetrics> SampleNotReadyAsync(CancellationToken cancellationToken)
         => SampleAsync(OpsReadinessStatus.NotReady, cancellationToken);
 
+    // What another task cannot report on behalf of this one.
+    public OpsHeartbeatHealthMetrics SampleThisTaskOnly()
+        => new() { MigrationFailed = services.GetService<MigrationState>() is { IsFailed: true } ? true : null };
+
     private async Task<OpsHeartbeatHealthMetrics> SampleAsync(
         OpsReadinessStatus readiness,
         CancellationToken cancellationToken)

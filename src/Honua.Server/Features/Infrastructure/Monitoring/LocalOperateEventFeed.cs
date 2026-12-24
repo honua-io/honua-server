@@ -22,6 +22,9 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
     internal const int MaxPageSize = 200;
     internal const string ReleaseCoverage =
         "release events cover only this server process since it started; read the deploy operations for release history";
+    internal const string UnreadPages =
+        "the read stopped before it had checked every stored event; narrow the filters or the time range";
+    internal const string UnreadableProgress = "the progress of some jobs could not be read";
     private const int MaxSourceScanPages = 4;
     private const int DurableJobScanPageSize = 50;
     private static readonly ExecutionJobStatus[] NoticeExecutionJobStatuses =
@@ -78,73 +81,76 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
         // Each upstream source is read with the same bounded page size, so a source that fills its
         // bound may be hiding older matches even before the post-merge trim discards anything.
         var sourceTruncated = false;
-        void Collect(IReadOnlyList<OperateEvent> items)
+        void ReportGap(OperateEventKind kind, string reason)
         {
-            sourceTruncated |= items.Count >= pageSize;
-            collected.AddRange(items);
+            partial = true;
+            sourceErrors ??= new();
+            sourceErrors[kind] = reason;
+        }
+
+        void Collect(OperateEventKind kind, SourceRead read)
+        {
+            sourceTruncated |= read.HasUnreadPages || read.Items.Count >= pageSize;
+            collected.AddRange(read.Items);
+            if (read.DescribeGap() is { } gap)
+            {
+                ReportGap(kind, gap);
+            }
         }
 
         var alertTask = Wanted(OperateEventKind.Alert) && _alertQuery is not null
             ? LoadAlertsAsync(filter, pageSize, cancellationToken)
-            : Task.FromResult<IReadOnlyList<OperateEvent>>(Array.Empty<OperateEvent>());
+            : Task.FromResult(SourceRead.Empty);
 
         var auditTask = Wanted(OperateEventKind.Audit) && _auditReader is not null
             ? LoadAuditAsync(filter, pageSize, cancellationToken)
-            : Task.FromResult<IReadOnlyList<OperateEvent>>(Array.Empty<OperateEvent>());
+            : Task.FromResult(SourceRead.Empty);
 
         var jobTask = Wanted(OperateEventKind.Job) && (_progressStore is not null || _jobStore is not null)
             ? LoadJobsAsync(filter, pageSize, cancellationToken)
-            : Task.FromResult<IReadOnlyList<OperateEvent>>(Array.Empty<OperateEvent>());
+            : Task.FromResult(SourceRead.Empty);
 
         var releaseTask = Wanted(OperateEventKind.Release) && _releaseTimeline is not null && ReleaseSourceCanMatch(filter)
             ? LoadReleasesAsync(filter, pageSize)
-            : Task.FromResult<IReadOnlyList<OperateEvent>>(Array.Empty<OperateEvent>());
+            : Task.FromResult(SourceRead.Empty);
 
         try
         {
-            Collect(await alertTask.ConfigureAwait(false));
+            Collect(OperateEventKind.Alert, await alertTask.ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            partial = true;
-            sourceErrors ??= new();
-            sourceErrors[OperateEventKind.Alert] = "alert source unavailable";
+            ReportGap(OperateEventKind.Alert, "alert source unavailable");
             ObservabilityFeedLog.AlertSourceFailed(_logger, ex);
         }
 
         try
         {
-            Collect(await auditTask.ConfigureAwait(false));
+            Collect(OperateEventKind.Audit, await auditTask.ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            partial = true;
-            sourceErrors ??= new();
-            sourceErrors[OperateEventKind.Audit] = "audit source unavailable";
+            ReportGap(OperateEventKind.Audit, "audit source unavailable");
             ObservabilityFeedLog.AuditSourceFailed(_logger, ex);
         }
 
         try
         {
-            Collect(await jobTask.ConfigureAwait(false));
+            Collect(OperateEventKind.Job, await jobTask.ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            partial = true;
-            sourceErrors ??= new();
-            sourceErrors[OperateEventKind.Job] = "job source unavailable";
+            ReportGap(OperateEventKind.Job, "job source unavailable");
             ObservabilityFeedLog.JobSourceFailed(_logger, ex);
         }
 
         try
         {
-            Collect(await releaseTask.ConfigureAwait(false));
+            Collect(OperateEventKind.Release, await releaseTask.ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            partial = true;
-            sourceErrors ??= new();
-            sourceErrors[OperateEventKind.Release] = "release source unavailable";
+            ReportGap(OperateEventKind.Release, "release source unavailable");
             ObservabilityFeedLog.ReleaseSourceFailed(_logger, ex);
         }
 
@@ -160,9 +166,7 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
 
         if (requestedKinds?.Contains(OperateEventKind.Incident) == true)
         {
-            partial = true;
-            sourceErrors ??= new();
-            sourceErrors[OperateEventKind.Incident] = "incident events are not in this timeline; read the incident context";
+            ReportGap(OperateEventKind.Incident, "incident events are not in this timeline; read the incident context");
         }
 
         collected.RemoveAll(item => !MatchesFilter(filter, item, matchResourceRef: false));
@@ -179,7 +183,7 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
         };
     }
 
-    private async Task<IReadOnlyList<OperateEvent>> LoadAlertsAsync(
+    private async Task<SourceRead> LoadAlertsAsync(
         OperateEventFilter filter,
         int pageSize,
         CancellationToken cancellationToken)
@@ -188,24 +192,24 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
 
         if (!AlertSourceCanMatch(filter))
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
         if (!string.IsNullOrWhiteSpace(filter.ResourceRef))
         {
             if (!TryParseAlertResourceRef(filter.ResourceRef, out var eventId))
             {
-                return Array.Empty<OperateEvent>();
+                return SourceRead.Empty;
             }
 
             var item = await _alertQuery!.GetAsync(eventId, cancellationToken).ConfigureAwait(false);
             if (item is null)
             {
-                return Array.Empty<OperateEvent>();
+                return SourceRead.Empty;
             }
 
             var value = MapAlertEvent(item);
-            return MatchesFilter(filter, value) ? new[] { value } : Array.Empty<OperateEvent>();
+            return MatchesFilter(filter, value) ? new SourceRead([value]) : SourceRead.Empty;
         }
 
         var alertFilter = new AlertEventFilter
@@ -218,36 +222,14 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             PageSize = pageSize
         };
 
-        var results = new List<OperateEvent>(pageSize);
-        string? cursor = null;
-        for (var scanPage = 0; scanPage < MaxSourceScanPages && results.Count < pageSize; scanPage++)
+        return await ScanPagesAsync(pageSize, async cursor =>
         {
             var page = await _alertQuery!.ListAsync(alertFilter with { Cursor = cursor }, cancellationToken).ConfigureAwait(false);
-            var itemIndex = 0;
-            while (itemIndex < page.Items.Count && results.Count < pageSize)
-            {
-                var value = MapAlertEvent(page.Items[itemIndex]);
-                if (MatchesFilter(filter, value))
-                {
-                    results.Add(value);
-                }
-
-                itemIndex++;
-            }
-
-            if (string.IsNullOrEmpty(page.NextCursor) ||
-                string.Equals(page.NextCursor, cursor, StringComparison.Ordinal))
-            {
-                break;
-            }
-
-            cursor = page.NextCursor;
-        }
-
-        return results;
+            return new(page.Items.Select(MapAlertEvent).Where(value => MatchesFilter(filter, value)).ToArray(), page.NextCursor);
+        }).ConfigureAwait(false);
     }
 
-    private async Task<IReadOnlyList<OperateEvent>> LoadAuditAsync(
+    private async Task<SourceRead> LoadAuditAsync(
         OperateEventFilter filter,
         int pageSize,
         CancellationToken cancellationToken)
@@ -256,19 +238,19 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
 
         if (!AuditSourceCanMatch(filter))
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
         var outcomes = ToAuditOutcomes(filter.MinimumSeverity);
         if (outcomes is { Length: 0 })
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
         var resourceFilter = ParseAuditResourceRef(filter.ResourceRef);
         if (!string.IsNullOrWhiteSpace(filter.ResourceRef) && resourceFilter is null)
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
         var auditFilter = new AuditLogFilter
@@ -283,26 +265,30 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             PageSize = pageSize
         };
 
-        var results = new List<OperateEvent>(pageSize);
-        string? cursor = null;
-        for (var scanPage = 0; scanPage < MaxSourceScanPages && results.Count < pageSize; scanPage++)
+        return await ScanPagesAsync(pageSize, async cursor =>
         {
             var page = await _auditReader!.ListAsync(auditFilter with { Cursor = cursor }, cancellationToken).ConfigureAwait(false);
-            var itemIndex = 0;
-            while (itemIndex < page.Items.Count && results.Count < pageSize)
-            {
-                var value = MapAuditRecord(page.Items[itemIndex]);
-                if (MatchesFilter(filter, value, matchResourceRef: false) &&
-                    MatchesAuditResourceFilter(resourceFilter, value.ResourceRef))
-                {
-                    results.Add(value);
-                }
+            var matches = page.Items.Select(MapAuditRecord)
+                .Where(value => MatchesFilter(filter, value, matchResourceRef: false)
+                    && MatchesAuditResourceFilter(resourceFilter, value.ResourceRef));
+            return new(matches.ToArray(), page.NextCursor);
+        }).ConfigureAwait(false);
+    }
 
-                itemIndex++;
+    private static async Task<SourceRead> ScanPagesAsync(int pageSize, Func<string?, Task<SourcePage>> readPageAsync)
+    {
+        var results = new List<OperateEvent>(pageSize);
+        string? cursor = null;
+        for (var scanPage = 0; scanPage < MaxSourceScanPages; scanPage++)
+        {
+            var page = await readPageAsync(cursor).ConfigureAwait(false);
+            results.AddRange(page.Matches.Take(pageSize - results.Count));
+            if (results.Count == pageSize || string.IsNullOrEmpty(page.NextCursor))
+            {
+                return new(results);
             }
 
-            if (string.IsNullOrEmpty(page.NextCursor) ||
-                string.Equals(page.NextCursor, cursor, StringComparison.Ordinal))
+            if (string.Equals(page.NextCursor, cursor, StringComparison.Ordinal))
             {
                 break;
             }
@@ -310,7 +296,7 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             cursor = page.NextCursor;
         }
 
-        return results;
+        return new(results) { HasUnreadPages = true };
     }
 
     private static bool MatchesAuditResourceFilter(
@@ -334,7 +320,7 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             (resourceRef?.StartsWith(filter.ResourceType + "/", StringComparison.Ordinal) ?? false);
     }
 
-    private async Task<IReadOnlyList<OperateEvent>> LoadJobsAsync(
+    private async Task<SourceRead> LoadJobsAsync(
         OperateEventFilter filter,
         int pageSize,
         CancellationToken cancellationToken)
@@ -348,34 +334,26 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
         var seenOperationIds = new HashSet<string>(StringComparer.Ordinal);
         var seenEventIds = new HashSet<string>(StringComparer.Ordinal);
 
-        if (_jobStore is not null)
-        {
-            AddUniqueJobEvents(
-                results,
-                await LoadDurableJobsAsync(filter, pageSize, cancellationToken).ConfigureAwait(false),
-                seenOperationIds,
-                seenEventIds);
-        }
+        var durable = _jobStore is null
+            ? SourceRead.Empty
+            : await LoadDurableJobsAsync(filter, pageSize, cancellationToken).ConfigureAwait(false);
+        AddUniqueJobEvents(results, durable.Items, seenOperationIds, seenEventIds);
 
-        if (_progressStore is not null)
-        {
-            AddUniqueJobEvents(
-                results,
-                await LoadProgressJobsAsync(filter, pageSize, cancellationToken).ConfigureAwait(false),
-                seenOperationIds,
-                seenEventIds);
-        }
+        var progress = _progressStore is null
+            ? SourceRead.Empty
+            : await LoadProgressJobsAsync(filter, pageSize, cancellationToken).ConfigureAwait(false);
+        AddUniqueJobEvents(results, progress.Items, seenOperationIds, seenEventIds);
 
-        results.Sort(static (left, right) => right.OccurredAt.CompareTo(left.OccurredAt));
-        if (results.Count <= pageSize)
-        {
-            return results;
-        }
-
-        return results.GetRange(0, pageSize);
+        return progress with { Items = NewestFirst(results, pageSize), HasUnreadPages = durable.HasUnreadPages };
     }
 
-    private Task<IReadOnlyList<OperateEvent>> LoadReleasesAsync(OperateEventFilter filter, int pageSize)
+    private static List<OperateEvent> NewestFirst(List<OperateEvent> events, int pageSize)
+    {
+        events.Sort(static (left, right) => right.OccurredAt.CompareTo(left.OccurredAt));
+        return events.Count <= pageSize ? events : events.GetRange(0, pageSize);
+    }
+
+    private Task<SourceRead> LoadReleasesAsync(OperateEventFilter filter, int pageSize)
     {
         Debug.Assert(_releaseTimeline is not null);
 
@@ -394,10 +372,10 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             }
         }
 
-        return Task.FromResult<IReadOnlyList<OperateEvent>>(results);
+        return Task.FromResult(new SourceRead(results));
     }
 
-    private async Task<IReadOnlyList<OperateEvent>> LoadProgressJobsAsync(
+    private async Task<SourceRead> LoadProgressJobsAsync(
         OperateEventFilter filter,
         int pageSize,
         CancellationToken cancellationToken)
@@ -406,24 +384,25 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
 
         if (!ProgressJobSourceCanMatch(filter))
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
         if (!string.IsNullOrWhiteSpace(filter.ResourceRef))
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
         var ids = await _progressStore!.GetActiveOperationIdsAsync(operationType: null, cancellationToken).ConfigureAwait(false);
         if (ids.Count == 0)
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
         // GetActiveOperationIdsAsync returns IDs in undefined order; we must
         // load and order everything before truncating so the newest jobs are
         // not silently dropped when ids.Count > pageSize.
         var mapped = new List<OperateEvent>(ids.Count);
+        var hasUnreadableProgress = false;
         foreach (var id in ids)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -435,6 +414,7 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ObservabilityFeedLog.ProgressFetchFailed(_logger, id, ex);
+                hasUnreadableProgress = true;
                 continue;
             }
 
@@ -452,16 +432,10 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             mapped.Add(value);
         }
 
-        mapped.Sort(static (left, right) => right.OccurredAt.CompareTo(left.OccurredAt));
-        if (mapped.Count <= pageSize)
-        {
-            return mapped;
-        }
-
-        return mapped.GetRange(0, pageSize);
+        return new(NewestFirst(mapped, pageSize)) { HasUnreadableProgress = hasUnreadableProgress };
     }
 
-    private async Task<IReadOnlyList<OperateEvent>> LoadSingleJobAsync(
+    private async Task<SourceRead> LoadSingleJobAsync(
         OperateEventFilter filter,
         string operationId,
         CancellationToken cancellationToken)
@@ -472,16 +446,16 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
             if (job is not null)
             {
                 var durable = MapExecutionJob(job);
-                return MatchesDurableJobFilter(filter, job, durable) ? new[] { durable } : Array.Empty<OperateEvent>();
+                return MatchesDurableJobFilter(filter, job, durable) ? new SourceRead([durable]) : SourceRead.Empty;
             }
         }
 
         return _progressStore is null
-            ? Array.Empty<OperateEvent>()
+            ? SourceRead.Empty
             : await LoadSingleProgressJobAsync(filter, operationId, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<IReadOnlyList<OperateEvent>> LoadSingleProgressJobAsync(
+    private async Task<SourceRead> LoadSingleProgressJobAsync(
         OperateEventFilter filter,
         string operationId,
         CancellationToken cancellationToken)
@@ -496,24 +470,24 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             ObservabilityFeedLog.ProgressFetchFailed(_logger, operationId, ex);
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty with { HasUnreadableProgress = true };
         }
 
         if (progress is null)
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
         var value = MapProgress(progress);
         if (!MatchesFilter(filter, value))
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
-        return new[] { value };
+        return new([value]);
     }
 
-    private async Task<IReadOnlyList<OperateEvent>> LoadDurableJobsAsync(
+    private async Task<SourceRead> LoadDurableJobsAsync(
         OperateEventFilter filter,
         int pageSize,
         CancellationToken cancellationToken)
@@ -522,14 +496,12 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
 
         if (!DurableJobSourceCanMatch(filter))
         {
-            return Array.Empty<OperateEvent>();
+            return SourceRead.Empty;
         }
 
-        var results = new List<OperateEvent>(pageSize);
         var scanLimit = Math.Min(MaxPageSize, Math.Max(pageSize, DurableJobScanPageSize));
         var statuses = ToExecutionJobStatuses(filter.MinimumSeverity);
-        string? cursor = null;
-        for (var scanPage = 0; scanPage < MaxSourceScanPages && results.Count < pageSize; scanPage++)
+        return await ScanPagesAsync(pageSize, async cursor =>
         {
             var page = await _jobStore.QueryAsync(
                     new ExecutionJobQuery
@@ -550,32 +522,12 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
                     },
                     cancellationToken)
                 .ConfigureAwait(false);
-
-            foreach (var job in page.Items)
-            {
-                var value = MapExecutionJob(job);
-                if (!MatchesDurableJobFilter(filter, job, value))
-                {
-                    continue;
-                }
-
-                results.Add(value);
-                if (results.Count == pageSize)
-                {
-                    break;
-                }
-            }
-
-            if (string.IsNullOrEmpty(page.NextCursor) ||
-                string.Equals(page.NextCursor, cursor, StringComparison.Ordinal))
-            {
-                break;
-            }
-
-            cursor = page.NextCursor;
-        }
-
-        return results;
+            var matches = page.Items
+                .Select(job => (Job: job, Event: MapExecutionJob(job)))
+                .Where(item => MatchesDurableJobFilter(filter, item.Job, item.Event))
+                .Select(item => item.Event);
+            return new(matches.ToArray(), page.NextCursor);
+        }).ConfigureAwait(false);
     }
 
     private static bool MatchesFilter(OperateEventFilter filter, OperateEvent value, bool matchResourceRef = true)
@@ -948,6 +900,25 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+    }
+
+    private sealed record SourcePage(IReadOnlyList<OperateEvent> Matches, string? NextCursor);
+
+    private sealed record SourceRead(List<OperateEvent> Items)
+    {
+        public static SourceRead Empty { get; } = new([]);
+
+        public bool HasUnreadPages { get; init; }
+
+        public bool HasUnreadableProgress { get; init; }
+
+        public string? DescribeGap() => (HasUnreadPages, HasUnreadableProgress) switch
+        {
+            (true, true) => $"{UnreadPages}; {UnreadableProgress}",
+            (true, false) => UnreadPages,
+            (false, true) => UnreadableProgress,
+            _ => null,
+        };
     }
 
     private sealed record AuditResourceFilter(string ResourceType, string? ResourceId);

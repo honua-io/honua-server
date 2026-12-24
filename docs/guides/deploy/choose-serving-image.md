@@ -94,7 +94,8 @@ With a read-only root, that volume is the one writable path outside `/tmp/honua`
 requires a writable `TMPDIR` or an explicit writable diagnostic socket path.
 
 The image health check executes `/app/honua-healthcheck --ready` directly and
-requires no shell. ECS can use its load balancer's `/healthz/ready` probe.
+requires no shell. On ECS, point the load balancer's target group at `/healthz/live`; see the
+[readiness probe contract](monitoring.md#readiness-probe-contract).
 `scripts/ci/smoke-serving-formats.sh` starts the server with a read-only root,
 mounts only `/tmp/honua`, and imports fixture files through the upload API.
 
