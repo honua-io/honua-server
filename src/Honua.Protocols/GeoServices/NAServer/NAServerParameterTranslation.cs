@@ -807,6 +807,21 @@ internal static partial class NAServerParameterTranslation
         return builder.Append('}').ToString();
     }
 
+    private static Geometry AssemblePolygons(double[][][] rings, string parameterName, NAServerInputCaps caps)
+    {
+        try
+        {
+            return GeoServicesGeometryConverter.ConvertWithinBudget(
+                new GeoServicesGeometry { Rings = rings },
+                srid: null,
+                caps.BarrierConversion);
+        }
+        catch (ArgumentException)
+        {
+            throw new NAServerParameterException($"'{parameterName}' polygon geometry has no valid ring or is too complex.");
+        }
+    }
+
     // GeoServices rings carry shells and holes in one list, so they are assembled into polygons
     // first: a second outer ring is its own closed area, not a hole outside the first shell.
     private static string RingsToGeoJson(
@@ -821,19 +836,7 @@ internal static partial class NAServerParameterTranslation
         }
 
         var ringCoordinates = ReadCoordinateParts(rings, parameterName, caps, ref totalVertices);
-        Geometry polygonal;
-        try
-        {
-            polygonal = GeoServicesGeometryConverter.ConvertWithinBudget(
-                new GeoServicesGeometry { Rings = ringCoordinates },
-                srid: null,
-                caps.BarrierConversion);
-        }
-        catch (ArgumentException)
-        {
-            throw new NAServerParameterException($"'{parameterName}' polygon geometry has no valid ring.");
-        }
-
+        var polygonal = AssemblePolygons(ringCoordinates, parameterName, caps);
         var builder = new StringBuilder("{\"type\":\"MultiPolygon\",\"coordinates\":[");
         for (var index = 0; index < polygonal.NumGeometries; index++)
         {
