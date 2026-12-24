@@ -44,6 +44,9 @@ const sandbox = {
       if (start > 0) links.push(`<https://example.test/jobs?page=${params.page - 1}>; rel="prev"`);
       if (end < jobs.length) links.push(`<https://example.test/jobs?page=${params.page + 1}>; rel="next"`);
       return {data: {jobs: jobs.slice(start, end)}, headers: {link: links.join(', ')}};
+    }, async getWorkflowRunAttempt(params) {
+      const run = input.runs.find(candidate => candidate.id === params.run_id);
+      return {data: run.earlier_attempts[params.attempt_number - 1]};
     }, async listWorkflowRuns(params) {
       calls.push(['query', params]);
       return {data: {workflow_runs: params.event === 'schedule' ? input.scheduled : (input.runs || [result])}};
@@ -502,6 +505,17 @@ class RedTrunkAlarmTests(unittest.TestCase):
     def test_one_red_full_run_does_not_alarm(self):
         calls = self.run_alarm([full_run(2, 'failure', 300), full_run(1, 'success', 100)])
         self.assertFalse(any(kind in ('create', 'update', 'comment') for kind, _ in calls))
+
+    def test_a_red_full_run_that_is_run_again_keeps_the_open_issue(self):
+        issue = {'number': RED_ISSUE_NUMBER, 'title': 'Trunk CI is red'}
+        for latest in ({'status': 'in_progress', 'conclusion': None}, {'conclusion': 'cancelled'}):
+            with self.subTest(latest=latest):
+                red = full_run(3, 'failure', 600)
+                run_again = {**red, 'run_attempt': 2, 'earlier_attempts': [red], **latest}
+                calls = self.run_alarm([run_again, full_run(2, 'success', 300)], issues=[issue])
+                self.assertFalse(any(kind in ('update', 'comment') for kind, _ in calls), calls)
+                calls = self.run_alarm([run_again, full_run(2, 'failure', 300), full_run(1, 'success', 100)])
+                self.assertEqual(sum(kind == 'create' for kind, _ in calls), 1)
 
     def test_affected_and_cancelled_runs_neither_extend_nor_break_the_streak(self):
         calls = self.run_alarm([

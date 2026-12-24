@@ -97,6 +97,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/TelemetrySupport/ActivityCapture.cs" Link="Shared/ActivityCapture.cs" />
     <Compile Include="../Shared/SceneUnitSupport/CityGmlSceneFixtures.cs" Link="Shared/CityGmlSceneFixtures.cs" />
     <Compile Include="../Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs" Link="Shared/InMemoryCloudFileStorage.cs" />
     <Compile Include="../Shared/SceneUnitSupport/PointCloudSceneFixtures.cs" Link="Shared/PointCloudSceneFixtures.cs" />

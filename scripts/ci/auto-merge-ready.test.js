@@ -9,7 +9,7 @@ const stepScript = name => workflow.split(`- name: ${name}\n`)[1].split('       
 const bridge = fs.readFileSync('.github/workflows/pull-request-event-bridge.yml', 'utf8');
 const script = stepScript('Enable auto-merge for the live pull request');
 const subjectScript = stepScript('Resolve the pull request behind the bridge event');
-const trunkScript = stepScript('Read the newest completed full CI run on trunk');
+const trunkScript = stepScript('Read the newest full CI verdict on trunk');
 const ready = () => ({
   id: 'PR_1', state: 'OPEN', isDraft: false, baseRefName: 'trunk', mergeStateStatus: 'BLOCKED',
   headRepository: { nameWithOwner: 'honua-io/honua-server' },
@@ -253,8 +253,31 @@ function pageOfRuns(runs, { page = 1, per_page: size }) {
     headers: page * size < runs.length ? { link: `<https://api/runs?page=${page + 1}>; rel="next"` } : {},
   };
 }
+const trunkRun = (id, title, conclusion) => ({
+  id, run_attempt: 1, status: conclusion ? 'completed' : 'in_progress', conclusion, display_title: title,
+  head_branch: 'trunk', event: 'workflow_dispatch', head_repository: { full_name: 'honua-io/honua-server' },
+  html_url: `https://runs/${id}`,
+});
+// The API lists only the newest attempt of a run; each earlier one is read by its number.
+const runAgain = (id, title, conclusions) => {
+  const attempts = conclusions.map((conclusion, index) => ({ ...trunkRun(id, title, conclusion), run_attempt: index + 1 }));
+  return { ...attempts.at(-1), earlierAttempts: attempts.slice(0, -1) };
+};
 const affectedRuns = Array.from({ length: 250 }, (_, index) => (
-  { display_title: 'CI affected a..b', conclusion: 'success', html_url: `https://runs/affected-${index}` }));
+  trunkRun(`affected-${index}`, 'CI affected a..b', 'success')));
+function trunkRunsApi(runsByWorkflow) {
+  return {
+    async listWorkflowRuns(request) {
+      assert.equal(request.branch, 'trunk');
+      const runs = (runsByWorkflow[request.workflow_id] ?? []).filter(run => !request.status || run.status === request.status);
+      return pageOfRuns(runs, request);
+    },
+    async getWorkflowRunAttempt({ run_id, attempt_number }) {
+      const run = Object.values(runsByWorkflow).flat().find(candidate => candidate.id === run_id);
+      return { data: run.earlierAttempts[attempt_number - 1] };
+    },
+  };
+}
 async function newestFullRun(runs, { interopRuns = [], interopBlocks = '' } = {}) {
   const outputs = {};
   const byWorkflow = { 'ci.yml': runs, 'client-interop-nightly.yml': interopRuns };
@@ -262,41 +285,68 @@ async function newestFullRun(runs, { interopRuns = [], interopBlocks = '' } = {}
     context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
     core: { setOutput(name, value) { outputs[name] = value; } },
     process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: interopBlocks } },
-    github: { rest: { actions: { async listWorkflowRuns(request) {
-      assert.deepEqual([request.branch, request.status], ['trunk', 'completed']);
-      return pageOfRuns(byWorkflow[request.workflow_id], request);
-    } } } },
+    github: { rest: { actions: trunkRunsApi(byWorkflow) } },
   });
   return outputs;
 }
 test('the trunk verdict is the newest full run that reached a verdict', async () => {
-  const runAt = (id, title, conclusion) => ({ display_title: title, conclusion, html_url: `https://runs/${id}` });
   assert.deepEqual(await newestFullRun([
-    runAt(4, 'CI affected affected abc..def', 'success'), runAt(3, 'CI full ', 'cancelled'),
-    runAt(2, 'CI full ', 'failure'), runAt(1, 'CI full ', 'success'),
+    trunkRun(4, 'CI affected affected abc..def', 'success'), trunkRun(3, 'CI full ', 'cancelled'),
+    trunkRun(2, 'CI full ', 'failure'), trunkRun(1, 'CI full ', 'success'),
   ]), { conclusion: 'failure', url: 'https://runs/2' });
-  assert.deepEqual(await newestFullRun([runAt(1, 'CI affected x', 'failure')]), { conclusion: 'unknown', url: '' });
+  assert.deepEqual(await newestFullRun([trunkRun(1, 'CI affected x', 'failure')]), { conclusion: 'unknown', url: '' });
 });
 test('the trunk verdict is found behind more than a page of affected runs', async () => {
-  const red = { display_title: 'CI full ', conclusion: 'failure', html_url: 'https://runs/1' };
+  const red = trunkRun(1, 'CI full ', 'failure');
   assert.deepEqual(await newestFullRun([...affectedRuns, red]), { conclusion: 'failure', url: 'https://runs/1' });
   assert.deepEqual(await newestFullRun(affectedRuns), { conclusion: 'unknown', url: '' });
 });
 test('a full run that failed to start is a red verdict, and a run without a title is skipped', async () => {
   assert.deepEqual(await newestFullRun([
-    { display_title: null, conclusion: 'success', html_url: 'https://runs/3' },
-    { display_title: 'CI full ', conclusion: 'startup_failure', html_url: 'https://runs/2' },
-    { display_title: 'CI full ', conclusion: 'success', html_url: 'https://runs/1' },
+    trunkRun(3, null, 'success'), trunkRun(2, 'CI full ', 'startup_failure'), trunkRun(1, 'CI full ', 'success'),
   ]), { conclusion: 'startup_failure', url: 'https://runs/2' });
 });
+const RERUN_VERDICTS = [
+  { attempts: ['failure', null], verdict: 'failure' },
+  { attempts: ['failure', 'cancelled'], verdict: 'failure' },
+  { attempts: ['failure', 'cancelled', null], verdict: 'failure' },
+  { attempts: ['failure', 'failure'], verdict: 'failure' },
+  { attempts: ['failure', 'success'], verdict: 'success' },
+  { attempts: ['success', null], verdict: 'success' },
+];
+test('a full run that is run again keeps its last verdict until the new attempt reaches one', async () => {
+  for (const { attempts, verdict } of RERUN_VERDICTS) {
+    const olderVerdict = verdict === 'success' ? 'failure' : 'success';
+    for (const title of ['CI full ', 'CI routed abc']) {
+      assert.deepEqual(await newestFullRun([runAgain(2, title, attempts), trunkRun(1, 'CI full ', olderVerdict)]),
+        { conclusion: verdict, url: 'https://runs/2' }, attempts.join());
+    }
+  }
+});
+test('a full run without any verdict yet leaves the verdict to the run before it', async () => {
+  for (const attempts of [[null], ['cancelled'], ['cancelled', null]]) {
+    for (const olderVerdict of ['failure', 'success']) {
+      assert.deepEqual(await newestFullRun([runAgain(2, 'CI full ', attempts), trunkRun(1, 'CI full ', olderVerdict)]),
+        { conclusion: olderVerdict, url: 'https://runs/1' }, attempts.join());
+    }
+  }
+});
+test('every reader of the trunk verdict holds the same text', () => {
+  const sharedText = (file, end) => fs.readFileSync(`.github/workflows/${file}`, 'utf8')
+    .split('            const attemptWithVerdict = ')[1].split(end)[0];
+  const attemptText = file => sharedText(file, '\n            };\n');
+  const newestText = file => sharedText(file, '\n              return undefined;\n            };\n');
+  assert.equal(attemptText('trunk-red-hold-release.yml'), attemptText('auto-merge-ready.yml'));
+  assert.equal(attemptText('trunk-signal-watchdog.yml'), attemptText('auto-merge-ready.yml'));
+  assert.equal(newestText('trunk-red-hold-release.yml'), newestText('auto-merge-ready.yml'));
+});
 test('a red full interop nightly holds trunk only while the blocking flag is on', async () => {
-  const runAt = (id, title, conclusion) => ({ display_title: title, conclusion, html_url: `https://runs/${id}` });
-  const ci = [runAt(1, 'CI full ', 'success')];
-  const interopRuns = [runAt(3, 'Real-Client Interop lanes gdal', 'success'), runAt(2, 'Real-Client Interop full', 'failure')];
+  const ci = [trunkRun(1, 'CI full ', 'success')];
+  const interopRuns = [trunkRun(3, 'Real-Client Interop lanes gdal', 'success'), trunkRun(2, 'Real-Client Interop full', 'failure')];
   assert.deepEqual(await newestFullRun(ci, { interopRuns }), { conclusion: 'success', url: 'https://runs/1' });
   assert.deepEqual(await newestFullRun(ci, { interopRuns, interopBlocks: 'true' }),
     { conclusion: 'failure', url: 'https://runs/2' });
-  assert.deepEqual(await newestFullRun(ci, { interopRuns: [runAt(4, 'Real-Client Interop full', 'success')], interopBlocks: 'true' }),
+  assert.deepEqual(await newestFullRun(ci, { interopRuns: [trunkRun(4, 'Real-Client Interop full', 'success')], interopBlocks: 'true' }),
     { conclusion: 'success', url: 'https://runs/1' });
 });
 test('trunk-fix and trunk-red-hold label events re-evaluate admission', () => {
@@ -333,7 +383,7 @@ test('a green full run on trunk releases every held pull request through the bot
   assert.deepEqual(removed, [[7, 'trunk-red-hold'], [9, 'trunk-red-hold']]);
 });
 
-async function dispatchedRunVerdict(run, newerRuns = []) {
+async function dispatchedRunVerdict(run) {
   const release = fs.readFileSync('.github/workflows/trunk-red-hold-release.yml', 'utf8');
   const verdictScript = release.split('          script: |\n')[1].split('\n\n')[0].replace(/^            /gm, '');
   const outputs = {};
@@ -345,10 +395,6 @@ async function dispatchedRunVerdict(run, newerRuns = []) {
       async getWorkflowRun({ run_id }) {
         assert.equal(run_id, 41);
         return { data: run };
-      },
-      async listWorkflowRuns(request) {
-        assert.deepEqual([request.workflow_id, request.branch, request.status], ['ci.yml', 'trunk', 'completed']);
-        return pageOfRuns([...newerRuns, run], request);
       },
     } } },
     setTimeout,
@@ -371,25 +417,14 @@ test('a green full run dispatched with the Actions token releases holds through 
   assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, display_title: 'CI routed abc' }), 'true');
 });
 
-test('a dispatched run that is red, affected, off trunk or superseded by a red run leaves holds in place', async () => {
+test('a dispatched run that is red, affected, off trunk or of another workflow leaves holds in place', async () => {
   assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, conclusion: 'failure' }), 'false');
   assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, display_title: 'CI affected a..b' }), 'false');
   assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, head_branch: 'feature' }), 'false');
   assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, path: '.github/workflows/pr-gate.yml' }), 'false');
-  const newerRedFullRun = { ...greenDispatchedFullRun, id: 42, conclusion: 'failure', html_url: 'https://runs/42' };
-  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerRedFullRun]), 'false');
-  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [...affectedRuns, newerRedFullRun]), 'false');
-  const newerUnstartedRun = { ...newerRedFullRun, conclusion: 'startup_failure' };
-  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerUnstartedRun]), 'false');
-  const newerCancelledRun = { ...newerRedFullRun, conclusion: 'cancelled' };
-  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerCancelledRun]), 'true');
-  const newerForeignRepoRun = { ...newerRedFullRun, head_repository: { full_name: 'other/fork' } };
-  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerForeignRepoRun]), 'true');
-  const newerPushEventRun = { ...newerRedFullRun, event: 'push' };
-  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerPushEventRun]), 'true');
 });
 
-async function releaseScriptRemoved(clientInteropBlocks, runsByWorkflow) {
+async function releaseScriptRemoved(clientInteropBlocks, runsByWorkflow, greenRun = { id: 41, run_attempt: 1 }) {
   const release = fs.readFileSync('.github/workflows/trunk-red-hold-release.yml', 'utf8');
   const releaseScript = release.split('          script: |\n').at(-1).replace(/^            /gm, '');
   const removed = [];
@@ -397,19 +432,18 @@ async function releaseScriptRemoved(clientInteropBlocks, runsByWorkflow) {
   await vm.runInNewContext(`(async () => {${releaseScript}})()`, {
     context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
     core: { info() {}, summary },
-    process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: clientInteropBlocks, GREEN_RUN_URL: 'https://runs/9' } },
+    process: { env: {
+      CLIENT_INTEROP_BLOCKS_TRUNK: clientInteropBlocks, GREEN_RUN_URL: 'https://runs/9',
+      GREEN_RUN_WORKFLOW: `.github/workflows/${greenRun.workflow ?? 'ci.yml'}`,
+      GREEN_RUN_ID: String(greenRun.id), GREEN_RUN_ATTEMPT: String(greenRun.run_attempt),
+    } },
     github: {
       async paginate(method, request) {
         assert.equal(request.labels, 'trunk-red-hold');
         return [{ number: 7, pull_request: {} }];
       },
       rest: {
-        actions: {
-          async listWorkflowRuns(request) {
-            assert.deepEqual([request.branch, request.status], ['trunk', 'completed']);
-            return pageOfRuns(runsByWorkflow[request.workflow_id] || [], request);
-          },
-        },
+        actions: trunkRunsApi(runsByWorkflow),
         issues: { listForRepo() {}, async removeLabel({ issue_number, name }) { removed.push([issue_number, name]); } },
       },
     },
@@ -417,17 +451,53 @@ async function releaseScriptRemoved(clientInteropBlocks, runsByWorkflow) {
   return removed;
 }
 
+const RELEASED = [[7, 'trunk-red-hold']];
+const greenFullRun = trunkRun(41, 'CI full ', 'success');
 test('release holds stay when a newer CI routed or CI full run failed even without CLIENT_INTEROP_BLOCKS_TRUNK', async () => {
-  const routedRed = {
-    id: 99, status: 'completed', conclusion: 'failure', head_branch: 'trunk', event: 'workflow_dispatch',
-    head_repository: { full_name: 'honua-io/honua-server' }, display_title: 'CI routed abc', html_url: 'https://runs/99',
-  };
-  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [routedRed] }), []);
-  assert.deepEqual(await releaseScriptRemoved('true', { 'ci.yml': [routedRed] }), []);
-  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [...affectedRuns, routedRed] }), []);
-  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [{ ...routedRed, conclusion: 'startup_failure' }] }), []);
-  const foreignRed = { ...routedRed, head_repository: { full_name: 'fork/honua-server' } };
-  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [foreignRed] }), [[7, 'trunk-red-hold']]);
-  const nonDispatchRed = { ...routedRed, event: 'push' };
-  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [nonDispatchRed] }), [[7, 'trunk-red-hold']]);
+  for (const conclusion of ['failure', 'timed_out', 'startup_failure']) {
+    const routedRed = trunkRun(99, 'CI routed abc', conclusion);
+    for (const interopBlocks of ['', 'true']) {
+      assert.deepEqual(await releaseScriptRemoved(interopBlocks, { 'ci.yml': [routedRed, greenFullRun] }), []);
+    }
+    assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [...affectedRuns, routedRed, greenFullRun] }), []);
+  }
+  for (const notAVerdict of [
+    { head_repository: { full_name: 'fork/honua-server' } }, { event: 'push' }, { conclusion: 'cancelled' },
+  ]) {
+    const newer = { ...trunkRun(99, 'CI routed abc', 'failure'), ...notAVerdict };
+    assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [newer, greenFullRun] }), RELEASED);
+  }
+});
+test('a red full run that is run again holds pull requests until the new attempt is green', async () => {
+  for (const { attempts, verdict } of RERUN_VERDICTS) {
+    assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': [runAgain(99, 'CI full ', attempts), greenFullRun] }),
+      verdict === 'success' ? RELEASED : [], attempts.join());
+  }
+});
+test('the attempt that just went green releases holds while the run list still shows it as running', async () => {
+  const greenSecondAttempt = { id: 99, run_attempt: 2 };
+  const removedFor = (...runs) => releaseScriptRemoved('', { 'ci.yml': [...runs, greenFullRun] }, greenSecondAttempt);
+  const staleListing = runAgain(99, 'CI full ', ['failure', null]);
+  assert.deepEqual(await removedFor(staleListing), RELEASED);
+  assert.deepEqual(await removedFor(runAgain(99, 'CI full ', ['failure', 'success', 'failure'])), []);
+  assert.deepEqual(await removedFor(trunkRun(100, 'CI full ', 'failure'), staleListing), []);
+});
+test('a run that just went green on its first attempt releases holds while the run list still shows it as running', async () => {
+  const listing = [trunkRun(99, 'CI full ', null), trunkRun(41, 'CI full ', 'failure')];
+  const greenFirstAttempt = { id: 99, run_attempt: 1 };
+  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': listing }, greenFirstAttempt), RELEASED);
+  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': listing.slice(1) }, greenFirstAttempt), RELEASED);
+});
+test('a green run releases no holds over a red run of another workflow', async () => {
+  const redCi = { 'ci.yml': [trunkRun(41, 'CI full ', 'failure')],
+    'client-interop-nightly.yml': [trunkRun(99, 'Real-Client Interop full', null)] };
+  const greenInterop = { workflow: 'client-interop-nightly.yml', id: 99, run_attempt: 1 };
+  assert.deepEqual(await releaseScriptRemoved('true', redCi, greenInterop), []);
+  const redInterop = { 'ci.yml': [trunkRun(99, 'CI full ', null)],
+    'client-interop-nightly.yml': [trunkRun(41, 'Real-Client Interop full', 'failure')] };
+  assert.deepEqual(await releaseScriptRemoved('true', redInterop, { id: 99, run_attempt: 1 }), []);
+});
+test('a red run newer than the run that just went green keeps the holds', async () => {
+  const listing = [trunkRun(100, 'CI full ', 'failure'), trunkRun(99, 'CI full ', null), trunkRun(41, 'CI full ', 'failure')];
+  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': listing }, { id: 99, run_attempt: 1 }), []);
 });
