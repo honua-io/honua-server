@@ -148,6 +148,21 @@ def check(
     return summary
 
 
+def require_passed_in_every_trx(label: str, trx_paths: list[Path], minimum: int) -> None:
+    """Raise TripwireError for a TRX that proves too little, however much the others prove."""
+    problems = []
+    for path in trx_paths:
+        results = read_results(path)
+        passed = summarise(results).get(PASSED, 0)
+        if passed < minimum:
+            problems.append(
+                f"{label}: {path.name} holds {passed} passed case(s) out of {len(results)} "
+                f"but at least {minimum} must pass in every TRX."
+            )
+    if problems:
+        raise TripwireError("\n".join(problems))
+
+
 def emit(summary: str) -> None:
     print(summary)
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -166,6 +181,24 @@ def _trx(results: list[tuple[str, str]]) -> str:
         '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">'
         f"<Results>{body}</Results></TestRun>"
     )
+
+
+def _per_trx_self_test_failures(root: Path) -> list[str]:
+    proven, skipped, empty = (root / f"{name}.trx" for name in ("proven", "skipped", "empty"))
+    proven.write_text(_trx([("CellA", PASSED), ("CellB", SKIPPED)]), encoding="utf-8")
+    skipped.write_text(_trx([("CellA", SKIPPED)]), encoding="utf-8")
+    empty.write_text(_trx([]), encoding="utf-8")
+    failures = []
+    for unproven in ([], [skipped], [empty], [skipped, empty]):
+        try:
+            require_passed_in_every_trx("lane", [*unproven, proven], 1)
+            message = ""
+        except TripwireError as exc:
+            message = str(exc)
+        named = [path for path in (proven, skipped, empty) if f"{path.name} holds 0 passed" in message]
+        if named != unproven:
+            failures.append(f"per-TRX floor named {named}, expected {unproven}")
+    return failures
 
 
 def self_test() -> int:
@@ -259,6 +292,7 @@ def self_test() -> int:
             "multiple TRX inputs aggregate",
             lambda: check("lane", [all_skipped, all_passed], 2, None),
         )
+        failures.extend(_per_trx_self_test_failures(root))
         # Skipped cells are named so the operator can see which evidence is missing.
         rendered = render_summary("lane", read_results(mixed))
         if "`CellB`" not in rendered:
@@ -291,6 +325,12 @@ def main(argv: list[str]) -> int:
         help="Fail when fewer than this many cases passed (default: 1).",
     )
     parser.add_argument(
+        "--min-passed-per-trx",
+        type=int,
+        default=0,
+        help="Fail when any single TRX holds fewer passed cases than this (default: no floor).",
+    )
+    parser.add_argument(
         "--max-skipped",
         type=int,
         default=None,
@@ -305,7 +345,9 @@ def main(argv: list[str]) -> int:
         parser.error("--trx is required unless --self-test is given")
 
     try:
-        emit(check(args.label, [Path(p) for p in args.trx], args.min_passed, args.max_skipped))
+        trx_paths = [Path(p) for p in args.trx]
+        emit(check(args.label, trx_paths, args.min_passed, args.max_skipped))
+        require_passed_in_every_trx(args.label, trx_paths, args.min_passed_per_trx)
     except TripwireError as exc:
         first_line = str(exc).splitlines()[0]
         print(f"::error::{first_line}", file=sys.stderr)

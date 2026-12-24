@@ -318,7 +318,7 @@ class AffectedShardVerdictTests(unittest.TestCase):
             obsolete.mkdir(parents=True)
             write_passing_receipt(obsolete)
             env = {**os.environ, "GITHUB_STEP_SUMMARY": str(root / "summary.md")}
-            for outcome in ("Passed", "Failed", "missing"):
+            for outcome in ("Passed", "Failed", "NotExecuted", "missing"):
                 with self.subTest(outcome=outcome):
                     if outcome == "missing":
                         for trx in results.glob("*.trx"):
