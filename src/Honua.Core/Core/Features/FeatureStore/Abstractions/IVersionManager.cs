@@ -29,10 +29,14 @@ public interface IVersionManager
         VersionConflictDetection detection = VersionConflictDetection.ByAttribute,
         CancellationToken cancellationToken = default);
 
+    // Null layers means every layer the version edits.
+    [RequiresPublishedLayerScope]
     Task<IReadOnlyList<VersionReconcileConflict>> GetPendingConflictsAsync(
         Guid versionId,
+        IReadOnlyCollection<int>? layerIds = null,
         CancellationToken cancellationToken = default);
 
+    [RequiresPublishedLayerScope]
     Task<VersionConflictResolutionResult> ResolveConflictsAsync(
         Guid versionId,
         IReadOnlyList<VersionConflictResolution> resolutions,
@@ -40,10 +44,12 @@ public interface IVersionManager
 
     Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default);
 
+    [RequiresPublishedLayerScope]
     Task<VersionDifferencesResult> GetDifferencesAsync(
         VersionDifferencesRequest request,
         CancellationToken cancellationToken = default);
 
+    [RequiresPublishedLayerScope]
     Task<VersionRestoreRowsResult> RestoreRowsAsync(
         VersionRestoreRowsRequest request,
         CancellationToken cancellationToken = default);

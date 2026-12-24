@@ -12,13 +12,15 @@ namespace Honua.Db.Postgres.Tests.Features.Admin;
 // (primary) publication: writes through the link have to satisfy the original service too.
 public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 {
+    private const MetadataV2LayerType FeatureLayerType = MetadataV2LayerType.EsriFeatureLayer;
+
     private static readonly DateTimeOffset _linkTime =
         DateTimeOffset.Parse("2026-11-17T20:00:00Z", CultureInfo.InvariantCulture);
 
     [UnitTest]
     public void BuildLinkedLayerMetadataV2Graph_ResourcePrimaryInOtherService_LinksAsSecondary()
     {
-        var graph = CreateLinkPrimaryGraph(MetadataV2LayerType.EsriFeatureLayer);
+        var graph = CreateLinkPrimaryGraph(FeatureLayerType);
 
         var updated = LinkIntoService(graph, "beta");
 
@@ -32,7 +34,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     [UnitTest]
     public void BuildLinkedLayerMetadataV2Graph_RepeatedLink_KeepsSecondaryPublication()
     {
-        var once = LinkIntoService(CreateLinkPrimaryGraph(MetadataV2LayerType.EsriFeatureLayer), "beta");
+        var once = LinkIntoService(CreateLinkPrimaryGraph(FeatureLayerType), "beta");
 
         var twice = LinkIntoService(once, "beta");
 
@@ -62,7 +64,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     // The original publication is older than the later link, so it is the canonical survivor.
     private static MetadataV2Graph CreateLegacyDoublePrimaryGraph()
     {
-        var once = LinkIntoService(CreateLinkPrimaryGraph(MetadataV2LayerType.EsriFeatureLayer), "beta");
+        var once = LinkIntoService(CreateLinkPrimaryGraph(FeatureLayerType), "beta");
         return once with
         {
             Publications = once.Publications.Select(publication => publication with
@@ -76,14 +78,68 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
     }
 
     [UnitTest]
-    public void BuildLinkedLayerMetadataV2Graph_ResourceWithoutPrimary_LinksAsPrimary()
+    public void BuildLinkedLayerMetadataV2Graph_ResourceWithoutPrimary_ExistingLayerBecomesPrimary()
     {
-        var graph = CreateLinkPrimaryGraph(MetadataV2LayerType.EsriFeatureLayer);
+        var graph = CreateLinkPrimaryGraph(FeatureLayerType);
         graph = graph with { Publications = graph.Publications.Select(p => p with { IsPrimary = false }).ToArray() };
 
         var updated = LinkIntoService(graph, "beta");
 
-        LinkedPublication(updated, "beta").IsPrimary.Should().BeTrue();
+        updated.Publications.Single(publication => publication.Metadata.Id == "pub-alpha-101")
+            .IsPrimary.Should().BeTrue("the number of the dataset led to it before the link");
+        LinkedPublication(updated, "beta").IsPrimary.Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void BuildLinkedLayerMetadataV2Graph_NumberLeadsToNoneOfTheExistingLayers_NoLayerBecomesPrimary()
+    {
+        var graph = LinkIntoService(CreateLinkPrimaryGraph(FeatureLayerType), "beta");
+        graph = graph with
+        {
+            Publications = graph.Publications.Select(p => p with
+            {
+                IsPrimary = false,
+                PermanentFilter = new MetadataV2PermanentFilter { Expression = $"zone = '{p.ServiceId}'" },
+            }).ToArray(),
+        };
+
+        var updated = LinkIntoService(graph, "gamma");
+
+        updated.Publications.Should().HaveCount(graph.Publications.Count + 1).And.OnlyContain(layer => !layer.IsPrimary);
+    }
+
+    [UnitTest]
+    public void BuildLinkedLayerMetadataV2Graph_CatalogEntryShowsOtherRowsThanTheOnlyLayer_NoLayerBecomesPrimary()
+    {
+        var graph = CreateLinkPrimaryGraph(FeatureLayerType);
+        var layer = graph.Publications.Single() with { IsPrimary = false };
+        var entry = layer with
+        {
+            Metadata = layer.Metadata with { Id = "pub-stac-alpha-101" },
+            PublicationType = MetadataV2LayerType.StacCollection,
+            PermanentFilter = new MetadataV2PermanentFilter { Expression = "zone = 'R1'" },
+        };
+
+        var updated = LinkIntoService(graph with { Publications = [layer, entry] }, "beta");
+
+        updated.Publications.Should().HaveCount(3).And.OnlyContain(static candidate => !candidate.IsPrimary);
+    }
+
+    [UnitTest]
+    public void BuildLinkedLayerMetadataV2Graph_ExistingLayerNamesNoStorage_KeepsItsFilterAndPrimaryRole()
+    {
+        var filter = new MetadataV2PermanentFilter { Expression = "zone = 'R1'", Language = "geoservices-sql" };
+        var graph = CreateLinkPrimaryGraph(FeatureLayerType);
+        graph = graph with
+        {
+            Publications = graph.Publications
+                .Select(p => p with { StorageBindingId = null, PermanentFilter = filter }).ToArray(),
+        };
+
+        var linked = LinkedPublication(LinkIntoService(graph, "alpha"), "alpha");
+
+        linked.PermanentFilter.Should().Be(filter);
+        linked.IsPrimary.Should().BeTrue();
     }
 
     [UnitTest]
@@ -95,7 +151,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         updated.Publications.Single(publication =>
                 publication.ServiceId == "service-alpha" &&
-                publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer)
+                publication.PublicationType == FeatureLayerType)
             .IsPrimary.Should().BeFalse();
         MetadataV2GraphValidator.Validate(updated).Errors
             .Should().NotContain(error => error.Contains("primary", StringComparison.OrdinalIgnoreCase));
@@ -110,7 +166,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
         var service = graph.Services.Single(candidate => candidate.Metadata.Name == serviceName);
         return graph.Publications.Single(publication =>
             publication.ServiceId == service.Metadata.Id &&
-            publication.PublicationType == MetadataV2LayerType.EsriFeatureLayer);
+            publication.PublicationType == FeatureLayerType);
     }
 
     private static MetadataV2Graph CreateLinkPrimaryGraph(MetadataV2LayerType existingType)

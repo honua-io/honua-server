@@ -65,11 +65,22 @@ internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorization
     // A presented client certificate keeps its own refusal.
     private static string? DescribeAdminPermissionDenial(HttpContext context, PolicyAuthorizationResult authorizeResult)
     {
+        if (context.Items.ContainsKey(ClientCertificateHttpContextItems.ValidationResult))
+        {
+            return null;
+        }
+
+        if (HasFailureReason(authorizeResult, AdminCredentialManagementAuthorizationHandler.MissingAuthorityCode))
+        {
+            return AgentPrincipal.IsAgent(context)
+                ? "An agent cannot manage credentials or identities, whatever its permissions; a person with full administrator access must do it."
+                : "Managing credentials and identities needs full administrator access, which this sign-in or key does not have.";
+        }
+
         var failed = authorizeResult.AuthorizationFailure?.FailedRequirements;
         if (failed is null
             || !failed.Any(static requirement => requirement is AdminPermissionRequirement)
-            || failed.Any(static requirement => requirement is not AdminPermissionRequirement)
-            || context.Items.ContainsKey(ClientCertificateHttpContextItems.ValidationResult))
+            || failed.Any(static requirement => requirement is not AdminPermissionRequirement))
         {
             return null;
         }

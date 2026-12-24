@@ -21,6 +21,7 @@ using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Honua.Server.Tests.Features.Protocols.Scene;
@@ -315,7 +316,7 @@ public sealed class I3sProductionResourceEndpointTests : IAsyncLifetime
     public async Task CustomGeometryProvider_DoesNotServeTexturesFromAnUnrelatedPersistedRevision()
     {
         var persisted = _fixture.Services.GetRequiredService<II3sSceneResourceProvider>();
-        var resources = await persisted.GetResourcesAsync(new SceneDataset { Id = "control", Name = "Control", AssetRoot = _root }, CancellationToken.None);
+        var resources = (await persisted.GetResourcesAsync(new SceneDataset { Id = "control", Name = "Control", AssetRoot = _root }, CancellationToken.None)).Resources;
         resources.Should().NotBeNull();
         resources!.Nodes[2].Textures.Should().ContainKey("0", "the persisted control really has a texture");
         var custom = CreateFixture(services => services.AddSingleton<ISceneNodeGeometryProvider>(new EmptyGeometryProvider()));
@@ -360,7 +361,7 @@ public sealed class I3sProductionResourceEndpointTests : IAsyncLifetime
     public async Task IndependentSceneRead_DoesNotWaitForAnotherScenesBlockedCacheValidation()
     {
         using var clock = new BlockingTimeProvider();
-        var fixture = CreateFixture(services => services.AddSingleton<II3sSceneResourceProvider>(new HostedI3sSceneResourceProvider(clock)));
+        var fixture = CreateFixture(services => services.AddSingleton<II3sSceneResourceProvider>(new HostedI3sSceneResourceProvider(clock, NullLogger<HostedI3sSceneResourceProvider>.Instance)));
         await fixture.InitializeAsync();
         try
         {
@@ -382,7 +383,7 @@ public sealed class I3sProductionResourceEndpointTests : IAsyncLifetime
                     AssetRoot = _root,
                     TilesetFileName = "independent.json",
                 }, CancellationToken.None)).WaitAsync(TimeSpan.FromSeconds(10));
-                independent.Should().NotBeNull();
+                independent.Resources.Should().NotBeNull();
             }
             finally { clock.Release(); }
             using var completed = await blocked.WaitAsync(TimeSpan.FromSeconds(10));
@@ -523,11 +524,30 @@ public sealed class I3sProductionResourceEndpointTests : IAsyncLifetime
         layer.RootElement.TryGetProperty("nodePages", out _).Should().BeFalse();
         layer.RootElement.GetProperty("geometryDefinitions").GetArrayLength().Should().Be(0);
         layer.RootElement.GetProperty("textureSetDefinitions").GetArrayLength().Should().Be(0);
+        const string unavailable = "not available as I3S";
+        layer.RootElement.GetProperty("description").GetString().Should().Contain(unavailable).And.NotContain(_root);
         foreach (var resource in new[] { "/nodepages/0", "/nodes/1/geometries/0", "/nodes/1/attributes/f_0/0", "/nodes/2/textures/0" })
         {
             var response = await _fixture.Client.GetAsync(Base + resource);
             await response.AssertGeoServicesErrorAsync(404, 404);
+            (await response.Content.ReadAsStringAsync()).Should().Contain(unavailable).And.NotContain(_root);
         }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetMetadata)]
+    [Endpoint("GET /rest/services/{sceneId}/SceneServer")]
+    [Endpoint("GET /rest/services/{sceneId}/SceneServer/layers/{layerId:int}/nodepages/{pageId:int}")]
+    public async Task PointGeometry_IsReportedAsTheReasonNoI3sGeometryIsServed()
+    {
+        await RewriteGlbAsync("tiles/1.glb", json => json["meshes"]![0]!["primitives"]![0]!["mode"] = 0);
+
+        using var service = await GetJsonAsync("/rest/services/i3s-persisted/SceneServer");
+        using var page = await _fixture.Client.GetAsync(Base + "/nodepages/0");
+
+        const string reason = "point or line geometry";
+        service.RootElement.GetProperty("layers")[0].GetProperty("description").GetString().Should().Contain(reason);
+        (await page.Content.ReadAsStringAsync()).Should().Contain(reason);
     }
 
     [IntegrationTheory]
@@ -690,8 +710,8 @@ public sealed class I3sProductionResourceEndpointTests : IAsyncLifetime
         after.Should().NotEqual(before);
         var provider = _fixture.Services.GetRequiredService<II3sSceneResourceProvider>();
         var noStore = new SceneDataset { Id = "no-store", Name = "No store", AssetRoot = _root, CachePolicy = new(3600, true) };
-        var first = await provider.GetResourcesAsync(noStore, CancellationToken.None);
-        var second = await provider.GetResourcesAsync(noStore, CancellationToken.None);
+        var first = (await provider.GetResourcesAsync(noStore, CancellationToken.None)).Resources;
+        var second = (await provider.GetResourcesAsync(noStore, CancellationToken.None)).Resources;
         first.Should().NotBeNull();
         second.Should().NotBeSameAs(first, "NoStore bypasses the shared derived cache");
     }

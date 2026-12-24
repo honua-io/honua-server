@@ -9,6 +9,7 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -113,6 +114,8 @@ internal static partial class ExportEndpoints
                 ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
                 "Layer has no feature storage binding.");
         }
+
+        using var layerScope = LayerDefinitionFilterScope.Push(triple.Publication);
 
         var resource = triple.Resource;
         var visibleResource = await CallerVisibleSchema.HideMaskedFieldsAsync(httpContext, resource, cancellationToken)

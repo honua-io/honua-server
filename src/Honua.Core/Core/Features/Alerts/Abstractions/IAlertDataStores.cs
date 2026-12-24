@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.Alerts.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.Alerts.Abstractions;
@@ -16,6 +17,7 @@ public interface IAlertChangeReader
 }
 
 // A missing image means it is hidden or was not stored, and callers must not substitute the live row.
+[RequiresPublishedLayerScope]
 public interface IAlertCommittedSnapshotSource
 {
     Task<Feature?> LoadProjectedSnapshotAsync(

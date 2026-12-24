@@ -277,6 +277,23 @@ class ObservationGapTests(unittest.TestCase):
                 self.assertEqual(len(self.check([{}] * 2, unanswered, observations={**without_deleted, **others})), 2)
         self.assertEqual(len(self.check([{}] * 2, unanswered, observations={"rowCount": 7})), 2)
 
+    def test_an_expected_error_excuses_only_a_run_that_reports_it(self):
+        expecting = gap(observations=["deleted"], onlyUnanswered=True, expectedError="NOT_FOUND")
+        without_deleted = {"rowCount": 7, "moved": 2}
+        reported = {"observations": without_deleted, "message": "RpcError: NOT_FOUND: no feature 9"}
+        self.assertEqual(self.check([{}] * 2, expecting, **reported), [])
+        for message in ("RpcError: UNAVAILABLE: connection refused", "RpcError: not_found", ""):
+            with self.subTest(message=message):
+                problems = self.check([{}] * 2, expecting, **{**reported, "message": message})
+                self.assertEqual(len(problems), 2)
+                self.assertTrue(all(message in problem for problem in problems), problems)
+        self.assertEqual(len(self.check([{"deleted": 0}] * 2, expecting, message=reported["message"])), 2)
+
+    def test_a_gap_that_expects_an_error_counts_only_for_unanswered_observations(self):
+        problems = self.check([{"deleted": 0}] * 2, gap(observations=["deleted"], expectedError="NOT_FOUND"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("expects an error and does not count only for unanswered observations", problems[0])
+
     def test_a_gap_for_unanswered_observations_names_them(self):
         problems = self.check([{"deleted": 0}] * 2, gap(onlyUnanswered=True))
         self.assertEqual(len(problems), 1, problems)
@@ -370,6 +387,32 @@ class RepositoryFilesTests(unittest.TestCase):
                     self.assertFalse(is_excused("failed", {**without_sum, "shownAmountSum": wrong}))
                 self.assertFalse(is_excused("passed", without_sum))
                 self.assertFalse(is_excused("failed", {**without_sum, "shownCount": 2000}))
+
+    def test_a_refused_batch_may_leave_the_rows_as_they_were_but_not_change_others(self):
+        row = {"id": 1, "name": "first", "priority": 2, "amount": 10.25, "details": {"index": 1}}
+        answer_key = {"layers": {"editable": {"count": 100, "firstRow": row}}}
+        case = next(case for case in cases_for(self.suite, "python")
+                    if case.scenario["id"] == "W01" and case.transport == "grpc")
+        gaps = [listed for listed in self.suite.gaps if listed["sdk"] == "python" and case.is_covered_by(listed)]
+        unchanged = {"rowCount": 100, "updatedStatus": "open", "updatedName": "first", "updatedPriority": 2,
+                     "updatedAmount": 10.25, "updatedDetails": {"index": 1}, "deletedRowCount": 1}
+
+        def is_excused(message="HonuaGrpcError: gRPC NOT_FOUND: Feature with objectid 726999999 was not found.", **changes):
+            result = {"status": "failed", "message": message, "observations": {**unchanged, **changes}}
+            return problem_with(case, result, answer_key).is_excused_by(gaps)
+
+        self.assertTrue(is_excused())
+        self.assertFalse(is_excused("HonuaGrpcError: gRPC UNAVAILABLE: connection refused"))
+        for wrong in ({"rowCount": 99}, {"updatedName": None}, {"updatedAmount": 0}, {"outcomeCount": 3}, {"addedAmount": 0}):
+            with self.subTest(wrong=wrong):
+                self.assertFalse(is_excused(**wrong))
+
+    def test_an_expected_error_is_not_blank(self):
+        schema = load_json((SUITE_DIR / "gaps.schema.json").read_text(encoding="utf-8"))
+        for text, is_valid in (("NOT_FOUND", True), ("", False), (" ", False)):
+            with self.subTest(text=text):
+                listed = gap(observations=["deleted"], onlyUnanswered=True, expectedError=text)
+                self.assertEqual(not list(schema_errors({"gaps": [listed]}, schema)), is_valid)
 
     def test_every_supported_value_occurs_in_the_scenario_list(self):
         values = {value for scenario in self.scenarios["scenarios"] for name in READ_PATH_PARAMETERS

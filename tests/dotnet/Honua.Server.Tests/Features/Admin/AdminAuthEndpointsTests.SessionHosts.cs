@@ -68,6 +68,20 @@ public sealed partial class AdminAuthEndpointsTests
                     return new SharedHostEntry(fixture, stub);
                 });
 
+        internal Task<SharedHostEntry> GetRoleClaimHostAsync(string roleClaimType)
+            => GetOrCreateSharedHostAsync($"role-claim:{roleClaimType}", () =>
+            {
+                var stub = CreateStubFactory();
+                var fixture = CreateGenericOidcFixture(stub)
+                    .ConfigureServices(PerClientAddress.Register)
+                    .ConfigureWebHost(builder =>
+                    {
+                        builder.UseSetting("Licensing:Mode", "Disabled");
+                        builder.UseSetting("Oidc:ClaimsMapping:RoleClaimType", roleClaimType);
+                    });
+                return new SharedHostEntry(fixture, stub);
+            });
+
         internal Task<SharedHostEntry> GetOperatorBearerHostAsync()
             => GetOrCreateSharedHostAsync("operator-bearer", static () =>
             {

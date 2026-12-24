@@ -607,6 +607,7 @@ internal static partial class FeatureServerEndpoints
 
         var featureReader = await LayerFeatureReaders.ResolveAsync(
             services, layer with { StorageLayerId = storageLayerId }, cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(publication);
         var temporalRange = await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
             resource,
             storageLayerId,
@@ -822,18 +823,13 @@ internal static partial class FeatureServerEndpoints
             return "esriRelRoleOrigin";
         }
 
-        if (IsDestinationRelationshipRole(value))
+        if (GeoServicesRelationshipRole.IsDestination(value))
         {
             return "esriRelRoleDestination";
         }
 
         return role ?? string.Empty;
     }
-
-    private static bool IsDestinationRelationshipRole(string? role)
-        => role?.Trim() is { } value &&
-           (value.Equals("destination", StringComparison.OrdinalIgnoreCase) ||
-            value.Equals("esriRelRoleDestination", StringComparison.OrdinalIgnoreCase));
 
     private static string? MapGeometryTypeV2(MetadataV2GeometryType geometryType)
         => QueryFormatter.MapGeometryType(geometryType);

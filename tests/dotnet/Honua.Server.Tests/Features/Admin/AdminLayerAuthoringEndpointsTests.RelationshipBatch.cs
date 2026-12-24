@@ -126,7 +126,7 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
     [IntegrationTest]
     [Operation(Operations.Metadata)]
     [Endpoint("PUT /api/v1/admin/metadata/layers/relationships/batch")]
-    public async Task PutRelationshipBatch_RetiredTarget_IsRejectedWithoutPartialMapping()
+    public async Task PutRelationshipBatch_RelatedLayerIsRetired_SavesBothLayers()
     {
         var before = PrepareRelationshipBatchGraph();
         var childId = before.PublicationsForStorageLayer(1).First().ResourceId;
@@ -136,7 +136,19 @@ public sealed partial class AdminLayerAuthoringEndpointsTests
                 ? resource with { Status = resource.Status with { Lifecycle = MetadataV2LifecycleStatus.Retired } }
                 : resource).ToArray(),
         });
-        await AssertBatchRejectedWithoutMutationAsync(CompositeBatch());
+        using var client = _fixture.CreateAdminClient();
+        using var content = JsonContent.Create(CompositeBatch(), LayerAuthoringJsonContext.Default.LayerRelationshipBatchUpdateRequest);
+
+        using var response = await client.PutAsync(RelationshipBatchPath, content);
+
+        response.Be200Ok();
+        foreach (var layer in new[] { 0, 1 })
+        {
+            using var get = await client.GetAsync($"/api/v1/admin/metadata/layers/{layer}/relationships");
+            get.Be200Ok();
+            (await DeserializeRelationshipsAsync(get))!.Data!.Relationships.Should().ContainSingle()
+                .Which.RelatedStorageLayerId.Should().Be(1 - layer);
+        }
     }
 
     [IntegrationTest]

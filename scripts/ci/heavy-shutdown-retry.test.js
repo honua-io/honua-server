@@ -64,6 +64,13 @@ test('retries simultaneous shutdowns once with dependent aggregates and no succe
   assert.equal(f.calls.length, 1);
 });
 
+test('retries a shutdown in the trunk full-run pool', async () => {
+  const f = fixture();
+  f.jobs[0].labels = ['honua-trunk-full'];
+  await retryShutdown(f);
+  assert.equal(f.calls.length, 1);
+});
+
 test('explicit full manual dispatch qualifies', () => {
   const f = fixture();
   assert.equal(eligibleRun({ ...f.run, event: 'workflow_dispatch', display_title: 'CI full nonce' },

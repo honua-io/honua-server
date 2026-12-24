@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -45,6 +46,7 @@ internal static class ImmutableArchiveReadPolicy
 
     // Capture before the build reads features and pass Query to every read, so the archive holds exactly
     // the rows and fields its fingerprint describes even if the layer changes during the build.
+    [RequiresPublishedLayerScope]
     internal static async Task<ArchiveBuildScope> CaptureBuildScopeAsync(
         IServiceProvider services, MetadataV2Object? resource, CancellationToken cancellationToken)
     {
@@ -93,6 +95,7 @@ internal static class ImmutableArchiveReadPolicy
         return values is [{ Length: > 0 } value] ? value : null;
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<bool> AllowsCallerAsync(
         HttpContext context, ImmutableArchive archive, CancellationToken cancellationToken)
     {
@@ -109,6 +112,7 @@ internal static class ImmutableArchiveReadPolicy
         return string.Equals(Fingerprint(query), archive.ReadScope ?? UnrestrictedScope, StringComparison.Ordinal);
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<IResult?> RequireReadScopeAsync(
         HttpContext context, ImmutableArchive archive, CancellationToken cancellationToken)
         => await AllowsCallerAsync(context, archive, cancellationToken).ConfigureAwait(false)

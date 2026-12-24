@@ -3,6 +3,7 @@
 
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.OData.Models;
@@ -51,6 +52,7 @@ internal sealed partial class ODataBatchHandler
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<ODataBatchResponseItem> BuildAtomicCreateResponseAsync(
         AtomicCreateOutcome outcome,
         CancellationToken cancellationToken)
@@ -100,6 +102,7 @@ internal sealed partial class ODataBatchHandler
             outcome.RequestId, StatusCodes.Status201Created, acknowledgement, headers, storageLayerId: outcome.Layer.StorageLayerId);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<(Feature? Feature, bool Denied)> TryReloadCreatedFeatureAsync(
         AtomicCreateOutcome outcome,
         CancellationToken cancellationToken)
@@ -121,6 +124,7 @@ internal sealed partial class ODataBatchHandler
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<ODataBatchResponseItem> BuildAtomicUpdateResponseAsync(
         AtomicUpdateOutcome outcome,
         CancellationToken cancellationToken)

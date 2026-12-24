@@ -8,6 +8,7 @@ namespace Honua.Protocols.Stac.Services;
 
 internal static class StacPageReader
 {
+    [RequiresPublishedLayerScope]
     internal static async Task<PagedQueryResult<Feature>> ReadAsync(
         IFeatureReader reader,
         int layerId,

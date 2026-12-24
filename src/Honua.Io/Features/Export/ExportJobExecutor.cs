@@ -9,6 +9,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Shared.Models;
@@ -277,9 +278,10 @@ internal sealed class ExportJobExecutor(
         CancellationToken cancellationToken)
     {
         var job = run.Request;
-        var layerStream = await ExportLayerReader.ResolveJobStreamAsync(services, job, cancellationToken).ConfigureAwait(false);
+        var source = await ExportLayerReader.ResolveJobSourceAsync(services, job, cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(source.Publication);
         var features = ExportObjectIds.Fill(
-            layerStream.StreamFeaturesAsync(job.StorageLayerId, job.Query, cancellationToken), job.ObjectIdFieldName);
+            source.Stream.StreamFeaturesAsync(job.StorageLayerId, job.Query, cancellationToken), job.ObjectIdFieldName);
         var crsRegistry = services.GetRequiredService<ICrsRegistry>();
         var crs = await crsRegistry.ResolveBySridAsync(job.OutputSrid, cancellationToken).ConfigureAwait(false);
         var srsName = crs.HasValue ? $"EPSG:{job.OutputSrid}" : null;

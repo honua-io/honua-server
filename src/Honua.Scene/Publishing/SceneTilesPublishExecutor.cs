@@ -257,6 +257,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 };
                 output = output with { StyleReference = await WriteStyleSidecarAsync(output, cancellationToken).ConfigureAwait(false) };
                 var tileCount = await WriteTilesAsync(output, cancellationToken).ConfigureAwait(false);
+                await WarnWhenI3sCannotServeAsync(output, sceneId, cancellationToken).ConfigureAwait(false);
 
                 // Replicate the fully-staged tileset tree to the shared object
                 // store BEFORE registering so the recorded storage prefix always
@@ -514,6 +515,12 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     $"('{expectedKind.Value}' and '{feature.Geometry.Kind}'); v1 requires a single kind per layer.");
             }
 
+            if (collected.CountAndDropEmptyCoordinates(feature) is not { } located)
+            {
+                continue;
+            }
+
+            feature = located;
             if (WillProduceVertices(feature))
             {
                 nonDegenerateCount++;
@@ -531,7 +538,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             collected.Add(feature);
         }
 
-        if (collected.Features.Count == 0)
+        if (collected.Features.Count == 0 && collected.FeaturesWithEmptyCoordinates == 0)
         {
             throw new ValidationException(
                 $"{SceneGenerationErrorCodes.OptionsInvalid}: Layer {source.StorageLayerId} contains no features to generate.");
@@ -550,6 +557,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         }
 
         collected.WarnAboutHoles();
+        collected.WarnAboutEmptyCoordinates();
         return collected;
     }
 
@@ -760,17 +768,11 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         }
 
         var parentPolicies = new List<AccessPolicy?>();
-        List<MetadataV2PermanentFilter> publishedLayerFilters = [];
         foreach (var publication in snapshot.Index.PublicationsByResource[resource.Metadata.Id])
         {
             if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service))
             {
                 parentPolicies.Add(service.AccessPolicy);
-            }
-
-            if (snapshot.IsRoutable(publication) && publication.PermanentFilter is { } layerFilter)
-            {
-                publishedLayerFilters.Add(layerFilter);
             }
         }
 
@@ -779,7 +781,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         {
             StorageBinding = binding,
             Snapshot = snapshot,
-            PublishedLayerFilters = publishedLayerFilters
+            PublishedLayer = RequireOnePublishedView(snapshot, resource)
         };
         return (source, parentPolicies);
     }
@@ -1047,7 +1049,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         // ensures that root and root-leaf tiles declare a non-zero geometric error.
         => GeodesicError.RootGeometricError(bounds, minHeight, maxHeight);
 
-    private sealed class CollectedFeatures
+    private sealed partial class CollectedFeatures
     {
         public List<SceneFeature> Features { get; } = new();
         public List<string> Warnings { get; } = new();

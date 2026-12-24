@@ -5,6 +5,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Protocols.Scene.I3s;
+using Honua.Scene.Assets;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Server.Tests.Features.Protocols.Scene;
@@ -207,7 +208,7 @@ public sealed class I3sSceneServiceBuilderTests
     {
         var layer = I3sSceneServiceBuilder.BuildPersistedLayer(
             Scene,
-            resources: null,
+            I3sSceneAvailability.Unavailable("no meshes"),
             datasetType: SceneDatasetType.Building,
             fallbackExtent: ExtentWithZ);
 
@@ -219,5 +220,6 @@ public sealed class I3sSceneServiceBuilderTests
         layer.FullExtent!.Zmin.Should().Be(0.0);
         layer.FullExtent.Zmax.Should().Be(100.0);
         layer.FullExtent.SpatialReference!.LatestVcsWkid.Should().Be(115700);
+        layer.Description.Should().Be("A hosted city scene\nThis scene is not available as I3S: no meshes");
     }
 }

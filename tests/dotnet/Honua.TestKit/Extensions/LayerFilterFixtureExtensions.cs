@@ -18,10 +18,28 @@ public static class LayerFilterFixtureExtensions
             {
                 Metadata = published.Metadata with { Id = "sibling-layer", Name = "sibling-layer" },
                 LayerIndex = SiblingLayerIndex,
+                IsPrimary = false,
                 PermanentFilter = new MetadataV2PermanentFilter { Expression = OnlyTheFirstRow },
             };
-            return graph with { Publications = [.. graph.Publications, sibling] };
+            return graph with
+            {
+                Publications =
+                [
+                    .. graph.Publications.Select(layer => layer == published ? layer with { IsPrimary = true } : layer),
+                    sibling,
+                ],
+            };
         });
+
+    // Neither layer is the primary one, so the storage number they share does not say which is meant.
+    public static void HideRowsThroughASiblingLayerWithoutAPrimary(this WebAppFixture fixture)
+    {
+        fixture.HideRowsThroughASiblingLayer();
+        fixture.MutateV2Graph(static graph => graph with
+        {
+            Publications = [.. graph.Publications.Select(static layer => layer with { IsPrimary = false })],
+        });
+    }
 
     public static void HideRowsThroughTheTestLayer(this WebAppFixture fixture)
         => fixture.MutateV2Graph(static graph => graph with

@@ -198,6 +198,7 @@ internal static partial class FeatureServerEndpoints
             {
                 var featureReader = await ResolveAnalyticsFeatureReaderAsync(
                     context, snapshot, service, resource, publication, layerIds.StorageLayerId, cancellationToken).ConfigureAwait(false);
+                using var layerScope = LayerDefinitionFilterScope.Push(publication);
                 estimates = await featureReader.GetEstimatesAsync(layerIds.StorageLayerId, cancellationToken);
             }
             catch (NotSupportedException)

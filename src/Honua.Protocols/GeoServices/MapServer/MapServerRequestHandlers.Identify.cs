@@ -233,7 +233,7 @@ internal static partial class MapServerEndpoints
 
             var timeValue = GetValue(values, "time");
             var timeRelationValue = GeoServicesLayerTimeResolver.NormalizeTimeRelation(GetValue(values, "timeRelation"));
-            var serviceSrid = ResolveIdentifyServiceSrid(service, publishedLayers);
+            var serviceSrid = service.ResolveSrid(publishedLayers.Select(static layer => layer.Resource));
 
             if (!TryResolveIdentifySrid(srValue, geometry, serviceSrid, out var geometrySrid, out var srError))
             {
@@ -922,13 +922,6 @@ internal static partial class MapServerEndpoints
 
         return [.. descriptors.OrderBy(static layer => layer.PublicLayerId)];
     }
-
-    private static int ResolveIdentifyServiceSrid(
-        MetadataV2Service service,
-        IReadOnlyList<IdentifyLayerDescriptor> layers)
-        => service.SpatialReference?.ResolveSrid()
-            ?? layers.Select(static layer => layer.Resource.ReadSrid()).FirstOrDefault(static srid => srid.HasValue)
-            ?? SpatialReference.WGS84.Wkid;
 
     private static bool HasIdentifyGeometry(MetadataV2Object resource)
     {

@@ -153,7 +153,7 @@ internal static class CatalogEndpoints
             // Child collection links
             foreach (var resolved in visible)
             {
-                var collectionId = resolved.CollectionNumber.ToString(CultureInfo.InvariantCulture);
+                var collectionId = resolved.CollectionId;
                 var title = ResolveDisplayName(resolved);
                 links.Add(Link.Create(
                     href: $"{stacBase}/collections/{collectionId}",
@@ -392,7 +392,7 @@ internal static class CatalogEndpoints
 
     private static string ResolveDisplayName(StacV2Lookups.ResolvedStacPublication resolved)
     {
-        return StacMappingService.ResolveDisplayName(resolved.Publication, resolved.Resource, resolved.CollectionNumber);
+        return StacMappingService.ResolveDisplayName(resolved.Publication, resolved.Resource, resolved.CollectionId);
     }
 
     private static ImmutableArray<string> GetConformanceClasses()

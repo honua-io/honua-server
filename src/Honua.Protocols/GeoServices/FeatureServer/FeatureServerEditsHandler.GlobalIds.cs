@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -31,6 +32,7 @@ internal sealed partial class FeatureServerEditsHandler
         public required string?[] SlotGlobalIds { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<long, Feature>?> ResolveUpdateFeaturesAsync(
         UpdateSlotRequest slotRequest,
         CancellationToken cancellationToken)
@@ -59,6 +61,7 @@ internal sealed partial class FeatureServerEditsHandler
         return await ResolveUpdateFeaturesByObjectIdsAsync(slotRequest, cancellationToken).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<long, Feature>?> ResolveUpdateFeaturesByObjectIdsAsync(
         UpdateSlotRequest slotRequest,
         CancellationToken cancellationToken)
@@ -97,6 +100,7 @@ internal sealed partial class FeatureServerEditsHandler
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<long, Feature>?> ResolveDeleteFeaturesAsync(
         DeleteSlotRequest slotRequest,
         CancellationToken cancellationToken)
@@ -125,6 +129,7 @@ internal sealed partial class FeatureServerEditsHandler
         return await ResolveDeleteFeaturesByObjectIdsAsync(slotRequest, cancellationToken).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<long, Feature>?> ResolveDeleteFeaturesByObjectIdsAsync(
         DeleteSlotRequest slotRequest,
         CancellationToken cancellationToken)
@@ -159,6 +164,7 @@ internal sealed partial class FeatureServerEditsHandler
         }
     }
 
+    [RequiresPublishedLayerScope]
     private Task<IReadOnlyDictionary<long, Feature>> ResolveDeleteTargetsAsync(
         DeleteSlotRequest slotRequest,
         CancellationToken cancellationToken)

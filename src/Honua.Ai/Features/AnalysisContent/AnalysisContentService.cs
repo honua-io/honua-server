@@ -239,6 +239,7 @@ internal sealed partial class AnalysisContentService(
 
             if (!TryResolveLayerInput(step, out var layerId))
             {
+                isLowerBound |= NamesLayerInput(step);
                 continue;
             }
 
@@ -246,7 +247,9 @@ internal sealed partial class AnalysisContentService(
             var unresolved = false;
             try
             {
-                var layerReader = await ResolveLayerReaderAsync(null, layerId, cancellationToken).ConfigureAwait(false);
+                var snapshot = await metadataV2GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+                using var layerScope = LayerDefinitionFilterScope.PushOnlyLayerOf(snapshot, layerId);
+                var layerReader = await ResolveLayerReaderAsync(snapshot, layerId, cancellationToken).ConfigureAwait(false);
                 var layerEstimate = await layerReader.GetEstimatesAsync(layerId, cancellationToken).ConfigureAwait(false);
                 layerCount = layerEstimate.EstimatedCount;
                 estimatedInputFeatures = (estimatedInputFeatures ?? 0) + layerEstimate.EstimatedCount;
@@ -295,6 +298,10 @@ internal sealed partial class AnalysisContentService(
             Inputs = inputs
         };
     }
+
+    // An input given as 'service/layer number' is only resolved when the job is submitted, so its rows are not counted here.
+    private static bool NamesLayerInput(AnalysisPlanStep step)
+        => LayerInputKeys.Any(key => step.Inputs.GetValueOrDefault(key)?.Contains('/', StringComparison.Ordinal) == true);
 
     private static bool TryResolveLayerInput(AnalysisPlanStep step, out int layerId)
     {
@@ -467,6 +474,7 @@ internal sealed partial class AnalysisContentService(
                 var optimized = queryProcessor.OptimizeQuery(query, resource);
                 var featureQuery = queryProcessor.ToFeatureQuery(optimized, resource);
                 var layerReader = await ResolveLayerReaderAsync(snapshot, savedQuery.LayerId, cancellationToken).ConfigureAwait(false);
+                using var layerScope = LayerDefinitionFilterScope.PushOnlyLayerOf(snapshot, savedQuery.LayerId);
                 var result = await layerReader.QueryAsync(savedQuery.LayerId, featureQuery, cancellationToken).ConfigureAwait(false);
 
                 var artifactId = CreatePreviewArtifactId();

@@ -107,8 +107,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _boundConnectionProvider = boundConnectionProvider;
         _connectionEncryptionService = connectionEncryptionService;
         _filterExpressionService = filterExpressionService;
-        // A reader that names no layer applies the filters of every layer that publishes the resource, so the
-        // resolver must hold the graph.
+        // Without a named layer the read depends on the layers that publish the resource, so the resolver must hold
+        // the graph.
         _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _logger = logger ?? NullLogger.Instance;
         _planHealContext = new CachedPlanHealContext(StatementCache: null, _logger);
@@ -1027,9 +1027,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         await ValidateManagedPartitionAsync(cancellationToken).ConfigureAwait(false);
         await ValidateVersionedReadAsync(query, cancellationToken).ConfigureAwait(false);
 
-        var target = NamedLayer is { } named && LayerDefinitionFilterScope.CurrentFor(_resource) is null
-            ? new LayerReadSecurityTarget(_resource, named)
-            : await _readSecurity.ResolveTargetAsync(_resource, cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.PushUnlessNamed(_resource, NamedLayer);
+        var target = await _readSecurity.ResolveTargetAsync(_resource, cancellationToken).ConfigureAwait(false);
         if (query.EnforcedSqlFilter is null &&
             _filterExpressionService is null &&
             target.PermanentFilters().Any())
@@ -1279,17 +1278,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 condition.StatisticType,
                 fieldExpression,
                 condition.FieldType ?? field.Type);
-            var comparison = condition.Operator switch
-            {
-                HavingComparisonOperator.Equal => "=",
-                HavingComparisonOperator.NotEqual => "<>",
-                HavingComparisonOperator.GreaterThan => ">",
-                HavingComparisonOperator.GreaterThanOrEqual => ">=",
-                HavingComparisonOperator.LessThan => "<",
-                HavingComparisonOperator.LessThanOrEqual => "<=",
-                _ => throw new ArgumentOutOfRangeException(nameof(query))
-            };
-            clauses.Add($"{aggregate} {comparison} {sql.AddParameter(condition.BoundValue())}");
+            clauses.Add($"{aggregate} {condition.Operator.ToSql()} {sql.AddParameter(condition.BoundValue())}");
         }
 
         sql.Append(CultureInfo.InvariantCulture, $" HAVING {string.Join(" AND ", clauses)}");

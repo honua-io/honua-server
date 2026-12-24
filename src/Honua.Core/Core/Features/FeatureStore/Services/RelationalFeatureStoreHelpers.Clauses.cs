@@ -24,7 +24,6 @@ internal sealed class StatisticsHavingRequest
     public required Func<string, string> QuoteAttribute { get; init; }
     public required Func<object, string> AddParameter { get; init; }
     public required Func<StatisticType, string, string> FormatStatistic { get; init; }
-    public required Func<HavingComparisonOperator, string> FormatOperator { get; init; }
 }
 
 internal sealed class DeclaredOrderByRequest
@@ -120,7 +119,7 @@ internal static partial class RelationalFeatureStoreHelpers
             var marker = request.AddParameter(condition.BoundValue());
             request.Sql.Append(request.FormatStatistic(condition.StatisticType, fieldExpr))
                 .Append(' ')
-                .Append(request.FormatOperator(condition.Operator))
+                .Append(condition.Operator.ToSql())
                 .Append(' ')
                 .Append(marker);
         }

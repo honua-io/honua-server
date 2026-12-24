@@ -46,7 +46,7 @@ internal sealed class StacMappingService
     {
         internal required MetadataV2Object Resource { get; init; }
         internal required MetadataV2Layer Publication { get; init; }
-        internal required int LayerIndex { get; init; }
+        internal required string CollectionId { get; init; }
         internal required string BaseUrl { get; init; }
         internal IReadOnlySet<string>? SelectedProperties { get; init; }
         internal int? GeometrySrid { get; init; }
@@ -58,7 +58,7 @@ internal sealed class StacMappingService
         internal StacItemMappingContext(StacItemMappingOptions options)
         {
             Resource = options.Resource;
-            CollectionId = options.LayerIndex.ToString(CultureInfo.InvariantCulture);
+            CollectionId = options.CollectionId;
             IdFieldName = options.Resource.FindPrimaryIdField()?.Name ?? "objectid";
             StartTimeField = StacFilterHelpers.ResolveTemporalField(options.Resource, out var endField);
             EndTimeField = endField;
@@ -79,7 +79,7 @@ internal sealed class StacMappingService
             var collectionHref = $"{stacBase}/collections/{CollectionId}";
             ItemHrefPrefix = $"{collectionHref}/items/";
             OgcItemHrefPrefix = $"{options.BaseUrl}/ogc/features/collections/{CollectionId}/items/";
-            var title = ResolveDisplayName(options.Publication, options.Resource, options.LayerIndex);
+            var title = ResolveDisplayName(options.Publication, options.Resource, options.CollectionId);
             CollectionLink = Link.Create(href: collectionHref, rel: RelationTypes.Collection, type: MediaTypes.Json, title: title);
             ParentLink = Link.Create(href: collectionHref, rel: StacConstants.StacRelations.Parent, type: MediaTypes.Json, title: title);
             RootLink = Link.Create(href: stacBase, rel: StacConstants.StacRelations.Root, type: MediaTypes.Json, title: "STAC Catalog");
@@ -130,13 +130,12 @@ internal sealed class StacMappingService
     {
         var resource = resolved.Resource;
         var publication = resolved.Publication;
-        var layerIndex = resolved.LayerIndex;
         var baseUrl = context.BaseUrl;
         var descriptive = DescriptiveMetadataResolver.ForDataset(
             resolved.Snapshot.Graph, new(resource, resolved.Service, publication));
-        var collectionId = resolved.CollectionNumber.ToString(CultureInfo.InvariantCulture);
+        var collectionId = resolved.CollectionId;
         var stacBase = $"{baseUrl}/stac";
-        var displayName = ResolveDisplayName(publication, resource, layerIndex);
+        var displayName = ResolveDisplayName(publication, resource, collectionId);
         var governance = resource.WithStacServiceGovernanceFallbacks(
             DescriptiveMetadataResolver.GovernanceFor(resolved.Snapshot.Graph, resource, resolved.Service));
 
@@ -308,17 +307,17 @@ internal sealed class StacMappingService
     internal static string ResolveDisplayName(
         MetadataV2Layer publication,
         MetadataV2Object resource,
-        int layerIndex)
+        string collectionId)
     {
         return DescriptiveMetadataResolver.DatasetTitle(resource, publication)
-            ?? layerIndex.ToString(CultureInfo.InvariantCulture);
+            ?? collectionId;
     }
 
     public static StacItem MapFeatureToItem(
         Feature feature,
         MetadataV2Object resource,
         MetadataV2Layer publication,
-        int layerIndex,
+        string collectionId,
         string baseUrl,
         IReadOnlySet<string>? selectedProperties = null,
         int? geometrySrid = null,
@@ -329,7 +328,7 @@ internal sealed class StacMappingService
             {
                 Resource = resource,
                 Publication = publication,
-                LayerIndex = layerIndex,
+                CollectionId = collectionId,
                 BaseUrl = baseUrl,
                 SelectedProperties = selectedProperties,
                 GeometrySrid = geometrySrid,
@@ -599,6 +598,7 @@ internal sealed class StacMappingService
                 context.Http.RequestServices,
                 new MetadataV2ServiceLayerTriple(resolved.Service, resolved.Publication, resolved.Resource).BoundTo(resolved.Snapshot),
                 cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(resolved.Publication);
         var extent = await BuildStacExtentV2Async(
             resolved.Resource,
             resolved.StorageLayerId,
@@ -620,6 +620,7 @@ internal sealed class StacMappingService
     }
 
     // A source-backed layer's bounds come from its table as it is now; an empty table has the whole-world extent.
+    [RequiresPublishedLayerScope]
     private static async Task<StacSpatialExtent> ReadSourceSpatialExtentAsync(
         MetadataV2Object resource,
         (IFeatureReader Reader, int StorageLayerId) source,
@@ -637,6 +638,7 @@ internal sealed class StacMappingService
         return new StacSpatialExtent { Bbox = ImmutableArray.Create(bounds) };
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<StacExtent> BuildStacExtentV2Async(
         MetadataV2Object resource,
         int? storageLayerId,

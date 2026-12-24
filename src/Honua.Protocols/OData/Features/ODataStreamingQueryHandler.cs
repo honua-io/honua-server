@@ -449,7 +449,7 @@ internal sealed partial class ODataStreamingQueryHandler(
 
                 return await emptyPageHandler.HandleGetFeaturesNonStreamingAsync(
                     context,
-                    publicLayerId,
+                    layerId.Value,
                     filter,
                     select,
                     orderby,
@@ -512,7 +512,7 @@ internal sealed partial class ODataStreamingQueryHandler(
 
                 return await queryHandler.HandleGetFeaturesNonStreamingAsync(
                     context,
-                    publicLayerId,
+                    layerId.Value,
                     filter,
                     select,
                     orderby,
@@ -809,6 +809,7 @@ internal sealed partial class ODataStreamingQueryHandler(
         }
     }
 
+    [RequiresPublishedLayerScope]
     private static async IAsyncEnumerable<Feature> QueryAsStreamAsync(
         IFeatureReader featureReader,
         int storageLayerId,

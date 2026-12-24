@@ -38,6 +38,7 @@ internal sealed partial class ODataAggregationHandler
         _maxInputRows = Math.Clamp(maxInputRows, 1, 100000);
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<ODataAggregationResult> ProcessAggregationAsync(
         int layerId,
         MetadataV2Object resource,

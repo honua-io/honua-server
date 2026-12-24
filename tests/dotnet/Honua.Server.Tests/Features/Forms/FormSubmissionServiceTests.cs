@@ -712,7 +712,7 @@ public sealed partial class FormSubmissionServiceTests
             store,
             new FormPackageValidator(targetMetadataResolver, Options.Create(CreateLimitsOptions())),
             targetMetadataResolver,
-            CreateEdits(dependencies?.FeatureReader ?? Substitute.For<IFeatureReader>(), writer, dependencies?.EventPublisher),
+            CreateEdits(dependencies?.FeatureReader ?? ReaderHoldingTheStoredRow(), writer, dependencies?.EventPublisher),
             dependencies?.AttachmentStore ?? new RecordingAttachmentStore(),
             Options.Create(CreateLimitsOptions()),
             Options.Create(new FileUploadSecurityOptions()),
@@ -722,6 +722,14 @@ public sealed partial class FormSubmissionServiceTests
 
     private const string TargetServiceName = "test";
     private const int TargetLayerId = 0;
+
+    private static IFeatureReader ReaderHoldingTheStoredRow()
+    {
+        var reader = Substitute.For<IFeatureReader>();
+        reader.GetAsync(TargetLayerId, StoredFeatureId, Arg.Any<CancellationToken>())
+            .Returns(Feature.Create(StoredFeatureId, null, ImmutableDictionary<string, object?>.Empty));
+        return reader;
+    }
 
     private static IFeatureReader ReaderWithOwner(string owner)
     {

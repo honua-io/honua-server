@@ -354,11 +354,6 @@ internal static partial class WmsRequestHandlers
         return read.UseInjectedReader ? fallback : read.Reader;
     }
 
-    private static int ResolveServiceSrid(MetadataV2Service service, MetadataV2Object resource)
-        => service.SpatialReference?.ResolveSrid()
-            ?? resource.ReadSrid()
-            ?? 4326;
-
     private static string GetWmsLayerDisplayName(WmsLayer layer)
         => layer.Identifier;
 
@@ -922,16 +917,7 @@ internal static partial class WmsRequestHandlers
 
         var trimmed = crs.Trim();
         normalizedCrs = trimmed.ToUpperInvariant();
-        if (string.Equals(trimmed, "CRS:84", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(trimmed, "CRS84", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(trimmed, "OGC:CRS84", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(trimmed, "urn:ogc:def:crs:OGC:1.3:CRS84", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(trimmed, "urn:ogc:def:crs:OGC:2:84", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(trimmed, "http://www.opengis.net/def/crs/OGC/1.3/CRS84", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(trimmed, "http://www.opengis.net/def/crs/OGC/0/CRS84", StringComparison.OrdinalIgnoreCase) ||
-            (SpatialReferenceHelpers.TryParseCrsDefinition(trimmed, out var crsDefinition) &&
-             crsDefinition.Srid == 4326 &&
-             crsDefinition.AxisOrder == AxisOrder.EastNorth))
+        if (CrsIdentifier.IsCrs84(trimmed))
         {
             srid = 4326;
             normalizedCrs = "CRS:84";

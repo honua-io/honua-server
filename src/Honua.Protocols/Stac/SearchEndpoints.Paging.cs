@@ -53,6 +53,7 @@ internal static partial class SearchEndpoints
         return null;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<(int LocalOffset, int RemainingSkip, bool Exhausted)> AdvanceOmitCountSkipAsync(
         (IFeatureReader Reader, int StorageLayerId) target,
         (FeatureQuery Query, int TargetCount, int RemainingSkip) paging,

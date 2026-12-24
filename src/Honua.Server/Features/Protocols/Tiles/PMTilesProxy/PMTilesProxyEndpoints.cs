@@ -3,6 +3,7 @@
 
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
@@ -93,6 +94,7 @@ internal static partial class PMTilesProxyEndpoints
                 source.Service,
                 cancellationToken).ConfigureAwait(false);
             var archive = new ImmutableArchive(source.Resource, ImmutableArchiveReadPolicy.ReadScope(metadata.Metadata));
+            using var layerScope = LayerDefinitionFilterScope.Push(source.Publication);
             var refusal = accessError ?? await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
                 context, archive, cancellationToken).ConfigureAwait(false);
             if (refusal is not null)

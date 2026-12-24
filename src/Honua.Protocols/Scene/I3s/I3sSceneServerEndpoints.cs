@@ -414,7 +414,8 @@ internal static partial class I3sSceneServerEndpoints
         var provider = context.RequestServices.GetService<ISceneNodeGeometryProvider>();
         if (provider is null)
         {
-            var resources = await ResolveResourcesAsync(context, scene, cancellationToken).ConfigureAwait(false);
+            var availability = await ResolveResourcesAsync(context, scene, cancellationToken).ConfigureAwait(false);
+            var resources = availability.Resources;
             if (resources?.Nodes.TryGetValue(nodeId, out var node) == true)
             {
                 return BinaryResponse(context, scene, node.Geometry.Buffer, I3sGeometryContentType);
@@ -425,7 +426,7 @@ internal static partial class I3sSceneServerEndpoints
                 return BinaryResponse(context, scene, rootGeometry.Buffer, I3sGeometryContentType);
             }
 
-            return StandardErrorHelpers.CreateNotFound(context, "Node geometry is not available for this scene.");
+            return ResourceNotFound(context, availability, "Node geometry is not available for this scene.");
         }
 
         var geometry = await provider.GetNodeGeometryAsync(scene, nodeId, cancellationToken).ConfigureAwait(false);
@@ -495,13 +496,13 @@ internal static partial class I3sSceneServerEndpoints
         // an attribute request can only resolve a field the descriptor advertises.
         if (UsesPersistedResources(context))
         {
-            var resources = await ResolveResourcesAsync(context, scene, cancellationToken).ConfigureAwait(false);
-            if (resources?.Nodes.TryGetValue(nodeId, out var node) == true && node.Attributes.TryGetValue(fieldKey, out var buffer))
+            var availability = await ResolveResourcesAsync(context, scene, cancellationToken).ConfigureAwait(false);
+            if (availability.Resources?.Nodes.TryGetValue(nodeId, out var node) == true && node.Attributes.TryGetValue(fieldKey, out var buffer))
             {
                 return BinaryResponse(context, scene, buffer, I3sAttributeContentType);
             }
 
-            return StandardErrorHelpers.CreateNotFound(context, "Node attribute was not found.");
+            return ResourceNotFound(context, availability, "Node attribute was not found.");
         }
 
         var extent = await ResolveExtentAsync(context, scene, cancellationToken).ConfigureAwait(false);
@@ -558,11 +559,11 @@ internal static partial class I3sSceneServerEndpoints
         var scene = gate.Scene!;
         if (UsesPersistedResources(context))
         {
-            var resources = await ResolveResourcesAsync(context, scene, cancellationToken).ConfigureAwait(false);
+            var availability = await ResolveResourcesAsync(context, scene, cancellationToken).ConfigureAwait(false);
             var persistedType = await ResolveDatasetTypeAsync(context, scene, cancellationToken).ConfigureAwait(false);
-            var persistedExtent = resources?.Extent
+            var persistedExtent = availability.Resources?.Extent
                 ?? await ResolveExtentAsync(context, scene, cancellationToken).ConfigureAwait(false);
-            var persistedLayer = I3sSceneServiceBuilder.BuildPersistedLayer(scene, resources, persistedType, persistedExtent);
+            var persistedLayer = I3sSceneServiceBuilder.BuildPersistedLayer(scene, availability, persistedType, persistedExtent);
             if (layerId is not null) { return SerializeLayer(context, scene, persistedLayer); }
             var persistedService = I3sSceneServiceBuilder.BuildService(scene, persistedExtent);
             persistedService.Layers = [persistedLayer];
@@ -610,10 +611,11 @@ internal static partial class I3sSceneServerEndpoints
         }
 
         IReadOnlyList<I3sNodePageDocument>? pages;
+        I3sSceneAvailability? availability = null;
         if (UsesPersistedResources(context))
         {
-            var resources = await ResolveResourcesAsync(context, gate.Scene!, cancellationToken).ConfigureAwait(false);
-            pages = resources?.Pages;
+            availability = await ResolveResourcesAsync(context, gate.Scene!, cancellationToken).ConfigureAwait(false);
+            pages = availability.Resources?.Pages;
         }
         else
         {
@@ -624,7 +626,7 @@ internal static partial class I3sSceneServerEndpoints
         {
             // No loadable tileset (descriptor-only scene) or a page index past the
             // projected node tree: a deterministic 404 rather than an empty body.
-            return StandardErrorHelpers.CreateNotFound(context, "Scene node page was not found.");
+            return ResourceNotFound(context, availability, "Scene node page was not found.");
         }
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(
@@ -651,10 +653,10 @@ internal static partial class I3sSceneServerEndpoints
         var scene = gate.Scene!;
         if (UsesPersistedResources(context))
         {
-            var resources = await ResolveResourcesAsync(context, scene, cancellationToken).ConfigureAwait(false);
-            if (resources?.Statistics.TryGetValue(fieldKey, out var statistics) != true)
+            var availability = await ResolveResourcesAsync(context, scene, cancellationToken).ConfigureAwait(false);
+            if (availability.Resources?.Statistics.TryGetValue(fieldKey, out var statistics) != true)
             {
-                return StandardErrorHelpers.CreateNotFound(context, "Scene statistics field was not found.");
+                return ResourceNotFound(context, availability, "Scene statistics field was not found.");
             }
 
             var persistedBytes = JsonSerializer.SerializeToUtf8Bytes(statistics,
@@ -686,15 +688,19 @@ internal static partial class I3sSceneServerEndpoints
         context.RequestServices.GetService<ISceneNodeGeometryProvider>() is null
         && context.RequestServices.GetService<II3sSceneResourceProvider>() is not null;
 
-    private static async Task<I3sSceneResources?> ResolveResourcesAsync(HttpContext context, SceneDataset scene, CancellationToken cancellationToken)
+    private static async Task<I3sSceneAvailability> ResolveResourcesAsync(HttpContext context, SceneDataset scene, CancellationToken cancellationToken)
     {
         // This converter produces the 3DObject profile only. Preserve other
         // registered kinds without advertising incompatible resource buffers.
-        if (await ResolveDatasetTypeAsync(context, scene, cancellationToken).ConfigureAwait(false) != SceneDatasetType.HostedTiles)
-        { return null; }
-        var provider = context.RequestServices.GetService<II3sSceneResourceProvider>();
-        return provider is null ? null : await provider.GetResourcesAsync(scene, cancellationToken).ConfigureAwait(false);
+        return await ResolveDatasetTypeAsync(context, scene, cancellationToken).ConfigureAwait(false) == SceneDatasetType.HostedTiles
+            ? await context.RequestServices.GetRequiredService<II3sSceneResourceProvider>()
+                .GetResourcesAsync(scene, cancellationToken).ConfigureAwait(false)
+            : I3sSceneAvailability.Unavailable("I3S geometry is served for hosted 3D Tiles scenes only.");
     }
+
+    // A scene that has no I3S resources at all answers with the reason instead of naming the one missing resource.
+    private static IResult ResourceNotFound(HttpContext context, I3sSceneAvailability? availability, string detail)
+        => StandardErrorHelpers.CreateNotFound(context, availability?.UnavailableNotice ?? detail);
 
     private static async Task<IResult> HandleGetNodeTexture(
         string sceneId, int layerId, int nodeId, string textureId, HttpContext context,
@@ -704,13 +710,13 @@ internal static partial class I3sSceneServerEndpoints
         if (gate.Failure is { } failure) { return failure; }
         if (!UsesPersistedResources(context))
         { return StandardErrorHelpers.CreateNotFound(context, "Scene node texture is not available from the selected geometry provider."); }
-        var resources = await ResolveResourcesAsync(context, gate.Scene!, cancellationToken).ConfigureAwait(false);
-        if (resources?.Nodes.TryGetValue(nodeId, out var node) == true && node.Textures.TryGetValue(textureId, out var texture))
+        var availability = await ResolveResourcesAsync(context, gate.Scene!, cancellationToken).ConfigureAwait(false);
+        if (availability.Resources?.Nodes.TryGetValue(nodeId, out var node) == true && node.Textures.TryGetValue(textureId, out var texture))
         {
             return BinaryResponse(context, gate.Scene!, texture.Bytes, texture.ContentType);
         }
 
-        return StandardErrorHelpers.CreateNotFound(context, "Scene node texture was not found.");
+        return ResourceNotFound(context, availability, "Scene node texture was not found.");
     }
 
     private static IResult BinaryResponse(HttpContext context, SceneDataset scene, byte[] bytes, string contentType)

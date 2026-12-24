@@ -715,6 +715,46 @@ public sealed partial class CapabilityManifestEndpointTests
         }
     }
 
+    [IntegrationTheory]
+    [Endpoint("GET /api/v1/capabilities/manifest")]
+    [InlineData(HonuaEdition.Community, HttpStatusCode.PaymentRequired)]
+    [InlineData(HonuaEdition.Enterprise, HttpStatusCode.NotFound)]
+    public async Task GetManifest_I3sSceneServing_FollowsTheEditionThatTheRouteRequires(
+        HonuaEdition edition, HttpStatusCode routeStatus)
+    {
+        await AssertI3sSceneServingAsync(CreateManifestFixture(edition: edition, manifestFromRegistry: false), routeStatus);
+        await AssertI3sSceneServingAsync(CreateManifestFixture(edition: edition, manifestFromRegistry: true), routeStatus);
+    }
+
+    private static async Task AssertI3sSceneServingAsync(WebAppFixture fixture, HttpStatusCode routeStatus)
+    {
+        var licensed = routeStatus != HttpStatusCode.PaymentRequired;
+        await fixture.InitializeAsync();
+
+        try
+        {
+            using var client = fixture.CreateAdminClient();
+            using var response = await client.GetAsync("/api/v1/capabilities/manifest");
+            using var route = await client.GetAsync("/scenes/no-such-scene/SceneServer");
+
+            using var document = await ReadDocumentAsync(response);
+            var i3s = GetCapability(document.RootElement, "serve.i3s-scene");
+            i3s.GetProperty("available").GetBoolean().Should().Be(licensed);
+            i3s.GetProperty("entitlementKey").GetString().Should().Be("serve.i3s-scene");
+            i3s.GetProperty("minimumEdition").GetString().Should().Be("Enterprise");
+            if (!licensed)
+            {
+                i3s.GetProperty("reasonCode").GetString().Should().Be("license-required");
+            }
+
+            route.StatusCode.Should().Be(routeStatus);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     [IntegrationTest]
     [Endpoint("GET /api/v1/capabilities/manifest")]
     public async Task GetManifest_WithWorkspaceClaimTypeDifferentCasing_MatchesRbacWorkspaceScope()

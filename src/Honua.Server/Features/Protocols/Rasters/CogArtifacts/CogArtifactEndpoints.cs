@@ -3,6 +3,7 @@
 
 using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Infrastructure.FileStorage;
@@ -120,6 +121,7 @@ internal static class CogArtifactEndpoints
         var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
             context, target.Source.Resource, AuthorizationOperation.Export, target.Source.Service, cancellationToken).ConfigureAwait(false);
         // A raster export applies no row filter and withholds no field.
+        using var layerScope = LayerDefinitionFilterScope.Push(target.Source.Publication);
         var refusal = accessError ?? await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
             context, ImmutableArchive.Unscoped(target.Source.Resource), cancellationToken).ConfigureAwait(false);
         if (refusal is not null)

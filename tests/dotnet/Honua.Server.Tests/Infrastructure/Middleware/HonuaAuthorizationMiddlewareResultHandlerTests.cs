@@ -175,6 +175,22 @@ public sealed class HonuaAuthorizationMiddlewareResultHandlerTests
             authenticationType: AuthenticationExtensions.ApiKeyScheme));
 
     [UnitTest]
+    public async Task Forbid_AgentManagingCredentials_SaysAPersonMustDoIt()
+    {
+        var context = BuildContext(authenticated: true);
+        AgentPrincipal.MarkAgentOrigin(context);
+        context.Response.Body = new MemoryStream();
+        var failure = AuthorizationFailure.Failed([new AuthorizationFailureReason(
+            handler: new PassThroughAuthorizationHandler(),
+            message: AdminCredentialManagementAuthorizationHandler.MissingAuthorityCode)]);
+
+        await HandleAsync(context, PolicyAuthorizationResult.Forbid(failure));
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        ReadBody(context).Should().Contain("An agent cannot manage credentials").And.NotContain("this sign-in or key");
+    }
+
+    [UnitTest]
     public async Task Forbid_ReadOnlyAdminKeyOnAWrite_NamesTheMissingPermission()
     {
         var context = BuildContext(authenticated: false);

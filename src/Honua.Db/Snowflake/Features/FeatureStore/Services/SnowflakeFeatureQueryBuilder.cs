@@ -255,7 +255,6 @@ internal static partial class SnowflakeFeatureQueryBuilder
             QuoteAttribute = SnowflakeIdentifier.QuoteAttribute,
             AddParameter = context.AddParameter,
             FormatStatistic = StatisticExpression,
-            FormatOperator = HavingOperator,
         });
 
     private static void AppendStatisticsPagination(StringBuilder sb, FeatureQuery query)
@@ -298,19 +297,6 @@ internal static partial class SnowflakeFeatureQueryBuilder
                 $"Statistic type '{statisticType}' is not supported by the Snowflake provider."),
         };
     }
-
-    private static string HavingOperator(HavingComparisonOperator op)
-        => op switch
-        {
-            HavingComparisonOperator.Equal => "=",
-            HavingComparisonOperator.NotEqual => "<>",
-            HavingComparisonOperator.GreaterThan => ">",
-            HavingComparisonOperator.GreaterThanOrEqual => ">=",
-            HavingComparisonOperator.LessThan => "<",
-            HavingComparisonOperator.LessThanOrEqual => "<=",
-            _ => throw new NotSupportedException(
-                $"Having operator '{op}' is not supported by the Snowflake provider."),
-        };
 
     private static void GuardUnsupportedQueryFeatures(FeatureQuery query)
     {

@@ -139,7 +139,7 @@ internal static partial class MapServerEndpoints
                 return CreateExportBadRequest(context, responseFormat, "Invalid imageSR parameter.");
             }
 
-            var serviceSrid = ResolveExportServiceSrid(service, publishedLayers);
+            var serviceSrid = service.ResolveSrid(publishedLayers.Select(static layer => layer.Resource));
             // The service resource advertises the Web Mercator tile cache.
             // Clients that omit bboxSR/imageSR therefore send coordinates in that
             // CRS. serviceSrid stays the native CRS used to read features.
@@ -1684,13 +1684,6 @@ internal static partial class MapServerEndpoints
             .Where(trimmed => trimmed.Length > 0)
             .Any(trimmed => !int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out _));
     }
-
-    private static int ResolveExportServiceSrid(
-        MetadataV2Service service,
-        IReadOnlyList<MapServerMetadataLayerDescriptor> layers)
-        => service.SpatialReference?.ResolveSrid()
-            ?? layers.Select(static layer => layer.Resource.ReadSrid()).FirstOrDefault(static srid => srid.HasValue)
-            ?? SpatialReference.WGS84.Wkid;
 
     private static bool IsLayerVisibleAtScale(MapServerMetadataLayerDescriptor layer, double scaleDenominator)
     {

@@ -517,9 +517,11 @@ internal static partial class ServiceCollectionExtensions
         // Register field profiling service for style suggestions
         services.AddScoped<IFieldProfilingService>(serviceProvider =>
             new PostgresFieldProfilingService(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>(),
-                serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]));
+                new(
+                    serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                    LayerReadSecurityResolver.FromServices(serviceProvider),
+                    serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]),
+                serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>()));
 
         AddTableDiscoveryServices(services, configuration);
 
@@ -559,7 +561,10 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>(),
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(),
                 serviceProvider.GetService<ISchemaContext>(),
-                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
+                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>())
+            {
+                ServingRules = serviceProvider.GetServices<ILayerServingRule>()
+            });
         services.AddScoped<ILayerPublishingService>(static serviceProvider =>
             serviceProvider.GetRequiredService<PostgreSqlLayerPublishingService>());
         services.AddScoped<ILayerStatusWriter>(static serviceProvider =>

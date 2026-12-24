@@ -203,7 +203,7 @@ internal static class CollectionsEndpoints
         MetadataV2GraphSnapshot snapshot,
         CancellationToken cancellationToken)
     {
-        var byResource = new Dictionary<string, CollectionVisibilityEntry>(StringComparer.Ordinal);
+        var byView = new Dictionary<(string DatasetId, string Filters), CollectionVisibilityEntry>();
         var requiresAuth = false;
         var hasDenied = false;
         var totalPublications = snapshot.Graph.Publications.Count(snapshot.IsRoutable);
@@ -215,15 +215,19 @@ internal static class CollectionsEndpoints
                 lookup, publication).ConfigureAwait(false);
             hasDenied |= denied;
             requiresAuth |= authRequired;
-            if (entry is { } visibleEntry &&
-                (!byResource.TryGetValue(visibleEntry.Resource.Metadata.Id, out var existing) ||
-                 (publication.IsPrimary && !existing.Publication.IsPrimary)))
+            if (entry is not { } visibleEntry)
             {
-                byResource[visibleEntry.Resource.Metadata.Id] = visibleEntry;
+                continue;
+            }
+
+            var view = LayerReadSecurityTarget.ViewOf(snapshot, visibleEntry.Resource, publication);
+            if (!byView.TryGetValue(view, out var existing) || (publication.IsPrimary && !existing.Publication.IsPrimary))
+            {
+                byView[view] = visibleEntry;
             }
         }
 
-        var visible = byResource.Values
+        var visible = byView.Values
             .OrderBy(t => snapshot.ResolveStorageLayerId(t.Publication) ?? int.MaxValue)
             .ToArray();
         return new CollectionVisibilityResult
@@ -349,6 +353,10 @@ internal static class CollectionsEndpoints
         {
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
+        catch (Exception ex) when (ExceptionMapper.IsLayerSourceRefusal(ex))
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
+        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 rather than crash the request.
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -450,6 +458,7 @@ internal static class CollectionsEndpoints
                     new MetadataV2ServiceLayerTriple(service, publication, resource) { StorageLayerId = storageLayerId, Snapshot = snapshot },
                     cancellationToken).ConfigureAwait(false)
                 : null;
+            using var layerScope = LayerDefinitionFilterScope.Push(publication);
             temporalExtent = await OgcFeaturesUtilities.BuildTemporalExtentAsync(
                 resource,
                 storageLayerId.Value,

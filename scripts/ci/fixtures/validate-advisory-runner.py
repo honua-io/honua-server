@@ -15,6 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'scripts/ci/select-advisory-runner.sh'
+TRUNK_FULL_POOL = {'group': 'honua-trunk-full', 'labels': ['honua-trunk-full']}
 
 
 def admission_event(scenario):
@@ -35,6 +36,8 @@ class AdvisoryRunnerTests(unittest.TestCase):
             path = Path(directory)
             heartbeat = {'version': 1, 'instance': options.get('instance', 'i-123abc'), 'at': int(time.time()) - options.get('age', 0),
                          'heavy': {'version': 1, 'idle': options.get('idle', 3)}}
+            if 'trunk_full' in options:
+                heartbeat['trunk_full'] = options['trunk_full']
             (path / 'heartbeat').write_text(json.dumps(heartbeat))
             (path / 'aws').write_text('''#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$MOCK_DIR/calls"
@@ -49,16 +52,19 @@ esac
             env = {**os.environ, 'PATH': f'{directory}:{os.environ["PATH"]}',
                    'MOCK_DIR': directory, 'MOCK_ERROR': options.get('error', ''), 'GITHUB_OUTPUT': str(path / 'output'),
                    'HONUA_HEAVY_RUNNER': options.get('label', '["self-hosted","honua-heavy"]'), 'HOSTED_RUNNER': 'ubuntu-24.04'}
+            env.pop('HONUA_TRUNK_FULL_RUNNER', None)
+            if 'trunk_full_label' in options:
+                env['HONUA_TRUNK_FULL_RUNNER'] = options['trunk_full_label']
             env.pop('AWS_ACCESS_KEY_ID', None)
             if options.get('credential', 'present') == 'present':
                 env['AWS_ACCESS_KEY_ID'] = 'fixture'
-            result = subprocess.run(['bash', str(SCRIPT)], env=env, capture_output=True, text=True, check=True)
+            result = subprocess.run(['bash', str(SCRIPT), *options.get('pool', ())], env=env, capture_output=True, text=True, check=True)
             output = (path / 'output').read_text().removeprefix('runner=').strip()
             calls = (path / 'calls').read_text() if (path / 'calls').exists() else ''
             self.assertNotIn('set-desired-capacity', calls)
             self.assertNotIn('start-instances', calls)
             self.assertIn('Advisory compute:', result.stdout)
-            return json.loads(output), calls
+            return json.loads(output or 'null'), calls
 
     def test_fresh_idle_pool(self):
         selected, calls = self.select()
@@ -80,6 +86,30 @@ esac
         for idle in (3, 8):
             with self.subTest(idle=idle):
                 self.assertEqual(self.select({'idle': idle})[0], ['self-hosted', 'honua-heavy'])
+
+    def select_trunk_full(self, **options):
+        return self.select({'pool': ['trunk-full'], 'label': '', 'idle': 0, 'trunk_full': {'version': 1, 'idle': 12},
+                            'trunk_full_label': json.dumps(TRUNK_FULL_POOL), **options})
+
+    def test_trunk_full_pool_is_selected_when_enough_of_it_is_idle(self):
+        for idle in (10, 12):
+            with self.subTest(idle=idle):
+                self.assertEqual(self.select_trunk_full(trunk_full={'version': 1, 'idle': idle})[0], TRUNK_FULL_POOL)
+
+    def test_trunk_full_run_keeps_its_usual_runners_when_the_pool_is_not_ready(self):
+        for options in ({'trunk_full': {'version': 1, 'idle': 9}}, {'trunk_full': {'version': 2, 'idle': 12}},
+                        {'trunk_full': {'version': 1, 'idle': '12'}}, {'trunk_full': None}, {'age': 100}, {'age': -100},
+                        {'instance': 'i-old'}, {'error': 'host'}, {'error': 'heartbeat'}):
+            with self.subTest(options=options):
+                self.assertIsNone(self.select_trunk_full(**options)[0])
+
+    def test_trunk_full_pool_is_off_until_its_variable_is_set(self):
+        for options in ({'trunk_full_label': ''}, {'trunk_full_label': '"honua-trunk-full"'}, {'credential': 'absent'}):
+            with self.subTest(options=options):
+                self.assertEqual(self.select_trunk_full(**options), (None, ''))
+
+    def test_heavy_selection_never_names_the_trunk_full_pool(self):
+        self.assertEqual(self.select_trunk_full(pool=[])[0], 'ubuntu-24.04')
 
     def test_busy_stale_mismatched_or_future_heartbeat_falls_back(self):
         for options in ({'idle': 0}, {'age': 100}, {'age': -100}, {'instance': 'i-old'}, {'idle': 9}):
@@ -124,9 +154,10 @@ esac
         self.assertEqual(checkout['id'], 'trusted-base')
         self.assertEqual(checkout['with']['ref'], "${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}")
         self.assertFalse(checkout['with']['persist-credentials'])
-        for step in job['steps']:
+        for step in job['steps'][:-1]:
             self.assertIn("github.event_name == 'pull_request'", step['if'])
             self.assertIn('github.event.pull_request.head.repo.full_name == github.repository', step['if'])
+        for step in job['steps']:
             self.assertTrue(step['continue-on-error'])
             self.assertLessEqual(step['timeout-minutes'], 2)
         for step in job['steps'][1:]:
@@ -148,10 +179,11 @@ esac
             ('push', 'refs/heads/trunk', None, False),
             ('pull_request_target', 'refs/heads/trunk', 'fork/honua-server', False),
         )
-        cases = product(scenarios, (False, True), ('success', 'failure'), enumerate(steps))
+        cases = product(scenarios, (False, True), ('success', 'failure'), enumerate(steps[:-1]))
         for scenario, configured, checkout_outcome, (index, step) in cases:
             condition = step['if'].replace('vars.HONUA_HEAVY_RUNNER', "'configured'" if configured else "''")
             condition = condition.replace('steps.trusted-base', "steps['trusted-base']")
+            condition = condition.replace('inputs.trunk-full-run', 'false')
             with self.subTest(scenario=scenario, configured=configured, outcome=checkout_outcome, step=index):
                 actual = evaluate(condition, admission_event(scenario),
                                   {'steps': {'trusted-base': {'outcome': checkout_outcome}}})

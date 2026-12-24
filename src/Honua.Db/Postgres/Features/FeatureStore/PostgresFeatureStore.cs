@@ -566,6 +566,7 @@ internal sealed partial class PostgresFeatureStoreRefactored : IFeatureDataProvi
             : QueryResult<Feature>.Create(features.Length, features, false);
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<long> CountTopFeaturesAsync(
         int layerId,
         FeatureQuery query,
