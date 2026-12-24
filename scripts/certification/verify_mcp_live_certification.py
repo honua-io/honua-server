@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-# (contract, target) pairs that cannot run against the standalone read-only surface.
+# (contract, target) pairs that do not run against the standalone read-only surface.
 EXPECTED_SKIPPED_CONTRACTS = frozenset({
     ("list-pagination", "tools"),
     ("list-pagination", "resources"),
@@ -59,11 +59,16 @@ def _verify_summary(summary: dict) -> None:
         raise ValueError("MCP checked contracts must all pass; skipped contracts are counted separately")
 
 
-def _verify_skipped_contracts(report: dict) -> None:
-    skipped = [(entry.get("contract"), entry.get("target"))
-               for entry in report.get("contracts", []) if entry.get("status") == "skipped"]
-    if report["summary"].get("contractsSkipped", 0) != len(skipped):
-        raise ValueError("MCP report contractsSkipped must equal the number of skipped contracts it lists")
+def _verify_contracts(report: dict) -> None:
+    contracts = report.get("contracts")
+    if not isinstance(contracts, list) or not all(isinstance(entry, dict) for entry in contracts):
+        raise ValueError("MCP report must list its contracts")
+    if any(entry.get("status") not in ("passed", "skipped") for entry in contracts):
+        raise ValueError("MCP report must list every contract as passed or skipped")
+    skipped = [(entry.get("contract"), entry.get("target")) for entry in contracts if entry["status"] == "skipped"]
+    summary = report["summary"]
+    if (summary["contractsPassed"], summary.get("contractsSkipped")) != (len(contracts) - len(skipped), len(skipped)):
+        raise ValueError("MCP report summary must count the passed and skipped contracts it lists")
     unexpected = [pair for pair in skipped if pair not in EXPECTED_SKIPPED_CONTRACTS]
     if unexpected or len(set(skipped)) != len(skipped):
         raise ValueError(f"MCP report skipped unexpected or repeated contracts: {unexpected or skipped}")
@@ -72,7 +77,7 @@ def _verify_skipped_contracts(report: dict) -> None:
 def verify(report: dict, target: McpVerificationTarget) -> None:
     _verify_identity(report, target)
     _verify_summary(report.get("summary", {}))
-    _verify_skipped_contracts(report)
+    _verify_contracts(report)
 
 
 def main() -> None:

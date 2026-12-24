@@ -176,7 +176,7 @@ class ExecuteWfs20RunnerTests(unittest.TestCase):
 class RunCiteWms11RunnerTests(unittest.TestCase):
     """run-cite-wms11-tests.sh must parse ignored= and reject ignored or mismatched counts."""
 
-    def _run_wms11_analysis(self, xml: str, timed_out: bool = False) -> subprocess.CompletedProcess[str]:
+    def _run_wms11_analysis(self, xml: str, runner_timed_out: str = "false") -> subprocess.CompletedProcess[str]:
         script_path = REPO_ROOT / "scripts/conformance/cite/run-cite-wms11-tests.sh"
         section = _extract_section(script_path, "RESULTS_FOUND=false")
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,7 +190,7 @@ class RunCiteWms11RunnerTests(unittest.TestCase):
                 'EXPECTED_TOTAL_TESTS=4\n'
                 'VERBOSE=false\n'
                 'runner_exit=0\n'
-                f'runner_timed_out={str(timed_out).lower()}\n'
+                f'runner_timed_out={runner_timed_out}\n'
                 'PROFILE="default"\n'
                 'CAPS_URL="http://example.invalid"\n'
                 'FAILED_TESTS=0\n'
@@ -217,7 +217,7 @@ class RunCiteWms11RunnerTests(unittest.TestCase):
                 self.assertEqual(proc.returncode, expected_rc, proc.stdout + proc.stderr)
 
     def test_timed_out_run_fails_with_complete_results(self) -> None:
-        proc = self._run_wms11_analysis(_testng((4, 4, 0, 0), 0), timed_out=True)
+        proc = self._run_wms11_analysis(_testng((4, 4, 0, 0), 0), runner_timed_out="true")
         self.assertEqual(proc.returncode, 124, proc.stdout + proc.stderr)
 
 

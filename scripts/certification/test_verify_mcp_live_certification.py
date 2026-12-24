@@ -21,8 +21,10 @@ class McpLiveCertificationTests(unittest.TestCase):
             "provenance": {"suiteGitSha": self.source, "targetUrl": surface},
             "summary": {
                 "pass": True, "failures": 0, "contractsFailed": 0, "contractsBlocked": 0,
-                "toolsDiscovered": 10, "toolsRoundTripped": 8, "contractsChecked": 8, "contractsPassed": 8,
+                "toolsDiscovered": 10, "toolsRoundTripped": 8, "contractsChecked": 1, "contractsPassed": 1,
+                "contractsSkipped": 0,
             },
+            "contracts": [{"contract": "error-shape", "target": "tools/call", "status": "passed"}],
         }
 
     def check(self, report, transport="rest"):
@@ -49,7 +51,7 @@ class McpLiveCertificationTests(unittest.TestCase):
             ("summary", "contractsBlocked", 1),
             ("summary", "toolsRoundTripped", 0),
             ("summary", "contractsChecked", 0),
-            ("summary", "contractsPassed", 1),
+            ("summary", "contractsPassed", 2),
         ]
         for section, key, value in controls:
             with self.subTest(section=section, key=key):
@@ -60,8 +62,8 @@ class McpLiveCertificationTests(unittest.TestCase):
 
     def report_with_skips(self, skipped):
         report = copy.deepcopy(self.report)
-        report["summary"].update(contractsChecked=1, contractsPassed=1, contractsSkipped=len(skipped))
-        report["contracts"] = [{"contract": "read-round-trip", "target": "tools", "status": "passed"}] + [
+        report["summary"]["contractsSkipped"] = len(skipped)
+        report["contracts"] += [
             {"contract": contract, "target": target, "status": "skipped"} for contract, target in skipped]
         return report
 
@@ -74,7 +76,7 @@ class McpLiveCertificationTests(unittest.TestCase):
 
     def test_refuses_an_unexpected_or_repeated_skip(self):
         expected = sorted(EXPECTED_SKIPPED_CONTRACTS)
-        for skipped in ([*expected[1:], ("read-round-trip", "tools")], [expected[0], expected[0]]):
+        for skipped in ([*expected[1:], ("error-shape", "tools/call")], [expected[0], expected[0]]):
             with self.subTest(skipped=skipped), self.assertRaises(ValueError):
                 self.check(self.report_with_skips(skipped))
 
@@ -84,6 +86,12 @@ class McpLiveCertificationTests(unittest.TestCase):
             report["summary"]["contractsSkipped"] = count
             with self.subTest(count=count), self.assertRaises(ValueError):
                 self.check(report)
+
+    def test_refuses_a_contract_list_that_does_not_support_the_summary(self):
+        passed = self.report["contracts"][0]
+        for contracts in (None, [], ["error-shape"], [{**passed, "status": "failed"}], [passed, passed]):
+            with self.subTest(contracts=contracts), self.assertRaises(ValueError):
+                self.check({**self.report, "contracts": contracts})
 
     def test_refuses_missing_report_or_non_exact_source(self):
         with self.assertRaises(ValueError):
