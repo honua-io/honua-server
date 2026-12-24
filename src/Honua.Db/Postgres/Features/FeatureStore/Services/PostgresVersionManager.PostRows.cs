@@ -36,6 +36,8 @@ internal sealed partial class PostgresVersionManager
         }
     }
 
+    private readonly record struct PostedRowsCheck(PostedRows Rows, IReadOnlyDictionary<int, SqlFragment> WriteFilters);
+
     public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default)
         => PostScopeAsync(new PostScope(versionId, Rows: null), cancellationToken);
 
@@ -82,17 +84,17 @@ internal sealed partial class PostgresVersionManager
         }
 
         var postedRows = new PostedRows(scope.VersionId, [.. layerIds], [.. objectIds]);
-        await EnsurePostedRowsWritableAsync(ctx, postedRows, scope.WriteFilters, cancellationToken).ConfigureAwait(false);
+        await EnsurePostedRowsWritableAsync(ctx, new PostedRowsCheck(postedRows, scope.WriteFilters), cancellationToken).ConfigureAwait(false);
         return postedRows;
     }
 
     // A post writes the branch row over the DEFAULT row, so the caller must be allowed both.
     private static async Task EnsurePostedRowsWritableAsync(
         SessionTx ctx,
-        PostedRows rows,
-        IReadOnlyDictionary<int, SqlFragment> writeFilters,
+        PostedRowsCheck check,
         CancellationToken cancellationToken)
     {
+        var (rows, writeFilters) = check;
         if (writeFilters.Count == 0)
         {
             return;

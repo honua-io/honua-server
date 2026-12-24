@@ -970,40 +970,15 @@ public static partial class VersionManagementServerEndpoints
             return editSessionBlock;
         }
 
+        var target = new PostTarget(serviceId, versionId, partialPost);
         // Async fast path: start a durable, pollable post job under the version lock.
         if (ParseAsyncRequested(values!))
         {
-            var job = await StartPostJobAsync(jobRunner, new PostTarget(serviceId, versionId, partialPost), new ContextToken(context, cancellationToken)).ConfigureAwait(false);
+            var job = await StartPostJobAsync(jobRunner, target, new ContextToken(context, cancellationToken)).ConfigureAwait(false);
             return AcceptedJob(context, serviceId, versionGuid, job);
         }
 
-        try
-        {
-            var result = await PostVersionAsync(versionManager, new PostTarget(serviceId, versionId, partialPost), cancellationToken).ConfigureAwait(false);
-            var response = new PostResponse
-            {
-                Success = result.Posted,
-                AppliedChanges = result.AppliedChanges,
-                ServerGeneration = result.ServerGeneration,
-                BlockedByConflicts = result.BlockedByConflicts,
-            };
-
-            await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(context).ConfigureAwait(false);
-            return Results.Json(response, VersionManagementJsonContext.Default.PostResponse,
-                contentType: "application/json");
-        }
-        catch (AgentFeatureWriteApprovalRequiredException ex)
-        {
-            return StandardErrorHelpers.CreateForbidden(context, ex.Message);
-        }
-        catch (ResourceAccessDeniedException)
-        {
-            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
-        }
-        catch (VersionLockedException ex)
-        {
-            return InProgress(context, ex);
-        }
+        return await ExecutePostAsync(versionManager, target, new ContextToken(context, cancellationToken)).ConfigureAwait(false);
     }
 
     private static async Task<IResult> HandleJobStatus(

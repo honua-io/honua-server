@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -9,6 +10,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http;
@@ -62,7 +64,38 @@ public static partial class VersionManagementServerEndpoints
         return await versionManager.PostRowsAsync(rows.Request, cancellationToken).ConfigureAwait(false);
     }
 
-    // A null request with no error means that the caller did not name rows, so the whole version is posted.
+    private static async Task<IResult> ExecutePostAsync(IVersionManager versionManager, PostTarget target, ContextToken call)
+    {
+        try
+        {
+            var result = await PostVersionAsync(versionManager, target, call.CancellationToken).ConfigureAwait(false);
+            var response = new PostResponse
+            {
+                Success = result.Posted,
+                AppliedChanges = result.AppliedChanges,
+                ServerGeneration = result.ServerGeneration,
+                BlockedByConflicts = result.BlockedByConflicts,
+            };
+
+            await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(call.Context).ConfigureAwait(false);
+            return Results.Json(response, VersionManagementJsonContext.Default.PostResponse,
+                contentType: "application/json");
+        }
+        catch (AgentFeatureWriteApprovalRequiredException ex)
+        {
+            return StandardErrorHelpers.CreateForbidden(call.Context, ex.Message);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage);
+        }
+        catch (VersionLockedException ex)
+        {
+            return InProgress(call.Context, ex);
+        }
+    }
+
+    // No rows and no error means that the caller did not name rows, so the whole version is posted.
     private static async Task<(NamedPostRows? Rows, IResult? Error)> ParsePostRowsAsync(
         MetadataV2Service service,
         RowsParseInput input,

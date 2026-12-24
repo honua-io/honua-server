@@ -197,10 +197,7 @@ internal sealed partial class TileOperationExecutionCore
         IServiceProvider services,
         CancellationToken cancellationToken)
     {
-        if (!string.Equals(request.TileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ExportException("Only TileMatrixSetId 'WebMercatorQuad' is currently supported.");
-        }
+        RequireSupportedTileMatrixSet(request);
 
         var store = OpenExportStore(services, request.ExportId!);
         var pointerETag = await store.ReadPointerETagAsync(cancellationToken).ConfigureAwait(false);
@@ -231,6 +228,14 @@ internal sealed partial class TileOperationExecutionCore
             PublicPromoter = services.GetService<PublicExportPromoter>(),
             PublicRevocation = services.GetService<PublicExportRevocationService>()
         };
+    }
+
+    private static void RequireSupportedTileMatrixSet(TileOperationStartRequest request)
+    {
+        if (!string.Equals(request.TileMatrixSetId, "WebMercatorQuad", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ExportException("Only TileMatrixSetId 'WebMercatorQuad' is currently supported.");
+        }
     }
 
     private static ExportStore OpenExportStore(IServiceProvider services, string exportId)
