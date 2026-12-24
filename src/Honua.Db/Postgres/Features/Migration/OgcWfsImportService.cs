@@ -395,8 +395,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                     break;
                 }
 
-                // A total below what has been received cannot describe this result.
-                reportedTotal = page.NumberMatched >= startIndex + page.Features.Count ? page.NumberMatched : reportedTotal;
+                reportedTotal = CredibleTotal(page.NumberMatched, startIndex + page.Features.Count) ?? reportedTotal;
                 if (page.Features.Count == 0)
                 {
                     break;
@@ -450,8 +449,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 perTypeWarnings.Add("Source features contained mixed geometry types; coercion to declared geometry type may have occurred.");
             }
 
-            if (classification == MigrationFidelityAutomationStatuses.Automated &&
-                DescribeIncompleteRead(reportedTotal, startIndex) is { } incompleteRead &&
+            if (classification == MigrationFidelityAutomationStatuses.Automated && DescribeIncompleteRead(reportedTotal, startIndex) is { } incompleteRead &&
                 await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
             {
                 perTypeWarnings.Add($"{incompleteRead}, so the existing table was kept.");
@@ -760,6 +758,9 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             .ToLowerInvariant();
         return stagingPrefix + tableName[..maxNameLength] + "_" + suffix;
     }
+
+    // A total below what has been received cannot describe the result.
+    private static int? CredibleTotal(int? reportedTotal, int received) => reportedTotal >= received ? reportedTotal : null;
 
     private static string? DescribeIncompleteRead(int? reportedTotal, int received) => reportedTotal switch
     {

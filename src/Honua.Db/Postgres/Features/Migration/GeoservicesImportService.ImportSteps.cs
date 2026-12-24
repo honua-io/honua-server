@@ -376,9 +376,7 @@ internal sealed partial class GeoservicesImportService
 
             if (replacingExistingTarget)
             {
-                await SwapStagingIntoTargetAsync(connection, targetSchema, loadTable, request.TableName, cancellationToken);
-                // A layer can move to another service without publishing the table again.
-                await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(transaction, intendedPublication, cancellationToken);
+                await ReplaceTargetAsync(transaction, (loadTable, intendedPublication), cancellationToken);
             }
 
             // Phase 4: Create spatial index
@@ -902,6 +900,18 @@ internal sealed partial class GeoservicesImportService
         await ImportedDatasetSpatialMetadata.LockTargetAsync(
             transaction, (publication.Table.Schema, publication.Table.Name), cancellationToken);
         await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(transaction, publication, cancellationToken);
+    }
+
+    private static async Task ReplaceTargetAsync(
+        NpgsqlTransaction transaction,
+        (string StagingTable, PublishedImportLayers.IntendedPublication Publication) replacement,
+        CancellationToken cancellationToken)
+    {
+        var target = replacement.Publication.Table;
+        await SwapStagingIntoTargetAsync(
+            transaction.Connection!, target.Schema, replacement.StagingTable, target.Name, cancellationToken);
+        // A layer can have moved to another service since the transfer began.
+        await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(transaction, replacement.Publication, cancellationToken);
     }
 
     private static void RequireCompleteRead(MigrationFidelitySourceSnapshotInput source, int received, string tableName)
