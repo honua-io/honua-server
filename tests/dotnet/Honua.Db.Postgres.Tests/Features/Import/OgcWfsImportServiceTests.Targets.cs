@@ -174,6 +174,21 @@ public sealed partial class OgcWfsImportServiceTests
     }
 
     [Fact]
+    public async Task ImportFeaturesAsync_IndexSlowerThanTheServingLimits_ImportsTheType()
+    {
+        await using var schema = await CreateTemporarySchemaAsync("wfs_slow_index");
+        await using var slowIndex = await SlowIndexBuilds.InSchemaAsync(fixture, schema.Name);
+        using var client = new HttpClient(NamedPoint("first"));
+        var service = CreateService(
+            client, WithFeatureTypes("demo:roads"), (schema.Name, new ServingTimeoutsConnectionProvider(fixture.ConnectionString)));
+
+        var result = await service.ImportFeaturesAsync(RequestInto(schema.Name));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.FeaturesCopied.Should().Be(1);
+    }
+
+    [Fact]
     public async Task ImportFeaturesAsync_MoveNamedAfterASeparateImport_ContinuesTheEarlierTable()
     {
         await using var schema = await CreateTemporarySchemaAsync("wfs_late");

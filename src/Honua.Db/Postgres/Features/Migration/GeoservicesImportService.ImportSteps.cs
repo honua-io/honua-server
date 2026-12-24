@@ -50,6 +50,7 @@ internal sealed partial class GeoservicesImportService
             .OpenAsync(lease, cancellationToken, hasCallerTransaction: lease.Transaction is not null);
         var connection = session.Connection;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await ImportStatementBudget.ApplyToRemoteTransferAsync(transaction, cancellationToken);
 
         // One import per target table, for the whole job. A retry submitted while the original
         // job is still running, or two imports aimed at the same table, would otherwise race: the loser

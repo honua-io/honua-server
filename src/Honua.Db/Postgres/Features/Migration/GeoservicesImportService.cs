@@ -10,6 +10,7 @@ using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.FileImport;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -86,6 +87,7 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         CancellationToken cancellationToken)
     {
         await using var cmd = connection.CreateCommand();
+        cmd.CommandTimeout = ImportStatementBudget.CommandTimeoutSeconds;
         // Derived like PostgreSQL's own implicit names. A plain "<table>_geom_idx" is truncated to 63
         // bytes, which for a 63-byte table name is the table's own name, so IF NOT EXISTS silently
         // skipped the index.
@@ -211,6 +213,7 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         CancellationToken cancellationToken)
     {
         await using var cmd = connection.CreateCommand();
+        cmd.CommandTimeout = ImportStatementBudget.CommandTimeoutSeconds;
         cmd.CommandText = $"ANALYZE {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)}";
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }

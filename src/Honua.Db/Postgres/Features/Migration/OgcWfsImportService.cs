@@ -835,9 +835,13 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         return result != null && result != DBNull.Value;
     }
 
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await ImportStatementBudget.ApplyToStatementsAsync(transaction, cancellationToken).ConfigureAwait(false);
     private static async Task CreateSpatialIndexAsync(NpgsqlConnection connection, string schemaName, string tableName, CancellationToken cancellationToken)
+        cmd.CommandTimeout = ImportStatementBudget.CommandTimeoutSeconds;
     {
         await using var cmd = connection.CreateCommand();
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         cmd.CommandText = $"CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(tableName))} ON {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} USING GIST (geom)";
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
