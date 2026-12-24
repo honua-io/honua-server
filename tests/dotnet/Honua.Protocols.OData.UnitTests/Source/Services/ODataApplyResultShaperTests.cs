@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using FluentAssertions;
+using Honua.Core.Features.Query;
 using Honua.Protocols.OData.Models;
 using Honua.Protocols.OData.Services;
 using Honua.TestKit.Attributes;
@@ -52,6 +53,18 @@ public sealed class ODataApplyResultShaperTests
 
         shape.Should().Throw<Honua.Core.Exceptions.ValidationException>().WithMessage("*must be a property name followed by optional asc or desc.");
     }
+
+    [UnitTest]
+    public void Shape_OrderByAtTheSortTermLimit_SortsTheRows()
+        => ShapeTwoRowsOrderedBy(RequestedSort.MaxTerms).Value.Cast<Dictionary<string, object?>>()
+            .Select(row => row["objectid"]).Should().Equal(1L, 2L);
+
+    private static ODataAggregationResult ShapeTwoRowsOrderedBy(int termCount)
+        => ODataApplyResultShaper.Shape(
+            new ODataAggregationResult { Value = [Row(2), Row(1)] },
+            new ODataApplyResultSchema(new ParsedAggregation { Type = AggregationType.GroupBy, GroupByFields = ["objectid"] }, NoDecimals),
+            new ODataApplyResultOptions(
+                string.Join(',', Enumerable.Repeat("objectid", termCount)), new ODataResultPage(null, null), ODataResultCount.Omitted));
 
     [UnitTest]
     public void GetDistinctKey_WholeNumbersNearTheInt64Limit_MatchAcrossTypes()

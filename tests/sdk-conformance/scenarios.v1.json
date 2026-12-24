@@ -1083,7 +1083,8 @@
         "sentFields": {"type": "string-list", "description": "Attribute names in that request apart from the object id, sorted"},
         "savedStatus": {"type": "string", "description": "status of the row read back"},
         "createdRowCount": {"type": "integer", "description": "Rows on the server that hold the new name"},
-        "queuedCreateCount": {"type": "integer", "description": "Creates waiting in the form"}
+        "queuedCreateCount": {"type": "integer", "description": "Creates waiting in the form"},
+        "droppedReplyCount": {"type": "integer", "description": "Edit requests whose reply the proxy dropped after the server answered, as its list of faults shows"}
       },
       "assertions": [
         {"actual": "saveRequestCount", "operator": "equals", "expected": {"value": 1}},
@@ -1096,7 +1097,8 @@
         },
         {"actual": "savedStatus", "operator": "equals", "expected": {"value": "closed"}},
         {"actual": "createdRowCount", "operator": "equals", "expected": {"value": 1}},
-        {"actual": "queuedCreateCount", "operator": "equals", "expected": {"value": 0}}
+        {"actual": "queuedCreateCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "droppedReplyCount", "operator": "equals", "expected": {"value": 1}}
       ]
     },
     {

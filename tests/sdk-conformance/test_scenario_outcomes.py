@@ -249,6 +249,12 @@ class AlternativeOutcomeTests(unittest.TestCase):
             ("backgroundRunCount", 0), ("backgroundRunCount", 999999), ("refusedConnectionCount", 0),
             ("refusedConnectionCount", 999999), ("unauthorizedReplyCount", 0), ("unauthorizedReplyCount", 2)]))
 
+    def test_a_second_save_that_met_no_dropped_reply_proves_nothing(self):
+        saved = {"saveRequestCount": 1, "sentFields": ["status"], "savedStatus": "closed", "createdRowCount": 1,
+                 "queuedCreateCount": 0, "droppedReplyCount": 1}
+        self.assert_outcomes("U03", OutcomeExpectation({}, saved, [
+            ("createdRowCount", 2), ("queuedCreateCount", 1), ("droppedReplyCount", 0), ("droppedReplyCount", 2)]))
+
     def test_a_retry_that_met_no_refusal_proves_nothing(self):
         ordered = {"finalStatus": "second", "pendingCount": 0, "refusedEditCount": 1}
         self.assert_outcomes("W03", OutcomeExpectation({}, ordered, [

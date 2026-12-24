@@ -13,6 +13,7 @@ using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Internal;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
 using Honua.Infrastructure.Authentication;
@@ -244,6 +245,14 @@ internal sealed partial class ODataStreamingQueryHandler(
                 if (ODataRequestValidation.RefuseApplyTopAbovePageSize(context, _validationService, topValue) is { } applyTopError)
                 {
                     return applyTopError;
+                }
+
+                if (RequestedSort.ExceedsMaxTerms(orderby))
+                {
+                    return ODataUtilityService.CreateODataError(
+                        context,
+                        "InvalidQueryOption",
+                        RequestedSort.TooManyTermsMessage("$orderby"));
                 }
 
                 var resolvedLayerId = layerId;

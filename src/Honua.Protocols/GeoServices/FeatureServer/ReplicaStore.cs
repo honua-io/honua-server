@@ -64,4 +64,6 @@ internal sealed record ReplicaState(
     public int[]? StorageLayerIds { get; init; }
 
     public long? ResyncTargetGeneration { get; init; }
+
+    public long? ResyncOriginGeneration { get; init; }
 }

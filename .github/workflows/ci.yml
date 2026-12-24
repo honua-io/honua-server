@@ -1095,7 +1095,7 @@ jobs:
           while IFS= read -r -d '' trx; do
             trx_args+=(--trx "${trx}")
           done < <(find artifacts/test-results -name '*.trx' -print0)
-          python3 scripts/ci/assert-trx-executed.py --label 'Foundation test results' "${trx_args[@]}"
+          python3 scripts/ci/assert-trx-executed.py --label 'Foundation test results' --min-passed-per-trx 1 "${trx_args[@]}"
 
       # Republish under the pre-split artifact name so anything pointing at
       # `foundation-test-results` keeps working.

@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics;
 using System.Text.Json;
 using Honua.Core.Features.Console.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -10,6 +9,7 @@ using Honua.Core.Features.Metadata.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.Tests.MetadataRelease;
+using Honua.Tests.Telemetry;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Tests.Features.Metadata.Services;
@@ -21,14 +21,7 @@ public sealed class MetadataReleaseServiceTests
     [UnitTest]
     public async Task GetSemanticInventoryAsync_WhenObserved_EmitsRegisteredMetadataActivity()
     {
-        var activities = new List<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = static source => source.Name == "Honua.Core.Metadata",
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activity => activities.Add(activity),
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var capture = new ActivityCapture("Honua.Core.Metadata");
         var service = CreateService(BuildGraph("dev", 41, MetadataV2ObjectType.Map));
 
         await service.GetSemanticInventoryAsync(
@@ -38,10 +31,8 @@ public sealed class MetadataReleaseServiceTests
                 ArtifactKind = MetadataSemanticArtifactKind.Resource,
             });
 
-        activities.Should().Contain(activity =>
-            activity.Source.Name == "Honua.Core.Metadata" &&
-            activity.OperationName == "honua.metadata.release.inventory" &&
-            activity.TagObjects.Any(tag => tag.Key == "metadata.inventory.count" && Equals(tag.Value, 1)));
+        capture.SingleActivity("honua.metadata.release.inventory")
+            .GetTagItem("metadata.inventory.count").Should().Be(1);
     }
 
     [UnitTest]

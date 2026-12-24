@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Query;
 using NSubstitute;
 using Honua.Core.Features.Security;
 using Honua.Core.Features.Security.Abstractions;
@@ -172,6 +173,44 @@ public sealed class ODataQueryHandlerTests
     [UnitTest]
     public async Task HandleGetLayersAsync_WithTopZero_ReturnsEmptyValueArrayAndNoNextLink()
     {
+        var context = await GetLayersAsync(new("?$top=0&$count=true") { Top = "0", Count = "true" });
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+        context.Response.Body.Position = 0;
+        using var doc = await System.Text.Json.JsonDocument.ParseAsync(context.Response.Body);
+        doc.RootElement.GetProperty("value").GetArrayLength().Should().Be(0);
+        doc.RootElement.GetProperty("@odata.count").GetInt64().Should().Be(1);
+        doc.RootElement.TryGetProperty("@odata.nextLink", out _).Should().BeFalse();
+    }
+
+    [UnitTheory]
+    [InlineData(RequestedSort.MaxTerms, StatusCodes.Status200OK)]
+    [InlineData(RequestedSort.MaxTerms + 1, StatusCodes.Status400BadRequest)]
+    public async Task HandleGetLayersAsync_OrderBy_AcceptsUpToTheSortTermLimit(int termCount, int expectedStatus)
+    {
+        var orderBy = string.Join(',', Enumerable.Repeat("id", termCount));
+
+        var context = await GetLayersAsync(new("?$orderby=" + orderBy) { OrderBy = orderBy });
+
+        context.Response.StatusCode.Should().Be(expectedStatus);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        var body = await reader.ReadToEndAsync();
+        body.Contains($"at most {RequestedSort.MaxTerms} sort terms", StringComparison.Ordinal)
+            .Should().Be(expectedStatus == StatusCodes.Status400BadRequest);
+    }
+
+    private sealed record LayersRequest(string QueryString)
+    {
+        public string? Top { get; init; }
+
+        public string? Count { get; init; }
+
+        public string? OrderBy { get; init; }
+    }
+
+    private static async Task<DefaultHttpContext> GetLayersAsync(LayersRequest request)
+    {
         using var provider = CreateProvider(["OData"]);
         var graphProvider = provider.GetRequiredService<IMetadataV2GraphProvider>();
         var services = new ServiceCollection()
@@ -190,7 +229,7 @@ public sealed class ODataQueryHandlerTests
         context.Request.Scheme = "http";
         context.Request.Host = new HostString("localhost");
         context.Request.Path = "/odata/Layers";
-        context.Request.QueryString = new QueryString("?$top=0&$count=true");
+        context.Request.QueryString = new QueryString(request.QueryString);
 
         var validationService = new ODataValidationService(
             new Honua.Core.Features.Validation.CommonQueryValidator(
@@ -208,15 +247,9 @@ public sealed class ODataQueryHandlerTests
         var handler = new Honua.Protocols.OData.ODataQueryHandler(
             dependencies,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<Honua.Protocols.OData.ODataQueryHandler>.Instance);
-        var result = await handler.HandleGetLayersAsync(context, top: "0", count: "true");
+        var result = await handler.HandleGetLayersAsync(context, top: request.Top, count: request.Count, orderby: request.OrderBy);
         await result.ExecuteAsync(context);
-
-        context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
-        context.Response.Body.Position = 0;
-        using var doc = await System.Text.Json.JsonDocument.ParseAsync(context.Response.Body);
-        doc.RootElement.GetProperty("value").GetArrayLength().Should().Be(0);
-        doc.RootElement.GetProperty("@odata.count").GetInt64().Should().Be(1);
-        doc.RootElement.TryGetProperty("@odata.nextLink", out _).Should().BeFalse();
+        return context;
     }
 
     private static async Task<ServiceProvider> CreateTenantProviderAsync(string? tenantId, bool includeVisibleSibling)

@@ -136,6 +136,30 @@ public sealed class ReplicaSyncServiceUploadFilterTests
         report.Conflicts.Should().ContainSingle(c => c.ObjectId == 42 && c.Applied);
     }
 
+    [UnitTheory]
+    [InlineData(FeatureEditOperationKind.Update, FeatureChangeOperation.Update, ReplicaConflictType.UpdateDelete)]
+    [InlineData(FeatureEditOperationKind.Delete, FeatureChangeOperation.Update, ReplicaConflictType.DeleteDelete)]
+    [InlineData(FeatureEditOperationKind.Delete, FeatureChangeOperation.Insert, ReplicaConflictType.DeleteDelete)]
+    public async Task ApplyUpload_ConflictingRowNoLongerReadsThroughTheLayer_IsRecordedAsAServerDelete(
+        FeatureEditOperationKind clientEdit, FeatureChangeOperation serverChange, ReplicaConflictType expected)
+    {
+        var (tracker, _) = CreateOriginAwareTracker(PeerChange(11, "replica-2") with { Operation = serverChange });
+        var capturer = Substitute.For<IReplicaServerStateCapturer>();
+        capturer.CaptureTokensAsync(default, default).ReturnsForAnyArgs(new Dictionary<long, ReplicaConflictStateTokenCapture>());
+        capturer.CaptureAsync(default, default)
+            .ReturnsForAnyArgs(new Dictionary<(int PublicLayerId, long ObjectId), ReplicaConflictServerStateCapture>());
+        var conflicts = Substitute.For<IReplicaConflictRepository>();
+        conflicts.SupportsConflictReview.Returns(true);
+        var service = new ReplicaSyncService(tracker, conflicts, NullLogger<ReplicaSyncService>.Instance);
+        var edits = ImmutableArray.Create(new ReplicaUploadEdit(clientEdit, ObjectId: 42, Payload: null));
+
+        var report = await service.ApplyUploadAsync(CreateRequest(edits), new CountingEditApplier(), serverStateCapturer: capturer);
+
+        report.Conflicts.Should().ContainSingle().Which.ConflictType.Should().Be(expected);
+        await conflicts.Received().TryUpdateDetectionStateAsync(
+            Arg.Is<ReplicaConflictDetectionUpdate>(update => update.ConflictType == expected), Arg.Any<CancellationToken>());
+    }
+
     private static FeatureChange PeerChange(long generation, string originReplicaId) => new()
     {
         ChangeId = generation,

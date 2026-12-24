@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -41,6 +42,7 @@ class FakeSoakState:
     """Fault switches for the local soak test HTTP server."""
 
     return_500: bool = False
+    answer_delay_seconds: float = 0.0
     error_body_marker: str | None = None
     truncated_marker: str | None = None
 
@@ -67,7 +69,8 @@ def _make_handler(state: FakeSoakState):
             return
 
         def do_GET(self) -> None:
-            if state.return_500 and self.path == "/odata":
+            time.sleep(state.answer_delay_seconds)
+            if state.return_500 and "f=json" in self.path:
                 self._reply(500, "application/json", b'{"error":"boom"}')
                 return
             if state.error_body_marker and state.error_body_marker in self.path:
@@ -132,8 +135,8 @@ class RunAotSoakTests(unittest.TestCase):
         self.assertTrue(data["gates"]["rss_drift_ok"])
         self.assertTrue(data["gates"]["zero_restarts_ok"])
 
-    def test_5xx_failure_gates_soak_exit_code(self) -> None:
-        base_url = self._start_server(FakeSoakState(return_500=True))
+    def test_5xx_failure_on_a_slow_server_gates_soak_exit_code(self) -> None:
+        base_url = self._start_server(FakeSoakState(return_500=True, answer_delay_seconds=0.3))
         with tempfile.TemporaryDirectory() as tmp:
             scorecard_path = Path(tmp) / "soak-fail.json"
             code = self.mod.main([
@@ -149,12 +152,18 @@ class RunAotSoakTests(unittest.TestCase):
         self.assertFalse(data["gates"]["error_rate_ok"])
         self.assertGreater(data["summary"]["error_count"], 0)
 
+    def test_worker_makes_one_request_when_the_deadline_has_passed(self) -> None:
+        cfg = self.mod.SoakConfig(base_url=self._start_server(FakeSoakState()))
+        samples = self.mod._worker_loop(0, cfg, time.monotonic() - 1.0)
+        self.assertEqual([(sample.route, sample.ok) for sample in samples], [("featureserver_json", True)])
+
     def _run_failing_soak(self, state: FakeSoakState) -> dict[str, object]:
         base_url = self._start_server(state)
+        one_worker_per_route = len(self.mod.build_routes(self.mod.SoakConfig(base_url=base_url)))
         with tempfile.TemporaryDirectory() as tmp:
             scorecard_path = Path(tmp) / "soak-fail.json"
             code = self.mod.main([
-                "--base-url", base_url, "--duration", "0.25", "--concurrency", "4",
+                "--base-url", base_url, "--duration", "0.25", "--concurrency", str(one_worker_per_route),
                 "--scorecard", str(scorecard_path),
             ])
             self.assertEqual(code, 1)

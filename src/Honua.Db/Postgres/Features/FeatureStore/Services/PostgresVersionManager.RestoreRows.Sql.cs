@@ -34,7 +34,7 @@ internal sealed partial class PostgresVersionManager
         WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
         """;
 
-    private const string ResolveRestoreStorageObjectIdSql = """
+    private const string ResolveBranchStorageObjectIdSql = """
         SELECT ve.objectid
         FROM honua.version_edits ve
         WHERE ve.version_id = @version AND ve.layer_id = @layer
@@ -113,7 +113,8 @@ internal sealed partial class PostgresVersionManager
         VersionRowTarget target,
         CancellationToken cancellationToken)
     {
-        var storageObjectId = await ResolveRestoreStorageObjectIdAsync(restore, target, cancellationToken)
+        var storageObjectId = await ResolveBranchStorageObjectIdAsync(
+            (restore.Tx, restore.PublicObjectIdFields), target, cancellationToken)
             .ConfigureAwait(false);
         if (storageObjectId is null)
         {
@@ -144,21 +145,21 @@ internal sealed partial class PostgresVersionManager
             HasBase = reader.GetBoolean(3),
         };
 
-    private static async Task<long?> ResolveRestoreStorageObjectIdAsync(
-        RestoreContext restore,
+    private static async Task<long?> ResolveBranchStorageObjectIdAsync(
+        (SessionTx Tx, IReadOnlyDictionary<int, string>? PublicObjectIdFields) branch,
         VersionRowTarget target,
         CancellationToken cancellationToken)
     {
-        if (restore.PublicObjectIdFields is null
-            || !restore.PublicObjectIdFields.TryGetValue(target.LayerId, out var oidField)
+        if (branch.PublicObjectIdFields is null
+            || !branch.PublicObjectIdFields.TryGetValue(target.LayerId, out var oidField)
             || string.IsNullOrWhiteSpace(oidField))
         {
             return target.ObjectId;
         }
 
         await using var command = new NpgsqlCommand(
-            ResolveRestoreStorageObjectIdSql, restore.Tx.Connection, restore.Tx.Transaction);
-        command.Parameters.AddWithValue("version", restore.Tx.VersionId);
+            ResolveBranchStorageObjectIdSql, branch.Tx.Connection, branch.Tx.Transaction);
+        command.Parameters.AddWithValue("version", branch.Tx.VersionId);
         command.Parameters.AddWithValue("layer", target.LayerId);
         command.Parameters.AddWithValue("field", oidField);
         command.Parameters.AddWithValue("publicOid", target.ObjectId);

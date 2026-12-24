@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\TelemetrySupport\ActivityCapture.cs" Link="Shared\ActivityCapture.cs" />
     <None Update="Fixtures\RasterProof\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\SurfaceProof\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\PointCloudProof\**\*" CopyToOutputDirectory="PreserveNewest" />

@@ -11,6 +11,13 @@ public static class ReplicaConflictClassifier
     private const string AttributesProperty = "attributes";
     private const string GeometryProperty = "geometry";
 
+    // To a replica, a row that does not read back through its layer is a server delete, even when the row
+    // still exists and only the layer filter excludes it.
+    public static ReplicaConflictType ForMissingServerRow(FeatureEditOperationKind clientEdit)
+        => clientEdit == FeatureEditOperationKind.Delete
+            ? ReplicaConflictType.DeleteDelete
+            : ReplicaConflictType.UpdateDelete;
+
     public static ReplicaConflictType Refine(
         ReplicaConflictType current,
         string? clientStateJson,
