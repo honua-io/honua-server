@@ -59,15 +59,14 @@ def pinned_digests(repository: Path = REPOSITORY_ROOT) -> set[str]:
     return digests
 
 
-def prunable(versions: Iterable[dict], now: dt.datetime, retention: dt.timedelta = RETENTION,
-             pinned: Collection[str] = ()) -> list[dict]:
+def prunable(versions: Iterable[dict], now: dt.datetime, pinned: Collection[str] = ()) -> list[dict]:
     dev = [version for version in versions if dev_sha7(version)]
     if not dev:
         return []
     indexes = [version for version in dev if any(not DEV_TAG.fullmatch(tag)["arch"] for tag in tags(version))]
     kept = {dev_sha7(version) for version in dev if version.get("name") in pinned}
     kept.add(dev_sha7(max(indexes or dev, key=updated)))
-    return [version for version in dev if dev_sha7(version) not in kept and now - updated(version) > retention]
+    return [version for version in dev if dev_sha7(version) not in kept and now - updated(version) > RETENTION]
 
 
 def main(argv: list[str] | None = None,
