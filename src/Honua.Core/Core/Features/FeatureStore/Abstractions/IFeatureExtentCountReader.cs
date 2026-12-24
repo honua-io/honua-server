@@ -5,6 +5,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
+[RequiresPublishedLayerScope]
 public interface IFeatureExtentCountReader
 {
     // Return the same filtered extent and exact count as GetExtentAsync and CountAsync.

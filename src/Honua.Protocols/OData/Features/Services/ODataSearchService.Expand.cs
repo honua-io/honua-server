@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
@@ -46,6 +47,7 @@ internal sealed partial class ODataSearchService
             .OrderByDescending(p => p.IsPrimary)
             .ThenBy(p => ResolveServiceName(snapshot, p), StringComparer.OrdinalIgnoreCase);
 
+        var readable = new List<ResolvedRelatedResource>();
         foreach (var publication in candidates)
         {
             var resolved = await TryResolveRelatedPublicationAsync(
@@ -54,11 +56,14 @@ internal sealed partial class ODataSearchService
                 cancellationToken).ConfigureAwait(false);
             if (resolved is not null)
             {
-                return resolved;
+                readable.Add(resolved);
             }
         }
 
-        return null;
+        // A relationship names the related dataset, not one of its layers.
+        var dataset = SharedLayerName.ForDataset(snapshot, resource.Metadata.Id);
+        dataset.EnsureDecidedFor(readable.Select(static candidate => candidate.Publication));
+        return readable.Find(candidate => dataset.Means(candidate.Publication));
     }
 
     private static async Task<ResolvedRelatedResource?> TryResolveRelatedPublicationAsync(

@@ -225,6 +225,7 @@ internal sealed class ExportLayerSource
 
         if (_isSourceBacked)
         {
+            using var layerScope = LayerDefinitionFilterScope.Push(Published.Publication);
             var currentToken = await CaptureSnapshotTokenAsync(_sourceReader!, StorageLayerId, cancellationToken)
                 .ConfigureAwait(false);
             return string.Equals(currentToken, _initialSnapshotToken, StringComparison.Ordinal);
@@ -249,6 +250,7 @@ internal sealed class ExportLayerSource
             target.StorageLayerId,
             FeatureProviderReadOperation.Query,
             cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(target.Published.Publication);
         var token = await CaptureSnapshotTokenAsync(reader, target.StorageLayerId, cancellationToken)
             .ConfigureAwait(false);
         return new ExportLayerSource(new OpenState
@@ -264,6 +266,7 @@ internal sealed class ExportLayerSource
         });
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<string> CaptureSnapshotTokenAsync(
         IFeatureReader reader,
         int storageLayerId,

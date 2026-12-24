@@ -128,6 +128,7 @@ internal sealed partial class Wfs20Handler
         return rejections;
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<(FeatureEditResult Result, (ProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)? DeferredAfterHook)> ExecuteUnlockedEditCoreAsync(
         HttpContext context,
         WfsPreparedEditRequest request,
@@ -192,6 +193,7 @@ internal sealed partial class Wfs20Handler
         return Edits.EditProcessor.ToFeatureEditBatch(optimizedEdit, request.Resource);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<FeatureEditResult> WriteGatedEditBatchAsync(
         HttpContext context,
         (WfsPreparedEditRequest Request, ProtocolEditGate.PreparedGate Gate) input,

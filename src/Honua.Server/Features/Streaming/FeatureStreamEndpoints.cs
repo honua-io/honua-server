@@ -252,14 +252,7 @@ internal static partial class FeatureStreamEndpoints
         var layerCapabilities = new List<FeatureStreamLayerCapability>(visibleLayers.Length);
         foreach (var layer in visibleLayers)
         {
-            string[]? temporalFieldNames = null;
-            var temporalFields = layer.Resource.ReadTemporalFields();
-            var configuredFields = new[] { temporalFields.StartTimeField, temporalFields.EndTimeField }
-                .Where(field => !string.IsNullOrWhiteSpace(field))
-                .Select(field => field!)
-                .ToArray();
-            temporalFieldNames = configuredFields is { Length: > 0 } ? configuredFields : null;
-            var supportsTemporalFilters = TemporalExtentHelpers.HasOptInTemporalFields(layer.Resource);
+            var supportsTemporalFilters = TemporalExtentHelpers.TryResolveOptInTemporalFieldsV2(layer.Resource, out var temporalFields);
             var srid = layer.Resource.ReadSrid() ?? 4326;
 
             layerCapabilities.Add(new FeatureStreamLayerCapability
@@ -268,11 +261,13 @@ internal static partial class FeatureStreamEndpoints
                 Name = layer.Resource.Metadata.Name,
                 CanSubscribe = enabled,
                 CanCompleteBaseline = enabled
-                    ? await ProbeBaselineCompletionAsync(layer.LayerId).ConfigureAwait(false)
+                    ? await ProbeBaselineCompletionAsync(layer).ConfigureAwait(false)
                     : null,
                 SupportsSpatialFilters = layer.Resource.ReadGeometryType() is not MetadataV2GeometryType.None,
                 SupportsTemporalFilters = supportsTemporalFilters,
-                TemporalFields = temporalFieldNames,
+                TemporalFields = supportsTemporalFilters
+                    ? new[] { temporalFields.StartFieldName, temporalFields.EndFieldName }.OfType<string>().ToArray()
+                    : null,
                 Crs = $"EPSG:{srid.ToString(CultureInfo.InvariantCulture)}"
             });
         }
@@ -311,8 +306,9 @@ internal static partial class FeatureStreamEndpoints
             ApiResponse<FeatureStreamCapabilitiesResponse>.CreateSuccess(response),
             FeatureStreamJsonContext.Default.ApiResponseFeatureStreamCapabilitiesResponse);
 
-        async Task<bool?> ProbeBaselineCompletionAsync(int layerId)
+        async Task<bool?> ProbeBaselineCompletionAsync(StreamLayerDescriptor layer)
         {
+            var layerId = layer.LayerId;
             context.RequestAborted.ThrowIfCancellationRequested();
             if (StorageLayerFeatureReaders.IsSourceBacked(snapshot, layerId))
             {
@@ -329,6 +325,7 @@ internal static partial class FeatureStreamEndpoints
             {
                 var featureCap = options.MaxSnapshotFeatures;
                 var probeLimit = Math.Min(featureCap, BaselineGuidanceMaxProbeFeatures) + 1;
+                using var layerScope = LayerDefinitionFilterScope.Push(layer.Publication);
                 var ids = await deps.FeatureReader.QueryObjectIdsAsync(layerId,
                     new FeatureQuery { Limit = probeLimit }, cancellationToken)
                     .WaitAsync(cancellationToken).ConfigureAwait(false);

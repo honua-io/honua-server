@@ -3,6 +3,7 @@
 
 using System.Collections.Frozen;
 using System.Globalization;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -26,6 +27,7 @@ internal sealed partial class FeatureServerQueryHandler
         public required string Format { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IResult?> RefuseUnpagedFileAsync(
         HttpContext context,
         UnpagedFileRequest request,
@@ -40,6 +42,7 @@ internal sealed partial class FeatureServerQueryHandler
     private static IResult TruncatedFileResult(HttpContext context, string truncation)
         => StandardErrorHelpers.CreateBadRequest(context, "Result exceeds one page", [truncation]);
 
+    [RequiresPublishedLayerScope]
     private async Task<string?> FindUnpagedFileTruncationAsync(
         UnpagedFileRequest request,
         CancellationToken cancellationToken)

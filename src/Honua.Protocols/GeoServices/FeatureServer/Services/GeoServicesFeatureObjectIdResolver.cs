@@ -10,6 +10,7 @@ using Honua.Protocols.GeoServices.FeatureServer;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 
+[RequiresPublishedLayerScope]
 internal static class GeoServicesFeatureObjectIdResolver
 {
     public static async Task<Feature?> ResolveAsync(

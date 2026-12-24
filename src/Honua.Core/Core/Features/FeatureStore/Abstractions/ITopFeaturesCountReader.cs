@@ -9,6 +9,7 @@ namespace Honua.Core.Features.FeatureStore.Abstractions;
 public interface ITopFeaturesCountReader
 {
     // Counts the features selected by FeatureQuery.TopFilter using provider-side aggregation.
+    [RequiresPublishedLayerScope]
     Task<long> CountTopFeaturesAsync(
         int layerId,
         FeatureQuery query,

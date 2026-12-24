@@ -14,6 +14,7 @@ internal sealed class StubFeatureSource : ISceneFeatureSource
     public IReadOnlyList<SceneFeature> Features { get; set; } = Array.Empty<SceneFeature>();
     public Exception? StreamFailure { get; set; }
     public int StreamInvocationCount { get; private set; }
+    public SceneSourceLayer? LastLayer { get; private set; }
 
     public async IAsyncEnumerable<SceneFeature> StreamAsync(
         SceneSourceLayer layer,
@@ -21,6 +22,7 @@ internal sealed class StubFeatureSource : ISceneFeatureSource
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         StreamInvocationCount++;
+        LastLayer = layer;
         if (StreamFailure is not null)
         {
             throw StreamFailure;

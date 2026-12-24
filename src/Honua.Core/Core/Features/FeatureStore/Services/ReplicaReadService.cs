@@ -9,6 +9,7 @@ using Honua.Core.Queries.Filters;
 
 namespace Honua.Core.Features.FeatureStore.Services;
 
+[RequiresPublishedLayerScope]
 internal sealed class ReplicaReadService(IChangeTracker tracker)
 {
     internal async Task<ReplicaReadResult?> ReadPageAsync(ReplicaReadPage page, CancellationToken cancellationToken)

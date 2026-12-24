@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
+[RequiresPublishedLayerScope]
 public interface IRasterPointReader
 {
     Task<ImmutableArray<ProjectedPoint>> QueryProjectedPointsAsync(

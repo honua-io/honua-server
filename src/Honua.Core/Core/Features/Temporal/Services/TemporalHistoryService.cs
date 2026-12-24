@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Temporal.Abstractions;
@@ -125,6 +126,7 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
                 + "does not support temporal history reads.");
         }
 
+        RefuseFilteredLayer(resolved);
         var storageLayerId = resolved.StorageLayerId.Value;
 
         // Timestamp cursors are rejected above; slice 1 only resolves generation cursors.
@@ -170,6 +172,7 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
             }
         }
 
+        using var layerScope = LayerDefinitionFilterScope.Push(resolved.Publication);
         var attributesById = await FetchAttributesByIdAsync(storageLayerId, survivingIds, cancellationToken)
             .ConfigureAwait(false);
 
@@ -208,6 +211,7 @@ public sealed partial class TemporalHistoryService : ITemporalHistoryService
 
     // Batch-fetches the current attribute snapshots for the supplied object ids with a single
     // feature query (FeatureQuery.ObjectIds) instead of one GetAsync round-trip per object.
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<long, IReadOnlyDictionary<string, object?>>> FetchAttributesByIdAsync(
         int storageLayerId,
         HashSet<long> objectIds,

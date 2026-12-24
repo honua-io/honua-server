@@ -161,7 +161,7 @@ public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixtur
         var post = await manager.PostAsync(versionId, CancellationToken.None);
         post.Posted.Should().BeFalse("DEFAULT changed after reconcile; TakeDefault must not silently accept unseen edit");
         post.BlockedByConflicts.Should().BeTrue();
-        var pending = await manager.GetPendingConflictsAsync(versionId, CancellationToken.None);
+        var pending = await manager.GetPendingConflictsAsync(versionId, cancellationToken: CancellationToken.None);
         pending.Should().ContainSingle();
     }
 
@@ -261,7 +261,7 @@ public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixtur
             await DropFailingOverlayTriggerAsync(triggerName);
         }
 
-        var pending = await manager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None);
+        var pending = await manager.GetPendingConflictsAsync(version.VersionId, cancellationToken: CancellationToken.None);
         pending.Should().ContainSingle("conflict status must roll back when overlay update fails");
     }
 
@@ -304,7 +304,7 @@ public sealed partial class BranchVersioningAuditIntegrationTests : IClassFixtur
         resolved.Resolved.Should().Be(0);
         resolved.Remaining.Should().Be(1);
         resolved.CanPost.Should().BeFalse();
-        var pending = await manager.GetPendingConflictsAsync(version.VersionId, CancellationToken.None);
+        var pending = await manager.GetPendingConflictsAsync(version.VersionId, cancellationToken: CancellationToken.None);
         pending.Should().ContainSingle();
     }
 

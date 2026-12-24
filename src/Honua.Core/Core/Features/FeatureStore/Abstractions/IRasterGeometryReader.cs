@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
 // Layer-bound. The feature ID is validated, but the attribute dictionary is empty.
+[RequiresPublishedLayerScope]
 public interface IRasterGeometryReader
 {
     IAsyncEnumerable<ImmutableArray<Feature>> StreamRasterGeometryBatchesAsync(

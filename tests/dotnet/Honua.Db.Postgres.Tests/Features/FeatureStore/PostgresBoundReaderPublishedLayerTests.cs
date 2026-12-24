@@ -55,13 +55,37 @@ public sealed class PostgresBoundReaderPublishedLayerTests(PostgresFixture fixtu
     [InlineData("get", "")]
     [InlineData("extent", "-122")]
     [InlineData("tile", "1")]
-    public async Task BoundReader_NoLayerNamed_ReadsTheRowsOfThePublishedLayer(string operation, string expected)
+    public async Task BoundReader_LayerNamed_ReadsTheRowsOfThatLayer(string operation, string expected)
     {
-        var provider = new TestMetadataV2GraphProvider(PublishWith("name = 'published'"));
+        var graph = PublishWith("name = 'published'");
 
-        var read = await RunBoundReaderAsync(new ReadServices(provider, Rows: null), reader => ReadAsync(reader, operation));
+        var read = await RunBoundReaderAsync(
+            new ReadServices(new TestMetadataV2GraphProvider(graph), Rows: null),
+            async reader =>
+            {
+                using var scope = LayerDefinitionFilterScope.Push(graph.Publications[0]);
+                return await ReadAsync(reader, operation);
+            });
 
         read.Should().Be(expected);
+    }
+
+    [IntegrationTheory]
+    [InlineData("query")]
+    [InlineData("page")]
+    [InlineData("stream")]
+    [InlineData("object-ids")]
+    [InlineData("count")]
+    [InlineData("get")]
+    [InlineData("extent")]
+    [InlineData("tile")]
+    public async Task BoundReader_NoLayerNamedAndTheLayersDiffer_RefusesTheRead(string operation)
+    {
+        var provider = new TestMetadataV2GraphProvider(PublishWithAndWithout("name = 'published'"));
+
+        var read = () => RunBoundReaderAsync(new ReadServices(provider, Rows: null), reader => ReadAsync(reader, operation));
+
+        await read.Should().ThrowAsync<PublishedLayerNotNamedException>();
     }
 
     [IntegrationTheory]
@@ -75,18 +99,8 @@ public sealed class PostgresBoundReaderPublishedLayerTests(PostgresFixture fixtu
     [InlineData("tile", "2")]
     public async Task BoundReader_AnotherLayerOfTheDatasetHasAFilter_ReadsEveryRowOfTheBoundLayer(string operation, string expected)
     {
-        var graph = PublishWith("name = 'published'");
-        var unfiltered = graph.Publications[0] with
-        {
-            Metadata = graph.Publications[0].Metadata with { Id = "all-points" },
-            LayerIndex = 1,
-            PermanentFilter = null,
-        };
-        var services = new ReadServices(
-            new TestMetadataV2GraphProvider(graph with { Publications = [graph.Publications[0], unfiltered] }), Rows: null)
-        {
-            BoundLayer = unfiltered,
-        };
+        var graph = PublishWithAndWithout("name = 'published'");
+        var services = new ReadServices(new TestMetadataV2GraphProvider(graph), Rows: null) { BoundLayer = graph.Publications[1] };
 
         var read = await RunBoundReaderAsync(services, reader => ReadAsync(reader, operation));
 
@@ -94,7 +108,33 @@ public sealed class PostgresBoundReaderPublishedLayerTests(PostgresFixture fixtu
     }
 
     [IntegrationTest]
-    public async Task BoundReader_LayerNamed_ReadsTheRowsOfThatLayer()
+    public async Task BoundReader_CallerReadsTheWholeDataset_ReadsEveryRow()
+    {
+        var graph = PublishWithAndWithout("name = 'published'");
+
+        var read = await RunBoundReaderAsync(
+            new ReadServices(new TestMetadataV2GraphProvider(graph), Rows: null) { BoundLayer = graph.Publications[0] },
+            async reader =>
+            {
+                using var scope = LayerDefinitionFilterScope.PushWholeResource();
+                return await ReadAsync(reader, "query");
+            });
+
+        read.Should().Be("1,2");
+    }
+
+    [IntegrationTest]
+    public async Task BoundReader_NoLayerNamedAndOneIsPublished_ReadsTheRowsOfThatLayer()
+    {
+        var provider = new TestMetadataV2GraphProvider(PublishWith("name = 'published'"));
+
+        var read = await RunBoundReaderAsync(new ReadServices(provider, Rows: null), reader => ReadAsync(reader, "query"));
+
+        read.Should().Be("1");
+    }
+
+    [IntegrationTest]
+    public async Task BoundReader_NamedLayerDiffersFromTheCatalog_UsesTheNamedLayersFilter()
     {
         var graph = PublishWith("name = 'published'");
         var named = graph.Publications[0] with { PermanentFilter = new() { Expression = "name = 'other'" } };
@@ -117,11 +157,11 @@ public sealed class PostgresBoundReaderPublishedLayerTests(PostgresFixture fixtu
         var rows = Substitute.For<IRowLevelSecurityFilterSource>();
         rows.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns((SqlFragment?)null);
         rows.FindValidatedSnapshot(Arg.Any<MetadataV2Object>())
-            .Returns(new MetadataV2GraphSnapshot(PublishWith("name = 'other'"), "validated", DateTimeOffset.UtcNow));
+            .Returns(new MetadataV2GraphSnapshot(PublishWithAndWithout("name = 'other'"), "validated", DateTimeOffset.UtcNow));
 
-        var read = await RunBoundReaderAsync(new ReadServices(current, rows), reader => ReadAsync(reader, "query"));
+        var read = () => RunBoundReaderAsync(new ReadServices(current, rows), reader => ReadAsync(reader, "query"));
 
-        read.Should().Be("2");
+        await read.Should().ThrowAsync<PublishedLayerNotNamedException>("the layers of the validated snapshot differ");
         await current.DidNotReceive().GetCurrentAsync(Arg.Any<CancellationToken>());
     }
 
@@ -224,6 +264,22 @@ public sealed class PostgresBoundReaderPublishedLayerTests(PostgresFixture fixtu
         return graph with
         {
             Publications = [graph.Publications[0] with { PermanentFilter = new() { Expression = filter } }],
+        };
+    }
+
+    private static MetadataV2Graph PublishWithAndWithout(string filter)
+    {
+        var graph = PublishWith(filter);
+        var layer = graph.Publications[0];
+        return graph with
+        {
+            Publications = [layer, layer with
+            {
+                Metadata = layer.Metadata with { Id = "points-unfiltered" },
+                LayerIndex = 1,
+                ServiceLocalId = "1",
+                PermanentFilter = null,
+            }],
         };
     }
 

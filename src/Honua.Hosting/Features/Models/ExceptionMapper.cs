@@ -60,10 +60,11 @@ internal static partial class ExceptionMapper
             or Honua.Infrastructure.Progress.DistributedProgressStateUnavailableException
             || IsTransientDatabaseFailure(exception);
 
-    // A source-backed layer only an administrator can fix (its table changed or its data connection is inactive):
-    // request boundaries keep the mapped status and message instead of a generic 500.
+    // A layer that only an administrator can fix (its table changed or its data connection is inactive), or one that the
+    // request did not name: request boundaries keep the mapped status and message instead of a generic 500.
     internal static bool IsLayerSourceRefusal(Exception exception)
-        => exception is SourceSchemaDriftException or DataConnectionInactiveException;
+        => exception is SourceSchemaDriftException or DataConnectionInactiveException
+            or Honua.Core.Features.FeatureStore.Services.PublishedLayerNotNamedException;
 
     public static ServiceError ToServiceError(Exception exception, bool includeDebugDetails = false)
     {
@@ -146,6 +147,13 @@ internal static partial class ExceptionMapper
                 "Bad Request",
                 validationEx.Message, // ValidationException messages are designed to be safe
                 validationEx.Details
+            ),
+
+            Honua.Core.Features.FeatureStore.Services.PublishedLayerNotNamedException layerNotNamed => (
+                StatusCodes.Status400BadRequest,
+                "Layer Not Named",
+                layerNotNamed.Message,
+                null
             ),
 
             // A source-backed layer's table differs from its published schema; the message names the layer and

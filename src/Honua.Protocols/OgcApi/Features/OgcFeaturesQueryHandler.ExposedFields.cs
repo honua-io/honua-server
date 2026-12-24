@@ -128,6 +128,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         public Feature Entity { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<SingleItemLoadResult> LoadSingleItemFeaturesAsync(
         SingleItemLoadInput input,
         CancellationToken cancellationToken)
@@ -180,6 +181,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         public required CrsDefinition CrsDefinition { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<NativeGmlOutcome> QuerySingleItemGmlIfNativeAsync(
         SingleItemGmlInput input,
         CancellationToken cancellationToken)

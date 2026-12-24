@@ -69,6 +69,8 @@ public sealed class ErrorHandlingPolicyTests
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.Admission.cs"),
         // Projected bbox validation helper returning a tuple error to FeatureStreamEndpoints.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.BboxProjection.cs"),
+        // Layer lookup only: no handler; the endpoints shape the error for a number that does not say which layer it means.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.LayerChoice.cs"),
         // Admission revalidation helpers only: a revoked stream ends through the authorization filter.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.LiveSecurity.cs"),
         // SAML single-logout relay page rendering only: no handler; SamlEndpoints validates the logout request and shapes its errors.

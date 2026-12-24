@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Security.Claims;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.EnrichmentCatalog.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Validation;
@@ -55,6 +56,8 @@ internal sealed class GeoprocessingLayerAccessGuard
 
         return boundSteps is null ? plan : plan with { Steps = boundSteps };
     }
+
+    internal IServiceScopeFactory? ServiceScopeFactory => _serviceScopeFactory;
 
     private async Task<AuthorizedEnrichmentLayers> EnsureEnrichmentLayersReadableAsync(
         AnalysisPlanStep step,
@@ -121,7 +124,7 @@ internal sealed class GeoprocessingLayerAccessGuard
             User = principal
         };
 
-        if (hasSourceLayer)
+        if (hasSourceLayer && !await IsReadableThroughAnyLayerAsync(context, sourceLayerId, cancellationToken).ConfigureAwait(false))
         {
             await EnsureLayerReadableAsync(context, principal, sourceLayerId, cancellationToken)
                 .ConfigureAwait(false);
@@ -167,14 +170,34 @@ internal sealed class GeoprocessingLayerAccessGuard
 
     private readonly record struct AuthorizedEnrichmentLayers(int? DatasetLayerId, int? SourceLayerId);
 
+    // JobInputLayerBinder decides which layer the source is read through, and only takes one the caller may read. This gate
+    // asks whether there is one, because the storage number in the plan leads to the primary layer alone.
+    private static async Task<bool> IsReadableThroughAnyLayerAsync(
+        HttpContext context,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        var access = await LayerValidationHelpers.EvaluateAnyLayerReadAccessAsync(context, layerId, cancellationToken).ConfigureAwait(false);
+        return !access.NotFound && access.Decision.IsAllowed;
+    }
+
     private async Task EnsureLayerReadableAsync(
         HttpContext context,
         ClaimsPrincipal principal,
         int layerId,
         CancellationToken cancellationToken)
     {
-        var result = await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(
-            context, layerId, requiredProtocol: null, cancellationToken).ConfigureAwait(false);
+        LayerValidationHelpers.LayerReadAccessResult result;
+        try
+        {
+            result = await LayerValidationHelpers.EvaluateLayerReadAccessV2Async(
+                context, layerId, requiredProtocol: null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PublishedLayerNotNamedException)
+        {
+            // Which layer the job reads through is decided by JobInputLayerBinder. This gate asks whether there is one.
+            result = await LayerValidationHelpers.EvaluateAnyLayerReadAccessAsync(context, layerId, cancellationToken).ConfigureAwait(false);
+        }
 
         if (!result.NotFound && result.Decision.IsAllowed)
         {
