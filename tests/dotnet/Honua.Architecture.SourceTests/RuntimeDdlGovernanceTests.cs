@@ -41,6 +41,8 @@ public sealed partial class RuntimeDdlGovernanceTests
                 new(RuntimeDdlCategory.GeneratedImportTarget, 1, "ImportAppendColumnFit widens whole-number columns of an import-owned table to double precision inside the staged append's transaction, only when every existing and appended value stays exact; its geometry-family views are dropped and recreated around the change. It never changes core schema or tables the importer does not own."),
             ["src/Honua.Db/Postgres/Features/FileImport/ReplaceImportFieldDrift.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 1, "ReplaceImportFieldDrift retypes drifted columns on the import's own staging table inside the replace transaction before promotion, only when every stored value converts losslessly to the published field type. It never changes core schema or tables the importer does not own."),
+            ["src/Honua.Db/Postgres/Features/Migration/ImportSourceScopes.cs"] =
+                new(RuntimeDdlCategory.ExternalSinkTarget, 1, "ImportSourceScopes creates the table that records which remote collection filled each imported table. It lives in the import target schema, which the caller chooses and the migrations do not manage."),
             ["src/Honua.Db/Postgres/Features/Migration/OgcWfsImportService.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 7, "OgcWfsImportService owns atomic staging promotion and rollback/drop cleanup for its generated target table."),
             ["src/Honua.Db/Postgres/Features/Migration/GeoservicesImportService.cs"] =
@@ -62,7 +64,7 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Geocoding/Features/Geocoding/ReferenceDataImport/GeocoderReferenceDataImportService.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 3, "GeocoderReferenceDataImportService owns its replaceable reference-data target and indexes."),
             ["src/Honua.Db/Postgres/Features/Migration/PostgresOgcApiFeaturesCollectionSink.cs"] =
-                new(RuntimeDdlCategory.ExternalSinkTarget, 6, "PostgresOgcApiFeaturesCollectionSink owns its destination schema/table and import-scope cleanup. The two CREATE replacement literals select collision-refusing creation after the transactional ownership check; they do not broaden the target scope."),
+                new(RuntimeDdlCategory.ExternalSinkTarget, 5, "PostgresOgcApiFeaturesCollectionSink owns its destination schema/table. The two CREATE replacement literals select collision-refusing creation after the transactional ownership check; they do not broaden the target scope."),
             ["src/Honua.Geoprocessing/Core/Features/Geoprocessing/Execution/ExternalPostgisSinkExecutor.cs"] =
                 new(RuntimeDdlCategory.ExternalSinkTarget, 3, "ExternalPostgisSinkExecutor owns the transaction that creates the caller-selected external sink table and its batch receipts table."),
             ["src/Honua.Io/Features/Export/Writers/GeoPackageExportWriter.cs"] =

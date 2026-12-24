@@ -16,6 +16,7 @@ public sealed record BackgroundImportFailure(string? Code, string Message)
         StringComparer.Ordinal,
         ImportFailureCodes.TargetIdsExhausted,
         ImportFailureCodes.SourceUnreadable,
+        ImportFailureCodes.ReplaceNotApplied,
         ImportFailureCodes.PublishedLayerNotRefreshed,
         ImportValidationErrorCodes.DuplicateKey,
         ImportValidationErrorCodes.EmptyDataset,

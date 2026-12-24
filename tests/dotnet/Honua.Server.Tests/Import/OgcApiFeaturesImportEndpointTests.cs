@@ -53,11 +53,12 @@ public sealed class OgcApiFeaturesImportEndpointTests : IAsyncLifetime
             invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             await service.DidNotReceive().ImportCollectionAsync(Arg.Any<OgcApiFeaturesImportRequest>(), Arg.Any<CancellationToken>());
 
-            using var response = await fixture.Client.PostAsJsonAsync("/api/v1/admin/import/ogc-api-features/collection", new { ServiceUrl = "https://example.com/ogcapi", CollectionId = "roads", TargetSchema = "honua_data" });
+            using var response = await fixture.Client.PostAsJsonAsync("/api/v1/admin/import/ogc-api-features/collection", new { ServiceUrl = "https://example.com/ogcapi", CollectionId = "roads", TargetSchema = "honua_data", AcceptMovedSource = true });
             var payload = await response.Content.ReadAsStringAsync();
             response.StatusCode.Should().Be(HttpStatusCode.Conflict, payload);
             payload.Should().Contain(ImportTableOwnershipException.Code).And.Contain("honua_data.roads");
-            await service.Received(1).ImportCollectionAsync(Arg.Any<OgcApiFeaturesImportRequest>(), Arg.Any<CancellationToken>());
+            await service.Received(1).ImportCollectionAsync(
+                Arg.Is<OgcApiFeaturesImportRequest>(request => request.AcceptMovedSource), Arg.Any<CancellationToken>());
         }
         finally
         {

@@ -511,6 +511,16 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    public async Task DetectFromWktAsync_VerticalSystemFollowsTheProjectedOne_ResolvesTheProjectedAuthority()
+    {
+        const string wkt = """
+            PROJCS["Site grid",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],UNIT["Meter",1],AUTHORITY["EPSG",32617]],VERTCS["NAVD88",VDATUM["NAVD88"],UNIT["Meter",1],AUTHORITY["EPSG",5703]]
+            """;
+
+        (await _service!.DetectFromWktAsync(wkt)).Should().Be(32617);
+    }
+
+    [IntegrationTest]
     public async Task DetectFromWktAsync_WithBoundCrs_ResolvesSourceNotTargetAuthority()
     {
         // BOUNDCRS wraps a SOURCECRS (the data's CRS, 25832) plus a TARGETCRS (4326) and an abridged
