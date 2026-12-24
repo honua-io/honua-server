@@ -253,6 +253,11 @@ legacy response format. Without an explicit version, `ACCEPTVERSIONS=1.0.0`
 selects 1.0.0; offering both supported versions selects 2.0.1. With neither
 parameter, the default is 2.0.1. WCS 1.1.x is not served.
 
+Every WCS route needs the `Wcs` protocol enabled on the service and not disabled
+on the layer. This includes `/rest/services/{id:int}/ImageServer/WCS`: with only
+`ImageServer` enabled, that route answers 404. Set the protocols of a service
+with `PUT /api/v1/admin/services/{serviceName}/protocols`.
+
 ### WCS 1.0.0 operations
 
 | Operation | Key parameters |
