@@ -18,7 +18,7 @@ using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
 
-public sealed class GdalRasterExecutionSummaryTests : IDisposable
+public sealed partial class GdalRasterExecutionSummaryTests : IDisposable
 {
     private const string ProcessId = "raster.test.summary";
     private const string SourceKey = "gp/outputs/earlier/a1/output/source.tif";
@@ -129,74 +129,6 @@ public sealed class GdalRasterExecutionSummaryTests : IDisposable
         summary.Actual.PeakScratchBytes.Should().BeGreaterOrEqualTo(300_000);
     }
 
-    [UnitTheory]
-    [InlineData("echo 'ERROR 1: write failed: No space left on device' >&2; exit 1", RasterTelemetryFailureClass.ScratchCapacity, "scratch-exhausted")]
-    [InlineData("echo 'ERROR 1: Free disk space available is 4096 bytes, whereas 1073741824 are at least necessary.' >&2; exit 1", RasterTelemetryFailureClass.ScratchCapacity, "scratch-exhausted")]
-    [InlineData("echo 'ERROR 11: HTTP response code: 503' >&2; exit 1", RasterTelemetryFailureClass.ArtifactStorage, "remote-read-failed")]
-    [InlineData("echo 'ERROR 15: InvalidCredentials: No valid credentials found' >&2; exit 1", RasterTelemetryFailureClass.ArtifactStorage, "remote-read-failed")]
-    [InlineData("echo 'ERROR 1: CURL error: Could not resolve host' >&2; exit 1", RasterTelemetryFailureClass.ArtifactStorage, "remote-read-failed")]
-    [InlineData("echo 'ERROR 2: Out of memory allocating 9 bytes' >&2; exit 1", RasterTelemetryFailureClass.MemoryCapacity, "memory-exhausted")]
-    [InlineData("kill -9 $$", RasterTelemetryFailureClass.MemoryCapacity, "tool-killed")]
-    [InlineData("echo 'ERROR 6: unsupported' >&2; exit 1", RasterTelemetryFailureClass.Algorithm, "tool-failed")]
-    public async Task FailedTool_IsClassifiedByWhatStoppedIt(
-        string script, RasterTelemetryFailureClass expectedClass, string expectedReason)
-    {
-        var summary = await RunAsync(GdalJobFactory.Job(ProcessId), (_, _, cancellationToken) =>
-            RunShellAsync(_scratch, script, cancellationToken));
-
-        summary.Outcome.Should().Be(RasterTelemetryOutcome.Failed);
-        summary.FailureClass.Should().Be(expectedClass);
-        summary.ReasonCode.Should().Be(expectedReason);
-    }
-
-    [UnitTest]
-    public async Task ToolPastItsTimeLimit_IsATimeLimitFailure()
-    {
-        var summary = await RunAsync(GdalJobFactory.Job(ProcessId), async (_, _, cancellationToken) =>
-        {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromMilliseconds(200));
-            try
-            {
-                return await RunShellAsync(_scratch, "sleep 20", timeout.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return JobExecutionResult.Failed("sh timed out.");
-            }
-        });
-
-        summary.Outcome.Should().Be(RasterTelemetryOutcome.TimedOut);
-        summary.FailureClass.Should().Be(RasterTelemetryFailureClass.TimeLimit);
-        summary.ReasonCode.Should().Be("tool-time-limit");
-    }
-
-    [UnitTheory]
-    [InlineData(true, RasterTelemetryOutcome.TimedOut, "job-time-limit")]
-    [InlineData(false, RasterTelemetryOutcome.Cancelled, "interrupted")]
-    public async Task InterruptedJob_IsATimeLimitFailureOnlyWhenItsTimeRanOut(
-        bool timeLimitReached, RasterTelemetryOutcome expectedOutcome, string expectedReason)
-    {
-        using var interruption = new CancellationTokenSource();
-        var job = GdalJobFactory.Job(ProcessId);
-        _context = new RecordingJobExecutionContext(job.OperationId);
-        var dispatcher = CreateDispatcher(async (_, _, cancellationToken) =>
-        {
-            _context.JobTimeLimitReached = timeLimitReached;
-            await interruption.CancelAsync();
-            cancellationToken.ThrowIfCancellationRequested();
-            return JobExecutionResult.Succeeded();
-        }, _store);
-
-        var act = () => dispatcher.ExecuteAsync(job, _context, interruption.Token);
-
-        await act.Should().ThrowAsync<OperationCanceledException>();
-        var summary = _context.RasterExecutions.Should().ContainSingle().Subject;
-        summary.Outcome.Should().Be(expectedOutcome);
-        summary.ReasonCode.Should().Be(expectedReason);
-        summary.FailureClass.Should().Be(timeLimitReached ? RasterTelemetryFailureClass.TimeLimit : null);
-    }
-
     [UnitTest]
     public async Task ZonalJob_ReportsNoOutputGridOfASingleZone()
     {
@@ -209,61 +141,6 @@ public sealed class GdalRasterExecutionSummaryTests : IDisposable
 
         summary.Estimate.ZoneCount.Should().Be(3);
         summary.Estimate.OutputCells.Should().BeNull();
-    }
-
-    [UnitTest]
-    public async Task ToolFailureTheExecutorRecoveredFrom_IsNotAFailure()
-    {
-        var summary = await RunAsync(GdalJobFactory.Job(ProcessId), async (_, _, cancellationToken) =>
-        {
-            await RunShellAsync(_scratch, "exit 1", cancellationToken);
-            return JobExecutionResult.Succeeded();
-        });
-
-        summary.Outcome.Should().Be(RasterTelemetryOutcome.Succeeded);
-        summary.FailureClass.Should().BeNull();
-    }
-
-    [UnitTest]
-    public async Task RejectedInput_IsAnInputFailure()
-    {
-        var summary = await RunAsync(
-            GdalJobFactory.Job(ProcessId),
-            (_, _, _) => Task.FromResult(JobExecutionResult.InvalidInput("bad cell size")));
-
-        summary.FailureClass.Should().Be(RasterTelemetryFailureClass.Input);
-        summary.ReasonCode.Should().Be("input-invalid");
-    }
-
-    [UnitTest]
-    public async Task FullScratchDuringPublication_IsAScratchFailure()
-    {
-        const int noSpaceLeft = 28;
-        var act = () => RunAsync(
-            GdalJobFactory.Job(ProcessId),
-            (_, _, _) => throw new IOException("No space left on device", noSpaceLeft));
-
-        var summary = await RunFailingAsync<IOException>(act);
-
-        summary.FailureClass.Should().Be(RasterTelemetryFailureClass.ScratchCapacity);
-    }
-
-    [UnitTest]
-    public async Task ArtifactStoreFault_IsAStorageFailureWithAFailedRequest()
-    {
-        var brokenStore = Substitute.For<IGeoprocessingOutputObjectStore>();
-        brokenStore.StoreReference.Returns("gp-outputs");
-        brokenStore.WriteAsync(default!, default!, default!, default)
-            .ThrowsAsyncForAnyArgs(new HttpRequestException("https://private-bucket.example/secret-key"));
-
-        var summary = await RunFailingAsync<HttpRequestException>(
-            () => RunAsync(GdalJobFactory.Job(ProcessId), PublishOutputAsync, brokenStore));
-
-        summary.FailureClass.Should().Be(RasterTelemetryFailureClass.ArtifactStorage);
-        summary.ReasonCode.Should().Be("artifact-store-failed");
-        summary.Actual.ArtifactWriteRequestCount.Should().Be(1);
-        summary.Actual.ArtifactWriteFailureCount.Should().Be(1);
-        RasterExecutionTelemetryJson.Serialize(summary).Should().NotContain("private-bucket").And.NotContain("secret-key");
     }
 
     [UnitTest]

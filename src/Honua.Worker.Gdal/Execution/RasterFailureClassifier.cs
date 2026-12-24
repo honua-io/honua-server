@@ -85,8 +85,10 @@ internal static class RasterFailureClassifier
             _ => RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.Other, "unhandled-exception"),
         };
 
-    public static RasterExecutionOutcome JobTimeLimit()
-        => RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.TimeLimit, "job-time-limit");
+    public static RasterExecutionOutcome ExplainInterruption(RasterExecutionOutcome outcome, IJobExecutionContext context)
+        => outcome.Outcome == RasterTelemetryOutcome.Cancelled && context.JobTimeLimitReached
+            ? RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.TimeLimit, "job-time-limit")
+            : outcome;
 
     // An operator, a stopping worker or an ended licence: the worker sees only that it must stop.
     public static RasterExecutionOutcome Cancelled()

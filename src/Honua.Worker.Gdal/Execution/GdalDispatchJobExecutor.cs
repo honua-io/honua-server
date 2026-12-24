@@ -128,11 +128,6 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
             outcome = RasterFailureClassifier.ClassifyException(ex, recorder);
             throw;
         }
-        catch (OperationCanceledException) when (context.JobTimeLimitReached)
-        {
-            outcome = RasterFailureClassifier.JobTimeLimit();
-            throw;
-        }
         finally
         {
             if (hydratedWorkspace is not null)
@@ -140,7 +135,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
                 GdalScratch.TryCleanup(hydratedWorkspace, _logger);
             }
 
-            var summary = recorder.Complete(outcome);
+            var summary = recorder.Complete(RasterFailureClassifier.ExplainInterruption(outcome, context));
             GdalRasterExecutionTelemetry.Describe(run, summary);
             await TryEmitTelemetryAsync(context, summary).ConfigureAwait(false);
         }
