@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Forms.Packages;
@@ -102,6 +103,36 @@ public sealed partial class FormPackageEndpointsTests
         packages.Should().NotContain(package => package.FormId == _xlsFormId);
     }
 
+    [IntegrationTheory]
+    [InlineData("group")]
+    [InlineData("repeat")]
+    [Operation(Operations.Configuration)]
+    [Endpoint("POST /api/v1/admin/forms/import")]
+    public async Task XlsFormImport_ConditionOnGroupRow_ReportsCellAndCreatesNoDraft(string kind)
+    {
+        using var file = XlsFormUpload("text", options: new() { Group = kind, GroupRelevant = "1 = 2" });
+        using var content = new MultipartFormDataContent();
+        content.Add(file, "file", "survey.xlsx");
+        using var response = await _fixture.Client.PostAsync(XlsFormImportUrl(), content);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("diagnostics").EnumerateArray()
+            .Select(static issue => (issue.GetProperty("row").GetInt32(), issue.GetProperty("column").GetString()))
+            .Should().Contain((2, "relevant"));
+        var packages = await GetJsonAsync("/api/v1/admin/forms", FormPackageJsonContext.Default.FormPackageSummaryArray);
+        packages.Should().NotContain(package => package.FormId == _xlsFormId);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Configuration)]
+    [Endpoint("POST /api/v1/admin/forms/import")]
+    public async Task XlsFormImport_GroupWithoutCondition_CreatesDraftWithSection()
+    {
+        using var file = XlsFormUpload("text", options: new() { Group = "group" });
+        var draft = await ImportXlsFormAsync(file, "survey.xlsx");
+        draft.Package.Sections.Should().ContainSingle(section => section.SectionId == "site");
+    }
+
     [IntegrationTest]
     [Operation(Operations.Configuration)]
     [Endpoint("POST /api/v1/admin/forms/import")]
@@ -180,8 +211,7 @@ public sealed partial class FormPackageEndpointsTests
             WriteXlsFormPart(archive, "xl/_rels/workbook.xml.rels", """
                 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/survey.xml"/><Relationship Id="s2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/settings.xml"/></Relationships>
                 """);
-            WriteXlsFormPart(archive, "xl/worksheets/survey.xml", XlsFormSheet(
-                ["type", "name", "label", "required", "constraint", "default"], [fieldType, "name", "Name", "yes", options?.Constraint ?? "", options?.DefaultValue ?? ""]));
+            WriteXlsFormPart(archive, "xl/worksheets/survey.xml", XlsFormSheet(XlsFormSurvey(fieldType, options ?? new())));
             WriteXlsFormPart(archive, "xl/worksheets/settings.xml", XlsFormSheet(
                 ["form_id", "form_title"], [formId ?? _xlsFormId, "Workbook inspection"]));
         }
@@ -192,8 +222,19 @@ public sealed partial class FormPackageEndpointsTests
         };
     }
 
+    private static string[][] XlsFormSurvey(string fieldType, XlsFormUploadOptions options)
+    {
+        string[] header = ["type", "name", "label", "required", "constraint", "default", "relevant"];
+        string[] question = [fieldType, "name", "Name", "yes", options.Constraint, options.DefaultValue, ""];
+        return options.Group is { } group
+            ? [header, [$"begin {group}", "site", "Site", "", "", "", options.GroupRelevant], question, [$"end {group}"]]
+            : [header, question];
+    }
+
     private sealed class XlsFormUploadOptions
     {
+        public string? Group { get; init; }
+        public string GroupRelevant { get; init; } = "";
         public string Constraint { get; init; } = "";
         public string DefaultValue { get; init; } = "";
     }

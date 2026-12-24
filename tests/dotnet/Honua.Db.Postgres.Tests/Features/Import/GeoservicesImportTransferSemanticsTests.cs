@@ -19,7 +19,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
 [Collection("Database")]
-public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixture)
+public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixture fixture)
 {
     private const string TableName = "geoservices_transfer_target";
 
@@ -603,9 +603,13 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
 
         public Action<long>? OnObjectIdWindow { get; init; }
 
+        public int? FeaturesReturned { get; init; }
+
         public int? CountAfterDiscovery { get; init; }
 
         public bool FailCountAfterDiscovery { get; init; }
+
+        public bool FailEveryCount { get; init; }
 
         public long[]? ObjectIdsAfterFirstEnumeration { get; init; }
 
@@ -646,7 +650,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
             else if (pathAndQuery.Contains("returnCountOnly=true", StringComparison.Ordinal))
             {
                 var later = Interlocked.Increment(ref _countRequests) > 1;
-                if (later && FailCountAfterDiscovery)
+                if (FailEveryCount || (later && FailCountAfterDiscovery))
                 {
                     throw new HttpRequestException("Source count unavailable.");
                 }
@@ -668,7 +672,7 @@ public sealed class GeoservicesImportTransferSemanticsTests(PostgresFixture fixt
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {
-                payload = FeaturePage(Enumerable.Range(1, codes.Length).Select(static id => (long)id).ToArray());
+                payload = FeaturePage(Enumerable.Range(1, FeaturesReturned ?? codes.Length).Select(static id => (long)id).ToArray());
             }
             else if (pathAndQuery.Contains("resultOffset=", StringComparison.Ordinal))
             {
