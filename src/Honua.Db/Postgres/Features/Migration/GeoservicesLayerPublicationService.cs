@@ -135,6 +135,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                         publishRequest,
                         cancellationToken)
                     .ConfigureAwait(false);
+                warnings.AddRange(rewritten?.Warnings ?? []);
             }
             catch (Exception rewriteException) when (rewriteException is not OperationCanceledException)
             {

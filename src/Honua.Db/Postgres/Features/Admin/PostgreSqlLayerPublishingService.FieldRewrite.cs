@@ -113,20 +113,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await ApplySourceDimensionsAsync(request, sourceGeometry, cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
+        var settings = await ReadFieldSettingsAsync(transaction, layerId, cancellationToken).ConfigureAwait(false);
         await ReplaceLayerFieldRowsAsync(connection, transaction, layerId, fields, cancellationToken)
             .ConfigureAwait(false);
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(transaction, cancellationToken)
             .ConfigureAwait(false);
+        var carried = settings.CarryToRebuilt(settings.StoredFields, schemaFields);
         var mutation = await RetryMetadataGraphConflictAsync(() => RewritePublishedLayerGraphAsync(
                 layerId,
                 request,
-                schemaFields,
+                published => (carried = settings.CarryToRebuilt(published, schemaFields)).Fields,
                 primaryKeyColumn.Name,
                 geometryColumn,
                 geometryType,
                 sharedMetadataTransaction,
                 cancellationToken))
             .ConfigureAwait(false);
+        await SaveFieldSettingsAsync(FieldRowsOf(transaction, layerId), carried, cancellationToken).ConfigureAwait(false);
 
         await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(mutation, cancellationToken).ConfigureAwait(false);
@@ -143,7 +146,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             PrimaryKey = primaryKeyColumn.Name,
             FieldCount = fields.Count,
             Enabled = layer.Enabled,
-            ServiceName = NormalizeServiceName(request.ServiceName)
+            ServiceName = NormalizeServiceName(request.ServiceName),
+            Warnings = carried.Warnings.Count > 0 ? carried.Warnings : null
         };
     }
 
@@ -255,7 +259,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private async Task<MetadataV2GraphMutation?> RewritePublishedLayerGraphAsync(
         int layerId,
         LayerPublishRequest request,
-        IReadOnlyList<MetadataV2Field> schemaFields,
+        Func<IReadOnlyList<MetadataV2Field>, IReadOnlyList<MetadataV2Field>> rebuildFields,
         string primaryKey,
         string? geometryColumn,
         string? geometryType,
@@ -277,7 +281,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var now = DateTimeOffset.UtcNow;
         var updatedResource = ApplyReplacementFieldMetadata(
             resource,
-            schemaFields,
+            rebuildFields(resource.SchemaFields),
             request,
             primaryKey,
             geometryColumn,
@@ -305,15 +309,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private static MetadataV2Object? FindPublishedResource(MetadataV2Graph graph, int layerId)
     {
-        var binding = graph.StorageBindings.FirstOrDefault(candidate => candidate.StorageLayerId == layerId);
-        if (binding is not null)
+        // An image resource can share the layer's storage id; it publishes no fields.
+        var boundIds = graph.StorageBindings
+            .Where(candidate => candidate.StorageLayerId == layerId)
+            .Select(static candidate => candidate.ResourceId)
+            .ToHashSet(StringComparer.Ordinal);
+        var bound = graph.Resources
+            .Where(resource => boundIds.Contains(resource.Metadata.Id))
+            .MaxBy(static resource => resource.SchemaFields.Count);
+        if (bound is not null)
         {
-            var bound = graph.Resources.FirstOrDefault(resource =>
-                string.Equals(resource.Metadata.Id, binding.ResourceId, StringComparison.Ordinal));
-            if (bound is not null)
-            {
-                return bound;
-            }
+            return bound;
         }
 
         var resourceId = BuildResourceId(layerId);
