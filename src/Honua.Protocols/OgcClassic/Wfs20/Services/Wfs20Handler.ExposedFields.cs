@@ -228,7 +228,7 @@ internal sealed partial class Wfs20Handler
         var defaultSrid = visibleResource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         var parsedFilter = Fes20Parser.ParseFilterDocument(filter.Xml);
         var filterElement = IsWfs10(filter.WfsVersion)
-            ? parsedFilter
+            ? RestateWfs10ProjectedFilter(parsedFilter, defaultSrid)
             : await ToggleOfficialAxisOrderAsync(parsedFilter, defaultSrid, cancellationToken).ConfigureAwait(false);
         var expression = ParseAndNormalizeFesExpression(filterElement, defaultSrid, fields);
         var translation = _filterExpressionService.Translate(expression, visibleResource);
