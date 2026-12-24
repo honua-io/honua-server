@@ -100,6 +100,7 @@ jobs:
         env:
           CLIENT_INTEROP_BLOCKS_TRUNK: ${{ vars.CLIENT_INTEROP_BLOCKS_TRUNK }}
           GREEN_RUN_URL: ${{ github.event.workflow_run.html_url || needs.dispatched-run.outputs.run_url }}
+          GREEN_RUN_WORKFLOW: ${{ github.event.workflow_run.path || '.github/workflows/ci.yml' }}
           GREEN_RUN_ID: ${{ github.event.workflow_run.id || inputs.after_run }}
           GREEN_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || needs.dispatched-run.outputs.run_attempt }}
         with:
@@ -136,12 +137,15 @@ jobs:
             if (process.env.CLIENT_INTEROP_BLOCKS_TRUNK === 'true') {
               checks.push(['client-interop-nightly.yml', ['Real-Client Interop full']]);
             }
+            // The list can still show the run that just went green as running, which leaves an older verdict of
+            // its workflow. Run ids increase with every new run.
+            const greenId = Number(process.env.GREEN_RUN_ID);
+            const olderThanGreenRun = (workflow_id, run) =>
+              process.env.GREEN_RUN_WORKFLOW === `.github/workflows/${workflow_id}`
+              && (run.id < greenId || (run.id === greenId && run.run_attempt < Number(process.env.GREEN_RUN_ATTEMPT)));
             for (const [workflow_id, titles] of checks) {
               const newest = await newestFull(workflow_id, titles);
-              // The list can still show the attempt that just went green as running, which leaves the one before it.
-              const greenAttemptIsNewer = newest && String(newest.id) === process.env.GREEN_RUN_ID
-                && newest.run_attempt < Number(process.env.GREEN_RUN_ATTEMPT);
-              if (newest && newest.conclusion !== 'success' && !greenAttemptIsNewer) {
+              if (newest && newest.conclusion !== 'success' && !olderThanGreenRun(workflow_id, newest)) {
                 core.info(`Holds stay: ${newest.html_url} concluded ${newest.conclusion}.`);
                 return;
               }

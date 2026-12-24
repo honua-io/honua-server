@@ -434,6 +434,7 @@ async function releaseScriptRemoved(clientInteropBlocks, runsByWorkflow, greenRu
     core: { info() {}, summary },
     process: { env: {
       CLIENT_INTEROP_BLOCKS_TRUNK: clientInteropBlocks, GREEN_RUN_URL: 'https://runs/9',
+      GREEN_RUN_WORKFLOW: `.github/workflows/${greenRun.workflow ?? 'ci.yml'}`,
       GREEN_RUN_ID: String(greenRun.id), GREEN_RUN_ATTEMPT: String(greenRun.run_attempt),
     } },
     github: {
@@ -480,4 +481,23 @@ test('the attempt that just went green releases holds while the run list still s
   assert.deepEqual(await removedFor(staleListing), RELEASED);
   assert.deepEqual(await removedFor(runAgain(99, 'CI full ', ['failure', 'success', 'failure'])), []);
   assert.deepEqual(await removedFor(trunkRun(100, 'CI full ', 'failure'), staleListing), []);
+});
+test('a run that just went green on its first attempt releases holds while the run list still shows it as running', async () => {
+  const listing = [trunkRun(99, 'CI full ', null), trunkRun(41, 'CI full ', 'failure')];
+  const greenFirstAttempt = { id: 99, run_attempt: 1 };
+  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': listing }, greenFirstAttempt), RELEASED);
+  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': listing.slice(1) }, greenFirstAttempt), RELEASED);
+});
+test('a green run releases no holds over a red run of another workflow', async () => {
+  const redCi = { 'ci.yml': [trunkRun(41, 'CI full ', 'failure')],
+    'client-interop-nightly.yml': [trunkRun(99, 'Real-Client Interop full', null)] };
+  const greenInterop = { workflow: 'client-interop-nightly.yml', id: 99, run_attempt: 1 };
+  assert.deepEqual(await releaseScriptRemoved('true', redCi, greenInterop), []);
+  const redInterop = { 'ci.yml': [trunkRun(99, 'CI full ', null)],
+    'client-interop-nightly.yml': [trunkRun(41, 'Real-Client Interop full', 'failure')] };
+  assert.deepEqual(await releaseScriptRemoved('true', redInterop, { id: 99, run_attempt: 1 }), []);
+});
+test('a red run newer than the run that just went green keeps the holds', async () => {
+  const listing = [trunkRun(100, 'CI full ', 'failure'), trunkRun(99, 'CI full ', null), trunkRun(41, 'CI full ', 'failure')];
+  assert.deepEqual(await releaseScriptRemoved('', { 'ci.yml': listing }, { id: 99, run_attempt: 1 }), []);
 });
