@@ -8,6 +8,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Query;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Models;
@@ -526,6 +527,13 @@ internal sealed class ImageServerCatalogQueryHandler
         {
             orderBy = [];
             return true;
+        }
+
+        if (RequestedSort.ExceedsMaxTerms(raw))
+        {
+            error = RequestedSort.TooManyTermsMessage("orderByFields");
+            orderBy = [];
+            return false;
         }
 
         var terms = new List<ImageServerCatalogOrderBy>();

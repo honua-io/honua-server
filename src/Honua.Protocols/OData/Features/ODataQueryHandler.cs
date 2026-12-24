@@ -16,6 +16,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Caching;
 using Honua.Core.Features.Infrastructure.Internal;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
@@ -90,6 +91,14 @@ internal sealed partial class ODataQueryHandler(
                     context,
                     "InvalidQueryOption",
                     "$select contains an empty field expression.");
+            }
+
+            if (RequestedSort.ExceedsMaxTerms(orderby))
+            {
+                return ODataUtilityService.CreateODataError(
+                    context,
+                    "InvalidQueryOption",
+                    RequestedSort.TooManyTermsMessage("$orderby"));
             }
 
             // BH-S-04: /Layers uses $skip (not $skiptoken) for continuation; the server never
@@ -988,75 +997,41 @@ internal sealed partial class ODataQueryHandler(
         return ODataCrsUtilities.ResolveAxisOrderAsync(_crsRegistry, srid, cancellationToken);
     }
 
-    private static IEnumerable<Dictionary<string, object?>> ApplyLayerPayloadOrdering(
+    private static IReadOnlyList<Dictionary<string, object?>> ApplyLayerPayloadOrdering(
         IEnumerable<Dictionary<string, object?>> layers,
         string orderby)
+        => RequestedSort.Apply(
+            layers,
+            orderby.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(ParseLayerSortTerm));
+
+    private static SortTerm<Dictionary<string, object?>> ParseLayerSortTerm(string segment)
     {
-        IOrderedEnumerable<Dictionary<string, object?>>? ordered = null;
-
-        foreach (var segment in orderby.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var parts = segment.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0 || parts.Length > 2)
         {
-            if (string.IsNullOrWhiteSpace(segment))
-            {
-                continue;
-            }
-
-            var parts = segment.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (parts.Length == 0 || parts.Length > 2)
-            {
-                throw new ArgumentException("Invalid $orderby expression.");
-            }
-
-            var field = parts[0];
-            var ascending = parts.Length == 1 || parts[1].Equals("asc", StringComparison.OrdinalIgnoreCase);
-            if (parts.Length == 2 &&
-                !parts[1].Equals("asc", StringComparison.OrdinalIgnoreCase) &&
-                !parts[1].Equals("desc", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException(
-                    $"Invalid sort direction in $orderby: {parts[1]}. Use 'asc' or 'desc'.");
-            }
-
-            ordered = ApplyLayerPayloadOrderingClause(ordered, layers, field, ascending);
+            throw new ArgumentException("Invalid $orderby expression.");
         }
 
-        return ordered ?? layers;
-    }
-
-    private static IOrderedEnumerable<Dictionary<string, object?>> ApplyLayerPayloadOrderingClause(
-        IOrderedEnumerable<Dictionary<string, object?>>? ordered,
-        IEnumerable<Dictionary<string, object?>> layers,
-        string field,
-        bool ascending)
-    {
-        return field.ToLowerInvariant() switch
+        var ascending = parts.Length == 1 || parts[1].Equals("asc", StringComparison.OrdinalIgnoreCase);
+        if (!ascending && !parts[1].Equals("desc", StringComparison.OrdinalIgnoreCase))
         {
-            "id" => ApplyOrder(ordered, layers, static layer => Convert.ToInt32(layer["Id"], CultureInfo.InvariantCulture), ascending),
-            "name" => ApplyOrder(ordered, layers, static layer => Convert.ToString(layer["Name"], CultureInfo.InvariantCulture) ?? string.Empty, ascending),
-            "description" => ApplyOrder(ordered, layers, static layer => Convert.ToString(layer["Description"], CultureInfo.InvariantCulture) ?? string.Empty, ascending),
-            "geometrytype" => ApplyOrder(ordered, layers, static layer => Convert.ToString(layer["GeometryType"], CultureInfo.InvariantCulture) ?? string.Empty, ascending),
-            "srid" => ApplyOrder(ordered, layers, static layer => Convert.ToInt32(layer["Srid"], CultureInfo.InvariantCulture), ascending),
-            _ => throw new ArgumentException($"Unknown field in $orderby: {field}")
-        };
-    }
-
-    private static IOrderedEnumerable<Dictionary<string, object?>> ApplyOrder<TKey>(
-        IOrderedEnumerable<Dictionary<string, object?>>? ordered,
-        IEnumerable<Dictionary<string, object?>> layers,
-        Func<Dictionary<string, object?>, TKey> selector,
-        bool ascending)
-    {
-        if (ordered != null)
-        {
-            return ascending
-                ? ordered.ThenBy(selector)
-                : ordered.ThenByDescending(selector);
+            throw new ArgumentException(
+                $"Invalid sort direction in $orderby: {parts[1]}. Use 'asc' or 'desc'.");
         }
 
-        return ascending
-            ? layers.OrderBy(selector)
-            : layers.OrderByDescending(selector);
+        var field = parts[0].ToLowerInvariant();
+        return new(field, LayerSortKey(field), Comparer<object?>.Default) { Descending = !ascending };
     }
+
+    private static Func<Dictionary<string, object?>, object?> LayerSortKey(string field) => field switch
+    {
+        "id" => static layer => Convert.ToInt32(layer["Id"], CultureInfo.InvariantCulture),
+        "name" => static layer => Convert.ToString(layer["Name"], CultureInfo.InvariantCulture) ?? string.Empty,
+        "description" => static layer => Convert.ToString(layer["Description"], CultureInfo.InvariantCulture) ?? string.Empty,
+        "geometrytype" => static layer => Convert.ToString(layer["GeometryType"], CultureInfo.InvariantCulture) ?? string.Empty,
+        "srid" => static layer => Convert.ToInt32(layer["Srid"], CultureInfo.InvariantCulture),
+        _ => throw new ArgumentException($"Unknown field in $orderby: {field}")
+    };
 
     private static bool AcceptRequestsNonDefaultMetadata(HttpRequest request, string? format)
     {

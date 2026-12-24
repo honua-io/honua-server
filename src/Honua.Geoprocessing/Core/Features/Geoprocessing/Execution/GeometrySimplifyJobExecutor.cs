@@ -4,6 +4,7 @@
 using System.Globalization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Geometries;
 using Honua.ControlPlane;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
@@ -96,7 +97,7 @@ internal sealed partial class GeometrySimplifyJobExecutor : IProcessExecutor
             // walk.
             simplified = inputs.PreserveTopology
                 ? TopologyPreservingSimplifier.Simplify(geometry, inputs.Tolerance)
-                : DouglasPeuckerSimplifier.Simplify(geometry, inputs.Tolerance);
+                : LineSimplification.Simplify(geometry, inputs.Tolerance, new LineSimplificationBudget(long.MaxValue, cancellationToken));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
