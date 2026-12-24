@@ -190,6 +190,13 @@ internal static class McpServiceCollectionExtensions
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, JobEvidenceTool>());
         }
 
+        if (services.Any(d => d.ServiceType == typeof(IMcpOperatorReadService)))
+        {
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ListImportsTool>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, GetImportReportTool>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ListProposalsTool>());
+        }
+
         // Platform-ops tools are thin MCP adapters over the deploy
         // control-plane read/proposal seams. Tool advertisement is gated on the
         // host providing the server-side reader, so minimal compositions stay truthful.
@@ -281,7 +288,7 @@ internal static class McpServiceCollectionExtensions
             // NO feature-mutation tool is registered here BY DESIGN. Honua does
             // not support AI operational data editing: the MCP surface deliberately
             // exposes no feature-edit verb (no honua_edit_features), per ADR-0028
-            // (docs/internal/contributor/adr/0028-ai-data-editing-not-allowed.md),
+            // (docs/adr/0028-ai-data-editing-not-allowed.md),
             // founder-reaffirmed 2026-07-06. The shared edit/transaction pipeline
             // (IEditProcessor + IFeatureWriter.ApplyEditsAsync) remains for the
             // human-facing protocol adapters (FeatureServer applyEdits, OGC API
@@ -308,6 +315,7 @@ internal static class McpServiceCollectionExtensions
             // return a structured store-unavailable result if a host wired the
             // metadata graph without the style catalog).
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, MapTools.GetStyleTool>());
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, StyleResource>());
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, MapTools.ApplyStylePresetTool>());
         }
 

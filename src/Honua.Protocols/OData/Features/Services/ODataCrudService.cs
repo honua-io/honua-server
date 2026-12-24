@@ -67,6 +67,7 @@ internal sealed partial class ODataCrudService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    [RequiresPublishedLayerScope]
     public Task<ODataCrudResult<Dictionary<string, object?>>> GetFeatureAsync(
         int layerId,
         long objectId,
@@ -74,6 +75,7 @@ internal sealed partial class ODataCrudService
         CancellationToken cancellationToken = default)
         => GetFeatureAsync(layerId, objectId, baseUrl, _featureReader, layerId, cancellationToken);
 
+    [RequiresPublishedLayerScope]
     public Task<ODataCrudResult<Dictionary<string, object?>>> GetFeatureAsync(
         int layerId,
         long objectId,
@@ -83,6 +85,7 @@ internal sealed partial class ODataCrudService
         CancellationToken cancellationToken = default)
         => GetFeatureAsync(layerId, objectId, baseUrl, reader, storageLayerId, null, cancellationToken);
 
+    [RequiresPublishedLayerScope]
     public async Task<ODataCrudResult<Dictionary<string, object?>>> GetFeatureAsync(
         int layerId,
         long objectId,
@@ -129,7 +132,7 @@ internal sealed partial class ODataCrudService
             var hiddenFields = resource.HiddenSchemaFieldNames();
             var payloadRequest = CreatePayloadRequest(layerId, featureValue, (geometry, attributes, hiddenFields));
             var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
-            var etag = FeatureVersionToken.Compute(featureValue, hiddenFields);
+            var etag = FeatureVersionToken.Compute(featureValue, resource);
 
             return ODataCrudResult<Dictionary<string, object?>>.Success(response, etag);
         }
@@ -142,6 +145,7 @@ internal sealed partial class ODataCrudService
         }
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<ODataCrudResult<Dictionary<string, object?>>> CreateFeatureAsync(
         ODataCreateRequest request, CancellationToken cancellationToken = default)
     {
@@ -232,7 +236,7 @@ internal sealed partial class ODataCrudService
             var hiddenFields = resource.HiddenSchemaFieldNames();
             var payloadRequest = CreatePayloadRequest(layerId, createdFeature, (responseGeometry, serializedAttributes, hiddenFields));
             var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
-            var etag = FeatureVersionToken.Compute(createdFeature, hiddenFields);
+            var etag = FeatureVersionToken.Compute(createdFeature, resource);
             return ODataCrudResult<Dictionary<string, object?>>.Created(response, etag, locationHeader, createdFeature);
         }
         catch (ResourceConflictException ex)
@@ -254,6 +258,7 @@ internal sealed partial class ODataCrudService
         }
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<ODataCrudResult<Dictionary<string, object?>>> UpdateFeatureAsync(
         ODataUpdateRequest request, CancellationToken cancellationToken = default)
     {
@@ -296,7 +301,7 @@ internal sealed partial class ODataCrudService
                 axisOrder);
             var hiddenFields = resource.HiddenSchemaFieldNames();
             var currentAttributes = ODataAttributeSerializer.Serialize(existingFeatureValue.Attributes);
-            var currentEtag = FeatureVersionToken.Compute(existingFeatureValue, hiddenFields);
+            var currentEtag = FeatureVersionToken.Compute(existingFeatureValue, resource);
 
             if (!string.IsNullOrWhiteSpace(ifMatch) &&
                 !_etagService.MatchesPrecondition(ifMatch, currentEtag))
@@ -342,10 +347,11 @@ internal sealed partial class ODataCrudService
             var submittedAttributes = UpdateEchoes.Omit(resource, payload.Attributes, existingFeatureValue.Attributes);
             if (submittedAttributes.Count > 0)
             {
-                var attributesResult = resource.ValidateAttributesV2(
-                    submittedAttributes,
-                    ValidationExtensions.AttributeValidationMode.Strict,
-                    isUpdate: true);
+                var attributesResult = resource.ValidateUpdateV2(
+                    new AttributeUpdate(
+                        submittedAttributes,
+                        replace ? mergedAttributes : existingFeatureValue.Attributes),
+                    ValidationExtensions.AttributeValidationMode.Strict);
                 if (!attributesResult.IsValid)
                 {
                     return ODataCrudResult<Dictionary<string, object?>>.BadRequest(
@@ -394,7 +400,7 @@ internal sealed partial class ODataCrudService
                     }
                     if (current.HasValue)
                     {
-                        var latestEtag = FeatureVersionToken.Compute(current.Value, hiddenFields);
+                        var latestEtag = FeatureVersionToken.Compute(current.Value, resource);
                         if ((!string.IsNullOrWhiteSpace(ifMatch) && !_etagService.MatchesPrecondition(ifMatch, latestEtag)) ||
                             (!string.IsNullOrWhiteSpace(ifNoneMatch) && !_etagService.IsModified(ifNoneMatch, latestEtag)))
                         {
@@ -427,7 +433,7 @@ internal sealed partial class ODataCrudService
             var serializedAttributes = ODataAttributeSerializer.Serialize(result.Value.Attributes);
             var payloadRequest = CreatePayloadRequest(layerId, result.Value, (responseGeometry, serializedAttributes, hiddenFields));
             var response = ODataUtilityService.BuildFeaturePayload(payloadRequest);
-            var etag = FeatureVersionToken.Compute(result.Value, hiddenFields);
+            var etag = FeatureVersionToken.Compute(result.Value, resource);
 
             return ODataCrudResult<Dictionary<string, object?>>.Success(response, etag, result.Value);
         }
@@ -455,6 +461,7 @@ internal sealed partial class ODataCrudService
         }
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<ODataCrudResult<object>> DeleteFeatureAsync(
         ODataDeleteRequest request, CancellationToken cancellationToken = default)
     {
@@ -481,7 +488,7 @@ internal sealed partial class ODataCrudService
                 return ODataCrudResult<object>.NotFound($"Feature {objectId} not found in layer {layerId}");
             }
 
-            var currentEtag = FeatureVersionToken.Compute(existingFeature.Value, resource.HiddenSchemaFieldNames());
+            var currentEtag = FeatureVersionToken.Compute(existingFeature.Value, resource);
 
             if (!string.IsNullOrWhiteSpace(ifMatch) &&
                 !_etagService.MatchesPrecondition(ifMatch, currentEtag))
@@ -619,6 +626,7 @@ internal sealed partial class ODataCrudService
         return GeometryProcessingResult.Valid(geometryValidation.Geometry);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<UnifiedEditResult> ExecuteEditAsync(
         ODataMutationTarget target, ODataEditRequest request, CancellationToken cancellationToken)
     {

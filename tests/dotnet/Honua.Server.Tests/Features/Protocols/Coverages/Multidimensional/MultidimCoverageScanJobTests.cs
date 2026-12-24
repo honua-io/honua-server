@@ -5,12 +5,16 @@ using System.Text;
 using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Multidimensional.Domain;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Server.Features.Protocols.Coverages.Multidimensional;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Coverages.Multidimensional;
 
@@ -288,6 +292,104 @@ public sealed class MultidimCoverageScanJobTests
             "not-a-data-uri", MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Should().BeNull();
         MultidimCoverageScanJob.TryMapArtifact(
             "data:text/plain;base64,QQ==", MultidimensionalCoverageFormat.NetCdf4, Array.Empty<string>()).Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task RegisterDerivedZarrAsync_ExistingRegistration_RefreshesMetadataWithoutDuplicateRegister()
+    {
+        var registration = RegistrationWithMetadata();
+        var store = new StubZarrStore([ExistingDerivedZarr(registration)]);
+        var reader = BuildConsolidatedZarrReader(registration.Provider);
+
+        await MultidimCoverageScanJob.RegisterDerivedZarrAsync(
+            store,
+            new ZarrMetadataExtractor(),
+            [reader],
+            registration,
+            "maui/sst.zarr",
+            NullLogger.Instance,
+            CancellationToken.None);
+
+        store.RegisterCalls.Should().Be(0);
+        store.Updated.Should().ContainSingle();
+        store.Updated[0].Id.Should().Be(99);
+        store.Updated[0].Metadata.Srid.Should().Be(4326);
+        store.Updated[0].Metadata.YAxisAscending.Should().BeTrue();
+    }
+
+    private static MultidimensionalCoverageRegistration RegistrationWithMetadata()
+        => Registration(id: 7) with
+        {
+            Metadata = new MultidimensionalCoverageMetadata
+            {
+                Format = MultidimensionalCoverageFormat.NetCdf4,
+                Srid = 4326,
+                Extent = new RasterExtent { XMin = -156.5, YMin = 20.4, XMax = -156.0, YMax = 20.9, Srid = 4326 },
+                Resolution = (0.1, 0.1),
+                YAxisAscending = true,
+                HasYAxisOrientation = true,
+                Variables = [],
+            },
+        };
+
+    private static ZarrRegistration ExistingDerivedZarr(MultidimensionalCoverageRegistration registration)
+        => new()
+        {
+            Id = 99,
+            LayerId = registration.LayerId,
+            Name = "sst (Zarr)",
+            Provider = registration.Provider,
+            Bucket = registration.Bucket,
+            RootPath = "maui/sst.zarr",
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+
+    private static ICloudRangeReader BuildConsolidatedZarrReader(CloudStorageProvider provider)
+    {
+        var bytes = Encoding.UTF8.GetBytes("""
+            {"zarr_consolidated_format":1,"metadata":{
+              ".zgroup":{"zarr_format":2},
+              "sst/.zarray":{"zarr_format":2,"shape":[2,2],"chunks":[2,2],"dtype":"<f4","compressor":null,"fill_value":null,"order":"C","filters":null},
+              "sst/.zattrs":{"_ARRAY_DIMENSIONS":["latitude","longitude"]}
+            }}
+            """);
+        var reader = Substitute.For<ICloudRangeReader>();
+        reader.Provider.Returns(provider);
+        reader.GetObjectSizeAsync(Arg.Any<string>(), "maui/sst.zarr/.zmetadata", Arg.Any<CancellationToken>())
+            .Returns((long)bytes.Length);
+        reader.ReadRangeAsync(Arg.Any<string>(), "maui/sst.zarr/.zmetadata", Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => bytes.AsSpan((int)call.ArgAt<long>(2), Math.Min(call.ArgAt<int>(3), bytes.Length - (int)call.ArgAt<long>(2))).ToArray());
+        return reader;
+    }
+
+    private sealed class StubZarrStore(ZarrRegistration[] initial) : IZarrStore
+    {
+        public int RegisterCalls { get; private set; }
+        public List<(long Id, ZarrStoreMetadata Metadata)> Updated { get; } = [];
+
+        public Task<ZarrRegistration?> GetAsync(long id, CancellationToken cancellationToken = default)
+            => Task.FromResult(initial.FirstOrDefault(r => r.Id == id));
+
+        public Task<ZarrRegistration> RegisterAsync(ZarrRegistrationRequest request, CancellationToken cancellationToken = default)
+        {
+            RegisterCalls++;
+            throw new InvalidOperationException("must not re-register an existing derived Zarr store");
+        }
+
+        public Task<bool> UnregisterAsync(long id, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
+
+        public Task<ZarrRegistration[]> ListByLayerAsync(int layerId, CancellationToken cancellationToken = default)
+            => Task.FromResult(initial.Where(r => r.LayerId == layerId).ToArray());
+
+        public Task UpdateMetadataAsync(long id, ZarrStoreMetadata metadata, CancellationToken cancellationToken = default)
+        {
+            Updated.Add((id, metadata));
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> InvalidateMetadataIfRootVersionChangedAsync(long id, string? rootVersion, CancellationToken cancellationToken = default)
+            => Task.FromResult(false);
     }
 
     private static ExecutionJobRecord JobWith(ExecutionJobSpec spec)

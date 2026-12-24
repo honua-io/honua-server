@@ -1,0 +1,532 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cross-SDK conformance scenarios, version 1",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$"
+    },
+    "service": {
+      "type": "string",
+      "minLength": 1
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rowCount": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "rowCount"
+        ],
+        "additionalProperties": false
+      },
+      "x-uniqueBy": [
+        "id",
+        "name"
+      ]
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/scenario"
+      },
+      "x-uniqueBy": [
+        "id"
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "service",
+    "layers",
+    "scenarios"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "tier": {
+      "enum": [
+        "pr",
+        "nightly",
+        "candidate"
+      ]
+    },
+    "condition": {
+      "description": "Parameter values this applies to; every entry must match.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": [
+          "string",
+          "integer",
+          "boolean"
+        ]
+      }
+    },
+    "assertions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/check"
+          },
+          {
+            "$ref": "#/$defs/alternatives"
+          }
+        ]
+      }
+    },
+    "observations": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "json",
+              "integer-list",
+              "number-list",
+              "string-list",
+              "object-list",
+              "coordinate-list"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "type",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "variant": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "description": "Why these combinations are judged in another way.",
+          "type": "string",
+          "minLength": 1
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "paging": {
+          "description": "Limits the variant to the transports that pagesByOffset of the SDK names in sdks.v1.json.",
+          "enum": ["offset"]
+        },
+        "observations": {
+          "$ref": "#/$defs/observations"
+        },
+        "assertions": {
+          "$ref": "#/$defs/assertions"
+        }
+      },
+      "required": [
+        "description",
+        "when",
+        "assertions"
+      ],
+      "additionalProperties": false
+    },
+    "scenario": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[RUW][0-9]{2}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tier": {
+          "$ref": "#/$defs/tier"
+        },
+        "tierOverrides": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "when": {
+                "$ref": "#/$defs/condition"
+              },
+              "tier": {
+                "$ref": "#/$defs/tier"
+              }
+            },
+            "required": [
+              "when",
+              "tier"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "exceptions": {
+          "description": "Combinations that cannot occur, so no SDK runs them.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "when": {
+                "$ref": "#/$defs/condition"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "when",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "appliesTo": {
+          "type": "object",
+          "properties": {
+            "sdks": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "dotnet",
+                  "python",
+                  "js",
+                  "mobile"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "transports": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "geoservices-rest",
+                  "ogc-features",
+                  "odata",
+                  "grpc",
+                  "replica-sync",
+                  "feature-stream",
+                  "geoparquet",
+                  "flatgeobuf",
+                  "ogc-processes"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "sdks",
+            "transports"
+          ],
+          "additionalProperties": false
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "browser",
+              "browser-or-emulator",
+              "controlled-clock",
+              "credential",
+              "fault-proxy",
+              "feature-streams",
+              "layer-export",
+              "offline-sync",
+              "path-prefix",
+              "request-recorder",
+              "second-origin",
+              "server-edit"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "parameters": {
+          "description": "The scenario runs once for every combination of values.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": [
+                "string",
+                "integer",
+                "boolean"
+              ]
+            }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "observations": {
+          "$ref": "#/$defs/observations"
+        },
+        "assertions": {
+          "$ref": "#/$defs/assertions"
+        },
+        "variants": {
+          "description": "Combinations that are judged in another way. The first variant that applies counts.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/variant"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "tier",
+        "layers",
+        "appliesTo",
+        "steps",
+        "observations",
+        "assertions"
+      ],
+      "additionalProperties": false
+    },
+    "check": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "actual": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operator": {
+              "enum": [
+                "equals",
+                "atLeast",
+                "atMost",
+                "lessThan"
+              ]
+            },
+            "expected": {
+              "$ref": "#/$defs/expected"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "actual",
+            "operator",
+            "expected"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "actual": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operator": {
+              "enum": [
+                "within",
+                "verticesWithin"
+              ]
+            },
+            "expected": {
+              "$ref": "#/$defs/expected"
+            },
+            "tolerance": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "actual",
+            "operator",
+            "expected",
+            "tolerance"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "actual": {
+              "type": "string",
+              "minLength": 1
+            },
+            "operator": {
+              "const": "backsOff"
+            },
+            "expected": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "object",
+                  "properties": {
+                    "lower": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "upper": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "required": [
+                    "lower",
+                    "upper"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "actual",
+            "operator",
+            "expected"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "expected": {
+      "description": "A key of expected.json, a literal, or another observation of the same run.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "value": {}
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "observation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "observation"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "alternatives": {
+      "type": "object",
+      "properties": {
+        "anyOf": {
+          "description": "Passes when every check of at least one alternative passes.",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/check",
+              "not": {
+                "required": [
+                  "when"
+                ]
+              }
+            }
+          }
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        }
+      },
+      "required": [
+        "anyOf"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

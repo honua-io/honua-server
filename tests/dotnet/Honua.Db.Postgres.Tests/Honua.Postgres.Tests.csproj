@@ -27,9 +27,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/StagedUploadSupport/StagedUploadAssertions.cs" Link="Shared/StagedUploadAssertions.cs" />
+    <Compile Include="../Shared/StagedUploadSupport/StagedUploadSchema.cs" Link="Shared/StagedUploadSchema.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="../../../src/Honua.Server/Migrations/169_CreateOpsIncidentObservations.sql" Link="Migrations/169_CreateOpsIncidentObservations.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../src/Honua.Server/Migrations/172_CreateOpsIncidentEpisodes.sql" Link="Migrations/172_CreateOpsIncidentEpisodes.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../src/Honua.Server/Migrations/161_CreateOpsExternalEvents.sql" Link="Migrations/161_CreateOpsExternalEvents.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../../src/Honua.Server/Migrations/293_CreateLayerUsageSamples.sql" Link="Migrations/293_CreateLayerUsageSamples.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../src/Honua.Server/Migrations/170_CreateAiMonthlyActorSpend.sql" Link="Migrations/CreateAiMonthlyActorSpend.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../src/Honua.Server/Migrations/217_CreateAiIncidentSpend.sql" Link="Migrations/217_CreateAiIncidentSpend.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../src/Honua.Server/Migrations/142_CreateAiFinancialAccounting.sql" Link="Migrations/CreateAiFinancialAccounting.sql" CopyToOutputDirectory="PreserveNewest" />

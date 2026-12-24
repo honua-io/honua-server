@@ -16,7 +16,9 @@ import os
 import re
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from http import HTTPStatus
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
@@ -31,6 +33,7 @@ _RETRYABLE_STATUSES = frozenset({HTTPStatus.CONFLICT, HTTPStatus.SERVICE_UNAVAIL
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _SHA256_RE = re.compile(r"\Asha256:([0-9a-f]{64})\Z")
 _SAFE_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+_CONTENT_RANGE_RE = re.compile(r"\Abytes (\d+)-(\d+)/(\d+|\*)\Z")
 
 
 class WeightsFetchError(RuntimeError):
@@ -64,77 +67,260 @@ def _validate_transfer_url(url: str, label: str) -> None:
         raise WeightsFetchError(f"{label} requires HTTPS (HTTP permitted only for loopback tests).")
 
 
-def _stream_to_part_file(
-    *,
-    open_fn: Callable[..., object],
-    url: str,
-    headers: dict[str, str],
+def _expected_response_bytes(headers: object) -> int | None:
+    if not headers or not hasattr(headers, "get"):
+        return None
+    raw = headers.get("Content-Length") or headers.get("content-length")
+    if raw is None:
+        return None
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
+def _parse_content_range(headers: object) -> tuple[int, int, int | None] | None:
+    if not headers or not hasattr(headers, "get"):
+        return None
+    raw = headers.get("Content-Range") or headers.get("content-range")
+    if raw is None:
+        return None
+    match = _CONTENT_RANGE_RE.fullmatch(str(raw).strip())
+    if match is None:
+        raise WeightsFetchError(f"Malformed Content-Range header: {raw!r}.")
+    start = int(match.group(1))
+    end = int(match.group(2))
+    total = None if match.group(3) == "*" else int(match.group(3))
+    if end < start or (total is not None and end >= total):
+        raise WeightsFetchError(f"Invalid Content-Range header: {raw!r}.")
+    return (start, end, total)
+
+
+@dataclass(frozen=True)
+class _BrokerFetchRequest:
+    open_fn: Callable[..., object]
+    url: str
+    job_token: str
+    tmp_dest: Path
+    artifact_id: str
+    retry_delays: Sequence[float]
+    sleep_fn: Callable[[float], None]
+
+
+@dataclass(frozen=True)
+class _StreamTransferRequest:
+    open_fn: Callable[..., object]
+    url: str
+    headers: dict[str, str]
+    tmp_dest: Path
+    artifact_id: str
+    retry_delays: Sequence[float]
+    sleep_fn: Callable[[float], None]
+    refresh_url: Callable[[], str | None] | None = None
+
+
+def _extract_redirect_location(headers: object, status: int) -> str:
+    location = headers.get("Location") or headers.get("location") if headers and hasattr(headers, "get") else None
+    if not location:
+        raise WeightsFetchError(f"Weights broker returned HTTP {status} without a Location header.")
+    _validate_transfer_url(location, "Pre-signed weights redirect")
+    return location
+
+
+def _read_broker_json_url(response: object, headers: object) -> str:
+    expected_bytes = _expected_response_bytes(headers)
+    raw_json = response.read(65536)
+    if expected_bytes is not None and len(raw_json) < expected_bytes:
+        raise IncompleteRead(raw_json, expected_bytes - len(raw_json))
+    doc = json.loads(raw_json.decode("utf-8"))
+    location = doc.get("url") if isinstance(doc, dict) else None
+    if not isinstance(location, str) or not location:
+        raise WeightsFetchError("Weights broker JSON response missing 'url'.")
+    _validate_transfer_url(location, "Pre-signed weights URL")
+    return location
+
+
+def _copy_response_to_file(
+    response: object,
     tmp_dest: Path,
-    artifact_id: str,
-    retry_delays: Sequence[float],
-    sleep_fn: Callable[[float], None],
-) -> None:
-    """Download ``url`` into ``tmp_dest`` with bounded retry and HTTP Range resume."""
-    max_attempts = len(retry_delays) + 1
+    write_state: tuple[str, int, str],
+) -> tuple[int, int]:
+    mode, start_total, artifact_id = write_state
+    received = 0
+    total = start_total
+    with tmp_dest.open(mode) as out:
+        while True:
+            chunk = response.read(CHUNK_SIZE)
+            if not chunk:
+                return received, total
+            received += len(chunk)
+            total += len(chunk)
+            if total > MAX_WEIGHTS_BYTES:
+                raise WeightsFetchError(
+                    f"Weights artifact {artifact_id!r} exceeded maximum size of {MAX_WEIGHTS_BYTES} bytes."
+                )
+            out.write(chunk)
+
+
+def _write_direct_broker_stream(response: object, headers: object, req: _BrokerFetchRequest) -> None:
+    expected_bytes = _expected_response_bytes(headers)
+    total, _ = _copy_response_to_file(response, req.tmp_dest, ("wb", 0, req.artifact_id))
+    if expected_bytes is not None and total < expected_bytes:
+        raise IncompleteRead(b"", expected_bytes - total)
+
+
+def _fetch_broker_once(req: _BrokerFetchRequest) -> tuple[bool, str | None]:
+    http_req = Request(req.url, method="GET", headers={"X-Api-Key": req.job_token})
+    with req.open_fn(http_req, timeout=180) as response:
+        status = getattr(response, "status", HTTPStatus.OK)
+        headers = getattr(response, "headers", None) or {}
+        if status in _REDIRECT_STATUSES:
+            return True, _extract_redirect_location(headers, status)
+        if status in _RETRYABLE_STATUSES:
+            return False, None
+        if status != HTTPStatus.OK:
+            raise WeightsFetchError(f"Weights broker returned HTTP {status} for {req.artifact_id!r}.")
+        content_type = str(headers.get("Content-Type", "")).lower()
+        if "application/json" in content_type:
+            return True, _read_broker_json_url(response, headers)
+        _write_direct_broker_stream(response, headers, req)
+        return True, None
+
+
+def _fetch_broker_target(req: _BrokerFetchRequest) -> str | None:
+    """Request the broker endpoint; returns a pre-signed URL or None if streamed directly."""
+    max_attempts = len(req.retry_delays) + 1
     for attempt_idx in range(max_attempts):
-        existing_size = tmp_dest.stat().st_size if tmp_dest.exists() else 0
-        req_headers = dict(headers)
-        if existing_size > 0:
-            req_headers["Range"] = f"bytes={existing_size}-"
-        req = Request(url, method="GET", headers=req_headers)
+        has_retry = attempt_idx + 1 < max_attempts
         try:
-            with open_fn(req, timeout=180) as response:
-                status = getattr(response, "status", HTTPStatus.OK)
-                if status in _REDIRECT_STATUSES:
-                    raise WeightsFetchError(
-                        f"Weights download refused unexpected HTTP {status} redirect for {artifact_id!r}."
-                    )
-                if status == HTTPStatus.PARTIAL_CONTENT and existing_size > 0:
-                    mode = "ab"
-                    total = existing_size
-                elif status == HTTPStatus.OK:
-                    mode = "wb"
-                    total = 0
-                elif status in _RETRYABLE_STATUSES and attempt_idx + 1 < max_attempts:
-                    sleep_fn(retry_delays[attempt_idx])
-                    continue
-                else:
-                    raise WeightsFetchError(
-                        f"Weights download returned HTTP {status} for {artifact_id!r}."
-                    )
-                with tmp_dest.open(mode) as out:
-                    while True:
-                        chunk = response.read(CHUNK_SIZE)
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > MAX_WEIGHTS_BYTES:
-                            raise WeightsFetchError(
-                                f"Weights artifact {artifact_id!r} exceeded maximum size of {MAX_WEIGHTS_BYTES} bytes."
-                            )
-                        out.write(chunk)
+            done, location = _fetch_broker_once(req)
+            if done:
+                return location
+            if not has_retry:
+                raise WeightsFetchError(f"Weights broker download failed for {req.artifact_id!r}.")
+        except HTTPError as exc:
+            if exc.code in _REDIRECT_STATUSES:
+                return _extract_redirect_location(exc.headers, exc.code)
+            if exc.code not in _RETRYABLE_STATUSES or not has_retry:
+                raise WeightsFetchError(
+                    f"Weights broker download failed for {req.artifact_id!r}: HTTP {exc.code}"
+                ) from None
+        except (URLError, TimeoutError, OSError, IncompleteRead) as exc:
+            if not has_retry:
+                raise WeightsFetchError(
+                    f"Weights broker download failed for {req.artifact_id!r}: {exc}"
+                ) from None
+        req.sleep_fn(req.retry_delays[attempt_idx])
+    raise WeightsFetchError(f"Weights broker download failed for {req.artifact_id!r}.")
+
+
+def _resolve_stream_mode(
+    status_and_size: tuple[int, int],
+    headers: object,
+    artifact_id: str,
+) -> tuple[str, int, int | None]:
+    status, existing_size = status_and_size
+    if status == HTTPStatus.PARTIAL_CONTENT and existing_size > 0:
+        content_range = _parse_content_range(headers)
+        complete_length = None
+        if content_range is not None:
+            range_start, _range_end, complete_length = content_range
+            if range_start != existing_size:
+                raise WeightsFetchError(
+                    f"Weights download returned unexpected Content-Range start {range_start} (expected {existing_size}) for {artifact_id!r}."
+                )
+        return "ab", existing_size, complete_length
+    if status == HTTPStatus.OK:
+        return "wb", 0, None
+    raise WeightsFetchError(f"Weights download returned HTTP {status} for {artifact_id!r}.")
+
+
+def _is_retryable_download_status(status: int, req: _StreamTransferRequest) -> bool:
+    return status in _RETRYABLE_STATUSES or (status == HTTPStatus.FORBIDDEN and req.refresh_url is not None)
+
+
+def _download_stream_once(
+    req: _StreamTransferRequest,
+    current_url: str,
+    existing_size: int,
+) -> bool:
+    headers = dict(req.headers)
+    if existing_size > 0:
+        headers["Range"] = f"bytes={existing_size}-"
+    http_req = Request(current_url, method="GET", headers=headers)
+    with req.open_fn(http_req, timeout=180) as response:
+        status = getattr(response, "status", HTTPStatus.OK)
+        resp_headers = getattr(response, "headers", None) or {}
+        if status in _REDIRECT_STATUSES:
+            raise WeightsFetchError(
+                f"Weights download refused unexpected HTTP {status} redirect for {req.artifact_id!r}."
+            )
+        if status not in (HTTPStatus.OK, HTTPStatus.PARTIAL_CONTENT) or (
+            status == HTTPStatus.PARTIAL_CONTENT and existing_size == 0
+        ):
+            if _is_retryable_download_status(status, req):
+                return False
+            raise WeightsFetchError(f"Weights download returned HTTP {status} for {req.artifact_id!r}.")
+        mode, start_total, complete_length = _resolve_stream_mode((status, existing_size), resp_headers, req.artifact_id)
+        received, total = _copy_response_to_file(response, req.tmp_dest, (mode, start_total, req.artifact_id))
+        expected_bytes = _expected_response_bytes(resp_headers)
+        if expected_bytes is not None and received < expected_bytes:
+            raise IncompleteRead(b"", expected_bytes - received)
+        if complete_length is not None and total < complete_length:
+            raise IncompleteRead(b"", complete_length - total)
+        return True
+
+
+def _wait_and_refresh(req: _StreamTransferRequest, delay: float, current_url: str) -> tuple[bool, str]:
+    req.sleep_fn(delay)
+    if req.refresh_url is None:
+        return False, current_url
+    refreshed = req.refresh_url()
+    if refreshed is None:
+        return True, current_url
+    return False, refreshed
+
+
+def _stream_to_part_file(req: _StreamTransferRequest) -> None:
+    """Download ``req.url`` into ``req.tmp_dest`` with bounded retry, URL refresh, and HTTP Range resume."""
+    current_url = req.url
+    max_attempts = len(req.retry_delays) + 1
+    for attempt_idx in range(max_attempts):
+        existing_size = req.tmp_dest.stat().st_size if req.tmp_dest.exists() else 0
+        has_retry = attempt_idx + 1 < max_attempts
+        try:
+            if _download_stream_once(req, current_url, existing_size):
                 return
+            if not has_retry:
+                raise WeightsFetchError(f"Weights download failed for {req.artifact_id!r}.")
         except WeightsFetchError:
             raise
         except HTTPError as exc:
-            if exc.code in _RETRYABLE_STATUSES and attempt_idx + 1 < max_attempts:
-                sleep_fn(retry_delays[attempt_idx])
-                continue
-            if exc.code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE and existing_size > 0:
-                tmp_dest.unlink(missing_ok=True)
-                if attempt_idx + 1 < max_attempts:
-                    sleep_fn(retry_delays[attempt_idx])
-                    continue
-            raise WeightsFetchError(
-                f"Weights download returned HTTP {exc.code} for {artifact_id!r}."
-            ) from None
-        except (URLError, TimeoutError, OSError) as exc:
-            if attempt_idx + 1 < max_attempts:
-                sleep_fn(retry_delays[attempt_idx])
-                continue
-            raise WeightsFetchError(
-                f"Weights download failed for {artifact_id!r}: {exc}"
-            ) from None
+            if not _handle_download_http_error(req, exc.code, (existing_size, has_retry)):
+                raise WeightsFetchError(
+                    f"Weights download returned HTTP {exc.code} for {req.artifact_id!r}."
+                ) from None
+        except (URLError, TimeoutError, OSError, IncompleteRead) as exc:
+            if not has_retry:
+                raise WeightsFetchError(f"Weights download failed for {req.artifact_id!r}: {exc}") from None
+        completed, current_url = _wait_and_refresh(req, req.retry_delays[attempt_idx], current_url)
+        if completed:
+            return
+
+
+def _handle_download_http_error(
+    req: _StreamTransferRequest,
+    status_code: int,
+    retry_state: tuple[int, bool],
+) -> bool:
+    existing_size, has_retry = retry_state
+    if _is_retryable_download_status(status_code, req) and has_retry:
+        return True
+    if status_code == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE and existing_size > 0:
+        req.tmp_dest.unlink(missing_ok=True)
+        return has_retry
+    return False
 
 
 def stage_model_weights(
@@ -194,87 +380,24 @@ def stage_model_weights(
     tmp_dest.unlink(missing_ok=True)
 
     open_fn = opener or _default_open
-    max_attempts = len(retry_delays) + 1
-    presigned_url: str | None = None
+    broker_req = _BrokerFetchRequest(
+        open_fn=open_fn,
+        url=url,
+        job_token=job_token,
+        tmp_dest=tmp_dest,
+        artifact_id=artifact_id,
+        retry_delays=retry_delays,
+        sleep_fn=sleep_fn,
+    )
+
+    def fetch_target() -> str | None:
+        return _fetch_broker_target(broker_req)
 
     try:
-        for attempt_idx in range(max_attempts):
-            req = Request(url, method="GET", headers={"X-Api-Key": job_token})
-            try:
-                with open_fn(req, timeout=180) as response:
-                    status = getattr(response, "status", HTTPStatus.OK)
-                    resp_headers = getattr(response, "headers", None) or {}
-                    if status in _REDIRECT_STATUSES:
-                        location = resp_headers.get("Location") or resp_headers.get("location")
-                        if not location:
-                            raise WeightsFetchError(
-                                f"Weights broker returned HTTP {status} without a Location header."
-                            )
-                        _validate_transfer_url(location, "Pre-signed weights redirect")
-                        presigned_url = location
-                        break
-
-                    if status in _RETRYABLE_STATUSES and attempt_idx + 1 < max_attempts:
-                        sleep_fn(retry_delays[attempt_idx])
-                        continue
-
-                    if status != HTTPStatus.OK:
-                        raise WeightsFetchError(
-                            f"Weights broker returned HTTP {status} for {artifact_id!r}."
-                        )
-
-                    content_type = str(resp_headers.get("Content-Type", "")).lower()
-                    if "application/json" in content_type:
-                        raw_json = response.read(65536)
-                        doc = json.loads(raw_json.decode("utf-8"))
-                        location = doc.get("url") if isinstance(doc, dict) else None
-                        if not isinstance(location, str) or not location:
-                            raise WeightsFetchError("Weights broker JSON response missing 'url'.")
-                        _validate_transfer_url(location, "Pre-signed weights URL")
-                        presigned_url = location
-                        break
-
-                    # Direct streaming response from broker
-                    total = 0
-                    with tmp_dest.open("wb") as out:
-                        while True:
-                            chunk = response.read(CHUNK_SIZE)
-                            if not chunk:
-                                break
-                            total += len(chunk)
-                            if total > MAX_WEIGHTS_BYTES:
-                                raise WeightsFetchError(
-                                    f"Weights artifact {artifact_id!r} exceeded maximum size of {MAX_WEIGHTS_BYTES} bytes."
-                                )
-                            out.write(chunk)
-                    break
-            except HTTPError as exc:
-                if exc.code in _REDIRECT_STATUSES:
-                    location = exc.headers.get("Location") if exc.headers else None
-                    if not location:
-                        raise WeightsFetchError(
-                            f"Weights broker returned HTTP {exc.code} without a Location header."
-                        ) from None
-                    _validate_transfer_url(location, "Pre-signed weights redirect")
-                    presigned_url = location
-                    break
-                if exc.code in _RETRYABLE_STATUSES and attempt_idx + 1 < max_attempts:
-                    sleep_fn(retry_delays[attempt_idx])
-                    continue
-                raise WeightsFetchError(
-                    f"Weights broker download failed for {artifact_id!r}: HTTP {exc.code}"
-                ) from None
-            except (URLError, TimeoutError, OSError) as exc:
-                if attempt_idx + 1 < max_attempts:
-                    sleep_fn(retry_delays[attempt_idx])
-                    continue
-                raise WeightsFetchError(
-                    f"Weights broker download failed for {artifact_id!r}: {exc}"
-                ) from None
-
+        presigned_url = fetch_target()
         if presigned_url is not None:
-            # Download from the short-lived pre-signed URL WITHOUT X-Api-Key!
-            _stream_to_part_file(
+            # Download from the short-lived pre-signed URL WITHOUT X-Api-Key, requesting a fresh URL on retry.
+            _stream_to_part_file(_StreamTransferRequest(
                 open_fn=open_fn,
                 url=presigned_url,
                 headers={},
@@ -282,7 +405,8 @@ def stage_model_weights(
                 artifact_id=artifact_id,
                 retry_delays=retry_delays,
                 sleep_fn=sleep_fn,
-            )
+                refresh_url=fetch_target,
+            ))
     except WeightsFetchError:
         tmp_dest.unlink(missing_ok=True)
         raise

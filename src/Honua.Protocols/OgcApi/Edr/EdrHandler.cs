@@ -12,6 +12,7 @@ using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Validation;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Api.Edr.Models;
 using Honua.Protocols.Ogc.Common;
@@ -97,9 +98,32 @@ internal sealed partial class EdrHandler
         var basePath = $"{baseUrl}/edr";
         var links = ImmutableArray.Create(
             Link.Create(basePath, RelationTypes.Self, MediaTypes.Json, "EDR landing page"),
+            Link.Create($"{basePath}/openapi.json", RelationTypes.ServiceDesc, MediaTypes.OpenApi, "API definition"),
             Link.Create($"{basePath}/conformance", RelationTypes.Conformance, MediaTypes.Json, "Conformance"),
             Link.Create($"{basePath}/collections", RelationTypes.Data, MediaTypes.Json, "EDR collections"));
         return Results.Json(new EdrLandingPage { Links = links }, EdrJsonContext.Default.EdrLandingPage);
+    }
+
+    public static Task<IResult> GetOpenApiSpecAsync(HttpContext context, IWebHostEnvironment environment)
+    {
+        const string fallbackSpec = """
+        {
+          "openapi": "3.0.3",
+          "info": {
+            "title": "Honua OGC API Environmental Data Retrieval",
+            "version": "1.0.0"
+          },
+          "paths": {}
+        }
+        """;
+
+        return OgcCoreMetadataUtilities.GetOpenApiSpecAsync(
+            context,
+            context.Request.Query["f"],
+            environment,
+            MetadataQueryParameters,
+            "ogc-edr-openapi.json",
+            fallbackSpec);
     }
 
     public static IResult GetConformance(HttpContext context)
@@ -110,6 +134,7 @@ internal sealed partial class EdrHandler
         }
 
         var conformsTo = ImmutableArray.Create(
+            "http://www.opengis.net/spec/ogcapi-edr-1/1.0/conf/core",
             "http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/core",
             "http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/position",
             "http://www.opengis.net/spec/ogcapi-edr-1/1.1/conf/cube",
@@ -248,6 +273,15 @@ internal sealed partial class EdrHandler
 
         // EDR 1.1 position: a MULTIPOINT answers with a CoverageJSON CoverageCollection holding one
         // PointSeries coverage per requested position, in request order.
+        var (positionLease, positionError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "ogc-edr.position", cancellationToken)
+            .ConfigureAwait(false);
+        if (positionError is not null)
+        {
+            return positionError;
+        }
+
+        using var _positionLeaseScope = positionLease;
         var coverages = new System.Text.Json.Nodes.JsonArray();
         foreach (var (lon, lat) in positions)
         {
@@ -359,6 +393,15 @@ internal sealed partial class EdrHandler
 
         // Sample a bounded regular grid of cell centres inside the bbox using the canonical
         // point-sample pipeline; this returns genuine cube values without decoding raster bytes.
+        var (cubeLease, cubeError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(context, "ogc-edr.cube", cancellationToken)
+            .ConfigureAwait(false);
+        if (cubeError is not null)
+        {
+            return cubeError;
+        }
+
+        using var _cubeLeaseScope = cubeLease;
         var xValues = AxisValues(minX, maxX, resolutionCount);
         var yValues = AxisValues(minY, maxY, resolutionCount);
 

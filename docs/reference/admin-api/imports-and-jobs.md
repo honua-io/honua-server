@@ -36,7 +36,7 @@ Authorization, including OAuth scope restrictions, is checked again before repla
 |---|---|---|
 | GET | `/api/v1/admin/import/uploads` | List active uploads |
 | GET | `/api/v1/admin/import/uploads/{uploadId}/progress` | Get upload progress |
-| POST | `/api/v1/admin/import/uploads/{uploadId}/cancel` | Cancel an upload |
+| POST | `/api/v1/admin/import/uploads/{uploadId}/cancel` | Cancel an upload. Any server instance accepts the request; when another instance is receiving the upload, it stops within a few seconds, and an upload that finishes first is reported as completed. Returns `404` for an unknown or finished upload. |
 | GET | `/api/v1/admin/import/jobs` | List active import jobs |
 | GET | `/api/v1/admin/import/jobs/{jobId}` | Get import job status |
 | POST | `/api/v1/admin/import/jobs/{jobId}/cancel` | Cancel an import job |
@@ -51,6 +51,65 @@ Besides the progress fields (`status`, `featuresProcessed`, `currentPhase`, `err
 | `instanceId` | The `Honua-Instance` identity of the process running the import; for `batch`, the AWS Batch job id when the worker runs on AWS Batch. Until a worker picks up a queued job, the instance that accepted the upload. |
 
 With a durable runner the job is stored in the system PostgreSQL database, so it survives a restart of the server that accepted the upload. If the worker stops before it records an outcome (crash, timeout, cancellation, or a rejected batch submission), the status reflects the durable job's terminal state instead of staying `processing`. A host that cannot run background imports answers `503 Background import service not available` on the upload; the `import.background` capability states the runner (`batch`, `in-process` or `unavailable`) and, when unavailable, the cause in `reasonCode`.
+
+## Resumable upload sessions
+
+An upload session sends one large file in parts and publishes it as an immutable staged artifact. It needs the Local or AwsS3 file storage provider and the PostgreSQL system database; without them the routes are not available. With Local storage, replicas that accept parts for the same session must share the storage volume. Only a platform administrator can use these routes, agents are refused, and a session is visible only to the caller who created it.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/v1/admin/upload-sessions` | Create a session, or return the one this `Idempotency-Key` created |
+| GET | `/api/v1/admin/upload-sessions/{sessionId}` | Get the state and the parts already stored |
+| PUT | `/api/v1/admin/upload-sessions/{sessionId}/parts/{partNumber}` | Upload one part |
+| POST | `/api/v1/admin/upload-sessions/{sessionId}/complete` | Verify the file and publish the staged artifact |
+| DELETE | `/api/v1/admin/upload-sessions/{sessionId}` | Abort an unfinished upload |
+
+1. Create the session with the file's name, media type, size and SHA-256 digest. The response states `partSizeBytes` and `partCount`.
+2. Upload parts `1` to `partCount` in any order. Every part has `partSizeBytes` bytes except the last, and each needs a `Content-Digest` header with its SHA-256 digest.
+3. After an interruption, get the session and send only the parts missing from `acknowledgedParts`.
+4. Complete the session. Repeating the request returns the same reference.
+
+The result carries an opaque `reference` such as `honua-staged:v1:…`, which names no provider, location or credential. Pass it to a [scene import or ingest route](../protocols/3d-tiles-and-scenes.md#scene-files-from-an-upload-session) in place of a file. Errors are problem documents with a stable `code`, such as `upload.part_conflict`, `upload.digest_mismatch` or `upload.expired`. If the completed file has the wrong digest (`upload.digest_mismatch`) or is not allowed (`upload.content_rejected`), the server closes the session and discards its parts; start again with a new key. If an uploaded part is no longer stored (`upload.content_lost`), abort the session first, then start again with a new key. If the server's upload storage is full (`upload.insufficient_storage`, HTTP 507), retrying does not help until an operator frees space.
+
+The server refuses a new session, before it accepts any part, when too many sessions are open (`upload.session_limit`, HTTP 429 with `Retry-After`) or when the declared file size does not fit in the space allowed for staged uploads (`upload.staged_bytes_limit`, HTTP 507). Both limits count the uploads of every caller on every server that shares the database. An upload counts towards the space at its declared size from creation until its files are removed: a completed artifact until its retention and leases end, and an aborted or expired session until the next cleanup, which runs every 30 seconds. Repeating the request of an existing session is never refused by a limit.
+
+Only its owner can abort an unfinished session, and a completed artifact cannot be discarded before its retention ends. When other uploads use up a limit and you cannot wait for them, raise `StagedUploads__MaxOpenSessions` or `StagedUploads__MaxStagedBytes` and restart every server.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `StagedUploads__MaxFileBytes` | 50 GiB | Largest file. A file also cannot need more than 10,000 parts. To raise it above `StagedUploads__MaxStagedBytes`, raise both; the server does not start otherwise. |
+| `StagedUploads__MaxOpenSessions` | 100 | Most unfinished, unexpired sessions at one time |
+| `StagedUploads__MaxStagedBytes` | 250 GiB | Most declared bytes of uploads whose files are still stored. It cannot be lower than `StagedUploads__MaxFileBytes`. |
+| `StagedUploads__PartBytes` | 8 MiB | Part size for new sessions, capped by `Limits__Edits__MaxPayloadSize` |
+| `StagedUploads__SessionLifetime` | 24 hours | Time to finish an upload |
+| `StagedUploads__ArtifactRetention` | 7 days | Time a completed artifact is kept when no job holds it |
+| `StagedUploads__TombstoneRetention` | 7 days | Time an aborted or expired session stays readable |
+| `StagedUploads__MaxLeaseDuration` | 1 hour | Longest lease a job can take at once; it renews for longer work |
+
+With Local storage, completion needs free disk space for a second copy of the file until the parts are removed; it checks for that space before joining and fails with `upload.insufficient_storage` when it is missing. Once an hour the server also removes session folders that no session names and that have not changed for `StagedUploads__TombstoneRetention`.
+
+The space limit counts declared file sizes. It does not count that second copy, or extra copies of a part while two requests send the same part at once.
+
+The server exports these metrics for uploads:
+
+| Metric | Meaning |
+|---|---|
+| `honua_staged_upload_accepted_bytes_total` | Part bytes stored for the first time |
+| `honua_staged_upload_retried_bytes_total` | Part bytes sent again after they were stored, or received and then discarded |
+| `honua_staged_upload_limit_rejections_total` | Sessions refused, by `limit` (`open_sessions`, `staged_bytes`) |
+| `honua_staged_upload_completion_duration_ms` | Time to join, verify and publish a file, by `outcome` (`published`, `rejected`, `failed`) |
+| `honua_staged_upload_cleanups_total` | Cleanups of stored files, by `kind` and `outcome` (`removed`, `failed`) |
+| `honua_staged_upload_oldest_orphan_age_seconds` | Age of the oldest files still waiting to be removed; absent when the last cleanup run failed. After you change `TombstoneRetention`, files closed under the old value show a wrong age until they are removed |
+
+The byte and completion metrics show trends, not exact totals: a part whose database confirmation is interrupted is not counted as accepted, and two servers that complete the same upload at once can both record a completion.
+
+### Upload sessions in S3
+
+With `FileStorage__Provider=AwsS3`, every replica stages uploads in the configured bucket under `<KeyPrefix>/staged-uploads/<session>/`. The bucket and prefix come only from server configuration. Each part attempt is stored as its own object, and completion writes the joined file as a new object, so nothing staged is ever overwritten. A completed artifact is read only at the ETag recorded when it was written; if the object changes or disappears outside Honua, reads fail with `upload.content_lost` rather than return other bytes. On AWS the server authenticates with the workload's identity only: it refuses to start upload sessions when `FileStorage__AwsS3__AccessKeyId` or `FileStorage__AwsS3__SecretAccessKey` is set, unless `FileStorage__AwsS3__ServiceUrl` names an S3-compatible endpoint. It never gives clients or jobs a bucket name, object key, multipart upload ID, presigned URL or credential.
+
+Completion reads the parts once, checks the SHA-256 digest as it goes, and sends the file as a multipart upload in 16 MiB parts (larger for files over 5 GiB). It needs no local disk and holds one part in memory per completion. `StagedUploads__MaxFileBytes` cannot exceed what one multipart upload holds (10,000 parts of 128 MiB); with a larger value, upload sessions fail with a configuration error until it is lowered.
+
+The server's role needs `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` on `<KeyPrefix>/staged-uploads/*`, and `s3:ListBucket` and `s3:ListBucketMultipartUploads` on the bucket. Cleanup starts from the session records and runs again when a session is purged. As a backstop for cleanup a crash interrupts, add a bucket lifecycle rule on the prefix that aborts incomplete multipart uploads after one day and expires objects older than `StagedUploads__SessionLifetime` plus `StagedUploads__ArtifactRetention` plus `StagedUploads__TombstoneRetention`. On a versioned bucket, also expire noncurrent versions under the prefix.
 
 ## Migration scan
 

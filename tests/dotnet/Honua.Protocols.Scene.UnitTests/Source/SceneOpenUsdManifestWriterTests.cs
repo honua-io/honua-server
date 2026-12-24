@@ -128,4 +128,36 @@ public sealed class SceneOpenUsdManifestWriterTests
             TilesetUrl: "https://example.test/scenes/scene-1/tileset.json",
             ObservationsUrl: "https://example.test/scenes/scene-1/observations.json",
             AccessEnvelopeUrl: null);
+
+    [UnitTest]
+    public void Write_ControlCharacters_EmitValidUsdaHexEscapesWithoutUnicodeEscapes()
+    {
+        var input = BuildInput() with
+        {
+            SceneDescription = "a\0b\vc\u001bd\u007fe\u0085f"
+        };
+
+        var manifest = OpenUsdSceneManifestWriter.Write(input);
+
+        manifest.Content.Should().NotContain("\\u00");
+        manifest.Content.Should().Contain("\\x00");
+        manifest.Content.Should().Contain("\\v");
+        manifest.Content.Should().Contain("\\x1b");
+        manifest.Content.Should().Contain("\\x7f");
+        manifest.Content.Should().Contain("\\xc2\\x85");
+    }
+
+    [UnitTest]
+    public void BuildSiblingUrl_QueryWithSlashAndBareFilename_ResolvesCorrectly()
+    {
+        OpenUsdSceneManifestReader.BuildSiblingUrl(
+            "https://host/s1/tileset.json?next=/foo",
+            "observations.json")
+            .Should().Be("https://host/s1/observations.json");
+
+        OpenUsdSceneManifestReader.BuildSiblingUrl(
+            "tileset.json",
+            "observations.json")
+            .Should().Be("observations.json");
+    }
 }

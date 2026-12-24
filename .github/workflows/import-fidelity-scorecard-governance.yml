@@ -47,12 +47,29 @@ jobs:
       # it a copy with one previously-passing check ("esri_census_states"/"all_fields_diff")
       # flipped to Passed:false and asserts the gate rejects it, the same discriminating-fixture
       # pattern the perf-parity gate below already uses.
+      - name: Smoke test import-fidelity regression gate (baseline passes against itself)
+        run: |
+          output="$(bash scripts/ci/check-import-fidelity-scorecard-regression.sh \
+            tests/dotnet/Honua.Server.Tests/Import/import-fidelity-scorecard-baseline.json \
+            tests/dotnet/Honua.Server.Tests/Import/import-fidelity-scorecard-baseline.json 2>&1)"
+          echo "$output"
+          grep -qF "No parity regressions detected against baseline." <<<"$output"
+
       - name: Smoke test import-fidelity regression gate (regressed scorecard is rejected)
         run: |
-          if bash scripts/ci/check-import-fidelity-scorecard-regression.sh \
+          set +e
+          output="$(bash scripts/ci/check-import-fidelity-scorecard-regression.sh \
                scripts/ci/fixtures/import-fidelity-scorecard-regressed.json \
-               tests/dotnet/Honua.Server.Tests/Import/import-fidelity-scorecard-baseline.json; then
+               tests/dotnet/Honua.Server.Tests/Import/import-fidelity-scorecard-baseline.json 2>&1)"
+          rc=$?
+          set -e
+          echo "$output"
+          if [[ "$rc" -eq 0 ]]; then
             echo "::error::Import-fidelity regression gate accepted a scorecard with a pass-to-fail regression; the gate is not enforcing anything." >&2
+            exit 1
+          fi
+          if [[ "$rc" -ne 1 ]] || ! grep -qF "Detected parity regressions against baseline:" <<<"$output"; then
+            echo "::error::Import-fidelity regression gate failed with unexpected status ${rc} or output instead of reporting parity regressions." >&2
             exit 1
           fi
           echo "Import-fidelity regression gate correctly rejected the regressed fixture."
@@ -69,10 +86,19 @@ jobs:
 
       - name: Smoke test perf-parity gate (fail fixture must be rejected)
         run: |
-          if bash scripts/ci/check-import-fidelity-perf-budget.sh \
+          set +e
+          output="$(bash scripts/ci/check-import-fidelity-perf-budget.sh \
                scripts/ci/fixtures/import-fidelity-perf-scorecard-fail.json \
-               tests/dotnet/Honua.Server.Tests/Import/import-fidelity-perf-budget.json; then
+               tests/dotnet/Honua.Server.Tests/Import/import-fidelity-perf-budget.json 2>&1)"
+          rc=$?
+          set -e
+          echo "$output"
+          if [[ "$rc" -eq 0 ]]; then
             echo "::error::Perf-parity gate accepted a regressing scorecard; the gate is not enforcing the budget." >&2
+            exit 1
+          fi
+          if [[ "$rc" -ne 1 ]] || ! grep -qF "Performance-parity gate FAILED" <<<"$output"; then
+            echo "::error::Perf-parity gate failed with unexpected status ${rc} or output instead of reporting a budget failure." >&2
             exit 1
           fi
           echo "Perf-parity gate correctly rejected the regressing fixture."

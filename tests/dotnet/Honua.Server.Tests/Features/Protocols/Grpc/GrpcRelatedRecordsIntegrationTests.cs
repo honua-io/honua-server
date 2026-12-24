@@ -114,6 +114,25 @@ public sealed partial class GrpcRelatedRecordsIntegrationTests : IAsyncLifetime
         actual.Should().OnlyHaveUniqueItems().And.BeEquivalentTo(expected);
     }
 
+    [IntegrationTheory]
+    [InlineData(1)]
+    [InlineData(0)]
+    [Endpoint("POST /geospatial.v1.FeatureService/QueryRelatedRecords")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryRelatedRecords")]
+    public async Task RelatedRecords_RelatedLayerAlsoPublishedToStac_ReturnsTheSameRecords(int stacPosition)
+    {
+        var request = CreatePagedRelatedRequest([1L, 2L]);
+        request.PageSize = 100;
+        var expected = await _client!.QueryRelatedRecordsAsync(request, _headers);
+        expected.Groups.Should().Contain(group => group.Features.Count > 0);
+        _fixture.AddStacPublicationsToTestService(stacPosition);
+
+        var response = await _client.QueryRelatedRecordsAsync(request, _headers);
+
+        response.RelatedLayerId.Should().Be(WebAppFixture.TestLayerId);
+        response.Groups.Should().Equal(expected.Groups);
+    }
+
     private static Proto.QueryFeaturesRequest CreateCategoryQuery() => new()
     {
         ServiceId = WebAppFixture.TestServiceId,

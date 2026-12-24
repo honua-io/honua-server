@@ -15,7 +15,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 HEAVY_JOBS = {
     "format", "dotnet-foundation-family-tests", "runtime-proofs",
-    "mcp-certification", "mcp-llm-smoke", "postgres-compat",
+    "mcp-certification", "postgres-compat",
     "docker-build", "quickstart-console-smoke",
 }
 HOSTED_JOBS = {
@@ -31,7 +31,11 @@ REUSABLE_JOBS = {
     "geoarrow-interop": "./.github/workflows/geoarrow-interop-fixture.yml",
     "producer-runner": "./.github/workflows/advisory-runner-select.yml",
 }
-PRODUCER_RUNNER = "${{ fromJSON(needs.producer-runner.outputs.runner || '\"ubuntu-latest\"') }}"
+TRUNK_FULL_OUTPUT = "needs.producer-runner.outputs.trunk-full-runner"
+# honua-server is public: every job that can name the trunk full-run pool repeats the event and ref guard.
+TRUNK_FULL_POOL = ("github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+                   " && github.run_attempt == 1 && " + TRUNK_FULL_OUTPUT + " && fromJSON(" + TRUNK_FULL_OUTPUT + ") || ")
+PRODUCER_RUNNER = "${{ " + TRUNK_FULL_POOL + "fromJSON(needs.producer-runner.outputs.runner || '\"ubuntu-latest\"') }}"
 PINNED_JOBS = {
     "worker-gdal-tests", "python-integration-tests",
 }
@@ -64,7 +68,7 @@ JS_HELPERS = """const EXPRESSION_HELPERS = {
 
 def bracket_contexts(expression):
     """Rewrites hyphenated context keys into JavaScript property access."""
-    for context in ("needs.runner-select", "needs.pr-gate", "matrix.analyzer-partition",
+    for context in ("needs.runner-select", "needs.pr-gate", "needs.producer-runner", "matrix.analyzer-partition",
                     "matrix.analyzer-test-partition", "matrix.test-group", "strategy.job-index"):
         head, key = context.split(".", 1)
         expression = expression.replace(context, f"{head}['{key}']")
@@ -75,12 +79,12 @@ FAST_RUNNER = "${{ " + planned_heavy("',{0},', matrix.test-group") + " || 'ubunt
 ANALYZER_TESTS_RUNNER = ("matrix.analyzer-partition == 'tests' && ("
                          + planned_heavy("',analyzers-{0},', matrix.analyzer-test-partition") + " || 'ubuntu-latest') || ")
 # Native AOT is not a matrix: every trusted run takes the heavy pool, forks stay hosted.
-AOT_RUNNER = "${{ vars.HONUA_HEAVY_RUNNER" + FORK_GUARD + " || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}"
+FULL_BUILD_RUNNER = "vars.HONUA_HEAVY_RUNNER" + FORK_GUARD + " || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}"
 # Full runs use the operator label or standard hosted runners. Affected runs keep the pool.
 FULL_RUN_HOSTED = ("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
                    " && (inputs.full_ci || !inputs.selective_base)) && (vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest') || ")
 SHARD_JOBS = {
-    "ci.yml": ("server-tests", "${{ " + FULL_RUN_HOSTED + TRUSTED_HEAVY_RUNNER
+    "ci.yml": ("server-tests", "${{ " + TRUNK_FULL_POOL + FULL_RUN_HOSTED + TRUSTED_HEAVY_RUNNER
                + " || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}"),
     "pr-gate.yml": ("affected-shard", "${{ needs.runner-select.outputs.heavy_ready == 'true' && " + HEAVY_SHARD_RUNNER + " || 'ubuntu-latest' }}"),
 }
@@ -118,7 +122,7 @@ const repository = 'owner/repo', source = fork ? 'fork/repo' : repository;
 const payload = event === 'pull_request' ? {pull_request: {head: {repo: {full_name: source}}}} :
     event === 'workflow_run' ? {workflow_run: {head_repository: {full_name: source}}} : {};
 const github = {repository, event_name: event, event: payload}, vars = {HONUA_HEAVY_RUNNER: heavy, HONUA_CI_HEAVY_RUNNER: fallback};
-process.stdout.write(JSON.stringify(new Function('github', 'vars', 'inputs', 'fromJSON', `return (${expression});`)(github, vars, inputs, JSON.parse)));
+process.stdout.write(JSON.stringify(new Function('github', 'vars', 'inputs', 'fromJSON', `const needs = {'producer-runner': {outputs: {}}}; return (${expression});`)(github, vars, inputs, JSON.parse)));
 """
         pool = {"group": "honua-heavy", "labels": ["honua-heavy"]}
         affected = {"full_ci": False, "selective_base": "a" * 40}
@@ -130,7 +134,7 @@ process.stdout.write(JSON.stringify(new Function('github', 'vars', 'inputs', 'fr
             trusted = event not in {"pull_request", "workflow_run"} or not fork
             use_pool = not full and configured and trusted
             expected = pool if use_pool else fallback or "ubuntu-latest"
-            context = {"expression": expression[3:-2].strip(), "event": event, "inputs": inputs,
+            context = {"expression": bracket_contexts(expression[3:-2].strip()), "event": event, "inputs": inputs,
                        "fork": fork, "heavy": json.dumps(pool) if configured else "",
                        "fallback": fallback}
             with self.subTest(event=event, inputs=inputs, fork=fork, configured=configured, fallback=fallback):
@@ -212,9 +216,9 @@ class HeavyRunnerContractTests(unittest.TestCase):
                                  "${{ vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}")
 
     def test_full_server_builds_use_the_fork_guarded_heavy_pool_with_hosted_fallback(self):
-        for name in ("aot-build", "core-package-compatibility"):
+        for name, pool in (("aot-build", TRUNK_FULL_POOL), ("core-package-compatibility", "")):
             with self.subTest(job=name):
-                self.assertEqual(self.jobs[name]["runs-on"], AOT_RUNNER)
+                self.assertEqual(self.jobs[name]["runs-on"], "${{ " + pool + FULL_BUILD_RUNNER)
 
     def test_hosted_jobs_stay_on_ubuntu_latest(self):
         for name in HOSTED_JOBS:
@@ -324,8 +328,8 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
             with self.subTest(job=name, selected=selected, fork=fork, draft=draft, planned=planned):
                 self.assertEqual(self.evaluate_routing(probe, context), expected)
         self.assertEqual(self.jobs["format"]["needs"], "runner-select")
-        self.assertEqual(self.jobs["fast-tests"]["needs"], "runner-select")
-        self.assertEqual(self.jobs["fast-server-tests"]["needs"], ["runner-select", "server-test-producer"])
+        self.assertEqual(self.jobs["fast-tests"]["needs"], ["runner-select", "flake-quarantine"])
+        self.assertEqual(self.jobs["fast-server-tests"]["needs"], ["runner-select", "server-test-producer", "flake-quarantine"])
         self.assertEqual(self.jobs["format"]["if"], DRAFT_FORMAT_ADMISSION)
         self.assertNotIn("if", self.jobs["fast-tests"])
 
@@ -466,9 +470,9 @@ process.stdout.write(JSON.stringify(new Function('context', `const {github, inpu
         self.assertEqual(self.jobs["pr-gate"]["outputs"]["heavy_ready"],
                          "${{ needs.runner-select.outputs.heavy_ready }}")
         self.assertEqual(self.jobs["affected-shard"]["needs"],
-                         ["affected-shards-select", "server-test-producer", "runner-select"])
+                         ["affected-shards-select", "server-test-producer", "runner-select", "flake-quarantine"])
         self.assertEqual(self.jobs["affected-shard-held"]["needs"],
-                         ["affected-shards-select", "pr-gate", "server-test-producer"])
+                         ["affected-shards-select", "pr-gate", "server-test-producer", "flake-quarantine"])
         self.assertEqual(
             self.jobs["affected-shard-held"]["runs-on"],
             "${{ needs.pr-gate.outputs.heavy_ready == 'true' && " + HEAVY_SHARD_RUNNER + " || 'ubuntu-latest' }}",
@@ -692,7 +696,7 @@ class CiProducerRoutingTests(unittest.TestCase):
         self.assertEqual(build["runs-on"], PRODUCER_RUNNER)
         self.assertEqual(selector["if"], build["if"])
         self.assertIn("producer-runner", build["needs"])
-        self.assertEqual(selector["with"], {"hosted-runner": "ubuntu-latest"})
+        self.assertEqual(selector["with"]["hosted-runner"], "ubuntu-latest")
         self.assertEqual(selector["secrets"], {"wake-role": "${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}"})
         self.assertEqual(selector["permissions"], {"contents": "read", "id-token": "write"})
 
@@ -722,11 +726,11 @@ class CiProducerRoutingTests(unittest.TestCase):
 def evaluate_producer_runner(selected):
     """Evaluates the Build & Format runs-on expression for one selector output."""
     expression = PRODUCER_RUNNER.removeprefix("${{").removesuffix("}}").strip()
-    expression = expression.replace("needs.producer-runner", "needs['producer-runner']")
+    expression = bracket_contexts(expression).replace("outputs.trunk-full-runner", "outputs['trunk-full-runner']")
     probe = ("const {expression, selected} = JSON.parse(require('fs').readFileSync(0, 'utf8'));"
-             "const needs = {'producer-runner': {outputs: {runner: selected}}};"
-             "process.stdout.write(JSON.stringify(new Function('needs', 'fromJSON',"
-             " `return (${expression});`)(needs, JSON.parse)));")
+             "const needs = {'producer-runner': {outputs: {runner: selected}}}, github = {ref: 'refs/heads/trunk', event_name: 'schedule', run_attempt: '1'};"
+             "process.stdout.write(JSON.stringify(new Function('needs', 'github', 'fromJSON',"
+             " `return (${expression});`)(needs, github, JSON.parse)));")
     context = json.dumps({"expression": expression, "selected": selected})
     result = subprocess.run(["node", "-e", probe], input=context, text=True, capture_output=True, check=True)
     return json.loads(result.stdout)

@@ -37,6 +37,10 @@ class MigrationNumberTests(unittest.TestCase):
             marker = self.root / "eng/schema/migration-numbers" / directory / (name.split("_")[0] + ".txt")
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text(f"{directory}/{name}\n")
+            self.set_newest(f"{directory}/{name}")
+
+    def set_newest(self, migration):
+        self.write("eng/schema/migration-numbers/newest.txt", migration + "\n")
 
     def commit(self):
         self.git("add", "-A")
@@ -179,10 +183,57 @@ class MigrationNumberTests(unittest.TestCase):
         self.commit()
         self.assertIn("hash pins are immutable", self.check().stdout)
 
-    def test_same_number_in_other_migration_namespace_passes(self):
+    def test_provider_migration_may_share_the_newest_server_number(self):
         self.add(POSTGRES, "001_Raster.sql")
         self.commit()
         self.assertEqual(self.check().returncode, 0)
+
+    def test_server_migration_cannot_share_the_newest_provider_number(self):
+        self.add(POSTGRES, "002_Raster.sql")
+        self.land_on_trunk()
+        self.add(SERVER, "002_Late.sql")
+        self.commit()
+        self.assertIn("002_Late.sql: must sort after src/Honua.Db/Postgres/Migrations/002_Raster.sql", self.check().stdout)
+
+    def test_migration_below_a_landed_number_fails_in_both_directories(self):
+        self.add(SERVER, "005_Landed.sql")
+        self.land_on_trunk()
+        for directory in (SERVER, POSTGRES):
+            with self.subTest(directory=directory):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.add(directory, "003_Late.sql")
+                self.commit()
+                result = self.check()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("003_Late.sql: must sort after src/Honua.Server/Migrations/005_Landed.sql", result.stdout)
+                self.assertIn("next free number: 006", result.stdout)
+
+    def test_suggested_number_skips_reserved_ones(self):
+        self.add(SERVER, "005_Landed.sql")
+        self.write(f"eng/schema/migration-numbers/{SERVER}/006.txt", f"{SERVER}/006_Reserved.sql\n")
+        self.land_on_trunk()
+        self.add(SERVER, "003_Late.sql")
+        self.commit()
+        self.assertIn("next free number: 007", self.check().stdout)
+
+    def test_new_migration_must_become_the_newest(self):
+        self.add(SERVER, "002_New.sql")
+        self.set_newest(f"{SERVER}/001_Initial.sql")
+        self.commit()
+        self.assertIn(f"newest.txt to exactly {SERVER}/002_New.sql", self.check().stdout)
+
+    def test_concurrent_migrations_with_different_numbers_conflict_when_one_lands(self):
+        self.add(SERVER, "003_Higher.sql")
+        higher = self.commit()
+        self.assertEqual(self.check().returncode, 0)
+        self.git("checkout", "-q", "--detach", self.base)
+        self.add(SERVER, "002_Lower.sql")
+        self.commit()
+        self.assertEqual(self.check().returncode, 0)
+        result = subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                                 "merge", "--no-commit", "--no-ff", higher], cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.git("diff", "--name-only", "--diff-filter=U"), "eng/schema/migration-numbers/newest.txt")
 
     def test_duplicate_new_numbers_fail(self):
         for name in ("002_First.sql", "002_Second.sql", "003_Third.sql"):

@@ -23,6 +23,8 @@ internal sealed partial class PbfQueryFormatter
     // GSR PBF schema version
     private const string PbfVersion = "1.0";
 
+    private const int UnknownGeometryType = 127;
+
     // Default quantization precision without a client transform: 6 decimal places in projected
     // units and for Z/M ordinates, 9 decimal places of a degree (~0.1 mm) for geographic output.
     private const double DefaultQuantizationScale = 1e6;
@@ -516,6 +518,15 @@ internal sealed partial class PbfQueryFormatter
             case short s:
                 writer.WriteSInt32Always(4, s);
                 break;
+            case decimal d when d == decimal.Truncate(d) && d is >= 0 and <= ulong.MaxValue:
+                writer.WriteUInt64Always(7, (ulong)d);
+                break;
+            case decimal d when d == decimal.Truncate(d) && d is >= long.MinValue and < 0:
+                writer.WriteInt64Always(6, (long)d);
+                break;
+            case decimal d when d == decimal.Truncate(d):
+                writer.WriteStringAlways(1, d.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                break;
             case decimal d:
                 writer.WriteDoubleAlways(3, (double)d);
                 break;
@@ -600,6 +611,12 @@ internal sealed partial class PbfQueryFormatter
             {
                 return;
             }
+        }
+
+        geometry = HomogeneousCollection.Collapse(geometry);
+        if (MapNtsGeometryType(geometry) == UnknownGeometryType)
+        {
+            return;
         }
 
         var geoMsg = new ProtobufWriter(geometry.NumPoints * 16 + 32);
@@ -950,7 +967,7 @@ internal sealed partial class PbfQueryFormatter
             MetadataV2GeometryType.MultiLineString => 2,
             MetadataV2GeometryType.Polygon => 3,
             MetadataV2GeometryType.MultiPolygon => 3,
-            _ => 127
+            _ => UnknownGeometryType
         };
 
     private static int MapNtsGeometryType(Geometry geometry)
@@ -963,7 +980,7 @@ internal sealed partial class PbfQueryFormatter
             MultiLineString => 2,
             Polygon => 3,
             MultiPolygon => 3,
-            _ => 127
+            _ => UnknownGeometryType
         };
     }
 

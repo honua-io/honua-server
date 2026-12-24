@@ -26,6 +26,9 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly ILogger<CrsDetectionService> _logger;
 
+    private static readonly string[] _geographicBaseKeywords =
+        ["GEOGCS", "BASEGEOGCRS", "BASEGEODCRS", "GEOGRAPHICCRS", "GEODCRS", "GEOGCRS"];
+
     private static readonly FrozenDictionary<string, int> _wellKnownEpsgCodes =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
@@ -108,8 +111,8 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         // coordinates before extracting any authority code. A COMPD_CS/COMPOUNDCRS carries
         // a trailing vertical CRS whose authority (5703-family) also validates in spatial_ref_sys,
         // and a BOUNDCRS carries TARGETCRS/transform authorities — taking the "last" node from the
-        // whole string would resolve to the wrong code. Plain PROJCS/GEOGCS pass through unchanged.
-        cleanedContent = ScopeToPrimaryCrs(cleanedContent);
+        // whole string would resolve to the wrong code. A vertical system after a plain PROJCS/GEOGCS is left out too.
+        cleanedContent = WktCrsScope.ToHorizontalCrs(cleanedContent);
 
         // Projected CRS need special care: the authoritative code is the OUTER projected authority
         // node, which appears AFTER the inner base-geographic block. A code taken from inside the
@@ -118,9 +121,9 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         var isProjected = cleanedContent.Contains("PROJCS[", StringComparison.OrdinalIgnoreCase) ||
                           cleanedContent.Contains("PROJCRS[", StringComparison.OrdinalIgnoreCase) ||
                           cleanedContent.Contains("PROJECTEDCRS[", StringComparison.OrdinalIgnoreCase) ||
-                          StartsWithKeyword(cleanedContent, "PROJCS") ||
-                          StartsWithKeyword(cleanedContent, "PROJCRS") ||
-                          StartsWithKeyword(cleanedContent, "PROJECTEDCRS");
+                          WktCrsScope.StartsWithKeyword(cleanedContent, "PROJCS") ||
+                          WktCrsScope.StartsWithKeyword(cleanedContent, "PROJCRS") ||
+                          WktCrsScope.StartsWithKeyword(cleanedContent, "PROJECTEDCRS");
         var geographicBlockEnd = isProjected ? FindGeographicBaseBlockEnd(cleanedContent) : -1;
 
         // 1. Authority/ID node extraction. Take the LAST AUTHORITY["EPSG",...]/ID["EPSG",...]
@@ -160,7 +163,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         // only when the WKT is not a projected CRS to avoid false matches on datum names
         if (!isProjected)
         {
-            foreach (var kvp in _wellKnownEpsgCodes.Where(kvp => ContainsExactQuotedToken(cleanedContent, kvp.Key)))
+            foreach (var kvp in _wellKnownEpsgCodes.Where(kvp => WktCrsScope.ContainsQuotedName(cleanedContent, kvp.Key)))
             {
                 switch (await ValidateSridAsync(kvp.Value, cancellationToken).ConfigureAwait(false))
                 {
@@ -186,9 +189,6 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         //    matches spatial_ref_sys text; compare its projection parameters, unit and datum instead.
         return await FindSridByProjectedParametersAsync(cleanedContent, cancellationToken);
     }
-
-    private static bool ContainsExactQuotedToken(string wkt, string token)
-        => wkt.Contains($"\"{token}\"", StringComparison.OrdinalIgnoreCase);
 
     private static int? TryMatchEsriProjectedName(string wktContent)
     {
@@ -222,9 +222,10 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         if (datum.StartsWith("WGS_1984", StringComparison.OrdinalIgnoreCase))
             return (north ? 32600 : 32700) + zone;
 
-        if (datum.StartsWith("NAD_1983", StringComparison.OrdinalIgnoreCase) && north)
+        if (datum.StartsWith("NAD_1983", StringComparison.OrdinalIgnoreCase) && north && zone <= 23)
         {
-            // NAD83 UTM (northern hemisphere): EPSG 26901..26923 for zones 1..23.
+            // NAD83 UTM (northern hemisphere): EPSG 26901..26923 for zones 1..23. The next codes belong to state
+            // plane systems, so other zones are matched by name.
             return 26900 + zone;
         }
 
@@ -239,131 +240,8 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         return null;
     }
 
-    private static string ScopeToPrimaryCrs(string wkt)
-    {
-        if (StartsWithKeyword(wkt, "COMPD_CS") || StartsWithKeyword(wkt, "COMPOUNDCRS"))
-        {
-            return ExtractFirstMember(wkt, "PROJCRS")
-                ?? ExtractFirstMember(wkt, "PROJECTEDCRS")
-                ?? ExtractFirstMember(wkt, "PROJCS")
-                ?? ExtractFirstMember(wkt, "GEOGCRS")
-                ?? ExtractFirstMember(wkt, "GEOGRAPHICCRS")
-                ?? ExtractFirstMember(wkt, "GEODCRS")
-                ?? ExtractFirstMember(wkt, "GEOGCS")
-                ?? wkt;
-        }
-
-        if (StartsWithKeyword(wkt, "BOUNDCRS"))
-        {
-            return ExtractFirstMember(wkt, "SOURCECRS") ?? wkt;
-        }
-
-        return wkt;
-    }
-
     private static int FindGeographicBaseBlockEnd(string wkt)
-    {
-        if (TryFindMember(wkt, "GEOGCS", out _, out var wkt1End))
-        {
-            return wkt1End;
-        }
-
-        if (TryFindMember(wkt, "BASEGEOGCRS", out _, out var wkt2BaseEnd))
-        {
-            return wkt2BaseEnd;
-        }
-
-        if (TryFindMember(wkt, "BASEGEODCRS", out _, out var wkt2BaseGeodEnd))
-        {
-            return wkt2BaseGeodEnd;
-        }
-
-        if (TryFindMember(wkt, "GEOGRAPHICCRS", out _, out var wkt2GeographicEnd))
-        {
-            return wkt2GeographicEnd;
-        }
-
-        if (TryFindMember(wkt, "GEODCRS", out _, out var wkt2GeodEnd))
-        {
-            return wkt2GeodEnd;
-        }
-
-        return TryFindMember(wkt, "GEOGCRS", out _, out var wkt2End) ? wkt2End : -1;
-    }
-
-    private static bool StartsWithKeyword(string wkt, string keyword) =>
-        wkt.AsSpan().TrimStart().StartsWith(keyword, StringComparison.OrdinalIgnoreCase);
-
-    private static string? ExtractFirstMember(string wkt, string keyword) =>
-        TryFindMember(wkt, keyword, out var start, out var end)
-            ? wkt.Substring(start, end - start + 1)
-            : null;
-
-    private static bool TryFindMember(string wkt, string keyword, out int start, out int end)
-    {
-        start = -1;
-        end = -1;
-
-        var idx = wkt.IndexOf(keyword, StringComparison.OrdinalIgnoreCase);
-        while (idx >= 0)
-        {
-            var i = idx + keyword.Length;
-            while (i < wkt.Length && char.IsWhiteSpace(wkt[i]))
-            {
-                i++;
-            }
-
-            if (i < wkt.Length && wkt[i] == '[')
-            {
-                var close = FindMatchingBracket(wkt, i);
-                if (close > i)
-                {
-                    start = idx;
-                    end = close;
-                    return true;
-                }
-            }
-
-            idx = wkt.IndexOf(keyword, idx + keyword.Length, StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
-    }
-
-    private static int FindMatchingBracket(string s, int openIndex)
-    {
-        var depth = 0;
-        var inQuote = false;
-        for (var i = openIndex; i < s.Length; i++)
-        {
-            var c = s[i];
-            if (c == '"')
-            {
-                inQuote = !inQuote;
-                continue;
-            }
-
-            if (inQuote)
-            {
-                continue;
-            }
-
-            if (c == '[')
-            {
-                depth++;
-            }
-            else if (c == ']')
-            {
-                depth--;
-                if (depth == 0)
-                {
-                    return i;
-                }
-            }
-        }
-
-        return -1;
-    }
+        => _geographicBaseKeywords.Select(keyword => WktCrsScope.FindMember(wkt, keyword)).FirstOrDefault(member => member is not null)?.End ?? -1;
 
     public int? DetectFromEpsgCode(string epsgCode)
     {

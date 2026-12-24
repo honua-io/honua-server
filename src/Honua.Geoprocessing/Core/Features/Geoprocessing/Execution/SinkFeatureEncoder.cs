@@ -5,7 +5,9 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Honua.Core.Geometries;
 using NetTopologySuite.Features;
+using NetTopologySuite.Geometries;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -34,6 +36,39 @@ internal static partial class SinkFeatureEncoder
             ? geometry.SRID
             : throw new TransformInputException(
                 "'input' features carry no SRID, so they cannot be transformed into the destination's coordinate system.");
+
+    public static byte[] WriteWkb(NetTopologySuite.Geometries.Geometry geometry)
+    {
+        ArgumentNullException.ThrowIfNull(geometry);
+        var detector = new OrdinateDetector();
+        geometry.Apply(detector);
+        return new GeometryWkbWriter { WritesZ = detector.HasZ, WritesM = detector.HasM }
+            .Write(geometry);
+    }
+
+    private sealed class OrdinateDetector : ICoordinateSequenceFilter
+    {
+        public bool HasZ { get; private set; }
+
+        public bool HasM { get; private set; }
+
+        public bool Done => HasZ && HasM;
+
+        public bool GeometryChanged => false;
+
+        public void Filter(CoordinateSequence seq, int i)
+        {
+            if (!HasZ && seq.HasZ && !double.IsNaN(seq.GetZ(i)))
+            {
+                HasZ = true;
+            }
+
+            if (!HasM && seq.HasM && !double.IsNaN(seq.GetM(i)))
+            {
+                HasM = true;
+            }
+        }
+    }
 
     public static string BuildAttributesJson(IFeature feature, string batchId)
     {
@@ -69,107 +104,35 @@ internal static partial class SinkFeatureEncoder
     public static void WriteAttribute(Utf8JsonWriter writer, string name, object? value)
     {
         writer.WritePropertyName(name);
-        WriteValue(writer, value);
+        GeoJsonArtifactWriter.WriteAttributeValue(writer, value, TryWriteRealPreservingNonFinite);
     }
 
     public static void WriteAttributeWithNullNonFinite(Utf8JsonWriter writer, string name, object? value)
     {
         writer.WritePropertyName(name);
-        if ((value is float floatValue && !float.IsFinite(floatValue))
-            || (value is double doubleValue && !double.IsFinite(doubleValue)))
-        {
-            // NaN / +/-Infinity are not valid JSON numbers; write null to preserve numeric column typing.
-            writer.WriteNullValue();
-            return;
-        }
-
-        WriteValue(writer, value);
+        GeoJsonArtifactWriter.WriteAttributeValue(writer, value, TryWriteFiniteSingle);
     }
 
-    private static void WriteValue(Utf8JsonWriter writer, object? value)
+    private static bool TryWriteRealPreservingNonFinite(Utf8JsonWriter writer, object value)
     {
-        if (TryWriteIntegralValue(writer, value) || TryWriteRealValue(writer, value))
+        if ((value is float single && !float.IsFinite(single)) || (value is double real && !double.IsFinite(real)))
         {
-            return;
+            writer.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture));
+            return true;
         }
 
-        switch (value)
-        {
-            case null or DBNull:
-                writer.WriteNullValue();
-                break;
-            case JsonElement jsonElement:
-                jsonElement.WriteTo(writer);
-                break;
-            case string stringValue:
-                writer.WriteStringValue(stringValue);
-                break;
-            case bool boolValue:
-                writer.WriteBooleanValue(boolValue);
-                break;
-            case DateTime dateTime:
-                writer.WriteStringValue(dateTime);
-                break;
-            case DateTimeOffset dateTimeOffset:
-                writer.WriteStringValue(dateTimeOffset);
-                break;
-            case Guid guid:
-                writer.WriteStringValue(guid);
-                break;
-            default:
-                writer.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture));
-                break;
-        }
+        return TryWriteFiniteSingle(writer, value);
     }
 
-    private static bool TryWriteIntegralValue(Utf8JsonWriter writer, object? value)
+    // Widening a float to double would add digits that the source value does not have.
+    private static bool TryWriteFiniteSingle(Utf8JsonWriter writer, object value)
     {
-        switch (value)
+        if (value is not float single || !float.IsFinite(single))
         {
-            case byte byteValue:
-                writer.WriteNumberValue(byteValue);
-                return true;
-            case sbyte sbyteValue:
-                writer.WriteNumberValue(sbyteValue);
-                return true;
-            case short shortValue:
-                writer.WriteNumberValue(shortValue);
-                return true;
-            case ushort ushortValue:
-                writer.WriteNumberValue(ushortValue);
-                return true;
-            case int intValue:
-                writer.WriteNumberValue(intValue);
-                return true;
-            case uint uintValue:
-                writer.WriteNumberValue(uintValue);
-                return true;
-            case long longValue:
-                writer.WriteNumberValue(longValue);
-                return true;
-            case ulong ulongValue:
-                writer.WriteNumberValue(ulongValue);
-                return true;
-            default:
-                return false;
+            return false;
         }
-    }
 
-    private static bool TryWriteRealValue(Utf8JsonWriter writer, object? value)
-    {
-        switch (value)
-        {
-            case float floatValue when float.IsFinite(floatValue):
-                writer.WriteNumberValue(floatValue);
-                return true;
-            case double doubleValue when double.IsFinite(doubleValue):
-                writer.WriteNumberValue(doubleValue);
-                return true;
-            case decimal decimalValue:
-                writer.WriteNumberValue(decimalValue);
-                return true;
-            default:
-                return false;
-        }
+        writer.WriteNumberValue(single);
+        return true;
     }
 }

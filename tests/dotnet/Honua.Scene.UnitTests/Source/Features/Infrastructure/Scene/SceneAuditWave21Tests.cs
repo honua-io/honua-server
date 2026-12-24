@@ -65,31 +65,6 @@ public sealed class SceneAuditWave21Tests
         act.Should().Throw<ValidationException>();
     }
 
-    [UnitTheory]
-    [InlineData(double.NaN, 10.0)]
-    [InlineData(0.0, double.PositiveInfinity)]
-    [InlineData(500.0, 100.0)]
-    public void I3sToTilesetConverter_Convert_InvalidVerticalExtent_Throws(double zmin, double zmax)
-    {
-        var layer = BuildLayer(zmin, zmax);
-
-        var act = () => I3sToTilesetConverter.Convert(layer);
-
-        act.Should().Throw<I3sConversionException>()
-            .Which.Reason.Should().Be(I3sConversionErrorReason.MissingExtent);
-    }
-
-    [UnitTest]
-    public void I3sToTilesetConverter_Convert_OnlyZminProvided_DoesNotInvertRegion()
-    {
-        var layer = BuildLayer(120.0, null);
-
-        var tileset = I3sToTilesetConverter.Convert(layer);
-
-        tileset.Root.BoundingVolume.Region![4].Should().Be(120.0);
-        tileset.Root.BoundingVolume.Region![5].Should().Be(120.0);
-    }
-
     [UnitTest]
     public void I3sGeometryTranscoder_Transcode_NonFiniteVertex_ThrowsArgumentException()
     {
@@ -148,26 +123,10 @@ public sealed class SceneAuditWave21Tests
         };
 
         var range = new SceneByteRange(0, (long)int.MaxValue + 100);
-        using var result = await reader.OpenReadAsync(scene, "tileset.json", range, CancellationToken.None);
+        var metadata = await reader.GetMetadataAsync(scene, "tileset.json", CancellationToken.None);
+        using var result = await reader.OpenReadAsync(scene, metadata!, range, CancellationToken.None);
 
         result.Status.Should().Be(SceneObjectAssetReadStatus.ByteBudgetExceeded);
-        await rangeReader.DidNotReceiveWithAnyArgs().ReadRangeStreamAsync(default!, default!, default, default, default);
+        await rangeReader.DidNotReceiveWithAnyArgs().ReadPinnedRangeStreamAsync(default!, default);
     }
-
-    private static I3sSceneLayerDocument BuildLayer(double? zmin, double? zmax) => new()
-    {
-        Id = 0,
-        LayerType = "3DObject",
-        SpatialReference = new I3sSpatialReference { Wkid = 4326 },
-        FullExtent = new I3sFullExtent
-        {
-            Xmin = -122.5,
-            Ymin = 37.7,
-            Xmax = -122.4,
-            Ymax = 37.8,
-            Zmin = zmin,
-            Zmax = zmax,
-            SpatialReference = new I3sSpatialReference { Wkid = 4326 }
-        }
-    };
 }

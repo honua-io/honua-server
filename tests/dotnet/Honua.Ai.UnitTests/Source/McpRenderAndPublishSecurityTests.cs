@@ -75,9 +75,11 @@ public sealed class McpRenderAndPublishSecurityTests
         captured.Value.AppliedStyleJsonByLayerId[StorageLayerId].Should().NotContain("secret-layer");
     }
 
-    [UnitTest]
+    [UnitTheory]
+    [InlineData("Parcels Dataset")]
+    [InlineData("Dataset On The Same Storage Layer")]
     [Operation(Operations.StudioLifecycle)]
-    public async Task PublishResultMaterializer_InputLayerWithRlsPolicy_RefusesPublication()
+    public async Task PublishResultMaterializer_InputLayerWithRlsPolicy_RefusesPublication(string policyLayer)
     {
         var rlsStore = Substitute.For<IRlsPolicyStore>();
         rlsStore.ListPoliciesAsync(Arg.Any<CancellationToken>())
@@ -88,14 +90,19 @@ public sealed class McpRenderAndPublishSecurityTests
                     PolicyId = Guid.NewGuid(),
                     Role = "analyst",
                     Service = ServiceId,
-                    Layer = "Parcels Dataset",
+                    Layer = policyLayer,
                     Attribute = "owner_id",
                     ClaimType = "sub"
                 }
             ]);
         var authorizer = Substitute.For<ILayerAccessAuthorizer>();
-        authorizer.AuthorizeLayerAsync(
-                Arg.Any<ClaimsPrincipal>(), StorageLayerId, AuthorizationOperation.Query, Arg.Any<CancellationToken>())
+        authorizer.AuthorizePublicationAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<MetadataV2Layer>(),
+                Arg.Any<MetadataV2Object>(),
+                Arg.Any<MetadataV2Service?>(),
+                AuthorizationOperation.Query,
+                Arg.Any<CancellationToken>())
             .Returns(AccessDecision.Allowed());
         using var services = BuildPublishServices(rlsStore, authorizer);
         var context = AuthenticatedContext(services);
@@ -250,6 +257,8 @@ public sealed class McpRenderAndPublishSecurityTests
                     new MetadataV2Field { Name = "secret_status", Type = MetadataV2FieldType.String, Nullable = true }
                 ])
             .AddStorageBinding("bind-parcels", ResourceId, "public.parcels", storageLayerId: StorageLayerId)
+            .AddResource("res-same-storage", "Dataset On The Same Storage Layer")
+            .AddStorageBinding("bind-same-storage", "res-same-storage", "public.same_storage", storageLayerId: StorageLayerId)
             .AddService(ServiceId, "Parcels")
             .AddPublication("pub-parcels", ServiceId, ResourceId, layerIndex: 0, storageBindingId: "bind-parcels")
             .BuildProvider();

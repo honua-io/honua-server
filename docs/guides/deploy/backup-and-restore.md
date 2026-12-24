@@ -381,6 +381,95 @@ encryption, public access blocking and policies.
 Test database and file recovery together in an isolated environment, and record how long the
 recovery took. Restores and their temporary resources are billed.
 
+### Recover from UPDATE_ROLLBACK_FAILED
+
+If a Launch Stack update enters `UPDATE_ROLLBACK_FAILED`, inspect the stack events in
+CloudFormation before acting:
+
+1. **If `Service` never started updating:** fix the underlying failed resource (for example a
+   quota, permission, or parameter issue) without changing database state, then run:
+
+   ```bash
+   aws cloudformation continue-update-rollback --stack-name <stack-name>
+   ```
+
+2. **If `Service` or database migrations started updating:** the old image cannot be trusted on the
+   migrated database, and continuing the rollback starts it there. Restore the pre-upgrade snapshot
+   first. The restore loses every write made after the snapshot, so a person decides. CloudFormation
+   accepts no template change in this state, so the restored database must take over the original
+   instance identifier.
+
+   Do these steps in order. Do not run `continue-update-rollback` before step 7, and never skip
+   `Service` in it: a skipped resource no longer matches the template. Rehearse the procedure on a
+   test stack: it needs a live stack, and no automated test covers it.
+
+   1. **Choose the snapshot.** List the available pre-upgrade snapshots. `DB_ID` is the
+      `DatabaseInstanceIdentifier` output:
+
+      ```bash
+      aws rds describe-db-snapshots --region "$REGION" --db-instance-identifier "$DB_ID" \
+        --snapshot-type manual --output table \
+        --query "sort_by(DBSnapshots[?contains(DBSnapshotIdentifier, '-pre-upgrade-') && Status=='available'], &SnapshotCreateTime)[].[DBSnapshotIdentifier,SnapshotCreateTime]"
+      ```
+
+      Take the one created after the failed update started. If the update was retried without a
+      restore in between, take the one from the first attempt in which `Service` started updating:
+      a later one may hold the migrated schema. Note its `honua:previous-image` tag.
+   2. **Stop every writer.** Record the service's desired count. Block traffic and job submission,
+      suspend service autoscaling, set the desired count to zero and wait until no ECS task runs.
+      Disable the Batch queues and stop active jobs. Record the time the last task stopped.
+   3. **Rename the current instance** and keep it until recovery is accepted. Wait until RDS shows it
+      as `available` under the new name:
+
+      ```bash
+      aws rds modify-db-instance --region "$REGION" --db-instance-identifier "$DB_ID" \
+        --new-db-instance-identifier "$DB_ID-failed-upgrade" --apply-immediately
+      ```
+
+   4. **Restore the snapshot under the original identifier** with
+      `aws rds restore-db-instance-from-db-snapshot --db-instance-identifier "$DB_ID"`. The endpoint and
+      the connection secret then stay the same. Copy these settings from the renamed instance: subnet
+      group, security groups, parameter group, instance class, Multi-AZ, storage type, no public access,
+      tag copying, minor version upgrades, log exports and deletion protection. When the instance is
+      `available`, use `modify-db-instance` to set the storage limit, backup retention, backup window
+      and maintenance window, which a restore does not carry over.
+   5. **Invalidate restored credentials** and read back the zero count, as in step 5 of the
+      [restore sequence](#restore-sequence). Reconcile revocations and pending work, and respect the
+      waiting time for attachment URLs given there.
+   6. **Start the previous task revision** with traffic still blocked; load balancer health checks must
+      still reach the tasks. List the revisions the stack created and the start of the failed update:
+
+      ```bash
+      aws cloudformation describe-stack-events --region "$REGION" --stack-name "$STACK" --output json \
+        --query "StackEvents[?PhysicalResourceId==StackId && ResourceStatus=='UPDATE_IN_PROGRESS'] | [0].Timestamp"
+      aws cloudformation describe-stack-events --region "$REGION" --stack-name "$STACK" --output table \
+        --query "StackEvents[?LogicalResourceId=='ServerTask' && (ResourceStatus=='CREATE_COMPLETE' || ResourceStatus=='UPDATE_COMPLETE')].[Timestamp,PhysicalResourceId]"
+      ```
+
+      Set `TASK_DEFINITION` to the newest revision completed before that start. Stack events expire; if none
+      is old enough, look through `aws ecs list-task-definitions --sort DESC` instead. The revision's image must equal the
+      snapshot's `honua:previous-image` tag; if not, stop and check the snapshot and the revision again.
+      Set `TASK_COUNT` to the recorded desired count, or to the `EffectiveTaskMinimum` output if that is
+      higher. `CLUSTER` and `SERVICE` are the physical IDs of the stack resources with those names.
+
+      ```bash
+      aws ecs update-service --region "$REGION" --cluster "$CLUSTER" --service "$SERVICE" \
+        --task-definition "$TASK_DEFINITION" --desired-count "$TASK_COUNT" --force-new-deployment &&
+        aws ecs wait services-stable --region "$REGION" --cluster "$CLUSTER" --services "$SERVICE"
+      ```
+
+   7. **Continue the rollback** once the service is stable:
+
+      ```bash
+      aws cloudformation continue-update-rollback --region "$REGION" --stack-name "$STACK" &&
+        aws cloudformation wait stack-rollback-complete --region "$REGION" --stack-name "$STACK"
+      ```
+
+      If it fails again, read the new stack events, fix the cause and repeat this step.
+   8. **Reopen.** Check `/healthz/ready`, sign in, and query a layer through a connection saved before the
+      snapshot. Invalidate the CloudFront distribution in full (`/*`) and wait until it completes. Then
+      reopen traffic, resume autoscaling, enable the Batch queues and resume job submission.
+
 ## Disaster recovery ownership (IaC / managed database, by design)
 
 Honua Server is a replaceable application tier when all durable state is on

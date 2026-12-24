@@ -8,9 +8,9 @@ using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
-// Reads the COG header at registration so a source that can never be served directly (wrong CRS,
-// off the WebMercatorQuad grid, untiled, unsupported codec, unparseable header) is refused with its
-// reason instead of registering and then failing every tile. A source the object store cannot
+// Reads the COG header at registration so a source that can be served neither directly nor reprojected
+// (no CRS, untiled, unsupported codec or sample type, unparseable header) is refused with its reason
+// instead of registering and then failing every tile. A source the object store cannot
 // deliver yet is registered unscanned; the refresh endpoint and the tile path report that failure.
 internal sealed class CogRegistrationSourceCheck(
     IEnumerable<ICloudRangeReader> rangeReaders,

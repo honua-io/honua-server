@@ -24,15 +24,15 @@ public sealed class DiscoveryMetadataUpdateRequestJsonConverter : JsonConverter<
         {
             fields[property.Name] = property.Value;
         }
-        if (!fields.TryGetValue("etag", out var etag))
+        if (!fields.TryGetValue("etag", out var etag) || etag.ValueKind != JsonValueKind.String)
         {
-            throw new JsonException("A discovery metadata etag is required.");
+            throw new JsonException("A discovery metadata etag string is required.");
         }
 
         var context = new DiscoveryMetadataJsonContext(new JsonSerializerOptions(options));
         var request = new DiscoveryMetadataUpdateRequest
         {
-            Etag = etag.Deserialize(context.String)!,
+            Etag = etag.GetString()!,
         };
         request = ReadCoreFields(fields, request, context);
         request = ReadDescriptiveFields(fields, request, context);
@@ -126,10 +126,19 @@ public sealed class DiscoveryMetadataUpdateRequestJsonConverter : JsonConverter<
         var context = DiscoveryMetadataJsonContext.Default;
         writer.WriteStartObject();
         writer.WriteString("etag", value.Etag);
-        writer.WriteString("title", value.Title);
-        writer.WriteString("description", value.Description);
-        writer.WritePropertyName("keywords");
-        JsonSerializer.Serialize(writer, value.Keywords, context.StringArray);
+        if (value.TitleSpecified)
+        {
+            writer.WriteString("title", value.Title);
+        }
+        if (value.DescriptionSpecified)
+        {
+            writer.WriteString("description", value.Description);
+        }
+        if (value.KeywordsSpecified)
+        {
+            writer.WritePropertyName("keywords");
+            JsonSerializer.Serialize(writer, value.Keywords, context.StringArray);
+        }
         if (value.CustomFields is not null)
         {
             writer.WritePropertyName("customFields");

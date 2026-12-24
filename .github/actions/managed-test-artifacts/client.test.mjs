@@ -382,3 +382,82 @@ test('publish atomically replaces a same-size corrupted blob in host-local store
  assert.equal(await readFile(blobPath,'utf8'),'payload');
  await cleaned(f.root);
 });
+
+test('consume retries transient getArtifact and downloadArtifact failures before falling back',async t=>{
+ const f=await fixture(t);
+ let getCalls=0,downloadCalls=0;
+ f.artifact.getArtifact=async()=>{getCalls++;if(getCalls===1)throw Error('HTTP 503');return {artifact:{id:42,size:100}};};
+ f.artifact.downloadArtifact=async(id,{path:temp})=>{
+   downloadCalls++;
+   if(downloadCalls===1)throw Error('socket hang up');
+   await writeFile(path.join(temp,'server-test-binaries-fixture.manifest.json'),JSON.stringify({archive_sha256:'b'.repeat(64)}));
+ };
+ const sleeps=[];
+ const r=await run(f.opts,{...f.deps,sleep:async ms=>{sleeps.push(ms);}});
+ assert.equal(getCalls,2);
+ assert.equal(downloadCalls,2);
+ assert.equal(sleeps.length,2);
+ assert.deepEqual(JSON.parse(await readFile(r.restoredProjectsFile,'utf8')),[project]);
+ const row=(await receipt(r)).projects[0];
+ assert.equal(row.status,'restored');
+ assert.equal(row.transport,'remote');
+ await cleaned(f.root);
+});
+
+test('consume records attempts and sanitized detail when retries exhaust',async t=>{
+ const f=await fixture(t);
+ let calls=0;
+ f.artifact.getArtifact=async()=>{calls++;throw Error('HTTP 502 ghs_abcdefghijklmnopqrstuvwxyz0123456789');};
+ const logs=[];
+ const r=await run(f.opts,{...f.deps,sleep:async()=>{},log:msg=>logs.push(msg)});
+ assert.equal(calls,3);
+ const row=(await receipt(r)).projects[0];
+ assert.equal(row.status,'unrestored');
+ assert.equal(row.attempts,3);
+ assert.match(row.detail,/HTTP 502/);
+ assert.doesNotMatch(row.detail,/ghs_abcdef/);
+ assert.ok(logs.some(line=>line.includes('HTTP 502')));
+ await cleaned(f.root);
+});
+
+test('requireRestore rejects exhausted fetch failures instead of silent fallback',async t=>{
+ const f=await fixture(t);
+ f.artifact.getArtifact=async()=>{throw Error('HTTP 503 Service Unavailable');};
+ const r=await run({...f.opts,requireRestore:'true'},{...f.deps,sleep:async()=>{}});
+ assert.equal(r.failures.length,1);
+ assert.equal(r.failures[0].project,project);
+ assert.equal(r.failures[0].attempts,3);
+ await cleaned(f.root);
+});
+
+for(const failure of ['upload','package-size','deadline'])test(`requireRestore reports a ${failure} failure of a publish`,async t=>{
+ const f=await fixture(t);let now=0;f.deps.now=()=>now;
+ if(failure==='upload')f.artifact.uploadArtifact=async()=>{throw Error('HTTP 503 Service Unavailable');};
+ f.deps.runner=async(...args)=>{
+   if(args[0]!=='git'&&failure==='package-size')throw Object.assign(Error('bound'),{stderr:'Staged payload 999999999 bytes exceeds 805306368.'});
+   const result=await f.runner(...args);if(failure==='deadline')now=600000;return result;
+ };
+ const optional=await run({...f.opts,mode:'publish'},f.deps);assert.deepEqual(optional.failures,[]);
+ now=0;
+ const required=await run({...f.opts,mode:'publish',requireRestore:'true'},f.deps);
+ assert.deepEqual(required.failures.map(row=>row.project),[project]);await cleaned(f.root);
+});
+
+test('the server test producer fails when a selected shard needs an output it could not publish',async()=>{
+ const workflow=await readFile(path.resolve(import.meta.dirname,'../../workflows/pr-gate.yml'),'utf8');
+ const producer=workflow.split('  server-test-producer:\n')[1].split('  pr-gate:\n')[0];
+ assert.ok(producer.includes("require-restore: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && steps.server-producer-plan.outputs.shards-consume-server-tests == 'true' }}"));
+});
+
+test('pr-gate affected shards configure require-restore and setup budget',async()=>{
+ const workflow=await readFile(path.resolve(import.meta.dirname,'../../workflows/pr-gate.yml'),'utf8');
+ const affected=workflow.split('  affected-shard:\n')[1].split('  affected-shard-held:\n')[0];
+ const held=workflow.split('  affected-shard-held:\n')[1].split('  affected-shards:\n')[0];
+ assert.match(affected,/require-restore: 'true'/);
+ assert.match(affected,/timeout-minutes: 5/);
+ assert.match(affected,/Enforce setup time budget/);
+ assert.doesNotMatch(affected,/timeout-minutes: 20/);
+ assert.match(held,/timeout-minutes: 5/);
+ assert.match(held,/Enforce setup time budget/);
+ assert.doesNotMatch(held,/timeout-minutes: 20/);
+});

@@ -21,6 +21,7 @@ using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
@@ -354,53 +355,25 @@ internal static partial class FeatureServerEndpoints
             heldReservationToken = reservationToken;
         }
 
-        var mayHaveCommitted = false;
+        using var writer = new AppendWriter(context, new AppendWriteRequest(serviceId, layerId, features)
+        {
+            RollbackOnFailure = appendOptions.RollbackOnFailure,
+            GdbVersion = gdbVersion,
+            Upsert = appendOptions.Upsert
+                ? new AppendUpsert(publication, new AppendUpsertTarget(callerResource!, upsertStorageLayerId!.Value, versionContext)
+                {
+                    Features = features,
+                    MatchingField = appendOptions.UpsertMatchingField!,
+                    UnmaskedResource = resource,
+                })
+                {
+                    MatchField = MatchFieldOf(resource, appendOptions.UpsertMatchingField!),
+                }
+                : null,
+        });
         try
         {
-            var partition = AppendPartition.AddsOnly(features);
-            if (appendOptions.Upsert)
-            {
-                var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-                var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
-                var (matches, matchError) = await LoadAppendUpsertMatchesAsync(
-                    featureReader,
-                    filterService,
-                    callerResource!,
-                    upsertStorageLayerId!.Value,
-                    features,
-                    appendOptions.UpsertMatchingField!,
-                    versionContext,
-                    cancellationToken).ConfigureAwait(false);
-                if (matchError is not null)
-                {
-                    return StandardErrorHelpers.CreateBadRequest(context,
-                        "Invalid upsertMatchingField",
-                        [matchError]);
-                }
-
-                var matchingField = resource.SchemaFields.FirstOrDefault(field =>
-                    field.Name.Equals(appendOptions.UpsertMatchingField, StringComparison.OrdinalIgnoreCase));
-                partition = PartitionAppendFeatures(
-                    features,
-                    matches ?? new Dictionary<string, long>(StringComparer.Ordinal),
-                    new AppendMatchField(appendOptions.UpsertMatchingField!, matchingField?.Type ?? MetadataV2FieldType.String)
-                    {
-                        ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
-                    });
-            }
-
-            var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
-            var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>();
-
-            var request = CreateAppendApplyEditsRequest(partition.Adds, partition.Updates, appendOptions.RollbackOnFailure, gdbVersion);
-            mayHaveCommitted = true;
-            var result = await editsHandler.HandleApplyEditsAsync(
-                serviceId,
-                layerId,
-                request,
-                limitsOptions.Value.Edits,
-                new ApplyEditsIdempotencyChoice(null),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+            var (result, partition) = await writer.WriteAsync(cancellationToken).ConfigureAwait(false);
 
             if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult &&
                 jsonResult.Value != null)
@@ -417,7 +390,7 @@ internal static partial class FeatureServerEndpoints
                     }
                     else if (!HasCommitOutcomeUnknown(jsonResult.Value))
                     {
-                        mayHaveCommitted = false;
+                        writer.Outcome.MayHaveCommitted = false;
                     }
                 }
 
@@ -429,7 +402,7 @@ internal static partial class FeatureServerEndpoints
 
             if (ResolveLayerResultStatusCode(result) is >= 400 and < 500)
             {
-                mayHaveCommitted = false;
+                writer.Outcome.MayHaveCommitted = false;
             }
 
             // If the edit handler returned a non-JSON error response, pass it through
@@ -440,7 +413,7 @@ internal static partial class FeatureServerEndpoints
             if (idempotencyStore is not null &&
                 heldReservation is { } releaseScope &&
                 heldReservationToken is { } releaseToken &&
-                !mayHaveCommitted)
+                !writer.Outcome.MayHaveCommitted)
             {
                 await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
             }
@@ -831,7 +804,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, input.WhereClause);
+        var parseResult = GeoServicesWhereClause.Parse(filterService, resource, input.WhereClause);
         if (!parseResult.IsSuccess)
         {
             return (input.Query, StandardErrorHelpers.CreateBadRequest(
@@ -1930,7 +1903,11 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        var (isValid, validationError) = ValidateServiceSql(filterService, sqlExpression, clauseType, resource);
+        var (isValid, validationError) = ValidateServiceSql(
+            filterService,
+            sqlExpression,
+            clauseType,
+            await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false));
         var response = new ValidateSqlResponse
         {
             IsValidSql = isValid,
@@ -2040,7 +2017,8 @@ internal static partial class FeatureServerEndpoints
         }
 
         // Validate against a representative accessible layer of the service.
-        var representativeResource = accessibleLayers[0].Resource;
+        var representativeResource = await HideMaskedFieldsAsync(
+            context, accessibleLayers[0].Resource, cancellationToken).ConfigureAwait(false);
         var (isValid, validationError) = ValidateServiceSql(
             context.RequestServices.GetRequiredService<IFilterExpressionService>(),
             sqlExpression,
@@ -2100,10 +2078,12 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        // where + expression both validate as GSR SQL filter expressions. Parse for
+        // where + expression both validate as GSR SQL filter expressions, but only a where has to be a condition. Parse for
         // syntax, then translate against the layer schema so unknown fields / type
         // mismatches are reported as invalid rather than passing a syntactic-only check.
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, sqlExpression);
+        var parseResult = string.Equals(sqlType, "where", StringComparison.OrdinalIgnoreCase)
+            ? GeoServicesWhereClause.Parse(filterService, resource, sqlExpression)
+            : filterService.Parse(FilterLanguage.GeoServicesSql, sqlExpression);
         if (!parseResult.IsSuccess)
         {
             return (false, parseResult.ErrorMessage ?? "Invalid SQL syntax.");

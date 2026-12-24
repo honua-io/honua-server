@@ -44,6 +44,7 @@ internal static partial class VectorTileExecution
     // matrix set in their route (e.g. the GeoServices /tiles/{layerId} endpoint).
     private const string DefaultTileMatrixSetId = "WebMercatorQuad";
 
+    [RequiresPublishedLayerScope]
     internal static async Task<IResult> ExecuteAsync(
         HttpContext context,
         ITileProvider tileProvider,
@@ -91,6 +92,7 @@ internal static partial class VectorTileExecution
         return await ExecuteWithCacheAsync(tileProvider, request, responseContext).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IResult> ExecuteWithCacheAsync(
         ITileProvider tileProvider, MvtTileRequest request, TileResponseContext response)
     {
@@ -123,12 +125,14 @@ internal static partial class VectorTileExecution
         return await FinalizeTileBytesAsync(tileData, request, response).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     private static Task<MvtTileCachePlan?> TryPlanMvtCacheAsync(MvtTileRequest request, TileResponseContext response)
         => MvtTileCache.TryPlanAsync(
             response.HttpContext,
             new MvtTileCachePlanRequest
             {
                 StorageLayerId = request.LayerId,
+                ResourceId = response.Layer.Resource.Metadata.Id,
                 X = request.X,
                 Y = request.Y,
                 Z = request.Z,
@@ -327,6 +331,7 @@ internal static partial class VectorTileExecution
         internal CancellationToken CancellationToken { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IResult> ExecutePooledAsync(
         IPooledTileProvider pooledProvider, MvtTileRequest request, TileResponseContext response)
     {

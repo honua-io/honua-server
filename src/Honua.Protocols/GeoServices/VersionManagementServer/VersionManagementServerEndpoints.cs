@@ -4,8 +4,10 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Infrastructure.Caching;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -754,7 +756,7 @@ public static partial class VersionManagementServerEndpoints
         RouteVersionCall call,
         (ReconcileExecution Execution, VersionReconcileResult Result) outcome,
         CancellationToken cancellationToken)
-        => BuildReconcilePayloadAsync(call, (outcome.Result, (false, 0, 0L, outcome.Result.CanPost)), cancellationToken);
+        => BuildReconcilePayloadAsync(call, new(outcome.Execution, outcome.Result, (false, 0, 0L, outcome.Result.CanPost)), cancellationToken);
 
     private static async Task<ReconcileResponse> BuildReconcileAndPostResponseAsync(
         RouteVersionCall call,
@@ -770,21 +772,24 @@ public static partial class VersionManagementServerEndpoints
             postState = (post.Posted, post.AppliedChanges, post.ServerGeneration, !post.BlockedByConflicts && post.Posted);
         }
 
-        return await BuildReconcilePayloadAsync(call, (result, postState), cancellationToken).ConfigureAwait(false);
+        return await BuildReconcilePayloadAsync(call, new(execution, result, postState), cancellationToken).ConfigureAwait(false);
     }
+
+    private sealed record CompletedReconcile(
+        ReconcileExecution Execution,
+        VersionReconcileResult Result,
+        (bool Posted, int AppliedChanges, long ServerGeneration, bool CanPost) PostState);
 
     private static async Task<ReconcileResponse> BuildReconcilePayloadAsync(
         RouteVersionCall call,
-        (VersionReconcileResult Result, (bool Posted, int AppliedChanges, long ServerGeneration, bool CanPost) PostState) payload,
+        CompletedReconcile completed,
         CancellationToken cancellationToken)
     {
-        var (result, postState) = payload;
+        var (execution, result, postState) = completed;
         var hasConflicts = !result.Conflicts.IsDefaultOrEmpty && result.Conflicts.Length > 0;
-        var visibleConflicts = result.Conflicts.IsDefaultOrEmpty
-            ? []
-            : await ScopeAndRedactConflictsAsync(
-                call.ServiceId, call.Context, result.Conflicts, AuthorizationOperation.Query, cancellationToken)
-                .ConfigureAwait(false);
+        var visibleConflicts = hasConflicts
+            ? await ReadConflictsAsync(call.ServiceId, execution, new ContextToken(call.Context, cancellationToken)).ConfigureAwait(false)
+            : [];
         return new ReconcileResponse
         {
             HasConflicts = hasConflicts,
@@ -855,9 +860,8 @@ public static partial class VersionManagementServerEndpoints
             return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
 
-        var conflicts = await versionManager.GetPendingConflictsAsync(versionId, cancellationToken).ConfigureAwait(false);
-        var scopedConflicts = await ScopeAndRedactConflictsAsync(
-                serviceValidation.Service!, context, conflicts, AuthorizationOperation.Query, cancellationToken)
+        var scopedConflicts = await ReadConflictsAsync(
+                serviceValidation.Service!, versionId, versionManager, new ContextToken(context, cancellationToken))
             .ConfigureAwait(false);
         var response = new InspectConflictsResponse
         {
@@ -894,7 +898,7 @@ public static partial class VersionManagementServerEndpoints
             return parseError;
         }
 
-        var resolutionScopeError = await RequireAuthorizedConflictLayersAsync(
+        var (resolutionLayers, resolutionScopeError) = await RequireAuthorizedConflictLayersAsync(
                 serviceId, context, resolutions!, cancellationToken)
             .ConfigureAwait(false);
         if (resolutionScopeError is not null)
@@ -904,7 +908,9 @@ public static partial class VersionManagementServerEndpoints
 
         try
         {
-            var result = await versionManager.ResolveConflictsAsync(versionId, resolutions!, cancellationToken)
+            using var layerScope = LayerDefinitionFilterScope.PushEach(resolutionLayers!.Publications);
+            var result = await versionManager.ResolveConflictsAsync(
+                    versionId, [.. resolutions!.Select(static requested => requested.Resolution)], cancellationToken)
                 .ConfigureAwait(false);
             var response = new ResolveConflictsResponse
             {
@@ -919,6 +925,10 @@ public static partial class VersionManagementServerEndpoints
         catch (AgentFeatureWriteApprovalRequiredException ex)
         {
             return StandardErrorHelpers.CreateForbidden(context, ex.Message);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
         catch (VersionLockedException ex)
         {
@@ -1106,99 +1116,95 @@ public static partial class VersionManagementServerEndpoints
             : new FeatureServerResourceValidationHelpers.ServiceValidationV2Result(false, null, accessError);
     }
 
-    private static async Task<VersionConflictInfo[]> ScopeAndRedactConflictsAsync(
+    private static async Task<VersionConflictInfo[]> ReadConflictsAsync(
         string serviceId,
-        HttpContext context,
-        IReadOnlyList<VersionReconcileConflict> conflicts,
-        AuthorizationOperation operation,
-        CancellationToken cancellationToken)
+        ReconcileExecution execution,
+        ContextToken call)
     {
-        if (conflicts.Count == 0)
+        var service = await FindServiceAsync(serviceId, call).ConfigureAwait(false);
+        return service is null
+            ? []
+            : await ReadConflictsAsync(service, execution.VersionId, execution.VersionManager, call).ConfigureAwait(false);
+    }
+
+    // A row in conflict is reported once, with each of its images that one of the service's layers shows.
+    private static async Task<VersionConflictInfo[]> ReadConflictsAsync(
+        MetadataV2Service service,
+        Guid versionId,
+        IVersionManager versionManager,
+        ContextToken call)
+    {
+        var layers = await ResolveAuthorizedLayerMapAsync(service, AuthorizationOperation.Query, call).ConfigureAwait(false);
+        var conflicts = new Dictionary<(int LayerId, long ObjectId), ShownConflict>();
+        foreach (var sameRows in layers.ByPublicId.Values.OrderBy(static layer => layer.HasFilter).GroupBy(static layer => layer.View))
         {
-            return [];
+            var layer = sameRows.First();
+            using var layerScope = LayerDefinitionFilterScope.Push(layer.Publication);
+            foreach (var conflict in await versionManager.GetPendingConflictsAsync(
+                         versionId, [layer.StorageLayerId], call.CancellationToken).ConfigureAwait(false))
+            {
+                var row = (conflict.LayerId, conflict.ObjectId);
+                var shownBy = sameRows.Select(static same => same.PublicLayerId);
+                conflicts[row] = conflicts.TryGetValue(row, out var shown)
+                    ? new ShownConflict(WithImagesOf(shown.Conflict, conflict), [.. shown.ServiceLayerIds, .. shownBy])
+                    : new ShownConflict(conflict, [.. shownBy]);
+            }
         }
 
-        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
-        if (graphProvider is null)
-        {
-            return [];
-        }
-
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var service = snapshot.Graph.Services.FirstOrDefault(s =>
-            string.Equals(s.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(s.EffectivePublicName, serviceId, StringComparison.OrdinalIgnoreCase));
-        if (service is null)
-        {
-            return [];
-        }
-
-        return await ScopeAndRedactConflictsAsync(service, snapshot, context, conflicts, operation, cancellationToken)
+        return await RedactConflictsAsync(
+                [.. conflicts.OrderBy(static entry => entry.Key).Select(static entry => entry.Value)], layers, call)
             .ConfigureAwait(false);
     }
 
-    private static async Task<VersionConflictInfo[]> ScopeAndRedactConflictsAsync(
-        MetadataV2Service service,
-        HttpContext context,
-        IReadOnlyList<VersionReconcileConflict> conflicts,
-        AuthorizationOperation operation,
-        CancellationToken cancellationToken)
+    private static VersionReconcileConflict WithImagesOf(VersionReconcileConflict shown, VersionReconcileConflict other)
+        => shown with
+        {
+            BaseAttributesJson = shown.BaseAttributesJson ?? other.BaseAttributesJson,
+            DefaultAttributesJson = shown.DefaultAttributesJson ?? other.DefaultAttributesJson,
+            VersionAttributesJson = shown.VersionAttributesJson ?? other.VersionAttributesJson,
+            BaseGeometryWkt = shown.BaseGeometryWkt ?? other.BaseGeometryWkt,
+            DefaultGeometryWkt = shown.DefaultGeometryWkt ?? other.DefaultGeometryWkt,
+            VersionGeometryWkt = shown.VersionGeometryWkt ?? other.VersionGeometryWkt,
+            FieldDiffs = shown.FieldDiffs.IsDefaultOrEmpty ? other.FieldDiffs : shown.FieldDiffs,
+        };
+
+    private static async Task<MetadataV2Service?> FindServiceAsync(string serviceId, ContextToken call)
     {
-        if (conflicts.Count == 0)
+        if (call.Context.RequestServices.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
         {
-            return [];
+            return null;
         }
 
-        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
-        if (graphProvider is null)
-        {
-            return [];
-        }
-
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        return await ScopeAndRedactConflictsAsync(service, snapshot, context, conflicts, operation, cancellationToken)
-            .ConfigureAwait(false);
+        var snapshot = await graphProvider.GetCurrentAsync(call.CancellationToken).ConfigureAwait(false);
+        return snapshot.Graph.Services.FirstOrDefault(service =>
+            string.Equals(service.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(service.EffectivePublicName, serviceId, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static async Task<VersionConflictInfo[]> ScopeAndRedactConflictsAsync(
-        MetadataV2Service service,
-        MetadataV2GraphSnapshot snapshot,
-        HttpContext context,
-        IReadOnlyList<VersionReconcileConflict> conflicts,
-        AuthorizationOperation operation,
-        CancellationToken cancellationToken)
+    private static async Task<VersionConflictInfo[]> RedactConflictsAsync(
+        IReadOnlyList<ShownConflict> conflicts,
+        VmsLayerMap layers,
+        ContextToken call)
     {
-        var authorizedLayers = await ResolveAuthorizedServiceLayersAsync(
-                service, snapshot, context, operation, cancellationToken)
-            .ConfigureAwait(false);
-        if (authorizedLayers.Count == 0)
-        {
-            return [];
-        }
-
         var withheldByLayer = new Dictionary<int, IReadOnlySet<string>>();
         var projected = new List<VersionConflictInfo>(conflicts.Count);
-        foreach (var conflict in conflicts)
+        foreach (var (conflict, serviceLayerIds) in conflicts)
         {
-            if (!authorizedLayers.TryGetValue(conflict.LayerId, out var resource))
-            {
-                continue;
-            }
-
             if (!withheldByLayer.TryGetValue(conflict.LayerId, out var withheld))
             {
                 withheld = await GeoServicesWithheldFields
-                    .WithheldFieldNamesAsync(context, resource, cancellationToken)
+                    .WithheldFieldNamesAsync(call.Context, layers.ByStorageId[conflict.LayerId].Resource, call.CancellationToken)
                     .ConfigureAwait(false);
                 withheldByLayer[conflict.LayerId] = withheld;
             }
 
-            var info = ToConflictInfo(conflict);
+            var info = ToConflictInfo(conflict, serviceLayerIds);
             if (withheld.Count > 0)
             {
                 info = new VersionConflictInfo
                 {
                     LayerId = info.LayerId,
+                    ServiceLayerIds = info.ServiceLayerIds,
                     ObjectId = info.ObjectId,
                     ConflictType = info.ConflictType,
                     BaseAttributes = StripWithheldJsonFields(info.BaseAttributes, withheld),
@@ -1219,100 +1225,33 @@ public static partial class VersionManagementServerEndpoints
         return projected.ToArray();
     }
 
-    private static async Task<IResult?> RequireAuthorizedConflictLayersAsync(
+    private static async Task<(VmsLayerMap? Layers, IResult? Error)> RequireAuthorizedConflictLayersAsync(
         string serviceId,
         HttpContext context,
-        IReadOnlyList<VersionConflictResolution> resolutions,
+        IReadOnlyList<RequestedResolution> resolutions,
         CancellationToken cancellationToken)
     {
-        if (resolutions.Count == 0)
+        var call = new ContextToken(context, cancellationToken);
+        var layers = await FindServiceAsync(serviceId, call).ConfigureAwait(false) is { } service
+            ? await ResolveAuthorizedLayerMapAsync(service, AuthorizationOperation.Update, call).ConfigureAwait(false)
+            : new VmsLayerMap([], []);
+        if (!resolutions.All(layers.Has))
         {
-            return null;
+            return (null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage));
         }
 
-        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
-        if (graphProvider is null)
+        try
         {
-            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
+            return layers.ThroughLayersOf(resolutions) is { } resolvedThrough
+                ? (resolvedThrough, null)
+                : (null, StandardErrorHelpers.CreateBadRequest(
+                    context, "Layers with different filters over one dataset cannot be resolved together. Send one request for each layer."));
         }
-
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var service = snapshot.Graph.Services.FirstOrDefault(s =>
-            string.Equals(s.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(s.EffectivePublicName, serviceId, StringComparison.OrdinalIgnoreCase));
-        if (service is null)
+        catch (PublishedLayerNotNamedException ex)
         {
-            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
+            return (null, StandardErrorHelpers.CreateBadRequest(
+                context, ex.Message, ["Give each conflict a serviceLayerId: one of the serviceLayerIds that inspectConflicts lists for it."]));
         }
-
-        var authorizedLayers = await ResolveAuthorizedServiceLayersAsync(
-                service, snapshot, context, AuthorizationOperation.Update, cancellationToken)
-            .ConfigureAwait(false);
-        foreach (var resolution in resolutions)
-        {
-            if (!authorizedLayers.ContainsKey(resolution.LayerId))
-            {
-                return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
-            }
-        }
-
-        return null;
-    }
-
-    private static async Task<Dictionary<int, MetadataV2Object>> ResolveAuthorizedServiceLayersAsync(
-        MetadataV2Service service,
-        MetadataV2GraphSnapshot snapshot,
-        HttpContext context,
-        AuthorizationOperation operation,
-        CancellationToken cancellationToken)
-    {
-        var candidates = new List<(int StorageLayerId, MetadataV2Object Resource)>();
-        foreach (var publication in snapshot.Graph.Publications)
-        {
-            if (!string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (!snapshot.Index.ResourcesById.TryGetValue(publication.ResourceId, out var resource))
-            {
-                continue;
-            }
-
-            if (!TenantScopeHelpers.IsTenantVisible(context, resource, service))
-            {
-                continue;
-            }
-
-            var storageLayerId = snapshot.ResolveStorageLayerId(publication)
-                ?? snapshot.ResolveStorageLayerId(resource);
-            if (storageLayerId is null)
-            {
-                continue;
-            }
-
-            candidates.Add((storageLayerId.Value, resource));
-        }
-
-        var authorized = new Dictionary<int, MetadataV2Object>();
-        if (candidates.Count == 0)
-        {
-            return authorized;
-        }
-
-        var (accessible, _) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
-            context,
-            candidates,
-            static item => item.Resource,
-            service,
-            operation,
-            cancellationToken).ConfigureAwait(false);
-        foreach (var (storageLayerId, resource) in accessible)
-        {
-            authorized.TryAdd(storageLayerId, resource);
-        }
-
-        return authorized;
     }
 
     private static string? StripWithheldJsonFields(string? json, IReadOnlySet<string> withheld)
@@ -1517,9 +1456,10 @@ public static partial class VersionManagementServerEndpoints
 
     private static VersionInfosEntry ToVersionInfosEntry(GdbVersion version) => ToVersionInfosEntry(ToVersionInfo(version));
 
-    private static VersionConflictInfo ToConflictInfo(VersionReconcileConflict conflict) => new()
+    private static VersionConflictInfo ToConflictInfo(VersionReconcileConflict conflict, int[] serviceLayerIds) => new()
     {
         LayerId = conflict.LayerId,
+        ServiceLayerIds = [.. serviceLayerIds.Order()],
         ObjectId = conflict.ObjectId,
         ConflictType = ConflictTypeToString(conflict.ConflictType),
         BaseAttributes = conflict.BaseAttributesJson,
@@ -1598,7 +1538,7 @@ public static partial class VersionManagementServerEndpoints
         return string.Equals(raw?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static (IReadOnlyList<VersionConflictResolution>? Resolutions, IResult? Error) ParseResolutions(
+    private static (IReadOnlyList<RequestedResolution>? Resolutions, IResult? Error) ParseResolutions(
         HttpContext context,
         IReadOnlyDictionary<string, StringValues> values)
     {
@@ -1608,7 +1548,7 @@ public static partial class VersionManagementServerEndpoints
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
                 context, "conflicts parameter is required.",
-                ["Provide a JSON array of { layerId, objectId, choice } resolution objects."]));
+                ["Provide a JSON array of { layerId, objectId, choice } resolution objects. serviceLayerId is optional."]));
         }
 
         try
@@ -1619,7 +1559,7 @@ public static partial class VersionManagementServerEndpoints
                 return (null, StandardErrorHelpers.CreateBadRequest(context, "conflicts must be a JSON array."));
             }
 
-            var resolutions = new List<VersionConflictResolution>();
+            var resolutions = new List<RequestedResolution>();
             foreach (var element in document.RootElement.EnumerateArray())
             {
                 if (element.ValueKind != System.Text.Json.JsonValueKind.Object ||
@@ -1651,7 +1591,19 @@ public static partial class VersionManagementServerEndpoints
                         context, "conflicts contains an invalid layerId/objectId."));
                 }
 
-                resolutions.Add(new VersionConflictResolution(layerId, objectId, choice));
+                int? serviceLayerId = null;
+                if (element.TryGetProperty("serviceLayerId", out var serviceLayerProp))
+                {
+                    if (serviceLayerProp.ValueKind != System.Text.Json.JsonValueKind.Number ||
+                        !serviceLayerProp.TryGetInt32(out var number))
+                    {
+                        return (null, StandardErrorHelpers.CreateBadRequest(context, "conflicts contains an invalid serviceLayerId."));
+                    }
+
+                    serviceLayerId = number;
+                }
+
+                resolutions.Add(new RequestedResolution(new VersionConflictResolution(layerId, objectId, choice), serviceLayerId));
             }
 
             return (resolutions, null);

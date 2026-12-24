@@ -155,7 +155,8 @@ internal static partial class OgcApiFeaturesImportEndpoints
             AllowedServiceHostSuffixes = allowedHostSuffixes,
             Filter = request.Filter,
             Bbox = request.Bbox,
-            Datetime = request.Datetime
+            Datetime = request.Datetime,
+            AcceptMovedSource = request.AcceptMovedSource ?? false
         };
 
         var result = await importService.ImportCollectionAsync(importRequest, cancellationToken).ConfigureAwait(false);
@@ -174,6 +175,7 @@ internal static partial class OgcApiFeaturesImportEndpoints
                 OgcApiFeaturesImportErrorCodes.SourceUnreachable => StatusCodes.Status502BadGateway,
                 OgcApiFeaturesImportErrorCodes.Timeout => StatusCodes.Status504GatewayTimeout,
                 ImportTableOwnershipException.Code => StatusCodes.Status409Conflict,
+                OgcApiFeaturesImportErrorCodes.TargetSourceConflict => StatusCodes.Status409Conflict,
                 OgcApiFeaturesImportErrorCodes.SinkFailure => StatusCodes.Status500InternalServerError,
                 _ => StatusCodes.Status500InternalServerError
             };
@@ -221,4 +223,6 @@ internal sealed record OgcApiFeaturesImportApiRequest
     public double[]? Bbox { get; init; }
 
     public string? Datetime { get; init; }
+
+    public bool? AcceptMovedSource { get; init; }
 }

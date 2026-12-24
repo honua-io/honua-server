@@ -18,6 +18,17 @@ internal static class VersionOverlayRlsSql
         SqlFragment filter,
         OverlayImageKind image,
         List<object> parameters)
+        => BuildPredicateExpression(
+            filter,
+            image == OverlayImageKind.Current
+                ? new RowImage("ve", "ve.geometry", "ve.attributes") { CreatedAt = "ve.created_at", UpdatedAt = "ve.modified_at" }
+                : new RowImage("ve", "ve.base_geometry", "ve.base_attributes") { CreatedAt = "ve.created_at", UpdatedAt = "ve.modified_at" },
+            parameters);
+
+    internal static string BuildPredicateExpression(
+        SqlFragment filter,
+        RowImage image,
+        List<object> parameters)
     {
         var paramIndex = parameters.Count + 1;
         var predicate = FeatureQueryBuilder.ConvertNamedParametersToPositional(filter.Sql, ref paramIndex);
@@ -26,18 +37,16 @@ internal static class VersionOverlayRlsSql
             parameters.Add(value ?? DBNull.Value);
         }
 
-        var geomCol = image == OverlayImageKind.Current ? "ve.geometry" : "ve.base_geometry";
-        var attrCol = image == OverlayImageKind.Current ? "ve.attributes" : "ve.base_attributes";
         return $$"""
             EXISTS (
                 SELECT 1
                 FROM (
-                    SELECT ve.objectid AS objectid,
-                           ve.layer_id AS layer_id,
-                           {{geomCol}} AS geometry,
-                           COALESCE({{attrCol}}, '{}'::jsonb) AS attributes,
-                           ve.created_at AS created_at,
-                           ve.modified_at AS updated_at
+                    SELECT {{image.RowAlias}}.objectid AS objectid,
+                           {{image.RowAlias}}.layer_id AS layer_id,
+                           {{image.Geometry}} AS geometry,
+                           COALESCE({{image.Attributes}}, '{}'::jsonb) AS attributes,
+                           {{image.CreatedAt}} AS created_at,
+                           {{image.UpdatedAt}} AS updated_at
                 ) AS snapshot
                 WHERE ({{predicate}})
             )
@@ -62,11 +71,19 @@ internal static class VersionOverlayRlsSql
         await using var command = new NpgsqlCommand(sql, check.Connection, check.Transaction);
         foreach (var parameter in parameters)
         {
-            command.Parameters.AddWithValue(parameter);
+            command.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
         }
 
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is true;
+    }
+
+    // SQL expressions over one stored copy of a row; none of them comes from a request.
+    internal sealed record RowImage(string RowAlias, string Geometry, string Attributes)
+    {
+        public required string CreatedAt { get; init; }
+
+        public required string UpdatedAt { get; init; }
     }
 
     internal readonly record struct OverlayRlsPredicate(SqlFragment Filter, OverlayImageKind Image);

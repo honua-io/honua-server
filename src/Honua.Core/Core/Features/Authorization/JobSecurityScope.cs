@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
 using Honua.Core.Features.Authorization.Domain;
 
 namespace Honua.Core.Features.Authorization;
@@ -44,4 +45,13 @@ public static class JobSecurityScope
     }
 }
 
-public sealed record JobSecurityScopeState(JobSecurityContext? Submitter);
+public sealed record JobSecurityScopeState(JobSecurityContext? Submitter)
+{
+    public bool SubmitterIsAdministrator => Submitter is { } submitter && submitter.Claims.Any(claim =>
+        (string.Equals(claim.Type, ClaimTypes.Role, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(claim.Type, submitter.RoleClaimType, StringComparison.OrdinalIgnoreCase))
+        && string.Equals(claim.Value, "admin", StringComparison.OrdinalIgnoreCase));
+
+    public string? InputLayerFor(int storageLayerId)
+        => Submitter?.InputLayers?.FirstOrDefault(layer => layer.StorageLayerId == storageLayerId)?.LayerId;
+}

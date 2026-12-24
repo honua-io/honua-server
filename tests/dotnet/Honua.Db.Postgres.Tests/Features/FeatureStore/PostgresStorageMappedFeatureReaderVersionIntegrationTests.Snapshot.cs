@@ -188,6 +188,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionIntegration
                 ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "true" }),
             connection: null,
             connectionEncryptionService: null,
+            readSecurity: new(null, null, null, null),
             managedFeatureSchema: _schema);
     }
 }

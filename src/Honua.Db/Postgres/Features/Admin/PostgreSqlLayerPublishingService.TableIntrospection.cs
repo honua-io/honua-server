@@ -222,7 +222,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             : Convert.ToInt64(result, CultureInfo.InvariantCulture);
     }
 
-    private static List<ColumnInfo> ResolveSelectedColumns(
+    internal static List<ColumnInfo> ResolveSelectedColumns(
         List<ColumnInfo> columns,
         IReadOnlyList<string> selected)
     {
@@ -231,24 +231,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return columns.Where(column => !column.IsInternalImportColumn).ToList();
         }
 
-        var lookup = columns.ToDictionary(c => c.Name, StringComparer.OrdinalIgnoreCase);
         var result = new List<ColumnInfo>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var (exactLookup, caseInsensitiveLookup) = BuildColumnLookups(columns);
 
-        foreach (var field in selected)
+        foreach (var field in selected.Where(static value => !string.IsNullOrWhiteSpace(value)))
         {
-            if (string.IsNullOrWhiteSpace(field))
+            var (column, ambiguousMatches) = ResolveColumnByName(field.Trim(), exactLookup, caseInsensitiveLookup);
+            if (ambiguousMatches is not null)
             {
-                continue;
+                throw AmbiguousColumn(field, ambiguousMatches);
             }
-
-            if (!lookup.TryGetValue(field, out var column))
+            if (column is null)
             {
-                throw new LayerPublishingException(
-                    LayerPublishingErrorKind.Validation,
+                throw new LayerPublishingException(LayerPublishingErrorKind.Validation,
                     $"Field '{field}' was not found on the source table.");
             }
-
             if (seen.Add(column.Name))
             {
                 result.Add(column);
@@ -257,6 +255,50 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         return result;
     }
+
+    private static (Dictionary<string, ColumnInfo> Exact, Dictionary<string, List<ColumnInfo>> CaseInsensitive) BuildColumnLookups(
+        IReadOnlyList<ColumnInfo> columns)
+    {
+        var exact = new Dictionary<string, ColumnInfo>(StringComparer.Ordinal);
+        var caseInsensitive = new Dictionary<string, List<ColumnInfo>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in columns)
+        {
+            exact.TryAdd(column.Name, column);
+            if (!caseInsensitive.TryGetValue(column.Name, out var group))
+            {
+                group = [];
+                caseInsensitive[column.Name] = group;
+            }
+
+            group.Add(column);
+        }
+
+        return (exact, caseInsensitive);
+    }
+
+    private static (ColumnInfo? Column, IReadOnlyList<string>? AmbiguousMatches) ResolveColumnByName(
+        string name,
+        Dictionary<string, ColumnInfo> exactLookup,
+        Dictionary<string, List<ColumnInfo>> caseInsensitiveLookup)
+    {
+        if (exactLookup.TryGetValue(name, out var exact))
+        {
+            return (exact, null);
+        }
+
+        if (!caseInsensitiveLookup.TryGetValue(name, out var matches) || matches.Count == 0)
+        {
+            return (null, null);
+        }
+
+        return matches.Count == 1
+            ? (matches[0], null)
+            : (null, matches.Select(static column => column.Name).OrderBy(static n => n, StringComparer.Ordinal).ToArray());
+    }
+
+    private static LayerPublishingException AmbiguousColumn(string field, IReadOnlyList<string> matches)
+        => new(LayerPublishingErrorKind.Validation,
+            $"Field '{field}' is ambiguous because multiple source columns match ignoring case: {string.Join(", ", matches)}.");
 
     private static string? ResolvePrimaryKeyName(
         List<ColumnInfo> selectedColumns,
@@ -433,15 +475,43 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private static List<LayerFieldInsert> WithExactFieldTypes(
         List<LayerFieldInsert> fields, List<ColumnInfo> columns, PublishFieldTypePolicy typePolicy)
     {
-        var columnTypes = columns
+        var columnLookup = columns
             .GroupBy(static column => column.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(static group => group.Key, static group => group.First().DataType, StringComparer.OrdinalIgnoreCase);
-        return fields.Select(field => columnTypes.TryGetValue(field.Name, out var dataType)
-                && typePolicy.Map(field.Name, dataType) is var exact and (MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset)
-                ? field with { Type = exact }
-                : field)
-            .ToList();
+            .ToDictionary(static group => group.Key, static group => group.First(), StringComparer.OrdinalIgnoreCase);
+        return fields.Select(field =>
+        {
+            if (!columnLookup.TryGetValue(field.SourceColumn ?? field.Name, out var column))
+            {
+                return field;
+            }
+
+            if (typePolicy.Map(field.Name, column.DataType) is not (var exact and (MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset)))
+            {
+                return field;
+            }
+
+            if (exact != MetadataV2FieldType.Decimal)
+            {
+                return field with { Type = exact };
+            }
+
+            var sqlType = FormatNumericSqlType(column.NumericPrecision, column.NumericScale);
+            return field with
+            {
+                Type = exact,
+                Precision = column.NumericPrecision,
+                Scale = column.NumericScale,
+                SqlType = sqlType
+            };
+        }).ToList();
     }
+
+    private static string? FormatNumericSqlType(int? precision, int? scale) => (precision, scale) switch
+    {
+        (int p, int s) => string.Create(CultureInfo.InvariantCulture, $"numeric({p},{s})"),
+        (int p, null) => string.Create(CultureInfo.InvariantCulture, $"numeric({p})"),
+        _ => null
+    };
 
     private async Task<bool> HonuaTableExistsAsync(
         NpgsqlConnection connection,

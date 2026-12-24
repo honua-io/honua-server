@@ -57,8 +57,8 @@ internal sealed partial class OgcFeaturesQueryHandler
             ExposedFields = query.ExposedFields,
             Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(query.Resource, false)
         };
-        using var definitionFilterScope = LayerDefinitionFilterScope.Push(query.Publication);
-        await foreach (var feature in store.StreamFeaturesAsync(query.LayerId, query.Query, cancellationToken)
+        await foreach (var feature in LayerDefinitionFilterScope
+            .PushForStream(query.Publication, () => store.StreamFeaturesAsync(query.LayerId, query.Query, cancellationToken))
             .WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             yield return ToOgcFeature(feature, projection);

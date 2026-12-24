@@ -1,0 +1,4 @@
+grpcio==1.86.1
+h2==4.4.1
+psycopg[binary]==3.3.10
+pytest==9.2.0

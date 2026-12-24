@@ -47,7 +47,7 @@ To replace it, run `POST /rest/services/{service}/FeatureServer/{layerId}/{objec
 
 > Open `/rest/services/{service}/FeatureServer/{layerId}/queryRelatedRecords?objectIds={objectId}&relationshipId={relationshipId}&outFields=*&f=json` in a browser.
 
-Take `{relationshipId}` from the numeric `id` that `GET /rest/services/{service}/FeatureServer/relationships` returns. A relationship defined without an explicit `geoServicesRelationshipId` gets an id derived from its identifier (a stable hash, not `0`), so `relationshipId=0` usually matches no relationship. Relationships are defined per layer by the publisher (the `relationships` resource lists them; admins manage them via `PUT /api/v1/admin/metadata/layers/{storageLayerId}/relationships`). The same operation is available on MapServer layers.
+Take `{relationshipId}` from the numeric `id` that `GET /rest/services/{service}/FeatureServer/relationships` returns. A relationship defined without an explicit `geoServicesRelationshipId` gets an id derived from its identifier (a stable hash, not `0`), so `relationshipId=0` usually matches no relationship. Relationships are defined per layer by the publisher (the `relationships` resource lists them; admins manage them via `PUT /api/v1/admin/metadata/layers/{storageLayerId}/relationships`). When both layers declare the relationship, changing its GeoServices id, key fields, cardinality or composite flag on one layer changes the other layer to match. Keep the relationship's `id` in that request, because it identifies the relationship being changed. The same operation is available on MapServer layers.
 
 ## Verify
 

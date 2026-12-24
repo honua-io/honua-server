@@ -9,7 +9,7 @@ using NpgsqlTypes;
 
 namespace Honua.ControlPlane;
 
-// The local job queue as a query over execution_jobs (ADR-0081). A job is in the queue
+// The local job queue as a query over execution_jobs (ADR-0096). A job is in the queue
 // while queue_visible_at is set and claimable while it is also Queued and visible.
 internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconciler
 {
@@ -52,6 +52,14 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
             """;
     }
 
+    // A job from a newer release stays queued for a worker of that release. Any other value is claimed, so that a job
+    // nobody can read is still failed.
+    private static readonly string _supportedContractVersion = $$"""
+        CASE WHEN record -> 'spec' ->> 'contractVersion' ~ '^[0-9]{1,9}$'
+             THEN (record -> 'spec' ->> 'contractVersion')::integer <= {{ExecutionWorkerLaunch.MaxSupportedContractVersion}}
+             ELSE true END
+        """;
+
     // One statement selects, locks and advances the job, so two workers cannot both take it and
     // a claim cannot be left half applied. Equality on one runtime profile reads the claimable
     // index in claim order for that profile only.
@@ -62,6 +70,7 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
                 WHERE status = '{nameof(ExecutionJobStatus.Queued)}' AND queue_visible_at <= now()
                   AND {runtimeProfilePredicate}
                   AND (@kinds::text[] IS NULL OR kind = ANY (@kinds))
+                  AND {_supportedContractVersion}
                 ORDER BY queue_priority, queue_visible_at, operation_id
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED)
@@ -207,6 +216,44 @@ internal sealed partial class PostgresJobQueue : IJobQueue, IQueueClaimReconcile
         {
             _enqueued?.Wake();
         }
+    }
+
+    public async Task<bool> TryRequeueIfStuckAsync(
+        StuckJobRequeueRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var updated = await _database.ExecuteAsync(
+            async (connection, _, token) =>
+            {
+                await using var command = new NpgsqlCommand(
+                    $"""
+                    UPDATE {_jobs}
+                    SET queue_visible_at = now(), queue_priority = @queue_priority
+                    WHERE operation_id = @operation_id
+                      AND backend = '{ExecutionJobRow.LocalBackend}'
+                      AND status = '{nameof(ExecutionJobStatus.Queued)}'
+                      AND claimed_by IS NULL
+                      AND NOT cancellation_requested
+                      AND (next_retry_at IS NULL OR next_retry_at <= now())
+                      AND version = @expected_version
+                    """,
+                    connection);
+                command.Parameters.Add(new NpgsqlParameter("operation_id", NpgsqlDbType.Text) { Value = request.OperationId });
+                command.Parameters.Add(new NpgsqlParameter("expected_version", NpgsqlDbType.Bigint) { Value = request.ExpectedVersion });
+                command.Parameters.Add(new NpgsqlParameter("queue_priority", NpgsqlDbType.Smallint) { Value = ExecutionJobRow.PriorityBand(request.Priority) });
+                return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            },
+            StatementRepeat.SafeToRepeat,
+            cancellationToken).ConfigureAwait(false);
+
+        if (updated <= 0)
+        {
+            return false;
+        }
+
+        Log.JobRequeued(_logger, request.OperationId);
+        _enqueued?.Wake();
+        return true;
     }
 
     public async Task RemoveAsync(

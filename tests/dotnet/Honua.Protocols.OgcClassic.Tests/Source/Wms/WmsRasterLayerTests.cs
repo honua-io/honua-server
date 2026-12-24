@@ -221,7 +221,8 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
     {
         var cogResolver = Substitute.For<ICogTileResolver>();
         cogResolver.GetTileForLayerAsync(
-                CogOnlyRasterStorageLayerId, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), RasterFormat.PNG, Arg.Any<CancellationToken>())
+                Arg.Is<CogLayerTileRequest>(tile => tile.LayerId == CogOnlyRasterStorageLayerId && tile.Format == RasterFormat.PNG),
+                Arg.Any<CancellationToken>())
             .Returns(new CogTileLookup(
                 new RasterResult { Data = cogPng, ContentType = "image/png", Width = 256, Height = 256, Srid = 3857 },
                 EditionGateHit: false));

@@ -148,34 +148,8 @@ public sealed class ImageServerWave7FollowupsTests
     }
 
     private static ImageServerProjectHandler CreateProjectHandler(IRasterStore rasterStore)
-    {
-        var opService = Substitute.For<IGeometryOperationService>();
-        var crsDetection = Substitute.For<ICrsDetectionService>();
-        var crsRegistry = Substitute.For<ICrsRegistry>();
-        var datumCatalog = Substitute.For<IDatumTransformationCatalog>();
-        var projection = new ImageServerCoordinateProjection(
-            new SpatialReferenceResolver(crsDetection, crsRegistry),
-            datumCatalog);
-        return new ImageServerProjectHandler(
-            opService,
-            projection,
-            NullLogger<ImageServerProjectHandler>.Instance,
-            rasterStore);
-    }
+        => ImageServerProjectTestFixtures.CreateProjectHandler(rasterStore);
 
     private static RasterSensorMetadata BuildMinimalRpcMetadata()
-    {
-        return new RasterSensorMetadata
-        {
-            RasterDataId = 1,
-            RpcJson = """
-            {
-                "sampleOffset": 1000, "lineOffset": 800,
-                "longOffset": -120.0, "latOffset": 35.0,
-                "sampScale": 1000, "lineScl": 800,
-                "longScl": 0.05, "latScl": 0.04
-            }
-            """,
-        };
-    }
+        => ImageServerProjectTestFixtures.BuildMinimalRpcMetadata();
 }

@@ -133,6 +133,8 @@ Compose file derives it from `HONUA_HOST`).
 
 ## AWS ECS/Fargate
 
+An installation of 2026.1-rc.2 or earlier cannot be updated in place: install the new release as a new stack. See [Releases that cannot be upgraded](upgrade-and-rollback.md#releases-that-cannot-be-upgraded).
+
 The primary AWS runtime target for 2026.1 is `ARM64` (AWS Graviton) Fargate behind an ALB. The release
 manifest (`platform-manifest.yaml` in honua-release) pins the generic multi-arch web image
 index — not an `*-ecs-aot` tag — which carries both `linux/arm64` and `linux/amd64` native-AOT
@@ -140,7 +142,7 @@ manifests so `ARM64` (primary) and `X86_64` deployments run the same immutable d
 
 - Use the generic web image at the release digest (mirrored to ECR if your account requires it), with the task definition's `runtimePlatform.cpuArchitecture` set to `ARM64` (or `X86_64` where x86_64 is required); container ports 8080 (HTTP) and 8081 (h2c gRPC).
 - Keep the default .NET 11 container GC settings (Server GC with DATAS enabled, no `DOTNET_GC*` overrides required); see [container garbage collection](scaling-and-performance.md#container-garbage-collection-gc) for benchmark findings and optional override knobs.
-- Health checks: ALB target group on `/healthz/ready`; container health on `/healthz/live`.
+- Health checks: ALB target group and container health on `/healthz/live`. ECS replaces a task that fails its target-group check, so `/healthz/ready` there would replace healthy tasks during a database outage. Watch `/healthz/ready` with an external probe instead.
 - Inject secrets via ECS task-definition `secrets` from Secrets Manager or SSM Parameter Store.
 - Configure [the AWS KMS key pair](configuration.md#aws-kms) on every Honua task. Keep both keys in a retained custody stack and grant encrypt/decrypt to the task role for the corresponding key and purpose. Use the same pair for supported Honua Batch workers that share system state.
 - Behind CloudFront to an ALB over HTTP, the ALB overwrites `X-Forwarded-Proto` with `http` for its own hop, so token issuance and other HTTPS-only surfaces refuse requests. Forward the `CloudFront-Forwarded-Proto` header in the origin request policy, set the ALB's `routing.http.xff_header_processing.mode` attribute to `preserve`, and trust forwarded headers only from the VPC. The ALB must be reachable only through CloudFront: use an internal ALB behind a CloudFront VPC origin, or protect a public ALB with both a security group admitting only the `com.amazonaws.global.cloudfront.origin-facing` prefix list and a secret origin header set by your distribution. For the public ALB, forward to the target group only when the listener matches that secret header; the default listener action must return `403`. Keep the header name and value secret, and use HTTPS from CloudFront to the public ALB to protect them in transit. The prefix list admits every CloudFront distribution, so it cannot authenticate your distribution on its own. Follow [AWS's origin access guidance](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/restrict-access-to-load-balancer.html) before trusting these headers:

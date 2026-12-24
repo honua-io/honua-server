@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 
@@ -29,6 +30,15 @@ internal interface IOpsSelfCheckSource
     bool MonitorsSignInFailures => false;
 
     Task<int> ReadActiveSignInLockoutCountAsync(CancellationToken cancellationToken) => Task.FromResult(0);
+
+    bool MonitorsAlertDeliveryHealth => false;
+
+    AlertDeliveryHealthSnapshot? ReadAlertDeliveryHealth() => null;
+
+    bool MonitorsAlertDeliverySinks => false;
+
+    Task<IReadOnlyList<AlertSinkSelfCheckResult>> ReadAlertDeliverySinksAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<AlertSinkSelfCheckResult>>([]);
 }
 
 internal sealed record OpsIdentityProviderHealth(Guid ProviderId, bool IsReachable);
@@ -46,7 +56,29 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     internal const string CollectionRule = "self-check-unavailable";
     internal const string ObjectStorageRule = "object-storage-unreachable";
     internal const string SignInFailuresRule = "repeated-sign-in-failures";
+    internal const string AlertDeliveryDegradedRule = "alert-delivery-degraded";
+    internal const string AlertSinkUnhealthyRule = "alert-sink-unhealthy";
+    private const string SourceIdPrefix = "honua_ops_findings.self-check.";
     private const string AlertSubscriptionComponent = "alert-subscription";
+    private const string SignInProvidersComponent = "sign-in-providers";
+    private const string ReleaseFeedComponent = "public-release-feed";
+    private const string KeyRingComponent = "key-ring";
+    private const string SignInFailuresComponent = "sign-in-failures";
+    private const string ObjectStorageComponent = "object-storage";
+    private const string AlertDeliveryHealthComponent = "alert-delivery-health";
+    private const string AlertDeliverySinksComponent = "alert-delivery-sinks";
+
+    internal static readonly FrozenDictionary<string, string> SourceIdByRule = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [ManagedKeyRule] = SourceIdPrefix + KeyRingComponent,
+        [IdentityProviderRule] = SourceIdPrefix + SignInProvidersComponent,
+        [ReleaseRule] = SourceIdPrefix + ReleaseFeedComponent,
+        [AlertSubscriptionRule] = SourceIdPrefix + AlertSubscriptionComponent,
+        [ObjectStorageRule] = SourceIdPrefix + ObjectStorageComponent,
+        [SignInFailuresRule] = SourceIdPrefix + SignInFailuresComponent,
+        [AlertDeliveryDegradedRule] = SourceIdPrefix + AlertDeliveryHealthComponent,
+        [AlertSinkUnhealthyRule] = SourceIdPrefix + AlertDeliverySinksComponent,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     // ADR-0086 exception: these sampled health observations never authorize requests.
@@ -58,6 +90,8 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private DateTimeOffset? _subscriptionReadAt;
     private DateTimeOffset? _objectStorageReadAt;
     private DateTimeOffset? _signInFailuresReadAt;
+    private DateTimeOffset? _alertDeliveryHealthReadAt;
+    private DateTimeOffset? _alertDeliverySinksReadAt;
     // A failed feed read retries after five minutes, doubling to hourly, instead of leaving its warning up for a day;
     // the cap keeps several replicas inside the feed's unauthenticated hourly quota.
     private TimeSpan _releaseInterval = ReleaseInterval;
@@ -72,6 +106,18 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     private OpsSelfCheckEvaluation _subscriptionSample = new([], []);
     private OpsSelfCheckEvaluation _objectStorageSample = new([], []);
     private OpsSelfCheckEvaluation _signInFailuresSample = new([], []);
+    private OpsSelfCheckEvaluation _alertDeliveryHealthSample = new([], []);
+    private OpsSelfCheckEvaluation _alertDeliverySinksSample = new([], []);
+    private int _lastFailureCount = -1;
+
+    internal int? LastFailureCount
+    {
+        get
+        {
+            var value = Volatile.Read(ref _lastFailureCount);
+            return value < 0 ? null : value;
+        }
+    }
 
     public async Task<IReadOnlyList<OpsFinding>> EvaluateAsync(CancellationToken cancellationToken = default)
         => (await EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false)).Findings;
@@ -92,8 +138,14 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
                 _subscriptionSample,
                 _objectStorageSample,
                 _signInFailuresSample,
+                _alertDeliveryHealthSample,
+                _alertDeliverySinksSample,
             ];
-            return new([.. samples.SelectMany(sample => sample.Findings)], [.. samples.SelectMany(sample => sample.Sources)]);
+            var findings = samples.SelectMany(sample => sample.Findings).ToArray();
+            var failureCount = findings.Count(static finding =>
+                finding.Severity is OpsFindingSeverity.Warning or OpsFindingSeverity.Critical);
+            Volatile.Write(ref _lastFailureCount, failureCount);
+            return new(findings, [.. samples.SelectMany(sample => sample.Sources)]);
         }
         finally
         {
@@ -105,18 +157,18 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     {
         if (_providersReadAt is null || now - _providersReadAt >= TimeSpan.FromMinutes(5))
         {
-            (_providerSample, _) = await CollectAsync(new(ReadProvidersAsync, "sign-in-providers", TimeSpan.FromMinutes(5)), now, cancellationToken).ConfigureAwait(false);
+            (_providerSample, _) = await CollectAsync(new(ReadProvidersAsync, SignInProvidersComponent, TimeSpan.FromMinutes(5)), now, cancellationToken).ConfigureAwait(false);
             _providersReadAt = now;
         }
         if (_releaseReadAt is null || now - _releaseReadAt >= _releaseInterval)
         {
-            (_releaseSample, var succeeded) = await CollectAsync(new(ReadReleaseAsync, "public-release-feed", ReleaseInterval), now, cancellationToken).ConfigureAwait(false);
+            (_releaseSample, var succeeded) = await CollectAsync(new(ReadReleaseAsync, ReleaseFeedComponent, ReleaseInterval), now, cancellationToken).ConfigureAwait(false);
             _releaseReadAt = now;
             _releaseInterval = succeeded ? ReleaseInterval : NextReleaseRetry(_releaseInterval);
         }
         if (source.MonitorsSignInFailures && (_signInFailuresReadAt is null || now - _signInFailuresReadAt >= TimeSpan.FromMinutes(1)))
         {
-            (_signInFailuresSample, _) = await CollectAsync(new(ReadSignInFailuresAsync, "sign-in-failures", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+            (_signInFailuresSample, _) = await CollectAsync(new(ReadSignInFailuresAsync, SignInFailuresComponent, TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
             _signInFailuresReadAt = now;
         }
     }
@@ -125,7 +177,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
     {
         if (source.HasManagedKey && (_keyReadAt is null || now - _keyReadAt >= TimeSpan.FromMinutes(1)))
         {
-            (_keySample, _) = await CollectAsync(new(ReadManagedKeyAsync, "key-ring", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+            (_keySample, _) = await CollectAsync(new(ReadManagedKeyAsync, KeyRingComponent, TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
             _keyReadAt = now;
         }
         if (source.MonitorsAlertSubscription && (_subscriptionReadAt is null || now - _subscriptionReadAt >= TimeSpan.FromMinutes(5)))
@@ -135,8 +187,18 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         }
         if (source.MonitorsObjectStorage && (_objectStorageReadAt is null || now - _objectStorageReadAt >= TimeSpan.FromMinutes(1)))
         {
-            (_objectStorageSample, _) = await CollectAsync(new(ReadObjectStorageAsync, "object-storage", TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+            (_objectStorageSample, _) = await CollectAsync(new(ReadObjectStorageAsync, ObjectStorageComponent, TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
             _objectStorageReadAt = now;
+        }
+        if (source.MonitorsAlertDeliveryHealth && (_alertDeliveryHealthReadAt is null || now - _alertDeliveryHealthReadAt >= TimeSpan.FromMinutes(1)))
+        {
+            (_alertDeliveryHealthSample, _) = await CollectAsync(new(ReadAlertDeliveryHealthAsync, AlertDeliveryHealthComponent, TimeSpan.FromMinutes(1)), now, cancellationToken).ConfigureAwait(false);
+            _alertDeliveryHealthReadAt = now;
+        }
+        if (source.MonitorsAlertDeliverySinks && (_alertDeliverySinksReadAt is null || now - _alertDeliverySinksReadAt >= TimeSpan.FromMinutes(5)))
+        {
+            _alertDeliverySinksSample = await SampleAlertDeliverySinksAsync(now, cancellationToken).ConfigureAwait(false);
+            _alertDeliverySinksReadAt = now;
         }
     }
 
@@ -144,7 +206,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
 
     private async Task<(OpsSelfCheckEvaluation Sample, bool Succeeded)> CollectAsync(CollectionRequest request, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var collection = new OpsFindingsStoreCollection("honua_ops_findings.self-check." + request.Component,
+        var collection = new OpsFindingsStoreCollection(SourceIdPrefix + request.Component,
             EvidencePostureVocabulary.BackendKinds.InProcess, request.Component, clock);
         var result = await collection.ReadAsync(request.Component,
             token => ReadLoggingFailureAsync(request, now, token), cancellationToken).ConfigureAwait(false);
@@ -194,6 +256,86 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
             OpsFindingSeverity.Critical, "Honua cannot access the key-ring wrapping key",
             "Check the managed key service and restore this deployment's access to its retained wrapping key."))];
     }
+
+    private Task<IReadOnlyList<OpsFinding>> ReadAlertDeliveryHealthAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var snapshot = source.ReadAlertDeliveryHealth();
+        if (snapshot is null)
+        {
+            return Task.FromResult<IReadOnlyList<OpsFinding>>([]);
+        }
+
+        var findings = snapshot.Channels
+            .Where(static c => c.Status is AlertDeliverySinkHealthStatus.Degraded or AlertDeliverySinkHealthStatus.Unhealthy)
+            .Select(channel =>
+            {
+                var severity = channel.Status == AlertDeliverySinkHealthStatus.Unhealthy
+                    ? OpsFindingSeverity.Critical
+                    : OpsFindingSeverity.Warning;
+                var channelName = channel.ChannelType.ToString();
+                var lastFailure = channel.LastFailureAt?.ToString("u", System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
+                return CreateFinding(
+                    new(AlertDeliveryDegradedRule, new() { Channel = channelName }, now),
+                    new(
+                        severity,
+                        channel.Status == AlertDeliverySinkHealthStatus.Unhealthy
+                            ? $"Alert delivery on {channelName} is failing persistently"
+                            : $"Alert delivery on {channelName} is degraded",
+                        $"Recent delivery outcomes on {channelName}: {channel.RecentFailureCount} failure(s), {channel.RecentSuccessCount} success(es), {channel.ConsecutiveFailureCount} consecutive failure(s); last failure at {lastFailure}. Check sink configuration and downstream availability."));
+            })
+            .ToArray();
+        return Task.FromResult<IReadOnlyList<OpsFinding>>(findings);
+    }
+
+    // A role that may send but not read the topic or queue fails the probe while deliveries work. Without a delivery that
+    // proves it either way, that sink is unknown: the source is unavailable and an earlier finding on the channel stays.
+    private async Task<OpsSelfCheckEvaluation> SampleAlertDeliverySinksAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        string[] unknownChannels = [];
+        var (sample, succeeded) = await CollectAsync(new(async (time, token) =>
+        {
+            var results = await source.ReadAlertDeliverySinksAsync(token).ConfigureAwait(false);
+            unknownChannels = ChannelsWithoutEvidence(results);
+            return AlertDeliverySinkFindings(results, time);
+        }, AlertDeliverySinksComponent, TimeSpan.FromMinutes(5)), now, cancellationToken).ConfigureAwait(false);
+        if (!succeeded || unknownChannels.Length == 0)
+        {
+            return sample;
+        }
+
+        var earlierFindings = _alertDeliverySinksSample.Findings.Where(finding => unknownChannels.Contains(finding.Subject.Channel));
+        return UnavailableSample([.. sample.Findings, .. earlierFindings], AlertDeliverySinksComponent);
+    }
+
+    private string[] ChannelsWithoutEvidence(IReadOnlyList<AlertSinkSelfCheckResult> results)
+    {
+        var failedChecks = _alertDeliverySinksSample.Findings.ToLookup(static finding => finding.Subject.Channel);
+        var deliveringChannels = (source.ReadAlertDeliveryHealth()?.Channels ?? [])
+            .Where(channel => channel is { LastSuccessAt: not null, ConsecutiveFailureCount: 0 }
+                && failedChecks[channel.ChannelType.ToString()].All(failed => channel.LastSuccessAt > failed.DetectedAt))
+            .Select(static channel => channel.ChannelType)
+            .ToHashSet();
+        return results
+            .Where(result => result.Status == AlertSinkCheckStatus.Unauthorized && !deliveringChannels.Contains(result.ChannelType))
+            .Select(static result => result.ChannelType.ToString())
+            .ToArray();
+    }
+
+    private static OpsFinding[] AlertDeliverySinkFindings(IReadOnlyList<AlertSinkSelfCheckResult> results, DateTimeOffset now)
+        => results
+            .Where(static result => result.Status is not (AlertSinkCheckStatus.Healthy or AlertSinkCheckStatus.Unauthorized))
+            .Select(result => CreateFinding(
+                new(AlertSinkUnhealthyRule, new() { Channel = result.ChannelType.ToString() }, now),
+                new(
+                    OpsFindingSeverity.Critical,
+                    $"Alert sink {result.ChannelType} failed self-check ({result.Status})",
+                    result.Summary)))
+            .ToArray();
+
+    private static OpsSelfCheckEvaluation UnavailableSample(IReadOnlyList<OpsFinding> findings, string component)
+        => new(findings, [EvidencePostureFactory.Unavailable(
+            SourceIdPrefix + component, EvidencePostureVocabulary.BackendKinds.InProcess,
+            component, EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
 
     private async Task<IReadOnlyList<OpsFinding>> ReadObjectStorageAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -255,9 +397,7 @@ internal sealed partial class OpsSelfChecks(TimeProvider clock, IOpsSelfCheckSou
         {
             return sample;
         }
-        return new(_subscriptionSample.Findings, [EvidencePostureFactory.Unavailable(
-            "honua_ops_findings.self-check." + AlertSubscriptionComponent, EvidencePostureVocabulary.BackendKinds.InProcess,
-            AlertSubscriptionComponent, EvidencePostureVocabulary.ReasonCodes.SourceUnavailable)]);
+        return UnavailableSample(_subscriptionSample.Findings, AlertSubscriptionComponent);
     }
 
     private static IReadOnlyList<OpsFinding> AlertSubscriptionFindings(AlertSubscriptionHealth? subscription, DateTimeOffset now)

@@ -40,6 +40,7 @@ internal sealed record MvtTileCacheKeyParts
 internal sealed record MvtTileCachePlanRequest
 {
     public required int StorageLayerId { get; init; }
+    public required string ResourceId { get; init; }
     public required int X { get; init; }
     public required int Y { get; init; }
     public required int Z { get; init; }
@@ -155,21 +156,21 @@ internal static class MvtTileCache
             : baseIdentity;
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<MvtTileCachePlan?> TryPlanAsync(
         HttpContext context,
         MvtTileCachePlanRequest request,
         CancellationToken cancellationToken)
     {
         if (!IsCacheableQuery(request.Query) ||
-            !string.IsNullOrWhiteSpace(LayerDefinitionFilterScope.Current?.PermanentFilter?.Expression) ||
             ResolveCacheServices(context.RequestServices) is not { } services)
         {
             return null;
         }
 
         var snapshot = await services.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(request.StorageLayerId, out var resource) ||
-            !string.IsNullOrWhiteSpace(resource.PermanentFilter?.Expression) ||
+        if (!snapshot.Index.ResourcesById.TryGetValue(request.ResourceId, out var resource) ||
+            LayerReadSecurityTarget.Resolve(snapshot, resource).HasPermanentFilter ||
             !CloudTileCache.CanStoreTilesOf(snapshot, request.StorageLayerId))
         {
             return null;

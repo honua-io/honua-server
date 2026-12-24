@@ -16,11 +16,22 @@ public sealed record BackgroundImportFailure(string? Code, string Message)
         StringComparer.Ordinal,
         ImportFailureCodes.TargetIdsExhausted,
         ImportFailureCodes.SourceUnreadable,
+        ImportFailureCodes.ReplaceNotApplied,
         ImportFailureCodes.PublishedLayerNotRefreshed,
         ImportValidationErrorCodes.DuplicateKey,
         ImportValidationErrorCodes.EmptyDataset,
         ImportValidationErrorCodes.InvalidGeoJson,
-        ImportValidationErrorCodes.TargetSchemaNotOperational);
+        ImportValidationErrorCodes.TargetSchemaNotOperational,
+        ImportValidationErrorCodes.SourceSridRequired,
+        ImportValidationErrorCodes.SourceSridUnsupported,
+        ImportValidationErrorCodes.TargetSridUnsupported,
+        ImportValidationErrorCodes.ProjectionUnsupported,
+        ImportValidationErrorCodes.SourceSridHeterogeneous,
+        ImportValidationErrorCodes.CsvOptionsInvalid,
+        ImportValidationErrorCodes.GeometryTooLarge,
+        ImportValidationErrorCodes.FeatureLimitExceeded,
+        ImportValidationErrorCodes.AllRowsFailed,
+        ImportValidationErrorCodes.SourceFileInvalid);
 
     public static BackgroundImportFailure From(ImportResult result) => result.ErrorCode switch
     {

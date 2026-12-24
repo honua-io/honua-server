@@ -55,15 +55,19 @@ internal static class ProtocolEditGate
 
     private readonly record struct EffectiveBatchCheck(
         EffectiveEdits Effective,
-        IFeatureEditHooks Hooks);
+        IFeatureEditHooks Hooks)
+    {
+        public bool HidesStoredValues { get; init; }
+    }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<PreparedGate> PrepareAsync(
         Target target,
         FeatureEditBatch batch,
         CancellationToken cancellationToken)
     {
-        batch = await PreserveMaskedAttributesAsync(target, batch, cancellationToken).ConfigureAwait(false);
-        batch = EditorTrackingBatch.OmitClientValues(target.Resource, batch);
+        var maskedFields = await ResolveMaskedFieldsAsync(target, cancellationToken).ConfigureAwait(false);
+        batch = EditorTrackingBatch.OmitClientValues(target.Resource, PreserveMaskedAttributes(batch, maskedFields));
         FeatureEditHookRejection[] repeatedUpdates = target.UpdatesAreCumulative ? [] : RepeatedUpdateRejections(batch);
         if (repeatedUpdates.Length > 0)
         {
@@ -93,7 +97,8 @@ internal static class ProtocolEditGate
             effective = new(batch, []);
         }
 
-        return await CheckEffectiveBatchAsync(target, new EffectiveBatchCheck(effective, hooks), cancellationToken).ConfigureAwait(false);
+        var batchCheck = new EffectiveBatchCheck(effective, hooks) { HidesStoredValues = !maskedFields.IsEmpty || target.Resource.HiddenSchemaFieldNames().Count > 0 };
+        return await CheckEffectiveBatchAsync(target, batchCheck, cancellationToken).ConfigureAwait(false);
     }
 
     internal static Task RunAfterAsync(Target target, FeatureEditBatch batch, FeatureEditResult result)
@@ -104,18 +109,20 @@ internal static class ProtocolEditGate
             : Task.CompletedTask;
     }
 
-    private static async Task<FeatureEditBatch> PreserveMaskedAttributesAsync(
-        Target target,
-        FeatureEditBatch batch,
-        CancellationToken cancellationToken)
+    private static async Task<ImmutableArray<string>> ResolveMaskedFieldsAsync(Target target, CancellationToken cancellationToken)
     {
         if (target.Context?.RequestServices?.GetService<IFieldMaskSource>() is not { } maskSource)
         {
-            return batch;
+            return [];
         }
 
         var maskedFields = await maskSource.ResolveAsync(target.Resource, cancellationToken).ConfigureAwait(false);
-        if (maskedFields.IsDefaultOrEmpty)
+        return maskedFields.IsDefault ? [] : maskedFields;
+    }
+
+    private static FeatureEditBatch PreserveMaskedAttributes(FeatureEditBatch batch, ImmutableArray<string> maskedFields)
+    {
+        if (maskedFields.IsEmpty)
         {
             return batch;
         }
@@ -156,12 +163,13 @@ internal static class ProtocolEditGate
         };
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<PreparedGate> CheckEffectiveBatchAsync(
         Target target,
         EffectiveBatchCheck batchCheck,
         CancellationToken cancellationToken)
     {
-        var check = CreateFeatureEditCheck(target, batchCheck.Effective);
+        var check = CreateFeatureEditCheck(target, batchCheck);
         var rules = FeatureEditGate.ApplyAttributeRules(check);
         var principal = ServiceDataEditorAuthorization.ResolveEditPrincipal(target.Context);
         var prepared = await OwnerEditPolicyFieldAccess.PrepareBatchAsync(
@@ -188,10 +196,11 @@ internal static class ProtocolEditGate
         return FinalizeCheckRejections(target, checkedBatch, rejections);
     }
 
-    private static FeatureEditCheck CreateFeatureEditCheck(Target target, EffectiveEdits effective)
-        => new(target.Resource, Scope(target), effective.Batch)
+    private static FeatureEditCheck CreateFeatureEditCheck(Target target, EffectiveBatchCheck batchCheck)
+        => new(target.Resource, Scope(target), batchCheck.Effective.Batch)
         {
-            EffectiveAttributes = row => EffectiveAttributes(row, effective.Rows),
+            EffectiveAttributes = row => EffectiveAttributes(row, batchCheck.Effective.Rows),
+            HidesStoredValues = batchCheck.HidesStoredValues,
             UnsupportedExpressions = target.Context?.RequestServices?.GetService<ILoggerFactory>() is { } logging
                 ? new AttributeRuleWarningSink(logging.CreateLogger("Honua.Features.AttributeRules"))
                 : null,
@@ -226,6 +235,7 @@ internal static class ProtocolEditGate
         return new(checkedBatch, null, safeRejections);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<EffectiveEdits?> ReadEffectiveUpdatesAsync(
         Target target,
         FeatureEditBatch batch,
@@ -285,6 +295,7 @@ internal static class ProtocolEditGate
         return new(batch with { Preconditions = [.. preconditions] }, effective);
     }
 
+    [RequiresPublishedLayerScope]
     private static Task<QueryResult<Feature>> ReadSnapshotsAsync(
         Target target,
         (VersionContext? Version, ImmutableArray<long> Ids) query,

@@ -6,6 +6,7 @@ using System.Text;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -249,6 +250,7 @@ internal static partial class WmsRequestHandlers
         {
             var layerReader = await ResolveLayerReaderAsync(context, layer, featureReader, cancellationToken)
                 .ConfigureAwait(false);
+            using var layerScope = LayerDefinitionFilterScope.Push(layer.Publication);
             return await TemporalExtentHelpers.TryResolveTemporalRangeV2Async(
                 layer.Resource,
                 layer.StorageLayerId,

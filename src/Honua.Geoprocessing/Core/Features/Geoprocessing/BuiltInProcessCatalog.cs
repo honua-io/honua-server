@@ -177,7 +177,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("wkb", "Input Geometry", "Polygon geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
                 Param("geodesic", "Geodesic", "Compute area on the WGS84 ellipsoid when true, for any input CRS. When false, area is planar in the input CRS, except on Web Mercator (EPSG:3857), which is always measured on the ellipsoid.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Area Unit", "Output area unit (square-meters, square-kilometers, hectares, acres, square-feet, square-miles). Defaults to square-meters. Planar area on a geographic CRS is reported in square degrees (input-crs-units-squared).", ProcessParameterValueType.Text, defaultValue: "square-meters"),
+                Param("unit", "Area Unit", "Output area unit (square-meters, square-kilometers, hectares, acres, square-feet, square-miles). Defaults to square-meters. Omit it for planar area on a geographic CRS, which is reported in square degrees (input-crs-units-squared).", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
         },
@@ -192,7 +192,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("wkb", "Input Geometry", "Line geometry as base64-encoded WKB.", ProcessParameterValueType.Wkb, required: true),
                 Param("srid", "Spatial Reference", "SRID of the input geometry.", ProcessParameterValueType.Srid, required: true),
                 Param("geodesic", "Geodesic", "Compute length on the WGS84 ellipsoid when true, for any input CRS. When false, length is planar in the input CRS, except on Web Mercator (EPSG:3857), which is always measured on the ellipsoid.", ProcessParameterValueType.Flag, defaultValue: "false"),
-                Param("unit", "Length Unit", "Output linear unit (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters. Planar length on a geographic CRS is reported in degrees (input-crs-units).", ProcessParameterValueType.Text, defaultValue: "meters"),
+                Param("unit", "Length Unit", "Output linear unit (meters, kilometers, feet, yards, miles, nautical-miles). Defaults to meters. Omit it for planar length on a geographic CRS, which is reported in degrees (input-crs-units).", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.Scalar]
         },
@@ -679,7 +679,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 .. NativeRasterSourceParameters,
                 Param("units", "Units", "Slope units. Allowed values: degrees, percent. Defaults to degrees. Radians are not emitted directly by gdaldem and are rejected at submit time.", ProcessParameterValueType.Text, defaultValue: "degrees",
                     allowedValues: ProcessValueDomains.SurfaceSlopeUnit),
-                Param("zFactor", "Z Factor", "Vertical-to-horizontal scale factor. Must be > 0. Defaults to 1.0.", ProcessParameterValueType.FloatingPoint, defaultValue: "1.0"),
+                Param("zFactor", "Z Factor", "Vertical-to-horizontal scale factor. Must be > 0. When omitted, the scale comes from the raster CRS, so elevations in meters over degrees need no factor.", ProcessParameterValueType.FloatingPoint),
                 ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
@@ -710,7 +710,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 .. NativeRasterSourceParameters,
                 Param("azimuth", "Azimuth", "Illumination azimuth in degrees clockwise from north. Must be between 0 and 360. Defaults to 315.", ProcessParameterValueType.FloatingPoint, defaultValue: "315"),
                 Param("altitude", "Altitude", "Illumination altitude above the horizon in degrees. Must be between 0 and 90. Defaults to 45.", ProcessParameterValueType.FloatingPoint, defaultValue: "45"),
-                Param("zFactor", "Z Factor", "Vertical-to-horizontal scale factor. Must be > 0. Defaults to 1.0.", ProcessParameterValueType.FloatingPoint, defaultValue: "1.0"),
+                Param("zFactor", "Z Factor", "Vertical-to-horizontal scale factor. Must be > 0. When omitted, the scale comes from the raster CRS, so elevations in meters over degrees need no factor.", ProcessParameterValueType.FloatingPoint),
                 ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
@@ -1487,7 +1487,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "transform.reproject",
             Title = "Reproject Features",
-            Description = "Reprojects every feature's geometry between SRIDs on the managed, GDAL-free path (identity, Web Mercator aliases, and WGS 84 (4326) ↔ Web Mercator), reusing the same in-memory CoordinateTransformer as geometry.project. Datum-shift pairs requiring ST_Transform are deferred to the native worker profile and rejected. Attributes are carried through.",
+            Description = "Reprojects every feature's geometry between SRIDs. Identity, Web Mercator aliases, and WGS 84 (4326) ↔ Web Mercator run on the managed, GDAL-free path. Every other pair runs in the native GDAL worker and is refused at submission when the deployment has none. Attributes are carried through.",
             Category = "transform",
             Parameters =
             [
@@ -1522,12 +1522,13 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "source.csv",
             Title = "CSV Source",
-            Description = "Parses an inline CSV document into a FeatureCollection, deriving geometry from a WKT column (wkt/geom/geometry/shape/...) or a longitude/latitude column pair (lon/lng/x and lat/y). Managed parser — no native dependency.",
+            Description = "Parses an inline RFC-4180 CSV document (including quoted multi-line fields) into a FeatureCollection, deriving geometry from a WKT/EWKT column (wkt/geom/geometry/shape/...) or a longitude/latitude column pair (lon/lng/x and lat/y). Emits a warning for malformed WKT rows. Managed parser — no native dependency.",
             Category = "source",
             Parameters =
             [
                 Param("inline", "Inline CSV", "CSV document supplied directly, including a header row.", ProcessParameterValueType.Text, required: true),
-                Param("delimiter", "Delimiter", "Single-character field delimiter override. Defaults to comma.", ProcessParameterValueType.Text, defaultValue: ","),
+                Param("delimiter", "Delimiter", "Single-character field delimiter override (including tab). Defaults to comma.", ProcessParameterValueType.Text, defaultValue: ","),
+                Param("srid", "Source SRID", "Optional positive SRID applied to WKT geometries without an EWKT SRID prefix and to coordinate columns (defaults to 4326 for longitude/latitude).", ProcessParameterValueType.Srid),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -1580,6 +1581,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("outFields", "Output Fields", "Optional comma-separated output field allow-list. Defaults to all (*).", ProcessParameterValueType.Text),
                 Param("outSrid", "Output SRID", "Optional output spatial reference (outSR).", ProcessParameterValueType.Srid),
                 Param("pageSize", "Page Size", "Records per page (resultRecordCount). Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
+                Param("maxPages", "Max Pages", "Maximum pages to read before failing as truncated. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
                 Param("token", "ArcGIS Token", "Inline ArcGIS token for immediate use. Prefer tokenSecretReference.", ProcessParameterValueType.Text),
                 Param("tokenSecretReference", "Token Secret Reference", "Secret reference that resolves to an ArcGIS token at execution time.", ProcessParameterValueType.Text),
                 Param("username", "Username", "HTTP Basic username for secured ArcGIS endpoints.", ProcessParameterValueType.Text),
@@ -1602,6 +1604,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("where", "CQL2 Filter", "Optional CQL2-text filter expression.", ProcessParameterValueType.Text),
                 Param("bbox", "Bounding Box", "Optional 'minX,minY,maxX,maxY' bbox filter.", ProcessParameterValueType.Text),
                 Param("pageSize", "Page Size", "Features per page (limit). Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
+                Param("maxPages", "Max Pages", "Maximum pages to read before failing as truncated. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
                 Param("username", "Username", "Optional HTTP Basic username.", ProcessParameterValueType.Text),
                 Param("passwordSecretReference", "Password Secret Reference", "Secret reference that resolves to the HTTP Basic password.", ProcessParameterValueType.Text),
                 Param("since", "Since Watermark", "Optional incremental-extract watermark (ISO-8601 instant), mapped to a datetime open interval.", ProcessParameterValueType.Text),
@@ -1621,6 +1624,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("where", "CQL Filter", "Optional CQL/ECQL predicate sent as CQL_FILTER. Requires an upstream WFS supporting that extension.", ProcessParameterValueType.Text),
                 Param("bbox", "Bounding Box", "Optional 'minX,minY,maxX,maxY' bbox filter.", ProcessParameterValueType.Text),
                 Param("pageSize", "Page Size", "Features per page (count). Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
+                Param("maxPages", "Max Pages", "Maximum pages to read before failing as truncated. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
                 Param("username", "Username", "Optional HTTP Basic username.", ProcessParameterValueType.Text),
                 Param("passwordSecretReference", "Password Secret Reference", "Secret reference that resolves to the HTTP Basic password.", ProcessParameterValueType.Text),
             ],
@@ -1710,7 +1714,10 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("schema", "Schema", "Destination schema. Defaults to public. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "public"),
                 Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to geom. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "geom"),
                 Param("batchSize", "Batch Size", "Insert batch size. Defaults to 1000.", ProcessParameterValueType.WholeNumber, defaultValue: "1000"),
-                Param("batchId", "Batch Id", "Run batch id tagged on every row. Defaults to the operation id.", ProcessParameterValueType.Text),
+                Param("batchId", "Batch Id", "Run batch id tagged on every row and recorded atomically in a transaction receipt so retries do not duplicate committed rows. A batch id that is already loaded writes nothing: the result carries replayed=true and a warning. Defaults to the operation id.", ProcessParameterValueType.Text),
+                Param("idempotencyColumn", "Idempotency Column", "Optional destination column storing per-row idempotency keys (must be supplied with idempotencyConstraint and idempotencyKey).", ProcessParameterValueType.Text),
+                Param("idempotencyConstraint", "Idempotency Constraint", "Optional unique constraint name on idempotencyColumn used for conflict-safe inserts.", ProcessParameterValueType.Text),
+                Param("idempotencyKey", "Idempotency Key", "Optional logical write key prefix combined with each feature index when idempotencyColumn is supplied.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },
@@ -1718,7 +1725,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         {
             ProcessId = "sink.honua-layer",
             Title = "Honua Catalog Layer Sink",
-            Description = "Loads the input FeatureCollection into a table in the Honua catalog database. Fields are written by name to the destination's typed columns; a field with no matching column, or a value that does not fit its column type, fails the load naming the field. A table with an attributes JSONB column keeps every field there instead. Geometry is transformed from the SRID the features carry into the destination's SRID. A missing table is created with one typed column per field and a generated id key (honua_id when the features carry their own id) and is not published: publish it as a layer to serve it. Supports append/replace/upsert load modes; a repeated batchId does not load twice. Requires a configured catalog database — fails closed in lean, database-free deployments. Managed Npgsql + WKB — no GDAL.",
+            Description = "Loads the input FeatureCollection into a table in the Honua catalog database. Fields are written by name to the destination's typed columns; a field with no matching column, or a value that does not fit its column type, fails the load naming the field. A table with an attributes JSONB column keeps every field there instead. Geometry is transformed from the SRID the features carry into the destination's SRID. A missing table is created with one typed column per field and a generated id key (honua_id when the features carry their own id) and is not published: publish it as a layer to serve it. Supports append/replace/upsert load modes. An upsert updates each row whose key fields match in place, keeping its id and every column the feature does not carry, and inserts features that match no row. A repeated batchId does not load twice. Requires a configured catalog database — fails closed in lean, database-free deployments. Managed Npgsql + WKB — no GDAL.",
             Category = "sink",
             ExecutionTier = ProcessExecutionTier.Mutating,
             Parameters =
@@ -1727,10 +1734,10 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("layer", "Layer Name", "Destination table name in the catalog database, usually the table behind an existing layer. Created if missing. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, required: true),
                 Param("targetSrid", "Target SRID", "SRID of the destination geometry; features are transformed into it. Defaults to the destination's SRID; required when the table is created.", ProcessParameterValueType.Srid),
                 Param("loadMode", "Load Mode", "How incoming rows reconcile with existing rows: append, replace, or upsert. Defaults to append.", ProcessParameterValueType.Text, defaultValue: "append"),
-                Param("keyFields", "Key Fields", "Comma-separated attribute names identifying a row for upsert. Required when loadMode is upsert.", ProcessParameterValueType.Text),
+                Param("keyFields", "Key Fields", "Comma-separated attribute names identifying a row for upsert. Required when loadMode is upsert, where each key may appear on only one input feature.", ProcessParameterValueType.Text),
                 Param("schema", "Schema", "Destination schema. Defaults to public. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text, defaultValue: "public"),
                 Param("geometryColumn", "Geometry Column", "Destination geometry column. Defaults to the destination's only geometry column, or geom for a new table. Must match ^[A-Za-z_][A-Za-z0-9_]*$.", ProcessParameterValueType.Text),
-                Param("batchId", "Batch Id", "Identifies this load so a retried load is not applied twice. Defaults to the operation id.", ProcessParameterValueType.Text),
+                Param("batchId", "Batch Id", "Identifies this load so a retried load is not applied twice. A batch id that is already loaded writes nothing: the result carries replayed=true and a warning. Defaults to the operation id.", ProcessParameterValueType.Text),
             ],
             OutputArtifactKinds = [ArtifactKind.FeatureLayer]
         },

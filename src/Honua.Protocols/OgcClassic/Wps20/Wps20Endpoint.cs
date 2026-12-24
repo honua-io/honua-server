@@ -15,6 +15,7 @@ using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Models;
 using Honua.ServiceDefaults;
 
 namespace Honua.Protocols.Ogc.Classic.Wps20;
@@ -425,7 +426,7 @@ internal static partial class Wps20Endpoint
         }
         if (string.Equals(responseForm, "raw", StringComparison.OrdinalIgnoreCase))
         {
-            return Results.Content(value.Value, value.MimeType ?? "text/plain", Encoding.UTF8);
+            return Wps20ConformanceEcho.CreateSafeContentResult(context, value);
         }
         return EchoResult(context, echo, value, outputId, transmission, null);
     }
@@ -595,7 +596,8 @@ internal static partial class Wps20Endpoint
         {
             var token = echo.Store(value, outputId, "value", "raw");
             var href = X(echo.BuildPublicUrl(context, $"/wps/conformance/results/{token}"));
-            body = $"<wps:Reference xmlns:xlink=\"http://www.w3.org/1999/xlink\" mimeType=\"{X(value.MimeType ?? "text/plain")}\" xlink:href=\"{href}\"/>";
+            var safeMimeType = Wps20ConformanceEcho.ResolveSafeResponseMediaType(value.MimeType);
+            body = $"<wps:Reference xmlns:xlink=\"http://www.w3.org/1999/xlink\" mimeType=\"{X(safeMimeType)}\" xlink:href=\"{href}\"/>";
         }
         else if (value.Kind == EchoValueKind.ComplexText)
         {
@@ -609,17 +611,18 @@ internal static partial class Wps20Endpoint
         {
             body = $"<wps:Data mimeType=\"{X(value.MimeType ?? "text/plain")}\"><wps:LiteralValue>{X(value.Value)}</wps:LiteralValue></wps:Data>";
         }
+        Wps20ConformanceEcho.MarkAsDownload(context);
         var jobAttribute = jobId is null ? string.Empty : $" jobID=\"{X(jobId)}\"";
         return Xml($"<?xml version=\"1.0\" encoding=\"UTF-8\"?><wps:Result xmlns:wps=\"{WpsNamespace}\" xmlns:ows=\"{OwsNamespace}\"{jobAttribute}><wps:Output><ows:Identifier>{X(outputId)}</ows:Identifier>{body}</wps:Output></wps:Result>");
     }
 
-    private static IResult GetConformanceResultReference(string token, Wps20ConformanceEcho echo)
+    private static IResult GetConformanceResultReference(HttpContext context, string token, Wps20ConformanceEcho echo)
     {
         if (!echo.Enabled || !echo.TryGet(token, out var stored))
         {
             return Results.NotFound();
         }
-        return Results.Content(stored.Value.Value, stored.Value.MimeType ?? "text/plain", Encoding.UTF8);
+        return Wps20ConformanceEcho.CreateSafeContentResult(context, stored.Value);
     }
 
     private static IResult StatusInfo(ExecutionJobRecord job, int statusCode = StatusCodes.Status200OK)
@@ -986,13 +989,14 @@ internal static partial class Wps20Endpoint
         string? locator = null,
         int statusCode = StatusCodes.Status400BadRequest,
         IReadOnlyList<string>? additionalTexts = null)
-    {
-        var locatorAttribute = locator is null ? string.Empty : $" locator=\"{X(locator)}\"";
-        var extraTexts = additionalTexts is { Count: > 0 }
-            ? string.Concat(additionalTexts.Select(text => $"<ows:ExceptionText>{X(text)}</ows:ExceptionText>"))
-            : string.Empty;
-        return Xml($"<?xml version=\"1.0\" encoding=\"UTF-8\"?><ows:ExceptionReport xmlns:ows=\"{OwsNamespace}\" version=\"{Version}\"><ows:Exception exceptionCode=\"{X(code)}\"{locatorAttribute}><ows:ExceptionText>{X(message)}</ows:ExceptionText>{extraTexts}</ows:Exception></ows:ExceptionReport>", statusCode);
-    }
+        => OwsExceptionReport.CreateXmlResult(
+            OwsExceptionEnvelope.Ows20,
+            new OwsExceptionPayload(code, message)
+            {
+                Locator = locator,
+                AdditionalTexts = additionalTexts
+            },
+            statusCode);
 
     private static List<string>? BuildCapabilityUnavailableTexts(
         GeoprocessingStoreUnavailableException exception)

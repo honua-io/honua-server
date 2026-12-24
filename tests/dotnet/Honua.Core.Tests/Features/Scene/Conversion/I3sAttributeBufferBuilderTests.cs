@@ -79,7 +79,7 @@ public sealed class I3sAttributeBufferBuilderTests
     {
         var features = ThreeFeaturesWithAttributes();
 
-        var bytes = I3sAttributeBufferBuilder.Build(features, I3sAttributeSchemaBuilder.BuildObjectIdField());
+        var bytes = I3sAttributeBufferBuilder.Build(features, ObjectIdField());
 
         bytes.Should().NotBeNull();
         var span = bytes!.AsSpan();
@@ -166,7 +166,7 @@ public sealed class I3sAttributeBufferBuilderTests
             FeatureWith((long)largeId, new Dictionary<string, object?>()),
         };
 
-        var act = () => I3sAttributeBufferBuilder.Build(features, I3sAttributeSchemaBuilder.BuildObjectIdField());
+        var act = () => I3sAttributeBufferBuilder.Build(features, ObjectIdField());
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*Oid32*");
@@ -175,19 +175,24 @@ public sealed class I3sAttributeBufferBuilderTests
     [UnitTest]
     public void Build_FromGeometry_ObjectIdExceedsInt32Max_Throws()
     {
-        // Transcode a feature whose ID encodes into the geometry buffer, then
-        // attempt to read it back as an Oid32 attribute file.
-        const long largeId = (long)int.MaxValue + 1;
+        // Transcode a valid feature, then patch its persisted UInt64 ID slot to exceed
+        // Int32.MaxValue so ReadFeatureIds exercises its Oid32 guard independently of Transcode.
+        const ulong largeId = (ulong)int.MaxValue + 1;
         var features = new[]
         {
             new SceneFeature
             {
-                Id = largeId,
-                Geometry = Square(largeId, -122.42, 37.77).Geometry,
+                Id = 1,
+                Geometry = Square(1, -122.42, 37.77).Geometry,
                 Attributes = new Dictionary<string, object?>(),
             },
         };
         var geometry = I3sGeometryTranscoder.Transcode(features);
+        var featureIdOffset = I3sGeometryTranscoder.HeaderBytes
+            + (geometry.VertexCount * I3sGeometryTranscoder.VertexStrideBytes);
+        BinaryPrimitives.WriteUInt64LittleEndian(
+            geometry.Buffer.AsSpan(featureIdOffset, I3sGeometryTranscoder.FeatureIdBytes),
+            largeId);
 
         var act = () => I3sAttributeBufferBuilder.Build(geometry, ObjectIdField());
 

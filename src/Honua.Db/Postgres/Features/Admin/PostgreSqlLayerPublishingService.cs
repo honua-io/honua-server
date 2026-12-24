@@ -56,6 +56,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     private const string ManagedSourceIdField = "honua_source_id";
     private readonly Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider? _managedConnectionProvider = featureStoreConnections;
 
+    internal IEnumerable<ILayerServingRule> ServingRules { get; init; } = [];
+
     private readonly ITableDiscoveryService _tableDiscoveryService = tableDiscoveryService;
     private readonly PostgresSchemaConfiguration _schemaConfiguration = schemaConfiguration ?? new(
         metadataSchema ?? PostgresSchemaConfiguration.DefaultMetadataSchema,
@@ -1079,6 +1081,14 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             .ConfigureAwait(false);
         var connection = databases.Catalog;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (!await ServiceExistsAsync(connection, transaction, normalizedService, cancellationToken)
+                .ConfigureAwait(false))
+        {
+            throw new LayerPublishingException(
+                LayerPublishingErrorKind.NotFound,
+                $"Service '{normalizedService}' was not found.");
+        }
+
         var layerIds = await ListServiceLayerIdsAsync(
                 connection,
                 transaction,
@@ -1223,6 +1233,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         public string? SourceColumn { get; init; }
 
         public string? SourceTitle { get; init; }
+
+        public int? Precision { get; init; }
+
+        public int? Scale { get; init; }
+
+        public string? SqlType { get; init; }
 
         public bool Publishes(string requestedColumn)
             => Name.Equals(requestedColumn, StringComparison.OrdinalIgnoreCase)

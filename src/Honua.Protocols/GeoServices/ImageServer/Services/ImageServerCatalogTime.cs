@@ -18,7 +18,8 @@ internal static class ImageServerCatalogTime
         ArgumentNullException.ThrowIfNull(rasters);
 
         var schema = ImageServerCatalogFields.Schema(maskedFields);
-        var hasAcquisitionDates = rasters.Any(static raster => raster.AcquisitionDate.HasValue);
+        var hasAcquisitionDates = !ImageServerCatalogSecurity.IsMasked(maskedFields, "AcquisitionDate")
+            && rasters.Any(static raster => raster.AcquisitionDate.HasValue);
         var extent = hasAcquisitionDates ? ImageServerMosaicHelpers.CreateTimeExtent(rasters) : null;
         var start = ResolveField(schema, hints.StartTimeField, dateOnly: true)
             ?? (extent is null ? null : ResolveField(schema, "AcquisitionDate", dateOnly: true));

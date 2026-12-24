@@ -64,11 +64,12 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
             invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             await service.DidNotReceive().ImportFeaturesAsync(Arg.Any<OgcWfsImportRequest>(), Arg.Any<CancellationToken>());
 
-            using var response = await fixture.Client.PostAsJsonAsync("/api/v1/admin/import/ogc-wfs/start", new { ServiceUrl = "https://example.com/wfs", ApplyMode = true, OverwriteExisting = true, TargetSchema = "honua_data" });
+            using var response = await fixture.Client.PostAsJsonAsync("/api/v1/admin/import/ogc-wfs/start", new { ServiceUrl = "https://example.com/wfs", ApplyMode = true, OverwriteExisting = true, MovedFromServiceUrl = "https://old.example/wfs", TargetSchema = "honua_data" });
             var payload = await response.Content.ReadAsStringAsync();
             response.StatusCode.Should().Be(HttpStatusCode.Conflict, payload);
             payload.Should().Contain(ImportTableOwnershipException.Code).And.Contain("honua_data.roads");
-            await service.Received(1).ImportFeaturesAsync(Arg.Any<OgcWfsImportRequest>(), Arg.Any<CancellationToken>());
+            await service.Received(1).ImportFeaturesAsync(
+                Arg.Is<OgcWfsImportRequest>(request => request.MovedFromServiceUrl == "https://old.example/wfs"), Arg.Any<CancellationToken>());
         }
         finally
         {
@@ -108,7 +109,28 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
-    public async Task Import_PartialImportWithTargetConflict_ReturnsConflict()
+    public Task Start_WithRelativeMovedFromServiceUrl_ReturnsBadRequest()
+        => AssertMoveRefusedAsync(new { ServiceUrl = "https://example.com/wfs", MovedFromServiceUrl = "old-address", OverwriteExisting = true, DryRun = true });
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    public Task Start_WithMovedFromServiceUrlButNoOverwrite_ReturnsBadRequest()
+        => AssertMoveRefusedAsync(
+            new { ServiceUrl = "https://example.com/wfs", MovedFromServiceUrl = "https://old.example/wfs", OverwriteExisting = false, DryRun = true });
+
+    private async Task AssertMoveRefusedAsync(object request)
+    {
+        using var response = await _client.PostAsJsonAsync("/api/v1/admin/import/ogc-wfs/start", request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("movedFromServiceUrl");
+    }
+
+    [IntegrationTheory]
+    [InlineData(ImportTableOwnershipException.Code)]
+    [InlineData(WfsTargetTableTakenException.Code)]
+    [Endpoint("POST /api/v1/admin/import/ogc-wfs/start")]
+    public async Task Import_PartialImportWithTargetConflict_ReturnsConflict(string errorCode)
     {
         var service = Substitute.For<IOgcWfsImportService>();
         service.ImportFeaturesAsync(Arg.Any<OgcWfsImportRequest>(), Arg.Any<CancellationToken>())
@@ -118,7 +140,7 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
                 Planned = 2,
                 Imported = 1,
                 Skipped = 1,
-                ErrorCode = ImportTableOwnershipException.Code,
+                ErrorCode = errorCode,
             }));
         await using var fixture = new WebAppFixture().ReplaceService<IOgcWfsImportService>(service);
         await fixture.InitializeAsync();
@@ -129,7 +151,7 @@ public sealed class OgcWfsImportEndpointTests : IAsyncLifetime
         var payload = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict, payload);
-        payload.Should().Contain(ImportTableOwnershipException.Code);
+        payload.Should().Contain(errorCode);
     }
 
     private sealed record WfsResultSpec

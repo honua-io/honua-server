@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
+[RequiresPublishedLayerScope]
 public interface IFeatureReader
 {
     Task<Feature?> GetAsync(int layerId, long featureId, CancellationToken cancellationToken = default);

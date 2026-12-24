@@ -393,23 +393,32 @@ internal sealed partial class WorkflowPackageService(
     // A package keeps one armed schedule, so a republished workflow fires once per occurrence. The new
     // publication is already armed. Only publications created before it are disabled, so two concurrent
     // publishes cannot disable each other; a failure here leaves the earlier one running and is logged.
-    private async Task SupersedeEarlierSchedulesAsync(WorkflowPublication current, CancellationToken cancellationToken)
+    private Task SupersedeEarlierSchedulesAsync(WorkflowPublication current, CancellationToken cancellationToken)
+        => SupersedeSchedulesAsync(
+            current,
+            publication => IsCreatedBefore(publication, current),
+            cancellationToken);
+
+    private async Task SupersedeSchedulesAsync(
+        WorkflowPublication current,
+        Func<WorkflowPublication, bool> shouldSupersede,
+        CancellationToken cancellationToken)
     {
         var publications = await store.ListPublicationsAsync(current.PackageId, cancellationToken).ConfigureAwait(false);
-        foreach (var earlier in publications.Where(publication =>
+        foreach (var other in publications.Where(publication =>
                      publication.Target == WorkflowPublicationTarget.Schedule
                      && publication.Status == WorkflowPublicationStatus.Active
-                     && IsCreatedBefore(publication, current)))
+                     && shouldSupersede(publication)))
         {
             try
             {
-                await SetHeldPublicationStatusAsync(earlier, WorkflowPublicationStatus.Disabled, cancellationToken)
+                await SetHeldPublicationStatusAsync(other, WorkflowPublicationStatus.Disabled, cancellationToken)
                     .ConfigureAwait(false);
-                WorkflowPackageLog.SchedulePublicationSuperseded(logger, earlier.PublicationId, current.PublicationId);
+                WorkflowPackageLog.SchedulePublicationSuperseded(logger, other.PublicationId, current.PublicationId);
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
             {
-                WorkflowPackageLog.SchedulePublicationSupersedeFailed(logger, earlier.PublicationId, current.PublicationId, ex);
+                WorkflowPackageLog.SchedulePublicationSupersedeFailed(logger, other.PublicationId, current.PublicationId, ex);
             }
         }
     }
@@ -490,7 +499,21 @@ internal sealed partial class WorkflowPackageService(
         CancellationToken cancellationToken)
         => ChangePublicationAsync(
             publicationId,
-            (existing, workToken) => SetHeldPublicationStatusAsync(existing, status, workToken),
+            async (existing, workToken) =>
+            {
+                var updated = await SetHeldPublicationStatusAsync(existing, status, workToken).ConfigureAwait(false);
+                if (existing.Target == WorkflowPublicationTarget.Schedule
+                    && status == WorkflowPublicationStatus.Active
+                    && updated?.Status == WorkflowPublicationStatus.Active)
+                {
+                    await SupersedeSchedulesAsync(
+                        updated,
+                        publication => !string.Equals(publication.PublicationId, updated.PublicationId, StringComparison.Ordinal),
+                        workToken).ConfigureAwait(false);
+                }
+
+                return updated;
+            },
             cancellationToken);
 
     private async Task<WorkflowPublication?> SetHeldPublicationStatusAsync(

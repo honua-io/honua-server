@@ -1,7 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Queries.Filters;
 using Npgsql;
 
@@ -12,6 +15,8 @@ internal sealed record LayerSinkColumn(string Name, string TypeName)
     public bool AssignedByDestination { get; init; }
 
     public bool ImportBookkeeping { get; init; }
+
+    public string? ForceDimensionFunction { get; init; }
 
     public bool IsGeometry => TypeName == "geometry";
 
@@ -51,13 +56,14 @@ internal sealed class LayerSinkTable
     public LayerSinkColumn? FindField(string name) => FieldColumns.FirstOrDefault(column => column.Name == name);
 }
 
-internal static class LayerSinkTableReader
+internal static partial class LayerSinkTableReader
 {
-    private const string ColumnsSql = """
+    private const string ColumnsSql = $"""
         SELECT a.attname, t.typname,
                (a.attidentity <> '' OR a.attgenerated <> ''
                 OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false)) AS assigned,
-               COALESCE(col_description(a.attrelid, a.attnum) = 'honua:import-bookkeeping:v1', false) AS bookkeeping
+               COALESCE(col_description(a.attrelid, a.attnum) = 'honua:import-bookkeeping:v1', false) AS bookkeeping,
+               {GeometryColumnDimension.ForceFunctionSql} AS force_dimension
         FROM pg_attribute a
         JOIN pg_type t ON t.oid = a.atttypid
         LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -69,6 +75,13 @@ internal static class LayerSinkTableReader
     private const string SridSql = """
         SELECT srid FROM geometry_columns
         WHERE f_table_schema = @schema AND f_table_name = @table AND f_geometry_column = @column
+        """;
+
+    private const string CheckConstraintsSql = """
+        SELECT pg_get_constraintdef(c.oid)
+        FROM pg_constraint c
+        WHERE c.conrelid = to_regclass(format('%I.%I', @schema, @table))
+          AND c.contype = 'c'
         """;
 
     public static async Task<LayerSinkTable?> ReadAsync(
@@ -107,6 +120,7 @@ internal static class LayerSinkTableReader
             {
                 AssignedByDestination = reader.GetBoolean(2),
                 ImportBookkeeping = reader.GetBoolean(3),
+                ForceDimensionFunction = await reader.IsDBNullAsync(4, cancellationToken).ConfigureAwait(false) ? null : reader.GetString(4),
             });
         }
 
@@ -138,8 +152,35 @@ internal static class LayerSinkTableReader
         command.Parameters.AddWithValue("table", geometry.Table);
         command.Parameters.AddWithValue("column", geometry.GeometryColumn!);
         var srid = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return srid is int value ? value : 0;
+        return srid is int value && value > 0
+            ? value
+            : await ReadCheckConstraintSridAsync(transaction, geometry, cancellationToken).ConfigureAwait(false);
     }
+
+    private static async Task<int> ReadCheckConstraintSridAsync(
+        NpgsqlTransaction transaction, HonuaLayerSinkRequest geometry, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(CheckConstraintsSql, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("schema", geometry.Schema);
+        command.Parameters.AddWithValue("table", geometry.Table);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var match = SridCheckConstraintRegex().Match(reader.GetString(0));
+            if (match.Success
+                && string.Equals(match.Groups["col"].Value, geometry.GeometryColumn, StringComparison.Ordinal)
+                && int.TryParse(match.Groups["srid"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                && parsed > 0)
+            {
+                return parsed;
+            }
+        }
+
+        return 0;
+    }
+
+    [GeneratedRegex(@"st_srid\s*\(\s*""?(?<col>[^""\s\)]+)""?\s*\)\s*=\s*(?<srid>\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex SridCheckConstraintRegex();
 
     private static int ResolveSrid(int declaredSrid, int? targetSrid)
     {

@@ -638,7 +638,7 @@ internal abstract partial class LayerSourcedFeatureExecutor : IProcessExecutor
             }
             catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or FormatException)
             {
-                geometry = null;
+                throw new TransformInputException("layer feature contains invalid GeoJSON geometry.", ex);
             }
         }
 

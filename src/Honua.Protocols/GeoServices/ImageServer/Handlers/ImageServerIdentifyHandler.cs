@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
@@ -183,7 +184,12 @@ internal sealed class ImageServerIdentifyHandler
                 selectedRasters = selectedRasters.Where(raster => lockedIds.Contains(raster.Id)).ToArray();
             }
 
-            var cogPoint = new ImageServerCogIdentifyRequest(new(snapshot, resolved.Publication, []), x.Value, y.Value) { Srid = srid, HasRenderingRule = rendering is not null };
+            var cogPoint = new ImageServerCogIdentifyRequest(new(snapshot, resolved.Publication, []), x.Value, y.Value)
+            {
+                Srid = srid,
+                HasRenderingRule = rendering is not null,
+                LockRasterIds = mosaicRule.RestrictedRasterIds,
+            };
             var cog = selectedRasters.Length == 0 ? await ImageServerCogIdentify.TryReadAsync(context, cogPoint, cancellationToken).ConfigureAwait(false) : null;
             if (cog?.Refusal is { } cogRefusal)
             {
@@ -270,10 +276,13 @@ internal sealed class ImageServerIdentifyHandler
             // raster: the store reports the id the same union kept, and a NoData neighbor stays
             // at visibility 0.
             var winner = WinningCatalogRaster(selectedRasters, pixelResult.ContributingRasterIds);
+            var objectIdMasked = ImageServerCatalogSecurity.IsMasked(maskedFields, "OBJECTID");
             var nameMasked = ImageServerCatalogSecurity.IsMasked(maskedFields, "Name");
             var response = new IdentifyResponse
             {
-                ObjectId = winner?.Id ?? (selectedRasters.Length == 1 ? selectedRasters[0].Id : null),
+                ObjectId = objectIdMasked
+                    ? null
+                    : winner?.Id ?? (selectedRasters.Length == 1 ? selectedRasters[0].Id : null),
                 Name = nameMasked
                     ? null
                     : winner?.Name
@@ -304,6 +313,10 @@ internal sealed class ImageServerIdentifyHandler
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a

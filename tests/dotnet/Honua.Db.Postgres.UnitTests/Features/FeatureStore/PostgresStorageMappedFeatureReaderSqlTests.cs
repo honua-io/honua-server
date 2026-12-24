@@ -539,7 +539,8 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
         var reader = new PostgresStorageMappedFeatureReader(
             Substitute.For<IAdoNetDatabaseConnectionProvider>(),
             new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
-            resource, mapping, connection: null, connectionEncryptionService: null);
+            resource, mapping, connection: null, connectionEncryptionService: null,
+            readSecurity: new(null, null, null, null));
         return BuildFeatureSelect(reader, query);
     }
 
@@ -876,6 +877,5 @@ public sealed partial class PostgresStorageMappedFeatureReaderSqlTests
                 StorageSrid: storageSrid),
             connection: null,
             connectionEncryptionService: null,
-            rlsFilterSource: rlsSource,
-            fieldMaskSource: fieldMaskSource);
+            readSecurity: new(null, null, rlsSource, fieldMaskSource));
 }

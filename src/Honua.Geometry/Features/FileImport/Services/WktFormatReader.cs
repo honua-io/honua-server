@@ -42,41 +42,137 @@ internal static class WktFormatReader
         using var reader = new StreamReader(stream, leaveOpen: true);
         var lineReader = new BoundedTextLineReader(reader, effectiveLimit);
 
-        var buffer = new StringBuilder();
-        long accumulatedBytes = 0;
-        var depth = 0;
+        var accumulator = new WktRecordAccumulator();
 
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var remainingBytes = effectiveLimit - accumulatedBytes - (buffer.Length > 0 ? 1L : 0L);
-            var line = await ReadNextLineOrThrowAsync(lineReader, remainingBytes, cancellationToken).ConfigureAwait(false);
+            var line = await ReadNextLineOrThrowAsync(lineReader, accumulator.RemainingBytes(effectiveLimit), cancellationToken)
+                .ConfigureAwait(false);
             if (line == null)
             {
                 break;
             }
 
-            if (buffer.Length == 0 && string.IsNullOrWhiteSpace(line))
-                continue;
-
-            accumulatedBytes += AppendRecordLine(buffer, line);
-            depth += ParenDelta(line);
-
-            if (depth <= 0)
+            if (!accumulator.TryAppend(line))
             {
-                var feature = BuildFeature(buffer, wktReader, wkbReader, options.Diagnostics);
-                buffer.Clear();
-                accumulatedBytes = 0;
-                depth = 0;
+                continue;
+            }
+
+            if (accumulator.ShouldFlush())
+            {
+                var feature = accumulator.Flush(wktReader, wkbReader, options.Diagnostics);
                 if (feature != null)
+                {
                     yield return feature;
+                }
             }
         }
 
-        if (buffer.Length > 0 && BuildFeature(buffer, wktReader, wkbReader, options.Diagnostics) is { } trailing)
+        if (accumulator.HasBufferedText && accumulator.Flush(wktReader, wkbReader, options.Diagnostics) is { } trailing)
         {
             yield return trailing;
         }
+    }
+
+    private sealed class WktRecordAccumulator
+    {
+        private readonly StringBuilder _buffer = new();
+        private long _accumulatedBytes;
+        private int _depth;
+        private bool _sawParen;
+        private bool _isIncompletePrefix;
+
+        public bool HasBufferedText => _buffer.Length > 0;
+
+        public long RemainingBytes(long effectiveLimit)
+            => effectiveLimit - _accumulatedBytes - (_buffer.Length > 0 ? 1L : 0L);
+
+        public bool TryAppend(string line)
+        {
+            if (_buffer.Length == 0 && string.IsNullOrWhiteSpace(line))
+            {
+                return false;
+            }
+
+            _accumulatedBytes += AppendRecordLine(_buffer, line);
+            if (line.IndexOfAny(['(', ')']) >= 0)
+            {
+                _sawParen = true;
+            }
+
+            _depth += ParenDelta(line);
+
+            // A blank line leaves the record's prefix as it was.
+            if (!_sawParen && !string.IsNullOrWhiteSpace(line))
+            {
+                _isIncompletePrefix = IsIncompleteWktPrefix(_buffer);
+            }
+
+            return true;
+        }
+
+        public bool ShouldFlush()
+            => _sawParen ? _depth <= 0 : !_isIncompletePrefix;
+
+        public Feature? Flush(WKTReader wktReader, WKBReader wkbReader, WktGeometryDiagnostics? diagnostics)
+        {
+            var feature = BuildFeature(_buffer, wktReader, wkbReader, diagnostics);
+            _buffer.Clear();
+            _accumulatedBytes = 0;
+            _depth = 0;
+            _sawParen = false;
+            _isIncompletePrefix = false;
+            return feature;
+        }
+    }
+
+    private static readonly HashSet<string> WktGeometryKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "POINT", "LINESTRING", "POLYGON", "MULTIPOINT",
+        "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION",
+        "CIRCULARSTRING", "COMPOUNDCURVE", "CURVEPOLYGON",
+        "MULTICURVE", "MULTISURFACE", "TRIANGLE", "TIN",
+        "POLYHEDRALSURFACE"
+    };
+
+    private static bool IsIncompleteWktPrefix(StringBuilder buffer)
+    {
+        var text = StripEwktSridPrefix(buffer.ToString().Trim());
+        if (text is null)
+        {
+            return false;
+        }
+
+        if (text.Length == 0)
+        {
+            return true;
+        }
+
+        var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is < 1 or > 2 || !WktGeometryKeywords.Contains(parts[0]))
+        {
+            return false;
+        }
+
+        return parts.Length == 1 || parts[1].ToUpperInvariant() is "Z" or "M" or "ZM";
+    }
+
+    // Strips an optional EWKT SRID header, returning null when the input cannot be an incomplete prefix.
+    private static string? StripEwktSridPrefix(string text)
+    {
+        if (text.Length == 0)
+        {
+            return null;
+        }
+
+        if (!text.StartsWith("SRID=", StringComparison.OrdinalIgnoreCase))
+        {
+            return text;
+        }
+
+        var semicolon = text.IndexOf(';');
+        return semicolon < 0 ? null : text[(semicolon + 1)..].Trim();
     }
 
     private static async Task<string?> ReadNextLineOrThrowAsync(

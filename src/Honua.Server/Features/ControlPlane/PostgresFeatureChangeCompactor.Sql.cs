@@ -41,15 +41,6 @@ internal sealed partial class PostgresFeatureChangeCompactor
             WHERE generation <= @cutoff
               AND version_id IS NULL
         ),
-        promoted AS (
-            UPDATE honua.feature_changes AS fc
-            SET operation = 1{0}
-            FROM ranked AS r
-            WHERE fc.change_id = r.change_id
-              AND r.rn = 1
-              AND r.newest_op = 2
-            RETURNING fc.change_id
-        ),
         to_delete AS (
             SELECT change_id
             FROM ranked
@@ -67,6 +58,23 @@ internal sealed partial class PostgresFeatureChangeCompactor
             DELETE FROM honua.feature_changes
             WHERE change_id IN (SELECT change_id FROM to_delete)
             RETURNING change_id
+        ),
+        promoted AS (
+            UPDATE honua.feature_changes AS fc
+            SET operation = 1{0}
+            FROM ranked AS r
+            WHERE fc.change_id = r.change_id
+              AND r.rn = 1
+              AND r.newest_op = 2
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM ranked AS older
+                  WHERE older.layer_id = r.layer_id
+                    AND older.objectid = r.objectid
+                    AND older.rn > 1
+                    AND older.change_id NOT IN (SELECT change_id FROM deleted)
+              )
+            RETURNING fc.change_id
         )
         SELECT (SELECT COUNT(*) FROM deleted)::INT,
                (SELECT COUNT(*) FROM promoted)::INT

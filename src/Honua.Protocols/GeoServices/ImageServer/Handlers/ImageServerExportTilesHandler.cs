@@ -218,6 +218,8 @@ internal sealed class ImageServerExportTilesHandler
         await using var archiveStream = new MemoryStream();
         var exportedTileCount = 0;
 
+        var cogStream = await ImageServerExportTilesCogSupport.ResolveStreamAsync(
+            context, new CogExportTilesLookup { GraphProvider = _graphProvider, LayerId = layerId, PublicationId = publicationId, Format = plan.RasterFormat, Tiles = plan.Tiles }, cancellationToken).ConfigureAwait(false);
         try
         {
             // Render each populated tile once; flatten into a {z}/{x}/{y}.ext ZIP
@@ -273,6 +275,7 @@ internal sealed class ImageServerExportTilesHandler
                 }
             }
 
+            var tileStream = cogStream ?? ReadTilesAsync(cancellationToken);
             if (plan.TilePackage)
             {
                 exportedTileCount = await TilePackageWriter.WriteAsync(
@@ -281,13 +284,13 @@ internal sealed class ImageServerExportTilesHandler
                     plan.TileExtension,
                     ResolveEsriCacheFormat(plan.RasterFormat),
                     plan.Bounds,
-                    ReadTilesAsync(cancellationToken),
+                    tileStream,
                     cancellationToken).ConfigureAwait(false);
             }
             else
             {
                 using var archive = new ZipArchive(archiveStream, ZipArchiveMode.Create, leaveOpen: true);
-                await foreach (var tile in ReadTilesAsync(cancellationToken).ConfigureAwait(false))
+                await foreach (var tile in tileStream.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
                     var entry = archive.CreateEntry(
                         $"{tile.Level}/{tile.Column}/{tile.Row}.{plan.TileExtension}",
@@ -404,6 +407,11 @@ internal sealed class ImageServerExportTilesHandler
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (CogTileRefusedException refused)
+        {
+            return CogTileRefusalHttpResults.TryCreate(context, refused.Lookup)
+                ?? StandardErrorHelpers.CreateServiceUnavailable(context, refused.Message);
         }
         // Intentionally generic: this is a top-level protocol request handler; any
         // unexpected failure (parsing bugs, provider errors, etc.) must map to a
@@ -539,6 +547,15 @@ internal sealed class ImageServerExportTilesHandler
                 extentTransform.Error ?? "Invalid exportExtent spatial reference."));
         }
 
+        var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
+        if (await ImageServerExportTilesCogSupport.ValidateAsync(
+                new CogExportValidationContext { HttpContext = context, Snapshot = snapshot, Publication = resolvedLayer.Publication, MergeStrategy = mergeStrategy, MosaicRule = mosaicRuleRaw },
+                cancellationToken).ConfigureAwait(false) is { } cogError)
+        {
+            return (null, cogError);
+        }
+
         var bounds = NormalizeExportTilesBounds(extentTransform.Extent);
         var totalTileCount = ExportTileGrid.Count(bounds, requestedZooms);
         var exceededTransferLimit = totalTileCount > maxTiles;
@@ -557,7 +574,6 @@ internal sealed class ImageServerExportTilesHandler
             return (null, StandardErrorHelpers.CreateBadRequest(context, packageError!));
         }
 
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, ImageServerRequestValues.GetString(values, "mosaicRule"));
         return (new ExportTilesPlan(
             storageLayerId,
             mergeStrategy,
@@ -1064,9 +1080,16 @@ internal sealed class ImageServerExportTilesHandler
                 context, extentTransform.Error ?? "Invalid exportExtent spatial reference."));
         }
 
-        var bounds = NormalizeExportTilesBounds(extentTransform.Extent);
         var mosaicRuleRaw = ImageServerRequestValues.GetString(values, "mosaicRule");
         var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolvedLayer.Resource, mosaicRuleRaw);
+        if (await ImageServerExportTilesCogSupport.ValidateAsync(
+                new CogExportValidationContext { HttpContext = context, Snapshot = snapshot, Publication = resolvedLayer.Publication, MergeStrategy = mergeStrategy, MosaicRule = mosaicRuleRaw },
+                cancellationToken).ConfigureAwait(false) is { } cogError)
+        {
+            return (null, cogError);
+        }
+
+        var bounds = NormalizeExportTilesBounds(extentTransform.Extent);
         var timeRaw = ImageServerRequestValues.GetString(values, "time");
 
         var descriptor = new TileExportRasterSourceDescriptor(

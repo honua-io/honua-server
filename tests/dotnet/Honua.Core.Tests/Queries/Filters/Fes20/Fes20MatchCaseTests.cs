@@ -27,8 +27,19 @@ public sealed class Fes20MatchCaseTests
     }
 
     [UnitTheory]
+    [InlineData("0")]
+    [InlineData(" false ")]
+    public void ParseFilter_ComparisonWithOtherFormsOfFalse_IgnoresCase(string matchCase)
+    {
+        var binary = ParseComparison("PropertyIsEqualTo", $"matchCase=\"{matchCase}\"", "<fes:Literal>Zürich</fes:Literal>");
+
+        CaseiOperand(binary.Left).Should().Be(new PropertyReference("name"));
+    }
+
+    [UnitTheory]
     [InlineData("")]
     [InlineData("matchCase=\"true\"")]
+    [InlineData("matchCase=\"1\"")]
     public void ParseFilter_ComparisonWithoutMatchCaseFalse_StaysCaseSensitive(string attribute)
     {
         var binary = ParseComparison("PropertyIsEqualTo", attribute, "<fes:Literal>Zürich</fes:Literal>");

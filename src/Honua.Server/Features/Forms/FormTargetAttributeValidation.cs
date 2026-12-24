@@ -13,6 +13,7 @@ internal readonly record struct FormTargetEdit(MetadataV2Object Resource, int St
 // domains and subtype domains as an edit through any other protocol.
 internal static class FormTargetAttributeValidation
 {
+    [RequiresPublishedLayerScope]
     public static async Task<string?> FindErrorAsync(
         IFeatureReader features,
         FormTargetEdit target,
@@ -29,12 +30,13 @@ internal static class FormTargetAttributeValidation
         var effective = resource.Subtypes is not null && update is { ObjectId: { } objectId }
             ? await MergeStoredRowAsync(new StoredRow(features, storageLayerId, objectId), attributes, cancellationToken).ConfigureAwait(false)
             : attributes;
+        var operation = update is null ? AttributeMutationOperation.Insert : AttributeMutationOperation.Update;
         var fields = FeatureAttributeValidator.Validate(resource, attributes, new AttributeValidationOptions(
             AttributeValidationProfile.GeoServices,
-            update is null ? AttributeMutationOperation.Insert : AttributeMutationOperation.Update,
+            operation,
             ExactValueCoercion.CanonicalText)
         {
-            SubtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, effective),
+            SubtypeDomainFields = SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, effective, operation),
         });
         if (!fields.IsValid)
         {
@@ -44,6 +46,7 @@ internal static class FormTargetAttributeValidation
         return SubtypeDomainValidator.Validate(resource, effective);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IReadOnlyDictionary<string, object?>> MergeStoredRowAsync(
         StoredRow storedRow,
         IReadOnlyDictionary<string, object?> submitted,

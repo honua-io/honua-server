@@ -21,6 +21,32 @@ public sealed class FeatureQueryBuilderBinsValidationTests
     private static FeatureQueryBuilder CreateBuilder()
         => new(new DefaultObjectPoolProvider().CreateStringBuilderPool(), new GeometryProcessor());
 
+    [UnitTheory]
+    [MemberData(nameof(EveryBinType))]
+    public void BuildBinsQuery_QueryLimit_CutsTheOrderedBins(BinDefinition bin)
+    {
+        var builder = CreateBuilder();
+
+        var limited = builder.BuildBinsQuery(1, new FeatureQuery { Limit = 11 }, bin);
+        var unlimited = builder.BuildBinsQuery(1, new FeatureQuery(), bin);
+
+        limited.Sql.Should().Be($"{unlimited.Sql} LIMIT 11");
+    }
+
+    public static TheoryData<BinDefinition> EveryBinType => new()
+    {
+        new BinDefinition { Type = BinType.FixedInterval, Field = "price", IntervalStart = 0, IntervalSize = 1 },
+        new BinDefinition { Type = BinType.AutoInterval, Field = "price", NumBins = 20 },
+        new BinDefinition { Type = BinType.FixedBoundaries, Field = "price", Boundaries = [0, 1, 2] },
+        new BinDefinition { Type = BinType.Classification, Field = "category" },
+        new BinDefinition
+        {
+            Type = BinType.Date,
+            Field = "observed",
+            DateBin = new DateBinDefinition { BinField = "observed", FixedInterval = TimeSpan.FromMinutes(1) }
+        },
+    };
+
     [UnitTest]
     public void BuildBinsQuery_FixedIntervalWithInvalidBoundsOrSize_ThrowsArgumentOutOfRange()
     {
@@ -52,6 +78,49 @@ public sealed class FeatureQueryBuilderBinsValidationTests
             IntervalEnd = 100,
             IntervalSize = 10
         }));
+    }
+
+    [UnitTest]
+    public void BuildBinsQuery_FixedIntervalNonMultipleRange_UsesExactIntervalWidthAndRangeGuard()
+    {
+        var builder = CreateBuilder();
+
+        var result = builder.BuildBinsQuery(1, new FeatureQuery(), new BinDefinition
+        {
+            Type = BinType.FixedInterval,
+            Field = "price",
+            IntervalStart = 0,
+            IntervalEnd = 10,
+            IntervalSize = 3
+        });
+
+        result.Sql.Should().NotContain("width_bucket(");
+        result.Sql.Should().Contain("FLOOR((NULLIF((attributes->>'price')::text, '')::numeric - (0)::numeric) / (3)::numeric)::bigint");
+        result.Sql.Should().Contain("LEAST(").And.Contain(", 3)");
+        result.Sql.Should().Contain("NULLIF((attributes->>'price')::text, '')::numeric >= (0)::numeric");
+        result.Sql.Should().Contain("NULLIF((attributes->>'price')::text, '')::numeric <= (10)::numeric");
+    }
+
+    [UnitTheory]
+    [InlineData(null)]
+    [InlineData(10.0)]
+    [InlineData(-5.0)]
+    public void BuildBinsQuery_FixedIntervalWithoutEnd_BuildsUnboundedIntervalQuery(double? start)
+    {
+        var builder = CreateBuilder();
+
+        var result = builder.BuildBinsQuery(1, new FeatureQuery(), new BinDefinition
+        {
+            Type = BinType.FixedInterval,
+            Field = "price",
+            IntervalStart = start,
+            IntervalEnd = null,
+            IntervalSize = 5
+        });
+
+        result.Sql.Should().NotContain("width_bucket(");
+        result.Sql.Should().Contain("FLOOR(");
+        result.Sql.Should().NotContain("<= (");
     }
 
     [UnitTest]

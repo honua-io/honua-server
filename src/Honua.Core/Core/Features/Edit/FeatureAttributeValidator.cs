@@ -21,7 +21,9 @@ public static partial class FeatureAttributeValidator
     {
         ArgumentNullException.ThrowIfNull(resource);
         var subtypeDomainFields = options.SubtypeDomainFields
-            ?? (attributes is null ? FrozenSet<string>.Empty : SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, attributes));
+            ?? (attributes is null
+                ? FrozenSet<string>.Empty
+                : SubtypeDomainValidator.FieldsWithSubtypeDomain(resource, attributes, options.Operation));
         var batch = new AttributeValidationBatch(resource, options, subtypeDomainFields);
         if (attributes != null)
         {
@@ -289,6 +291,8 @@ internal sealed class CompiledCodedValueDomain
 
         public FrozenSet<double>? DoubleCodes { get; init; }
 
+        public FrozenSet<decimal>? DecimalCodes { get; init; }
+
         public AllowedBooleanCodes BooleanCodes { get; init; }
     }
 
@@ -297,6 +301,7 @@ internal sealed class CompiledCodedValueDomain
         private HashSet<string>? _stringCodes;
         private HashSet<long>? _longCodes;
         private HashSet<double>? _doubleCodes;
+        private HashSet<decimal>? _decimalCodes;
         private AllowedBooleanCodes _booleanCodes;
 
         public void Add(JsonElement code)
@@ -324,6 +329,7 @@ internal sealed class CompiledCodedValueDomain
                 StringCodes = _stringCodes?.ToFrozenSet(StringComparer.Ordinal),
                 LongCodes = _longCodes?.ToFrozenSet(),
                 DoubleCodes = _doubleCodes?.ToFrozenSet(),
+                DecimalCodes = _decimalCodes?.ToFrozenSet(),
                 BooleanCodes = _booleanCodes,
             };
 
@@ -340,6 +346,13 @@ internal sealed class CompiledCodedValueDomain
 
         private void AddNumericCode(JsonElement code)
         {
+            if (ExactAttributeValues.FormatDecimalNumber(code) is { } exactText
+                && FeatureAttributeValidator.ParseExactDecimal(exactText) is { } codedDecimal)
+            {
+                _decimalCodes ??= [];
+                _decimalCodes.Add(codedDecimal);
+            }
+
             if (code.TryGetInt64(out var codedLong))
             {
                 _longCodes ??= [];
@@ -356,6 +369,7 @@ internal sealed class CompiledCodedValueDomain
     private readonly FrozenSet<string>? _stringCodes;
     private readonly FrozenSet<long>? _longCodes;
     private readonly FrozenSet<double>? _doubleCodes;
+    private readonly FrozenSet<decimal>? _decimalCodes;
     private readonly AllowedBooleanCodes _booleanCodes;
 
     private CompiledCodedValueDomain(CodedValueSet codes)
@@ -363,6 +377,7 @@ internal sealed class CompiledCodedValueDomain
         _stringCodes = codes.StringCodes;
         _longCodes = codes.LongCodes;
         _doubleCodes = codes.DoubleCodes;
+        _decimalCodes = codes.DecimalCodes;
         _booleanCodes = codes.BooleanCodes;
     }
 
@@ -377,9 +392,17 @@ internal sealed class CompiledCodedValueDomain
         return new CompiledCodedValueDomain(accumulator.ToCodedValueSet());
     }
 
+    public bool MatchesDecimal(decimal value)
+        => _decimalCodes is not null && _decimalCodes.Contains(value);
+
     public bool Matches(object value)
     {
         if (value is bool b && ((b ? AllowedBooleanCodes.True : AllowedBooleanCodes.False) & _booleanCodes) != 0)
+        {
+            return true;
+        }
+
+        if (value is decimal valueDecimal && _decimalCodes is not null && _decimalCodes.Contains(valueDecimal))
         {
             return true;
         }

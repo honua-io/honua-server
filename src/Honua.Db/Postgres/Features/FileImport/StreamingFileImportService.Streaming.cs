@@ -6,8 +6,8 @@ using System.Runtime.CompilerServices;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using NetTopologySuite.Features;
-using NetTopologySuite.IO;
 using Npgsql;
 using FileGdb = Honua.Core.Features.FileImport.Services.FileGdb;
 using Honua.Core.Features.Migration.Abstractions;
@@ -119,7 +119,7 @@ internal sealed partial class StreamingFileImportService
                 // FileGDB/shapefile XYM/XYZM measures are preserved without forcing
                 // every 2-D coordinate through an emitZ/emitM writer (which serializes NaN
                 // Z/M ordinates that PostGIS rejects, dropping otherwise-valid rows).
-                var wkbWriter = new WKBWriter();
+                var wkbWriter = new GeometryWkbWriter();
                 var batch = new List<IFeature>(_limits.BatchSize);
                 var typedColumnInference = new ImportTypedColumnInference(
                     preserveStringScalars: format != SupportedFileFormat.Csv,
@@ -161,6 +161,11 @@ internal sealed partial class StreamingFileImportService
                 var sourceIds = new SourceIdColumn(csvGeometryDiagnostics, hadExistingTarget && loadMode != ImportLoadMode.Replace
                     ? await ReadIncompatibleSourceIdAliasesAsync(connection, (targetSchema, allowedTableName), cancellationToken)
                     : []);
+                if (hadExistingTarget && loadMode != ImportLoadMode.Replace)
+                {
+                    typedColumnInference.KeepNumberColumns(
+                        await ReadNumberColumnsAsync(connection, (targetSchema, allowedTableName), cancellationToken));
+                }
 
                 var featureStream = ReadImportFeatures(new FeatureReadContext(fileStream, format, loadMode)
                 {
@@ -379,7 +384,8 @@ internal sealed partial class StreamingFileImportService
                                 CoordinateEpoch = coordinateEpoch,
                                 ExpectedIdentity = target.LiveIdentity,
                                 IsNewTarget = !hadExistingTarget,
-                                KeyField = keyScreen?.Key
+                                KeyField = keyScreen?.Key,
+                                AppendOnceId = request.AppendOnceId
                             },
                             CancellationToken.None);
                         dataCommitted = true;
@@ -471,7 +477,8 @@ internal sealed partial class StreamingFileImportService
                             connection,
                             new TypedColumnPromotion(targetSchema, allowedTableName, [.. typedColumnInference.Resolve()]) { Appended = appendedTable },
                             CancellationToken.None);
-                        completionWarningsBuilder.AddRange(await StoreKeyFieldAsync(connection, (targetSchema, allowedTableName), keyScreen?.Key));
+                        completionWarningsBuilder.AddRange(await StoreKeyFieldAsync(
+                            connection, (targetSchema, allowedTableName), appendUsesStaging ? null : keyScreen?.Key));
                     }
 
                     try

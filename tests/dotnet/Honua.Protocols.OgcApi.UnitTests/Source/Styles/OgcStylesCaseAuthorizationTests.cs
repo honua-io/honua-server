@@ -45,6 +45,35 @@ public sealed class OgcStylesCaseAuthorizationTests
         unmatched.Should().BeNull();
     }
 
+    [UnitTest]
+    public void EncodeDiagnosticHeaderValue_ProducesHeaderSafeAscii()
+    {
+        OgcStylesEndpoints.EncodeDiagnosticHeaderValue("Warning (parcels): ok")
+            .Should().Be("Warning (parcels): ok");
+
+        var encoded = OgcStylesEndpoints.EncodeDiagnosticHeaderValue("Warning (par\u00e9cels\r\n100%\ud83d\uddfa): skipped");
+        encoded.Should().Be("Warning (par%C3%A9cels 100%25%F0%9F%97%BA): skipped");
+        encoded.All(static ch => ch is >= (char)0x20 and <= (char)0x7E).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void FormatDiagnosticHeader_FewDiagnostics_ListsThemAll()
+        => OgcStylesEndpoints.FormatDiagnosticHeader(["first", "second"]).Should().Be("first | second");
+
+    [UnitTest]
+    public void FormatDiagnosticHeader_MoreThanAHeaderCanCarry_StopsAndCountsTheRest()
+    {
+        var diagnostics = Enumerable.Range(0, 400)
+            .Select(index => $"Warning (fill-color [layer-{index}]): Property 'fill-color' is a non-literal expression and was omitted from SLD output.")
+            .ToArray();
+
+        var parts = OgcStylesEndpoints.FormatDiagnosticHeader(diagnostics).Split(" | ");
+
+        string.Join(" | ", parts).Length.Should().BeLessThan(5 * 1024);
+        parts[0].Should().Be(diagnostics[0]);
+        parts[^1].Should().Be($"{diagnostics.Length - (parts.Length - 1)} more diagnostics omitted");
+    }
+
     private static DefaultHttpContext CreateViewerContext()
     {
         var services = new ServiceCollection()

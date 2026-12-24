@@ -59,11 +59,14 @@ internal static class SceneIngestRequestHelpers
         => ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status503ServiceUnavailable,
             "Experimental asynchronous scene jobs are disabled on this server.");
 
-    public static IResult CreateBusyJobResult(HttpContext context)
+    public static SceneJobSnapshot SubmitAdmittedJob(
+        HttpContext context,
+        SceneJobSubmission submission,
+        Func<IServiceProvider, CancellationToken, Task<SceneJobExecutionResult>> work)
     {
-        context.Response.Headers.RetryAfter = "5";
-        return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status429TooManyRequests,
-            "Scene job capacity is exhausted. Retry the request later.");
+        var lease = context.RequestServices.GetRequiredService<SceneJobBudget>().Detach()
+            ?? throw new InvalidOperationException("The scene job must be admitted before it is queued.");
+        return context.RequestServices.GetRequiredService<SceneJobCoordinator>().Submit(lease, submission, work);
     }
 
     public static IFormFile? FindUpload(IFormCollection form)
@@ -101,6 +104,7 @@ internal static class SceneIngestRequestHelpers
         SourceKind = snapshot.SourceKind,
         Status = snapshot.Status,
         SceneId = snapshot.SceneId,
+        SourceReference = snapshot.SourceReference,
         StatusUrl = snapshot.StatusUrl,
         TilesetUrl = snapshot.TilesetUrl,
         I3sUrl = snapshot.I3sUrl,
@@ -110,6 +114,9 @@ internal static class SceneIngestRequestHelpers
         Warnings = snapshot.Warnings,
         ErrorCode = snapshot.ErrorCode,
         ErrorMessage = snapshot.ErrorMessage,
+        Limit = snapshot.Limit is { } limit
+            ? new SceneJobLimit { Name = limit.Name, Scope = limit.Scope, Maximum = limit.Maximum, Requested = limit.Requested }
+            : null,
         CreatedAt = snapshot.CreatedAt,
         StartedAt = snapshot.StartedAt,
         CompletedAt = snapshot.CompletedAt,
@@ -254,5 +261,7 @@ internal static class SceneIngestRequestHelpers
                 YMin = extent.YMin,
                 XMax = extent.XMax,
                 YMax = extent.YMax,
+                ZMin = extent.ZMin,
+                ZMax = extent.ZMax,
             };
 }

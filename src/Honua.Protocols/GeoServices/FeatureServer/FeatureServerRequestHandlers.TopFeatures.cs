@@ -159,6 +159,20 @@ internal static partial class FeatureServerEndpoints
                 [idsError ?? "returnIdsOnly must be a boolean."]);
         }
 
+        if (!TryParseBoolValue(values, "returnExtentOnly", false, out var returnExtentOnly, out var extentError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid returnExtentOnly parameter",
+                [extentError ?? "returnExtentOnly must be a boolean."]);
+        }
+
+        if (returnExtentOnly)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "returnExtentOnly is not supported",
+                ["queryTopFeatures does not support returnExtentOnly. Omit returnExtentOnly or pass returnExtentOnly=false."]);
+        }
+
         // returnGeometry defaults to true (GSR default); an explicit false omits the
         // geometry from each feature, matching the normal query operation.
         if (!TryParseBoolValue(values, "returnGeometry", true, out var returnGeometry, out var geometryError))
@@ -265,46 +279,25 @@ internal static partial class FeatureServerEndpoints
             return whereError!;
         }
 
-        // Feature responses page at the service record cap and read one probe row for
-        // exceededTransferLimit; ids responses carry no page cap, as on query. A count-only
-        // response ignores resultOffset and resultRecordCount so it is the paging total.
-        var featurePage = !returnIdsOnly && !returnCountOnly;
-        var countOnlyResponse = returnCountOnly && !returnIdsOnly;
-        int? pageLimit = resultRecordCount;
-        if (featurePage)
-        {
-            pageLimit = ResolveTopFeaturesPageLimit(resultRecordCount, queryLimits.MaxRecordCount);
-        }
-        else if (countOnlyResponse)
-        {
-            pageLimit = null;
-        }
-
-        query = query with
-        {
-            TopFilter = BindToSchemaFields(resource, topFilter),
-            SpatialReferenceSrid = resource.ReadSrid(),
-            OutputSrid = outputSrid,
-            IncludeZ = returnZ,
-            IncludeM = returnM,
-            Offset = countOnlyResponse ? null : resultOffset,
-            Limit = featurePage && pageLimit < int.MaxValue ? pageLimit + 1 : pageLimit
-        };
-
-        var hiddenFields = resource.HiddenSchemaFieldNames();
-
-        var outFieldsStr = GetValueString(values, "outFields");
-        if (!string.IsNullOrWhiteSpace(outFieldsStr) && outFieldsStr != "*")
-        {
-            var requestedFields = outFieldsStr
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(field => !hiddenFields.Contains(field))
-                .ToImmutableArray();
-            if (requestedFields.Length > 0)
+        var idsObjectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
+        var (pageLimit, scopedQuery) = PrepareTopFeaturesPageQuery(
+            query,
+            new TopFeaturesPageOptions
             {
-                query = query with { OutFields = requestedFields };
-            }
-        }
+                ReturnIdsOnly = returnIdsOnly,
+                ReturnCountOnly = returnCountOnly,
+                ResultRecordCount = resultRecordCount,
+                ResultOffset = resultOffset,
+                MaxRecordCount = queryLimits.MaxRecordCount,
+                ObjectIdFieldName = idsObjectIdField,
+                Resource = resource,
+                TopFilter = topFilter,
+                OutputSrid = outputSrid,
+                ReturnZ = returnZ,
+                ReturnM = returnM,
+                OutFieldsRaw = GetValueString(values, "outFields")
+            });
+        query = scopedQuery;
 
         var (filteredQuery, filterError) = await ApplyAnalyticsFiltersAsync(
             context, resource, values, query, cancellationToken).ConfigureAwait(false);
@@ -315,11 +308,42 @@ internal static partial class FeatureServerEndpoints
 
         query = filteredQuery;
 
+        IFeatureReader featureReader;
+        try
+        {
+            featureReader = await ResolveAnalyticsFeatureReaderAsync(
+                context, snapshot, service, resource, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
+        }
+        catch (NotSupportedException)
+        {
+            return StandardErrorHelpers.CreateNotImplemented(
+                context,
+                "queryTopFeatures is not supported by the configured feature provider for this layer.");
+        }
+
+        var topFeaturesResponseFormat = topFeaturesIsPbf
+            ? TopFeaturesResponseFormat.Pbf
+            : topFeaturesIsPretty
+                ? TopFeaturesResponseFormat.PrettyJson
+                : TopFeaturesResponseFormat.Json;
+
+        if (returnCountOnly && !returnIdsOnly)
+        {
+            return await HandleTopFeaturesCountOnlyAsync(
+                context,
+                new TopFeaturesCountQuery
+                {
+                    Reader = featureReader,
+                    StorageLayerId = storageLayerId.Value,
+                    Query = query,
+                    ResponseFormat = topFeaturesResponseFormat
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+
         QueryResult<Feature> result;
         try
         {
-            var featureReader = await ResolveAnalyticsFeatureReaderAsync(
-                context, snapshot, service, resource, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
             result = TrimTopFeaturesPage(
                 await featureReader.QueryTopFeaturesAsync(storageLayerId.Value, query, cancellationToken),
                 pageLimit);
@@ -336,42 +360,7 @@ internal static partial class FeatureServerEndpoints
         // { objectIdFieldName, objectIds }.
         if (returnIdsOnly)
         {
-            var idsObjectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-            var ids = result.Items
-                .Select(feature => GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, idsObjectIdField))
-                .ToArray();
-
-            if (topFeaturesIsPbf)
-            {
-                var (idsPayload, idsContentType) = PbfQueryFormatter.FormatIdsAsPbf(idsObjectIdField, ids);
-                return Results.Bytes(idsPayload, idsContentType);
-            }
-
-            return CreateTopFeaturesJsonResult(
-                new QueryResponse
-                {
-                    ObjectIdFieldName = idsObjectIdField,
-                    ObjectIds = ids,
-                    Features = null
-                },
-                topFeaturesIsPretty);
-        }
-
-        // returnCountOnly: the GSR queryTopFeatures honors this and returns the
-        // top-feature count, not a FeatureSet. The GSR API for Python issues
-        // it as the first step of query_top_features paging; ignoring it left the
-        // SDK with a null total and a TypeError in its paginator.
-        if (returnCountOnly)
-        {
-            if (topFeaturesIsPbf)
-            {
-                var (countPayload, countContentType) = PbfQueryFormatter.FormatCountAsPbf(result.Items.Length);
-                return Results.Bytes(countPayload, countContentType);
-            }
-
-            return CreateTopFeaturesJsonResult(
-                new QueryResponse { Count = result.Items.Length, Features = null },
-                topFeaturesIsPretty);
+            return BuildTopFeaturesIdsResult(result, idsObjectIdField, topFeaturesResponseFormat);
         }
 
         var requestedOutFields = query.OutFields.HasValue && !query.OutFields.Value.IsDefaultOrEmpty
@@ -417,6 +406,153 @@ internal static partial class FeatureServerEndpoints
                 returnM,
                 requestedOutFields),
             topFeaturesIsPretty);
+    }
+
+    private readonly record struct TopFeaturesPageOptions
+    {
+        public required bool ReturnIdsOnly { get; init; }
+        public required bool ReturnCountOnly { get; init; }
+        public required int? ResultRecordCount { get; init; }
+        public required int? ResultOffset { get; init; }
+        public required int MaxRecordCount { get; init; }
+        public required string ObjectIdFieldName { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required TopFilter TopFilter { get; init; }
+        public required int? OutputSrid { get; init; }
+        public required bool ReturnZ { get; init; }
+        public required bool ReturnM { get; init; }
+        public required string? OutFieldsRaw { get; init; }
+    }
+
+    private enum TopFeaturesResponseFormat
+    {
+        Json,
+        PrettyJson,
+        Pbf
+    }
+
+    private readonly record struct TopFeaturesCountQuery
+    {
+        public required IFeatureReader Reader { get; init; }
+        public required int StorageLayerId { get; init; }
+        public required FeatureQuery Query { get; init; }
+        public required TopFeaturesResponseFormat ResponseFormat { get; init; }
+    }
+
+    private static (int? PageLimit, FeatureQuery Query) PrepareTopFeaturesPageQuery(
+        FeatureQuery query,
+        TopFeaturesPageOptions options)
+    {
+        var countOnlyResponse = options.ReturnCountOnly && !options.ReturnIdsOnly;
+        var idsOnlyResponse = options.ReturnIdsOnly;
+        var featurePage = !idsOnlyResponse && !options.ReturnCountOnly;
+        var pageLimit = featurePage
+            ? ResolveTopFeaturesPageLimit(options.ResultRecordCount, options.MaxRecordCount)
+            : countOnlyResponse
+                ? (int?)null
+                : ResolveTopFeaturesPageLimit(options.ResultRecordCount, FeatureServerQueryExecutor.MaxNonStreamingObjectIds);
+        var probeLimit = (featurePage || idsOnlyResponse) && pageLimit < int.MaxValue
+            ? pageLimit + 1
+            : pageLimit;
+        var outFields = ResolveTopFeaturesOutFields(options);
+
+        return (pageLimit, query with
+        {
+            TopFilter = BindToSchemaFields(options.Resource, options.TopFilter),
+            SpatialReferenceSrid = options.Resource.ReadSrid(),
+            OutputSrid = options.OutputSrid,
+            IncludeZ = options.ReturnZ,
+            IncludeM = options.ReturnM,
+            ExcludeGeometry = idsOnlyResponse || countOnlyResponse,
+            Offset = countOnlyResponse ? null : options.ResultOffset,
+            Limit = probeLimit,
+            OutFields = outFields
+        });
+    }
+
+    private static ImmutableArray<string>? ResolveTopFeaturesOutFields(TopFeaturesPageOptions options)
+    {
+        var countOnlyResponse = options.ReturnCountOnly && !options.ReturnIdsOnly;
+        if (options.ReturnIdsOnly)
+        {
+            return string.Equals(options.ObjectIdFieldName, "objectid", StringComparison.OrdinalIgnoreCase)
+                ? ImmutableArray<string>.Empty
+                : ImmutableArray.Create(options.ObjectIdFieldName);
+        }
+
+        if (countOnlyResponse)
+        {
+            return ImmutableArray<string>.Empty;
+        }
+
+        if (string.IsNullOrWhiteSpace(options.OutFieldsRaw) || options.OutFieldsRaw == "*")
+        {
+            return null;
+        }
+
+        var hiddenFields = options.Resource.HiddenSchemaFieldNames();
+        var requestedFields = options.OutFieldsRaw
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(field => !hiddenFields.Contains(field))
+            .ToImmutableArray();
+        return requestedFields.Length > 0 ? requestedFields : null;
+    }
+
+    [RequiresPublishedLayerScope]
+    private static async Task<IResult> HandleTopFeaturesCountOnlyAsync(
+        HttpContext context,
+        TopFeaturesCountQuery request,
+        CancellationToken cancellationToken)
+    {
+        long topCount;
+        try
+        {
+            topCount = request.Reader is ITopFeaturesCountReader countReader
+                ? await countReader.CountTopFeaturesAsync(request.StorageLayerId, request.Query, cancellationToken).ConfigureAwait(false)
+                : (await request.Reader.QueryTopFeaturesAsync(request.StorageLayerId, request.Query, cancellationToken).ConfigureAwait(false)).Items.Length;
+        }
+        catch (NotSupportedException)
+        {
+            return StandardErrorHelpers.CreateNotImplemented(
+                context,
+                "queryTopFeatures is not supported by the configured feature provider for this layer.");
+        }
+
+        if (request.ResponseFormat == TopFeaturesResponseFormat.Pbf)
+        {
+            var (countPayload, countContentType) = PbfQueryFormatter.FormatCountAsPbf(topCount);
+            return Results.Bytes(countPayload, countContentType);
+        }
+
+        return CreateTopFeaturesJsonResult(
+            new QueryResponse { Count = topCount, Features = null },
+            request.ResponseFormat == TopFeaturesResponseFormat.PrettyJson);
+    }
+
+    private static IResult BuildTopFeaturesIdsResult(
+        QueryResult<Feature> result,
+        string idsObjectIdField,
+        TopFeaturesResponseFormat responseFormat)
+    {
+        var ids = result.Items
+            .Select(feature => GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, idsObjectIdField))
+            .ToArray();
+
+        if (responseFormat == TopFeaturesResponseFormat.Pbf)
+        {
+            var (idsPayload, idsContentType) = PbfQueryFormatter.FormatIdsAsPbf(idsObjectIdField, ids);
+            return Results.Bytes(idsPayload, idsContentType);
+        }
+
+        return CreateTopFeaturesJsonResult(
+            new QueryResponse
+            {
+                ObjectIdFieldName = idsObjectIdField,
+                ObjectIds = ids,
+                Features = null,
+                ExceededTransferLimit = result.HasMoreResults
+            },
+            responseFormat == TopFeaturesResponseFormat.PrettyJson);
     }
 
     internal static int ResolveTopFeaturesPageLimit(int? resultRecordCount, int maxRecordCount)

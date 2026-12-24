@@ -16,6 +16,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -189,16 +190,13 @@ internal sealed partial class Wfs20Handler
         {
             var requestedTypes = Wfs20Utilities.ParseTypeNames(typeNames);
             var publishedTypes = await GetPublishedFeatureTypesAsync(context, cancellationToken);
+            ThrowIfAnyTypeIsUnknown(publishedTypes, requestedTypes);
+
             var describedTypes = SelectDescribedFeatureTypes(publishedTypes, requestedTypes);
             var selectedTypes = await WithCallerMasksAsync(
                 context,
                 requestedTypes.Length == 0 ? await WithoutRefusedTypesAsync(context, describedTypes, cancellationToken).ConfigureAwait(false) : describedTypes,
                 cancellationToken).ConfigureAwait(false);
-            if (selectedTypes.Length == 0 && requestedTypes.Length > 0)
-            {
-                throw new ArgumentException($"Requested feature type(s) not found: {string.Join(", ", requestedTypes)}.");
-            }
-
             var schema = GenerateFeatureSchema(selectedTypes, context, "2.0.0");
 
             Wfs20Log.DescribeFeatureTypeReturned(_logger, selectedTypes.Length == 0 ? requestedTypes.Length : selectedTypes.Length);
@@ -320,11 +318,14 @@ internal sealed partial class Wfs20Handler
     // OWSLib rejects as ambiguous. Only discovery listings collapse; explicit typenames and RESOURCEID
     // requests still resolve every publication. Publishing also writes a STAC collection publication
     // beside the feature publication; it is listed only when the layer has no other publication,
-    // because it does not carry the layer's declared edit capabilities.
+    // because it does not carry the layer's declared edit capabilities. Publications with different filters
+    // are different layers and are all listed.
     private static ImmutableArray<WfsFeatureTypeDescriptor> SelectAdvertisedFeatureTypes(
         ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes)
         => InPublicationPreference(publishedTypes)
-            .DistinctBy(static featureType => featureType.StorageLayerId)
+            .DistinctBy(static featureType => (
+                featureType.StorageLayerId,
+                LayerReadSecurityTarget.ViewOf(featureType.Snapshot, featureType.Resource, featureType.Publication)))
             .OrderBy(static featureType => featureType.StorageLayerId)
             .ToImmutableArray();
 
@@ -523,6 +524,17 @@ internal sealed partial class Wfs20Handler
             && !string.Equals(requestedType[..separatorIndex], FeatureNamespacePrefix, StringComparison.Ordinal);
     }
 
+
+    private static void ThrowIfAnyTypeIsUnknown(
+        ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes,
+        string[] requestedTypes)
+    {
+        var unknownTypes = GetUnknownRequestedFeatureTypes(publishedTypes, requestedTypes);
+        if (unknownTypes.Length > 0)
+        {
+            throw new ArgumentException($"Requested feature type(s) not found: {string.Join(", ", unknownTypes)}.");
+        }
+    }
 
     private static string[] GetUnknownRequestedFeatureTypes(
         ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes,

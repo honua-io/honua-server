@@ -1118,6 +1118,22 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         bulkApi.Data!.Single(layer => layer.StorageLayerId == _layerId).Enabled.Should().BeFalse();
     }
 
+    [IntegrationTheory]
+    [InlineData("?serviceName=nonexistent-service")]
+    [InlineData("")]
+    [Operation(Operations.Update)]
+    [Endpoint("PUT /api/v1/admin/connections/{id}/layers/enabled")]
+    public async Task BulkToggle_UnknownOrMissingDefaultService_ReturnsNotFound(string query)
+    {
+        var bulkRequest = new LayerEnabledRequest { Enabled = false };
+
+        var bulkResponse = await _client.PutAsync(
+            $"/api/v1/admin/connections/{_connectionId}/layers/enabled{query}",
+            JsonContent.Create(bulkRequest, options: _jsonOptions));
+
+        bulkResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Operation(Operations.Query)]
@@ -2639,7 +2655,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         return api.Data!;
     }
 
-    private PublishLayerRequest SourceTablePublishRequest(string description) => new()
+    private PublishLayerRequest SourceTablePublishRequest(string description, string[]? exactlyTypedFields = null) => new()
     {
         Schema = _schema,
         Table = _tableName,
@@ -2649,7 +2665,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         GeometryType = "Point",
         Srid = 4326,
         PrimaryKey = "id",
-        Fields = ["id", "name", "population"],
+        Fields = exactlyTypedFields ?? ["id", "name", "population"],
+        ExactTypes = exactlyTypedFields is not null,
         ServiceName = _serviceName,
         Enabled = true
     };

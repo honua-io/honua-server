@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using SkiaSharp;
@@ -19,6 +20,9 @@ internal sealed record RasterLayerDraw
     public required IFeatureReader Reader { get; init; }
 
     public required int LayerId { get; init; }
+
+    // The published layer whose definition filter the read enforces; null only when none was resolved.
+    public required MetadataV2Layer? Publication { get; init; }
 
     public required MetadataV2GeometryType GeometryType { get; init; }
 
@@ -52,6 +56,8 @@ internal sealed record LayerFeatureSource
 
     public required int LayerId { get; init; }
 
+    public required MetadataV2Layer? Publication { get; init; }
+
     public required FeatureQuery Query { get; init; }
 }
 
@@ -61,13 +67,20 @@ internal static partial class RasterMapRenderingPipeline
     // every page is drawn, so a dense layer is never silently cut at the first page.
     internal static async Task<int> DrawAllLayerFeaturesAsync(RasterLayerDraw draw, CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(draw.Publication);
         var visible = draw.StylePlan.StyleLayers.All(layer => StyleTranslator.ShouldRenderLayer(layer, draw.Zoom));
         if (draw.CanvasDpiScale is null && visible && ResolvePointPages(draw) is { } pages)
         {
             return await DrawPointPagesAsync(draw, pages, cancellationToken).ConfigureAwait(false);
         }
 
-        var source = new LayerFeatureSource { Reader = draw.Reader, LayerId = draw.LayerId, Query = draw.Query };
+        var source = new LayerFeatureSource
+        {
+            Reader = draw.Reader,
+            LayerId = draw.LayerId,
+            Publication = draw.Publication,
+            Query = draw.Query
+        };
         // A layer-bound reader can stream the ordered points in one query. Full providers
         // may implement streaming with their own smaller LIMIT/OFFSET queries.
         var hasExplicitOrder = draw.Query.OrderBy is { IsDefaultOrEmpty: false };
@@ -83,6 +96,11 @@ internal static partial class RasterMapRenderingPipeline
         var batches = canStream && hasExplicitOrder
             ? StreamPointBatchesAsync(draw, (IStreamingFeatureStore)draw.Reader, cancellationToken)
             : ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken);
+        return await DrawBatchesAsync(draw, batches).ConfigureAwait(false);
+    }
+
+    private static async Task<int> DrawBatchesAsync(RasterLayerDraw draw, IAsyncEnumerable<ImmutableArray<Feature>> batches)
+    {
         var featureCount = 0;
         var started = draw.Trace.Start();
         await foreach (var features in batches.ConfigureAwait(false))
@@ -109,6 +127,7 @@ internal static partial class RasterMapRenderingPipeline
         return (query with { Limit = null, Offset = query.Offset ?? 0 }, pageSize);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<int> DrawStreamedPointsAsync(
         RasterLayerDraw draw,
         IRasterPointBatchReader reader,
@@ -264,6 +283,7 @@ internal static partial class RasterMapRenderingPipeline
         public void Dispose() => _paint?.Dispose();
     }
 
+    [RequiresPublishedLayerScope]
     private static async IAsyncEnumerable<ImmutableArray<Feature>> StreamPointBatchesAsync(
         RasterLayerDraw source,
         IStreamingFeatureStore stream,
@@ -294,7 +314,7 @@ internal static partial class RasterMapRenderingPipeline
         MapLibreStyleLayer[] styleLayers,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var pages = QueryAllRasterFeaturePagesAsync(source.Reader, source.LayerId, source.Query, cancellationToken);
+        var pages = ReadPublishedPagesAsync(source, cancellationToken);
         if (styleLayers.Length <= 1)
         {
             await foreach (var page in pages.ConfigureAwait(false))
@@ -313,4 +333,11 @@ internal static partial class RasterMapRenderingPipeline
 
         yield return features.ToImmutable();
     }
+
+    private static IAsyncEnumerable<ImmutableArray<Feature>> ReadPublishedPagesAsync(
+        LayerFeatureSource source,
+        CancellationToken cancellationToken)
+        => LayerDefinitionFilterScope.PushForStream(
+            source.Publication,
+            () => QueryAllRasterFeaturePagesAsync(source.Reader, source.LayerId, source.Query, cancellationToken));
 }

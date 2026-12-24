@@ -59,10 +59,14 @@ internal static class ImageServerCogRasters
     }
 
     // The scanned registrations bound to the publication, in store order (the tile route's order).
-    public static async Task<CogRegistration[]> ListScannedAsync(
+    public static Task<CogRegistration[]> ListScannedAsync(
         HttpContext context, ImageServerCogLayer layer, CancellationToken cancellationToken)
+        => ListScannedAsync(context.RequestServices, layer, cancellationToken);
+
+    public static async Task<CogRegistration[]> ListScannedAsync(
+        IServiceProvider services, ImageServerCogLayer layer, CancellationToken cancellationToken)
     {
-        var cogStore = context.RequestServices.GetService<ICogStore>();
+        var cogStore = services.GetService<ICogStore>();
         if (cogStore is null
             || layer.Snapshot.ResolveStorageLayerId(layer.Publication) is not { } storageLayerId
             || CogPublicationBinding.Resolve(layer.Snapshot, storageLayerId)?.Metadata.Id != layer.Publication.Metadata.Id)
@@ -76,11 +80,15 @@ internal static class ImageServerCogRasters
 
     // The scanned registrations of a layer holding no raster_data rows. raster_data wins, as in
     // ResolveAsync, so a layer with both keeps its raster_data answers when a selection is empty.
-    public static async Task<CogRegistration[]> ListCogOnlyAsync(
+    public static Task<CogRegistration[]> ListCogOnlyAsync(
         HttpContext context, ImageServerCogLayer layer, CancellationToken cancellationToken)
+        => ListCogOnlyAsync(context.RequestServices, layer, cancellationToken);
+
+    public static async Task<CogRegistration[]> ListCogOnlyAsync(
+        IServiceProvider services, ImageServerCogLayer layer, CancellationToken cancellationToken)
     {
-        var registrations = await ListScannedAsync(context, layer, cancellationToken).ConfigureAwait(false);
-        var rasterStore = context.RequestServices.GetService<IRasterStore>();
+        var registrations = await ListScannedAsync(services, layer, cancellationToken).ConfigureAwait(false);
+        var rasterStore = services.GetService<IRasterStore>();
         if (registrations.Length == 0 || rasterStore is null
             || (layer.Snapshot.ResolveStorageLayerId(layer.Publication) ?? layer.Publication.LayerIndex) is not { } storageLayerId)
         {
@@ -101,7 +109,7 @@ internal static class ImageServerCogRasters
     public static bool IsEntitled(HttpContext context)
         => context.RequestServices.GetService<ILicenseEntitlementService>()?.CheckEntitlement(Entitlement).IsActive ?? true;
 
-    // GeoTransform is north-up: the tile path serves only axis-aligned EPSG:3857 COGs.
+    // GeoTransform is north-up: registration refuses rotated or sheared COGs.
     internal static RasterInfo Describe(CogRegistration registration)
     {
         var metadata = registration.Metadata ?? throw new ArgumentException("The COG has not been scanned.", nameof(registration));

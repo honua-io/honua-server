@@ -106,8 +106,9 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
 
         if (collected.Count == 0)
         {
-            throw firstFailure
-                ?? new InvalidOperationException("No OIDC authorities are configured for metadata discovery.");
+            throw firstFailure is null
+                ? new OidcDiscoveryUnavailableException("No OIDC authorities are configured for metadata discovery.")
+                : new OidcDiscoveryUnavailableException(firstFailure.Message, firstFailure);
         }
 
         return PublishMerged(collected);
@@ -252,8 +253,7 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         try
         {
             var configuration = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
-            StoreRefreshedConfiguration(state, configuration);
-            return configuration;
+            return StoreRefreshedConfiguration(state, configuration) ? configuration : null;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -281,6 +281,11 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         if (TryDeferColdRetry(state))
         {
             return (null, null);
+        }
+
+        if (GetRecentIssuerMismatch(state) is { } issuerMismatch)
+        {
+            return (null, issuerMismatch);
         }
 
         return await FetchInitialColdAsync(state, cancel).ConfigureAwait(false);
@@ -316,7 +321,11 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         try
         {
             var configuration = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
-            StoreRefreshedConfiguration(state, configuration);
+            if (!StoreRefreshedConfiguration(state, configuration))
+            {
+                return null;
+            }
+
             RebuildMergedFromCache();
             return configuration;
         }
@@ -357,6 +366,17 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         }
     }
 
+    // Unlike an unreachable provider, a mismatched one answers the same on every request, so it is not asked again
+    // before the retry time.
+    private InvalidOperationException? GetRecentIssuerMismatch(AuthorityState state)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (state.Gate)
+        {
+            return now < state.NextScheduledRefreshAttemptUtc ? state.IssuerMismatch : null;
+        }
+    }
+
     // The caller holds the authority's gate. A fetch that completed synchronously is never joined.
     private Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)> StartOrJoinColdLoad(AuthorityState state)
     {
@@ -393,8 +413,9 @@ internal sealed partial class MultiAuthorityConfigurationManager : IConfiguratio
         try
         {
             var fetched = await state.FetchAsync(timeoutCts.Token).ConfigureAwait(false);
-            StoreRefreshedConfiguration(state, fetched);
-            return (fetched, null);
+            return StoreRefreshedConfiguration(state, fetched)
+                ? (fetched, null)
+                : (null, CreateIssuerMismatch());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

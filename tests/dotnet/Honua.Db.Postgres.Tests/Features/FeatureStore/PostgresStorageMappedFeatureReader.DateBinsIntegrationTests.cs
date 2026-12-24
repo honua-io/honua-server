@@ -31,6 +31,22 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     }
 
     [Fact]
+    public async Task QueryDateBinsAsync_QueryLimit_ReturnsTheFirstBoundaries()
+    {
+        await SeedObservationsAsync();
+        var reader = CreateReader(additionalFields: ObservedAtField);
+
+        var rows = await reader.QueryDateBinsAsync(
+            1,
+            new FeatureQuery { Limit = 2 },
+            new DateBinDefinition { BinField = "observed_at", CalendarUnit = "month" });
+
+        rows.Select(row => row["boundary"]).Should().Equal(
+            new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2024, 2, 1, 0, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
     public async Task QueryDateBinsAsync_SourceSessionOutsideUtc_KeepsCalendarBoundariesInUtc()
     {
         await SeedObservationsAsync();
@@ -72,9 +88,9 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             });
 
         rows.Select(row => (row["boundary"], row["total_population"])).Should().Equal(
-            (origin.ToUniversalTime(), 376000d),
-            (origin.ToUniversalTime().AddDays(30), 500d),
-            (origin.ToUniversalTime().AddDays(60), 9000d));
+            (origin.ToUniversalTime(), 376000L),
+            (origin.ToUniversalTime().AddDays(30), 500L),
+            (origin.ToUniversalTime().AddDays(60), 9000L));
     }
 
     [Fact]

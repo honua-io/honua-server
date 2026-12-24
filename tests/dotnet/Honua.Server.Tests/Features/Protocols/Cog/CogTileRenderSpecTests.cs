@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using FluentAssertions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -18,6 +19,7 @@ using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Primitives;
 using NSubstitute;
@@ -316,7 +318,8 @@ public sealed class CogTileRenderSpecTests
             GraphProvider = Substitute.For<IMetadataV2GraphProvider>(),
             LayerAccessAuthorizer = Substitute.For<ILayerAccessAuthorizer>(),
             ProblemWriter = new CogUnsupportedProblemWriter(
-                new NativeGeoprocessingWorkers(Substitute.For<IExecutionJobDefinitionRegistry>())),
+                new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(Substitute.For<IExecutionJobDefinitionRegistry>()))),
+            TileMatrixSets = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions())),
         });
         var context = new DefaultHttpContext();
         context.Request.QueryString = new QueryString(queryString);

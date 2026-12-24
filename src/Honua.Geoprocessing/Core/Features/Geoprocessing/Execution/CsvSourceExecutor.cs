@@ -3,6 +3,7 @@
 
 using System.Collections.Frozen;
 using System.Globalization;
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Microsoft.Extensions.Options;
@@ -52,23 +53,20 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(10, "Parsing CSV source", cancellationToken).ConfigureAwait(false);
 
-        var inputs = new StepInputReader(job.Spec.Parameters);
-        if (!inputs.TryGet("inline", out var inline) || string.IsNullOrWhiteSpace(inline))
+        var (parsedInputs, inputError) = ReadCsvInputs(job.Spec.Parameters);
+        if (inputError is not null)
         {
-            return JobExecutionResult.InvalidInput(
-                $"Invalid {HandledProcessId} inputs: requires an 'inline' CSV document.");
+            return JobExecutionResult.InvalidInput($"Invalid {HandledProcessId} inputs: {inputError}");
         }
 
-        var delimiter = ',';
-        if (inputs.TryGet("delimiter", out var rawDelimiter) && rawDelimiter!.Length == 1)
-        {
-            delimiter = rawDelimiter[0];
-        }
-
-        List<IFeature> features;
+        CsvParseResult parsed;
         try
         {
-            features = ParseCsv(inline!, delimiter, cancellationToken);
+            parsed = ParseCsv(parsedInputs!, cancellationToken);
+        }
+        catch (TransformInputException ex)
+        {
+            return JobExecutionResult.InvalidInput($"Invalid {HandledProcessId} inputs: {ex.PublicMessage}");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -81,9 +79,9 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         // Publish through the spillable publisher: small results stay inline (back-compat),
         // large results spill to an NDJSON stream so the 50 MiB inline cap does not apply.
         var published = await FeatureStreamPublisher.PublishAsync(
-            FeatureStreamArtifact.ToAsync(features, cancellationToken),
+            FeatureStreamArtifact.ToAsync(parsed.Features, cancellationToken),
             HandledProcessId,
-            inputCount: features.Count,
+            inputCount: parsed.Features.Count,
             _options.CurrentValue.OutputRootDirectory,
             job.OperationId,
             cancellationToken, executionContext: context).ConfigureAwait(false);
@@ -92,31 +90,70 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
         await context.PublishArtifactAsync(published.ArtifactReference, cancellationToken).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", cancellationToken).ConfigureAwait(false);
 
-        return JobExecutionResult.Succeeded();
+        return JobExecutionResult.Succeeded(FormatWarnings(parsed.InvalidWktRows));
     }
 
-    private static List<IFeature> ParseCsv(string body, char delimiter, CancellationToken cancellationToken)
-    {
-        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+    private sealed record CsvParseRequest(string Body, char Delimiter, int? ExplicitSrid);
 
-        using var reader = new StringReader(body);
+    private static (CsvParseRequest? Request, string? Error) ReadCsvInputs(IReadOnlyDictionary<string, string> parameters)
+    {
+        var inputs = new StepInputReader(parameters);
+        if (!inputs.TryGet("inline", out var inline) || string.IsNullOrWhiteSpace(inline))
+        {
+            return (null, "requires an 'inline' CSV document.");
+        }
+
+        var (delimiter, delimiterError) = ReadDelimiter(parameters);
+        if (delimiterError is not null)
+        {
+            return (null, delimiterError);
+        }
+
+        try
+        {
+            return (new CsvParseRequest(inline!, delimiter, inputs.OptionalSrid("srid")), null);
+        }
+        catch (TransformInputException ex)
+        {
+            return (null, ex.PublicMessage);
+        }
+    }
+
+    private static (char Delimiter, string? Error) ReadDelimiter(IReadOnlyDictionary<string, string> parameters)
+    {
+        var key = $"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.delimiter";
+        if (!parameters.TryGetValue(key, out var raw) || raw.Length == 0)
+        {
+            return (',', null);
+        }
+
+        return raw.Length != 1 || raw[0] is '\r' or '\n'
+            ? (',', "'delimiter' must be a single non-newline character.")
+            : (raw[0], null);
+    }
+
+    private static string[]? FormatWarnings(int invalidWktRows)
+        => invalidWktRows > 0
+            ? [string.Create(CultureInfo.InvariantCulture, $"{invalidWktRows} CSV row(s) had invalid WKT geometry.")]
+            : null;
+
+    private readonly record struct CsvParseResult(List<IFeature> Features, int InvalidWktRows);
+
+    private static CsvParseResult ParseCsv(CsvParseRequest request, CancellationToken cancellationToken)
+    {
+        var factory = new GeometryFactory(new PrecisionModel(), request.ExplicitSrid ?? 4326);
+
         string[]? headers = null;
         int? wktIndex = null;
         int? lonIndex = null;
         int? latIndex = null;
 
         var features = new List<IFeature>();
+        var invalidWktRows = 0;
 
-        string? line;
-        while ((line = reader.ReadLine()) is not null)
+        foreach (var fields in ReadRecords(request.Body, request.Delimiter, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
-
-            var fields = ParseRecord(line, delimiter);
             if (fields.Count == 0)
             {
                 continue;
@@ -141,6 +178,12 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
                     }
                 }
 
+                if (lonIndex is null || latIndex is null)
+                {
+                    lonIndex = null;
+                    latIndex = null;
+                }
+
                 continue;
             }
 
@@ -159,7 +202,12 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
                 }
             }
 
-            var geometry = ParseGeometry(fields, wktIndex, lonIndex, latIndex, factory);
+            var (geometry, invalidWkt) = ParseGeometry(fields, wktIndex, lonIndex, latIndex, factory, request.ExplicitSrid);
+            if (invalidWkt)
+            {
+                invalidWktRows++;
+            }
+
             if (geometry is null && attributes.Count == 0)
             {
                 continue;
@@ -168,16 +216,18 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
             features.Add(new Feature(geometry, attributes));
         }
 
-        return features;
+        return new CsvParseResult(features, invalidWktRows);
     }
 
-    private static NtsGeometry? ParseGeometry(
+    private static (NtsGeometry? Geometry, bool InvalidWkt) ParseGeometry(
         List<string> fields,
         int? wktIndex,
         int? lonIndex,
         int? latIndex,
-        GeometryFactory factory)
+        GeometryFactory factory,
+        int? explicitSrid)
     {
+        var invalidWkt = false;
         if (wktIndex.HasValue && wktIndex.Value < fields.Count)
         {
             var wkt = fields[wktIndex.Value];
@@ -185,11 +235,11 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
             {
                 try
                 {
-                    return GeometryExecutorSupport.ReadBoundedWkt(wkt.Trim(), "CSV WKT geometry");
+                    return (ReadWktWithSrid(wkt.Trim(), explicitSrid), false);
                 }
                 catch (Exception ex) when (ex is ParseException or ArgumentException)
                 {
-                    // Ignore malformed WKT; fall through to lon/lat.
+                    invalidWkt = true;
                 }
             }
         }
@@ -201,59 +251,48 @@ internal sealed class CsvSourceExecutor(IOptionsMonitor<GeoprocessingExecutorOpt
             && double.IsFinite(lon)
             && double.IsFinite(lat))
         {
-            return factory.CreatePoint(new Coordinate(lon, lat));
+            return (factory.CreatePoint(new Coordinate(lon, lat)), invalidWkt);
         }
 
-        return null;
+        return (null, invalidWkt);
     }
 
-    // Minimal RFC-4180-style record parse: handles quoted fields and embedded
-    // delimiters/quotes. Single-line records only (the inline contract does not
-    // carry multi-line quoted values; that is a streaming-source concern).
-    private static List<string> ParseRecord(string record, char delimiter)
+    private static NtsGeometry ReadWktWithSrid(string text, int? explicitSrid)
     {
-        var fields = new List<string>();
-        var current = new System.Text.StringBuilder();
-        var inQuotes = false;
-
-        for (var i = 0; i < record.Length; i++)
+        int? srid = explicitSrid;
+        var wkt = text;
+        if (text.StartsWith("SRID=", StringComparison.OrdinalIgnoreCase))
         {
-            var c = record[i];
-            if (inQuotes)
+            var separator = text.IndexOf(';', StringComparison.Ordinal);
+            if (separator <= 5
+                || !int.TryParse(text.AsSpan(5, separator - 5), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedSrid)
+                || parsedSrid <= 0)
             {
-                if (c == '"')
-                {
-                    if (i + 1 < record.Length && record[i + 1] == '"')
-                    {
-                        current.Append('"');
-                        i++;
-                    }
-                    else
-                    {
-                        inQuotes = false;
-                    }
-                }
-                else
-                {
-                    current.Append(c);
-                }
+                throw new ParseException("Invalid EWKT SRID prefix.");
             }
-            else if (c == '"')
-            {
-                inQuotes = true;
-            }
-            else if (c == delimiter)
-            {
-                fields.Add(current.ToString());
-                current.Clear();
-            }
-            else
-            {
-                current.Append(c);
-            }
+
+            srid = parsedSrid;
+            wkt = text[(separator + 1)..].Trim();
         }
 
-        fields.Add(current.ToString());
-        return fields;
+        var geometry = GeometryExecutorSupport.ReadBoundedWkt(wkt, "CSV WKT geometry");
+        if (srid is > 0)
+        {
+            geometry.SRID = srid.Value;
+        }
+
+        return geometry;
+    }
+
+    private static IEnumerable<List<string>> ReadRecords(
+        string body,
+        char delimiter,
+        CancellationToken cancellationToken)
+    {
+        var parser = new CsvRecordParser(body, delimiter);
+        while (parser.ReadNext(cancellationToken) is { } record)
+        {
+            yield return record;
+        }
     }
 }

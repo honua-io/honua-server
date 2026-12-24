@@ -180,6 +180,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             mapping,
             connection: null,
             connectionEncryptionService: null,
+            readSecurity: new(null, null, null, null),
             logger: logger);
     }
 

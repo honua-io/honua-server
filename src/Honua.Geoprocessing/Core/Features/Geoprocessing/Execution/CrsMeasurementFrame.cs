@@ -136,7 +136,7 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
         var units = await ResolveUnitsAsync(inputs.Srid, cancellationToken).ConfigureAwait(false);
         if (inputs.IsGeodesic || units.IsWebMercator)
         {
-            var geodetic = units.IsGeographic
+            var geodetic = MeasuresOnWgs84Unchanged(units, inputs.Srid)
                 ? request.Geometry
                 : await ReprojectAsync(request.Geometry, GeometryReprojector.GeodeticSrid, cancellationToken).ConfigureAwait(false);
             return geodetic is null
@@ -144,15 +144,29 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
                 : new MeasureOutcome(request.Measure.Geodesic(geodetic) / inputs.MetersPerUnit, inputs.Unit, null);
         }
 
-        var planar = request.Measure.Planar(request.Geometry);
         if (units.IsGeographic)
         {
-            return new MeasureOutcome(planar, request.Measure.CrsUnitLabel, null);
+            if (inputs.HasExplicitUnit)
+            {
+                return new MeasureOutcome(
+                    double.NaN,
+                    string.Empty,
+                    $"unit '{inputs.Unit}' is not supported for planar calculations on geographic SRID {inputs.Srid}; "
+                    + $"set geodesic=true or omit 'unit' to receive {request.Measure.CrsUnitLabel}");
+            }
+
+            return new MeasureOutcome(request.Measure.Planar(request.Geometry), request.Measure.CrsUnitLabel, null);
         }
+
+        var planar = request.Measure.Planar(request.Geometry);
 
         var inMeters = planar * Math.Pow(units.MetersPerUnit, request.Measure.UnitExponent);
         return new MeasureOutcome(inMeters / inputs.MetersPerUnit, inputs.Unit, null);
     }
+
+    public static bool MeasuresOnWgs84Unchanged(CrsUnits units, int srid)
+        => units.IsGeographic
+            && (GeographicSridClassifier.IsGeodesicDistanceSafeSrid(srid) || GeographicSridClassifier.IsWgs84AlignedSrid(srid));
 
     private static CrsUnits StaticUnits(int srid)
     {

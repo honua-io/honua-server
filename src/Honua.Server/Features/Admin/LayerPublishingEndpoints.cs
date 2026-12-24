@@ -26,7 +26,7 @@ namespace Honua.Server.Features.Admin;
 
 internal static class LayerPublishingEndpoints
 {
-    private const int MaxSafeLayerPublishingMessageLength = 240;
+    private const int MaxSafeLayerPublishingMessageLength = 512;
     private const string LayerPublishingValidationMessage = "Layer publishing request is invalid.";
     private const string LayerPublishingConflictMessage = "Layer publishing operation conflicted with existing data.";
     private const string LayerPublishingNotFoundMessage = "The requested resource was not found.";

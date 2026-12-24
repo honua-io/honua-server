@@ -63,6 +63,13 @@ internal sealed class ImageServerProjectHandler
             var transformation = ImageServerRequestValues.GetString(values, "transformation");
             if (!string.IsNullOrWhiteSpace(transformation))
             {
+                if (!string.Equals(transformation.Trim(), "image", StringComparison.OrdinalIgnoreCase))
+                {
+                    var error = $"Unsupported transformation '{transformation}'. Only 'image' is supported for image-coordinate-system projection.";
+                    ImageServerLog.InvalidProjectParameters(_logger, layerId, error);
+                    return StandardErrorHelpers.CreateBadRequest(context, error);
+                }
+
                 return await ProjectImageCoordinatesAsync(context, layerId, values, scope, cancellationToken)
                     .ConfigureAwait(false);
             }
@@ -111,7 +118,7 @@ internal sealed class ImageServerProjectHandler
                 return StandardErrorHelpers.CreateBadRequest(context, datumError ?? "Invalid datumTransformation.");
             }
 
-            var maxCurveVertices = GeoServicesGeometryConverter.ResolveConfiguredCurveVertexBudget(context.RequestServices);
+            var budget = new GeometryConversionBudget(GeoServicesGeometryConverter.ResolveConfiguredCurveVertexBudget(context.RequestServices));
             var projectedGeometries = new List<JsonElement>(request.GeometryJsonStrings.Count);
             foreach (var geometryJson in request.GeometryJsonStrings)
             {
@@ -148,7 +155,7 @@ internal sealed class ImageServerProjectHandler
                     sourceSrid,
                     targetSrid,
                     datumSelection,
-                    maxCurveVertices,
+                    budget,
                     cancellationToken).ConfigureAwait(false));
             }
 
@@ -191,6 +198,13 @@ internal sealed class ImageServerProjectHandler
         CancellationToken cancellationToken)
     {
         const int GroundSrid = 4326;
+
+        if (!string.IsNullOrWhiteSpace(ImageServerRequestValues.GetString(values, "inSR")))
+        {
+            const string error = "The 'inSR' parameter is not supported with transformation='image'; input coordinates must be in image sample/line space.";
+            ImageServerLog.InvalidProjectParameters(_logger, layerId, error);
+            return StandardErrorHelpers.CreateBadRequest(context, error);
+        }
 
         if (_rasterStore is null)
         {
@@ -339,7 +353,7 @@ internal sealed class ImageServerProjectHandler
         int inSrid,
         int outSrid,
         DatumTransformationSelection? selection,
-        int maxCurveVertices,
+        GeometryConversionBudget budget,
         CancellationToken cancellationToken)
     {
         var geometry = JsonSerializer.Deserialize(
@@ -347,7 +361,8 @@ internal sealed class ImageServerProjectHandler
             FeatureServerJsonContext.Default.GeoServicesGeometry)
             ?? throw new ArgumentException("Invalid GeoServices JSON geometry format.");
 
-        var wkb = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry, inSrid, maxCurveVertices);
+        var wkb = GeoServicesGeometryConverter.WriteWkb(
+            GeoServicesGeometryConverter.ConvertWithinBudget(geometry, inSrid, budget));
         var projected = await _operationService.ProjectAsync(
             wkb,
             inSrid,

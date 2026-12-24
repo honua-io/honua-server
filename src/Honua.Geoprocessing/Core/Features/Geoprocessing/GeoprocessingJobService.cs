@@ -129,7 +129,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         IJobSecurityContextSealer? jobSecurityContextSealer = null,
         IOptionsMonitor<GpuPacksOptions>? gpuPacksOptions = null,
         ILicenseEntitlementService? licenseService = null,
-        IOptionsMonitor<ExecutionAdmissionOptions>? admissionOptions = null)
+        IOptionsMonitor<ExecutionAdmissionOptions>? admissionOptions = null,
+        IJobWorkerPresence? workerPresence = null)
         : this(
             progressStore,
             cancellationNotifiers,
@@ -157,7 +158,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 backends,
                 admissionEvaluator,
                 new GeoprocessApprovalServices(operationGateway, operationEnvelopeFactory, jobSecurityContextSealer),
-                admissionCoordinator)
+                admissionCoordinator,
+                new RuntimeProfileAvailability(workloadRegistry, workerPresence))
             {
                 HostRuntime = hostRuntime ?? ProcessEnvironmentHostRuntime.Instance,
             },
@@ -281,14 +283,23 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         // every declared LayerId parameter and its read/write operation; the enrichment
         // guard additionally resolves the indirect dataset layer and returns source/dataset
         // pins that close the publication-to-dispatch TOCTOU window.
+        var requestedPlan = plan;
+        plan = (await _authorizer.InputLayers.ResolveNamesAsync(plan, new(_processCatalog, principal), cancellationToken)
+            .ConfigureAwait(false)).Plan;
         await _authorizer.EnsurePlanLayerAccessAsync(principal, plan, _processCatalog, cancellationToken)
             .ConfigureAwait(false);
+
+        if (!MayRouteToGpuRuntime(plan))
+        {
+            await EnsureNativeWorkerAsync(plan, _processCatalog, cancellationToken).ConfigureAwait(false);
+        }
 
         // The bound plan is RETURNED, not discarded. Authoring surfaces must persist it so a
         // later admin-carrying reconcile tick enforces the requester's bindings rather than
         // deriving new ones from the dataset's current target.
-        return await _authorizer.EnsureLayerReadAccessAsync(plan, principal, cancellationToken)
+        plan = await _authorizer.EnsureLayerReadAccessAsync(plan, principal, cancellationToken)
             .ConfigureAwait(false);
+        return JobInputLayerBinder.WithRequestedNames(plan, requestedPlan, _processCatalog);
     }
 
     public PlanValidationResult ValidatePlan(AnalysisPlan plan, ClaimsPrincipal principal)
@@ -775,6 +786,11 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         ValidatePlanStructure(plan);
         EnsurePlanExecutable(plan);
 
+        var requestedPlan = plan;
+        var inputPlan = await _authorizer.InputLayers
+            .ResolveNamesAsync(plan, new(processCatalog, authorizationPrincipal), cancellationToken).ConfigureAwait(false);
+        plan = inputPlan.Plan;
+
         // Custom-code submissions are parameter-driven: the catalog step is only a
         // resource-scope carrier and is not dispatched as the job's executable process.
         // Keep the capability gate on every catalog-executed submission, including the
@@ -896,6 +912,10 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                     .EnsureLayerReadAccessAsync(plan, authorizationPrincipal, cancellationToken)
                     .ConfigureAwait(false);
             }
+
+            resolvedSecurityContext = await _authorizer.InputLayers.RecordGrantedLayersAsync(
+                inputPlan with { Plan = plan }, new(processCatalog, authorizationPrincipal, resolvedSecurityContext), cancellationToken).ConfigureAwait(false);
+            requestedPlan = JobInputLayerBinder.WithRequestedNames(plan, requestedPlan, processCatalog);
         }
         catch (GeoprocessingAuthorizationException ex)
             when (membershipResult.HasRemovedRoles)
@@ -928,10 +948,28 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             throw new GeoprocessingValidationException("A durable submitter identity is required for job submissions.");
         }
 
+        // The job id does not depend on the selected workload. Compute it first so an
+        // incompatible image set can still acknowledge an already-accepted keyed job.
+        var resolvedKey = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey;
+        var jobId = CreateJobId(resolvedKey, ownerId, resolvedSecurityContext.TenantId);
+        var legacyTenantJobId = resolvedKey is not null && !resumingApproved
+            && !inheritsSubmitterSecurityContext && resolvedSecurityContext.TenantId is not null
+            && _authorizer.CaptureReadScope(principal, _rbacOptions).IncludesLegacy
+                ? CreateJobId(resolvedKey, ownerId, null) : null;
+        // Work nothing here can run is refused before approval, so no proposal is stored for it.
+        var checksNativeWorkerAfterRouting = MayRouteToGpuRuntime(plan);
+        if (!isCustomCode
+            && !checksNativeWorkerAfterRouting
+            && await FindUnservedNativeProcessAsync(plan, processCatalog, cancellationToken).ConfigureAwait(false) is { } unservedProcessId
+            && (resolvedKey is null || !await ConfirmKeyedReplayAsync(cancellationToken).ConfigureAwait(false)))
+        {
+            throw NativeWorkerMissing(unservedProcessId);
+        }
+
         if (!resumingApproved)
         {
             await EnsureApprovedAsync(
-                principal, plan, idempotencyKey, protocolMetadata, isCustomCode,
+                principal, requestedPlan, idempotencyKey, protocolMetadata, isCustomCode,
                 resolvedSecurityContext, processCatalog, gpExecution, cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -943,15 +981,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         var requiredRuntimeProfile = isCustomCode
             ? CustomCodeJobContract.RuntimeProfile
             : ResolveRequiredRuntimeProfile(plan, processCatalog);
-        // The job id does not depend on the selected workload. Compute it first so an
-        // incompatible image set can still acknowledge an already-accepted keyed job.
-        var resolvedKey = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey;
-        var jobId = CreateJobId(resolvedKey, ownerId, resolvedSecurityContext.TenantId);
-        var legacyTenantJobId = resolvedKey is not null && !resumingApproved
-            && !inheritsSubmitterSecurityContext && resolvedSecurityContext.TenantId is not null
-            && _authorizer.CaptureReadScope(principal, _rbacOptions).IncludesLegacy
-                ? CreateJobId(resolvedKey, ownerId, null) : null;
-        var requestFingerprint = CreateRequestFingerprint(plan);
+        var requestFingerprint = CreateRequestFingerprint(requestedPlan);
         var workload = await _dispatcher.ResolveWorkloadAsync(
             isCustomCode,
             requiredRuntimeProfile,
@@ -964,7 +994,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             : ResolveEffectiveProtocolControls(protocolMetadata, workload);
 
         Task<bool> ConfirmKeyedReplayAsync(CancellationToken replayToken)
-            => ConfirmKeyedReplayAsyncCore(jobStore, (jobId, legacyTenantJobId, resolvedKey!), replayToken);
+            => ConfirmKeyedReplayAsyncCore(RequireJobStore(), (jobId, legacyTenantJobId, resolvedKey!), replayToken);
 
         // Resolve authorized existing submissions before charging admission/quota or
         // minting new side effects: a caller-supplied idempotency key whose
@@ -1179,6 +1209,11 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                     workload = pendingRasterGpuWorkload;
                 }
             }
+
+            if (!rasterGpuEscalated && checksNativeWorkerAfterRouting)
+            {
+                await EnsureNativeWorkerAsync(plan, processCatalog, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         var partitionKey = string.IsNullOrWhiteSpace(resolvedSecurityContext.TenantId)
@@ -1279,6 +1314,11 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                     }
                     catch (GeoprocessingAdmissionException ex) when (IsGpuConcurrencyDenial(ex))
                     {
+                        if (await FindUnservedNativeProcessAsync(plan, processCatalog, cancellationToken).ConfigureAwait(false) is not null)
+                        {
+                            throw;
+                        }
+
                         var fallbackRouting = RasterGpuRoutingPolicy.Evaluate(
                             plan,
                             rasterGpuOptions,
@@ -2022,7 +2062,10 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         return OperationPriority.Normal;
     }
 
-    private static string? ResolveRequiredRuntimeProfile(
+    private static string? ResolveRequiredRuntimeProfile(AnalysisPlan plan, IProcessCatalog processCatalog)
+        => ResolveRuntimeRequirement(plan, processCatalog)?.RuntimeProfile;
+
+    private static RuntimeRequirement? ResolveRuntimeRequirement(
         AnalysisPlan plan,
         IProcessCatalog processCatalog)
     {
@@ -2042,7 +2085,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             var profile = RuntimeProfiles.Normalize(definition.RuntimeProfile);
             if (!string.Equals(profile, RuntimeProfiles.Managed, StringComparison.Ordinal))
             {
-                return profile;
+                return new RuntimeRequirement(step.ProcessId, profile);
             }
 
             // Dynamic escalation: a few catalog processes are managed for their
@@ -2055,7 +2098,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             // handles the SAME transform.reproject process id under the native profile.
             if (RequiresNativeRuntimeEscalation(step))
             {
-                return RuntimeProfiles.Native;
+                return new RuntimeRequirement(step.ProcessId, RuntimeProfiles.Native);
             }
         }
 

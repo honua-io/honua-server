@@ -30,6 +30,7 @@ internal sealed partial class HonuaFeatureService
         }
 
         var call = await PrepareReplicaCallAsync(request, context).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(call.Layer.Publication);
         var result = await call.Service.ReadPageAsync(call.Page, context.CancellationToken).ConfigureAwait(false);
         if (result is null)
         {

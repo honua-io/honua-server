@@ -25,6 +25,7 @@ public sealed class ExperimentalCapabilityGatingIntegrationTests(
     [
         "serve.3d-tiles-scene",
         "serve.i3s-scene",
+        "serve.3d-geovolumes",
         "scene.catalog",
         "scene.bim-ingest",
         "scene.pointcloud-ingest",
@@ -190,6 +191,7 @@ public sealed class ExperimentalCapabilityGatingIntegrationTests(
     [Theory]
     [InlineData("serve.3d-tiles-scene")]
     [InlineData("serve.i3s-scene")]
+    [InlineData("serve.3d-geovolumes")]
     [InlineData("scene.catalog")]
     [InlineData("scene.bim-ingest")]
     [InlineData("scene.pointcloud-ingest")]
@@ -312,6 +314,33 @@ public sealed class ExperimentalCapabilityGatingIntegrationTests(
         {
             using var client = fixture.CreateAdminClient();
             using var response = await client.GetAsync("/api/v1/admin/alerts/zones");
+
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    // 3D Tiles serving stays on, so the scene module is composed and only the GeoVolumes switch is off.
+    [IntegrationTheory]
+    [InlineData("/ogc/geovolumes")]
+    [InlineData("/ogc/geovolumes/conformance")]
+    [InlineData("/ogc/geovolumes/collections")]
+    [Endpoint("GET /ogc/geovolumes")]
+    [Endpoint("GET /ogc/geovolumes/conformance")]
+    [Endpoint("GET /ogc/geovolumes/collections")]
+    public async Task GeoVolumesEndpoint_WhenSwitchIsOff_IsNotMapped(string path)
+    {
+        var fixture = CreateFixture(experimentalGlobalEnabled: false, perCapabilityEnabled: "serve.3d-tiles-scene")
+            .ShareSchemaWith(disabledPosture.SchemaOwner);
+        await fixture.InitializeAsync();
+
+        try
+        {
+            using var client = fixture.CreateClient();
+            using var response = await client.GetAsync(path);
 
             response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         }

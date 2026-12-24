@@ -37,6 +37,11 @@ public static class RasterWarpResampler
     public static RasterSample SampleNearest(SourceRasterPlane plane, double sourceX, double sourceY)
     {
         ArgumentNullException.ThrowIfNull(plane);
+        if (!double.IsFinite(sourceX) || !double.IsFinite(sourceY))
+        {
+            return default;
+        }
+
         var x = (int)Math.Floor(sourceX);
         var y = (int)Math.Floor(sourceY);
         return ReadPixel(plane, x, y);
@@ -45,15 +50,23 @@ public static class RasterWarpResampler
     public static RasterSample SampleBilinear(SourceRasterPlane plane, double sourceX, double sourceY)
     {
         ArgumentNullException.ThrowIfNull(plane);
+        if (!SampleNearest(plane, sourceX, sourceY).IsValid)
+        {
+            return default;
+        }
+
         var shiftedX = sourceX - 0.5;
         var shiftedY = sourceY - 0.5;
         var x0 = (int)Math.Floor(shiftedX);
         var y0 = (int)Math.Floor(shiftedY);
 
-        var p00 = ReadPixel(plane, x0, y0);
-        var p10 = ReadPixel(plane, x0 + 1, y0);
-        var p01 = ReadPixel(plane, x0, y0 + 1);
-        var p11 = ReadPixel(plane, x0 + 1, y0 + 1);
+        // Within half a pixel of the image edge the outer neighbour does not exist, so the edge pixel stands in for it.
+        var (left, right) = (Math.Max(x0, 0), Math.Min(x0 + 1, plane.Width - 1));
+        var (above, below) = (Math.Max(y0, 0), Math.Min(y0 + 1, plane.Height - 1));
+        var p00 = ReadPixel(plane, left, above);
+        var p10 = ReadPixel(plane, right, above);
+        var p01 = ReadPixel(plane, left, below);
+        var p11 = ReadPixel(plane, right, below);
 
         // Any masked or nodata neighbour falls back to nearest so nodata never bleeds.
         if (!p00.IsValid || !p10.IsValid || !p01.IsValid || !p11.IsValid)

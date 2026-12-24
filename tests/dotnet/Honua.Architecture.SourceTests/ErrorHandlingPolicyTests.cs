@@ -43,6 +43,9 @@ public sealed class ErrorHandlingPolicyTests
         // Pure route-table partials and dispatcher files whose handlers live
         // in companion files that *do* carry error-handling scaffolding.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "AdminInfoEndpoints.cs"),
+        // The reads and writes run through AdminLayerAuthoringEndpoints.DisplaySpatial, which shapes the
+        // 400, 404, 409 and 422 problem details.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "AdminLayerAuthoringEndpoints.Extrusion.cs"),
         // Pure route wiring. Request validation and stream failure handling live in
         // AdminLiveStream (400 for an unknown topic, catch of cancellation and IO).
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Admin", "AdminLiveEndpoints.cs"),
@@ -66,6 +69,8 @@ public sealed class ErrorHandlingPolicyTests
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.Admission.cs"),
         // Projected bbox validation helper returning a tuple error to FeatureStreamEndpoints.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.BboxProjection.cs"),
+        // Layer lookup only: no handler; the endpoints shape the error for a number that does not say which layer it means.
+        ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.LayerChoice.cs"),
         // Admission revalidation helpers only: a revoked stream ends through the authorization filter.
         ArchitectureTestHelpers.CombinePath("src", "Honua.Server", "Features", "Streaming", "FeatureStreamEndpoints.LiveSecurity.cs"),
         // SAML single-logout relay page rendering only: no handler; SamlEndpoints validates the logout request and shapes its errors.

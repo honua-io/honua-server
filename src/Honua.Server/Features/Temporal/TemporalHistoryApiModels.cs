@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Serialization;
+using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Models;
 
 namespace Honua.Server.Features.Temporal;
@@ -78,18 +79,9 @@ public sealed class TemporalFeatureStateResponse
 [JsonSerializable(typeof(IReadOnlyDictionary<string, object?>))]
 [JsonSerializable(typeof(Dictionary<string, object?>))]
 [JsonSerializable(typeof(object))]
-[JsonSerializable(typeof(string))]
-[JsonSerializable(typeof(int))]
-[JsonSerializable(typeof(long))]
-[JsonSerializable(typeof(short))]
-[JsonSerializable(typeof(double))]
-[JsonSerializable(typeof(float))]
-[JsonSerializable(typeof(decimal))]
-[JsonSerializable(typeof(bool))]
-[JsonSerializable(typeof(DateTime))]
-[JsonSerializable(typeof(DateTimeOffset))]
-[JsonSerializable(typeof(Guid))]
-[JsonSerializable(typeof(byte[]))]
+[JsonSerializable(typeof(AotFeatureAttributeTypes))]
+[JsonSerializable(typeof(bool[]))]
+[JsonSerializable(typeof(TimeSpan))]
 [JsonSerializable(typeof(System.Text.Json.JsonElement))]
 internal sealed partial class TemporalHistoryApiJsonContext : System.Text.Json.Serialization.JsonSerializerContext
 {

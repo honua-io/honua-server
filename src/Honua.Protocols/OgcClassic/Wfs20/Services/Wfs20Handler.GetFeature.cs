@@ -235,12 +235,7 @@ internal sealed partial class Wfs20Handler
                         pagedResult.ReturnedCount,
                         pagedResult.NumberMatchedSummary);
 
-                    // Computed projections may need the whole row from storage.
-                    if (builtQuery.RequestedOutFields is null)
-                    {
-                        TryApplyPagedSingleFeatureETag(context, new PagedETagTarget(descriptor.Resource, query, resourceId), pagedResult);
-                    }
-
+                    TryApplyPagedSingleFeatureETag(context, new PagedETagTarget(descriptor.Resource, builtQuery.RequestedQuery), pagedResult);
                     return pagedResult.Result;
                 }
             }
@@ -330,7 +325,7 @@ internal sealed partial class Wfs20Handler
                 planSet.TotalMatched,
                 expectedReturnedCount);
 
-            return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (normalizedFormat, responseMetadata, selectedTypes, sortBy, resourceId)), cancellationToken);
+            return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (normalizedFormat, responseMetadata, selectedTypes, sortBy)), cancellationToken);
         }
         catch (WfsQueryException ex)
         {
@@ -500,7 +495,7 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (request.NormalizedFormat, responseMetadata, [.. selectedTypes], request.SortBy, request.ResourceId)), cancellationToken);
+        return await FormatPlanSetResultAsync(planSet, CreatePlanOptions(context, (request.NormalizedFormat, responseMetadata, [.. selectedTypes], request.SortBy)), cancellationToken);
     }
 
     private sealed class PlanFormatOptions
@@ -510,20 +505,18 @@ internal sealed partial class Wfs20Handler
         public required HttpContext Context { get; init; }
         public required ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes { get; init; }
         public FeatureBinaryExportOrder Ordering { get; init; } = FeatureBinaryExportOrder.SpatialIndex;
-        public HttpContext? SingleResourceContext { get; init; }
     }
 
     private static PlanFormatOptions CreatePlanOptions(
         HttpContext context,
-        (string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata, ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes, string? SortBy, string? ResourceId) args)
+        (string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata, ImmutableArray<WfsFeatureTypeDescriptor> SelectedTypes, string? SortBy) args)
         => new()
         {
             NormalizedFormat = args.NormalizedFormat,
             ResponseMetadata = args.ResponseMetadata,
             Context = context,
             SelectedTypes = args.SelectedTypes,
-            Ordering = ResolveBinaryExportOrder(args.SortBy),
-            SingleResourceContext = !string.IsNullOrWhiteSpace(args.ResourceId) ? context : null
+            Ordering = ResolveBinaryExportOrder(args.SortBy)
         };
 
     private async Task<IResult> CreateEmptyCollectionOrBinaryAsync(
@@ -553,17 +546,15 @@ internal sealed partial class Wfs20Handler
     {
         var formatted = await BuildFormattedPlanResultAsync(planSet, options, cancellationToken);
 
-        if (options.SingleResourceContext is { } responseContext &&
-            formatted.ReturnedCount == 1 &&
+        if (formatted.ReturnedCount == 1 &&
             planSet.Plans.Length == 1 &&
-            planSet.Plans[0].RequestedOutFields is null &&
             planSet.TotalMatched == 1 &&
             formatted.SingleFeature is { } singleFeature)
         {
             var plan = planSet.Plans[0];
             TrySetSingleFeatureETag(
-                responseContext,
-                new SingleFeatureETagSource(plan.Descriptor.Resource, plan.Query, singleFeature));
+                options.Context,
+                new SingleFeatureETagSource(plan.Descriptor.Resource, plan.RequestedQuery, singleFeature));
         }
 
         if (_logger.IsEnabled(LogLevel.Information))

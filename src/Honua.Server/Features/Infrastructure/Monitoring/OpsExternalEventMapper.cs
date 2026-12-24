@@ -138,12 +138,13 @@ internal static class OpsExternalEventMapper
                 latest.TryGetValue((closing, f.Subject.TargetId), out var closedAt) && closedAt >= f.DetectedAt));
     }
 
-    // Repeated reports of one source event are one finding: the latest detail, dated from the first report
-    // and aged from the latest, so an anomaly still being reported stays actionable.
+    // Repeated reports of one open condition are one finding: the latest detail at the worst reported severity, dated
+    // from the first report. Only a report that closes the condition lowers the severity, never a milder report of it.
     private static OpsFinding FirstSeenWithLatestDetail(IEnumerable<OpsFinding> reports, DateTimeOffset now)
     {
         var ordered = reports.OrderBy(f => f.DetectedAt).ToArray();
-        return AgeOneTimeEvent(ordered[^1], now) with
+        var latestOfWorst = ordered.OrderBy(f => f.Severity).ThenBy(f => f.DetectedAt).Last();
+        return AgeOneTimeEvent(latestOfWorst, now) with
         {
             DetectedAt = ordered[0].DetectedAt,
             EvidenceRefs = ordered.SelectMany(f => f.EvidenceRefs).Distinct(StringComparer.Ordinal).ToArray(),
@@ -311,6 +312,18 @@ internal static class OpsExternalEventMapper
         if (Text(detail, "EventID") is "RDS-EVENT-0017" or "RDS-EVENT-0218")
         {
             return new("rds-storage-extended", "The database storage was extended", "RDS reports the allocated storage change finished.") { Severity = OpsFindingSeverity.Info };
+        }
+
+        // AWS files this under "availability", but the instance stays down until its storage is extended.
+        if (Text(detail, "EventID") == "RDS-EVENT-0221")
+        {
+            return new("rds-storage", "The database ran out of storage and shut down", "RDS stopped the instance because its storage is full. Requests that need the database fail until the storage is extended. Capacity changes require operator approval.") { Severity = OpsFindingSeverity.Critical };
+        }
+
+        // AWS files storage autoscaling limit events under "failure", though the instance remains available until storage fills.
+        if (Text(detail, "EventID") is "RDS-EVENT-0223" or "RDS-EVENT-0224")
+        {
+            return Warning("rds-storage", "The database reached its storage autoscaling limit", "RDS stopped or paused automatic storage scaling. Review free storage and the maximum allocated storage limit; capacity changes require operator approval.");
         }
 
         if (categories.Contains("recovery", StringComparer.OrdinalIgnoreCase))

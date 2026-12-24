@@ -39,6 +39,7 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Share.Abstractions;
+using Honua.Core.Features.StagedUploads.Abstractions;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.WorkflowPackages.Abstractions;
 using Honua.Core.Queries.Filters;
@@ -68,6 +69,7 @@ using Honua.Db.Postgres.Features.Observability;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.Db.Postgres.Features.Security;
 using Honua.Db.Postgres.Features.Share;
+using Honua.Db.Postgres.Features.StagedUploads;
 using Honua.Db.Postgres.Features.Styling;
 using Honua.Db.Postgres.Queries.Filters;
 using Microsoft.Extensions.Configuration;
@@ -262,6 +264,10 @@ internal static partial class ServiceCollectionExtensions
             new PostgresOpsHealthRollupStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 configuration["Database:Schema"]));
+        services.AddScoped<ILayerUsageStore>(serviceProvider =>
+            new PostgresLayerUsageStore(
+                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                configuration["Database:Schema"]));
         AddOpsIncidentServices(services, configuration);
         services.AddScoped<IOpsAutonomyPolicyStore>(serviceProvider =>
             new PostgresOpsAutonomyPolicyStore(
@@ -311,6 +317,7 @@ internal static partial class ServiceCollectionExtensions
                     schemaConfiguration.MetadataSchema,
                     serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"])));
         AddAttachmentUploadServices(services, configuration, schemaConfiguration);
+        AddStagedUploadStores(services, schemaConfiguration);
 
         services.AddScoped<ILayerFieldConfigurationStore, PostgresLayerFieldConfigurationStore>();
         services.AddScoped<ILayerTableIntrospectionService, PostgresLayerTableIntrospectionService>();
@@ -510,9 +517,11 @@ internal static partial class ServiceCollectionExtensions
         // Register field profiling service for style suggestions
         services.AddScoped<IFieldProfilingService>(serviceProvider =>
             new PostgresFieldProfilingService(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>(),
-                serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]));
+                new(
+                    serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
+                    LayerReadSecurityResolver.FromServices(serviceProvider),
+                    serviceProvider.GetService<ISchemaContext>()?.CurrentSchema ?? configuration["Database:Schema"]),
+                serviceProvider.GetRequiredService<ILogger<PostgresFieldProfilingService>>()));
 
         AddTableDiscoveryServices(services, configuration);
 
@@ -540,7 +549,7 @@ internal static partial class ServiceCollectionExtensions
                 static options => LayerPublishingOptions.IsValidMaterializationTimeout(options.ValidationTimeoutSeconds),
                 $"{LayerPublishingOptions.SectionName}:ValidationTimeoutSeconds must be between 1 and {LayerPublishingOptions.MaximumMaterializationTimeoutSeconds}.")
             .ValidateOnStart();
-        services.AddScoped<ILayerPublishingService>(serviceProvider =>
+        services.AddScoped(serviceProvider =>
             new PostgreSqlLayerPublishingService(
                 serviceProvider.GetRequiredService<ITableDiscoveryService>(),
                 serviceProvider.GetRequiredService<IMetadataV2GraphStore>(),
@@ -552,7 +561,14 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>(),
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(),
                 serviceProvider.GetService<ISchemaContext>(),
-                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
+                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>())
+            {
+                ServingRules = serviceProvider.GetServices<ILayerServingRule>()
+            });
+        services.AddScoped<ILayerPublishingService>(static serviceProvider =>
+            serviceProvider.GetRequiredService<PostgreSqlLayerPublishingService>());
+        services.AddScoped<ILayerStatusWriter>(static serviceProvider =>
+            serviceProvider.GetRequiredService<PostgreSqlLayerPublishingService>());
 
         services.AddScoped<IImportedTableDeletionService>(serviceProvider =>
             new PostgresImportedTableDeletionService(
@@ -1077,7 +1093,8 @@ internal static partial class ServiceCollectionExtensions
         services.AddSingleton<IDatabaseCompatibilityChecker>(provider =>
             new PostgresDatabaseCompatibilityChecker(
                 provider.GetRequiredService<ILogger<PostgresDatabaseCompatibilityChecker>>(),
-                (connectionString, cancellationToken) => CreateTargetConnectionAsync(provider, connectionString, cancellationToken)));
+                (connectionString, cancellationToken) => CreateTargetConnectionAsync(provider, connectionString, cancellationToken),
+                coreSchemaMigrations.UpgradeFloor is { } upgradeFloor ? upgradeFloor.VerifyAsync : null));
 
         return services;
     }
@@ -1152,6 +1169,15 @@ internal static partial class ServiceCollectionExtensions
                 schemaConfiguration.MetadataSchema,
                 serviceProvider.GetRequiredService<PostgresAttachmentStore>()));
 
+    }
+
+    private static void AddStagedUploadStores(IServiceCollection services, PostgresSchemaConfiguration schemaConfiguration)
+    {
+        services.AddScoped(serviceProvider => new StagedUploadDatabase(
+            serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(), schemaConfiguration.MetadataSchema));
+        services.AddScoped<IStagedUploadSessionStore, PostgresStagedUploadSessionStore>();
+        services.AddScoped<IStagedUploadCleanupStore, PostgresStagedUploadCleanupStore>();
+        services.AddScoped<IStagedArtifactLeaseStore, PostgresStagedArtifactLeaseStore>();
     }
 
     private static int ParsePositiveIntOrDefault(string? value, int defaultValue)

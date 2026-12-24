@@ -103,6 +103,12 @@ internal static partial class OgcWfsImportEndpoints
             return;
         }
 
+        if (DescribeUnusableMove(request) is { } moveError)
+        {
+            await AdminResponseWriter.WriteErrorAsync(context, moveError, StatusCodes.Status400BadRequest);
+            return;
+        }
+
         var importService = context.RequestServices.GetRequiredService<IOgcWfsImportService>();
 
         OgcWfsImportResult result;
@@ -118,6 +124,7 @@ internal static partial class OgcWfsImportEndpoints
                     FeatureTypeNames = request.FeatureTypeNames,
                     TargetSchema = request.TargetSchema,
                     OverwriteExisting = request.OverwriteExisting ?? false,
+                    MovedFromServiceUrl = request.MovedFromServiceUrl,
                     DryRun = isDryRun,
                     ApplyMode = isApplyMode,
                     TargetSrid = request.TargetSrid,
@@ -155,9 +162,29 @@ internal static partial class OgcWfsImportEndpoints
         await Results.Json(result, OgcWfsImportJsonContext.Default.OgcWfsImportResult).ExecuteAsync(context).ConfigureAwait(false);
     }
 
+    private static string? DescribeUnusableMove(OgcWfsImportApiRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.MovedFromServiceUrl))
+        {
+            return null;
+        }
+
+        if (!IsHttpUrl(request.MovedFromServiceUrl))
+        {
+            return "movedFromServiceUrl must be an absolute HTTP or HTTPS URL.";
+        }
+
+        return request.OverwriteExisting == true
+            ? null
+            : "movedFromServiceUrl requires overwriteExisting=true, because it replaces the tables filled from that address.";
+    }
+
+    private static bool IsHttpUrl(string url)
+        => Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
     private static int? TryFailureStatusCode(OgcWfsImportResult result)
     {
-        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies)
+        if (result.ErrorCode is ImportTableOwnershipException.Code or ImportFailureCodes.TargetHasDependencies or WfsTargetTableTakenException.Code)
         {
             return StatusCodes.Status409Conflict;
         }
@@ -199,6 +226,8 @@ internal sealed record OgcWfsImportApiRequest
     public string? TargetSchema { get; init; }
 
     public bool? OverwriteExisting { get; init; }
+
+    public string? MovedFromServiceUrl { get; init; }
 
     public bool? DryRun { get; init; }
 

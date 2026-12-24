@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.Shared.Services;
 using Honua.Infrastructure.Rendering;
 
 namespace Honua.Server.Features.Styling.Sld;
@@ -75,13 +76,18 @@ internal static class SldExpressionConverter
             return new MapLibreExpression(false);
         }
 
-        if (SldExpressionParser.ParseFiniteDouble(literal) is { } number)
+        if (IsCanonicalNumericLabel(literal) && SldExpressionParser.ParseFiniteDouble(literal) is { } number)
         {
             return new MapLibreExpression(number);
         }
 
         return new MapLibreExpression(literal);
     }
+
+    // True when the literal is spelled exactly as MapLibre's to-string writes that number.
+    internal static bool IsNumberText(string literal)
+        => SldExpressionParser.ParseFiniteDouble(literal) is { } number
+            && string.Equals(EcmaScriptNumberFormatter.Format(number), literal, StringComparison.Ordinal);
 
     internal static MapLibreExpression Expr(string op, params MapLibreExpression[] args)
     {
@@ -117,15 +123,22 @@ internal static class SldExpressionConverter
         SldValueTargetKind targetKind,
         SldDiagnosticContext context)
     {
-        var allNumeric = recode.Entries.All(e => IsCanonicalNumericLabel(e.Data));
+        // Text labels also match numbers; only a spelling such as "1.0" needs numeric labels to match the number 1.
+        var needsNumericLabels = recode.Entries.All(e => IsCanonicalNumericLabel(e.Data))
+            && !recode.Entries.All(e => IsNumberText(e.Data));
+        if (needsNumericLabels)
+        {
+            context.Warn("Recode", $"Recode keys are compared as numbers; attribute '{recode.PropertyName}' does not match them when it holds text.");
+        }
+
         var getProp = Expr("get", new MapLibreExpression(recode.PropertyName));
         var items = new List<MapLibreExpression>
         {
             new("match"),
-            allNumeric ? getProp : Expr("to-string", getProp)
+            needsNumericLabels ? getProp : Expr("to-string", getProp)
         };
 
-        var added = allNumeric
+        var added = needsNumericLabels
             ? AppendNumericRecodeEntries(recode.Entries, targetKind, new RecodeAppendTarget(items, context))
             : AppendStringRecodeEntries(recode.Entries, targetKind, new RecodeAppendTarget(items, context));
         if (added == 0)

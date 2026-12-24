@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Raster.Domain;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit.Attributes;
 
@@ -31,6 +32,77 @@ public sealed partial class PostgresRasterStoreGridTileIntegrationTests
         {
             await fixture.DropSchemaAsync(schemaName);
         }
+    }
+
+    [IntegrationTheory]
+    [InlineData(PictureRequest.MosaicTile)]
+    [InlineData(PictureRequest.MosaicExport)]
+    [InlineData(PictureRequest.StretchedMosaicExport)]
+    public async Task RenderMosaicPng_ForeignRasterId_DoesNotAffectAlphaOrStretchRange(PictureRequest request)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreGridTileIntegrationTests));
+        try
+        {
+            await CreateSchemaAsync(schemaName);
+            var (ownRasterId, foreignRasterId) = await SeedOwnAndForeignFourBandRastersAsync(schemaName);
+
+            var png = await RequestPngAsync(schemaName, [ownRasterId, foreignRasterId], request);
+            var bright = await ReadBandsAsync(schemaName, png, 1);
+            var dark = await ReadBandsAsync(schemaName, png, 2);
+            bright.Should().Equal(255, 255, 255, 128);
+            dark.Should().Equal(0, 0, 0, 255);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task GetMosaicImageTileAsync_WebMercatorForeignRasterId_KeepsAlphaBand()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreGridTileIntegrationTests));
+        try
+        {
+            await CreateSchemaAsync(schemaName);
+            var (ownRasterId, foreignRasterId) = await SeedOwnAndForeignFourBandRastersAsync(schemaName);
+
+            var tile = await CreateStore(schemaName).GetMosaicImageTileAsync(
+                LayerId, [ownRasterId, foreignRasterId], RasterMergeStrategy.Newest, level: 15, col: 16384, row: 16383);
+
+            tile.Should().NotBeNull();
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT ST_NumBands(ST_FromGDALRaster(@png))";
+            command.Parameters.AddWithValue("png", tile!.Value.Data);
+            ((int)(await command.ExecuteScalarAsync())!).Should().Be(4);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task<(long OwnRasterId, long ForeignRasterId)> SeedOwnAndForeignFourBandRastersAsync(string schemaName)
+    {
+        var ownRasterId = await SeedSixteenBitFourBandRasterAsync(schemaName, upperLeftX: 0);
+        var foreignRasterId = await SeedSixteenBitFourBandRasterAsync(schemaName, upperLeftX: FourBandSide);
+        await fixture.ExecuteAsync(
+            $"UPDATE raster_data SET fourth_band_is_alpha = TRUE WHERE id = {ownRasterId}", schemaName);
+        await fixture.ExecuteAsync(
+            $"UPDATE raster_data SET layer_id = {LayerId + 1}, fourth_band_is_alpha = FALSE WHERE id = {foreignRasterId}", schemaName);
+        await fixture.ExecuteAsync(
+            $"""
+            INSERT INTO raster_statistics
+                (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
+            VALUES
+                ({foreignRasterId}, 1, 0, 65535, 1000, 0, 16, 0),
+                ({foreignRasterId}, 2, 0, 65535, 1000, 0, 16, 0),
+                ({foreignRasterId}, 3, 0, 65535, 1000, 0, 16, 0),
+                ({foreignRasterId}, 4, 0, 65535, 65535, 0, 16, 0)
+            """,
+            schemaName);
+        return (ownRasterId, foreignRasterId);
     }
 
     private async Task SeedCurrentCachedTileAsync(string schemaName, long rasterId)

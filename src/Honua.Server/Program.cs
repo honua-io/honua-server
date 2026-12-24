@@ -676,6 +676,8 @@ builder.Services.Configure<FileUploadSecurityOptions>(
 builder.Services.AddScoped<Honua.Infrastructure.Attachments.AttachmentUploadContentVerifier>();
 builder.Services.AddScoped<Honua.Core.Features.Attachments.Abstractions.IAttachmentUploadPublisher,
     Honua.Infrastructure.Attachments.AttachmentUploadPublisher>();
+Honua.Infrastructure.StagedUploads.StagedUploadServiceCollectionExtensions.AddStagedUploads(
+    builder.Services, builder.Configuration);
 
 // Federated-query planning and source configuration.
 // Experimental gate (PA-001): federated query is off by default. Set
@@ -1743,6 +1745,12 @@ catch (Exception ex) when (Honua.Server.Hosting.GatedBootShutdown.IsSchemaFloorR
     await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);
     return;
 }
+catch (Exception ex) when (Honua.Server.Hosting.GatedBootShutdown.IsSchemaCompatibilityRefusal(ex)
+    && !Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
+{
+    await Honua.Server.Hosting.GatedBootShutdown.StopRefusedHostAsync(app, ex.Message);
+    return;
+}
 catch (Exception ex) when (Honua.Server.Hosting.GatedBootShutdown.IsAttachmentBindingRefusal(ex)
     && !Honua.Server.Hosting.GatedBootShutdown.IsInProcessTestServer(app))
 {
@@ -1958,7 +1966,7 @@ async Task RunDatabaseMigrationsAsync()
             // In non-Development environments, re-throw so the app fails to start
             // (gives a clear CrashLoopBackOff signal in Kubernetes) — unless degraded
             // start is enabled and the failure is transient connectivity.
-            if (error is Honua.Core.Features.Infrastructure.Domain.DatabaseSchemaCompatibilityException ||
+            if (Honua.Server.Hosting.GatedBootShutdown.IsSchemaCompatibilityRefusal(error) ||
                 (!TryEnterDegradedStart("migrations", error, migrationsPending: true)
                 && failOnDatabaseStartupFailure))
             {
@@ -1995,7 +2003,7 @@ async Task RunDatabaseMigrationsAsync()
         // In non-Development environments, re-throw so the app fails to start
         // (gives a clear CrashLoopBackOff signal in Kubernetes) — unless degraded
         // start is enabled and the failure is transient connectivity.
-        if (ex is Honua.Core.Features.Infrastructure.Domain.DatabaseSchemaCompatibilityException ||
+        if (Honua.Server.Hosting.GatedBootShutdown.IsSchemaCompatibilityRefusal(ex) ||
             (!TryEnterDegradedStart("migrations", ex, migrationsPending: true)
             && failOnDatabaseStartupFailure))
         {
@@ -2143,7 +2151,8 @@ async Task RunPostGisPreflightCheckAsync()
 
     var errorMessage = result.ErrorMessage ?? "Database compatibility check failed.";
 
-    if (failOnDatabaseStartupFailure)
+    if (failOnDatabaseStartupFailure
+        || result.Error is Honua.Core.Features.Infrastructure.Domain.DatabaseUpgradeNotSupportedException)
     {
         Honua.Infrastructure.Logging.Log.PostGisPreflightCheckFailedCritical(
             app.Logger,

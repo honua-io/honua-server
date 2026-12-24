@@ -161,7 +161,7 @@ jobs:
             github_actor=${{ github.actor }}
             github_token=${{ github.token }}
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-worker-gdal-amd64
-          cache-to: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-worker-gdal-amd64,mode=max' || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/trunk' && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-worker-gdal-amd64,mode=max' || '' }}
           provenance: false
           sbom: false
 
@@ -525,7 +525,7 @@ jobs:
           name: trivy-worker-gdal-${{ github.sha }}
 
       - name: Upload worker scan results
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-worker-gdal.sarif
           category: worker-gdal

@@ -14,6 +14,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
@@ -232,7 +233,7 @@ internal static partial class MapServerEndpoints
 
             var timeValue = GetValue(values, "time");
             var timeRelationValue = GeoServicesLayerTimeResolver.NormalizeTimeRelation(GetValue(values, "timeRelation"));
-            var serviceSrid = ResolveIdentifyServiceSrid(service, publishedLayers);
+            var serviceSrid = service.ResolveSrid(publishedLayers.Select(static layer => layer.Resource));
 
             if (!TryResolveIdentifySrid(srValue, geometry, serviceSrid, out var geometrySrid, out var srError))
             {
@@ -921,13 +922,6 @@ internal static partial class MapServerEndpoints
         return [.. descriptors.OrderBy(static layer => layer.PublicLayerId)];
     }
 
-    private static int ResolveIdentifyServiceSrid(
-        MetadataV2Service service,
-        IReadOnlyList<IdentifyLayerDescriptor> layers)
-        => service.SpatialReference?.ResolveSrid()
-            ?? layers.Select(static layer => layer.Resource.ReadSrid()).FirstOrDefault(static srid => srid.HasValue)
-            ?? SpatialReference.WGS84.Wkid;
-
     private static bool HasIdentifyGeometry(MetadataV2Object resource)
     {
         var geometryType = resource.ReadGeometryType();
@@ -1291,7 +1285,7 @@ internal static partial class MapServerEndpoints
             return wkb;
         }
 
-        return new WKBWriter().Write(geometry.Buffer(tolerance));
+        return new GeometryWkbWriter().Write(geometry.Buffer(tolerance));
     }
 
     private static byte[] CreatePointBufferWkb(double x, double y, double tolerance)

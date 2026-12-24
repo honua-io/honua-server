@@ -24,6 +24,11 @@ internal sealed class LayerDissolveExecutor : LayerSourcedFeatureExecutor
 
     protected override string ProcessId => HandledProcessId;
 
+    private protected override IEnumerable<(string Parameter, string Field)> ReadFieldReferences(StepInputReader inputs)
+        => base.ReadFieldReferences(inputs).Concat(
+            StatisticsSupport.ParseFieldList(inputs.GetOrDefault("groupByFields", string.Empty))
+                .Select(field => ("groupByFields", field)));
+
     protected override List<IFeature> Apply(
         List<IFeature> source,
         StepInputReader inputs,

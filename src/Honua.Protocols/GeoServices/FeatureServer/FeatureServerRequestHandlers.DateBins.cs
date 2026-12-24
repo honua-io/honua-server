@@ -134,6 +134,8 @@ internal static partial class FeatureServerEndpoints
                 [$"Field '{binField}' does not exist on the layer."]);
         }
 
+        binField = ResolveSchemaFieldName(resource, binField);
+
         // Parse bin JSON parameter
         var binJson = GetValueString(values, "bin");
         if (string.IsNullOrWhiteSpace(binJson))
@@ -185,7 +187,8 @@ internal static partial class FeatureServerEndpoints
             return filterError;
         }
 
-        query = filteredQuery;
+        var maxBins = ResolveMaxBins(context);
+        query = LimitBins(filteredQuery, maxBins);
 
         var featureReader = await ResolveAnalyticsFeatureReaderAsync(
             context, snapshot, service, resource, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
@@ -201,18 +204,10 @@ internal static partial class FeatureServerEndpoints
                 "queryDateBins is not supported by the configured feature provider for this layer.");
         }
 
-        var responseFeatures = rows.Select(row => new GeoServicesFeature
-        {
-            Attributes = new Dictionary<string, object?>(row)
-        }).ToArray();
-
-        var response = new QueryResponse
-        {
-            Fields = BuildDateBinFields(resource, dateBin.OutStatistics ?? ImmutableArray<StatisticDefinition>.Empty),
-            Features = responseFeatures
-        };
-
-        return Results.Json(response, FeatureServerJsonContext.Default.QueryResponse, contentType: "application/json");
+        return CreateBinsResponse(
+            BuildDateBinFields(resource, dateBin.OutStatistics ?? ImmutableArray<StatisticDefinition>.Empty),
+            rows,
+            maxBins);
     }
 
     internal static GeoServicesFieldInfo[] BuildDateBinFields(
@@ -263,6 +258,12 @@ internal static partial class FeatureServerEndpoints
             if (root.TryGetProperty("calendarBin", out var calendarElement) &&
                 calendarElement.ValueKind == JsonValueKind.Object)
             {
+                if (ValidateCalendarBinMembers(calendarElement, "calendarBin") is { } calendarMemberError)
+                {
+                    error = calendarMemberError;
+                    return false;
+                }
+
                 var unit = FeatureServerJsonMembers.ReadString(calendarElement, "unit");
                 if (string.IsNullOrWhiteSpace(unit))
                 {
@@ -296,18 +297,11 @@ internal static partial class FeatureServerEndpoints
                     return false;
                 }
 
-                DateTimeOffset? origin = null;
-                if (fixedElement.TryGetProperty("origin", out var originElement) &&
-                    originElement.ValueKind == JsonValueKind.Number &&
-                    originElement.TryGetInt64(out var originMs))
+                var (origin, originError) = ParseFixedBinOrigin(fixedElement, "fixedBin");
+                if (originError is not null)
                 {
-                    if (originMs is < ExactAttributeValues.MinEpochMilliseconds or > ExactAttributeValues.MaxUtcEpochMilliseconds)
-                    {
-                        error = "fixedBin.origin is out of range.";
-                        return false;
-                    }
-
-                    origin = DateTimeOffset.FromUnixTimeMilliseconds(originMs);
+                    error = originError;
+                    return false;
                 }
 
                 dateBin = new DateBinDefinition
@@ -327,6 +321,55 @@ internal static partial class FeatureServerEndpoints
             error = "bin is not valid JSON.";
             return false;
         }
+    }
+
+    private static string? ValidateCalendarBinMembers(JsonElement calendarElement, string paramName)
+    {
+        foreach (var property in calendarElement.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+
+            if (string.Equals(property.Name, "timezone", StringComparison.OrdinalIgnoreCase))
+            {
+                if (property.Value.ValueKind != JsonValueKind.String ||
+                    !string.Equals(property.Value.GetString(), "UTC", StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"{paramName}.timezone is not supported; calendar bins are computed in UTC.";
+                }
+            }
+            else if (string.Equals(property.Name, "offset", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{paramName}.offset is not supported.";
+            }
+        }
+
+        return null;
+    }
+
+    private static (DateTimeOffset? Origin, string? Error) ParseFixedBinOrigin(
+        JsonElement fixedElement,
+        string paramName)
+    {
+        if (!fixedElement.TryGetProperty("origin", out var originElement) ||
+            originElement.ValueKind == JsonValueKind.Null)
+        {
+            return (null, null);
+        }
+
+        if (originElement.ValueKind != JsonValueKind.Number || !originElement.TryGetInt64(out var originMs))
+        {
+            return (null, $"{paramName}.origin must be an integer Unix epoch timestamp in milliseconds.");
+        }
+
+        if (originMs is < ExactAttributeValues.MinEpochMilliseconds or > ExactAttributeValues.MaxUtcEpochMilliseconds)
+        {
+            return (null, $"{paramName}.origin is out of range.");
+        }
+
+        return (DateTimeOffset.FromUnixTimeMilliseconds(originMs), null);
     }
 
     // A calendar bin truncates to one named unit; a plural or unknown unit fails instead of
@@ -398,64 +441,11 @@ internal static partial class FeatureServerEndpoints
         return (TimeSpan.FromSeconds(totalSeconds), null);
     }
 
-    private static bool TryParseOutStatistics(string json, out ImmutableArray<StatisticDefinition> outStats, out string? error)
+    internal static bool TryParseOutStatistics(string json, out ImmutableArray<StatisticDefinition> outStats, out string? error)
     {
-        outStats = ImmutableArray<StatisticDefinition>.Empty;
-        error = null;
-
-        try
-        {
-            using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-
-            if (root.ValueKind != JsonValueKind.Array)
-            {
-                error = "outStatistics must be a JSON array.";
-                return false;
-            }
-
-            var builder = ImmutableArray.CreateBuilder<StatisticDefinition>();
-            foreach (var element in root.EnumerateArray())
-            {
-                if (element.ValueKind != JsonValueKind.Object)
-                {
-                    error = "Each outStatistics entry must be a JSON object.";
-                    return false;
-                }
-
-                var statisticType = FeatureServerJsonMembers.ReadString(element, "statisticType");
-                var onField = FeatureServerJsonMembers.ReadString(element, "onStatisticField");
-                var outFieldName = FeatureServerJsonMembers.ReadString(element, "outStatisticFieldName");
-
-                if (string.IsNullOrWhiteSpace(statisticType) ||
-                    string.IsNullOrWhiteSpace(onField) ||
-                    string.IsNullOrWhiteSpace(outFieldName))
-                {
-                    error = "Each outStatistics entry requires statisticType, onStatisticField, and outStatisticFieldName.";
-                    return false;
-                }
-
-                if (StatisticTypeParser.TryParse(statisticType) is not { } parsedType)
-                {
-                    error = $"Unsupported statisticType: {statisticType}.";
-                    return false;
-                }
-
-                builder.Add(new StatisticDefinition
-                {
-                    StatisticType = parsedType,
-                    OnStatisticField = onField,
-                    OutStatisticFieldName = outFieldName
-                });
-            }
-
-            outStats = builder.ToImmutable();
-            return true;
-        }
-        catch (JsonException)
-        {
-            error = "outStatistics is not valid JSON.";
-            return false;
-        }
+        var parsed = OutStatisticsJsonParser.Parse(json);
+        outStats = parsed.Definitions;
+        error = parsed.Error;
+        return parsed.Succeeded;
     }
 }

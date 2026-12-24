@@ -109,6 +109,13 @@ public interface IRasterStore
         RasterIdentifyRendering? rendering = null,
         CancellationToken cancellationToken = default);
 
+    // The band ranges a picture without a rendering rule is stretched over: the union of the sources'
+    // own ranges, for the colour bands it draws. DefaultDisplayStretch turns them into display values.
+    Task<RasterStatistics[]> GetDefaultDisplayStatisticsAsync(
+        int layerId,
+        long[] rasterIds,
+        CancellationToken cancellationToken = default);
+
     Task<RasterExtent?> GetExtentAsync(int layerId, long rasterId, CancellationToken cancellationToken = default);
 
     Task<RasterInfo?> GetPrimaryRasterInfoAsync(int layerId, CancellationToken cancellationToken = default);

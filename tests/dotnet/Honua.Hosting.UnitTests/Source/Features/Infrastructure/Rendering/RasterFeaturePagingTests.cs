@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Rendering;
@@ -38,7 +39,7 @@ public partial class RasterFeaturePagingTests
         var png = await RasterMapRenderingPipeline.RenderBoundStyleVectorLayersAsync(
             reader,
             Substitute.For<ILayerStyleCatalog>(),
-            [new RasterMapRenderingPipeline.BoundStyleVectorLayer(LayerId, MetadataV2GeometryType.Point, 3857, RedCircleStyle)],
+            [new RasterMapRenderingPipeline.BoundStyleVectorLayer(LayerId, MetadataV2GeometryType.Point, 3857, RedCircleStyle) { Publication = null }],
             new SkiaMapRenderer.RenderExtent(0, 0, 100, 100),
             requestSrid: 3857,
             imageWidth: 100,
@@ -64,7 +65,7 @@ public partial class RasterFeaturePagingTests
         var png = await RasterMapRenderingPipeline.RenderBoundStyleVectorLayersAsync(
             reader,
             Substitute.For<ILayerStyleCatalog>(),
-            [new RasterMapRenderingPipeline.BoundStyleVectorLayer(LayerId, MetadataV2GeometryType.Point, 3857, CasingUnderCentreStyle)],
+            [new RasterMapRenderingPipeline.BoundStyleVectorLayer(LayerId, MetadataV2GeometryType.Point, 3857, CasingUnderCentreStyle) { Publication = null }],
             new SkiaMapRenderer.RenderExtent(0, 0, 100, 100),
             requestSrid: 3857,
             imageWidth: 100,
@@ -92,6 +93,7 @@ public partial class RasterFeaturePagingTests
                 firstPage: Feature.Create(1, TestGeometries.WkbPoint(50, 50), ImmutableDictionary<string, object?>.Empty),
                 secondPage: Feature.Create(2, TestGeometries.WkbPoint(58, 50), ImmutableDictionary<string, object?>.Empty)),
             LayerId = LayerId,
+            Publication = null,
             Query = new FeatureQuery { Limit = 1 }
         };
 
@@ -103,6 +105,39 @@ public partial class RasterFeaturePagingTests
 
         canvas.Flush();
         bitmap.GetPixel(50, 50).Should().Be(SKColors.Red, "a later page's casing must not cover an earlier page's centre");
+    }
+
+    [UnitTest]
+    public async Task ReadDrawBatchesAsync_SeveralPages_ReadsEachPageThroughThePublishedLayer()
+    {
+        var published = new MetadataV2Layer { Metadata = new MetadataV2ObjectMetadata { Id = "published" }, ResourceId = "resource" };
+        var layerPerPage = new List<MetadataV2Layer?>();
+        var layerWhileDrawing = new List<MetadataV2Layer?>();
+        var reader = Substitute.For<IFeatureReader, IPagedFeatureReader>();
+        ((IPagedFeatureReader)reader).QueryPageAsync(LayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                await Task.Yield();
+                layerPerPage.Add(LayerDefinitionFilterScope.Current);
+                return PagedQueryResult<Feature>.Create(
+                    [Feature.Create(layerPerPage.Count, TestGeometries.WkbPoint(50, 50))], hasMoreResults: layerPerPage.Count < 3);
+            });
+        var source = new LayerFeatureSource
+        {
+            Reader = reader,
+            LayerId = LayerId,
+            Publication = published,
+            Query = new FeatureQuery { Limit = 1 }
+        };
+
+        await foreach (var _ in RasterMapRenderingPipeline.ReadDrawBatchesAsync(
+            source, StyleTranslator.ParseStyleLayers(CasingUnderCentreStyle), CancellationToken.None))
+        {
+            layerWhileDrawing.Add(LayerDefinitionFilterScope.Current);
+        }
+
+        layerPerPage.Should().HaveCountGreaterThanOrEqualTo(3).And.OnlyContain(layer => ReferenceEquals(layer, published));
+        layerWhileDrawing.Should().OnlyContain(static layer => layer == null);
     }
 
     [UnitTheory]
@@ -289,6 +324,7 @@ public partial class RasterFeaturePagingTests
         {
             Reader = reader,
             LayerId = LayerId,
+            Publication = null,
             Canvas = canvas,
             GeometryType = MetadataV2GeometryType.Point,
             StylePlan = RasterMapRenderingPipeline.BuildRasterStylePlanFromJson(style),

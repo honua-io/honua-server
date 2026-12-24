@@ -497,14 +497,22 @@ internal static class SldParser
             .FirstOrDefault(e => e.Name.LocalName == "PropertyName");
         if (propertyName != null)
         {
+            if (HasExtraLabelParts(labelElement, propertyName))
+            {
+                diagnostics.Add(Warn(
+                    "TextSymbolizer.Label",
+                    "Label contains multiple expressions or literal text segments; only the first PropertyName reference was converted.",
+                    ruleName));
+            }
+
             return $"{{{propertyName.Value.Trim()}}}";
         }
 
-        if (labelElement.Elements().Any(e => e.Name.LocalName == "Function"))
+        if (labelElement.Elements().FirstOrDefault(e => e.Name.LocalName != "Literal") is { } expression)
         {
             diagnostics.Add(Warn(
-                "Function",
-                "Label uses an OGC Function expression; only PropertyName references are converted.",
+                expression.Name.LocalName,
+                $"Label uses an OGC {expression.Name.LocalName} expression; only PropertyName references are converted.",
                 ruleName));
             return null;
         }
@@ -512,6 +520,12 @@ internal static class SldParser
         var literal = labelElement.Value?.Trim();
         return string.IsNullOrEmpty(literal) ? null : literal;
     }
+
+    private static bool HasExtraLabelParts(XElement labelElement, XElement propertyName)
+        => labelElement.Nodes().Any(node =>
+            node != propertyName
+            && (node is XText textNode && !string.IsNullOrWhiteSpace(textNode.Value)
+                || node is XElement));
 
     private static SldFill? ParseFill(
         XElement? fill,

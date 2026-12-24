@@ -353,9 +353,12 @@ The scoped `GP Alias Contract` check runs the real GeoServices alias tests and O
 
 | Workflow file | Name | Triggers | Notes |
 |---|---|---|---|
-| `alerting-enabled-candidate.yml` | Alerting Enabled Candidate | path-filtered `pull_request`, `workflow_dispatch` | Exact-candidate qualification lane for the opt-in (`Alerts:Enabled=true`) Postgres webhook delivery path. On pull requests, validates the receipt schema only. On manual dispatch, validates an existing hosted-evidence artifact for the supplied source SHA and retains the receipt for 90 days; it does not produce that artifact or execute .NET tests. The ordinary Console and Alerts CI shard executes the bounded webhook fixture. Required PR Gate executes the retained Preview audit/isolation floor tests. |
+| `alerting-enabled-candidate.yml` | Alerting Enabled Candidate | path-filtered `pull_request`, `workflow_dispatch` | Exact-candidate qualification lane for the opt-in (`Alerts:Enabled=true`) Postgres webhook delivery path. On pull requests, validates the retained hosted receipt schema only (`scripts/qualification/validate-alerting-candidate.py`). On manual dispatch, checks out the exact `candidate_source_sha`, executes `AlertWebhookDeliveryE2eTests`, verifies zero skips/failures via `validate_trx`, and retains the TRX and source SHA for 90 days; it does not claim to produce the separate 9-scenario hosted receipt bundle. The ordinary Console and Alerts CI shard also executes the bounded webhook fixture, and required PR Gate executes the retained Preview audit/isolation floor tests. |
 | `openapi-contract-governance.yml` | OpenAPI Contract Governance | `pull_request`, `workflow_dispatch` | Path-scoped to the API surface; enforces the breaking-change policy (`OPENAPI_ALLOW_BREAKING_CHANGES` is the deliberate escape). |
 | `openapi-drift.yml` | OpenAPI Drift Check | `pull_request`, `workflow_dispatch` | Regenerates the OpenAPI document and fails on drift from the committed contract. |
+| `sdk-conformance-suite.yml` | SDK Conformance Suite | `pull_request`, `push` | Checks the cross-SDK scenario list against its schema, then seeds a migrated PostGIS twice within 60 seconds per run, compares the answer keys and runs the seed tests without skips. Tests the fault proxy, the result checker, the pin drift check and the nightly gate, then starts the published server image with the `sdk-conformance` action and checks row counts, replica sync and the faults over HTTP. |
+| `sdk-conformance-drift.yml` | SDK Conformance Drift | weekly `schedule`, `workflow_dispatch` | Reads the suite commit that each SDK repository pins and fails when one lacks a suite change older than 14 days, or when the scenario list and an SDK's required counts disagree. |
+| `sdk-conformance-candidate.yml` | SDK Conformance Candidate | `workflow_dispatch` | Starts the `sdk-conformance` action at the tier candidate on one release candidate digest, requires the image to be built from the named commit and runs the checks over HTTP. |
 | `import-fidelity-scorecard-governance.yml` | Import Fidelity Scorecard Governance | `pull_request`, `workflow_dispatch` | Path-scoped to parity/baseline/perf-budget assets; smoke-tests the perf-parity gate (#1249) with pass/fail fixtures. |
 | `capability-matrix-aggregation.yml` | Capability Matrix Aggregation | `pull_request`, weekly `schedule`, `workflow_dispatch` | Joins `feature-catalog.json`, `docs/cite-status.md`, the GeoServices REST parity index, capability crosswalks, and committed client-compat envelopes into `docs/gis/data/capability-matrix.v1.json` (#2892/#2893). Generator/input validation is strict; committed-file drift is advisory. PR inputs include the licensing constants in `FeatureCatalog.cs` used to resolve manifest entitlements. PR operation-capability completeness, registry resolution and authored artifact checks run in the existing PR Gate architecture job after canonical catalog regeneration; scheduled/manual aggregation runs audit the committed catalog. |
 | `install-images.yml` | Install Images | `pull_request` (base `trunk`, install image paths), `push` to `trunk` (same paths), weekly `schedule`, `workflow_dispatch` | Builds the small images installs run beside the server: `docker/postgres-client` (psql for the Launch Stack start-up containers) and `docker/console-web` (the Compose quickstart Console web server) and `docker/compose-postgres` (the Compose installs' PostgreSQL 17 / PostGIS / pgRouting database). Pull requests build, smoke and block fixable HIGH/CRITICAL findings on linux/amd64 and linux/arm64, and `database-upgrade` runs `scripts/docker/test-compose-postgres-upgrade.sh` (a volume created on the previous base starts with refreshed collation versions). Trunk, schedule and dispatch runs pass `publish-authorization.yml`, push one multi-platform digest per image to the public `honua-server` package, run `scripts/ci/trivy-release-gate.sh` on each platform of that digest, then assign `<image>` tags, attest and verify anonymous pull. |
@@ -545,9 +548,9 @@ which is why both the run count and exact observed span are recorded.
 | `mcp-inspector-pagination.yml` | Installed Inspector Pagination Controls | `pull_request`, `push` (matching paths) | Runs the public installed Inspector CLI against controlled peers to verify transparent pagination observation, compressed-response decoding and fail-closed controls. Source-bound controls are separate from candidate/version qualification. |
 | `mcp-client-contract.yml` | MCP Client Contract | path-filtered ready `pull_request` / `push`, daily `schedule` (11:40 UTC) | Exercises every MCP view through pinned published SDK and Inspector clients against the server, checking both content channels and documented inputs. Draft conversion cancels admission; draft PRs skip the contract job. |
 | `flaky-detection.yml` | Flaky Test Detection | daily `schedule` (05:00 UTC), `workflow_dispatch` | Bounded, **incremental** flake hunt (ADR-0037). Each run takes a rotating window of `.github/ci-shards.json` shards (default 6), re-runs each shard's own filter under its own inner budget via `scripts/ci/run-server-test-shard.sh` (default 2 iterations), and reports per-shard flake candidates through `scripts/ci/summarize-flaky-detection.py`. The whole shard set is covered every `ceil(shards / shard_count)` days. Test commands run in dedicated process groups; cancellation cleans up the group and snapshotted descendants, including those that leave the group, with a bounded half-second escalation. Group escalation reaches children forked after the snapshot. Signal handlers are installed before child creation and record cancellation for cleanup outside the active child wait, checked every 0.1 seconds; this also preserves cancellation during startup without reentering the subprocess wait lock. Reports only; it never gates. Also runs the validated issue-backed quarantine in a separate non-gating matrix, without retries or exclusions. |
-| `flake-quarantine.yml` | Publish Flaky Test Quarantine | completed `workflow_run` [CI, PR Gate] | Trusted same-repository publisher: validates raw first/retry TRX and candidate hashes; requires unambiguous identities within selected failed methods (including passing siblings) and all retry rows, files one bot issue per project/method, and maintains at most 25 active issue-backed exclusions expiring within 14 days. Reads one shard artifact per shard: the highest `-attempt-<n>` (unsuffixed names count as attempt 0). A coalescing publisher sweeps the CI and PR Gate run histories and reads artifacts per completed trusted source run, avoiding the repository-wide artifact listing. An overlap watermark preserves old-run reruns and deferred batches; each sweep inspects at most 25 source runs (including empty ones), reserving five slots for the oldest pending runs and twenty for the newest pending runs so historical migration cannot starve current evidence, rechecks completion/attempt identity after artifact listing, and checkpoints completed run versions so equal-timestamp backlogs advance, with twice-hourly scheduled recovery. Never checks out triggering code or executes downloaded artifacts. |
-| `nightly-slow-tier.yml` | Nightly Slow Tier (Emulator) | daily `schedule` (04:00 UTC), `workflow_dispatch` | `--filter "Tier=Slow&Category=Emulator"` on `Honua.Server.Tests` — `[EmulatorTest]` only. LocalStack + Azurite come from `EmulatorFixture` (Testcontainers); Postgres from a service container. Asserts `HONUA_TEST_DB_URL` before dispatch and asserts `--min-passed 1` via `assert-trx-executed.py`. |
-| `scale-nightly.yml` | Nightly Scale Tests | daily `schedule` (04:30 UTC), `workflow_dispatch` | Runs all 8 `[ScaleTest]` (`Tier=Slow&Category=Scale`) tests across `scale-postgres` (`PostgresRasterStoreCatalogQueryTests`), `scale-realtime` (`TwoHostFeatureScaleTests` smoke profile), and `scale-multi-instance` (`*ScaleOutTests` + `FeatureServerReplicaScaleTests` against `docker/scale-test/compose.yml` scaled to 3 Honua instances with a seeded Sync-enabled service and recompiled metadata-v2 compat snapshot). Each job enforces `--min-passed` via `assert-trx-executed.py`. |
+| `flake-quarantine.yml` | Publish Flaky Test Quarantine | completed `workflow_run` [CI, PR Gate] | Trusted same-repository publisher: validates raw first/retry TRX and candidate hashes; requires unambiguous identities within selected failed methods (including passing siblings) and all retry rows, files one bot issue per project/method, and maintains at most 25 active issue-backed exclusions expiring within 14 days. Reads one shard artifact per shard: the highest `-attempt-<n>` (unsuffixed names count as attempt 0). A coalescing publisher sweeps the CI and PR Gate run histories and reads artifacts per completed trusted source run, avoiding the repository-wide artifact listing. An overlap watermark preserves old-run reruns and deferred batches; each sweep inspects at most 100 source runs (including empty ones) within the 7-day artifact retention window, reserving twenty percent of slots for the oldest pending runs and the remainder for the newest pending runs so historical migration cannot starve current evidence, rechecks completion/attempt identity after artifact listing, and checkpoints completed run versions so equal-timestamp backlogs advance, with six-hourly scheduled recovery. Never checks out triggering code or executes downloaded artifacts. |
+| `nightly-slow-tier.yml` | Nightly Slow Tier (Emulator) | daily `schedule` (04:00 UTC), `workflow_dispatch` | `--filter "Tier=Slow&Category=Emulator"` on `Honua.Server.Tests` — `[EmulatorTest]` only. LocalStack + Azurite come from `EmulatorFixture` (Testcontainers); Postgres from a service container. Asserts `HONUA_TEST_DB_URL` before dispatch and asserts `--min-passed 1 --max-skipped 0` via `assert-trx-executed.py`. |
+| `scale-nightly.yml` | Nightly Scale Tests | daily `schedule` (04:30 UTC), `workflow_dispatch` | Runs all 9 `[ScaleTest]` (`Tier=Slow&Category=Scale`) tests across `scale-postgres` (`PostgresRasterStoreCatalogQueryTests`), `scale-realtime` (`TwoHostFeatureScaleTests` smoke profile), `scale-staged-uploads` (`StagedUploadMemoryTests`, a multi-gigabyte upload in bounded memory), and `scale-multi-instance` (`*ScaleOutTests` + `FeatureServerReplicaScaleTests` against `docker/scale-test/compose.yml` scaled to 3 Honua instances with a seeded Sync-enabled service and recompiled metadata-v2 compat snapshot). Each job enforces `--min-passed` via `assert-trx-executed.py`. |
 | `load-soak-nightly.yml` | Load/Soak Diagnostics | daily `schedule` (11:30 UTC), `workflow_dispatch` | Nightly load/soak diagnostics against trunk source with per-run credentials. Reports regressions between candidates; release qualification stays with `capacity-soak-candidate.yml` (#5314). |
 | `capacity-soak-candidate.yml` | capacity-soak-candidate | `workflow_dispatch`, `workflow_call` | Runs at the manifest candidate source and image, collects complete raw observations, and attests a bounded evidence ZIP. The release checker independently recomputes all eight signals and binds the exact producer attestation. See docs/internal/operations/capacity-soak-runbook.md. |
 | `capacity-evidence-contract.yml` | Capacity evidence contract | path-filtered `pull_request`, `workflow_dispatch` | Real HTTP outcome fixtures, analytical population assertions, and positive/negative ZIP checks against the pinned independent release verifier (#5314). No qualification or signing permissions. |
@@ -595,8 +598,8 @@ which is why both the run count and exact observed span are recorded.
 | `geotiff11-cite-nightly.yml` | GeoTIFF 1.1 CITE Diagnostic (Nightly) | nightly `schedule` (05:15 UTC), `workflow_dispatch`, `workflow_call` | Diagnostic GeoTIFF 1.1 ETS (`opengeospatial/ets-geotiff11` pinned commit SHA) lane over applicable raster/WCS/ImageServer/COG outputs; emits digest-bound evidence and governed exclusions. Kept out of PR CI and RC gating until applicability is confirmed. |
 | `edr10-cite-nightly.yml` | OGC API EDR 1.0 CITE Diagnostic | nightly `schedule` (05:17 UTC), `workflow_dispatch`, `workflow_call` | Diagnostic OGC API EDR 1.0 ETS (`opengeospatial/ets-ogcapi-edr10` pinned commit SHA) lane for position and cube resources against an exact candidate image or checkout; keeps raw TeamEngine output and emits digest-bound `serve.ogc-api-edr` evidence that fails closed on incomplete selection, runner errors, stale evidence or provenance mismatch. Kept out of PR CI and release gating. |
 | `coveragejson-conformance-nightly.yml` | CoverageJSON 1.0 Conformance (Nightly) | nightly `schedule` (05:45 UTC), `workflow_dispatch`, `workflow_call` | Validates live EDR position (point series, multipoint) and cube (grid subset) responses from a dispatched candidate with the pinned CoverageJSON 1.0 validator and emits raw plus digest-bound receipt v2 evidence. A nightly certification dispatch passes `nightly_dispatch_id`, recorded as the receipt's `producer_run`; scheduled runs without candidate inputs run only the lane's unit tests. Nightly observation, not a release gate. |
-| `ogc-maps-conformance.yml` | OGC API Maps Conformance | `workflow_dispatch`, RC `workflow_call` | |
-| `ogc-api-building-block-conformance.yml` | OGC API Building-Block Conformance | `workflow_dispatch`, RC `workflow_call` | Builds and verifies an exact source-SHA image (reads registry cache `buildcache:honua-jit-amd64`), then runs the vendored CQL2, MVT/TMS 2.0, Maps, and Schemathesis validators; uploads the complete evidence pack and fails on any validator failure. |
+| `ogc-maps-conformance.yml` | OGC API Maps Conformance | `workflow_dispatch`, RC `workflow_call` | Pulls and verifies the immutable candidate image when `server_image` is supplied and runs `maps_validator.mjs` against it; otherwise runs the in-process .NET Maps conformance tests. |
+| `ogc-api-building-block-conformance.yml` | OGC API Building-Block Conformance | `workflow_dispatch`, RC `workflow_call` | Pulls and verifies the immutable candidate image when `server_image` is supplied (otherwise builds and verifies an exact source-SHA image reading `buildcache:honua-jit-amd64`), then runs the vendored CQL2, MVT/TMS 2.0, Maps, and Schemathesis validators; uploads the complete evidence pack and fails on any validator failure. |
 | `cng-candidate.yml` | Candidate CNG qualification | `workflow_dispatch`, `workflow_call` | Resolves one frozen honua-release manifest into the exact server digest, source SHA and cut time; calls the existing conformance lane and retains the candidate identity. |
 | `cng-conformance.yml` | Cloud-Native-Geospatial Conformance | weekly `schedule` (Wed 06:00 UTC), `workflow_dispatch`, `workflow_call`, scoped `pull_request`/`push` self-tests | COG/GeoParquet/PMTiles-class CNG conformance; verifies the candidate image revision and builds offline helpers from the pinned candidate source. |
 | `cite-classic-conformance.yml` | Classic OGC CITE Conformance | `workflow_dispatch`, RC `workflow_call` | On-demand combined WMS 1.3 + WFS 2.0 classic lane. |
@@ -608,8 +611,8 @@ External OGC conformance runs after the immutable image is built for a candidate
 These suites are absent from both the affected post-merge run and the existing full `ci.yml`
 run; GeoServices REST checks retain their PR admission. The RC aggregate requires every
 conformance caller to succeed, even when optional integration dispatch is disabled.
-Common CITE suites consume the candidate image and source SHA; standalone WFS, Maps and
-Building-Block suites retain their source-build checks at the release workflow commit.
+Every suite in `ogc-rc-conformance.yml` consumes the immutable candidate image and source SHA;
+standalone manual runs outside a release candidate remain supported without `server_image`.
 Exact-candidate certification remains a separate manual operation requiring its governed
 candidate context.
 
@@ -997,6 +1000,24 @@ and other refs never plan a light share. `Test Suite Summary` fails when a
 planned light share did not succeed. Setting `max_runners` to 0 turns the share
 off. A light job waits for its pool once queued, as heavy shards do.
 
+A full trunk run can instead use runners reserved for it. With the repository
+variable `HONUA_TRUNK_FULL_RUNNER` set (runner group and label as JSON; unset by
+default), `advisory-runner-select.yml` reads the pool's idle count beside its
+heavy-pool check and, when at least ten of its runners are idle, Build, the
+`server-tests` matrix and the AOT build run there. A light share still goes to
+`honua-light`. Anything else keeps the runners described above: no variable or
+credential, a stale or replaced host, too few idle runners. Each job repeats the
+event and ref guard, so only `schedule` and `workflow_dispatch` on trunk can name
+the pool (`scripts/ci/fixtures/validate-trunk-full-run-pool.py`); affected,
+deferred, routed and candidate runs never ask for it. The choice is made once, before
+Build: if the host is lost during the run, its queued jobs wait for the host to return
+or for someone to cancel the run. Any rerun, including the automatic one after a runner
+shutdown, uses the runners described above.
+
+`CI Gate` records every full trunk run's elapsed time and the pool, queued and run
+time of each job in its step summary and in the `runner-pools-attempt-N` artifact
+(`scripts/ci/summarize-runner-pools.py`).
+
 ### Covered trunk runs
 
 A full trunk run covers every merge up to its head. Its first job,
@@ -1118,7 +1139,7 @@ wake/wait orchestration. Both sparse checkouts include the shared validator.
 `heavy-shutdown-retry.yml` observes completed full trunk `CI` runs. It reads
 trusted trunk code and revalidates the source run before requesting one failed-job
 rerun. Only attempt 1 qualifies, and every failed non-summary job must have the
-`honua-heavy` label and the canonical runner shutdown message in its logs.
+`honua-heavy` or `honua-trunk-full` label and the canonical runner shutdown message in its logs.
 Successful jobs remain completed; failed jobs and their dependents run once more.
 Manual cancellations, selective runs, mixed product failures, unreadable logs and
 second interruptions do not retry. Summary failures qualify only in known dependent-verdict steps; independent foundation/artifact failures remain failures. Required job names and dependency contracts
@@ -1218,7 +1239,7 @@ dependency, workflow or shard definition.
 
 | Workflow file | Trigger | Compute policy |
 |---|---|---|
-| `advisory-runner-select.yml` | `workflow_call` from CodeQL, Store Image Size, Serving Image Boundary and the full-CI producer | Hosted bootstrap (honua-light has only the snap AWS CLI, which cannot start in the runner sandbox); same-repository PRs read existing instance/heartbeat with trusted base scripts; heavy pool while more than two of its runners are idle (two stay free for required PR Gate jobs), else the original hosted label. |
+| `advisory-runner-select.yml` | `workflow_call` from CodeQL, Store Image Size, Serving Image Boundary and the full-CI producer | Hosted bootstrap (honua-light has only the snap AWS CLI, which cannot start in the runner sandbox); same-repository PRs read existing instance/heartbeat with trusted base scripts; heavy pool while more than two of its runners are idle (two stay free for required PR Gate jobs), else the original hosted label. For a full trunk run it also offers the pool set by `HONUA_TRUNK_FULL_RUNNER`. |
 
 The selector is read-only: it never wakes or resizes capacity. Its 90-second
 heartbeat proof binds the current instance and available heavy worker. Forks,
@@ -2721,28 +2742,6 @@ one runner before and after. On scheduled full run 45038465540 the shard spent
 Every case remains in the same selected PR shard and twice-daily full trunk runs.
 Shard filters, workflow files, required check names and the required aggregate's
 `needs` contract are unchanged.
-
-### MCP LLM smoke credential admission
-
-The advisory full-CI `MCP LLM Smoke Tests` job checks the configured Bedrock role
-before checkout, server setup or SDK builds. Without
-`HONUA_BEDROCK_SMOKE_ROLE_ARN`, PostgreSQL is not started and the job reports an
-explicit skip in its log and summary. With a role, the existing authenticated
-server, SDK smoke command, OIDC credentials and transcript upload remain active.
-The job retains its certification dependency and advisory status.
-
-Run 45159280398/job 137667996720 spent 572 seconds in MCP setup and 22 seconds
-starting PostgreSQL before discovering the smoke script was absent. The previous
-ten-minute cap cancelled post-action cleanup. The 33-minute job limit now gives
-MCP setup 14 minutes, the smoke command six minutes with ten seconds to exit
-before forced termination, and transcript upload two minutes. The smoke step has
-a seven-minute runner limit. The configured-role path reserves four minutes
-outside its step limits for runner and service startup and post-job cleanup.
-With a role and an SDK ref that lacks the smoke script, the job reports the skip
-after checking the SDK manifest. It skips the Python, Honua Server and SDK build
-setup, role assumption and transcript upload. Certification mode still uses the
-SDK certification script. A hosted after-change duration still requires a
-qualifying run.
 
 ### Watchdog startup reconciliation retry
 

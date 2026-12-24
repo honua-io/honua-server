@@ -167,6 +167,11 @@ public sealed record FeatureCollection
     [JsonPropertyName("numberReturned")]
     public int NumberReturned { get; init; }
 
+    // True when a server limit cut an aggregation that has no further page to link to.
+    [JsonPropertyName("truncated")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Truncated { get; init; }
+
     [JsonPropertyName("links")]
     public ImmutableArray<Link>? Links { get; init; }
 

@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Abstractions;
+
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal interface IReplicaStore
@@ -15,11 +17,25 @@ internal interface IReplicaStore
         return replica;
     }
 
+    async Task<ReplicaState> RegisterForInitialDownloadAsync(
+        ReplicaState replica,
+        CancellationToken cancellationToken = default)
+    {
+        var registered = await RegisterAtCurrentGenerationAsync(replica, cancellationToken).ConfigureAwait(false);
+        return registered with { ResyncTargetGeneration = registered.LastSyncGeneration };
+    }
+
     Task<bool> TrySetSyncStateAsync(
         ReplicaState replica,
         long expectedLastSyncGeneration,
         long expectedUploadBaseGeneration,
         CancellationToken cancellationToken = default);
+
+    Task<bool> TrySetResyncTargetAsync(
+        string replicaId,
+        ResyncTargetUpdate update,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
 
     Task<ReplicaState?> GetAsync(string replicaId, CancellationToken cancellationToken = default);
 
@@ -46,4 +62,6 @@ internal sealed record ReplicaState(
     public string? ScopeDefinition { get; init; }
 
     public int[]? StorageLayerIds { get; init; }
+
+    public long? ResyncTargetGeneration { get; init; }
 }

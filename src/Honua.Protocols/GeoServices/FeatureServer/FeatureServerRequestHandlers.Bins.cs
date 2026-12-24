@@ -17,6 +17,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Models;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Primitives;
@@ -135,6 +136,15 @@ internal static partial class FeatureServerEndpoints
                 [$"Field '{binDefinition.Field}' does not exist on the layer."]);
         }
 
+        var canonicalBinField = ResolveSchemaFieldName(resource, binDefinition.Field);
+        binDefinition = binDefinition with
+        {
+            Field = canonicalBinField,
+            DateBin = binDefinition.DateBin is { } parsedDateBin
+                ? parsedDateBin with { BinField = canonicalBinField }
+                : null
+        };
+
         // Parse optional outStatistics
         var outStatsJson = GetValueString(values, "outStatistics");
         if (!string.IsNullOrWhiteSpace(outStatsJson))
@@ -171,7 +181,8 @@ internal static partial class FeatureServerEndpoints
             return filterError;
         }
 
-        query = filteredQuery;
+        var maxBins = ResolveMaxBins(context);
+        query = LimitBins(filteredQuery, maxBins);
 
         var featureReader = await ResolveAnalyticsFeatureReaderAsync(
             context, snapshot, service, resource, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
@@ -187,18 +198,7 @@ internal static partial class FeatureServerEndpoints
                 "queryBins is not supported by the configured feature provider for this layer.");
         }
 
-        var responseFeatures = rows.Select(row => new GeoServicesFeature
-        {
-            Attributes = new Dictionary<string, object?>(row)
-        }).ToArray();
-
-        var response = new QueryResponse
-        {
-            Fields = BuildBinFields(resource, binDefinition),
-            Features = responseFeatures
-        };
-
-        return Results.Json(response, FeatureServerJsonContext.Default.QueryResponse, contentType: "application/json");
+        return CreateBinsResponse(BuildBinFields(resource, binDefinition), rows, maxBins);
     }
 
     internal static GeoServicesFieldInfo[] BuildBinFields(MetadataV2Object resource, BinDefinition binDefinition)
@@ -346,6 +346,9 @@ internal static partial class FeatureServerEndpoints
                 StringComparison.OrdinalIgnoreCase);
     }
 
+    private static string ResolveSchemaFieldName(MetadataV2Object resource, string fieldName)
+        => resource.FindVisibleSchemaField(fieldName)?.Name ?? fieldName;
+
     private static bool TryValidateStatisticsFields(
         MetadataV2Object resource,
         ImmutableArray<StatisticDefinition> statistics,
@@ -388,30 +391,16 @@ internal static partial class FeatureServerEndpoints
         }
 
         var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, whereClause);
-        if (!parseResult.IsSuccess)
+        var translation = GeoServicesWhereClause.Translate(filterService, resource, whereClause);
+        if (!translation.IsSuccess)
         {
             errorResult = StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid where clause",
-                [parseResult.ErrorMessage ?? "Invalid filter syntax."]);
+                [translation.Error ?? "Invalid filter syntax."]);
             return false;
         }
 
-        if (parseResult.Expression != null)
-        {
-            // The caller's where may not name a hidden field; it is refused like an undeclared one.
-            var translationResult = filterService.Translate(parseResult.Expression, resource.WithoutHiddenSchemaFields());
-            if (!translationResult.IsSuccess)
-            {
-                errorResult = StandardErrorHelpers.CreateBadRequest(context,
-                    "Invalid where clause",
-                    [translationResult.ErrorMessage ?? "Invalid filter syntax."]);
-                return false;
-            }
-
-            query = query with { SqlFilter = translationResult.SqlFilter };
-        }
-
+        query = query with { SqlFilter = translation.SqlFilter };
         return true;
     }
 
@@ -633,8 +622,6 @@ internal static partial class FeatureServerEndpoints
     private static bool TryParseDateBinForQueryBins(JsonElement element, out BinDefinition binDef, out string? error)
     {
         binDef = default;
-        error = null;
-
         var field = FeatureServerJsonMembers.ReadString(element, "field");
         if (string.IsNullOrWhiteSpace(field))
         {
@@ -642,56 +629,59 @@ internal static partial class FeatureServerEndpoints
             return false;
         }
 
-        // Parse inner bin definition (calendarBin or fixedBin)
-        string? calendarUnit = null;
-        TimeSpan? fixedInterval = null;
-
-        if (element.TryGetProperty("calendarBin", out var calEl) && calEl.ValueKind == JsonValueKind.Object)
+        var (parsedDateBin, parseError) = ParseDateBinInnerForQueryBins(element, field);
+        if (parseError is not null)
         {
-            var requestedUnit = FeatureServerJsonMembers.ReadString(calEl, "unit");
-            if (string.IsNullOrWhiteSpace(requestedUnit))
-            {
-                error = "dateBin.calendarBin.unit is required.";
-                return false;
-            }
-
-            (calendarUnit, var unitError) = NormalizeCalendarUnit(requestedUnit, "dateBin.calendarBin");
-            if (unitError is not null)
-            {
-                error = unitError;
-                return false;
-            }
-        }
-        else if (element.TryGetProperty("fixedBin", out var fixEl) && fixEl.ValueKind == JsonValueKind.Object)
-        {
-            // An omitted intervalUnit defaults to days; a present one must be valid.
-            var (interval, intervalError) = ParseFixedBinInterval(fixEl, "dateBin.fixedBin", defaultUnit: "days");
-            if (intervalError is not null)
-            {
-                error = intervalError;
-                return false;
-            }
-
-            fixedInterval = interval;
-        }
-        else
-        {
-            error = "dateBin must contain calendarBin or fixedBin.";
+            error = parseError;
             return false;
         }
 
+        error = null;
         binDef = new BinDefinition
         {
             Type = BinType.Date,
             Field = field,
-            DateBin = new DateBinDefinition
-            {
-                BinField = field,
-                CalendarUnit = calendarUnit,
-                FixedInterval = fixedInterval
-            }
+            DateBin = parsedDateBin
         };
         return true;
+    }
+
+    private static (DateBinDefinition? DateBin, string? Error) ParseDateBinInnerForQueryBins(JsonElement element, string field)
+    {
+        if (element.TryGetProperty("calendarBin", out var calEl) && calEl.ValueKind == JsonValueKind.Object)
+        {
+            if (ValidateCalendarBinMembers(calEl, "dateBin.calendarBin") is { } calendarMemberError)
+            {
+                return (null, calendarMemberError);
+            }
+
+            var requestedUnit = FeatureServerJsonMembers.ReadString(calEl, "unit");
+            if (string.IsNullOrWhiteSpace(requestedUnit))
+            {
+                return (null, "dateBin.calendarBin.unit is required.");
+            }
+
+            var (calendarUnit, unitError) = NormalizeCalendarUnit(requestedUnit, "dateBin.calendarBin");
+            return unitError is not null
+                ? (null, unitError)
+                : (new DateBinDefinition { BinField = field, CalendarUnit = calendarUnit }, null);
+        }
+
+        if (element.TryGetProperty("fixedBin", out var fixEl) && fixEl.ValueKind == JsonValueKind.Object)
+        {
+            var (interval, intervalError) = ParseFixedBinInterval(fixEl, "dateBin.fixedBin", defaultUnit: "days");
+            if (intervalError is not null)
+            {
+                return (null, intervalError);
+            }
+
+            var (origin, originError) = ParseFixedBinOrigin(fixEl, "dateBin.fixedBin");
+            return originError is not null
+                ? (null, originError)
+                : (new DateBinDefinition { BinField = field, FixedInterval = interval, FixedIntervalOrigin = origin }, null);
+        }
+
+        return (null, "dateBin must contain calendarBin or fixedBin.");
     }
 
     private static bool TryParseClassificationBin(JsonElement element, out BinDefinition binDef, out string? error)

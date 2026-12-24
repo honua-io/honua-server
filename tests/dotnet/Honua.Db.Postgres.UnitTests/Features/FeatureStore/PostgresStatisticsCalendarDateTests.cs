@@ -31,4 +31,15 @@ public sealed class PostgresStatisticsCalendarDateTests
             CultureInfo.CurrentCulture = previous;
         }
     }
+
+    [Fact]
+    public void Statistics_WholeDecimalAboveDoublePrecision_StaysExact()
+    {
+        const decimal beyondSafeInt = 9_007_199_254_740_993m;
+        const decimal beyondInt64 = 18_446_744_073_709_551_614m;
+
+        StatisticsValueConverter.Convert(beyondSafeInt).Should().BeOfType<long>().Which.Should().Be(9_007_199_254_740_993L);
+        StatisticsValueConverter.Convert(beyondInt64).Should().BeOfType<decimal>().Which.Should().Be(beyondInt64);
+        StatisticsValueConverter.Convert(2.5m).Should().BeOfType<double>().Which.Should().Be(2.5d);
+    }
 }

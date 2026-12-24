@@ -174,6 +174,28 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
     }
 
     [Fact]
+    public async Task ImportConfigurationAsync_ExistingLayerCannotBeLinked_ReportsTheReasonForManualReview()
+    {
+        var fixture = LoadFixture("MixedCatalog");
+        var publisher = new RecordingLayerPublishingService { LinkRefusal = "Set another id; 3 is free." };
+        publisher.SeedExistingLayer("public", "roads", 240);
+
+        var result = await CreateService(new FixtureHttpHandler(fixture.Responses), publisher)
+            .ImportConfigurationAsync(new GeoServerImportRequest
+            {
+                GeoServerRestUrl = fixture.ServiceUrl,
+                TargetHonuaUrl = "https://honua.example.test",
+                DryRun = false,
+                AutoPublishLayers = true,
+                RequestTimeoutSeconds = 5
+            });
+
+        var step = result.ApplyExecution!.StepResults.Should().ContainSingle(step => step.SourceId == "layer:demo:roads").Subject;
+        step.Outcome.Should().Be("manual-review");
+        step.Message.Should().Contain("Catalog layer 240").And.Contain("Set another id; 3 is free.");
+    }
+
+    [Fact]
     public async Task ImportConfigurationAsync_WithUnexpectedApplyFailure_FailsOverallResultWithEvidence()
     {
         var fixture = LoadFixture("MixedCatalog");
@@ -480,6 +502,8 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
 
         public bool FailNextPublish { get; init; }
 
+        public string? LinkRefusal { get; init; }
+
         public void SeedExistingLayer(string schema, string table, int layerId)
         {
             _publishedTargets[$"default:{schema}.{table}"] = CreateSummary(layerId, schema, table, "default");
@@ -548,6 +572,11 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
             if (existing == null)
             {
                 return Task.FromResult<PublishedLayerSummary?>(null);
+            }
+
+            if (LinkRefusal is not null)
+            {
+                throw new LayerPublishingException(LayerPublishingErrorKind.Validation, LinkRefusal);
             }
 
             AttachRequests.Add(new LayerAttachRequest(layerId, serviceName, enabled));

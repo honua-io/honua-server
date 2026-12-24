@@ -43,11 +43,11 @@ Database migrations only go forward. Putting the old image back does not undo th
 - `UPDATE_ROLLBACK_COMPLETE`: the previous image serves. Fix forward with a corrected image or template.
 - `UPDATE_ROLLBACK_FAILED`: if the stack events show that `Service` never started updating, fix the failed resource and continue the rollback. Otherwise restore the pre-upgrade snapshot first. The restore loses every write made after the snapshot, so a person decides.
 
-Follow [backup and restore](https://honua.gitbook.io/honuaio/deploy-and-operate/honua-server/deploy-and-operate/backup-and-restore) for the restore.
+Follow [backup and restore](https://honua.gitbook.io/honuaio/deploy-and-operate/honua-server/deploy-and-operate/backup-and-restore#recover-from-update_rollback_failed) for the restore procedure. Its steps are the only changes to stack resources outside CloudFormation. A person runs them.
 
 ## Never
 
-- Change a stack resource by hand, in the AWS console or CLI. The next update can undo it or fail on it.
+- Change a stack resource by hand, in the AWS console or CLI, except in the failed-upgrade procedure above. The next update can undo it or fail on it.
 - Turn off deletion protection, a backup or the web firewall to get past an error.
 - Delete a retained key, snapshot, bucket or secret. Without its keys a restored database cannot be read.
 - Delete and recreate the stack to fix a fault.

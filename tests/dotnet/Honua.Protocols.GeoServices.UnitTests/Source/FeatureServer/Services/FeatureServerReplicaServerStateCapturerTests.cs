@@ -54,7 +54,7 @@ public sealed class FeatureServerReplicaServerStateCapturerTests
         var sut = new FeatureServerReplicaServerStateCapturer(
             reader,
             filters,
-            new Dictionary<int, MetadataV2Object> { [publicLayerId] = resource });
+            new Dictionary<int, (MetadataV2Object, MetadataV2Layer?)> { [publicLayerId] = (resource, null) });
 
         var tokens = await sut.CaptureTokensAsync(
             [new ReplicaConflictCaptureTarget(publicLayerId, storageLayerId, publicObjectId)]);
@@ -85,7 +85,7 @@ public sealed class FeatureServerReplicaServerStateCapturerTests
         var sut = new FeatureServerReplicaServerStateCapturer(
             reader,
             Substitute.For<IFilterExpressionService>(),
-            new Dictionary<int, MetadataV2Object> { [publicLayerId] = resource });
+            new Dictionary<int, (MetadataV2Object, MetadataV2Layer?)> { [publicLayerId] = (resource, null) });
 
         var states = await sut.CaptureAsync(
             [new ReplicaConflictCaptureTarget(publicLayerId, storageLayerId, objectId)]);
@@ -115,7 +115,7 @@ public sealed class FeatureServerReplicaServerStateCapturerTests
         var sut = new FeatureServerReplicaServerStateCapturer(
             reader,
             Substitute.For<IFilterExpressionService>(),
-            new Dictionary<int, MetadataV2Object> { [publicLayerId] = resource });
+            new Dictionary<int, (MetadataV2Object, MetadataV2Layer?)> { [publicLayerId] = (resource, null) });
         var target = new ReplicaConflictCaptureTarget(publicLayerId, storageLayerId, objectId);
 
         var states = await sut.CaptureAsync([target]);

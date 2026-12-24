@@ -210,14 +210,16 @@ internal sealed partial class ExternalServiceDiscoveryService(
                     layer,
                     featureCount));
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
-            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException)
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException or OperationCanceledException)
             {
                 Log.LayerMetadataFailed(logger, reference.Id, ex);
-                warnings.Add($"Layer {reference.Id} metadata could not be read.");
+                warnings.Add(ex is OperationCanceledException
+                    ? $"Layer {reference.Id} metadata timed out."
+                    : $"Layer {reference.Id} metadata could not be read.");
                 candidates.Add(CreateReferenceOnlyCandidate(
                     serviceUri,
                     sourceKind,
@@ -298,14 +300,16 @@ internal sealed partial class ExternalServiceDiscoveryService(
                         serviceTargets.Add((folder, service));
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     throw;
                 }
-                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException)
+                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException or OperationCanceledException)
                 {
                     Log.CatalogFolderFailed(logger, folder, ex);
-                    warnings.Add($"Folder '{folder}' could not be enumerated and was skipped.");
+                    warnings.Add(ex is OperationCanceledException
+                        ? $"Folder '{folder}' timed out and was skipped."
+                        : $"Folder '{folder}' could not be enumerated and was skipped.");
                 }
             }
         }
@@ -391,17 +395,20 @@ internal sealed partial class ExternalServiceDiscoveryService(
 
                 return summary;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
             catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException
-                                           or JsonException or ExternalServiceDiscoveryRemoteException)
+                                           or JsonException or ExternalServiceDiscoveryRemoteException
+                                           or OperationCanceledException)
             {
                 Log.CatalogServiceFailed(logger, target.Service.Name ?? "(unknown)", ex);
                 lock (warningsLock)
                 {
-                    warnings.Add($"Service '{target.Service.Name}' could not be read and was skipped.");
+                    warnings.Add(ex is OperationCanceledException
+                        ? $"Service '{target.Service.Name}' timed out and was skipped."
+                        : $"Service '{target.Service.Name}' could not be read and was skipped.");
                 }
 
                 return null;
@@ -529,11 +536,11 @@ internal sealed partial class ExternalServiceDiscoveryService(
 
             return count.Error is null ? count.Count : null;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException or OperationCanceledException)
         {
             Log.FeatureCountFailed(logger, layerId, ex);
             return null;
@@ -916,11 +923,11 @@ internal sealed partial class ExternalServiceDiscoveryService(
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException or OperationCanceledException)
         {
             Log.OgcLandingPageFailed(logger, serviceUri, ex);
             return null;
@@ -990,18 +997,20 @@ internal sealed partial class ExternalServiceDiscoveryService(
 
     private static ExternalServiceExtent? MapOgcExtent(OgcExtentDocument? extent)
     {
-        var bbox = extent?.Spatial?.Bbox?.FirstOrDefault(static values => values.Length >= 4);
+        var bbox = extent?.Spatial?.Bbox?.FirstOrDefault(static values => values.Length is 4 or 6);
         if (bbox is null)
         {
             return null;
         }
 
+        var upper = bbox.Length / 2;
+
         return new ExternalServiceExtent
         {
             XMin = bbox[0],
             YMin = bbox[1],
-            XMax = bbox[2],
-            YMax = bbox[3],
+            XMax = bbox[upper],
+            YMax = bbox[upper + 1],
             Srid = ParseOgcCrsSrid(extent?.Spatial?.Crs) ?? 4326
         };
     }

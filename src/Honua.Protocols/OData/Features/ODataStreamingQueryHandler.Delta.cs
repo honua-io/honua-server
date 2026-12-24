@@ -70,6 +70,7 @@ internal sealed partial class ODataStreamingQueryHandler
         return (new DurableDeltaContinuation(snapshot, offset, parts[3] == "t"), null);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IResult> HandleDurableDeltaAsync(
         HttpContext context, IFeatureReader reader, MetadataV2Object resource, int storageLayerId,
         string metadataEtag, ODataDeltaService.DeltaQueryState query, DurableDeltaContinuation? continuation,

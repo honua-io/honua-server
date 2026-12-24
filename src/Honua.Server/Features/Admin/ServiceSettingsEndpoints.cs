@@ -220,11 +220,7 @@ internal static partial class ServiceSettingsEndpoints
             }
 
             var mutated = await MutateServicesByNameAsync(
-                new ServiceMutation(
-                    graphStore,
-                    serviceName,
-                    svc => svc with { Protocols = normalizedProtocols },
-                    svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc)),
+                BuildProtocolMutation(context, graphStore, (serviceName, normalizedProtocols)),
                 context.RequestAborted).ConfigureAwait(false);
             if (!mutated)
             {
@@ -239,6 +235,10 @@ internal static partial class ServiceSettingsEndpoints
             var response = BuildSettingsResponse(serviceName, updatedServices ?? Array.Empty<MetadataV2Service>());
             return TypedResults.Ok(ApiResponse<ServiceSettingsResponse>.CreateSuccess(response));
         }
+        catch (ServiceMutationValidationException ex)
+        {
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(ex.Message));
+        }
         catch (Exception ex) when (IsUnexpectedFailure(ex))
         {
             ServiceSettingsLog.UpdateProtocolsFailed(logger, LogValueRedactor.SanitizeForLog(serviceName), ex);
@@ -248,6 +248,29 @@ internal static partial class ServiceSettingsEndpoints
                 statusCode: StatusCodes.Status500InternalServerError);
         }
     }
+
+    private static ServiceMutation BuildProtocolMutation(
+        HttpContext context,
+        IMetadataV2GraphStore graphStore,
+        (string ServiceName, string[] NormalizedProtocols) request)
+        => new(
+            graphStore,
+            request.ServiceName,
+            svc => svc with { Protocols = request.NormalizedProtocols },
+            svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
+        {
+#if !HONUA_EXCLUDE_GEOSERVICES
+            Validate = (current, candidate) =>
+            {
+                var serviceIds = candidate.Graph.Services
+                    .Where(svc => string.Equals(svc.Metadata.Name, request.ServiceName, StringComparison.OrdinalIgnoreCase)
+                        && ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc))
+                    .Select(static svc => svc.Metadata.Id)
+                    .ToHashSet(StringComparer.Ordinal);
+                return ServiceRelationshipIdRule.DescribeIntroducedProtocolClash(current, candidate, serviceIds);
+            }
+#endif
+        };
 
     private static Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>>
         HandleUpdateMapServerSettings(
@@ -417,12 +440,12 @@ internal static partial class ServiceSettingsEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure($"Invalid source governance: {governanceError}"));
             }
 
-            if (RefuseInvalidExtrusion(request.Extrusion, resource) is { } extrusionRefusal)
+            if (LayerExtrusionAuthoring.RefuseInvalidExtrusion(request.Extrusion, resource) is { } extrusionRefusal)
             {
                 return extrusionRefusal;
             }
 
-            var extrusion = NormalizeExtrusionUnit(request.Extrusion);
+            var extrusion = LayerExtrusionAuthoring.NormalizeExtrusionUnit(request.Extrusion);
 
             var connections = context.RequestServices.GetRequiredService<IAdoNetDatabaseConnectionProvider>();
             var mutation = await MutateResourceByIdAsync(
@@ -694,43 +717,6 @@ internal static partial class ServiceSettingsEndpoints
                 TrackIdField = timeInfo.TrackIdField
             } : null,
             Extrusion = resource.Extrusion
-        };
-    }
-
-    // Validates an incoming extrusion block against the layer's fields, as the scene guide documents:
-    // an invalid block is refused with 422 and the validator's stable codes, never silently dropped.
-    private static ProblemHttpResult? RefuseInvalidExtrusion(MetadataV2ExtrusionInfo? extrusion, MetadataV2Object resource)
-    {
-        if (extrusion is null)
-        {
-            return null;
-        }
-
-        var errors = MetadataV2ExtrusionValidator.Validate(extrusion, resource.SchemaFields);
-        return errors.Count == 0
-            ? null
-            : TypedResults.Problem(
-                title: "Invalid extrusion",
-                detail: $"The extrusion block is invalid: {string.Join(", ", errors)}.",
-                statusCode: StatusCodes.Status422UnprocessableEntity,
-                extensions: new Dictionary<string, object?>
-                {
-                    ["code"] = errors[0]
-                });
-    }
-
-    private static MetadataV2ExtrusionInfo? NormalizeExtrusionUnit(MetadataV2ExtrusionInfo? extrusion)
-    {
-        if (extrusion is null)
-        {
-            return null;
-        }
-
-        MetadataV2VerticalUnits.TryNormalize(extrusion.Unit, out var unit);
-        return extrusion with
-        {
-            Unit = unit,
-            AdditionalProperties = null
         };
     }
 

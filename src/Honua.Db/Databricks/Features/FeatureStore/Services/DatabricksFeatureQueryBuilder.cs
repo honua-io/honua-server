@@ -481,7 +481,6 @@ internal static class DatabricksFeatureQueryBuilder
                 return ":" + name;
             },
             FormatStatistic = FormatStatisticExpression,
-            FormatOperator = FormatHavingOperator,
         });
 
     private static string QuoteValidatedAttribute(string fieldName)
@@ -523,19 +522,6 @@ internal static class DatabricksFeatureQueryBuilder
             StatisticType.Var => $"VAR_SAMP({fieldExpr})",
             _ => throw new NotSupportedException(
                 $"Statistic type '{statisticType}' is not supported by the Databricks provider."),
-        };
-
-    private static string FormatHavingOperator(HavingComparisonOperator op)
-        => op switch
-        {
-            HavingComparisonOperator.Equal => "=",
-            HavingComparisonOperator.NotEqual => "<>",
-            HavingComparisonOperator.GreaterThan => ">",
-            HavingComparisonOperator.GreaterThanOrEqual => ">=",
-            HavingComparisonOperator.LessThan => "<",
-            HavingComparisonOperator.LessThanOrEqual => "<=",
-            _ => throw new NotSupportedException(
-                $"Having operator '{op}' is not supported by the Databricks provider."),
         };
 
     private static string? TranslateWhere(

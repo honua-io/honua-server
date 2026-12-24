@@ -85,6 +85,7 @@ internal static partial class AdminLayerAuthoringEndpoints
                 }
             }
 
+            ReciprocalRelationshipEdits.UpdateOtherSides(snapshot, replacements);
             var candidate = snapshot.Graph with
             {
                 Resources = snapshot.Graph.Resources.Select(resource =>
@@ -96,6 +97,14 @@ internal static partial class AdminLayerAuthoringEndpoints
                 return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest,
                     "The relationship batch violates canonical metadata rules. Composite relationships require reciprocal declarations and read-only resources."));
             }
+
+#if !HONUA_EXCLUDE_GEOSERVICES
+            if (ServiceRelationshipIdRule.DescribeIntroducedClash(
+                snapshot, new MetadataV2GraphSnapshot(candidate, snapshot.Etag, snapshot.LoadedAt), replacements.Keys) is { } clash)
+            {
+                return (null, ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, clash));
+            }
+#endif
 
             MetadataV2GraphSnapshot saved;
             try
@@ -119,13 +128,14 @@ internal static partial class AdminLayerAuthoringEndpoints
             "Metadata changed during relationship authoring. Retry against the current catalog."));
     }
 
+    // A layer that is not served stays editable, because a relationship id that the service already uses keeps it from being enabled.
     private static (MetadataV2Object? Resource, string? Error) ResolveRelationshipResource(
         int storageLayerId, MetadataV2GraphSnapshot snapshot, HttpContext context)
     {
-        var target = snapshot.ResolveStorageResource(storageLayerId);
-        return target.Resource?.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table
-            && ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, target.Resource)
-            ? (target.Resource, null)
-            : (null, $"Layer {storageLayerId} must resolve to exactly one routable storage-backed resource.");
+        var resource = AdminLayerConfigurationTargets.Resolve(snapshot, storageLayerId).Resource
+            ?? AdminLayerConfigurationTargets.ResolveServedOrNot(snapshot, storageLayerId).Resource;
+        return resource is not null && ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, resource)
+            ? (resource, null)
+            : (null, $"Layer {storageLayerId} must resolve to exactly one storage-backed resource.");
     }
 }

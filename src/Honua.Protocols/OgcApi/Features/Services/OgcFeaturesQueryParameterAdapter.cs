@@ -28,6 +28,8 @@ internal readonly record struct OgcFeaturesQueryParameters
 
     public int? Offset { get; init; }
 
+    public long? Cursor { get; init; }
+
     public string? Bbox { get; init; }
 
     public string? Datetime { get; init; }
@@ -144,6 +146,7 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             }
 
             var maxOffset = _queryValidator.QueryLimits.MaxOffset;
+            if (ValidateCursorCombination(parameters) is { } cursorConflict) return QueryAdapterResult.Failure(cursorConflict);
             if (parameters.Offset > maxOffset)
             {
                 return QueryAdapterResult.Failure(
@@ -186,12 +189,8 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
                 return QueryAdapterResult.Failure(sortByResult.Error);
             }
 
-            QueryFilter? queryFilter = null;
-            var sqlFilter = SqlFragmentHelpers.CombineSqlFilters(filterResult.SqlFilter, idsSqlFilter);
-            if (sqlFilter != null)
-            {
-                queryFilter = QueryFilter.FromSql(sqlFilter);
-            }
+            var (queryFilter, cursorError) = BuildCombinedQueryFilter(filterResult.SqlFilter, idsSqlFilter, (parameters.Cursor, input.Resource));
+            if (cursorError is not null) return QueryAdapterResult.Failure(cursorError);
 
             var metadata = new Dictionary<string, object>
             {
@@ -233,6 +232,60 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             OgcFeaturesPreparedAdaptersLog.QueryParameterConversionFailed(_logger, ex);
             return QueryAdapterResult.Failure("Invalid query parameters.");
         }
+    }
+
+    private static string? ValidateCursorCombination(OgcFeaturesQueryParameters parameters)
+    {
+        if (!parameters.Cursor.HasValue)
+        {
+            return null;
+        }
+
+        if (parameters.Offset is > 0)
+        {
+            return "cursor cannot be combined with offset.";
+        }
+
+        return !string.IsNullOrWhiteSpace(parameters.Sortby) ? "cursor cannot be combined with sortby." : null;
+    }
+
+    private (QueryFilter? Filter, string? Error) BuildCombinedQueryFilter(
+        SqlFragment? filterSql,
+        SqlFragment? idsSql,
+        (long? Cursor, MetadataV2Object Resource) cursorTarget)
+    {
+        var (cursorSql, cursorError) = TranslateCursorFilter(cursorTarget.Cursor, cursorTarget.Resource);
+        if (cursorError is not null)
+        {
+            return (null, cursorError);
+        }
+
+        var combined = SqlFragmentHelpers.CombineSqlFilters(
+            SqlFragmentHelpers.CombineSqlFilters(filterSql, idsSql),
+            cursorSql);
+        return (combined is null ? null : QueryFilter.FromSql(combined), null);
+    }
+
+    private (SqlFragment? Filter, string? Error) TranslateCursorFilter(long? cursor, MetadataV2Object resource)
+    {
+        if (cursor is not { } afterObjectId)
+        {
+            return (null, null);
+        }
+
+        var idField = resource.FindPrimaryIdField();
+        if (idField is null || idField.Type is not (MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger))
+        {
+            return (null, "cursor paging requires an integer primary identifier.");
+        }
+
+        var translated = _filterExpressionTranslator.Translate(
+            new BinaryExpression(
+                new PropertyReference(idField.Name),
+                BinaryOperator.GreaterThan,
+                new Literal(afterObjectId, LiteralType.Number)),
+            resource);
+        return (translated, null);
     }
 
     private readonly record struct ParameterParseResult<T>(T? Value, string? Error)

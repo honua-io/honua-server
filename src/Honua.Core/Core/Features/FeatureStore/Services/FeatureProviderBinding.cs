@@ -16,4 +16,9 @@ public sealed record FeatureProviderBinding(
     FeatureStorageMapping StorageMapping,
     int StorageLayerId,
     IFeatureDataProvider Provider,
-    DataConnection? Connection);
+    DataConnection? Connection)
+{
+    // The layer a reader of this binding reads as when its caller entered no scope. Null when the publication only
+    // locates the storage, as for a lookup by storage layer id.
+    public MetadataV2Layer? NamedLayer { get; init; } = Publication;
+}

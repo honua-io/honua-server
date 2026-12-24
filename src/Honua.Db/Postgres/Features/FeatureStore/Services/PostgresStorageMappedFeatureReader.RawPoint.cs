@@ -27,7 +27,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         }
 
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
-        var probeLimit = query.Limit is > 0 and < int.MaxValue;
+        var probeLimit = query.Limit is >= 0 and < int.MaxValue;
         var sql = BuildRawPointSelect(query, probeLimit);
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -75,7 +75,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         // Only opt in on UTF-8 connections. A text client using another encoding
         // still needs Npgsql to decode each value before JSON serialization.
         return new RawPointPage(
-            query.Limit is > 0 ? query.Limit.Value : int.MaxValue,
+            query.Limit is >= 0 ? query.Limit.Value : int.MaxValue,
             query.PreferUtf8PointAttributes &&
             connection.PostgresParameters.TryGetValue("client_encoding", out var encoding) &&
             string.Equals(encoding, "UTF8", StringComparison.OrdinalIgnoreCase)

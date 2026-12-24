@@ -66,7 +66,8 @@ internal sealed class DistanceParameters
     public required string Geometry2Json { get; init; }
     public int SR { get; init; }
     public string? DistanceUnit { get; init; }
-    public bool Geodesic { get; init; }
+    public MeasurementCalculationType CalculationType { get; init; }
+    public required GeometryServiceVertexBudget VertexBudget { get; init; }
 }
 
 internal sealed class RelationParameters
@@ -148,7 +149,6 @@ internal sealed class OffsetParameters
     public double OffsetDistance { get; init; }
     public string? OffsetUnit { get; init; }
     public string? OffsetHow { get; init; }
-    public double BevelRatio { get; init; }
     public LocalMetricConversion MetricConversion { get; init; }
     public required GeometryServiceResultBudget ResultBudget { get; init; }
     public required GeometryServiceOverlayBudget OverlayBudget { get; init; }

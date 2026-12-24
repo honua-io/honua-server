@@ -176,7 +176,7 @@ internal static partial class MapServerEndpoints
                     srValue,
                     geometryLatestWkid: null,
                     geometryWkid: null,
-                    service.SpatialReference?.ResolveSrid() ?? SpatialReference.WGS84.Wkid,
+                    service.ResolveSrid(),
                     out var outputSrid,
                     out var srError))
             {

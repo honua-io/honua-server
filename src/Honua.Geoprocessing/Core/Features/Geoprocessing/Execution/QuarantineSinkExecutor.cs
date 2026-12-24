@@ -62,7 +62,7 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
         }
 
         var read = sinkRead.Inputs!;
-        var (path, outputRoot, resolvedPath, source) = (read.RequestedPath, read.OutputRoot, read.ResolvedPath, read.Source);
+        var (resolvedPath, source) = (read.ResolvedPath, read.Source);
         var inputs = read.Inputs;
 
         var reasonField = inputs.GetOrDefault("reasonField", DefaultReasonField);
@@ -72,9 +72,11 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
         await context.ReportProgressAsync(50, "Writing quarantine artifact", cancellationToken).ConfigureAwait(false);
 
         long quarantined = 0;
+        var tagOptions = new QuarantineTagOptions(batchId, reasonField);
+        string? stagedReference;
         try
         {
-            await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
+            stagedReference = await AtomicGeoJsonFeatureCollectionWriter.WriteAndCommitAsync(
                 new GeoJsonFeatureCollectionWriteRequest
                 {
                     ResolvedPath = resolvedPath,
@@ -82,18 +84,8 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
                     Context = context,
                     WriteFeature = (geoJsonWriter, jsonWriter, feature) =>
                     {
-                        var tagged = Tag(feature, batchId, reasonField);
-                        try
-                        {
-                            geoJsonWriter.Write(tagged, jsonWriter);
-                        }
-                        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
-                        {
-                            // Even the dead-letter write must not abort the job — record a placeholder.
-                            geoJsonWriter.Write(Placeholder(batchId, reasonField, "Feature could not be serialized."), jsonWriter);
-                        }
-
                         quarantined++;
+                        return WriteTaggedOrPlaceholder(geoJsonWriter, jsonWriter, new TaggedWriteInput(feature, tagOptions));
                     },
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -106,14 +98,54 @@ internal sealed partial class QuarantineSinkExecutor : IProcessExecutor
 
         // The rename committed an immutable output. Preserve its receipt even when
         // cancellation arrives after commit, independently of the cancelled job token.
-        await context.RecordCommittedEffectAsync(
-            SinkResultArtifact.Build(HandledProcessId,
-                ("path", Path.GetRelativePath(outputRoot, resolvedPath)),
-                ("requestedPath", path), ("attempt", job.AttemptCount), ("committed", true), ("featuresQuarantined", quarantined)),
-            CancellationToken.None).ConfigureAwait(false);
+        await RecordQuarantineEffectsAsync(context, job, new QuarantineOutcome(read, stagedReference, quarantined))
+            .ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
         return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
+    }
+
+    private sealed record QuarantineTagOptions(string BatchId, string ReasonField);
+
+    private sealed record TaggedWriteInput(IFeature Feature, QuarantineTagOptions Options);
+
+    private sealed record QuarantineOutcome(FileSinkInputs Read, string? StagedReference, long Quarantined);
+
+    private static Feature WriteTaggedOrPlaceholder(
+        NetTopologySuite.IO.GeoJsonWriter geoJsonWriter,
+        JsonTextWriter jsonWriter,
+        TaggedWriteInput input)
+    {
+        var tagged = Tag(input.Feature, input.Options.BatchId, input.Options.ReasonField);
+        try
+        {
+            geoJsonWriter.Write(tagged, jsonWriter);
+            return tagged;
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+        {
+            // Even the dead-letter write must not abort the job — record a placeholder.
+            var placeholder = Placeholder(input.Options.BatchId, input.Options.ReasonField, "Feature could not be serialized.");
+            geoJsonWriter.Write(placeholder, jsonWriter);
+            return placeholder;
+        }
+    }
+
+    private static async Task RecordQuarantineEffectsAsync(
+        IJobExecutionContext context,
+        ExecutionJobRecord job,
+        QuarantineOutcome outcome)
+    {
+        await context.RecordCommittedEffectAsync(
+            SinkResultArtifact.Build(HandledProcessId,
+                ("path", Path.GetRelativePath(outcome.Read.OutputRoot, outcome.Read.ResolvedPath)),
+                ("requestedPath", outcome.Read.RequestedPath), ("attempt", job.AttemptCount), ("committed", true),
+                ("staged", outcome.StagedReference is not null), ("featuresQuarantined", outcome.Quarantined)),
+            CancellationToken.None).ConfigureAwait(false);
+        if (outcome.StagedReference is not null)
+        {
+            await context.RecordCommittedEffectAsync(outcome.StagedReference, CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     private static Feature Tag(IFeature feature, string batchId, string reasonField)

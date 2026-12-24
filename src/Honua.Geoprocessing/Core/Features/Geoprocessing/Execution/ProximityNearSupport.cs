@@ -71,21 +71,19 @@ internal static class ProximityNearSupport
     // a degree of longitude shrinks with latitude, so planar degrees rank neighbours wrongly.
     public sealed class NearSearch
     {
-        private readonly FeatureCollection _nearLayer;
-        private readonly long[] _nearIds;
-        private readonly NearGroundIndex? _ground;
+        private readonly DistanceMetric _metric;
+        private readonly NearGroundIndex? _index;
 
-        private NearSearch(FeatureCollection nearLayer, NearSearchConfig config, NearGroundIndex? ground)
+        private NearSearch(DistanceMetric metric, NearSearchConfig config, NearGroundIndex? index)
         {
-            _nearLayer = nearLayer;
-            _nearIds = config.NearIds;
+            _metric = metric;
             SearchRadius = config.SearchRadius;
-            _ground = ground;
+            _index = index;
         }
 
         public double SearchRadius { get; }
 
-        public bool IsOnGround => _ground is not null;
+        public bool IsOnGround => _metric == DistanceMetric.Geographic;
 
         public static async ValueTask<NearSearch> CreateAsync(
             NearSearchRequest request,
@@ -94,20 +92,33 @@ internal static class ProximityNearSupport
             var idField = request.Inputs.GetOrDefault("nearIdField", string.Empty);
             var nearIds = ResolveIds(request.NearLayer, string.IsNullOrWhiteSpace(idField) ? null : idField);
             var config = new NearSearchConfig(nearIds, ReadSearchRadius(request.Inputs));
-            var isGeographic = await IsGeographicAsync(request.NearLayer, request.MeasurementFrame, cancellationToken)
-                .ConfigureAwait(false);
-            var ground = isGeographic ? BuildGroundIndex(request.NearLayer, nearIds, cancellationToken) : null;
-            return new NearSearch(request.NearLayer, config, ground);
+            var metric = await IsGeographicAsync(request.NearLayer, request.MeasurementFrame, cancellationToken)
+                .ConfigureAwait(false)
+                ? DistanceMetric.Geographic
+                : DistanceMetric.Planar;
+            var index = BuildIndex(request.NearLayer, nearIds, cancellationToken);
+            return new NearSearch(metric, config, index);
         }
 
-        public NearResult FindNearest(NetTopologySuite.Geometries.Geometry? inputGeometry)
+        private enum DistanceMetric
         {
-            if (inputGeometry is null || inputGeometry.IsEmpty)
+            Planar,
+            Geographic,
+        }
+
+        public NearResult FindNearest(
+            NetTopologySuite.Geometries.Geometry? inputGeometry,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (inputGeometry is null || inputGeometry.IsEmpty || _index is null)
             {
                 return NotFound;
             }
 
-            var (bestFid, bestDist) = IsOnGround ? NearestOnGround(inputGeometry) : NearestPlanar(inputGeometry);
+            var (bestFid, bestDist) = IsOnGround
+                ? NearestOnGround(inputGeometry, cancellationToken)
+                : NearestPlanar(inputGeometry, cancellationToken);
             if (double.IsInfinity(bestDist) || (SearchRadius > 0d && bestDist > SearchRadius))
             {
                 return NotFound;
@@ -116,49 +127,60 @@ internal static class ProximityNearSupport
             return new NearResult(bestFid, bestDist, true);
         }
 
-        private (long Fid, double Distance) NearestOnGround(NetTopologySuite.Geometries.Geometry inputGeometry)
+        private (long Fid, double Distance) NearestOnGround(
+            NetTopologySuite.Geometries.Geometry inputGeometry,
+            CancellationToken cancellationToken)
         {
-            var nearest = SpatialJoinSupport.NearestOnGround(_ground!.Index, inputGeometry, SearchRadius);
+            cancellationToken.ThrowIfCancellationRequested();
+            var nearest = SpatialJoinSupport.NearestOnGround(_index!.Index, inputGeometry, SearchRadius);
+            cancellationToken.ThrowIfCancellationRequested();
             return nearest is null
                 ? (NoNeighbourFid, double.PositiveInfinity)
-                : (_ground.Ids[nearest], SpatialJoinSupport.GeodesicDistanceMeters(inputGeometry, nearest.Geometry));
+                : (_index.Ids[nearest], SpatialJoinSupport.GeodesicDistanceMeters(inputGeometry, nearest.Geometry));
         }
 
-        private (long Fid, double Distance) NearestPlanar(NetTopologySuite.Geometries.Geometry inputGeometry)
+        private (long Fid, double Distance) NearestPlanar(
+            NetTopologySuite.Geometries.Geometry inputGeometry,
+            CancellationToken cancellationToken)
         {
-            var bestDist = double.PositiveInfinity;
-            var bestFid = NoNeighbourFid;
-            for (var i = 0; i < _nearLayer.Count; i++)
+            cancellationToken.ThrowIfCancellationRequested();
+            var nearest = _index!.Index.NearestNeighbour(
+                inputGeometry.EnvelopeInternal,
+                new Feature(inputGeometry, null),
+                SpatialJoinSupport.FeatureDistance.Instance);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (nearest?.Geometry is not { IsEmpty: false } candidateGeometry)
             {
-                var candidate = _nearLayer[i].Geometry;
-                if (candidate is null || candidate.IsEmpty)
-                {
-                    continue;
-                }
-
-                var distance = inputGeometry.Distance(candidate);
-                if (distance < bestDist)
-                {
-                    bestDist = distance;
-                    bestFid = _nearIds[i];
-                }
+                return (NoNeighbourFid, double.PositiveInfinity);
             }
 
-            return (bestFid, bestDist);
+            return (_index.Ids[nearest], inputGeometry.Distance(candidateGeometry));
         }
 
-        private static NearGroundIndex BuildGroundIndex(
+        private static NearGroundIndex? BuildIndex(
             FeatureCollection nearLayer,
             long[] nearIds,
             CancellationToken cancellationToken)
         {
-            var index = SpatialJoinSupport.BuildIndex(nearLayer, cancellationToken);
             var ids = new Dictionary<IFeature, long>(ReferenceEqualityComparer.Instance);
+            var hasIndexedGeometry = false;
             for (var i = 0; i < nearLayer.Count; i++)
             {
-                ids[nearLayer[i]] = nearIds[i];
+                cancellationToken.ThrowIfCancellationRequested();
+                var geometry = nearLayer[i].Geometry;
+                if (geometry is not null && !geometry.IsEmpty)
+                {
+                    ids[nearLayer[i]] = nearIds[i];
+                    hasIndexedGeometry = true;
+                }
             }
 
+            if (!hasIndexedGeometry)
+            {
+                return null;
+            }
+
+            var index = SpatialJoinSupport.BuildIndex(nearLayer, cancellationToken);
             return new NearGroundIndex(index, ids);
         }
 

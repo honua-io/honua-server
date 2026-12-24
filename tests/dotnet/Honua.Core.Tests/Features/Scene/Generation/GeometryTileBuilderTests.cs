@@ -617,11 +617,11 @@ public sealed class GeometryTileBuilderTests
             new SceneAttributeSchema { PropertyId = "name", FieldName = "name", SchemaType = "STRING", SchemaComponentType = string.Empty }
         };
 
-        // Feature 0 = opaque red, feature 1 = half-opacity blue.
+        // Colors are authored in sRGB; mid grey 128 is 0.2159 in the linear space glTF vertex colors use.
         var symbology = new[]
         {
-            new ResolvedSymbology(new Symbology3DColor(255, 0, 0), 1.0, true),
-            new ResolvedSymbology(new Symbology3DColor(0, 0, 255), 0.5, true)
+            new ResolvedSymbology(new Symbology3DColor(255, 128, 0), 1.0, true),
+            new ResolvedSymbology(new Symbology3DColor(0, 1, 255), 0.5, true)
         };
 
         var glb = GeometryTileBuilder.BuildGlb(features, schemas, extrusion: null, perFeatureSymbology: symbology);
@@ -633,9 +633,9 @@ public sealed class GeometryTileBuilderTests
         var primitive = doc.RootElement.GetProperty("meshes")[0].GetProperty("primitives")[0];
         primitive.GetProperty("attributes").GetProperty("COLOR_0").GetInt32().Should().Be(2);
 
-        // The COLOR_0 accessor is a normalized UNSIGNED_BYTE VEC4.
+        // Sixteen bits per channel keep the dark sRGB tones apart once they are linear.
         var colorAccessor = doc.RootElement.GetProperty("accessors")[2];
-        colorAccessor.GetProperty("componentType").GetInt32().Should().Be(5121);
+        colorAccessor.GetProperty("componentType").GetInt32().Should().Be(5123);
         colorAccessor.GetProperty("normalized").GetBoolean().Should().BeTrue();
         colorAccessor.GetProperty("type").GetString().Should().Be("VEC4");
 
@@ -645,17 +645,16 @@ public sealed class GeometryTileBuilderTests
         material.GetProperty("pbrMetallicRoughness").GetProperty("baseColorFactor")
             .EnumerateArray().Select(e => e.GetDouble()).Should().Equal(1.0, 1.0, 1.0, 1.0);
 
-        // Read the baked RGBA bytes for the first vertex of each feature.
         var colorView = colorAccessor.GetProperty("bufferView").GetInt32();
         var byteOffset = doc.RootElement.GetProperty("bufferViews")[colorView].GetProperty("byteOffset").GetInt32();
         var bin = ExtractBinChunk(glb);
-
-        // Vertex 0 belongs to feature 0 (red, opaque).
-        bin[byteOffset + 0].Should().Be(255);
-        bin[byteOffset + 1].Should().Be(0);
-        bin[byteOffset + 2].Should().Be(0);
-        bin[byteOffset + 3].Should().Be(255);
+        var lastVertex = colorAccessor.GetProperty("count").GetInt32() - 1;
+        ReadColor(bin, byteOffset, vertex: 0).Should().Equal(65535, 14146, 0, 65535);
+        ReadColor(bin, byteOffset, lastVertex).Should().Equal(0, 20, 65535, 32768);
     }
+
+    private static int[] ReadColor(byte[] bin, int byteOffset, int vertex)
+        => [.. Enumerable.Range(0, 4).Select(channel => (int)BitConverter.ToUInt16(bin, byteOffset + (vertex * 8) + (channel * 2)))];
 
     [UnitTest]
     public void BuildGlb_WithoutSymbology_OmitsColor0AndKeepsLegacyMaterial()
@@ -760,6 +759,49 @@ public sealed class GeometryTileBuilderTests
                 $"the {propertyId} bufferView must satisfy {mod}-byte alignment for the declared component type.");
         }
         return (byteOffset, byteLength);
+    }
+
+    [UnitTest]
+    public void BuildGlb_ScalarColumnWithMissingValue_DeclaresANoDataValueNoFeatureHas()
+    {
+        var reading = BuildReadingColumn(int.MinValue, null, 0);
+
+        var noData = reading.Definition.GetProperty("noData").GetInt32();
+
+        noData.Should().NotBe(int.MinValue).And.NotBe(0);
+        reading.Cells.Should().Equal(int.MinValue, noData, 0);
+    }
+
+    [UnitTest]
+    public void BuildGlb_ScalarColumnWithoutMissingValues_DeclaresNoNoDataValue()
+    {
+        var reading = BuildReadingColumn(5, 7, 0);
+
+        reading.Definition.TryGetProperty("noData", out _).Should().BeFalse();
+        reading.Cells.Should().Equal(5, 7, 0);
+    }
+
+    private static (JsonElement Definition, int[] Cells) BuildReadingColumn(params int?[] readings)
+    {
+        var features = readings.Select(static (reading, index) => new SceneFeature
+        {
+            Id = index + 1,
+            Geometry = new SceneFeatureGeometry { Kind = SceneGeometryKind.Polygon, Vertices = SquareRing(index * 0.001) },
+            Attributes = new Dictionary<string, object?>(StringComparer.Ordinal) { ["reading"] = reading }
+        }).ToArray();
+        var glb = GeometryTileBuilder.BuildGlb(
+            features,
+            [new SceneAttributeSchema { PropertyId = "reading", FieldName = "reading", SchemaType = "SCALAR", SchemaComponentType = "INT32" }],
+            extrusion: null);
+
+        using var gltf = JsonDocument.Parse(ExtractJsonChunk(glb));
+        var metadata = gltf.RootElement.GetProperty("extensions").GetProperty("EXT_structural_metadata");
+        var definition = metadata.GetProperty("schema").GetProperty("classes")
+            .GetProperty("honua_feature_class").GetProperty("properties").GetProperty("reading").Clone();
+        var view = gltf.RootElement.GetProperty("bufferViews")[metadata.GetProperty("propertyTables")[0]
+            .GetProperty("properties").GetProperty("reading").GetProperty("values").GetInt32()];
+        var bytes = ExtractBinChunk(glb).AsSpan(view.GetProperty("byteOffset").GetInt32(), view.GetProperty("byteLength").GetInt32());
+        return (definition, System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(bytes).ToArray());
     }
 
     private static byte[] BuildSimpleSquare()

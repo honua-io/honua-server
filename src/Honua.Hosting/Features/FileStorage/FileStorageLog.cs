@@ -123,4 +123,10 @@ internal static partial class FileStorageLog
         Level = LogLevel.Warning,
         Message = "Refused to delete {FileId}: its folder is protected from deletion.")]
     public static partial void DeleteRefused(ILogger logger, string fileId);
+
+    [LoggerMessage(
+        EventId = 5425,
+        Level = LogLevel.Warning,
+        Message = "Failed to check whether upload {UploadId} was cancelled")]
+    public static partial void CancellationReadFailed(ILogger logger, Exception exception, string uploadId);
 }

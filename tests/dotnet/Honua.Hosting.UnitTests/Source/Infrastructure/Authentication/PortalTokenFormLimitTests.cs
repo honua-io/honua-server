@@ -188,6 +188,36 @@ public sealed class PortalTokenFormLimitTests
     }
 
     [UnitTest]
+    public async Task AuthenticateAsync_RecordedFormToken_IsRecognized()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+
+        (await IsRecordedAfterFormSignInAsync(services, issued.Token, recordedToken: issued.Token)).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task AuthenticateAsync_FormTokenThatWasNotRecorded_IsNotRecognized()
+    {
+        await using var services = CreateServices();
+        var issued = await IssueAsync(services);
+
+        (await IsRecordedAfterFormSignInAsync(services, issued.Token, recordedToken: "another-credential")).Should().BeFalse();
+    }
+
+    private static async Task<bool> IsRecordedAfterFormSignInAsync(ServiceProvider services, string formToken, string recordedToken)
+    {
+        var registry = new McpAgentTokenRegistry();
+        registry.RecordToken(recordedToken);
+        var context = CreateEditContext(services, Encoding.UTF8.GetBytes("f=json&token=" + Uri.EscapeDataString(formToken)));
+
+        var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme);
+
+        result.Succeeded.Should().BeTrue();
+        return registry.IsRecordedRequest(context);
+    }
+
+    [UnitTest]
     public async Task AuthenticateAsync_PercentEncodedTokenField_IsRead()
     {
         await using var services = CreateServices();

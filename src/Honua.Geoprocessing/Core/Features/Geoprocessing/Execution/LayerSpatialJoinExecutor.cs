@@ -52,10 +52,8 @@ internal sealed class LayerSpatialJoinExecutor : LayerSourcedFeatureExecutor
 
         // Both layers are matched in one CRS: the target's own, or WGS 84 longitude/latitude for
         // dwithin, whose distance is metres measured on the ellipsoid for every layer CRS.
-        var targetSrid = await ResolveTargetSridAsync(context, cancellationToken).ConfigureAwait(false);
-        var matchSrid = predicate == SpatialJoinPredicate.DWithin && targetSrid is not null
-            ? GeometryReprojector.GeodeticSrid
-            : targetSrid;
+        var (targetSrid, matchSrid) = await ResolveMatchSridAsync(context, predicate, cancellationToken)
+            .ConfigureAwait(false);
         var joinLayerId = RequireLayerId(inputs, "joinLayerId");
         var joinRequest = new DagSourceRequest
         {
@@ -221,5 +219,23 @@ internal sealed class LayerSpatialJoinExecutor : LayerSourcedFeatureExecutor
         }
 
         return (predicate, distance);
+    }
+
+    private async Task<(int? TargetSrid, int? MatchSrid)> ResolveMatchSridAsync(
+        LayerOpContext context,
+        SpatialJoinPredicate predicate,
+        CancellationToken cancellationToken)
+    {
+        var targetSrid = await ResolveTargetSridAsync(context, cancellationToken).ConfigureAwait(false);
+        if (predicate == SpatialJoinPredicate.DWithin && targetSrid is null)
+        {
+            throw new TransformInputException(
+                "predicate 'dwithin' requires a resolvable layer CRS to measure 'distance' in meters");
+        }
+
+        var matchSrid = predicate == SpatialJoinPredicate.DWithin
+            ? GeometryReprojector.GeodeticSrid
+            : targetSrid;
+        return (targetSrid, matchSrid);
     }
 }

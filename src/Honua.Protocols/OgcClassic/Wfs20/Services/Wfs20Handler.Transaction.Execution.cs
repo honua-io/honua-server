@@ -6,6 +6,7 @@ using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Collaboration;
 using Honua.Protocols.Ogc.Classic.Wfs20.Models;
@@ -19,7 +20,7 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
-    internal sealed class WfsPreparedEditRequest
+    internal sealed record WfsPreparedEditRequest
     {
         public PublicationEditStore? EditStore { get; init; }
         public required int LayerId { get; init; }
@@ -30,8 +31,12 @@ internal sealed partial class Wfs20Handler
         public IFeatureWriterTransaction? WriterTransaction { get; init; }
         public string? ServiceName { get; init; }
         public int? PublicLayerId { get; init; }
+        public AddressedPublications? Addressed { get; init; }
         public IReadOnlyDictionary<long, Feature>? StoredRows { get; init; }
     }
+
+    // Some stores apply the layer filter to the write as well, so the write names its layer when there is only one.
+    internal sealed record AddressedPublications(ILookup<long, MetadataV2Layer> ByRow, MetadataV2Layer? Only);
 
     internal async Task<FeatureEditResult> ExecutePreparedEditAsync(
         HttpContext context,
@@ -48,6 +53,7 @@ internal sealed partial class Wfs20Handler
         WfsPreparedEditRequest request,
         CancellationToken cancellationToken)
     {
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(request.Addressed?.Only);
         var editBatch = await BuildValidatedEditBatchAsync(request, cancellationToken).ConfigureAwait(false);
         var lockRejections = await EvaluateWfsFeatureLocksAsync(context, request, editBatch, cancellationToken)
             .ConfigureAwait(false);
@@ -64,7 +70,13 @@ internal sealed partial class Wfs20Handler
                 return (FeatureEditGate.RejectedResult(editBatch, lockRejections), null);
             }
 
-            var unlockedRequest = request;
+            var unlockedRequest = request with
+            {
+                RequestGeometryChangedFlags = FilterGeometryChangedFlags(
+                    editBatch,
+                    request.RequestGeometryChangedFlags,
+                    lockRejections)
+            };
             var (partialResult, partialAfterHook) = await ExecuteUnlockedEditCoreAsync(
                 context, unlockedRequest, remainingAfterLocks, cancellationToken).ConfigureAwait(false);
             return (FeatureEditGate.WithRejectedRows(partialResult, editBatch, lockRejections), partialAfterHook);
@@ -116,6 +128,7 @@ internal sealed partial class Wfs20Handler
         return rejections;
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<(FeatureEditResult Result, (ProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)? DeferredAfterHook)> ExecuteUnlockedEditCoreAsync(
         HttpContext context,
         WfsPreparedEditRequest request,
@@ -125,7 +138,7 @@ internal sealed partial class Wfs20Handler
         var gateTarget = new ProtocolEditGate.Target(context, request.Resource)
         {
             LayerId = request.LayerId,
-            Reader = request.EditStore?.Reader ?? _featureReader,
+            Reader = GateReader(request),
             ServiceName = request.ServiceName,
             PublicLayerId = request.PublicLayerId,
             StoredRows = request.StoredRows,
@@ -180,6 +193,7 @@ internal sealed partial class Wfs20Handler
         return Edits.EditProcessor.ToFeatureEditBatch(optimizedEdit, request.Resource);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<FeatureEditResult> WriteGatedEditBatchAsync(
         HttpContext context,
         (WfsPreparedEditRequest Request, ProtocolEditGate.PreparedGate Gate) input,
@@ -280,6 +294,30 @@ internal sealed partial class Wfs20Handler
         }
 
         return builder.ToImmutable();
+    }
+
+    private IFeatureReader GateReader(WfsPreparedEditRequest request)
+    {
+        var reader = request.EditStore?.Reader ?? _featureReader;
+        return request.Addressed is { } addressed
+            ? new PublicationScopedFeatureReader(reader, addressed.ByRow)
+            : reader;
+    }
+
+    private static AddressedPublications Addressing(ImmutableArray<PreparedTransactionOperation> operations)
+    {
+        var publications = operations
+            .Select(static operation => operation.Descriptor.Publication)
+            .DistinctBy(static publication => publication.Metadata.Id)
+            .ToArray();
+        var byRow = operations
+            .Where(static operation => operation.EditOperation.Kind != FeatureEditOperationKind.Create)
+            .Select(static operation => (
+                Id: operation.EditOperation.ObjectId ?? operation.EditOperation.Feature!.Value.Id,
+                operation.Descriptor.Publication))
+            .DistinctBy(static addressed => (addressed.Id, addressed.Publication.Metadata.Id))
+            .ToLookup(static addressed => addressed.Id, static addressed => addressed.Publication);
+        return new(byRow, publications.Length == 1 ? publications[0] : null);
     }
 
     private static Dictionary<long, Feature>? BuildDeleteStoredRows(

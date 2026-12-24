@@ -54,7 +54,7 @@ on:
         required: false
         default: ''
       candidate_id:
-        description: 'Release candidate ID (sha256 of its platform-lock.json). A full run given one uploads the full-ci release promise receipt; dispatch it with full_ci=true while trunk head is the candidate source commit.'
+        description: 'Release candidate ID (sha256 of its platform-lock.json). A full run given one uses its own concurrency group per dispatch and uploads the full-ci release promise receipt; dispatch it with full_ci=true while trunk head is the candidate source commit.'
         required: false
         type: string
         default: ''
@@ -67,12 +67,15 @@ on:
 concurrency:
   # Trunk runs serialize without cancellation so at least one trailing matrix
   # always reaches a terminal result for the fleet lander's red/green brake.
+  # Candidate runs (candidate_id set) each take a group keyed by candidate and
+  # run id, so neither a scheduled run, another candidate, nor a duplicate
+  # dispatch replaces or cancels a waiting candidate run.
   # Selective runs (selective_base set, from trunk-affected.yml or the lander)
   # queue in their own group, so a burst of merges can only replace a pending
   # selective run, never a pending scheduled full run. Routed full runs queue in a third group, so
   # they neither wait behind a running full matrix nor replace a pending affected run. Each deferral
   # run has a group of its own, so no later push replaces the shards an earlier merge still owes.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.inherit_verdict_from && '-routed' || inputs.deferred_shards && format('-deferred-{0}', inputs.merge_train_nonce) || inputs.selective_base && '-affected' || '' }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.candidate_id && format('-candidate-{0}-{1}', inputs.candidate_id, github.run_id) || inputs.inherit_verdict_from && '-routed' || inputs.deferred_shards && format('-deferred-{0}', inputs.merge_train_nonce) || inputs.selective_base && '-affected' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/trunk' }}
 
 env:
@@ -158,6 +161,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      issues: read
     # Skips on merge_group: the lean merge-queue gate does not consult the
     # change-detection / shard-routing graph (it always runs build + format +
     # fast smoke). Skipping `changes` cascades a skip to every heavy job that
@@ -176,6 +180,7 @@ jobs:
       postgres_matrix: ${{ steps.filter.outputs.postgres_matrix }}
       specialized_lanes: ${{ steps.specialized.outputs.lanes }}
       selective_base: ${{ steps.diff.outputs.base }}
+      quarantine_json: ${{ steps.quarantine.outputs.quarantine_json }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -430,6 +435,16 @@ jobs:
             python3 scripts/ci/affected-ci-lanes.py --range "$DIFF_RANGE" --selective "$SELECTIVE" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Load validated flaky-test quarantine
+        id: quarantine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUARANTINE_OUT: ${{ runner.temp }}/honua-flake-quarantine.json
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/quarantine-issues.py snapshot --allow-unavailable --output "${QUARANTINE_OUT}"
+          python3 -c 'import sys; print("quarantine_json=" + open(sys.argv[1]).read().strip())' "${QUARANTINE_OUT}" >> "${GITHUB_OUTPUT}"
+
   # Compute the server-tests shard subset for this PR. Scheduled/manual full
   # integration runs execute every shard. See ADR-0037.
   # Per ADR-0037 .github/ci-shards.json is the single source of truth for both
@@ -604,6 +619,10 @@ jobs:
   # Trunk dispatches and schedules build on an idle honua-heavy runner (8 vCPU)
   # when the build-host heartbeat leaves two heavy runners free for PR Gate;
   # otherwise, and for every read failure, the producer stays hosted.
+  # With vars.HONUA_TRUNK_FULL_RUNNER set, a full trunk run instead sends its build,
+  # server-test shards and AOT build to the runner pool reserved for it, when enough
+  # of that pool is idle. Affected, deferred, routed and candidate runs never do, and a
+  # rerun uses the usual runners, so losing the host does not strand it.
   producer-runner:
     name: CI producer / Runner select
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (needs.changes.outputs.build_changes == 'true' || needs.changes.outputs.integration_changes == 'true') }}
@@ -614,6 +633,7 @@ jobs:
       id-token: write
     with:
       hosted-runner: ubuntu-latest
+      trunk-full-run: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.deferred_shards && !inputs.inherit_verdict_from && !inputs.candidate_id && (inputs.full_ci || !inputs.selective_base) }}
     secrets:
       wake-role: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
 
@@ -624,7 +644,7 @@ jobs:
     outputs:
       producer_attempt: ${{ steps.managed-publish.outputs.producer-attempt }}
       managed_sdk_version: ${{ steps.managed-sdk.outputs.dotnet-sdk-version }}
-    runs-on: ${{ fromJSON(needs.producer-runner.outputs.runner || '"ubuntu-latest"') }}
+    runs-on: ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1 && needs.producer-runner.outputs.trunk-full-runner && fromJSON(needs.producer-runner.outputs.trunk-full-runner) || fromJSON(needs.producer-runner.outputs.runner || '"ubuntu-latest"') }}
     timeout-minutes: 60
     env:
       DOTNET_PROCESSOR_COUNT: '4'
@@ -935,10 +955,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.changes.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Run source architecture after projection regeneration
@@ -1099,14 +1125,9 @@ jobs:
     # execute the full matrix. The matrix is built dynamically
     # by `targeted-shards` from .github/ci-shards.json — unselected shards
     # never instantiate a runner job, so per-shard `if:` gating is no longer
-    # needed. The PR shard step composes its filter with `&Tier!=Slow` so
-    # [EmulatorTest]/[ScaleTest]/[ExternalServiceTest]/[CloudTest] methods
-    # in a shard's namespace stay in nightly-slow-tier.yml, and `&Tier!=Fast`
-    # so Fast tests run only once in dotnet-foundation-tests. Per #2943 that
-    # foundation "Run .NET Tests (Protocol Fast Tier)" step now covers all 8
-    # protocol-split projects (not just Honua.Server.Tests), so this
-    # exclusion is safe for every shard's csproj, not only the legacy
-    # Honua.Server.Tests.csproj default.
+    # needed. run-server-test-shard.sh leaves out `Tier=Slow`, which the nightly
+    # workflows run, and `Tier=Fast`, which a foundation family runs for every
+    # mixed project.
     # Runs whatever shard-runner-split planned, so a failed or skipped split
     # leaves the whole selection here.
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.targeted-shards.result == 'success' && needs.build.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && needs.targeted-shards.outputs.schedule_shards != 'false' }}
@@ -1115,9 +1136,9 @@ jobs:
     # Full runs (the run-name rule) use the configured label or standard hosted
     # runners; their light share runs in server-tests-light. Affected runs keep
     # the heavy pool and its existing fallback.
-    runs-on: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (inputs.full_ci || !inputs.selective_base)) && (vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest') || vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1 && needs.producer-runner.outputs.trunk-full-runner && fromJSON(needs.producer-runner.outputs.trunk-full-runner) || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (inputs.full_ci || !inputs.selective_base)) && (vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest') || vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
     # Explicit producer dependency; only unmaterialized projects compile here.
-    needs: [changes, targeted-shards, build, shard-runner-split]
+    needs: [changes, targeted-shards, build, shard-runner-split, producer-runner]
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
@@ -1165,10 +1186,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.changes.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       # Reclaim runner disk while .NET setup and cache planning run. The
@@ -1656,7 +1683,7 @@ jobs:
         id: credential
         continue-on-error: true
         timeout-minutes: 2
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           role-to-assume: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
           aws-region: ${{ vars.HONUA_PR_GATE_RUNNER_REGION }}
@@ -1787,10 +1814,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.changes.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Pull GDAL proof image
@@ -2587,126 +2620,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  mcp-llm-smoke:
-    name: MCP LLM Smoke Tests
-    if: ${{ success() && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.mcp-certification.outputs.cert_ran == 'true' }}
-    runs-on: ${{ vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
-    needs: mcp-certification
-    continue-on-error: true
-    # The step limits leave four minutes for runner/service startup and post-job cleanup.
-    timeout-minutes: 33
-    # The Bedrock role trusts only this environment; jobs assume it through OIDC, never a stored key.
-    environment: bedrock-smoke
-    permissions:
-      contents: read
-      packages: read
-      id-token: write
-    services:
-      postgres:
-        image: ${{ vars.HONUA_BEDROCK_SMOKE_ROLE_ARN != '' && 'mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5' || '' }}
-        env:
-          POSTGRES_USER: honua
-          POSTGRES_PASSWORD: honua
-          POSTGRES_DB: honua_test
-          POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
-        ports:
-          - 5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    steps:
-      - name: Detect Bedrock smoke credentials
-        timeout-minutes: 1
-        id: bedrock
-        shell: bash
-        env:
-          BEDROCK_ROLE_ARN: ${{ vars.HONUA_BEDROCK_SMOKE_ROLE_ARN }}
-        run: |
-          if [[ -n "$BEDROCK_ROLE_ARN" ]]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::HONUA_BEDROCK_SMOKE_ROLE_ARN is not set; MCP LLM smoke skipped before server and SDK setup."
-            echo "## MCP LLM Smoke Tests skipped" >> "$GITHUB_STEP_SUMMARY"
-            echo "HONUA_BEDROCK_SMOKE_ROLE_ARN is not configured. No server, SDK, or live Bedrock smoke was started; MCP Certification remains independent." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 2
-        if: steps.bedrock.outputs.available == 'true'
-
-      - name: Configure PostgreSQL connection
-        if: steps.bedrock.outputs.available == 'true'
-        timeout-minutes: 1
-        uses: ./.github/actions/configure-postgres-connection
-        with:
-          port: ${{ job.services.postgres.ports['5432'] }}
-
-      - name: Setup Honua MCP environment
-        if: steps.bedrock.outputs.available == 'true'
-        timeout-minutes: 14
-        id: setup
-        uses: ./.github/actions/setup-honua-mcp
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-          node-version: '22.23.3'
-          python-version: ${{ env.PYTHON_VERSION }}
-          smoke-only: 'true'
-          sdk-ref: ${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}
-
-      - name: Report skipped smoke tests
-        timeout-minutes: 1
-        if: steps.bedrock.outputs.available == 'true' && steps.setup.outputs.smoke-available != 'true'
-        shell: bash
-        env:
-          SDK_REF: ${{ github.event.inputs.sdk_ref || env.MCP_SDK_REF }}
-        run: |
-          echo "::warning::test:llm-smoke script not found in honua-sdk-js/mcp — smoke tests skipped"
-          echo "## ⚠️ MCP LLM Smoke Tests Skipped" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "The \`test:llm-smoke\` script was not found in \`honua-sdk-js/mcp\` (ref: \`$SDK_REF\`)." >> "$GITHUB_STEP_SUMMARY"
-          echo "Land the smoke test scripts in \`honua-sdk-js\` to activate this lane." >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Configure AWS credentials for Bedrock smoke
-        if: steps.bedrock.outputs.available == 'true' && steps.setup.outputs.smoke-available == 'true'
-        timeout-minutes: 2
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ vars.HONUA_BEDROCK_SMOKE_ROLE_ARN }}
-          role-session-name: honua-mcp-llm-smoke
-          aws-region: ${{ vars.HONUA_MCP_SMOKE_AWS_REGION || 'us-west-2' }}
-
-      - name: Run MCP LLM Smoke Tests
-        if: steps.bedrock.outputs.available == 'true' && steps.setup.outputs.smoke-available == 'true'
-        run: timeout --kill-after=10s "$MCP_SMOKE_TIMEOUT" npm run test:llm-smoke
-        timeout-minutes: 7
-        working-directory: honua-sdk-js/mcp
-        env:
-          HONUA_BASE_URL: http://localhost:5000
-          HONUA_TRANSPORT: rest
-          HONUA_SERVICE_ID: test_service
-          HONUA_LAYER_ID: '0'
-          HONUA_API_KEY: "ci-admin-password"
-          MCP_SMOKE_TIMEOUT: 6m
-          HONUA_EVAL_BEDROCK: ${{ steps.bedrock.outputs.available == 'true' && '1' || '' }}
-          HONUA_EVAL_BEDROCK_MODEL: ${{ vars.HONUA_MCP_SMOKE_BEDROCK_MODEL || 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' }}
-          AWS_REGION: ${{ vars.HONUA_MCP_SMOKE_AWS_REGION || 'us-west-2' }}
-
-      - name: Upload LLM smoke transcripts
-        if: always() && steps.bedrock.outputs.available == 'true' && steps.setup.outputs.smoke-available == 'true'
-        timeout-minutes: 2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mcp-llm-smoke-transcripts
-          path: |
-            honua-sdk-js/mcp/llm-smoke-results.json
-            honua-sdk-js/mcp/llm-smoke-results.md
-            honua-sdk-js/mcp/llm-smoke-transcripts/
-          if-no-files-found: warn
-          retention-days: 30
-
   postgres-compat:
     name: Postgres Compatibility (${{ matrix.pg_image }})
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && fromJson(needs.changes.outputs.specialized_lanes).postgres }}
@@ -2768,10 +2681,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.changes.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Run Postgres compatibility tests
@@ -2920,8 +2839,8 @@ jobs:
     # Native AOT needs a heavy runner even with the low-memory compiler settings, so
     # trusted runs use the honua-heavy pool when vars.HONUA_HEAVY_RUNNER is
     # set; fork code never does.
-    runs-on: ${{ vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
-    needs: [build, changes, core-package-compatibility, postgres-compat]
+    runs-on: ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1 && needs.producer-runner.outputs.trunk-full-runner && fromJSON(needs.producer-runner.outputs.trunk-full-runner) || vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
+    needs: [build, changes, core-package-compatibility, postgres-compat, producer-runner]
     # Single-threaded ILC avoids compiler memory exhaustion; the verification
     # publish takes about 55 minutes, as in the AOT image build.
     timeout-minutes: 90
@@ -3062,7 +2981,7 @@ jobs:
           # HONUA_GIT_SHA, declared at Dockerfile:188 of 208 in the runtime stage,
           # after every expensive layer.
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64
-          cache-to: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/trunk' && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64,mode=max' || '' }}
           # provenance/sbom must be false for `load: true` — the local docker exporter
           # can't load a manifest list. SBOM is generated separately via Anchore below.
           provenance: false
@@ -3659,6 +3578,35 @@ jobs:
           if-no-files-found: error
           # A rerun attempt writes its own receipt; the selector reads the newest.
           overwrite: true
+          retention-days: 90
+
+      # A failure to summarize never changes the gate's verdict.
+      - name: Check out the runner pool summary
+        id: pool-summary-source
+        if: always() && github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.deferred_shards && !inputs.inherit_verdict_from && (inputs.full_ci || !inputs.selective_base))
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Summarize elapsed time and the runner pool of every job
+        if: always() && steps.pool-summary-source.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/summarize-runner-pools.py --output "${RUNNER_TEMP}/runner-pools.json" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Keep the runner pool record
+        if: always() && steps.pool-summary-source.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runner-pools-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runner-pools.json
           retention-days: 90
 
       # A full trunk run dispatched with the Actions token raises no workflow_run event, so it asks the

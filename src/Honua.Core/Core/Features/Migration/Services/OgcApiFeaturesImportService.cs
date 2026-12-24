@@ -185,6 +185,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             CollectionId = request.CollectionId
         };
         var warnings = new List<string>();
+        var tally = new ImportTally();
 
         try
         {
@@ -213,35 +214,28 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
             var schemaDocument = schemaDocumentHandle?.RootElement;
             IReadOnlyList<OgcApiFeaturesSchemaMappingDiagnostic> mappingDiagnostics = [];
 
-            var scopeSignature = ComputeScopeSignature(normalizedFilter, normalizedBbox, normalizedDatetime);
-            var scopeDriftDetected = false;
-            string? manualReviewReason = null;
-            try
+            var scopeCheck = await CheckScopeAsync(
+                    new ScopeCheckContext
+                    {
+                        Request = request,
+                        ServiceUri = serviceUri,
+                        Target = target,
+                        Filters = (normalizedFilter, normalizedBbox, normalizedDatetime),
+                        Elapsed = stopwatch.Elapsed,
+                        Warnings = warnings
+                    },
+                    timeout.Token)
+                .ConfigureAwait(false);
+            if (scopeCheck.ConflictResult is not null)
             {
-                var priorScope = await _sink.GetLastScopeSignatureAsync(target, timeout.Token).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(priorScope) &&
-                    !string.Equals(priorScope, scopeSignature, StringComparison.Ordinal))
-                {
-                    scopeDriftDetected = true;
-                    manualReviewReason =
-                        "OGC API Features import scope changed since the previous run; previously-imported rows that fall outside the new filter/bbox/datetime were NOT deleted and require manual reconciliation.";
-                    warnings.Add(manualReviewReason);
-                    Log.ScopeDriftDetected(_logger, request.CollectionId, $"{schema}.{table}", priorScope, scopeSignature);
-                }
+                return scopeCheck.ConflictResult;
+            }
 
-                await _sink.RecordScopeSignatureAsync(target, scopeSignature, timeout.Token).ConfigureAwait(false);
-            }
-            catch (NotSupportedException)
-            {
-                // Sink implementation explicitly opted out of scope tracking; treat as a first run.
-            }
+            target = target with { SourceKey = scopeCheck.SourceKey, AcceptMovedSource = request.AcceptMovedSource };
 
             var maxFeatures = request.MaxFeatures < 0 ? 0 : request.MaxFeatures;
             var maxPages = request.MaxPages <= 0 ? DefaultMaxPages : request.MaxPages;
 
-            var pagesFetched = 0;
-            var featuresImported = 0;
-            var featuresSkipped = 0;
             // Running index across ALL pages: synthetic ids derived from it must be unique
             // for the whole run, otherwise the sink's upsert on source_feature_id silently
             // overwrites unidentified features from earlier pages.
@@ -253,7 +247,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
 
             while (nextUri != null)
             {
-                if (pagesFetched >= maxPages)
+                if (tally.PagesFetched >= maxPages)
                 {
                     truncated = true;
                     warnings.Add($"Stopped after reaching the configured page limit of {maxPages}.");
@@ -268,7 +262,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                 }
 
                 using var document = await GetJsonDocumentAsync(nextUri, timeout.Token).ConfigureAwait(false);
-                pagesFetched++;
+                tally.PagesFetched++;
 
                 var root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("features", out var featuresElement)
@@ -280,12 +274,11 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                         OgcApiFeaturesImportErrorCodes.UnsupportedItemsEncoding,
                         stopwatch.Elapsed,
                         target: $"{schema}.{table}",
-                        partialImported: featuresImported,
-                        pagesFetched: pagesFetched,
+                        tally: tally,
                         warnings: warnings);
                 }
 
-                if (pagesFetched == 1)
+                if (tally.PagesFetched == 1)
                 {
                     mappingDiagnostics = await ComputeMappingDiagnosticsAsync(
                             target,
@@ -301,7 +294,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                 var batch = new List<OgcApiFeaturesSinkFeature>(featuresElement.GetArrayLength());
                 foreach (var feature in featuresElement.EnumerateArray())
                 {
-                    if (maxFeatures > 0 && featuresImported + batch.Count >= maxFeatures)
+                    if (maxFeatures > 0 && tally.FeaturesImported + batch.Count >= maxFeatures)
                     {
                         truncated = true;
                         break;
@@ -314,7 +307,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                     }
                     else
                     {
-                        featuresSkipped++;
+                        tally.FeaturesSkipped++;
                     }
 
                     featureIndex++;
@@ -322,8 +315,13 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
 
                 if (batch.Count > 0)
                 {
-                    var written = await _sink.WriteFeaturesAsync(target, batch, timeout.Token).ConfigureAwait(false);
-                    featuresImported += written;
+                    if (tally.FeaturesImported == 0)
+                    {
+                        await RecordScopeAsync(target, scopeCheck.Signature, timeout.Token).ConfigureAwait(false);
+                    }
+
+                    _ = await _sink.WriteFeaturesAsync(target, batch, timeout.Token).ConfigureAwait(false);
+                    tally.AddStored(batch);
                 }
 
                 if (truncated)
@@ -338,10 +336,12 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                 nextUri = nextLink != null ? MigrationSourceUrls.ResolveUri(nextLink.Href, nextUri) : null;
             }
 
+            warnings.AddRange(tally.RepeatWarnings);
+
             var featureCountParity = BuildFeatureCountParity(
                 sourceFeatureCountReported,
-                featuresImported,
-                featuresSkipped,
+                tally.FeaturesImported,
+                tally.FeaturesSkipped,
                 truncated,
                 normalizedFilter,
                 normalizedBbox,
@@ -352,14 +352,14 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                 Success = true,
                 CollectionId = request.CollectionId,
                 Target = $"{schema}.{table}",
-                FeaturesImported = featuresImported,
-                FeaturesSkipped = featuresSkipped,
-                PagesFetched = pagesFetched,
+                FeaturesImported = tally.FeaturesImported,
+                FeaturesSkipped = tally.FeaturesSkipped,
+                PagesFetched = tally.PagesFetched,
                 Truncated = truncated,
                 Warnings = warnings,
                 Duration = stopwatch.Elapsed,
-                ScopeDriftDetected = scopeDriftDetected,
-                ManualReviewReason = manualReviewReason,
+                ScopeDriftDetected = scopeCheck.DriftReason is not null,
+                ManualReviewReason = scopeCheck.DriftReason,
                 MappingDiagnostics = mappingDiagnostics,
                 SourceFeatureCountReported = sourceFeatureCountReported,
                 FeatureCountParity = featureCountParity
@@ -374,6 +374,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                 OgcApiFeaturesImportErrorCodes.Timeout,
                 stopwatch.Elapsed,
                 target: $"{schema}.{table}",
+                tally: tally,
                 warnings: warnings);
         }
         catch (HttpRequestException ex)
@@ -385,6 +386,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                 OgcApiFeaturesImportErrorCodes.SourceUnreachable,
                 stopwatch.Elapsed,
                 target: $"{schema}.{table}",
+                tally: tally,
                 warnings: warnings);
         }
         catch (JsonException ex)
@@ -396,12 +398,18 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                 OgcApiFeaturesImportErrorCodes.InvalidItemsDocument,
                 stopwatch.Elapsed,
                 target: $"{schema}.{table}",
+                tally: tally,
                 warnings: warnings);
         }
         catch (ImportTableOwnershipException)
         {
             return Failure(request, ImportTableOwnershipException.CreateSafeMessage($"{schema}.{table}"),
-                ImportTableOwnershipException.Code, stopwatch.Elapsed, target: $"{schema}.{table}", warnings: warnings);
+                ImportTableOwnershipException.Code, stopwatch.Elapsed, target: $"{schema}.{table}", tally: tally, warnings: warnings);
+        }
+        catch (OgcApiFeaturesTargetSourceConflictException ex)
+        {
+            return Failure(request, ex.Message,
+                OgcApiFeaturesImportErrorCodes.TargetSourceConflict, stopwatch.Elapsed, target: $"{schema}.{table}", tally: tally, warnings: warnings);
         }
         catch (Exception ex) when (IsSinkFailure(ex))
         {
@@ -412,6 +420,7 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
                 OgcApiFeaturesImportErrorCodes.SinkFailure,
                 stopwatch.Elapsed,
                 target: $"{schema}.{table}",
+                tally: tally,
                 warnings: warnings);
         }
         finally
@@ -833,16 +842,16 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
         TimeSpan duration,
         string? target = null,
         string? table = null,
-        int partialImported = 0,
-        int pagesFetched = 0,
+        ImportTally? tally = null,
         IReadOnlyList<string>? warnings = null)
         => new()
         {
             Success = false,
             CollectionId = request.CollectionId ?? string.Empty,
             Target = target ?? table ?? $"{request.TargetSchema}.{request.TargetTable ?? request.CollectionId}",
-            FeaturesImported = partialImported,
-            PagesFetched = pagesFetched,
+            FeaturesImported = tally?.FeaturesImported ?? 0,
+            FeaturesSkipped = tally?.FeaturesSkipped ?? 0,
+            PagesFetched = tally?.PagesFetched ?? 0,
             Truncated = false,
             ErrorMessage = message,
             ErrorCode = errorCode,
@@ -1025,6 +1034,27 @@ public sealed partial class OgcApiFeaturesImportService : IOgcApiFeaturesImportS
         }
 
         return diagnostics;
+    }
+
+    private sealed class ImportTally
+    {
+        private readonly HashSet<string> _storedIds = new(StringComparer.Ordinal);
+        private int _repeatedFeatures;
+
+        public int PagesFetched { get; set; }
+
+        public int FeaturesSkipped { get; set; }
+
+        public IReadOnlyList<string> RepeatWarnings => _repeatedFeatures == 0
+            ? []
+            : [$"The source repeated {_repeatedFeatures} feature identifier(s) across its pages. Each identifier is stored once, " +
+                "so other features may have been missed; run the import again when the source is not changing."];
+
+        // Rows are keyed by source identifier, so a repeated feature does not add one.
+        public int FeaturesImported => _storedIds.Count;
+
+        public void AddStored(IEnumerable<OgcApiFeaturesSinkFeature> batch)
+            => _repeatedFeatures += batch.Count(feature => !_storedIds.Add(feature.SourceFeatureId));
     }
 
     private sealed record OgcApiFeaturesItemLink(string Rel, string Href, string? Type);

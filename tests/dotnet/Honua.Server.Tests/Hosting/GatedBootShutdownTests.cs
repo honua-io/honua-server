@@ -69,4 +69,19 @@ public sealed class GatedBootShutdownTests
         GatedBootShutdown.IsAttachmentBindingRefusal(new InvalidOperationException(mismatch.Message))
             .Should().BeFalse("only the provider exception type takes the binding shutdown path");
     }
+
+    [UnitTest]
+    public void IsSchemaCompatibilityRefusal_RecognizesCompatibilityExceptionAndNotOtherTypes()
+    {
+        var incompatibility = new DatabaseSchemaCompatibilityException(["288_Future.sql"]);
+
+        GatedBootShutdown.IsSchemaCompatibilityRefusal(incompatibility).Should().BeTrue();
+        GatedBootShutdown.IsSchemaFloorRefusal(incompatibility).Should().BeFalse();
+        GatedBootShutdown.IsContractGateRefusal(incompatibility).Should().BeFalse(
+            "a reader compatibility refusal is not the contract-approval gate");
+        GatedBootShutdown.IsSchemaCompatibilityRefusal(new InvalidOperationException(incompatibility.Message))
+            .Should().BeFalse("only the compatibility exception type takes the compatibility shutdown path");
+        GatedBootShutdown.IsSchemaCompatibilityRefusal(new DatabaseUpgradeNotSupportedException("2026.1-rc.3"))
+            .Should().BeTrue();
+    }
 }

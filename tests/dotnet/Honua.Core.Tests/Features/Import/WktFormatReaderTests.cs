@@ -41,6 +41,20 @@ public sealed class WktFormatReaderTests
 
     [Trait("Tier", "Fast")]
     [Fact]
+    public async Task ReadStreamingAsync_BlankLinesAfterKeyword_AreReadInLinearMemory()
+    {
+        // Memory stays proportional to the file however many blank lines it holds.
+        var wkt = "POINT" + new string('\n', 100_000) + "(1 2)";
+        var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
+
+        var features = await ReadAllAsync(wkt);
+
+        features.Should().ContainSingle().Which.Geometry.Should().BeOfType<Point>().Which.X.Should().Be(1);
+        (GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore).Should().BeLessThan(1_000_000_000);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
     public async Task ReadStreamingAsync_MultiLineGeometry_ParsesSingleFeature()
     {
         // A single geometry pretty-printed across several lines must be accumulated
@@ -161,6 +175,32 @@ public sealed class WktFormatReaderTests
 
         await act.Should().ThrowAsync<InvalidDataException>()
             .WithMessage("*exceeds maximum size limit*");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task ReadStreamingAsync_MultiLineWithOpeningParenOnNextLine_ParsesAllFeatures()
+    {
+        var content = """
+            POINT
+            (1 2)
+            POLYGON
+            ((0 0, 1 0, 1 1, 0 1, 0 0))
+            SRID=4326;
+            POINT (3 4)
+            not valid wkt
+            POINT (5 6)
+            """;
+
+        var features = await ReadAllAsync(content);
+
+        features.Should().HaveCount(4);
+        features[0].Geometry.GeometryType.Should().Be("Point");
+        features[0].Geometry.Coordinate.X.Should().Be(1);
+        features[1].Geometry.GeometryType.Should().Be("Polygon");
+        features[2].Geometry.GeometryType.Should().Be("Point");
+        features[2].Geometry.SRID.Should().Be(4326);
+        features[3].Geometry.Coordinate.X.Should().Be(5);
     }
 
     private static async Task<List<IFeature>> ReadAllAsync(string content)

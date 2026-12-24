@@ -549,7 +549,7 @@ internal sealed partial class OgcFeaturesGeometryServices
         }
 
         var (hasZ, hasM) = GetHasZandM(geometry);
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: srid > 0, emitZ: hasZ, emitM: hasM);
+        var writer = new GeometryWkbWriter { EmbedsSrid = srid > 0, WritesZ = hasZ, WritesM = hasM };
         var wkb = writer.Write(geometry);
         return WkbCreationResult.Success(wkb);
     }

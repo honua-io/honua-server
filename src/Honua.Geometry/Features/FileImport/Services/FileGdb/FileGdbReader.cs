@@ -56,13 +56,13 @@ internal static class FileGdbReader
             throw new DirectoryNotFoundException($"File Geodatabase directory not found: {gdbPath}");
         }
 
-        var layers = DiscoverLayers(gdbPath, cancellationToken);
-        if (layers.Length == 0)
+        var discovery = Discover(gdbPath, cancellationToken);
+        if (discovery.Layers.Length == 0)
         {
             yield break;
         }
 
-        await foreach (var feature in ReadLayerStreamingAsync(gdbPath, ResolveImportLayer(layers, sourceLayer), cancellationToken))
+        await foreach (var feature in ReadLayerStreamingAsync(gdbPath, ResolveImportLayer(discovery, sourceLayer), cancellationToken))
         {
             yield return feature;
         }
@@ -167,11 +167,13 @@ internal static class FileGdbReader
         }
     }
 
-    // The named feature class when sourceLayer is given; otherwise the only one. The messages are returned to the
+    // The named feature class when sourceLayer is given; otherwise the only one. A feature class that could not be read
+    // also counts, because the readable one may not be the one the caller meant. The messages are returned to the
     // caller as the import error, so they list the feature classes and say how to choose one.
-    internal static FileGdbLayerInfo ResolveImportLayer(IReadOnlyList<FileGdbLayerInfo> layers, string? sourceLayer)
+    internal static FileGdbLayerInfo ResolveImportLayer(FileGdbDiscovery discovery, string? sourceLayer)
     {
-        if (layers.Count == 0)
+        var layers = discovery.Layers;
+        if (layers.Length == 0)
         {
             throw new InvalidDataException("File Geodatabase does not contain any feature classes.");
         }
@@ -180,16 +182,31 @@ internal static class FileGdbReader
         {
             return layers.FirstOrDefault(layer => string.Equals(layer.Name, sourceLayer.Trim(), StringComparison.OrdinalIgnoreCase)) is { Name: not null } named
                 ? named
-                : throw new InvalidDataException(
-                    $"File Geodatabase has no feature class named '{ImportMessageText.Excerpt(sourceLayer, MaxQuotedLayerNameLength)}'. "
-                    + $"Its feature classes are: {ListNames(layers.Select(static layer => layer.Name))}. Choose one with sourceLayer.");
+                : throw new InvalidDataException(BuildUnavailableLayerMessage(discovery, sourceLayer.Trim()));
         }
 
-        return layers.Count == 1 ? layers[0] : throw new InvalidDataException(BuildMultiLayerImportMessage(layers));
+        return NeedsLayerChoice(discovery, sourceLayer) ? throw new InvalidDataException(BuildLayerChoiceMessage(discovery)) : layers[0];
     }
 
-    internal static string BuildMultiLayerImportMessage(IReadOnlyList<FileGdbLayerInfo> layers)
-        => $"File Geodatabase contains multiple feature classes ({ListNames(layers.Select(static layer => layer.Name))}); choose one with sourceLayer.";
+    internal static bool NeedsLayerChoice(FileGdbDiscovery discovery, string? sourceLayer)
+        => string.IsNullOrWhiteSpace(sourceLayer) && discovery.Layers.Length + discovery.UnreadableTables.Length > 1;
+
+    internal static string BuildLayerChoiceMessage(FileGdbDiscovery discovery)
+    {
+        var readable = ListNames(discovery.Layers.Select(static layer => layer.Name));
+        return discovery.UnreadableTables.Length == 0
+            ? $"File Geodatabase contains multiple feature classes ({readable}); choose one with sourceLayer."
+            : $"File Geodatabase contains feature classes that can be imported ({readable}) and tables that could not be read ({ListNames(discovery.UnreadableTables)}); choose one with sourceLayer.";
+    }
+
+    private static string BuildUnavailableLayerMessage(FileGdbDiscovery discovery, string sourceLayer)
+    {
+        var name = ImportMessageText.Excerpt(sourceLayer, MaxQuotedLayerNameLength);
+        var problem = discovery.UnreadableTables.Contains(sourceLayer, StringComparer.OrdinalIgnoreCase)
+            ? $"File Geodatabase feature class '{name}' could not be read"
+            : $"File Geodatabase has no feature class named '{name}'";
+        return $"{problem}. The feature classes that can be imported are: {ListNames(discovery.Layers.Select(static layer => layer.Name))}. Choose one with sourceLayer.";
+    }
 
     private static string ListNames(IEnumerable<string> names)
     {
@@ -350,10 +367,14 @@ internal static class FileGdbReader
         private static FileGdbLayerInfo? ReadLayer(string tablePath, string tableName, int fileNumber)
         {
             using var tableReader = GdbTableReader.Open(tablePath);
-            return tableReader.GetGeometryDef() is { } geometryDef
-                ? new FileGdbLayerInfo(
-                    tableName, tableReader.RowCount, geometryDef.Srid, fileNumber, geometryDef.WktSpatialReference)
-                : null;
+            if (tableReader.GetGeometryDef() is not { } geometryDef)
+            {
+                return null;
+            }
+
+            tableReader.EnsureRowIndexPresent();
+            return new FileGdbLayerInfo(
+                tableName, tableReader.RowCount, geometryDef.Srid, fileNumber, geometryDef.WktSpatialReference);
         }
 
         public FileGdbDiscovery ToDiscovery() => new([.. _layers], [.. _unreadableTables]);

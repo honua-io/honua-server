@@ -17,7 +17,7 @@ using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.Import;
 
-public sealed class OgcApiFeaturesImportServiceTests
+public sealed partial class OgcApiFeaturesImportServiceTests
 {
     [Trait("Tier", "Fast")]
     [Fact]
@@ -528,6 +528,8 @@ public sealed class OgcApiFeaturesImportServiceTests
 
         public Dictionary<string, string> ScopeSignatures { get; } = new(StringComparer.Ordinal);
 
+        public Exception? RecordFailure { get; init; }
+
         public Task EnsureTargetAsync(OgcApiFeaturesSinkTarget target, CancellationToken cancellationToken)
         {
             EnsureTargetCalls++;
@@ -558,7 +560,7 @@ public sealed class OgcApiFeaturesImportServiceTests
         {
             var key = $"{target.Schema}.{target.Table}";
             ScopeSignatures[key] = scopeSignature;
-            return Task.CompletedTask;
+            return RecordFailure is null ? Task.CompletedTask : Task.FromException(RecordFailure);
         }
     }
 

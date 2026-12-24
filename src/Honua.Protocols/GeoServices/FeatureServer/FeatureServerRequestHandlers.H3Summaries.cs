@@ -46,6 +46,7 @@ internal static partial class FeatureServerEndpoints
     private static bool HasSpatialAggregationSummaries(IReadOnlyDictionary<string, StringValues> values)
         => !string.IsNullOrWhiteSpace(GetValueString(values, "summaries"));
 
+    [RequiresPublishedLayerScope]
     private static async Task<(SpatialAggregationResultResponse? Response, IResult? Error)> HandleSpatialAggregationSummaryQueryAsync(
         HttpContext context,
         IReadOnlyDictionary<string, StringValues> values,
@@ -412,7 +413,7 @@ internal static partial class FeatureServerEndpoints
                     return false;
                 }
 
-                builder.Add(new ParsedGroupBy(field, alias, label, limit, nullLabel));
+                builder.Add(new ParsedGroupBy(ResolveSchemaFieldName(resource, field), alias, label, limit, nullLabel));
             }
 
             groupBy = builder.ToImmutable();
@@ -428,6 +429,7 @@ internal static partial class FeatureServerEndpoints
         }
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<Dictionary<string, SpatialAggregationSummaryValueResponse>?> BuildSpatialAggregationTotalsAsync(
         IFeatureReader featureReader,
         MetadataV2Object resource,
@@ -503,6 +505,7 @@ internal static partial class FeatureServerEndpoints
         return totals;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<SpatialAggregationSummaryValueResponse> BuildCategoryTotalAsync(
         IFeatureReader featureReader,
         int storageLayerId,
@@ -558,6 +561,7 @@ internal static partial class FeatureServerEndpoints
         };
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<SpatialAggregationSummaryValueResponse> BuildHistogramTotalAsync(
         IFeatureReader featureReader,
         MetadataV2Object resource,
@@ -638,6 +642,7 @@ internal static partial class FeatureServerEndpoints
         };
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<(double? Min, double? Max)> ResolveHistogramBoundsAsync(
         IFeatureReader featureReader,
         int storageLayerId,
@@ -687,6 +692,7 @@ internal static partial class FeatureServerEndpoints
             double.IsFinite(max.Value) &&
             min.Value < max.Value;
 
+    [RequiresPublishedLayerScope]
     private static async Task<SpatialAggregationSummaryValueResponse> BuildRangeTotalAsync(
         IFeatureReader featureReader,
         MetadataV2Object resource,
@@ -739,6 +745,7 @@ internal static partial class FeatureServerEndpoints
         };
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<long?> CountRangeAsync(
         IFeatureReader featureReader,
         MetadataV2Object? resource,
@@ -875,6 +882,7 @@ internal static partial class FeatureServerEndpoints
         return builder.ToImmutable();
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<ImmutableArray<SpatialAggregationSummaryDefinition>> ResolveHistogramCellSummaryBoundsAsync(
         IFeatureReader featureReader,
         int storageLayerId,
@@ -1061,6 +1069,7 @@ internal static partial class FeatureServerEndpoints
         };
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<SpatialAggregationGroupedSummaryResponse[]?> BuildGroupedSummariesAsync(
         IFeatureReader featureReader,
         int storageLayerId,

@@ -6,9 +6,11 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Collaboration;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 using Honua.ServiceDefaults;
@@ -436,7 +438,9 @@ internal sealed partial class ODataBatchHandler
             {
                 Log.BatchRequestParseFailed(_logger, request.Id, ex);
                 rollback = true;
-                responses.Add(CreateErrorResponse(request.Id, 400, "InvalidRequest", "Failed to parse request."));
+                responses.Add(ExceptionMapper.IsLayerSourceRefusal(ex)
+                    ? CreateLayerSourceRefusalResponse(request.Id, ex)
+                    : CreateErrorResponse(request.Id, 400, "InvalidRequest", "Failed to parse request."));
             }
         }
 
@@ -533,7 +537,7 @@ internal sealed partial class ODataBatchHandler
                 {
                     continue;
                 }
-
+                using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
                 var axisOrder = await ResolveAxisOrderAsync(layer, cancellationToken);
                 // Preserve per-subrequest correlation and protocol-level geometry-change
                 // intent in the outbox payload: ApplyEditsAsync invokes the entry factory

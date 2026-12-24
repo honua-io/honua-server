@@ -2,8 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Microsoft.Extensions.Logging;
@@ -41,6 +43,7 @@ public sealed partial class StyleSuggestionService
         _logger = logger;
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<StyleSuggestion> SuggestAsync(
         MetadataV2Object resource,
         int storageLayerId,
@@ -119,6 +122,7 @@ public sealed partial class StyleSuggestionService
         MetadataV2Object resource, StyleSuggestionOptions options)
     {
         var fields = resource.SchemaFields
+            .Where(f => !f.Hidden)
             .Where(f => !ExcludedFieldTypes.Contains(f.Type))
             .Where(f => f.Type != MetadataV2FieldType.Uuid)
             .Where(f => f.Type != MetadataV2FieldType.Boolean);
@@ -214,6 +218,7 @@ public sealed partial class StyleSuggestionService
         return score;
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<(string Reason, ClassificationResult Classification)> ClassifyFieldAsync(
         int layerId,
         FieldProfile profile,
@@ -234,7 +239,7 @@ public sealed partial class StyleSuggestionService
                 .Take(classCount)
                 .Select(sv => isNumeric && double.TryParse(sv.Value, NumberStyles.Float,
                     CultureInfo.InvariantCulture, out var num)
-                    ? num.ToString("G", CultureInfo.InvariantCulture)
+                    ? EcmaScriptNumberFormatter.Format(num)
                     : sv.Value)
                 .ToArray();
 

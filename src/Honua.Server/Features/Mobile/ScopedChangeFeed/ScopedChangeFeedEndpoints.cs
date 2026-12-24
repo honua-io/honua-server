@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Licensing;
@@ -79,6 +80,8 @@ internal static class ScopedChangeFeedEndpoints
         var options = ResolveOptions(context.RequestServices.GetService<IConfiguration>());
         var service = new ScopedChangeFeedService(args.ChangeTracker, new CanonicalScopedChangeFeatureSource(reader, access), options);
 
+        // Only a platform administrator reaches this route, and it addresses the dataset, not a published layer.
+        using var wholeResource = LayerDefinitionFilterScope.PushWholeResource();
         ScopedChangeFeedResponse response;
         try
         {
@@ -177,17 +180,19 @@ internal static class ScopedChangeFeedEndpoints
             return defaults;
         }
 
+        var maxPageSize = ParsePositiveIntOrDefault(section["MaxPageSize"], defaults.MaxPageSize);
+        var defaultPageSize = ParsePositiveIntOrDefault(section["DefaultPageSize"], defaults.DefaultPageSize);
         return new ScopedChangeFeedOptions(
             RetentionGenerations: ParseLongOrDefault(section["RetentionGenerations"], defaults.RetentionGenerations),
-            DefaultPageSize: ParseIntOrDefault(section["DefaultPageSize"], defaults.DefaultPageSize),
-            MaxPageSize: ParseIntOrDefault(section["MaxPageSize"], defaults.MaxPageSize));
+            DefaultPageSize: Math.Min(defaultPageSize, maxPageSize),
+            MaxPageSize: maxPageSize);
     }
 
     private static long ParseLongOrDefault(string? raw, long fallback)
         => long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
-    private static int ParseIntOrDefault(string? raw, int fallback)
-        => int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+    private static int ParsePositiveIntOrDefault(string? raw, int fallback)
+        => int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value > 0 ? value : fallback;
 
     internal static ScopedChangeFeedApiEntry MapEntry(ScopedChangeEntry entry, int? layerSrid)
     {

@@ -28,6 +28,8 @@ internal sealed record PromotedExportRecord
 
     public required string ResourceId { get; init; }
 
+    public string? LayerId { get; init; }
+
     public int StorageLayerId { get; init; }
 
     public string? Title { get; init; }
@@ -41,6 +43,8 @@ internal sealed record PromotedExportRecord
     public PublicExportCanaryState CanaryState { get; init; } = PublicExportCanaryState.Pending;
 
     public string? CanaryDetail { get; init; }
+
+    public bool IsPendingCopy { get; init; }
 }
 
 internal enum PublicExportRevocationState
@@ -101,6 +105,8 @@ internal sealed class CloudStoragePublicExportStateStore(
     IOptions<CloudStorageOptions> options) : IPublicExportStateStore
 {
     private const string JsonContentType = "application/json";
+    private const string PromotedFolder = "_public/promoted/";
+    private const string RevocationFolder = "_public/revocations/";
     internal const int MaxStateRecords = 1000;
 
     private string RootPrefix
@@ -108,15 +114,15 @@ internal sealed class CloudStoragePublicExportStateStore(
         get
         {
             var root = PMTilesPublishKeyRoot.Resolve(options.Value);
-            return string.IsNullOrEmpty(root) ? "exports/_public" : $"{root}/exports/_public";
+            return string.IsNullOrEmpty(root) ? "exports" : $"{root}/exports";
         }
     }
 
-    private string PromotedPrefix => $"{RootPrefix}/promoted/";
+    private string PromotedPrefix => $"{RootPrefix}/{PromotedFolder}";
 
-    private string RevocationPrefix => $"{RootPrefix}/revocations/";
+    private string RevocationPrefix => $"{RootPrefix}/{RevocationFolder}";
 
-    private string CompletedRevocationPrefix => $"{RootPrefix}/revocations-completed/";
+    private string CompletedRevocationPrefix => $"{RootPrefix}/_public/revocations-completed/";
 
     private string PromotedKey(string publicationId) => $"{PromotedPrefix}{publicationId}.json";
 
@@ -147,7 +153,7 @@ internal sealed class CloudStoragePublicExportStateStore(
 
     public async Task<IReadOnlyList<PromotedExportRecord>> ListPromotedAsync(CancellationToken cancellationToken)
     {
-        var files = await ListAllOrFailClosedAsync(PromotedPrefix, cancellationToken).ConfigureAwait(false);
+        var files = await ListAllOrFailClosedAsync(PromotedFolder, cancellationToken).ConfigureAwait(false);
         var records = new List<PromotedExportRecord>();
         foreach (var file in files)
         {
@@ -195,7 +201,7 @@ internal sealed class CloudStoragePublicExportStateStore(
 
     public async Task<IReadOnlyList<PublicExportRevocationRecord>> ListPendingRevocationsAsync(CancellationToken cancellationToken)
     {
-        var files = await ListAllOrFailClosedAsync(RevocationPrefix, cancellationToken).ConfigureAwait(false);
+        var files = await ListAllOrFailClosedAsync(RevocationFolder, cancellationToken).ConfigureAwait(false);
         var records = new List<PublicExportRevocationRecord>();
         foreach (var file in files)
         {
@@ -217,15 +223,20 @@ internal sealed class CloudStoragePublicExportStateStore(
     }
 
     private async Task<IReadOnlyList<CloudFile>> ListAllOrFailClosedAsync(
-        string prefix,
+        string folder,
         CancellationToken cancellationToken)
     {
-        var files = await storage.ListFilesAsync(prefix, maxResults: MaxStateRecords, includeMetadata: false, cancellationToken)
+        // Storage adds its own key prefix to a listing, but not to a whole key.
+        var files = await storage.ListFilesAsync(
+            ExportStore.ListFolder(options.Value, folder),
+            maxResults: MaxStateRecords,
+            includeMetadata: false,
+            cancellationToken)
             .ConfigureAwait(false);
         if (files.Count >= MaxStateRecords)
         {
             throw new InvalidOperationException(
-                $"Public export state under '{prefix}' reached the {MaxStateRecords}-record listing limit and cannot be enumerated safely.");
+                $"Public export state under '{folder}' reached the {MaxStateRecords}-record listing limit and cannot be enumerated safely.");
         }
 
         return files;

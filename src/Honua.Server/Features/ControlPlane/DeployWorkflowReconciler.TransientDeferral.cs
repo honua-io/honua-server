@@ -48,7 +48,7 @@ internal sealed partial class DeployWorkflowReconciler
         await SaveUnlessCancelledAsync(deferred, reconciliationCancellation).ConfigureAwait(false);
     }
 
-    private static WorkflowOperationRecord WithTransientDeferral(
+    internal static WorkflowOperationRecord WithTransientDeferral(
         WorkflowOperationRecord operation,
         DateTimeOffset failingSince,
         string failureMessage)
@@ -81,7 +81,7 @@ internal sealed partial class DeployWorkflowReconciler
                 : operation.ErrorMessage,
             Deploy = deploy with
             {
-                Parameters = deploy.Parameters
+                Parameters = WithoutOutageInRollbackObservation(deploy).Parameters
                     .Where(entry => entry.Key != TransientFailureSinceParameterKey)
                     .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal)
             }
@@ -89,8 +89,5 @@ internal sealed partial class DeployWorkflowReconciler
     }
 
     private static DateTimeOffset? ReadTransientFailureSince(DeployOperationSpec deploy)
-        => deploy.Parameters.TryGetValue(TransientFailureSinceParameterKey, out var raw) &&
-           DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var since)
-            ? since
-            : null;
+        => ReadTimestamp(deploy, TransientFailureSinceParameterKey);
 }

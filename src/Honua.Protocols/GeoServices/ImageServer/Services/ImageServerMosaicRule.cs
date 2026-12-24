@@ -43,6 +43,9 @@ public readonly record struct ImageServerMosaicRule
 
     public long[]? LockRasterIds { get; init; }
 
+    // null when the rule leaves every raster available; empty when a lock names none.
+    public long[]? RestrictedRasterIds => Method == MosaicMethod.LockRaster ? LockRasterIds ?? [] : null;
+
     public bool Ascending { get; init; }
 
     public string? SortField { get; init; }
@@ -97,12 +100,11 @@ public readonly record struct ImageServerMosaicRule
     public RasterInfo[] RestrictToLockedRasters(IReadOnlyList<RasterInfo> rasters)
     {
         ArgumentNullException.ThrowIfNull(rasters);
-        if (Method != MosaicMethod.LockRaster)
+        if (RestrictedRasterIds is not { } lockedIds)
         {
             return rasters as RasterInfo[] ?? rasters.ToArray();
         }
 
-        var lockedIds = LockRasterIds ?? [];
         var byId = new Dictionary<long, RasterInfo>(rasters.Count);
         foreach (var raster in rasters)
         {
@@ -188,7 +190,7 @@ public readonly record struct ImageServerMosaicRule
             }
             var ascending = ResolveAscending(root);
             var sortField = ReadString(root, "sortField");
-            var sortValue = ReadString(root, "sortValue");
+            var sortValue = ReadSortValue(root);
 
             var methodName = ReadString(root, "mosaicMethod");
             var method = ClassifyMethod(methodName, sortField, sortValue, out var attributeSortColumn);
@@ -498,6 +500,28 @@ public readonly record struct ImageServerMosaicRule
 
     private static string? ReadString(JsonElement root, string propertyName)
         => TryReadStringInsensitive(root, propertyName, out var value) ? value : null;
+
+    // Preserves numeric, boolean, and structured sortValue tokens so ClassifyMethod
+    // treats any non-direction base value as unsupported instead of dropping it.
+    private static string? ReadSortValue(JsonElement root)
+    {
+        foreach (var property in root.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, "sortValue", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            return property.Value.ValueKind switch
+            {
+                JsonValueKind.String => string.IsNullOrEmpty(property.Value.GetString()) ? null : property.Value.GetString(),
+                JsonValueKind.Null or JsonValueKind.Undefined => null,
+                _ => property.Value.GetRawText(),
+            };
+        }
+
+        return null;
+    }
 
     private static bool TryReadStringInsensitive(JsonElement element, string propertyName, out string? value)
     {

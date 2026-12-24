@@ -20,6 +20,7 @@ import math
 from pathlib import Path
 import statistics
 import sys
+from typing import NamedTuple
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -56,16 +57,26 @@ def fingerprint(config):
     return hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def without_slow_tests(shard):
+    return '(' + shard['filter'] + ')&Tier!=Slow'
+
+
 def effective_filter(shard, catalog):
     """Mirror run-server-test-shard.sh's default tier policy by project role."""
     roles = [catalog.get('projects', {}).get(project, {}).get('role')
              for project in shard_projects(shard)]
-    result = '(' + shard['filter'] + ')&Tier!=Slow'
     # Unit/component projects own their Fast cases; unknown roles retain the
     # conservative legacy exclusion rather than accepting broader timing data.
     if any(role not in ('unit', 'component') for role in roles):
-        result = '(' + result + ')&Tier!=Fast'
-    return result
+        return '(' + without_slow_tests(shard) + ')&Tier!=Fast'
+    return without_slow_tests(shard)
+
+
+def pull_request_filter(shard, catalog):
+    """Before a merge only Honua.Server.Tests has its Fast tests in another job."""
+    if shard_projects(shard) == [MONOLITH]:
+        return effective_filter(shard, catalog)
+    return without_slow_tests(shard)
 
 
 def matches_projects(record, shard):
@@ -75,15 +86,36 @@ def matches_projects(record, shard):
     return record.get('project', projects[0]) == projects[0]
 
 
-def observations(config, directory, *, now=None, max_age_days=30, catalog=None):
+def load_catalog():
+    return json.loads((ROOT / '.github/test-projects.json').read_text())
+
+
+class RunCriteria(NamedTuple):
+    filters: dict
+    now: datetime
+    max_age_days: int = 30
+
+
+def observations(config, directory, now=None):
+    """The usable runs of full CI."""
+    catalog = load_catalog()
+    filters = {shard['shard_name']: effective_filter(shard, catalog) for shard in config['shards']}
+    return usable_runs(config, directory, RunCriteria(filters, now or datetime.now(timezone.utc)))
+
+
+def pull_request_observations(config, directory, now=None):
+    """The usable runs of the shards as a pull request runs them."""
+    catalog = load_catalog()
+    filters = {shard['shard_name']: pull_request_filter(shard, catalog) for shard in config['shards']}
+    return usable_runs(config, directory, RunCriteria(filters, now or datetime.now(timezone.utc)))
+
+
+def usable_runs(config, directory, criteria):
     """Deduplicate copies and reject incomplete, old or differently filtered runs."""
     parser = filter_parser()
-    now = now or datetime.now(timezone.utc)
+    now = criteria.now
     known = {s['shard_name']: s for s in config['shards']}
-    if catalog is None:
-        catalog = json.loads((ROOT / '.github/test-projects.json').read_text())
-    expected = {name: canonical_filter(effective_filter(shard, catalog), parser)
-                for name, shard in known.items()}
+    expected = {name: canonical_filter(text, parser) for name, text in criteria.filters.items()}
     result, seen = defaultdict(list), set()
     if not directory.is_dir():
         return result
@@ -94,7 +126,7 @@ def observations(config, directory, *, now=None, max_age_days=30, catalog=None):
             started = datetime.fromisoformat(record['started_at'].replace('Z', '+00:00'))
             seconds = record['duration_seconds']
             if (name not in known or started.tzinfo is None
-                    or not now - timedelta(days=max_age_days) <= started <= now
+                    or not now - timedelta(days=criteria.max_age_days) <= started <= now
                     or record.get('status') != 'passed' or record.get('timed_out')
                     or record.get('exit_code', 0) != 0
                     or record.get('capacity_status', 'ok') not in ('ok', 'low_headroom')
@@ -276,7 +308,8 @@ def main(argv=None):
     if args.minimum_runs < 3:
         parser.error('At least three independent runs are required')
     config = json.loads(args.config.read_text())
-    samples = observations(config, args.timings_dir)
+    read_samples = pull_request_observations if args.operation == 'order' else observations
+    samples = read_samples(config, args.timings_dir)
     if args.operation == 'order':
         names = [line.strip() for line in sys.stdin if line.strip()]
         print('\n'.join(order_names(names, config, samples)))

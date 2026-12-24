@@ -198,6 +198,9 @@ internal static partial class GeoServicesGeometryConverter
         GeoServicesGeometry geometry,
         int? srid = null,
         int? maxCurveVertices = null)
+        => ConvertWithinBudget(geometry, srid, new GeometryConversionBudget(maxCurveVertices));
+
+    internal static Geometry ConvertWithinBudget(GeoServicesGeometry geometry, int? srid, GeometryConversionBudget budget)
     {
         ArgumentNullException.ThrowIfNull(geometry);
 
@@ -208,7 +211,7 @@ internal static partial class GeoServicesGeometryConverter
         // configured limit, not a second hard-coded cap below that limit.
         if (HasTrueCurves(geometry))
         {
-            geometry = DensifyCurves(geometry, ResolveCurveVertexBudget(maxCurveVertices));
+            geometry = DensifyCurves(geometry, ResolveCurveVertexBudget(budget.MaxCurveVertices));
         }
 
         if (IsEmptyGeometry(geometry))
@@ -221,7 +224,7 @@ internal static partial class GeoServicesGeometryConverter
             ?? geometry.SpatialReference?.LatestWkid;
 
         var factory = NtsGeometryServices.Instance.CreateGeometryFactory(targetSrid ?? 0);
-        var ntsGeometry = CreateGeometryFromGeoServices(geometry, factory)
+        var ntsGeometry = CreateGeometryFromGeoServices(geometry, factory, budget.RingCoverage)
             ?? throw new ArgumentException(UnsupportedGeometryMessage);
 
         ValidateFiniteCoordinates(ntsGeometry);
@@ -248,11 +251,14 @@ internal static partial class GeoServicesGeometryConverter
         }
 
         var (hasZ, hasM) = GetHasZandM(ntsGeometry);
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: ntsGeometry.SRID > 0, emitZ: hasZ, emitM: hasM);
+        var writer = new GeometryWkbWriter { EmbedsSrid = ntsGeometry.SRID > 0, WritesZ = hasZ, WritesM = hasM };
         return writer.Write(ntsGeometry);
     }
 
-    private static Geometry? CreateGeometryFromGeoServices(GeoServicesGeometry geometry, GeometryFactory factory)
+    private static Geometry? CreateGeometryFromGeoServices(
+        GeoServicesGeometry geometry,
+        GeometryFactory factory,
+        RingCoverageTester ringCoverage)
     {
         if (geometry.Xmin.HasValue && geometry.Ymin.HasValue &&
             geometry.Xmax.HasValue && geometry.Ymax.HasValue)
@@ -333,7 +339,7 @@ internal static partial class GeoServicesGeometryConverter
                 throw new ArgumentException("No valid rings found in polygon geometry");
             }
 
-            return CreatePolygonalGeometry(geometry.Rings, factory, geometry.HasZ, geometry.HasM);
+            return CreatePolygonalGeometry(geometry, factory, ringCoverage);
         }
 
         return null;
@@ -484,41 +490,23 @@ internal static partial class GeoServicesGeometryConverter
         return coords;
     }
 
-    private static LinearRing? FindSmallestCoveringShell(
-        List<LinearRing> shells,
+    private static Geometry CreatePolygonalGeometry(
+        GeoServicesGeometry geometry,
         GeometryFactory factory,
-        Func<Polygon, bool> covers)
-    {
-        LinearRing? smallestShell = null;
-        var smallestArea = double.PositiveInfinity;
-
-        foreach (var shell in shells)
-        {
-            var shellPolygon = factory.CreatePolygon(shell);
-            if (shellPolygon.Area < smallestArea && covers(shellPolygon))
-            {
-                smallestShell = shell;
-                smallestArea = shellPolygon.Area;
-            }
-        }
-
-        return smallestShell;
-    }
-
-    private static Geometry CreatePolygonalGeometry(double[][][] rings, GeometryFactory factory, bool? hasZ, bool? hasM)
+        RingCoverageTester ringCoverage)
     {
         var shells = new List<LinearRing>();
         var holes = new List<LinearRing>();
         var validRingCount = 0;
 
-        foreach (var validRing in (rings).Select(ring => FilterValidPoints(ring)))
+        foreach (var validRing in geometry.Rings!.Select(ring => FilterValidPoints(ring)))
         {
             if (validRing.Length < 3)
             {
                 continue;
             }
 
-            var coords = CreateCoordinates(RingClosure.Close(validRing), hasZ, hasM);
+            var coords = CreateCoordinates(RingClosure.Close(validRing), geometry.HasZ, geometry.HasM);
             if (coords.Length < 4)
             {
                 continue;
@@ -548,82 +536,18 @@ internal static partial class GeoServicesGeometryConverter
             holes.Clear();
         }
 
-        var holeAssignments = new Dictionary<LinearRing, List<LinearRing>>();
-
-        foreach (var hole in holes)
+        var holeAssignments = new Dictionary<LinearRing, List<LinearRing>>(ReferenceEqualityComparer.Instance);
+        if (holes.Count > 0 || shells.Count > 1)
         {
-            // Assign the hole to the smallest shell that covers the whole hole ring. Testing a single
-            // interior point is not enough: with concentric rings that point can also fall inside a
-            // nested island shell that is smaller than the hole itself.
-            var holePolygon = factory.CreatePolygon(hole);
-            var assignedShell = FindSmallestCoveringShell(shells, factory, shellPolygon => shellPolygon.Covers(holePolygon));
+            var lookup = new ShellContainmentLookup(shells, factory, ringCoverage);
+            lookup.AssignHoles(holes);
 
-            // Slightly malformed input (a hole that crosses its shell boundary) is not covered by any
-            // shell; fall back to the smallest shell that covers the hole's interior point.
-            if (assignedShell == null)
+            if (holes.Count == 0 && shells.Count > 1)
             {
-                var holePoint = holePolygon.InteriorPoint;
-                assignedShell = FindSmallestCoveringShell(shells, factory, shellPolygon => shellPolygon.Covers(holePoint));
+                lookup.NestSameOrientationShells();
             }
 
-            if (assignedShell == null)
-            {
-                shells.Add(hole);
-                continue;
-            }
-
-            if (!holeAssignments.TryGetValue(assignedShell, out var assignedHoles))
-            {
-                assignedHoles = new List<LinearRing>();
-                holeAssignments[assignedShell] = assignedHoles;
-            }
-
-            assignedHoles.Add(hole);
-        }
-
-        if (holes.Count == 0 && shells.Count > 1)
-        {
-            var shellsToRemove = new List<LinearRing>();
-
-            foreach (var candidate in shells)
-            {
-                var candidatePoint = factory.CreatePoint(candidate.Coordinate);
-                LinearRing? containingShell = null;
-
-                foreach (var shell in shells)
-                {
-                    if (ReferenceEquals(shell, candidate))
-                    {
-                        continue;
-                    }
-
-                    var shellPolygon = factory.CreatePolygon(shell);
-                    if (shellPolygon.Covers(candidatePoint))
-                    {
-                        containingShell = shell;
-                        break;
-                    }
-                }
-
-                if (containingShell == null)
-                {
-                    continue;
-                }
-
-                if (!holeAssignments.TryGetValue(containingShell, out var assignedHoles))
-                {
-                    assignedHoles = new List<LinearRing>();
-                    holeAssignments[containingShell] = assignedHoles;
-                }
-
-                assignedHoles.Add(candidate);
-                shellsToRemove.Add(candidate);
-            }
-
-            if (shellsToRemove.Count != 0)
-            {
-                shells.RemoveAll(shellsToRemove.Contains);
-            }
+            holeAssignments = lookup.Assignments;
         }
 
         var polygons = shells.Select(shell =>
@@ -975,59 +899,16 @@ internal static partial class GeoServicesGeometryConverter
         };
     }
 
+    // Mixed geometry types cannot be represented in GeoServices JSON; the null leaves the
+    // feature its attributes without a geometry.
     private static GeoServicesGeometry? ConvertGeometryCollection(GeometryCollection collection, GeoServicesSpatialReference? spatialReference)
-    {
-        var points = new List<Point>();
-        var lines = new List<LineString>();
-        var polygons = new List<Polygon>();
-
-        for (var i = 0; i < collection.NumGeometries; i++)
+        => HomogeneousCollection.Collapse(collection) switch
         {
-            switch (collection.GetGeometryN(i))
-            {
-                case Point point:
-                    points.Add(point);
-                    break;
-                case LineString lineString:
-                    lines.Add(lineString);
-                    break;
-                case Polygon polygon:
-                    polygons.Add(polygon);
-                    break;
-                case MultiPoint multiPoint:
-                    points.AddRange(multiPoint.Geometries.Cast<Point>());
-                    break;
-                case MultiLineString multiLineString:
-                    lines.AddRange(multiLineString.Geometries.Cast<LineString>());
-                    break;
-                case MultiPolygon multiPolygon:
-                    polygons.AddRange(multiPolygon.Geometries.Cast<Polygon>());
-                    break;
-                default:
-                    // Unsupported sub-geometry type; return null to let the caller handle gracefully
-                    return null;
-            }
-        }
-
-        if (polygons.Count > 0 && points.Count == 0 && lines.Count == 0)
-        {
-            return ConvertMultiPolygon(collection.Factory.CreateMultiPolygon(polygons.ToArray()), spatialReference);
-        }
-
-        if (lines.Count > 0 && points.Count == 0 && polygons.Count == 0)
-        {
-            return ConvertMultiLineString(collection.Factory.CreateMultiLineString(lines.ToArray()), spatialReference);
-        }
-
-        if (points.Count > 0 && lines.Count == 0 && polygons.Count == 0)
-        {
-            return ConvertMultiPoint(collection.Factory.CreateMultiPoint(points.ToArray()), spatialReference);
-        }
-
-        // Mixed geometry types cannot be represented in GeoServices JSON; return null
-        // so the feature is still returned with its attributes but without geometry
-        return null;
-    }
+            MultiPolygon multiPolygon => ConvertMultiPolygon(multiPolygon, spatialReference),
+            MultiLineString multiLineString => ConvertMultiLineString(multiLineString, spatialReference),
+            MultiPoint multiPoint => ConvertMultiPoint(multiPoint, spatialReference),
+            _ => null
+        };
 
     private static double[][][] BuildPolygonRings(Polygon polygon, bool hasZ, bool hasM)
     {

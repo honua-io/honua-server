@@ -6,6 +6,11 @@ using Honua.Core.Features.ControlPlane.Domain;
 
 namespace Honua.Core.Features.ControlPlane.Abstractions;
 
+public readonly record struct StuckJobRequeueRequest(
+    string OperationId,
+    long ExpectedVersion,
+    OperationPriority Priority = OperationPriority.Normal);
+
 [SuppressMessage("Naming", "CA1711:Identifiers should not have incorrect suffix",
     Justification = "Queue accurately describes the durable job distribution primitive")]
 public interface IJobQueue
@@ -26,6 +31,11 @@ public interface IJobQueue
         OperationPriority priority = OperationPriority.Normal,
         TimeSpan? visibleAfter = null,
         CancellationToken cancellationToken = default);
+
+    Task<bool> TryRequeueIfStuckAsync(
+        StuckJobRequeueRequest request,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
 
     Task RemoveAsync(
         string operationId,

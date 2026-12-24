@@ -27,6 +27,7 @@ anonymous GET /api/enrich/catalog
 anonymous GET /api/enrich/datasets
 anonymous GET /api/enrich/datasets/{id}
 anonymous GET /api/geoprocessing/jobs/{jobId}/attempts/{attempt:int}/weights/{artifactId}
+anonymous GET /api/styles/glyphs/{fontstack}/{range}.pbf
 anonymous GET /api/v1/attachments/downloads/{token}
 anonymous GET /api/v{version:apiVersion}/admin/auth/config
 anonymous GET /api/v{version:apiVersion}/admin/auth/csrf
@@ -54,6 +55,7 @@ anonymous GET /api/v{version:apiVersion}/streaming/jobs
 anonymous GET /api/v{version:apiVersion}/streaming/layers
 anonymous GET /arcgis
 anonymous GET /arcgisuris.xml
+anonymous GET /edr/openapi.json
 anonymous GET /healthz/deep
 anonymous GET /rest
 anonymous GET /rest/admin/{folderName}/{serviceName}.{serviceType}
@@ -463,24 +465,41 @@ none ANY /ogc/processes/{**path}
 none ANY /ogc/tiles/{**path}
 none ANY /stac/{**path}
 none ANY /{unimplementedService}/{unimplementedMethod:grpcunimplemented}
+# HealthEndpoints.cs: Non-GET method-not-allowed stub returns 405 without reading state; GET /healthz/metrics enforces RequireAdminAuthorization().
 none DELETE /healthz/live
 none DELETE /healthz/metrics
 none DELETE /healthz/ready
+# McpEndpointExtensions.cs: AuthenticateBearerAsync and RequireDiscoveryAuthenticationAsync filters enforce auth in-handler (covered by AllowlistedHandlerAuthDenialMatrixTests).
 none DELETE /mcp
+# GeoprocessingOutputArtifactEndpoints.cs: OperatorApprovalGate.CheckAuthorizationAsync + jobService.GetJobAsync enforce auth in-handler (covered by AllowlistedHandlerAuthDenialMatrixTests).
 none GET /api/geoprocessing/jobs/{jobId}/artifacts/{artifactIndex:int}/content
+# CustomCodeArtifactEndpoints.cs: DownloadAsync calls jobService.GetJobAsync with context.User, returning 401/403 (covered by AllowlistedHandlerAuthDenialMatrixTests).
 none GET /api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}
+# SceneDiscoveryEndpoints.cs: ReadableSceneCatalog.ListAsync returns only caller-readable scenes; inactive scenes require admin.
 none GET /api/scenes
+# SceneDiscoveryEndpoints.cs: HandleGetScene calls ReadableSceneCatalog.FindAsync to authorize reads.
 none GET /api/scenes/{sceneId}
+# SceneDiscoveryEndpoints.cs: HandleResolveScene calls ReadableSceneCatalog.FindAsync to authorize reads.
 none GET /api/scenes/{sceneId}/resolve
+# StyleEndpoints.cs: HandleGetStyle calls ValidatePublicationWithAccessV2Async for AuthorizationOperation.Query.
 none GET /api/styles/{layerId}.json
+# ExportReadEndpoints.cs: CurrentAsync calls RequireAuthentication, RequireAccessAsync, and RequireReadScopeAsync (covered by AllowlistedHandlerAuthDenialMatrixTests).
 none GET /api/v1/exports/{exportId}/current.json
+# ExportReadEndpoints.cs: VersionAsync calls RequireAuthentication, RequireAccessAsync, and RequireReadScopeAsync (covered by AllowlistedHandlerAuthDenialMatrixTests).
 none GET /api/v1/exports/{exportId}/{version}/{fileName}
+# CogArtifactEndpoints.cs: HandleProxy calls RequireResourceAccessAsync(Export) and ImmutableArchiveReadPolicy.RequireReadScopeAsync.
 none GET /api/v1/rasters/cog/{*artifactId}
+# PMTilesProxyEndpoints.cs: HandleProxy checks TenantScopeHelpers.IsPublicationVisible, RequireResourceAccessAsync(Export), and RequireReadScopeAsync; unbound archives are refused by default.
 none GET /api/v1/tiles/pmtiles/{*artifactId}
+# CogTileEndpointService.cs: HandleTileAsync calls LayerIndexPublicationAuthorizer.AuthorizeEachQueryAsync.
 none GET /api/v{version:apiVersion}/cloud-rasters/{id:long}/tiles/{tms}/{z:int}/{x:int}/{y:int}.{format}
+# ZarrTileService.Plan.cs: HandleWindowPlanAsync calls AuthorizeLayerIndexAsync via ILayerAccessAuthorizer.
 none GET /api/v{version:apiVersion}/datacubes/{layerId:int}/plan
+# ZarrTileService.cs: HandleAsync authorizes layer access via ILayerAccessAuthorizer.
 none GET /api/v{version:apiVersion}/datacubes/{layerId:int}/tiles/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}
+# ZarrTileService.Plan.cs: HandleTilePlanAsync calls AuthorizeLayerIndexAsync via ILayerAccessAuthorizer.
 none GET /api/v{version:apiVersion}/datacubes/{layerId:int}/tiles/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}/plan
+# PublishedRouteEndpoints.cs: HandleRead enforces visibility, public-link token, embed policy, and RequireRouteAccess in-handler.
 none GET /api/v{version:apiVersion}/published/{*routeSlug}
 none GET /edr/
 none GET /edr/collections
@@ -490,8 +509,10 @@ none GET /edr/collections/{collectionId}/position
 none GET /edr/conformance
 none GET /elevation/{datasetId}/profile
 none GET /elevation/{datasetId}/value
+# HealthEndpoints.cs: Public liveness and readiness probes (NoCache) return orchestrator health without exposing caller data.
 none GET /healthz/live
 none GET /healthz/ready
+# McpEndpointExtensions.cs: AuthenticateBearerAsync and RequireDiscoveryAuthenticationAsync filters enforce auth in-handler (covered by AllowlistedHandlerAuthDenialMatrixTests).
 none GET /mcp
 none GET /odata
 none GET /odata/$metadata
@@ -529,6 +550,11 @@ none GET /ogc/features/collections/{collectionId}/items/{featureId}
 none GET /ogc/features/collections/{collectionId}/queryables
 none GET /ogc/features/conformance
 none GET /ogc/features/schemas/honua-ogcapi-features.xsd
+none GET /ogc/geovolumes
+none GET /ogc/geovolumes/collections
+none GET /ogc/geovolumes/collections/{collectionId}
+none GET /ogc/geovolumes/conformance
+none GET /ogc/geovolumes/openapi.json
 none GET /ogc/maps/
 none GET /ogc/maps/collections
 none GET /ogc/maps/collections/{collectionId}
@@ -761,6 +787,7 @@ none GET /stac/queryables
 none GET /stac/search
 none GET /static/{serviceId}/bbox/{bbox}/{dimensions}.{format}
 none GET /static/{serviceId}/{center}/{dimensions}.{format}
+# TemporaryFileEndpointExtensions.cs: GetTemporaryFile passes context.User to ITemporaryFileService.GetTemporaryFileAsync and returns 404 when absent or unauthorized.
 none GET /temp/{fileId}
 none GET /terrain/{datasetId}/layer.json
 none GET /terrain/{datasetId}/tile.json
@@ -772,12 +799,17 @@ none GET /tiles/{layerId:int}/h3/{z:int}/{x:int}/{y:int}.mvt
 none GET /tiles/{layerId:int}/tile.json
 none GET /tiles/{layerId:int}/{z:int}/{x:int}/{y:int}.mvt
 none GET /wfs
+# ExportReadEndpoints.cs: CurrentAsync calls RequireAuthentication, RequireAccessAsync, and RequireReadScopeAsync (covered by AllowlistedHandlerAuthDenialMatrixTests).
 none HEAD /api/v1/exports/{exportId}/current.json
+# ExportReadEndpoints.cs: VersionAsync calls RequireAuthentication, RequireAccessAsync, and RequireReadScopeAsync (covered by AllowlistedHandlerAuthDenialMatrixTests).
 none HEAD /api/v1/exports/{exportId}/{version}/{fileName}
+# CogArtifactEndpoints.cs: HandleProxy calls RequireResourceAccessAsync(Export) and ImmutableArchiveReadPolicy.RequireReadScopeAsync.
 none HEAD /api/v1/rasters/cog/{*artifactId}
+# PMTilesProxyEndpoints.cs: HandleProxy checks TenantScopeHelpers.IsPublicationVisible, RequireResourceAccessAsync(Export), and RequireReadScopeAsync; unbound archives are refused by default.
 none HEAD /api/v1/tiles/pmtiles/{*artifactId}
 none HEAD /scenes/{sceneId}/tileset.json
 none HEAD /scenes/{sceneId}/{*assetPath}
+# HealthEndpoints.cs: Non-GET method-not-allowed stub returns 405 without reading state; GET /healthz/metrics enforces RequireAdminAuthorization().
 none PATCH /healthz/live
 none PATCH /healthz/metrics
 none PATCH /healthz/ready
@@ -815,9 +847,11 @@ none POST /geospatial.v1.TileService/GetTile
 none POST /geospatial.v1.TileService/StreamTiles
 none POST /grpc.health.v1.Health/Check
 none POST /grpc.health.v1.Health/Watch
+# HealthEndpoints.cs: Non-GET method-not-allowed stub returns 405 without reading state; GET /healthz/metrics enforces RequireAdminAuthorization().
 none POST /healthz/live
 none POST /healthz/metrics
 none POST /healthz/ready
+# McpEndpointExtensions.cs: AuthenticateBearerAsync and RequireDiscoveryAuthenticationAsync filters enforce auth in-handler (covered by AllowlistedHandlerAuthDenialMatrixTests).
 none POST /mcp
 none POST /rest/info
 none POST /rest/services
@@ -829,6 +863,7 @@ none POST /rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long
 none POST /rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}/attachments/{attachmentId:long}
 none POST /rest/services/{serviceId}/MapServer/{layerId:int}/queryAttachments
 none POST /wfs
+# HealthEndpoints.cs: Non-GET method-not-allowed stub returns 405 without reading state; GET /healthz/metrics enforces RequireAdminAuthorization().
 none PUT /healthz/live
 none PUT /healthz/metrics
 none PUT /healthz/ready

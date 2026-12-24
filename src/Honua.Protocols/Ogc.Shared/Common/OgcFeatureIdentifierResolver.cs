@@ -187,6 +187,7 @@ internal static class OgcFeatureIdentifierResolver
         return true;
     }
 
+    [RequiresPublishedLayerScope]
     public static Task<ResolvedFeature?> ResolveAsync(
         IFeatureReader featureReader,
         IQueryProcessor queryProcessor,
@@ -197,6 +198,7 @@ internal static class OgcFeatureIdentifierResolver
         CancellationToken cancellationToken)
         => ResolveAsync(featureReader, queryProcessor, snapshot, publication, resource, featureId, false, cancellationToken);
 
+    [RequiresPublishedLayerScope]
     public static async Task<ResolvedFeature?> ResolveAsync(
         IFeatureReader featureReader,
         IQueryProcessor queryProcessor,
@@ -263,6 +265,7 @@ internal static class OgcFeatureIdentifierResolver
         return null;
     }
 
+    [RequiresPublishedLayerScope]
     public static async Task<IReadOnlyDictionary<string, ResolvedFeature>> ResolveManyAsync(
         IFeatureReader featureReader,
         IQueryProcessor queryProcessor,
@@ -568,16 +571,18 @@ internal static class OgcFeatureIdentifierResolver
             var literal = CreateLiteral(idField, token);
             if (literal == null)
             {
-                return null;
+                continue;
             }
 
             values.Add(literal);
         }
 
-        return new BinaryExpression(
-            new PropertyReference(idField.Name),
-            BinaryOperator.In,
-            new ValueList(values));
+        return values.Count == 0
+            ? null
+            : new BinaryExpression(
+                new PropertyReference(idField.Name),
+                BinaryOperator.In,
+                new ValueList(values));
     }
 
     private static Literal? CreateLiteral(PublicIdField idField, string token)

@@ -353,7 +353,7 @@ internal static class OgcCommonUtilities
                 var type = link.TryGetProperty("type", out var typeProp) ? typeProp.GetString() : null;
                 var displayTitle = WebUtility.HtmlEncode(linkTitle ?? rel ?? href);
                 var relLabel = !string.IsNullOrEmpty(rel) ? $" <span class=\"rel\">[{WebUtility.HtmlEncode(rel)}]</span>" : string.Empty;
-                var htmlHref = type != null && !type.Contains("html", StringComparison.OrdinalIgnoreCase)
+                var htmlHref = RequestsHtmlRendition(rel, type)
                     ? ToHtmlNavigationHref(href, rel)
                     : href;
 
@@ -371,6 +371,12 @@ internal static class OgcCommonUtilities
             return string.Empty;
         }
     }
+
+    // Content links point at an encoding (a 3D Tiles tileset, an I3S layer) that has no HTML rendition.
+    private static bool RequestsHtmlRendition(string? rel, string? type)
+        => type != null
+            && !type.Contains("html", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(rel, RelationTypes.GeoVolumesAccess, StringComparison.Ordinal);
 
     // Links on an HTML page navigate as HTML, so their format becomes html. Alternate links
     // name another representation of the same resource and keep their own format.

@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
@@ -77,7 +78,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(_storageSrid);
         var polygon = factory.ToGeometry(new NetTopologySuite.Geometries.Envelope(west, east, south, north));
-        var writer = new NetTopologySuite.IO.WKBWriter(NetTopologySuite.IO.ByteOrder.LittleEndian, handleSRID: true);
+        var writer = new GeometryWkbWriter { EmbedsSrid = true };
         return new ViewportParameter(Convert.ToHexString(writer.Write(polygon)));
     }
 }

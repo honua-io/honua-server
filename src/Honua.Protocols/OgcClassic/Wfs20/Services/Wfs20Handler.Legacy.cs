@@ -19,6 +19,7 @@ using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Geometries;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -813,6 +814,8 @@ internal sealed partial class Wfs20Handler
 
     private readonly record struct Gml3Format(string? SrsName, AxisOrder AxisOrder, string Namespace)
     {
+        public bool WritesLinesAsCurves { get; init; }
+
         public static Gml3Format ForSource(LayerQueryPlan plan)
         {
             var outputSrid = plan.Query.OutputSrid ??
@@ -820,7 +823,16 @@ internal sealed partial class Wfs20Handler
                 plan.Descriptor.Resource.ReadSrid() ??
                 SpatialReference.WGS84.Wkid;
             var axisOrder = plan.Query.OutputAxisOrder ?? AxisOrder.EastNorth;
-            return new Gml3Format(FormatCrs(outputSrid, axisOrder), axisOrder, Wfs20Utilities.GmlNamespace);
+            var srsName = FormatCrs(outputSrid, axisOrder);
+            if (srsName == Crs84Urn && IsCrs84Request(plan.RequestedSrsName))
+            {
+                srsName = plan.RequestedSrsName;
+            }
+
+            return new Gml3Format(srsName, axisOrder, Wfs20Utilities.GmlNamespace)
+            {
+                WritesLinesAsCurves = plan.WritesLinesAsCurves
+            };
         }
 
         public void WriteStart(XmlWriter writer, string elementName, string? geometryId)
@@ -853,7 +865,7 @@ internal sealed partial class Wfs20Handler
         }
 
         // A fresh reader: NTS WKBReader is not safe to share across requests.
-        var geometry = new WKBReader().Read(geometryWkb);
+        var geometry = RingWindingNormalizer.NormalizeToRightHandRule(new WKBReader().Read(geometryWkb));
         if (geometry.IsEmpty)
         {
             return null;
@@ -886,6 +898,15 @@ internal sealed partial class Wfs20Handler
             case Point point:
                 format.WriteStart(writer, "Point", geometryId);
                 WriteGml3Position(writer, point.Coordinate, format);
+                writer.WriteEndElement();
+                break;
+            case LineString line when format.WritesLinesAsCurves:
+                format.WriteStart(writer, "Curve", geometryId);
+                writer.WriteStartElement("gml", "segments", gmlNamespace);
+                writer.WriteStartElement("gml", "LineStringSegment", gmlNamespace);
+                WriteGml3PositionList(writer, line.Coordinates, format);
+                writer.WriteEndElement();
+                writer.WriteEndElement();
                 writer.WriteEndElement();
                 break;
             case LineString line:
@@ -1173,7 +1194,7 @@ internal sealed partial class Wfs20Handler
         var localName = element.Name.LocalName switch
         {
             "PropertyName" => "ValueReference",
-            "FeatureId" => "ResourceId",
+            "FeatureId" or "GmlObjectId" => "ResourceId",
             "outerBoundaryIs" => "exterior",
             "innerBoundaryIs" => "interior",
             _ => element.Name.LocalName
@@ -1202,8 +1223,7 @@ internal sealed partial class Wfs20Handler
             }
 
             var attributeName = attribute.Name;
-            if (string.Equals(source.Name.LocalName, "FeatureId", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(attribute.Name.LocalName, "fid", StringComparison.OrdinalIgnoreCase))
+            if (IsLegacyFeatureIdentifier(source.Name.LocalName, attribute.Name))
             {
                 attributeName = "rid";
             }
@@ -1215,6 +1235,14 @@ internal sealed partial class Wfs20Handler
             target.SetAttributeValue(attributeName, attribute.Value);
         }
     }
+
+    private static bool IsLegacyFeatureIdentifier(string elementName, XName attributeName)
+        => elementName switch
+        {
+            "FeatureId" => string.Equals(attributeName.LocalName, "fid", StringComparison.OrdinalIgnoreCase),
+            "GmlObjectId" => attributeName == XName.Get("id", GmlLegacyNamespace),
+            _ => false
+        };
 
     private static bool TryCreateLegacyCoordinateGeometry(XElement element, out XElement normalizedGeometry)
     {
@@ -1583,7 +1611,7 @@ internal sealed partial class Wfs20Handler
         return FormatOrdinate(first) + separator + FormatOrdinate(second);
     }
 
-    private static string FormatOrdinate(double value) => value.ToString("0.###############", CultureInfo.InvariantCulture);
+    private static string FormatOrdinate(double value) => value.ToString("R", CultureInfo.InvariantCulture);
 
     private static bool TryParseCornerPair(string value, out double first, out double second)
     {

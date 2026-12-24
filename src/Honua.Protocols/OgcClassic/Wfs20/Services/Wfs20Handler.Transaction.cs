@@ -18,6 +18,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -39,7 +40,6 @@ using Honua.ServiceDefaults;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
@@ -836,10 +836,7 @@ internal sealed partial class Wfs20Handler
 
         return await CreateTransactionFeatureAsync(
             resource,
-            objectId: 0,
-            payload.Geometry,
-            sanitizedAttributes,
-            geometrySupplied: true,
+            (0L, payload.Geometry, sanitizedAttributes),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -863,10 +860,7 @@ internal sealed partial class Wfs20Handler
 
         return await CreateTransactionFeatureAsync(
             resource,
-            objectId,
-            payload.Geometry,
-            sanitizedAttributes,
-            geometrySupplied: true,
+            (objectId, payload.Geometry, sanitizedAttributes),
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -883,22 +877,22 @@ internal sealed partial class Wfs20Handler
         // Only the submitted changes are checked against the update contract (read-only
         // fields); untouched stored values are carried through unchanged.
         var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
-        var validatedChanges = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
+        var validatedChanges = RequireValidAttributes(Edits.MutationValidator.ValidateUpdate(
             resource,
-            sanitizedChanges,
-            ValidationExtensions.AttributeValidationMode.Strict,
-            isUpdate: true));
-
-        var changed = await CreateTransactionFeatureAsync(
-            resource,
-            existing.Id,
-            changes.GeometrySpecified ? changes.Geometry : existing.Geometry,
-            validatedChanges,
-            geometrySupplied: changes.GeometrySpecified,
-            cancellationToken).ConfigureAwait(false);
-        return changed with
+            new AttributeUpdate(sanitizedChanges, existing.Attributes),
+            ValidationExtensions.AttributeValidationMode.Strict));
+        if (resource.FindDeclaredIntegerPrimaryIdField() is { } serverAssignedKey)
         {
-            Attributes = EditorTrackingBatch.OmitClientValues(resource, existing.Attributes.SetItems(changed.Attributes)),
+            validatedChanges = validatedChanges.Remove(serverAssignedKey.Name);
+        }
+
+        // An existing geometry carried through a property-only Update is not re-typed.
+        var geometry = RequireValidGeometry(changes.GeometrySpecified
+            ? await Edits.MutationValidator.ValidateGeometryAsync(resource, changes.Geometry, cancellationToken).ConfigureAwait(false)
+            : await Edits.MutationValidator.ValidateGeometryAsync(existing.Geometry, MetadataV2GeometryType.None, cancellationToken).ConfigureAwait(false));
+        return Feature.Create(existing.Id, geometry) with
+        {
+            Attributes = EditorTrackingBatch.OmitClientValues(resource, existing.Attributes.SetItems(validatedChanges)),
             ReadStateToken = FeatureStateToken.FromReadSnapshot(existing)
         };
     }
@@ -917,17 +911,21 @@ internal sealed partial class Wfs20Handler
 
     private async Task<Feature> CreateTransactionFeatureAsync(
         MetadataV2Object resource,
-        long objectId,
-        byte[]? geometry,
-        ImmutableDictionary<string, object?> attributes,
-        bool geometrySupplied,
+        (long ObjectId, byte[]? Geometry, ImmutableDictionary<string, object?> Attributes) feature,
         CancellationToken cancellationToken)
     {
-        // Enforce the layer geometry type and CRS checks on every geometry the transaction supplies;
-        // an existing geometry carried through a property-only Update is not re-typed.
-        var geometryValidation = geometrySupplied
-            ? await Edits.MutationValidator.ValidateGeometryAsync(resource, geometry, cancellationToken).ConfigureAwait(false)
-            : await Edits.MutationValidator.ValidateGeometryAsync(geometry, MetadataV2GeometryType.None, cancellationToken).ConfigureAwait(false);
+        var validatedGeometry = RequireValidGeometry(
+            await Edits.MutationValidator.ValidateGeometryAsync(resource, feature.Geometry, cancellationToken).ConfigureAwait(false));
+        var validatedAttributes = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
+            resource,
+            feature.Attributes,
+            ValidationExtensions.AttributeValidationMode.Strict));
+
+        return Feature.Create(feature.ObjectId, validatedGeometry, validatedAttributes);
+    }
+
+    private static byte[]? RequireValidGeometry(GeometryMutationResult geometryValidation)
+    {
         if (!geometryValidation.IsValid)
         {
             // The shared mutation validator returns authored validation details. Mark this
@@ -938,12 +936,7 @@ internal sealed partial class Wfs20Handler
                 "geometry");
         }
 
-        var validatedAttributes = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
-            resource,
-            attributes,
-            ValidationExtensions.AttributeValidationMode.Strict));
-
-        return Feature.Create(objectId, geometryValidation.Geometry, validatedAttributes);
+        return geometryValidation.Geometry;
     }
 
 
@@ -1054,8 +1047,11 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            var normalizedPropertyName = NormalizeTransactionPropertyReference(nameElement.Value);
-            if (normalizedPropertyName.Equals("boundedBy", StringComparison.OrdinalIgnoreCase))
+            var rawPropertyName = nameElement.Value.Trim();
+            var normalizedPropertyName = NormalizeTransactionPropertyReference(rawPropertyName);
+            var propertyNamespace = ResolveTransactionPropertyNamespace(nameElement, rawPropertyName);
+            if (normalizedPropertyName.Equals("boundedBy", StringComparison.OrdinalIgnoreCase) &&
+                IsGmlTransactionProperty(rawPropertyName, propertyNamespace))
             {
                 throw new WfsTransactionException(
                     "InvalidValue",
@@ -1068,8 +1064,8 @@ internal sealed partial class Wfs20Handler
 
             if (TryResolveReservedGmlTransactionAttributeName(
                 resource,
-                nameElement.Value.Trim(),
-                namespaceName: null,
+                rawPropertyName,
+                propertyNamespace,
                 out var reservedAttributeName))
             {
                 attributes[reservedAttributeName] = valueElement == null
@@ -1095,7 +1091,7 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            var fieldResolution = ResolveTransactionField(resource, nameElement.Value.Trim());
+            var fieldResolution = ResolveTransactionField(resource, rawPropertyName, propertyNamespace);
             if (!fieldResolution.HasValue)
             {
                 continue;
@@ -1204,6 +1200,7 @@ internal sealed partial class Wfs20Handler
             return ImmutableDictionary<long, Feature>.Empty;
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
         var result = await (descriptor.EditStore?.Reader ?? _featureReader).QueryAsync(
             descriptor.StorageLayerId,
             new FeatureQuery
@@ -1241,17 +1238,25 @@ internal sealed partial class Wfs20Handler
         }
 
         var filterChildren = filterElement?.Elements().ToArray() ?? [];
-        var resourceIdValues = filterElement == null
+        var resourceIdElements = filterElement == null
             ? []
             : filterElement
                 .Descendants()
                 .Where(element => string.Equals(element.Name.LocalName, "ResourceId", StringComparison.OrdinalIgnoreCase))
-                .Select(element => element.Attributes()
-                    .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "rid", StringComparison.OrdinalIgnoreCase))
-                    ?.Value)
-                .Where(value => !string.IsNullOrWhiteSpace(value))
-                .Cast<string>()
                 .ToArray();
+        var resourceIdValues = new string[resourceIdElements.Length];
+        for (var i = 0; i < resourceIdElements.Length; i++)
+        {
+            var rid = resourceIdElements[i].Attributes()
+                .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "rid", StringComparison.OrdinalIgnoreCase))
+                ?.Value;
+            if (string.IsNullOrWhiteSpace(rid))
+            {
+                throw new ArgumentException("ResourceId must include a non-empty rid attribute.");
+            }
+
+            resourceIdValues[i] = rid;
+        }
         var resourceIds = resourceIdValues.Length == 0
             ? null
             : string.Join(',', resourceIdValues);
@@ -1283,9 +1288,10 @@ internal sealed partial class Wfs20Handler
                 ResourceId = resourceIds,
                 ResourceIdMode = ResourceIdMatchingMode.SingleType
             },
-            cancellationToken).ConfigureAwait(false)).Query;
-        query = query with { Limit = probeLimit };
+            cancellationToken).ConfigureAwait(false)).Query with
+        { Limit = probeLimit };
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(descriptor.Publication);
         var objectIds = await (descriptor.EditStore?.Reader ?? _featureReader).QueryObjectIdsAsync(
             descriptor.StorageLayerId,
             query,
@@ -1502,7 +1508,7 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    private static string NormalizeTransactionPropertyReference(string rawName)
+    private static string ExtractTransactionPropertySegment(string rawName)
     {
         var normalized = rawName.Trim();
         var lastSlash = normalized.LastIndexOf('/');
@@ -1522,6 +1528,12 @@ internal sealed partial class Wfs20Handler
             normalized = normalized[..predicateIndex];
         }
 
+        return normalized.Trim();
+    }
+
+    private static string NormalizeTransactionPropertyReference(string rawName)
+    {
+        var normalized = ExtractTransactionPropertySegment(rawName);
         var colonIndex = normalized.LastIndexOf(':');
         if (colonIndex >= 0 && colonIndex < normalized.Length - 1)
         {
@@ -1529,6 +1541,33 @@ internal sealed partial class Wfs20Handler
         }
 
         return normalized.Trim();
+    }
+
+    private static string? ResolveTransactionPropertyNamespace(XElement nameElement, string rawName)
+    {
+        var segment = ExtractTransactionPropertySegment(rawName);
+        var colonIndex = segment.IndexOf(':');
+        if (colonIndex > 0 && colonIndex < segment.Length - 1)
+        {
+            var prefix = segment[..colonIndex].Trim();
+            return nameElement.GetNamespaceOfPrefix(prefix)?.NamespaceName;
+        }
+
+        return nameElement.GetDefaultNamespace().NamespaceName;
+    }
+
+    private static bool IsGmlTransactionProperty(string rawName, string? namespaceName)
+    {
+        if (namespaceName is not null)
+        {
+            return string.Equals(namespaceName, Wfs20Utilities.GmlNamespace, StringComparison.Ordinal) ||
+                   string.Equals(namespaceName, GmlLegacyNamespace, StringComparison.Ordinal);
+        }
+
+        var segment = ExtractTransactionPropertySegment(rawName);
+        var colonIndex = segment.IndexOf(':');
+        return colonIndex > 0 &&
+               segment.AsSpan(0, colonIndex).Trim().Equals("gml", StringComparison.OrdinalIgnoreCase);
     }
 
 
@@ -1540,9 +1579,7 @@ internal sealed partial class Wfs20Handler
     {
         attributeName = null;
 
-        var isGmlProperty = string.Equals(namespaceName, Wfs20Utilities.GmlNamespace, StringComparison.Ordinal) ||
-            rawName.StartsWith("gml:", StringComparison.OrdinalIgnoreCase);
-        if (!isGmlProperty)
+        if (!IsGmlTransactionProperty(rawName, namespaceName))
         {
             return false;
         }
@@ -1581,9 +1618,7 @@ internal sealed partial class Wfs20Handler
     {
         field = null;
 
-        var isGmlProperty = string.Equals(namespaceName, Wfs20Utilities.GmlNamespace, StringComparison.Ordinal) ||
-            rawName.StartsWith("gml:", StringComparison.OrdinalIgnoreCase);
-        if (!isGmlProperty)
+        if (!IsGmlTransactionProperty(rawName, namespaceName))
         {
             return false;
         }
@@ -1728,7 +1763,7 @@ internal sealed partial class Wfs20Handler
     internal static byte[] WriteTransactionWkb(Geometry geometry)
     {
         var (hasZ, hasM) = OgcFeaturesGeometryServices.GetHasZandM(geometry);
-        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM).Write(geometry);
+        return new GeometryWkbWriter { WritesZ = hasZ, WritesM = hasM }.Write(geometry);
     }
 
     private sealed class TransactionCoordinateRewriteFilter(double[] xs, double[] ys) : ICoordinateSequenceFilter
@@ -2441,7 +2476,8 @@ internal sealed partial class Wfs20Handler
                     RollbackOnFailure = rollbackOnFailure,
                     ServiceName = descriptor.Service?.Metadata.Name ?? descriptor.Service?.Metadata.Id,
                     PublicLayerId = descriptor.Publication.LayerIndex,
-                    StoredRows = BuildDeleteStoredRows(prepared.Operations)
+                    StoredRows = BuildDeleteStoredRows(prepared.Operations),
+                    Addressed = Addressing(prepared.Operations)
                 },
                 cancellationToken).ConfigureAwait(false);
             return singleResult;
@@ -2516,7 +2552,8 @@ internal sealed partial class Wfs20Handler
                         WriterTransaction = writerTransaction,
                         ServiceName = descriptor.Service?.Metadata.Name ?? descriptor.Service?.Metadata.Id,
                         PublicLayerId = descriptor.Publication.LayerIndex,
-                        StoredRows = BuildDeleteStoredRows(operations)
+                        StoredRows = BuildDeleteStoredRows(operations),
+                        Addressed = Addressing(operations)
                     },
                     cancellationToken).ConfigureAwait(false);
                 layerResult = executedResult;
@@ -2561,6 +2598,15 @@ internal sealed partial class Wfs20Handler
                     createResults: Enumerable.Repeat(EditOperationResult.Failure(safeError), failedCreates).ToImmutableArray(),
                     updateResults: Enumerable.Repeat(EditOperationResult.Failure(safeError), failedUpdates).ToImmutableArray(),
                     deleteResults: Enumerable.Repeat(EditOperationResult.Failure(safeError), failedDeletes).ToImmutableArray());
+            }
+
+            if (writerTransaction is not null && !layerResult.IsSuccess)
+            {
+                await writerTransaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                return FeatureEditResult.Rollback(
+                    layerResult.CreateResults,
+                    layerResult.UpdateResults,
+                    layerResult.DeleteResults);
             }
 
             createdCount += layerResult.CreatedCount;

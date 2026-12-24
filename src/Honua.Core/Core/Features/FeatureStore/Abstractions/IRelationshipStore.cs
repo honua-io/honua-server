@@ -9,8 +9,10 @@ public interface IRelationshipStore
 {
     bool SupportsRelatedPages => false;
 
+    [RequiresPublishedLayerScope]
     Task<RelatedFeaturePage> QueryRelatedPageAsync(int layerId, RelatedPageQuery query, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("The provider does not support bounded relationship pages.");
 
+    [RequiresPublishedLayerScope]
     Task<QueryResult<Feature>> QueryRelatedAsync(int layerId, RelatedQuery query, CancellationToken cancellationToken = default);
 }

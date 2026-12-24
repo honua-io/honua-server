@@ -22,8 +22,8 @@ internal sealed class AttributeCastTransformExecutor(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var field = inputs.Require("field");
-        var to = inputs.Require("to").ToLowerInvariant();
-        var onError = inputs.GetOrDefault("onError", "drop").ToLowerInvariant();
+        var to = ParseTargetType(inputs);
+        var onError = ParseOnErrorMode(inputs);
 
         await foreach (var feature in source.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
@@ -37,6 +37,12 @@ internal sealed class AttributeCastTransformExecutor(
             }
 
             var raw = attributes.GetOptionalValue(field);
+            if (raw is null)
+            {
+                yield return feature;
+                continue;
+            }
+
             if (TryCoerce(raw, to, out var coerced))
             {
                 attributes[field] = coerced!;
@@ -119,5 +125,31 @@ internal sealed class AttributeCastTransformExecutor(
                     $"attribute-cast target type '{to}' is not supported. " +
                     "Supported: int, long, double, bool, string.");
         }
+    }
+
+    private static string ParseTargetType(StepInputReader inputs)
+    {
+        var to = inputs.Require("to").ToLowerInvariant();
+        if (to is not ("string" or "int" or "long" or "double" or "bool"))
+        {
+            throw new TransformInputException(
+                $"attribute-cast target type '{to}' is not supported. " +
+                "Supported: int, long, double, bool, string.");
+        }
+
+        return to;
+    }
+
+    private static string ParseOnErrorMode(StepInputReader inputs)
+    {
+        var onError = inputs.GetOrDefault("onError", "drop").ToLowerInvariant();
+        if (onError is not ("drop" or "null" or "keep"))
+        {
+            throw new TransformInputException(
+                $"attribute-cast onError mode '{onError}' is not supported. " +
+                "Supported: drop, null, keep.");
+        }
+
+        return onError;
     }
 }

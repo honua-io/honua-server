@@ -3,7 +3,28 @@
 
 namespace Honua.Core.Features.Observability.Abstractions;
 
+public sealed record OpsHeartbeatHealthMetrics
+{
+    // Null when a task that is not ready reports while another task is ready.
+    public bool? ReadinessHealthy { get; init; }
+
+    public bool? MigrationFailed { get; init; }
+
+    public bool? AlertDeliveryDegraded { get; init; }
+
+    public long? AlertDeliveryFailedCount { get; init; }
+
+    public long? FailedJobsCount { get; init; }
+
+    public long? QueueBacklogDepth { get; init; }
+
+    public int? SelfCheckFailures { get; init; }
+}
+
 public interface IOpsHeartbeatPublisher
 {
     Task PublishAsync(string stackName, CancellationToken cancellationToken);
+
+    Task PublishAsync(string stackName, OpsHeartbeatHealthMetrics metrics, CancellationToken cancellationToken)
+        => PublishAsync(stackName, cancellationToken);
 }

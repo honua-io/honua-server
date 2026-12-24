@@ -103,7 +103,7 @@ def processes() -> None:
         expect("geometry.buffer" in listed, f"geometry.buffer not listed ({len(listed)} processes)")
         description = client.process("geometry.buffer")
         expect({"wkb", "srid", "distance"} <= set(description["inputs"]), description["inputs"].keys())
-        result = client.execute("geometry.buffer", inputs={"wkb": point, "srid": 4326, "distance": 0.01})
+        result = client.execute("geometry.buffer", inputs={"wkb": point, "srid": 4326, "distance": 0.01, "unit": "degrees"})
         feature = result["outputFeatureLayer"]["value"]
         ring = feature["geometry"]["coordinates"][0]
         radii = [((x + 122.40) ** 2 + (y - 37.78) ** 2) ** 0.5 for x, y in ring]
@@ -518,7 +518,13 @@ def records() -> None:
         anonymous = set(walk(_ogcapi(Records, endpoint), 50)[0])
         keyed = set(walk(_ogcapi(Records, endpoint, headers=api_key_headers()), 50)[0])
         bearer = set(walk(_ogcapi(Records, endpoint, headers=bearer_headers()), 50)[0])
-        wrong = set(walk(_ogcapi(Records, endpoint, headers=WRONG_API_KEY), 50)[0])
+        refused = {}
+        for label, headers in (("wrong-api-key", WRONG_API_KEY), ("expired-bearer", EXPIRED_BEARER)):
+            try:
+                walk(_ogcapi(Records, endpoint, headers=headers), 50)
+                refused[label] = 200
+            except RuntimeError as error:
+                refused[label] = _problem(str(error).encode())["status"]
         # Layer records are keyed by publication ID: the image and OGC publications of 2010 and 2011.
         protected = {"service:cert_auth_vector", "service:cert_auth_raster",
                      "layer:pub-cert-auth-raster-image-2010", "layer:pub-cert-auth-raster-ogc-2010",
@@ -526,9 +532,10 @@ def records() -> None:
         hidden = protected | {record for record in keyed | bearer if record.startswith("layer:pub-cert-auth-")}
         expect(not (hidden & anonymous), f"anonymous sees {sorted(hidden & anonymous)}")
         expect(protected <= keyed and protected <= bearer, f"api-key sees {sorted(protected & keyed)}, bearer {sorted(protected & bearer)}")
-        expect(not (hidden & wrong), f"a wrong API key sees {sorted(hidden & wrong)}")
+        # A credential that does not authenticate is refused, never served as an anonymous caller.
+        expect(refused == {"wrong-api-key": 401, "expired-bearer": 401}, refused)
         c.detail = (f"anonymous {len(anonymous)} records, api-key {len(keyed)}, oidc-bearer {len(bearer)}, "
-                    f"wrong key {len(wrong)}; the protected records appear only with a valid credential")
+                    f"unauthenticated credentials {refused}; the protected records appear only with a valid credential")
 
     with cell.check("media-schema", "items are GeoJSON record features with record properties") as c:
         client = _ogcapi(Records, endpoint)

@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -42,6 +43,7 @@ public sealed class LayerReadSecurityResolver
             services.GetService<IFieldMaskSource>());
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<FeatureQuery> ApplyAsync(
         int layerId,
         FeatureQuery query,
@@ -65,6 +67,7 @@ public sealed class LayerReadSecurityResolver
         return query;
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<FeatureQuery> ApplyAsync(
         MetadataV2Object resource,
         FeatureQuery query,
@@ -74,12 +77,12 @@ public sealed class LayerReadSecurityResolver
             query,
             cancellationToken).ConfigureAwait(false);
 
+    [RequiresPublishedLayerScope]
     public Task<LayerReadSecurityTarget> ResolveTargetAsync(
         MetadataV2Object resource,
         CancellationToken cancellationToken)
-        => LayerDefinitionFilterScope.CurrentFor(resource) is null
-           && _rlsFilterSource?.FindValidatedSnapshot(resource) is { } validated
-            ? Task.FromResult(LayerReadSecurityTarget.ForAnyLayer(validated, resource))
+        => _rlsFilterSource?.FindValidatedSnapshot(resource) is { } validated
+            ? Task.FromResult(LayerReadSecurityTarget.Resolve(validated, resource))
             : LayerReadSecurityTarget.ResolveAsync(_v2Provider, resource, cancellationToken);
 
     public async Task<FeatureQuery> ApplyAsync(
@@ -143,6 +146,7 @@ public sealed class LayerReadSecurityResolver
             : await ResolveMaskedFieldsAsync(resource, cancellationToken).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
         int layerId,
         CancellationToken cancellationToken)
@@ -171,6 +175,11 @@ public sealed class LayerReadSecurityResolver
             : await _rlsFilterSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
     }
 
+    // The rows of a resource left to this caller before any published layer narrows them.
+    public Task<SqlFragment?> ResolveResourceFilterAsync(MetadataV2Object resource, CancellationToken cancellationToken)
+        => ResolveEnforcedSqlFilterAsync(new LayerReadSecurityTarget(resource), cancellationToken);
+
+    [RequiresPublishedLayerScope]
     public async Task EnsureNoUnenforcedPolicyAsync(
         string providerDisplayName,
         int layerId,
@@ -295,6 +304,7 @@ public sealed class LayerReadSecurityResolver
         return combined.Count == 0 ? ImmutableArray<string>.Empty : combined.ToImmutableArray();
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<SqlFragment?> ResolveEnforcedSqlFilterAsync(
         MetadataV2Object resource,
         CancellationToken cancellationToken)

@@ -17,6 +17,7 @@ using Honua.Core.Features.Shared.Services;
 using Honua.Core.Features.Tiles;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -170,7 +171,7 @@ internal sealed class ImageServerWmtsHandler(
                     StatusCodes.Status400BadRequest);
             }
 
-            return await CreateCapabilitiesAsync(context, layerId, advertisedLayerIdentifier, cancellationToken).ConfigureAwait(false);
+            return await CreateCapabilitiesAsync(context, new(layerId, publicationId), advertisedLayerIdentifier, cancellationToken).ConfigureAwait(false);
         }
 
         if (string.Equals(request, "GetTile", StringComparison.OrdinalIgnoreCase))
@@ -218,7 +219,7 @@ internal sealed class ImageServerWmtsHandler(
             string.Equals(capabilitiesVersion, Version, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(segments[1], "WMTSCapabilities.xml", StringComparison.OrdinalIgnoreCase))
         {
-            return await CreateCapabilitiesAsync(context, layerId, advertisedLayerIdentifier, cancellationToken).ConfigureAwait(false);
+            return await CreateCapabilitiesAsync(context, new(layerId, publicationId), advertisedLayerIdentifier, cancellationToken).ConfigureAwait(false);
         }
 
         if (segments.Length != 6 ||
@@ -591,37 +592,31 @@ internal sealed class ImageServerWmtsHandler(
                 "InvalidParameterValue", "TileMatrixSet", BuildUnsupportedMatrixSetMessage(), StatusCodes.Status400BadRequest);
         }
 
-        // Resolve participating rasters and read the pixel value at the computed point,
-        // adapting to the same shared raster-store primitives as the identify operation.
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        PixelValueResult? pixel = null;
-        var featureInfoLayer = publicationId is null
-            ? ImageServerV2Lookups.FindByStorageLayerId(snapshot, layerId, context)
-            : ImageServerV2Lookups.FindByPublicationId(snapshot, publicationId, context);
-        if (featureInfoLayer is { } resolved)
+        var (timestamp, timeStart, timeErrorResult) = ParseFeatureInfoTime(context, query);
+        if (timeErrorResult is not null)
         {
-            var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, GetQueryString(query, "mosaicRule"));
-            var selectionQuery = new RasterSelectionQuery
+            return timeErrorResult;
+        }
+
+        var (pixel, pixelError) = await ImageServerWmtsFeatureInfoSupport.ResolvePixelAsync(
+            context,
+            new WmtsFeatureInfoQuery
             {
-                Geometry = ImageServerMosaicHelpers.CreatePointGeometry(worldX, worldY),
-                GeometrySrid = locationSrid,
-            };
-            var selected = await rasterStore.QueryRastersAsync(layerId, selectionQuery, cancellationToken).ConfigureAwait(false);
-            if (selected.Length == 1)
-            {
-                pixel = await rasterStore.IdentifyAsync(layerId, selected[0].Id, worldX, worldY, locationSrid, cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
-            else if (selected.Length > 1)
-            {
-                pixel = await rasterStore.IdentifyMosaicAsync(
-                    layerId,
-                    selected.Select(r => r.Id).ToArray(),
-                    mergeStrategy,
-                    worldX,
-                    worldY,
-                    locationSrid,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+                GraphProvider = graphProvider,
+                RasterStore = rasterStore,
+                LayerId = layerId,
+                PublicationId = publicationId,
+                WorldX = worldX,
+                WorldY = worldY,
+                LocationSrid = locationSrid,
+                Timestamp = timestamp,
+                TimeStart = timeStart,
+                MosaicRule = GetQueryString(query, "mosaicRule"),
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (pixelError is not null)
+        {
+            return pixelError;
         }
 
         (double X, double Y)? geoJsonPoint = null;
@@ -632,6 +627,19 @@ internal sealed class ImageServerWmtsHandler(
         }
 
         return BuildFeatureInfoResult(infoFormat, advertisedLayerIdentifier, worldX, worldY, locationSrid, pixel, geoJsonPoint);
+    }
+
+    private static (DateTimeOffset? Timestamp, DateTimeOffset? TimeStart, IResult? Error) ParseFeatureInfoTime(
+        HttpContext context,
+        IQueryCollection query)
+    {
+        if (!ImageServerMosaicHelpers.TryParseTime(GetQueryString(query, "TIME"), out var timestamp, out var timeStart, out var timeError))
+        {
+            return (null, null, CreateExceptionReport(
+                "InvalidParameterValue", "time", timeError ?? "Invalid TIME parameter.", StatusCodes.Status400BadRequest));
+        }
+
+        return (timestamp, timeStart, ImageServerMosaicHelpers.RequireTemporalMosaicAccess(context, timestamp, timeStart));
     }
 
     private static bool TryParseTilePixel(string raw, string locator, int tilePixels, out int value, out IResult? error)
@@ -863,21 +871,32 @@ internal sealed class ImageServerWmtsHandler(
 
     private async Task<IResult> CreateCapabilitiesAsync(
         HttpContext context,
-        int layerId,
+        WmtsLayerReference layer,
         string layerIdentifier,
         CancellationToken cancellationToken)
     {
-        // Advertise a TIME dimension when the layer's rasters carry acquisition dates;
+        // Advertise a TIME dimension when the layer's rasters carry acquisition dates this caller may see;
         // GetTile/GetFeatureInfo already honour a TIME parameter via the shared tile pipeline.
         long?[]? timeExtent = null;
-        var rasters = await rasterStore.ListRastersAsync(layerId, cancellationToken).ConfigureAwait(false);
-        if (rasters.Any(static r => r.AcquisitionDate.HasValue))
+        var rasters = await rasterStore.ListRastersAsync(layer.LayerId, cancellationToken).ConfigureAwait(false);
+        if (rasters.Any(static r => r.AcquisitionDate.HasValue)
+            && !await IsAcquisitionDateMaskedAsync(context, layer, cancellationToken).ConfigureAwait(false))
         {
             timeExtent = ImageServerMosaicHelpers.CreateTimeExtent(rasters);
         }
 
         var xml = BuildCapabilitiesXml(context, layerIdentifier, timeExtent, ResolveEnabledGrids());
         return Results.Content(xml, ContentType, Encoding.UTF8, StatusCodes.Status200OK);
+    }
+
+    private async Task<bool> IsAcquisitionDateMaskedAsync(
+        HttpContext context, WmtsLayerReference layer, CancellationToken cancellationToken)
+    {
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var resolved = ImageServerWmtsFeatureInfoSupport.FindLayer(snapshot, layer, context);
+        var maskedFields = await ImageServerCatalogSecurity.TryResolveMasksAsync(context, resolved?.Resource, cancellationToken)
+            .ConfigureAwait(false);
+        return ImageServerCatalogSecurity.IsMasked(maskedFields, "AcquisitionDate");
     }
 
     internal static string BuildCapabilitiesXml(
@@ -1156,16 +1175,8 @@ internal sealed class ImageServerWmtsHandler(
         => value.ToString("0.###############", CultureInfo.InvariantCulture);
 
     private static IResult CreateExceptionReport(string code, string locator, string text, int statusCode)
-    {
-        var xml = new StringBuilder(512)
-            .AppendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-            .Append("""<ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows/1.1" version="1.0.0">""")
-            .Append("<ows:Exception exceptionCode=\"").Append(EscapeXml(code)).Append("\" locator=\"").Append(EscapeXml(locator)).Append("\">")
-            .Append("<ows:ExceptionText>").Append(EscapeXml(text)).Append("</ows:ExceptionText>")
-            .Append("</ows:Exception>")
-            .Append("</ows:ExceptionReport>")
-            .ToString();
-
-        return Results.Content(xml, ContentType, Encoding.UTF8, statusCode);
-    }
+        => OwsExceptionReport.CreateXmlResult(
+            OwsExceptionEnvelope.Ows11,
+            new OwsExceptionPayload(code, text) { Locator = locator },
+            statusCode);
 }

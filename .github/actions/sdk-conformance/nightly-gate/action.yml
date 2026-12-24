@@ -1,0 +1,33 @@
+name: Require a green nightly SDK conformance run
+description: >
+  Fails while the last nightly conformance run on the default branch is red, cancelled, being run again,
+  too old or missing. Use it in a
+  required pull request job, so that a nightly failure blocks the next pull request. A pull request that repairs
+  the nightly run passes once the nightly workflow has succeeded on its own head commit. The job needs the
+  permission actions: read.
+
+inputs:
+  workflow:
+    description: File name of the workflow in this repository that runs the tier nightly on a schedule
+    required: true
+  max-age-days:
+    description: Oldest nightly run that still counts
+    required: false
+    default: '3'
+
+runs:
+  using: composite
+  steps:
+    - name: Check the last nightly run
+      shell: bash
+      run: |
+        python3 "$ACTION_DIR/../../../../tests/sdk-conformance/nightly_gate.py" --repository "$REPOSITORY" \
+          --workflow "$NIGHTLY_WORKFLOW" --branch "$DEFAULT_BRANCH" --head-sha "$HEAD_SHA" --max-age-days "$MAX_AGE_DAYS"
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ github.repository }}
+        NIGHTLY_WORKFLOW: ${{ inputs.workflow }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        MAX_AGE_DAYS: ${{ inputs.max-age-days }}

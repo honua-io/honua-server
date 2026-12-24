@@ -86,8 +86,15 @@ internal sealed partial class MetadataReleaseControlService(
             MetadataRelease = release
         };
 
-        var created = await _workflowStore!.TryCreateAsync(operation, cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (!created)
+        var created = await TryReuseLegacyAsync(
+            new LegacyLookup(normalizedIdempotencyKey, root, requestFingerprint), cancellationToken).ConfigureAwait(false);
+        if (created is not null)
+        {
+            return created;
+        }
+
+        var inserted = await _workflowStore!.TryCreateAsync(operation, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!inserted)
         {
             var existing = await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
             if (existing != null)
@@ -107,14 +114,41 @@ internal sealed partial class MetadataReleaseControlService(
         return operation;
     }
 
+    private readonly record struct LegacyLookup(string? IdempotencyKey, string? RootProvisioningOperationId, string RequestFingerprint);
+
+    private async Task<WorkflowOperationRecord?> TryReuseLegacyAsync(
+        LegacyLookup lookup,
+        CancellationToken cancellationToken)
+    {
+        if (lookup.IdempotencyKey is null)
+        {
+            return null;
+        }
+
+        var legacyId = CreateLegacyOperationId("metadata-release", lookup.IdempotencyKey);
+        if (legacyId is null)
+        {
+            return null;
+        }
+
+        var legacy = await _workflowStore!.GetAsync(legacyId, cancellationToken).ConfigureAwait(false);
+        if (legacy is null)
+        {
+            return null;
+        }
+
+        RootProvisioningOperationIds.RejectRelabel(legacy.RootProvisioningOperationId, lookup.RootProvisioningOperationId);
+        EnsureMatchingIdempotentRequest(legacy, lookup.IdempotencyKey, lookup.RequestFingerprint);
+        return legacy;
+    }
+
     private static void EnsureMatchingIdempotentRequest(
         WorkflowOperationRecord existing,
         string? idempotencyKey,
         string requestFingerprint)
     {
-        var existingFingerprint = existing.Audit.RequestFingerprint;
-        if (!string.IsNullOrWhiteSpace(existingFingerprint) &&
-            string.Equals(existingFingerprint, requestFingerprint, StringComparison.Ordinal) &&
+        if ((string.Equals(existing.Audit.RequestFingerprint, requestFingerprint, StringComparison.Ordinal) ||
+             StoresTheSameRequest(existing, requestFingerprint)) &&
             string.Equals(existing.Audit.IdempotencyKey, idempotencyKey, StringComparison.Ordinal))
         {
             return;
@@ -124,37 +158,82 @@ internal sealed partial class MetadataReleaseControlService(
             $"Idempotency key '{existing.Audit.IdempotencyKey}' is already associated with a different metadata-release request.");
     }
 
+    // Builds can hash a request differently, so the stored request decides when the fingerprints differ.
+    private static bool StoresTheSameRequest(WorkflowOperationRecord existing, string requestFingerprint)
+        => existing.MetadataRelease?.ExecutionPlan is { } storedPlan &&
+            string.Equals(
+                CreateRequestFingerprint(storedPlan, existing.RootProvisioningOperationId), requestFingerprint, StringComparison.Ordinal);
+
     private static string CreateRequestFingerprint(MetadataReleaseExecutionPlan plan, string? rootProvisioningOperationId)
     {
         var builder = new StringBuilder();
-        builder.Append("package=").Append(plan.PackageId.Trim()).Append('\n');
-        builder.Append("environment=").Append(plan.TargetEnvironment.Trim()).Append('\n');
-        builder.Append("resource=").Append(plan.ResourceSemanticId.Trim()).Append('\n');
-        builder.Append("field=").Append(plan.NewFieldName.Trim()).Append('\n');
-        builder.Append("dataPopulate=").Append(plan.DataPopulateWorkloadId?.Trim() ?? string.Empty).Append('\n');
-        builder.Append("scriptId=").Append(plan.Script.ScriptId.Trim()).Append('\n');
-        builder.Append("scriptReversible=").Append(plan.Script.Reversible ? "1" : "0").Append('\n');
+        AppendPlanFingerprintFields(builder, plan);
         if (rootProvisioningOperationId is not null)
         {
-            builder.Append("root=").Append(rootProvisioningOperationId).Append('\n');
+            AppendFingerprintField(builder, "root", rootProvisioningOperationId);
         }
 
-        foreach (var op in plan.Script.ForwardOperations)
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
+    }
+
+    internal static void AppendFingerprintField(StringBuilder builder, string name, string? value)
+    {
+        if (value is null)
         {
-            builder.Append("op=")
-                .Append(op.Kind)
-                .Append(':')
-                .Append(op.ResourceSemanticId.Trim())
-                .Append(':')
-                .Append(op.FieldName.Trim())
-                .Append(':')
-                .Append(op.FieldType?.Trim() ?? string.Empty)
-                .Append(':')
-                .Append(op.Nullable ? "1" : "0")
-                .Append('\n');
+            builder.Append(name).Append("=null\n");
+            return;
         }
 
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
+        var normalized = value.Trim();
+        builder.Append(name)
+            .Append('=')
+            .Append(normalized.Length)
+            .Append(':')
+            .Append(normalized)
+            .Append('\n');
+    }
+
+    internal static void AppendPlanFingerprintFields(StringBuilder builder, MetadataReleaseExecutionPlan plan)
+    {
+        AppendFingerprintField(builder, "package", plan.PackageId);
+        AppendFingerprintField(builder, "environment", plan.TargetEnvironment);
+        AppendFingerprintField(builder, "resource", plan.ResourceSemanticId);
+        AppendFingerprintField(builder, "field", plan.NewFieldName);
+        AppendFingerprintField(builder, "dataPopulate", plan.DataPopulateWorkloadId);
+
+        var dataPopulateFields = plan.DataPopulateFields ?? [];
+        AppendFingerprintField(
+            builder,
+            "dataPopulateFieldsCount",
+            dataPopulateFields.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var field in dataPopulateFields)
+        {
+            AppendFingerprintField(builder, "dataPopulateField", field);
+        }
+
+        AppendFingerprintField(builder, "scriptId", plan.Script.ScriptId);
+        AppendFingerprintField(builder, "scriptReversible", plan.Script.Reversible ? "1" : "0");
+        AppendScriptOperations(builder, "forwardOp", plan.Script.ForwardOperations ?? []);
+        AppendScriptOperations(builder, "inverseOp", plan.Script.InverseOperations ?? []);
+    }
+
+    private static void AppendScriptOperations(
+        StringBuilder builder,
+        string prefix,
+        IReadOnlyList<MetadataReleaseScriptOperation> operations)
+    {
+        AppendFingerprintField(
+            builder,
+            $"{prefix}Count",
+            operations.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var op in operations)
+        {
+            AppendFingerprintField(builder, $"{prefix}.kind", op.Kind.ToString());
+            AppendFingerprintField(builder, $"{prefix}.resource", op.ResourceSemanticId);
+            AppendFingerprintField(builder, $"{prefix}.field", op.FieldName);
+            AppendFingerprintField(builder, $"{prefix}.type", op.FieldType);
+            AppendFingerprintField(builder, $"{prefix}.nullable", op.Nullable ? "1" : "0");
+        }
     }
 
     public async Task<WorkflowOperationRecord?> GetAsync(string operationId, CancellationToken cancellationToken = default)
@@ -183,6 +262,12 @@ internal sealed partial class MetadataReleaseControlService(
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(normalizedKey));
         var hash = Convert.ToHexStringLower(hashBytes.AsSpan(0, 6));
         return $"{prefix}-{slug}-{hash}";
+    }
+
+    internal static string? CreateLegacyOperationId(string prefix, string key)
+    {
+        var slug = NormalizeOperationIdSlug(key.Trim());
+        return slug is null ? null : $"{prefix}-{slug}";
     }
 
     private static string? NormalizeOperationIdSlug(string value)

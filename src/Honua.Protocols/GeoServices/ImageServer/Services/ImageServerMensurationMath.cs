@@ -11,6 +11,9 @@ internal static class ImageServerMensurationMath
     internal const double MeanEarthRadiusMeters = 6371008.8;
     internal const double AuthalicEarthRadiusMeters = 6371007.1809;
 
+    // A ring whose area is this small beside its extent is a line.
+    private const double CollinearAreaRatio = 1e-12;
+
     internal enum MeasureSpace
     {
         Geodesic,
@@ -193,8 +196,17 @@ internal static class ImageServerMensurationMath
             return true;
         }
 
-        var testPoint = SignedAreaCentroid(candidateRing, unwrapLongitudes);
-        return IsPointInRing(testPoint.X, testPoint.Y, exteriorRing);
+        if (!unwrapLongitudes)
+        {
+            var testPoint = SignedAreaCentroid(candidateRing, unwrapLongitudes: false);
+            return IsPointInRing(testPoint.X, testPoint.Y, exteriorRing);
+        }
+
+        var unwrappedExterior = UnwrapRing(exteriorRing);
+        var wrappedTestPoint = SignedAreaCentroid(candidateRing, unwrapLongitudes: true);
+        var refLon = ComputeLongitudeMidpoint(unwrappedExterior);
+        var alignedTestX = refLon + Wgs84Vincenty.NormalizeLongitudeDelta(wrappedTestPoint.X - refLon);
+        return IsPointInRing(alignedTestX, wrappedTestPoint.Y, unwrappedExterior);
     }
 
     private static double SignedRingArea(IReadOnlyList<(double X, double Y)> ring, bool unwrapLongitudes)
@@ -296,6 +308,16 @@ internal static class ImageServerMensurationMath
         return Math.Abs(area) / 2d;
     }
 
+    internal static double PlanarRingAreaSquareMetersUnwrapped(IReadOnlyList<(double X, double Y)> ring)
+    {
+        if (ring.Count < 3)
+        {
+            return 0d;
+        }
+
+        return Math.Abs(SignedRingArea(ring, unwrapLongitudes: true));
+    }
+
     internal static (double X, double Y) SignedAreaCentroid(
         IReadOnlyList<(double X, double Y)> ring,
         bool unwrapLongitudes)
@@ -321,32 +343,53 @@ internal static class ImageServerMensurationMath
             UnwrapLongitudesInPlace(xs);
         }
 
+        // Whole coordinates far from zero lose a small ring's digits, so measure from its first vertex.
+        var (originX, originY) = (xs[0], ys[0]);
         var signedArea = 0d;
         var cx = 0d;
         var cy = 0d;
         for (var i = 0; i < count; i++)
         {
             var j = (i + 1) % count;
-            var cross = (xs[i] * ys[j]) - (xs[j] * ys[i]);
+            var (fromX, fromY) = (xs[i] - originX, ys[i] - originY);
+            var (toX, toY) = (xs[j] - originX, ys[j] - originY);
+            var cross = (fromX * toY) - (toX * fromY);
             signedArea += cross;
-            cx += (xs[i] + xs[j]) * cross;
-            cy += (ys[i] + ys[j]) * cross;
+            cx += (fromX + toX) * cross;
+            cy += (fromY + toY) * cross;
         }
 
         signedArea /= 2d;
-        if (Math.Abs(signedArea) < 1e-12)
+        if (Math.Abs(signedArea) <= CollinearAreaRatio * SquaredExtent(xs, ys))
         {
-            return VertexMean(ring, count);
+            return CoordinateMean(xs, ys, unwrapLongitudes);
         }
 
-        var centroidX = cx / (6d * signedArea);
-        var centroidY = cy / (6d * signedArea);
+        var centroidX = originX + (cx / (6d * signedArea));
+        var centroidY = originY + (cy / (6d * signedArea));
         if (unwrapLongitudes)
         {
             centroidX = Wgs84Vincenty.WrapLongitude(centroidX);
         }
 
         return (centroidX, centroidY);
+    }
+
+    private static double SquaredExtent(double[] xs, double[] ys)
+        => Math.Pow(Math.Max(xs.Max() - xs.Min(), ys.Max() - ys.Min()), 2);
+
+    private static (double X, double Y) CoordinateMean(double[] xs, double[] ys, bool wrapLongitude)
+    {
+        var x = 0d;
+        var y = 0d;
+        for (var i = 0; i < xs.Length; i++)
+        {
+            x += xs[i];
+            y += ys[i];
+        }
+
+        var meanX = x / xs.Length;
+        return (wrapLongitude ? Wgs84Vincenty.WrapLongitude(meanX) : meanX, y / ys.Length);
     }
 
     private static (double X, double Y) VertexMean(IReadOnlyList<(double X, double Y)> ring, int count)
@@ -365,6 +408,38 @@ internal static class ImageServerMensurationMath
         }
 
         return (x / count, y / count);
+    }
+
+    internal static (double X, double Y)[] UnwrapRing(IReadOnlyList<(double X, double Y)> ring)
+    {
+        var result = new (double X, double Y)[ring.Count];
+        if (ring.Count == 0)
+        {
+            return result;
+        }
+
+        result[0] = ring[0];
+        for (var i = 1; i < ring.Count; i++)
+        {
+            var delta = Wgs84Vincenty.NormalizeLongitudeDelta(ring[i].X - result[i - 1].X);
+            result[i] = (result[i - 1].X + delta, ring[i].Y);
+        }
+
+        return result;
+    }
+
+    private static double ComputeLongitudeMidpoint((double X, double Y)[] unwrappedRing)
+    {
+        var minX = unwrappedRing[0].X;
+        var maxX = unwrappedRing[0].X;
+        for (var i = 1; i < unwrappedRing.Length; i++)
+        {
+            var x = unwrappedRing[i].X;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+        }
+
+        return (minX + maxX) / 2d;
     }
 
     private static void UnwrapLongitudesInPlace(double[] lons)

@@ -6,8 +6,8 @@ using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.NlQuery.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Honua.Core.Queries.Filters;
-using NetTopologySuite.IO;
 
 namespace Honua.Core.Features.NlQuery.Services;
 
@@ -347,7 +347,7 @@ public static class FilterPlanCompiler
             // GeoJSON without an explicit CRS defaults to WGS 84 (EPSG:4326) per RFC 7946.
             // The downstream filter translator handles ST_Transform to the layer's SRID.
             var srid = geom.SRID > 0 ? geom.SRID : DefaultSrid;
-            var wkb = new WKBWriter().Write(geom);
+            var wkb = new GeometryWkbWriter().Write(geom);
 
             return new GeometryLiteral(wkb, srid, geoJson);
         }

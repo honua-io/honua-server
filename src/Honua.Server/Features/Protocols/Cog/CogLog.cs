@@ -62,12 +62,6 @@ internal static partial class CogLog
     public static partial void UnsupportedCompression(ILogger logger, string compression, long registrationId);
 
     [LoggerMessage(
-        EventId = 7909,
-        Level = LogLevel.Warning,
-        Message = "COG {RegistrationId} uses CRS SRID {Srid} which is not EPSG:3857. Direct ImageServer tile serving requires EPSG:3857 with GoogleMapsCompatible alignment.")]
-    public static partial void NonWebMercatorCrs(ILogger logger, long registrationId, int srid);
-
-    [LoggerMessage(
         EventId = 7910,
         Level = LogLevel.Debug,
         Message = "COG {RegistrationId} cannot satisfy requested format {RequestedFormat} with native tile content type {ContentType}.")]

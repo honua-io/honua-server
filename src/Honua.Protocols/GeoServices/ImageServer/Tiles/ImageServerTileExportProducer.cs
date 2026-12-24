@@ -4,9 +4,11 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Tiles;
+using Honua.Protocols.GeoServices.ImageServer.Handlers;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -25,14 +27,59 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(destination);
 
-        var descriptor = (TileExportRasterSourceDescriptor)plan.Source;
-        var layerId = ParseLayerId(descriptor.LayerId);
-
         // A fresh DI scope owns the scoped raster store / metadata graph for the whole streamed
         // enumeration, so the singleton executor never captures a request-lifetime dependency.
         await using var scope = scopeFactory.CreateAsyncScope();
-        var rasterStore = scope.ServiceProvider.GetRequiredService<IRasterStore>();
-        var graphProvider = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphProvider>();
+        var renderContext = await BuildRenderContextAsync(scope.ServiceProvider, plan, cancellationToken).ConfigureAwait(false);
+
+        await TileExportPackagePipeline.WriteAsync(
+            plan,
+            destination,
+            RenderTilesAsync(renderContext, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<RenderTileContext> BuildRenderContextAsync(
+        IServiceProvider services,
+        TileExportJobPlan plan,
+        CancellationToken cancellationToken)
+    {
+        var descriptor = (TileExportRasterSourceDescriptor)plan.Source;
+        var (layerId, snapshot, resolved) = await ResolvePinnedLayerAsync(
+            services, descriptor, cancellationToken).ConfigureAwait(false);
+        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, descriptor.MosaicRule);
+        var (timestamp, timeStart) = ResolveTimeSelection(descriptor.TimeSelection);
+        var cogResolver = await ResolveCogOnlyResolverAsync(
+            new CogLayerLookup
+            {
+                Services = services,
+                Snapshot = snapshot,
+                Publication = resolved.Publication,
+                MergeStrategy = mergeStrategy,
+                MosaicRule = descriptor.MosaicRule,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        return new RenderTileContext
+        {
+            RasterStore = services.GetRequiredService<IRasterStore>(),
+            CogResolver = cogResolver,
+            Plan = plan,
+            LayerId = layerId,
+            MergeStrategy = mergeStrategy,
+            RasterFormat = ResolveRasterFormat(plan.TileImageFormat),
+            Timestamp = timestamp,
+            TimeStart = timeStart,
+        };
+    }
+
+    private static async Task<(int LayerId, MetadataV2GraphSnapshot Snapshot, ImageServerV2Lookups.ResolvedImageLayer Resolved)> ResolvePinnedLayerAsync(
+        IServiceProvider services,
+        TileExportRasterSourceDescriptor descriptor,
+        CancellationToken cancellationToken)
+    {
+        var layerId = ParseLayerId(descriptor.LayerId);
+        var graphProvider = services.GetRequiredService<IMetadataV2GraphProvider>();
 
         // Pin the exact revision the submission captured; the source fence has already verified it is
         // still available, so a null snapshot here is a genuine mid-flight loss and fails the job.
@@ -42,37 +89,103 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
         var resolved = ImageServerV2Lookups.FindPinnedStorageLayer(snapshot, layerId)
             ?? throw new InvalidOperationException(
                 $"ImageServer layer {layerId} is not present in the pinned metadata revision.");
+        return (layerId, snapshot, resolved);
+    }
 
-        var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, descriptor.MosaicRule);
-        var rasterFormat = ResolveRasterFormat(plan.TileImageFormat);
-        var (timestamp, timeStart) = ResolveTimeSelection(descriptor.TimeSelection);
+    private readonly record struct CogLayerLookup
+    {
+        public required IServiceProvider Services { get; init; }
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+        public required MetadataV2Layer Publication { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+        public string? MosaicRule { get; init; }
+    }
 
-        await TileExportPackagePipeline.WriteAsync(
-            plan,
-            destination,
-            RenderTilesAsync(rasterStore, plan, layerId, mergeStrategy, rasterFormat, timestamp, timeStart, cancellationToken),
+    private readonly record struct RenderTileContext
+    {
+        public required IRasterStore RasterStore { get; init; }
+        public ICogTileResolver? CogResolver { get; init; }
+        public required TileExportJobPlan Plan { get; init; }
+        public required int LayerId { get; init; }
+        public required RasterMergeStrategy MergeStrategy { get; init; }
+        public required RasterFormat RasterFormat { get; init; }
+        public DateTimeOffset? Timestamp { get; init; }
+        public DateTimeOffset? TimeStart { get; init; }
+    }
+
+    private static async Task<ICogTileResolver?> ResolveCogOnlyResolverAsync(
+        CogLayerLookup lookup,
+        CancellationToken cancellationToken)
+    {
+        if (lookup.Services.GetService<ICogTileResolver>() is not { } cogResolver)
+        {
+            return null;
+        }
+
+        var registrations = await ImageServerCogRasters.ListCogOnlyAsync(
+            lookup.Services,
+            new ImageServerCogLayer(lookup.Snapshot, lookup.Publication, []),
             cancellationToken).ConfigureAwait(false);
+        if (registrations.Length == 0)
+        {
+            return null;
+        }
+
+        if (ImageServerExportTilesCogSupport.IsUnsupportedMosaic(lookup.MergeStrategy, lookup.MosaicRule))
+        {
+            throw new NotSupportedException(ImageServerExportTilesCogSupport.UnsupportedMosaicMessage);
+        }
+
+        return cogResolver;
+    }
+
+    private static async Task<byte[]?> ReadCogTileAsync(
+        RenderTileContext context,
+        TileExportCoordinate tile,
+        CancellationToken cancellationToken)
+    {
+        var lookup = await context.CogResolver!.GetTileForLayerAsync(
+            new CogLayerTileRequest
+            {
+                LayerId = context.LayerId,
+                Level = tile.Level,
+                Row = tile.Row,
+                Col = tile.Column,
+                Format = context.RasterFormat,
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (lookup.EditionGateHit)
+        {
+            throw new InvalidOperationException(
+                "COG Serving requires an active Pro entitlement. Install a license that includes 'raster.cloud-cog-serving'.");
+        }
+
+        return lookup.GetResultOrThrow() is { Data.Length: > 0 } cogTile ? cogTile.Data : null;
     }
 
     private static async IAsyncEnumerable<TilePackageWriter.PackagedTile> RenderTilesAsync(
-        IRasterStore rasterStore,
-        TileExportJobPlan plan,
-        int layerId,
-        RasterMergeStrategy mergeStrategy,
-        RasterFormat rasterFormat,
-        DateTimeOffset? timestamp,
-        DateTimeOffset? timeStart,
+        RenderTileContext context,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // The grid planner yields coordinates in canonical bundle order without materializing the
         // full grid; empty tiles are skipped so the package carries only populated cells.
-        foreach (var tile in TileExportGridPlanner.Create(plan).Tiles)
+        foreach (var tile in TileExportGridPlanner.Create(context.Plan).Tiles)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (context.CogResolver is not null)
+            {
+                if (await ReadCogTileAsync(context, tile, cancellationToken).ConfigureAwait(false) is { } cogBytes)
+                {
+                    yield return new TilePackageWriter.PackagedTile(tile.Level, tile.Column, tile.Row, cogBytes);
+                }
+
+                continue;
+            }
+
             var envelope = ImageServerMosaicHelpers.CreateTileEnvelope(tile.Level, tile.Row, tile.Column);
-            var selected = await rasterStore.QueryRastersAsync(
-                layerId,
-                new RasterSelectionQuery { Geometry = envelope, GeometrySrid = 3857, Timestamp = timestamp, TimeStart = timeStart },
+            var selected = await context.RasterStore.QueryRastersAsync(
+                context.LayerId,
+                new RasterSelectionQuery { Geometry = envelope, GeometrySrid = 3857, Timestamp = context.Timestamp, TimeStart = context.TimeStart },
                 cancellationToken).ConfigureAwait(false);
             if (selected.Length == 0)
             {
@@ -80,16 +193,16 @@ internal sealed class ImageServerTileExportProducer(IServiceScopeFactory scopeFa
             }
 
             var rendered = selected.Length == 1
-                ? await rasterStore.GetImageTileAsync(
-                    layerId, selected[0].Id, tile.Level, tile.Row, tile.Column, rasterFormat, cancellationToken).ConfigureAwait(false)
-                : await rasterStore.GetMosaicImageTileAsync(
-                    layerId,
+                ? await context.RasterStore.GetImageTileAsync(
+                    context.LayerId, selected[0].Id, tile.Level, tile.Row, tile.Column, context.RasterFormat, cancellationToken).ConfigureAwait(false)
+                : await context.RasterStore.GetMosaicImageTileAsync(
+                    context.LayerId,
                     Array.ConvertAll(selected, static raster => raster.Id),
-                    mergeStrategy,
+                    context.MergeStrategy,
                     tile.Level,
                     tile.Row,
                     tile.Column,
-                    rasterFormat,
+                    context.RasterFormat,
                     cancellationToken).ConfigureAwait(false);
             if (rendered is null || rendered.Value.Data.Length == 0)
             {

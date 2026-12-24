@@ -10,18 +10,8 @@ namespace Honua.Infrastructure.Models;
 internal static class ProblemDetailsHelpers
 {
     internal const string ContentType = "application/problem+json";
-    private const string OgcType = "about:blank";
-    private const string AdminType = "https://honua.io/problems/admin";
+    internal const string AdminType = "https://honua.io/problems/admin";
     private const string ValidationType = "https://honua.io/problems/validation";
-
-    public static IResult CreateOgcProblem(HttpContext context, int statusCode, string detail)
-        => CreateProblem(context, OgcType, statusCode, GetTitle(statusCode), detail);
-
-    public static IResult CreateOgcProblem(HttpContext context, int statusCode, string title, string detail)
-        => CreateProblem(context, OgcType, statusCode, title, detail);
-
-    public static IResult CreateOgcProblem(int statusCode, string title, string detail, string? instance = null)
-        => CreateProblem(OgcType, statusCode, title, detail, instance);
 
     public static IResult CreateAdminProblem(HttpContext context, int statusCode, string detail)
         => CreateProblem(context, AdminType, statusCode, GetTitle(statusCode), detail);

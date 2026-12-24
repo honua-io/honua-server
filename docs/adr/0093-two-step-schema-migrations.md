@@ -46,9 +46,13 @@ Dropping an index is included although it breaks no query: a server refuses to s
 cannot attribute to a released expand step. The statement rule is the server's own
 `MigrationSafetyClassifier`, so a change the build accepts is one the previous server accepts.
 
+A new migration must also run after every migration on trunk, so that new and upgraded databases apply them
+in the same order. `scripts/ci/check-migration-numbers.py` checks this.
+
 The statement rule reads SQL, not intent. An `UPDATE` that stores a value the previous release cannot
 parse, or a replaced function with different behaviour, passes it and can still break that release.
-Check those by hand; the previous-image check covers only the paths it exercises.
+Check those by hand; the previous-image check covers only the paths it exercises. The rule knows existing
+columns from `CREATE TABLE` and `ADD COLUMN` in earlier migrations, not from a rename, `LIKE` or a query.
 
 A contract marker is a claim too. The checks prove that the named migration was released, not that it
 replaced everything the contract step removes. The review of a contract step must confirm that.
@@ -57,7 +61,8 @@ replaced everything the contract step removes. The review of a contract step mus
 
 It is the last entry of `eng/schema/released-schemas.v1.json`. While that list is empty it is
 `nightly-aot`, the newest trunk commit whose full CI run passed. If the previous image refuses to
-start, the check fails. There is no expected refusal.
+start, the check fails. There is no expected refusal. The check loads the seed of the commit that image was
+built from, so a change to the current seed cannot affect it.
 
 Publishing a release adds its entry on trunk:
 
@@ -69,7 +74,9 @@ Publishing a release adds its entry on trunk:
 }
 ```
 
-Until the first entry exists, no contract step is accepted.
+Until the first entry exists, no contract step is accepted. The previous-image check fails while a published
+release at or above the upgrade floor is missing from the list, so a forgotten entry cannot leave the check
+comparing with the nightly image.
 
 ### When a contract step applies
 

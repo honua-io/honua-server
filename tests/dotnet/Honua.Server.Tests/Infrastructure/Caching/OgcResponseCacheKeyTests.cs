@@ -21,7 +21,7 @@ public sealed class OgcResponseCacheKeyTests
         var key = Key(request);
         key.Should().MatchRegex("^response:query:ogc:collection:pub-roads:[0-9a-f]{64}$");
         key.Should().Be(Key(request));
-        var canonicalHash = ResponseCacheUtilities.BuildODataLayerKey(0, request)[^64..];
+        var canonicalHash = ResponseCacheUtilities.BuildODataLayerKey(0, publicationId: null, request)[^64..];
         key.Should().NotEndWith(canonicalHash);
         ResponseCacheUtilities.BuildFeatureServerKey("roads", 0, request).Should().EndWith(canonicalHash);
     }
@@ -37,8 +37,8 @@ public sealed class OgcResponseCacheKeyTests
             Key(first).Should().NotBe(Key(other));
             ResponseCacheUtilities.BuildFeatureServerKey("roads", 0, first)
                 .Should().Be(ResponseCacheUtilities.BuildFeatureServerKey("roads", 0, other));
-            ResponseCacheUtilities.BuildODataLayerKey(0, first)
-                .Should().Be(ResponseCacheUtilities.BuildODataLayerKey(0, other));
+            ResponseCacheUtilities.BuildODataLayerKey(0, publicationId: null, first)
+                .Should().Be(ResponseCacheUtilities.BuildODataLayerKey(0, publicationId: null, other));
         }
     }
 

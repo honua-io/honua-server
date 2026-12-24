@@ -2,6 +2,8 @@
 """Pin required PR producer/consumer semantics without .NET or GitHub access."""
 import os
 import importlib.util
+import json
+import sys
 import tempfile
 from pathlib import Path
 import re
@@ -30,7 +32,8 @@ class PrManagedBuildTests(unittest.TestCase):
                                    FAST_RESULT='success', FAST_SERVER_RESULT='success', FORMAT_RESULT='success',
                                    CI_ROUTER_RESULT='success', AFFECTED_SHARDS_RESULT='success',
                                    PROTOCOL_CLIENT_RESULT='success', SERVING_SMOKE_RESULT='skipped',
-                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped')
+                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped',
+                                   PROTOCOL_PROFILES_RESULT='skipped')
                 actual = subprocess.run(['bash', '-e', '-c', guard['run']], env=environment,
                                         capture_output=True)
                 self.assertEqual(actual.returncode == 0, result == 'success')
@@ -50,7 +53,7 @@ class PrManagedBuildTests(unittest.TestCase):
         self.assertTrue(jobs['affected-shard']['strategy']['fail-fast'])
         self.assertFalse(jobs['fast-tests']['strategy']['fail-fast'])
         self.assertFalse(jobs['fast-server-tests']['strategy']['fail-fast'])
-        self.assertEqual(jobs['fast-server-tests']['needs'], ['runner-select', 'server-test-producer'])
+        self.assertEqual(jobs['fast-server-tests']['needs'], ['runner-select', 'server-test-producer', 'flake-quarantine'])
         self.assertEqual(jobs['fast-tests']['strategy']['matrix']['test-group'], ['architecture', 'unit-fast'])
         self.assertEqual(jobs['fast-server-tests']['strategy']['matrix']['test-group'], ['server-fast', 'server-governance'])
         producer = job('server-test-producer')
@@ -82,7 +85,7 @@ class PrManagedBuildTests(unittest.TestCase):
 
     def test_required_results_fail_closed(self):
         required = job('required')
-        self.assertIn('needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke]', required)
+        self.assertIn('needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles]', required)
         self.assertIn("steps.server-restore.outputs.restored == 'true' && 'test' || 'all'", job('fast-server-tests'))
         self.assertIn('if: always()', required)
         import yaml
@@ -96,7 +99,7 @@ class PrManagedBuildTests(unittest.TestCase):
             self.assertIn(key+': ${{ needs.'+dependency+'.result }}', required)
         success = {key: 'success' for key in keys}
         success.update(GITHUB_EVENT_NAME='pull_request', PROTOCOL_CLIENT_RESULT='success', SERVING_SMOKE_RESULT='skipped',
-                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped')
+                                   POSTGRES_COMPAT_RESULT='skipped', AOT_PUBLISH_SMOKE_RESULT='skipped', PROTOCOL_PROFILES_RESULT='skipped')
         self.assertEqual(subprocess.run(['bash','-e','-c',script], env=dict(os.environ,**success),capture_output=True).returncode, 0)
         for proof in ('PROTOCOL_CLIENT_RESULT', 'SERVING_SMOKE_RESULT'):
             for result in ['failure', 'cancelled', '']:
@@ -113,7 +116,7 @@ class PrManagedBuildTests(unittest.TestCase):
 
     def test_fast_architecture_remains_independent_and_required(self):
         fast = job('fast-tests')
-        self.assertIn('    needs: runner-select\n', fast)
+        self.assertIn('    needs: [runner-select, flake-quarantine]\n', fast)
         self.assertIn('phase: all', fast)
         self.assertIn('build-scope: test-roots', fast)
         self.assertIn("run-analyzers: 'false'", fast)
@@ -278,13 +281,29 @@ class PrManagedBuildTests(unittest.TestCase):
             self.assertIn('--no-restore',command)
         early = job('affected-shard')
         held = job('affected-shard-held')
-        self.assertIn('needs: [affected-shards-select, server-test-producer, runner-select]', early)
+        self.assertIn('needs: [affected-shards-select, server-test-producer, runner-select, flake-quarantine]', early)
         self.assertNotIn('needs.pr-gate.outputs', early)
         self.assertIn('needs.server-test-producer.outputs.producer-attempt', early)
         self.assertIn('needs.server-test-producer.outputs.managed-sdk-version', early)
-        self.assertIn('needs: [affected-shards-select, pr-gate, server-test-producer]', held)
+        self.assertIn('needs: [affected-shards-select, pr-gate, server-test-producer, flake-quarantine]', held)
         self.assertIn('needs.pr-gate.outputs.producer-attempt', held)
         self.assertIn('needs.server-test-producer.outputs.producer-attempt', held)
+
+    def test_fast_tests_run_once_on_a_pull_request(self):
+        excludes_fast = "HONUA_SERVER_TEST_EXCLUDE_FAST"
+        self.assertIn(excludes_fast + ": 'false'", job('affected-shard-held'))
+        self.assertNotIn(excludes_fast, job('affected-shard'))
+        self.assertIn('test-group: [server-fast, server-governance]', job('fast-server-tests'))
+        path = ROOT / 'scripts/ci/compute-affected-shards.py'
+        spec = importlib.util.spec_from_file_location('affected_shards', path)
+        selector = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = selector
+        spec.loader.exec_module(selector)
+        config = json.loads((ROOT / '.github/ci-shards.json').read_text())
+        shards = selector.matrix_include({'shards': [shard['name'] for shard in config['shards']]}, config)
+        for lane, runs_server_tests in zip(selector.partition_producer_matrices(shards), (True, False)):
+            self.assertEqual({runs_server_tests}, {
+                selector.DEFAULT_TEST_PROJECT in selector.shard_projects(shard) for shard in lane})
 
     def test_local_only_projects_wired_in_pr_gate(self):
         producer = job('pr-gate')

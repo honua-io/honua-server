@@ -924,7 +924,7 @@ internal sealed class ODataCrudHandler(
             if (string.IsNullOrWhiteSpace(publication.ObjectId) ||
                 !primaryServices.TryGetValue(publication.ObjectId, out var service) ||
                 !string.Equals(service.Metadata.Id, publication.ServiceId, StringComparison.OrdinalIgnoreCase) ||
-                !ODataProtocolConstants.IsEnabled(service))
+                !ODataProtocolConstants.IsEnabled(service, publication))
             {
                 continue;
             }
@@ -993,6 +993,7 @@ internal sealed class ODataCrudHandler(
             cancellationToken);
 
     // A lease on a row the caller cannot see falls through to the normal 404, because a 423 would reveal that the hidden row exists and who holds it.
+    [RequiresPublishedLayerScope]
     private static async Task<string?> EvaluateVisibleFeatureLockAsync(
         HttpContext context,
         LayerValidationHelpers.MetadataV2ValidationResult layerValidation,

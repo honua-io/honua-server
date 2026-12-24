@@ -15,6 +15,7 @@ internal static partial class RasterMapRenderingPipeline
     {
         internal int PageSize => Math.Max(1, Query.Limit ?? MaxFeaturesPerLayer);
 
+        [RequiresPublishedLayerScope]
         internal Task<ImmutableArray<ProjectedPoint>> ReadAsync(int layerId, int offset, CancellationToken token)
             => Reader.QueryProjectedPointsAsync(layerId, Query with { Limit = PageSize, Offset = offset }, token);
 
@@ -80,6 +81,7 @@ internal static partial class RasterMapRenderingPipeline
         return new PointPageSource(reader, query, style);
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<int> DrawPointPagesAsync(
         RasterLayerDraw draw,
         PointPageSource source,

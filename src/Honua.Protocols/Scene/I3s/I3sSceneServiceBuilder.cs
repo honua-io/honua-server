@@ -10,12 +10,21 @@ namespace Honua.Protocols.Scene.I3s;
 
 internal static class I3sSceneServiceBuilder
 {
-    public static I3sSceneLayerDocument BuildPersistedLayer(SceneDataset scene, I3sSceneResources? resources,
+    public static I3sSceneLayerDocument BuildPersistedLayer(SceneDataset scene, I3sSceneAvailability availability,
         SceneDatasetType datasetType = SceneDatasetType.HostedTiles,
         SceneExtent? fallbackExtent = null)
     {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(availability);
+
+        var resources = availability.Resources;
         var layer = BuildLayer(scene, resources?.Extent ?? fallbackExtent, datasetType,
             advertiseNodePages: resources is not null);
+        if (availability.UnavailableNotice is { } notice)
+        {
+            layer.Description = string.IsNullOrWhiteSpace(scene.Description) ? notice : $"{scene.Description}\n{notice}";
+        }
+
         layer.Fields = resources?.Fields ?? [];
         layer.ObjectIdField = resources is not null ? "OBJECTID" : null;
         layer.AttributeStorageInfo = resources?.Attributes ?? [];

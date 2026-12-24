@@ -96,6 +96,70 @@ public sealed class OpsExternalEventResourceConditionTests
         Findings(Start.AddHours(2), lowStorage, extended).Should().BeEmpty();
     }
 
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_DatabaseStoppedByFullStorage_StaysCriticalUntilStorageIsExtended()
+    {
+        var full = Report("aws.rds", "RDS DB Instance Event", """{"EventCategories":["availability"],"EventID":"RDS-EVENT-0221"}""") with { Resource = Database };
+        var restarted = full with { Detail = """{"EventCategories":["availability"],"EventID":"RDS-EVENT-0006"}""", After = TimeSpan.FromHours(1) };
+        var extended = full with { Detail = """{"EventCategories":["configuration change"],"EventID":"RDS-EVENT-0218"}""", After = TimeSpan.FromHours(2) };
+
+        Findings(Start.AddDays(3), full, restarted)
+            .Should().ContainSingle(f => f.Rule == "rds-storage" && f.Severity == OpsFindingSeverity.Critical);
+        Findings(Start.AddHours(3), full, extended).Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData("RDS-EVENT-0223")]
+    [InlineData("RDS-EVENT-0224")]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_StorageAutoscalingLimit_MapsToStorageWarningAndClosesWhenExtended(string eventId)
+    {
+        var limitReached = Report(
+            "aws.rds",
+            "RDS DB Instance Event",
+            $$"""{"EventCategories":["failure"],"EventID":"{{eventId}}"}""") with
+        {
+            Resource = Database
+        };
+        var extended = limitReached with
+        {
+            Detail = """{"EventCategories":["configuration change"],"EventID":"RDS-EVENT-0218"}""",
+            After = TimeSpan.FromHours(1),
+        };
+
+        Findings(Start.AddMinutes(30), limitReached)
+            .Should().ContainSingle(f => f.Rule == "rds-storage" && f.Severity == OpsFindingSeverity.Warning);
+        Findings(Start.AddHours(2), limitReached, extended).Should().BeEmpty();
+    }
+
+    [UnitTheory]
+    [InlineData(LowStorage)]
+    [InlineData("""{"EventCategories":["availability"],"EventID":"RDS-EVENT-0221"}""")]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_StorageAutoscalingLimitAfterCriticalStorageReport_StaysCriticalUntilStorageIsExtended(string criticalReport)
+    {
+        var critical = Report("aws.rds", "RDS DB Instance Event", criticalReport) with { Resource = Database };
+        var limitReached = critical with
+        {
+            Detail = """{"EventCategories":["failure"],"EventID":"RDS-EVENT-0223"}""",
+            After = TimeSpan.FromHours(1),
+        };
+        var extended = critical with
+        {
+            Detail = """{"EventCategories":["configuration change"],"EventID":"RDS-EVENT-0218"}""",
+            After = TimeSpan.FromHours(2),
+        };
+        var limitReachedAgain = limitReached with { After = TimeSpan.FromHours(3) };
+
+        var open = Findings(Start.AddHours(2), critical, limitReached).Should().ContainSingle().Subject;
+        open.Severity.Should().Be(OpsFindingSeverity.Critical);
+        open.Title.Should().Be(Findings(Start.AddHours(2), critical).Single().Title);
+        open.EvidenceRefs.Should().HaveCount(2);
+        Findings(Start.AddHours(4), critical, limitReached, extended, limitReachedAgain)
+            .Should().ContainSingle().Which.Severity.Should().Be(OpsFindingSeverity.Warning, "the extended storage closed the critical report");
+    }
+
     [UnitTheory]
     [InlineData("aws.batch", "Batch Job State Change", """{"status":"FAILED"}""", 24)]
     [InlineData("aws.ecs", "ECS Task State Change", """{"lastStatus":"STOPPED","containers":[{"exitCode":1}]}""", 24)]

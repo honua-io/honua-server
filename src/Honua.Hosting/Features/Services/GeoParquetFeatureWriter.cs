@@ -15,6 +15,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
@@ -54,10 +55,10 @@ public static partial class GeoParquetFeatureWriter
         => _dimensionPreservingWkbReader ??= new WKBReader(new NtsGeometryServices(PackedCoordinateSequenceFactory.DoubleFactory));
 
     [ThreadStatic]
-    private static WKBWriter? _wkbWriter2D;
+    private static GeometryWkbWriter? _wkbWriter2D;
 
     [ThreadStatic]
-    private static WKBWriter? _wkbWriter3D;
+    private static GeometryWkbWriter? _wkbWriter3D;
 
     public static async Task<(ReadOnlyMemory<byte> response, string contentType)> FormatAsGeoParquetAsync(
         GeoParquetPage page, GeoParquetStreamEncodingOptions options, CancellationToken cancellationToken = default)
@@ -533,8 +534,7 @@ public static partial class GeoParquetFeatureWriter
             var sqlType when sqlType.StartsWith("varchar", StringComparison.OrdinalIgnoreCase) => new StringType(),
             var sqlType when sqlType.StartsWith("char", StringComparison.OrdinalIgnoreCase) => new StringType(),
             var sqlType when sqlType.StartsWith("text", StringComparison.OrdinalIgnoreCase) => new StringType(),
-            var sqlType when sqlType.StartsWith("numeric", StringComparison.OrdinalIgnoreCase) => new DoubleType(),
-            var sqlType when sqlType.StartsWith("decimal", StringComparison.OrdinalIgnoreCase) => new DoubleType(),
+            var sqlType when IsNumericSqlType(sqlType) => MapNumericArrowType(sqlType),
             _ => new StringType()
         };
     }
@@ -551,7 +551,7 @@ public static partial class GeoParquetFeatureWriter
             MetadataV2FieldType.Integer => "INTEGER",
             MetadataV2FieldType.BigInteger => "BIGINT",
             MetadataV2FieldType.Double => "DOUBLE PRECISION",
-            MetadataV2FieldType.Decimal => "NUMERIC",
+            MetadataV2FieldType.Decimal => FormatDecimalSqlType(field),
             MetadataV2FieldType.Float => "REAL",
             MetadataV2FieldType.Boolean => "BOOLEAN",
             MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => "TIMESTAMP WITH TIME ZONE",
@@ -916,8 +916,7 @@ public static partial class GeoParquetFeatureWriter
             "date" => BuildDate32AttributeArray(features, fieldName, logger),
             "time" => BuildTime64AttributeArray(features, fieldName, logger),
             "timestamp" or "timestamptz" or "timestamp with time zone" or "timestamp without time zone" => BuildTimestampAttributeArray(features, fieldName, logger),
-            var resolved when resolved.StartsWith("numeric", StringComparison.OrdinalIgnoreCase) => BuildDoubleAttributeArray(features, fieldName, logger),
-            var resolved when resolved.StartsWith("decimal", StringComparison.OrdinalIgnoreCase) => BuildDoubleAttributeArray(features, fieldName, logger),
+            var resolved when IsNumericSqlType(resolved) => BuildNumericAttributeArray(features, (fieldName, resolved), logger),
             _ => BuildStringAttributeArray(features, fieldName, logger)
         };
     }
@@ -1120,6 +1119,7 @@ public static partial class GeoParquetFeatureWriter
         return field.DataType switch
         {
             DoubleType => BuildDoubleAttributeArray(features, field.Name, logger),
+            Decimal128Type decimalType => BuildDecimal128AttributeArray(features, (field.Name, decimalType), logger),
             FloatType => BuildFloatAttributeArray(features, field.Name, logger),
             Int32Type => BuildInt32AttributeArray(features, field.Name, logger),
             Int64Type => BuildInt64AttributeArray(features, field.Name, logger),
@@ -1222,15 +1222,15 @@ public static partial class GeoParquetFeatureWriter
         };
     }
 
-    private static WKBWriter GetWkbWriter(bool emitZ)
+    private static GeometryWkbWriter GetWkbWriter(bool emitZ)
     {
         if (emitZ)
         {
-            _wkbWriter3D ??= new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true, emitM: false) { Strict = true };
+            _wkbWriter3D ??= new GeometryWkbWriter { WritesZ = true };
             return _wkbWriter3D;
         }
 
-        _wkbWriter2D ??= new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: false, emitM: false) { Strict = true };
+        _wkbWriter2D ??= new GeometryWkbWriter();
         return _wkbWriter2D;
     }
 

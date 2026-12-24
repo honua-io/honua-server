@@ -114,6 +114,7 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            await RequireRecordedSourceAsync(transaction, target with { Schema = schemaName }, cancellationToken).ConfigureAwait(false);
             foreach (var feature in features)
             {
                 if (string.IsNullOrWhiteSpace(feature.SourceFeatureId))
@@ -147,69 +148,6 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
         var targetLabel = string.Concat(schemaName, ".", target.Table);
         Log.FeaturesWritten(_logger, target.CollectionId, targetLabel, written);
         return written;
-    }
-
-    public async Task<string?> GetLastScopeSignatureAsync(
-        OgcApiFeaturesSinkTarget target,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-        var schemaName = CanonicalTargetSchema(target.Schema);
-        AssertSafeIdentifier(target.Table, nameof(target.Table));
-
-        var schema = SqlIdentifier.QuoteIdentifier(schemaName);
-
-        var sql = $"""
-            SELECT scope_signature
-              FROM {schema}.ogc_api_features_import_scopes
-             WHERE table_name = @tableName
-             LIMIT 1;
-            """;
-
-        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.Add(new NpgsqlParameter("@tableName", NpgsqlDbType.Text) { Value = target.Table });
-
-        try
-        {
-            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            return result is string text ? text : null;
-        }
-        catch (PostgresException ex) when (ex.SqlState == "42P01")
-        {
-            // Scope table not provisioned yet (e.g. legacy target); treat as no prior run.
-            return null;
-        }
-    }
-
-    public async Task RecordScopeSignatureAsync(
-        OgcApiFeaturesSinkTarget target,
-        string scopeSignature,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(scopeSignature);
-        var schemaName = CanonicalTargetSchema(target.Schema);
-        AssertSafeIdentifier(target.Table, nameof(target.Table));
-
-        var schema = SqlIdentifier.QuoteIdentifier(schemaName);
-
-        var sql = $"""
-            INSERT INTO {schema}.ogc_api_features_import_scopes (table_name, collection_id, scope_signature, recorded_at)
-            VALUES (@tableName, @collectionId, @scopeSignature, now())
-            ON CONFLICT (table_name) DO UPDATE SET
-                collection_id = EXCLUDED.collection_id,
-                scope_signature = EXCLUDED.scope_signature,
-                recorded_at = EXCLUDED.recorded_at;
-            """;
-
-        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.Add(new NpgsqlParameter("@tableName", NpgsqlDbType.Text) { Value = target.Table });
-        command.Parameters.Add(new NpgsqlParameter("@collectionId", NpgsqlDbType.Text) { Value = target.CollectionId });
-        command.Parameters.Add(new NpgsqlParameter("@scopeSignature", NpgsqlDbType.Text) { Value = scopeSignature });
-
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<OgcApiFeaturesSinkColumn>> GetTargetColumnsAsync(
@@ -299,13 +237,8 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
                 geometry geometry,
                 imported_at timestamptz NOT NULL DEFAULT now()
             );
-            CREATE TABLE IF NOT EXISTS {{schema}}.ogc_api_features_import_scopes (
-                table_name text PRIMARY KEY,
-                collection_id text NOT NULL,
-                scope_signature text NOT NULL,
-                recorded_at timestamptz NOT NULL DEFAULT now()
-            );
             CREATE INDEX IF NOT EXISTS {{geometryIndex}} ON {{schema}}.{{table}} USING GIST (geometry);
+            {{ImportSourceScopes.CreateSql(schemaName)}}
             """;
     }
 

@@ -22,7 +22,12 @@ internal static partial class ServiceSettingsEndpoints
         IMetadataV2GraphStore Store,
         string ServiceName,
         Func<MetadataV2Service, MetadataV2Service> Apply,
-        Func<MetadataV2Service, bool> IsVisible);
+        Func<MetadataV2Service, bool> IsVisible)
+    {
+        public Func<MetadataV2GraphSnapshot, MetadataV2GraphSnapshot, string?>? Validate { get; init; }
+    }
+
+    private sealed class ServiceMutationValidationException(string message) : Exception(message);
 
     // Update every visible protocol entry sharing a service name; unpinned writes retry concurrency conflicts.
     private static async Task<bool> MutateServicesByNameAsync(
@@ -43,6 +48,11 @@ internal static partial class ServiceSettingsEndpoints
                 !string.Equals(expectedMetadataEtag, snapshot.Etag, StringComparison.Ordinal))
             {
                 throw new MetadataV2GraphConcurrencyException("Access policy metadata changed.", expectedMetadataEtag, snapshot.Etag);
+            }
+
+            if (mutation.Validate?.Invoke(snapshot, new MetadataV2GraphSnapshot(updated, snapshot.Etag, snapshot.LoadedAt)) is { } error)
+            {
+                throw new ServiceMutationValidationException(error);
             }
 
             try

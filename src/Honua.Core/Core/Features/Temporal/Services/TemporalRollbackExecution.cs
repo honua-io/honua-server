@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
@@ -76,6 +77,7 @@ public sealed class TemporalRollbackExecution(TemporalRollbackDependencies depen
         var outbox = await _announcer.CreateOutboxScopeAsync(submission, features, cancellationToken).ConfigureAwait(false);
         try
         {
+            using (LayerDefinitionFilterScope.Push(submission.Publication))
             using (FeatureMutationOutboxScope.BeginIfNotNull(outbox))
             {
                 return await _featureWriter

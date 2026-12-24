@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Raster.CogParser;
@@ -51,8 +52,8 @@ public sealed class CogUnsupportedProblemWriterTests
                 RuntimeProfile = runtimeProfile,
             },
         ]);
-        var writer = new CogUnsupportedProblemWriter(new NativeGeoprocessingWorkers(workloads));
-        return WriteAsync(writer, CogSupportMatrix.EvaluateTileMatrixSet("WorldCRS84Quad"));
+        var writer = new CogUnsupportedProblemWriter(new NativeGeoprocessingWorkers(new RuntimeProfileAvailability(workloads)));
+        return WriteAsync(writer, CogSupportMatrix.RenderParametersOnWarpedTile);
     }
 
     private static async Task<JsonDocument> WriteAsync(CogUnsupportedProblemWriter writer, CogSupportEvaluation evaluation)

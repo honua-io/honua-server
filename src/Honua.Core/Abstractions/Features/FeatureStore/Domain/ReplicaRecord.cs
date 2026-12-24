@@ -30,4 +30,7 @@ public readonly record struct ReplicaRecord
 
     // Storage layer of each entry in LayerIds, so a public index later reassigned to another layer is detected.
     public int[]? StorageLayerIds { get; init; }
+
+    // Generation that an in-progress full resync or initial download must pass before compaction restarts or own edits are omitted.
+    public long? ResyncTargetGeneration { get; init; }
 }

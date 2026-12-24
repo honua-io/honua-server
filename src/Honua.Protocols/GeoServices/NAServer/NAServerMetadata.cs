@@ -2,8 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Honua.Routing.Features.Routing.Domain;
@@ -202,7 +200,7 @@ internal static class NAServerMetadata
                     : "esriNAOutputLineNone";
                 break;
             case "LocationAllocation":
-                document["problemType"] = "esriNAMinimizeImpedance";
+                document["problemType"] = "esriMFPMinimizeImpedance";
                 document["travelDirection"] = "esriNATravelDirectionFromFacility";
                 document["defaultCutoff"] = null;
                 document["outputLineType"] = "esriNAOutputLineStraight";
@@ -310,7 +308,7 @@ internal static class NAServerMetadata
                     ["paramName"] = "defaultTravelMode",
                     ["dataType"] = "GPString",
                     ["value"] = capabilities.SupportedTravelModes.Count > 0
-                        ? TravelModeId(capabilities.SupportedTravelModes[0])
+                        ? AdvertisedTravelMode.CreateId(capabilities.SupportedTravelModes[0])
                         : "",
                 }),
             ["messages"] = new JsonArray(),
@@ -392,7 +390,7 @@ internal static class NAServerMetadata
     private static JsonObject BuildTravelMode(string name, NetworkDataset dataset, string? itemId = null)
         => new()
         {
-            [itemId is null ? "id" : "itemId"] = itemId ?? TravelModeId(name),
+            [itemId is null ? "id" : "itemId"] = itemId ?? AdvertisedTravelMode.CreateId(name),
             // The solve adapter reads this name back from the travel-mode object and
             // validates it against the provider's profile names. Preserve that token
             // so clients can submit the advertised mode without translating it.
@@ -409,20 +407,6 @@ internal static class NAServerMetadata
             ["simplificationTolerance"] = 10,
             ["simplificationToleranceUnits"] = "esriMeters",
         };
-
-    // The profile id is a stable 16-character value because clients persist it in saved layers.
-    internal static string TravelModeId(string name)
-    {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes("honua-travel-mode:" + name.ToLowerInvariant()));
-        const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-        var id = new char[16];
-        for (var i = 0; i < id.Length; i++)
-        {
-            id[i] = alphabet[hash[i] % alphabet.Length];
-        }
-
-        return new string(id);
-    }
 
     private static string TravelModeType(string name)
     {

@@ -56,6 +56,12 @@ public readonly record struct FeatureEditBatch
     [JsonIgnore]
     public ImmutableArray<OwnerEditGuard> OwnerGuards { get; init; }
 
+    [JsonIgnore]
+    internal ImmutableArray<ExpectedAbsence> ExpectedAbsences { get; init; }
+
+    [JsonIgnore]
+    internal bool ExpectsAbsence => !ExpectedAbsences.IsDefaultOrEmpty;
+
     // Authenticated owner identity used to enforce durable edit sessions on versioned writes.
     [JsonIgnore]
     public string? CallerOwner { get; init; }
@@ -68,6 +74,7 @@ public readonly record struct FeatureEditBatch
         Deletes = ImmutableArray<long>.Empty;
         Preconditions = ImmutableArray<FeatureEditPrecondition>.Empty;
         OwnerGuards = ImmutableArray<OwnerEditGuard>.Empty;
+        ExpectedAbsences = ImmutableArray<ExpectedAbsence>.Empty;
     }
 
     public static FeatureEditBatch Create(

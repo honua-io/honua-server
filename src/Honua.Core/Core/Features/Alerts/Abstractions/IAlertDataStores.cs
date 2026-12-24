@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.Alerts.Domain;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.Alerts.Abstractions;
@@ -16,6 +17,7 @@ public interface IAlertChangeReader
 }
 
 // A missing image means it is hidden or was not stored, and callers must not substitute the live row.
+[RequiresPublishedLayerScope]
 public interface IAlertCommittedSnapshotSource
 {
     Task<Feature?> LoadProjectedSnapshotAsync(
@@ -139,6 +141,12 @@ public interface IAlertDispatchStore
         DateTimeOffset now,
         int batchLimit,
         CancellationToken cancellationToken = default);
+
+    Task<int> RedriveUnpausedDeadLettersAsync(
+        DateTimeOffset now,
+        int batchLimit,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Paused-channel-safe dead-letter redrive is not supported by this store.");
 
     Task SetChannelPausedAsync(
         AlertChannelType channel,

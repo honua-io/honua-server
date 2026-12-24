@@ -18,6 +18,7 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
@@ -128,7 +129,7 @@ internal static partial class AttachmentEndpoints
         var resource = await TryValidateLayerAccessAsync(context);
         if (resource == null)
             return;
-
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resource.Value.Publication);
         var layerId = resource.Value.StorageLayerId;
         var cancellationToken = context.RequestAborted;
 
@@ -219,22 +220,10 @@ internal static partial class AttachmentEndpoints
         if (!string.IsNullOrWhiteSpace(definitionExpression))
         {
             var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-            var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, definitionExpression);
-            if (!parseResult.IsSuccess)
-            {
-                await RouteValidationHelpers.WriteValidationErrorAsync(
-                    context,
-                    "definitionExpression is not a valid WHERE clause for this layer.");
-                return;
-            }
-
             // The caller's view of the layer: a masked field reads as an undeclared one, and a refused layer is refused.
             var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(
                 context, resource.Value.Resource, cancellationToken).ConfigureAwait(false);
-            var translationResult = filterService.Translate(
-                parseResult.Expression,
-                callerResource.WithoutHiddenSchemaFields());
-            if (!translationResult.IsSuccess)
+            if (!GeoServicesWhereClause.Translate(filterService, callerResource, definitionExpression).IsSuccess)
             {
                 await RouteValidationHelpers.WriteValidationErrorAsync(
                     context,
@@ -287,11 +276,12 @@ internal static partial class AttachmentEndpoints
             context,
             cancellationToken,
             visibleByPublic,
-            resource.Value.PublicLayerId);
+            resource.Value.Publication.LayerIndex);
 
         await result.ExecuteAsync(context);
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<long[]> FilterVisibleAttachmentParentsAsync(
         IFeatureReader reader,
         int layerId,
@@ -343,7 +333,7 @@ internal static partial class AttachmentEndpoints
         var resource = await TryValidateLayerAccessAsync(context, AccessScope.Write, AuthorizationOperation.Insert);
         if (resource == null)
             return;
-
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resource.Value.Publication);
         var layerId = resource.Value.StorageLayerId;
         var form = await TryReadAttachmentFormAsync(context);
         // codeql[cs/user-controlled-bypass]: a missing form fails closed (the reader
@@ -451,7 +441,7 @@ internal static partial class AttachmentEndpoints
         var resource = await TryValidateLayerAccessAsync(context, AccessScope.Write, AuthorizationOperation.Update);
         if (resource == null)
             return;
-
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resource.Value.Publication);
         var layerId = resource.Value.StorageLayerId;
         var form = await TryReadAttachmentFormAsync(context);
         // codeql[cs/user-controlled-bypass]: a missing form fails closed (the reader
@@ -562,7 +552,7 @@ internal static partial class AttachmentEndpoints
         var resource = await TryValidateLayerAccessAsync(context, AccessScope.Write, AuthorizationOperation.Delete);
         if (resource == null)
             return;
-
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resource.Value.Publication);
         var layerId = resource.Value.StorageLayerId;
         var routeFeatureId = TryGetRouteLongValue(context, "featureId", out var routeFeatureIdError);
         if (routeFeatureIdError != null)
@@ -686,7 +676,7 @@ internal static partial class AttachmentEndpoints
         var resource = await TryValidateLayerAccessAsync(context);
         if (resource == null)
             return;
-
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resource.Value.Publication);
         var requestedFormat = context.Request.Query.TryGetValue("f", out var formatValue)
             ? formatValue.ToString()
             : null;
@@ -746,7 +736,7 @@ internal static partial class AttachmentEndpoints
         var resource = await TryValidateLayerAccessAsync(context);
         if (resource == null)
             return;
-
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(resource.Value.Publication);
         var layerId = resource.Value.StorageLayerId;
 
         if (!context.Request.RouteValues.TryGetValue("featureId", out var featureIdObj) ||
@@ -792,6 +782,7 @@ internal static partial class AttachmentEndpoints
         await result.ExecuteAsync(context);
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<Feature?> RequireAttachmentFeatureAsync(
         HttpContext context,
         IFeatureReader featureReader,
@@ -878,8 +869,9 @@ internal static partial class AttachmentEndpoints
         MetadataV2Object Resource,
         int StorageLayerId,
         IFeatureReader Reader,
-        int PublicLayerId);
+        MetadataV2Layer Publication);
 
+    [RequiresPublishedLayerScope]
     private static async Task<bool> AuthorizeAttachmentOwnerEditAsync(
         HttpContext context,
         IFeatureReader featureReader,
@@ -1080,7 +1072,7 @@ internal static partial class AttachmentEndpoints
                 .ResolveReaderAsync(snapshot, service, resource, publication, storageLayerId.Value,
                     FeatureProviderReadOperation.Query, context.RequestAborted).ConfigureAwait(false);
 
-        return new AttachmentAccessContext(service, resource, storageLayerId.Value, reader, layerId);
+        return new AttachmentAccessContext(service, resource, storageLayerId.Value, reader, publication);
     }
 
     private static bool TryParseObjectIds(

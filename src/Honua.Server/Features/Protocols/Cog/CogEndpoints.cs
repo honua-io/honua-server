@@ -285,12 +285,6 @@ internal static class CogEndpoints
                 registration.ObjectKey,
                 cancellationToken);
 
-            // Warn about non-web-mercator CRS
-            if (metadata.Srid != 3857)
-            {
-                CogLog.NonWebMercatorCrs(logger, id, metadata.Srid);
-            }
-
             // Warn about unsupported compression
             if (!TileDecompressor.IsSupported(metadata.Compression))
             {

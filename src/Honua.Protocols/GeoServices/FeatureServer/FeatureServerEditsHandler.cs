@@ -121,7 +121,7 @@ internal sealed partial class FeatureServerEditsHandler(
         //
         // The bias is deliberate: retaining a reservation costs one spurious 409 until the window
         // expires, releasing one wrongly costs duplicate rows.
-        var writeOutcome = new EditWriteOutcome();
+        var writeOutcome = idempotencyOverride?.WriteOutcome ?? new EditWriteOutcome();
 
         try
         {
@@ -511,7 +511,7 @@ internal sealed partial class FeatureServerEditsHandler(
         }
         // Intentional catch-all request-handling boundary: logs and returns a GeoServices-format
         // 500 rather than letting an unmapped provider/store exception crash the request.
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not ExpectedAbsenceException)
         {
             FeatureServerLog.ApplyEditsFailed(_logger, serviceId, layerId, ex.Message, ex);
             scope.RecordException(ex);
@@ -609,6 +609,7 @@ internal sealed partial class FeatureServerEditsHandler(
     // write is guarded on that same row so a concurrent edit cannot turn an approved delete invalid.
     // A named-version delete is judged on the row resolved in that version; version writes carry no
     // row-state guard, as for updates.
+    [RequiresPublishedLayerScope]
     private async Task<(string? Violation, FeatureEditPrecondition? Guard)> CheckDeleteRulesAsync(
         MetadataV2Object resource,
         DeleteRuleTarget target,
@@ -648,6 +649,7 @@ internal sealed partial class FeatureServerEditsHandler(
             : null);
     }
 
+    [RequiresPublishedLayerScope]
     internal async Task<EditOperationContext> ProcessEditOperationsAsync(
         ApplyEditsRequest request, EditTarget target, CancellationToken cancellationToken)
     {
@@ -753,6 +755,7 @@ internal sealed partial class FeatureServerEditsHandler(
         }
     }
 
+    [RequiresPublishedLayerScope]
     internal async Task ProcessUpdateOperationsAsync(
         ApplyEditsRequest request,
         EditOperationContext context,
@@ -933,6 +936,7 @@ internal sealed partial class FeatureServerEditsHandler(
         }
     }
 
+    [RequiresPublishedLayerScope]
     internal async Task ProcessDeleteOperationsAsync(
         ApplyEditsRequest request, EditTarget target, EditOperationContext context, CancellationToken cancellationToken)
     {
@@ -1094,6 +1098,7 @@ internal sealed partial class FeatureServerEditsHandler(
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<FeatureEditResult> ExecuteEdits(
         int layerId,
         MetadataV2Object resource,
@@ -1169,7 +1174,7 @@ internal sealed partial class FeatureServerEditsHandler(
             };
         }
 
-        editBatch = WithDeleteRuleGuards(editBatch, context.DeleteRulePreconditions);
+        editBatch = WithDeleteRuleGuards(editBatch, context.DeleteRulePreconditions) with { ExpectedAbsences = request.ExpectedAbsences };
 
         var httpContext = _httpContextAccessor.HttpContext
             ?? throw new InvalidOperationException("HttpContext is required for FeatureServer edit dispatch.");
@@ -1225,8 +1230,10 @@ internal sealed partial class FeatureServerEditsHandler(
                 ? await _featureWriter.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false)
                 : await writerTransaction.ApplyEditsAsync(layerId, editBatch, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (editBatch.RollbackOnFailure && cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (
+            (editBatch.RollbackOnFailure || editBatch.ExpectsAbsence) && cancellationToken.IsCancellationRequested)
         {
+            // A batch that expects an absence is one transaction whatever rollbackOnFailure says.
             // rollbackOnFailure is the canonical all-or-nothing provider contract. The caller
             // cancelled before a result was returned, and transactional providers either never
             // reached COMMIT or roll the open transaction back during unwind. Commit-time failures
@@ -1243,7 +1250,7 @@ internal sealed partial class FeatureServerEditsHandler(
             writeOutcome.MayHaveCommitted = false;
             throw;
         }
-        catch (VersionLockedException)
+        catch (Exception ex) when (ex is VersionLockedException or ExpectedAbsenceException)
         {
             writeOutcome.MayHaveCommitted = false;
             throw;
@@ -1640,12 +1647,6 @@ internal sealed partial class FeatureServerEditsHandler(
         }
     }
 
-    // A mutable holder, not a return value, records that rows may already be committed when rollbackOnFailure=false throws, and that signal decides whether the idempotency reservation is released.
-    private sealed class EditWriteOutcome
-    {
-        public bool MayHaveCommitted { get; set; }
-    }
-
     internal sealed class EditOperationContext
     {
         public bool RequiresOwnerGuards { get; init; }
@@ -1729,6 +1730,7 @@ internal sealed partial class FeatureServerEditsHandler(
         return conflict is null ? null : FeatureEditLockEnforcement.Describe(conflict);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<long, Feature>> ResolveFeaturesByGeoServicesObjectIdsAsync(
         MetadataV2Object resource,
         int storageLayerId,
@@ -1801,6 +1803,7 @@ internal sealed partial class FeatureServerEditsHandler(
     private readonly record struct StorageKeyLookup(int StorageLayerId, long?[] SlotObjectIds, VersionContext? VersionContext);
 
     // The read is RLS-enforced, so a key missing from the result is absent or hidden from the caller.
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<long, Feature>> ResolveFeaturesByStorageKeysAsync(
         StorageKeyLookup lookup, CancellationToken cancellationToken)
     {
@@ -1907,6 +1910,14 @@ internal sealed partial class FeatureServerEditsHandler(
         bool useGlobalIds = false,
         TimeProvider? timeProvider = null)
     {
+        // Whether the caller may edit the row is answered before anything about its values.
+        var storedOwner = existingFeature is { } existing ? SnapshotFor(ownerSnapshots, existing.Id) : null;
+        var ownerDecision = OwnerEditPolicyFieldAccess.Decide(resource.OwnerEditPolicy, editEvent, principal, storedOwner);
+        if (!ownerDecision.IsAllowed)
+        {
+            throw new EditNotPermittedException(SanitizeEditErrorMessage(ownerDecision.Reason!, "Edit not permitted."));
+        }
+
         byte[]? geometry = existingFeature?.Geometry;
         if (feature.ClearGeometry)
         {
@@ -1993,17 +2004,6 @@ internal sealed partial class FeatureServerEditsHandler(
                 attributesToValidate,
                 useGlobalIds ? ClientGlobalIdHandling.Preserve : ClientGlobalIdHandling.Omit);
 
-        var attributesResult = _mutationValidator.ValidateAttributes(
-            resource,
-            attributesToValidate,
-            ValidationExtensions.AttributeValidationMode.GeoServices,
-            isUpdate: existingFeature is not null);
-        if (!attributesResult.IsValid)
-        {
-            throw new ArgumentException(
-                SanitizeEditErrorMessage(attributesResult.ErrorMessage, "Invalid attributes."));
-        }
-
         var attributes = existingFeature is not null && !feature.ReplaceAttributes
             ? existingFeature.Value.Attributes.ToBuilder()
             : ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -2016,6 +2016,26 @@ internal sealed partial class FeatureServerEditsHandler(
                 attributes[field.Name] = currentAttributes[field.Name];
             }
         }
+
+        // A masked subtype field still decides the domains, judged after the owner check.
+        var carriedOver = existingFeature is { } stored && !feature.ReplaceAttributes
+            ? FeatureEditGate.ValidationSnapshot(stored).Attributes
+            : attributes.ToImmutable();
+        var attributesResult = existingFeature is null
+            ? _mutationValidator.ValidateAttributes(
+                resource,
+                attributesToValidate,
+                ValidationExtensions.AttributeValidationMode.GeoServices)
+            : _mutationValidator.ValidateUpdate(
+                resource,
+                new AttributeUpdate(attributesToValidate, attributes.ToImmutable()),
+                ValidationExtensions.AttributeValidationMode.GeoServices);
+        if (!attributesResult.IsValid)
+        {
+            throw new ArgumentException(
+                SanitizeEditErrorMessage(attributesResult.ErrorMessage, "Invalid attributes."));
+        }
+
         foreach (var (key, value) in attributesResult.Value!)
         {
             attributes[key] = value;
@@ -2062,25 +2082,10 @@ internal sealed partial class FeatureServerEditsHandler(
             }
         }
 
-        // Owner-based edit policy: authorize update against the batch's
-        // unmasked owner read and stamp the owner on insert. That read is not copied into
-        // attributes. When the owner was masked, the writer keeps the stored value via
-        // PreserveOmittedMaskedAttributes, so the response still omits it.
+        // The unmasked owner read is not copied into attributes. When the owner was masked, the
+        // writer keeps the stored value via PreserveOmittedMaskedAttributes, so the response still omits it.
         if (resource.OwnerEditPolicy is { Enabled: true } ownerPolicy)
         {
-            var updateSnapshot = editEvent == AttributeRuleEditEvent.Insert || existingFeature is not { } existing
-                ? null
-                : SnapshotFor(ownerSnapshots, existing.Id);
-            var ownerDecision = OwnerEditPolicyFieldAccess.Decide(
-                ownerPolicy,
-                editEvent,
-                principal,
-                updateSnapshot);
-            if (!ownerDecision.IsAllowed)
-            {
-                throw new EditNotPermittedException(SanitizeEditErrorMessage(ownerDecision.Reason!, "Edit not permitted."));
-            }
-
             if (editEvent == AttributeRuleEditEvent.Insert &&
                 OwnerEditPolicyEvaluator.ShouldStampOwnerOnInsert(ownerPolicy))
             {
@@ -2094,7 +2099,7 @@ internal sealed partial class FeatureServerEditsHandler(
                         ownerFieldPresent: ownerAttribute.Key is not null,
                         replacesAllAttributes: feature.ReplaceAttributes,
                         submittedOwner: ownerAttribute.Value,
-                        storedOwner: updateSnapshot?.Owner))
+                        storedOwner: storedOwner?.Owner))
                 {
                     // Reject reassignment without turning a full replacement into a partial update
                     // or copying the unmasked owner snapshot into the response attribute bag.
@@ -2128,7 +2133,7 @@ internal sealed partial class FeatureServerEditsHandler(
         var rowRejections = dimensionRejections
             .Concat(FeatureEditGate.ValidateVertexDimensions(rowBatch))
             .Concat(FeatureEditGate.ValidateContingentValues(resource, rowBatch))
-            .Concat(FeatureEditGate.ValidateSubtypeDomains(resource, rowBatch))
+            .Concat(ValidateStoredSubtypeDomains(resource, rowBatch, carriedOver))
             .ToList();
         if (rowRejections.Count > 0)
         {
@@ -2147,6 +2152,23 @@ internal sealed partial class FeatureServerEditsHandler(
         }
 
         return edited;
+    }
+
+    private static IEnumerable<FeatureEditHookRejection> ValidateStoredSubtypeDomains(
+        MetadataV2Object resource,
+        FeatureEditBatch rowBatch,
+        ImmutableDictionary<string, object?> carriedOver)
+    {
+        var visibleRejections = FeatureEditGate.ValidateSubtypeDomains(resource, rowBatch);
+        if (visibleRejections.Count > 0)
+        {
+            return visibleRejections;
+        }
+
+        var storedRows = rowBatch.Updates.ToDictionary(row => row.Id, row => Feature.Create(row.Id, null, carriedOver));
+        return FeatureEditGate
+            .ValidateSubtypeDomains(resource, rowBatch, row => FeatureEditGate.EffectiveAttributes(row, storedRows))
+            .Select(rejection => rejection with { Message = FeatureEditGate.UnreadableDomainMessage });
     }
 
     internal static Feature MarkPartialGeoServicesUpdate(Feature edited, bool isPartialUpdate)
@@ -2227,6 +2249,7 @@ internal sealed partial class FeatureServerEditsHandler(
         return batch with { Preconditions = [.. existing, .. added] };
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<FeatureEditPrecondition?> TryCreateGuardedUpdatePreconditionAsync(
         IFeatureReader reader,
         int storageLayerId,
@@ -2247,6 +2270,7 @@ internal sealed partial class FeatureServerEditsHandler(
         => resource.AttributeRules.Count > 0 || resource.ContingentValueGroups.Count > 0;
 
     // A null owner load means this caller does not need the stored owner, so inserts and administrators skip the query.
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<long, OwnerFieldSnapshot>?> ReadOwnerSnapshotsAsync(
         MetadataV2Object resource,
         int storageLayerId,

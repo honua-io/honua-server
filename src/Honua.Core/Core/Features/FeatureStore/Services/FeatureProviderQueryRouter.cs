@@ -52,16 +52,27 @@ public sealed partial class FeatureProviderQueryRouter
         return CreateReader(providerBinding);
     }
 
-    private static IFeatureReader CreateReader(FeatureProviderBinding providerBinding)
-        => providerBinding.Provider is IBindableFeatureDataProvider bindable
-            ? bindable.CreateReaderForBinding(providerBinding)
-            : providerBinding.Provider.Reader;
+    public static IFeatureReader CreateReader(FeatureProviderBinding binding)
+    {
+        ArgumentNullException.ThrowIfNull(binding);
+        return binding.Provider is IBindableFeatureDataProvider bindable
+            ? bindable.CreateReaderForBinding(binding)
+            : binding.Provider.Reader;
+    }
 
     // Null when the layer lives in the server's own features table, which the default provider's store reads directly.
     public async Task<IFeatureReader?> ResolveSourceReaderAsync(
         MetadataV2ServiceLayerTriple layer,
         FeatureProviderReadOperation operation,
         CancellationToken cancellationToken = default)
+        => await ResolveSourceBindingAsync(layer, operation, cancellationToken).ConfigureAwait(false) is { } binding
+            ? CreateReader(binding)
+            : null;
+
+    private async Task<FeatureProviderBinding?> ResolveSourceBindingAsync(
+        MetadataV2ServiceLayerTriple layer,
+        FeatureProviderReadOperation operation,
+        CancellationToken cancellationToken)
     {
         var snapshot = layer.Snapshot
             ?? throw new ArgumentException("The layer must carry the snapshot it was resolved from.", nameof(layer));
@@ -73,21 +84,22 @@ public sealed partial class FeatureProviderQueryRouter
 
         var storageLayerId = layer.StorageLayerId
             ?? throw new ArgumentException("The layer has no storage layer id.", nameof(layer));
-        return await ResolveReaderAsync(
+        return await ResolveBindingAsync(
             snapshot, layer.Service, layer.Resource, layer.Publication, storageLayerId, operation, cancellationToken).ConfigureAwait(false);
     }
 
-    // For reads that carry only a storage layer id: the reader of the layer published over it, or null when that
-    // layer lives in the server's own features table or is not published.
-    public Task<IFeatureReader?> ResolveSourceReaderAsync(
+    // For reads that carry only a storage layer id: a reader of its table that names no layer, or null when the
+    // table is the server's own features table or is not published.
+    public async Task<IFeatureReader?> ResolveSourceReaderAsync(
         MetadataV2GraphSnapshot snapshot,
         int storageLayerId,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         return FindPublishedLayer(snapshot, storageLayerId) is { } layer
-            ? ResolveSourceReaderAsync(layer, FeatureProviderReadOperation.Query, cancellationToken)
-            : Task.FromResult<IFeatureReader?>(null);
+            && await ResolveSourceBindingAsync(layer, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false) is { } binding
+            ? CreateReader(binding with { NamedLayer = null })
+            : null;
     }
 
     private static MetadataV2ServiceLayerTriple? FindPublishedLayer(MetadataV2GraphSnapshot snapshot, int storageLayerId)

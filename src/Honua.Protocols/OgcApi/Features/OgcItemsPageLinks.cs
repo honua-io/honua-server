@@ -13,22 +13,30 @@ internal readonly struct OgcItemsPageLinks(IQueryCollection query, string basePa
 {
     public void AppendTo(ImmutableArray<Link>.Builder links, int limit, (int? Previous, int? Next) offsets)
     {
-        var parameters = QueryString.Create(PageParameters(query, limit));
-        var format = GetFormatParameter(outputFormat);
-        var path = basePath;
-
-        string PageUrl(int offset) => string.Create(CultureInfo.InvariantCulture,
-            $"{path}{parameters.Value}&offset={offset}{(format is null ? "" : "&f=")}{format}");
-
+        var pagePath = PagePath(limit);
         if (offsets.Previous is int previous)
         {
-            links.Add(Link.Create(PageUrl(previous), RelationTypes.Prev, outputFormat, "Previous page"));
+            links.Add(Link.Create(PageUrl(pagePath, "offset", previous), RelationTypes.Prev, outputFormat, "Previous page"));
         }
 
         if (offsets.Next is int next)
         {
-            links.Add(Link.Create(PageUrl(next), RelationTypes.Next, outputFormat, "Next page"));
+            links.Add(Link.Create(PageUrl(pagePath, "offset", next), RelationTypes.Next, outputFormat, "Next page"));
         }
+    }
+
+    public void AppendCursor(ImmutableArray<Link>.Builder links, int limit, long cursor)
+        => links.Add(Link.Create(
+            PageUrl(PagePath(limit), OgcFeaturesQueryHandler.CursorQueryParameter, cursor),
+            RelationTypes.Next, outputFormat, "Next page"));
+
+    private string PagePath(int limit) => basePath + QueryString.Create(PageParameters(query, limit)).Value;
+
+    private string PageUrl(string pagePath, string position, long value)
+    {
+        var format = GetFormatParameter(outputFormat);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{pagePath}&{position}={value}{(format is null ? "" : "&f=")}{format}");
     }
 
     private static IEnumerable<KeyValuePair<string, StringValues>> PageParameters(IQueryCollection parameters, int limit)
@@ -36,6 +44,7 @@ internal readonly struct OgcItemsPageLinks(IQueryCollection query, string basePa
         foreach (var pair in parameters)
         {
             if (!pair.Key.Equals("offset", StringComparison.OrdinalIgnoreCase) &&
+                !pair.Key.Equals(OgcFeaturesQueryHandler.CursorQueryParameter, StringComparison.OrdinalIgnoreCase) &&
                 !pair.Key.Equals("limit", StringComparison.OrdinalIgnoreCase) &&
                 !pair.Key.Equals("f", StringComparison.OrdinalIgnoreCase) &&
                 !string.IsNullOrWhiteSpace(pair.Value))

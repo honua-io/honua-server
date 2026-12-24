@@ -384,6 +384,7 @@ public sealed class RasterPointReadAheadTests
         {
             Reader = reader,
             LayerId = Layer,
+            Publication = null,
             Canvas = canvas,
             RenderLease = lease,
             GeometryType = MetadataV2GeometryType.Point,

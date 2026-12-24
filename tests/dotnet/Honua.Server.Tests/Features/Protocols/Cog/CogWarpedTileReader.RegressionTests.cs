@@ -8,6 +8,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Warp;
 using Honua.Core.Features.Rasters.Warp;
 using Honua.Core.Features.Tiles;
 using Honua.Server.Features.Protocols.Cog;
@@ -28,7 +29,7 @@ public sealed partial class CogWarpedTileReaderTests
         var tile = Enumerable.Repeat((byte)180, 256 * 256).ToArray();
         var registration = NewGeographicRegistration(tile);
         var rangeReader = new InMemoryRangeReader(tile);
-        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 });
         var resolver = NewWarpedResolver(rangeReader, cache, new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions { MaxOutputCells = 64 }));
         SeedMetadataCache(cache, registration);
 
@@ -50,7 +51,7 @@ public sealed partial class CogWarpedTileReaderTests
         var tile = Enumerable.Repeat((byte)180, 256 * 256).ToArray();
         var registration = NewGeographicRegistration(tile);
         var rangeReader = new InMemoryRangeReader(tile);
-        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
+        using var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 });
         var resolver = NewWarpedResolver(rangeReader, cache, admissionPolicy: null);
         SeedMetadataCache(cache, registration);
 
@@ -95,7 +96,7 @@ public sealed partial class CogWarpedTileReaderTests
             BufferPixels = 2,
         };
 
-        var block = await NewReader(combined).ReadTileAsync(registration, windowReq, CancellationToken.None);
+        var block = await ReadBlockAsync(NewReader(combined), registration, windowReq);
 
         block.Should().NotBeNull();
         block!.Width.Should().Be(260);
@@ -123,11 +124,39 @@ public sealed partial class CogWarpedTileReaderTests
                 OverviewLevels = [new CogOverviewLevel(0, 300, 256, 0, [0, tile0.Length], [tile0.Length, tile1.Length])],
             },
         };
-        var block = await NewReader(combined).ReadTileAsync(registration, NewTileRequest(0, RasterResampling.Nearest), CancellationToken.None);
+        var block = await ReadBlockAsync(NewReader(combined), registration, NewTileRequest(0, RasterResampling.Nearest));
 
         block.Should().NotBeNull();
         block!.Mask[200].Should().Be(0);
         block.Mask[50].Should().Be(255);
+    }
+
+    [UnitTheory]
+    [InlineData("-9999.9", -9999.9f)]
+    [InlineData("-inf", float.NegativeInfinity)]
+    public async Task ReadTileAsync_Float32NoDataPixels_AreMasked(string noDataTag, float sample)
+    {
+        var tile = new byte[256 * 256 * 4];
+        for (var i = 0; i < 256 * 256; i++)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(tile.AsSpan(i * 4, 4), sample);
+        }
+
+        var baseReg = NewGeographicRegistration(tile);
+        var registration = baseReg with
+        {
+            Metadata = baseReg.Metadata! with
+            {
+                PixelType = "float32",
+                BitsPerSample = 32,
+                NoData = noDataTag,
+                OverviewLevels = [new CogOverviewLevel(0, 256, 256, 0, [0], [tile.Length])],
+            },
+        };
+
+        var block = await ReadBlockAsync(NewReader(tile), registration, NewTileRequest(0, RasterResampling.Nearest));
+
+        block!.Mask.Should().OnlyContain(static alpha => alpha == 0);
     }
 
     [UnitTest]
@@ -152,7 +181,7 @@ public sealed partial class CogWarpedTileReaderTests
             },
         };
 
-        var block = await NewReader(tile).ReadTileAsync(registration, NewTileRequest(0, RasterResampling.Nearest), CancellationToken.None);
+        var block = await ReadBlockAsync(NewReader(tile), registration, NewTileRequest(0, RasterResampling.Nearest));
 
         block.Should().NotBeNull();
         block!.Bands.Should().HaveCount(3);
@@ -163,7 +192,7 @@ public sealed partial class CogWarpedTileReaderTests
     }
 
     [UnitTest]
-    public void EncodeBlockPng_WhiteIsZeroGrayscale_InvertsWithoutMutatingBlock()
+    public void Encode_WhiteIsZeroGrayscale_InvertsWithoutMutatingBlock()
     {
         var block = new RasterBlock
         {
@@ -176,9 +205,8 @@ public sealed partial class CogWarpedTileReaderTests
         };
         var metadata = NewGeographicRegistration([]).Metadata! with { PhotometricInterpretation = 0 };
 
-        var png = CogWarpedTileReader.EncodeBlockPng(block, metadata);
+        var png = EncodePng(block, metadata);
 
-        png.Should().NotBeNull();
         using var bitmap = SKBitmap.Decode(png);
         bitmap.GetPixel(0, 0).Red.Should().Be(255);
         bitmap.GetPixel(1, 0).Red.Should().Be(0);
@@ -206,7 +234,7 @@ public sealed partial class CogWarpedTileReaderTests
             },
         };
 
-        var block = await NewReader(tile).ReadTileAsync(registration, NewTileRequest(0, RasterResampling.Nearest), CancellationToken.None);
+        var block = await ReadBlockAsync(NewReader(tile), registration, NewTileRequest(0, RasterResampling.Nearest));
 
         block.Should().NotBeNull();
         block!.SourceSampleType.Should().Be(RasterSampleType.Signed16);
@@ -242,7 +270,7 @@ public sealed partial class CogWarpedTileReaderTests
             BufferPixels = 1,
         };
 
-        var block = await NewReader(combined).ReadTileAsync(registration, windowReq, CancellationToken.None);
+        var block = await ReadBlockAsync(NewReader(combined), registration, windowReq);
 
         block.Should().NotBeNull();
         var rightBufferIndex = (10 * 258) + 257;
@@ -264,7 +292,7 @@ public sealed partial class CogWarpedTileReaderTests
             },
         };
 
-        var block = await NewReader(abbreviated).ReadTileAsync(registration, NewTileRequest(0, RasterResampling.Nearest), CancellationToken.None);
+        var block = await ReadBlockAsync(NewReader(abbreviated), registration, NewTileRequest(0, RasterResampling.Nearest));
 
         block.Should().BeNull();
     }
@@ -285,22 +313,22 @@ public sealed partial class CogWarpedTileReaderTests
         };
         var request = NewTileRequest(0, RasterResampling.Nearest) with { BandIndexes = [3, 4, 1] };
 
-        var act = () => NewReader(tile).ReadTileAsync(registration, request, CancellationToken.None).AsTask();
+        var act = () => ReadBlockAsync(NewReader(tile), registration, request);
 
         await act.Should().ThrowAsync<ArgumentException>().WithMessage("*band index 4*");
     }
 
     private static CogWarpedTileReader NewReader(byte[] data)
     {
-        var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 16 });
+        var cache = new MemoryCache(new MemoryCacheOptions { SizeLimit = 64 });
         var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
-        return new CogWarpedTileReader([new InMemoryRangeReader(data)], registry, new CogControlGridTransformer(null, cache));
+        return new CogWarpedTileReader([new InMemoryRangeReader(data)], registry, new CogControlGridTransformer(null, cache), Options.Create(new RasterDynamicTilingOptions()));
     }
 
     private static CogTileResolver NewWarpedResolver(ICloudRangeReader rangeReader, IMemoryCache cache, IRasterAdmissionPolicy? admissionPolicy)
     {
         var registry = new TileMatrixSetRegistry(Options.Create(new TileMatrixSetDefinitionOptions()));
-        var warpedReader = new CogWarpedTileReader([rangeReader], registry, new CogControlGridTransformer(null, cache));
+        var warpedReader = new CogWarpedTileReader([rangeReader], registry, new CogControlGridTransformer(null, cache), Options.Create(new RasterDynamicTilingOptions()));
         return new CogTileResolver(new CogTileResolverDependencies
         {
             RangeReaders = [rangeReader],
@@ -310,6 +338,7 @@ public sealed partial class CogWarpedTileReaderTests
             Logger = NullLogger<CogTileResolver>.Instance,
             AdmissionPolicy = admissionPolicy,
             WarpedReader = warpedReader,
+            TileMatrixSets = registry,
         });
     }
 
@@ -326,4 +355,15 @@ public sealed partial class CogWarpedTileReaderTests
         TileSize = 256,
         Resampling = resampling,
     };
+
+    private static async Task<RasterBlock?> ReadBlockAsync(CogWarpedTileReader reader, CogRegistration registration, RasterWindowRequest window)
+    {
+        var result = await reader.ReadTileAsync(
+            new WarpedTileReadRequest { Registration = registration, Window = window }, CancellationToken.None);
+        result.Failure.Should().BeNull();
+        return result.Block;
+    }
+
+    private static byte[] EncodePng(RasterBlock block, CogMetadata metadata)
+        => CogWarpedTileEncoder.Encode(block, metadata, (CogTileOutputFormat.Png, default))!.Value.Data;
 }

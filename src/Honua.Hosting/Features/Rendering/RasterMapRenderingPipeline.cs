@@ -300,7 +300,6 @@ internal static partial class RasterMapRenderingPipeline
             featureQuery = featureQuery with { EnforcedMaskedFields = layer.EnforcedMaskedFields };
             FeatureQuerySecurity.Validate(featureQuery);
 
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Source?.Publication);
             totalFeatureCount += await DrawAllLayerFeaturesAsync(
                 new RasterLayerDraw
                 {
@@ -308,6 +307,7 @@ internal static partial class RasterMapRenderingPipeline
                     Reader = await LayerFeatureReaders.ResolveAsync(services, layer.Source, cancellationToken).ConfigureAwait(false),
                     LayerId = layer.LayerId,
                     IsTile = true,
+                    Publication = layer.Source?.Publication,
                     GeometryType = layer.GeometryType,
                     StylePlan = stylePlan,
                     Query = featureQuery,
@@ -495,6 +495,7 @@ internal static partial class RasterMapRenderingPipeline
                     Canvas = canvas,
                     Reader = featureReader,
                     LayerId = layer.LayerId,
+                    Publication = layer.Source?.Publication,
                     GeometryType = geometryType,
                     StylePlan = stylePlan,
                     Query = featureQuery,
@@ -520,6 +521,8 @@ internal static partial class RasterMapRenderingPipeline
     {
         // Set for a layer published from a customer's table; others are read by the shared reader.
         public IFeatureReader? Reader { get; init; }
+
+        public required MetadataV2Layer? Publication { get; init; }
     }
 
     internal static async Task<byte[]> RenderBoundStyleVectorLayersAsync(
@@ -578,6 +581,7 @@ internal static partial class RasterMapRenderingPipeline
                     Canvas = canvas,
                     Reader = layer.Reader ?? featureReader,
                     LayerId = layer.LayerId,
+                    Publication = layer.Publication,
                     GeometryType = layer.GeometryType,
                     StylePlan = stylePlan,
                     Query = featureQuery,
@@ -708,6 +712,7 @@ internal static partial class RasterMapRenderingPipeline
         };
     }
 
+    [RequiresPublishedLayerScope]
     internal static async IAsyncEnumerable<ImmutableArray<Feature>> QueryAllRasterFeaturePagesAsync(
         IFeatureReader featureReader,
         int layerId,
@@ -719,6 +724,7 @@ internal static partial class RasterMapRenderingPipeline
         // rendered immediately, while the request timeout token bounds total database/render work.
         var pageSize = Math.Max(1, query.Limit ?? MaxFeaturesPerLayer);
         var offset = query.Offset ?? 0;
+        query = query with { ReadDecimalsAsNumbers = true };
         if (featureReader is not IPagedFeatureReader pagedFeatureReader)
         {
             while (true)

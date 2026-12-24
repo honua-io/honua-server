@@ -317,7 +317,7 @@ jobs:
       - name: Mint the bot GitHub App token for the candidate hand-off
         id: handoff-token
         if: steps.route.outputs.mode == 'redirect' && steps.existing.outputs.imaged != '1' && steps.existing.outputs.skip_publish != '1'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
@@ -793,6 +793,23 @@ jobs:
             org.opencontainers.image.version=${{ needs.select-candidate.outputs.version }}
             org.opencontainers.image.licenses=LicenseRef-FCL-1.0-ALv2
 
+      - name: Determine build cache export policy
+        id: cache_policy
+        env:
+          PUBLISH_MODE: ${{ needs.select-candidate.outputs.publish }}
+          SHARED_CACHE_EXPORT: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${{ matrix.arch }},mode=max,ignore-error=true
+        run: |
+          set -euo pipefail
+          cache_to=""
+          target_repo="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}/proof-${GITHUB_RUN_ID}"
+          if [[ "${PUBLISH_MODE}" == "true" &&
+                "${GITHUB_REF}" =~ ^refs/(heads/trunk|tags/nightly-candidate-[^/]*)$ ]]; then
+            cache_to="${SHARED_CACHE_EXPORT}"
+            target_repo="${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}"
+          fi
+          echo "cache_to=${cache_to}" >> "$GITHUB_OUTPUT"
+          echo "target_repo=${target_repo}" >> "$GITHUB_OUTPUT"
+
       - name: Build nightly Lambda AOT candidate by digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -806,7 +823,7 @@ jobs:
             VERSION=${{ needs.select-candidate.outputs.version }}
             HONUA_GIT_SHA=${{ needs.select-candidate.outputs.sha }}
           platforms: ${{ matrix.platform }}
-          outputs: type=image,name=${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ steps.cache_policy.outputs.target_repo }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           secrets: |
@@ -818,8 +835,8 @@ jobs:
           # ignore-error: a failed/interrupted registry cache export (common on the
           # hosted arm64 runner fleet, which can be preempted mid-export) must
           # not fail an otherwise-successful build. The cache is an accelerator,
-          # not a release artifact.
-          cache-to: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-lambda-aot-${{ matrix.arch }},mode=max,ignore-error=true
+          # not a release artifact. Only publishing trunk/candidate-tag runs export.
+          cache-to: ${{ steps.cache_policy.outputs.cache_to }}
           provenance: mode=max
           sbom: true
 
@@ -828,7 +845,7 @@ jobs:
         shell: bash
         working-directory: ${{ runner.temp }}/nightly-tooling
         env:
-          CANDIDATE: ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}@${{ steps.build.outputs.digest }}
+          CANDIDATE: ${{ steps.cache_policy.outputs.target_repo }}@${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -1405,7 +1422,7 @@ jobs:
             -o /dev/null "https://ghcr.io/v2/honua-io/honua-server/manifests/${EXECUTOR_DIGEST}"
       - name: Create read-only Console artifact token
         id: console-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}

@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Validation;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.Stac.Services;
@@ -20,8 +22,37 @@ internal static class StacV2Lookups
     {
         public int? StorageLayerId => Snapshot.ResolveStorageLayerId(Publication, Resource);
 
-        // The advertised collection id: unique across services, unlike the per-service LayerIndex.
+        // Unique for each dataset, unlike the per-service LayerIndex.
         public int CollectionNumber => StorageLayerId ?? LayerIndex;
+
+        public string CollectionId => AdvertisedCollectionId(Snapshot, Publication, Resource);
+    }
+
+    // A collection is advertised by the number of its dataset while that number leads back to it, and otherwise by its own id.
+    internal static string AdvertisedCollectionId(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Layer publication,
+        MetadataV2Object resource)
+    {
+        if (snapshot.ResolveStorageLayerId(publication, resource) is not { } storageLayerId)
+        {
+            return (publication.LayerIndex ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication)
+            ? storageLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : publication.Metadata.Id;
+    }
+
+    // The entry of the layer that a dataset number means, among the entries with that number that the caller may read.
+    private static ResolvedStacPublication SelectNumberedCollection(
+        MetadataV2GraphSnapshot snapshot,
+        ResolvedStacPublication[] readable,
+        int storageLayerId)
+    {
+        var numbered = LayerValidationHelpers.SelectTripleForLayerId(
+            snapshot, [.. readable.Select(static item => item.Publication)], storageLayerId, StacProtocolConstants.ProtocolName).Publication;
+        return readable.First(item => ReferenceEquals(item.Publication, numbered));
     }
 
     public static async Task<ResolvedStacPublication[]> ResolveVisibleStacPublicationsAsync(
@@ -31,16 +62,6 @@ internal static class StacV2Lookups
         ArgumentNullException.ThrowIfNull(context);
 
         var snapshot = await GetSnapshotAsync(context, cancellationToken).ConfigureAwait(false);
-
-        var stacServiceIds = snapshot.Graph.Services
-            .Where(StacProtocolConstants.IsEnabled)
-            .Select(s => s.Metadata.Id)
-            .ToHashSet(StringComparer.Ordinal);
-
-        if (stacServiceIds.Count == 0)
-        {
-            return [];
-        }
 
         var resolved = new List<ResolvedStacPublication>();
         foreach (var pub in snapshot.Graph.Publications)
@@ -53,11 +74,8 @@ internal static class StacV2Lookups
             {
                 continue;
             }
-            if (!stacServiceIds.Contains(pub.ServiceId))
-            {
-                continue;
-            }
-            if (!snapshot.Index.ServicesById.TryGetValue(pub.ServiceId, out var service))
+            if (!snapshot.Index.ServicesById.TryGetValue(pub.ServiceId, out var service) ||
+                !StacProtocolConstants.IsEnabled(service, pub))
             {
                 continue;
             }
@@ -127,24 +145,78 @@ internal static class StacV2Lookups
                 ? parsed
                 : null;
 
-        var visibleStac = CollectVisibleStacPublications(context, snapshot);
-        if (numericId.HasValue)
+        var visible = CollectVisibleStacPublications(context, snapshot);
+        var lookup = new CollectionLookup(context, visible, collectionId);
+        if (numericId is not { } number)
         {
-            var byStorage = visibleStac
-                .Where(item => snapshot.ResolveStorageLayerId(item.Publication, item.Resource) == numericId.Value)
-                .ToArray();
-            if (byStorage.Length > 0)
-            {
-                return new StacPublicationResolution(byStorage[0], null);
-            }
+            return await ResolveByNameAsync(lookup, cancellationToken).ConfigureAwait(false);
         }
 
-        var matches = visibleStac
-            .Where(item => MatchesCollectionId(item.Publication, collectionId, numericId))
-            .ToArray();
-        if (!numericId.HasValue)
+        var numbered = visible.FindAll(item => item.StorageLayerId == number);
+        return numbered.Count > 0
+            ? await ResolveByStorageNumberAsync(lookup with { Visible = numbered }, number, cancellationToken).ConfigureAwait(false)
+            : await ResolveByLayerIndexAsync(lookup, number, cancellationToken).ConfigureAwait(false);
+    }
+
+    private sealed record CollectionLookup(HttpContext Context, List<ResolvedStacPublication> Visible, string CollectionId);
+
+    private static async Task<StacPublicationResolution> ResolveByStorageNumberAsync(
+        CollectionLookup numbered, int storageLayerId, CancellationToken cancellationToken)
+    {
+        var snapshot = numbered.Visible[0].Snapshot;
+        var number = SharedLayerName.ForStorageNumber(snapshot, storageLayerId);
+        var meant = AmongMeant(number, [.. numbered.Visible]);
+        if (meant.Length == 0)
         {
-            return SelectNamedStacResolution(matches);
+            return default;
+        }
+
+        var readable = await FilterReadableStacMatchesAsync(numbered.Context, meant, cancellationToken).ConfigureAwait(false);
+        number.EnsureDecidedFor(readable.Select(static item => item.Publication));
+        return new StacPublicationResolution(
+            readable.Length > 0 ? SelectNumberedCollection(snapshot, readable, storageLayerId) : meant[0], null);
+    }
+
+    private static async Task<StacPublicationResolution> ResolveByNameAsync(
+        CollectionLookup lookup, CancellationToken cancellationToken)
+    {
+        var (context, visible, collectionId) = lookup;
+        var matches = visible.FindAll(item => MatchesCollectionId(item.Publication, collectionId, null)).ToArray();
+        if (matches.Length == 0)
+        {
+            return default;
+        }
+
+        var snapshot = matches[0].Snapshot;
+        var named = MeantByName(snapshot, matches, collectionId);
+        if (named.Length > 0)
+        {
+            return new StacPublicationResolution(named[0], null);
+        }
+
+        EnsureNameLeadsToOneOf(
+            snapshot, await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false), collectionId);
+        return default;
+    }
+
+    private static async Task<StacPublicationResolution> ResolveByLayerIndexAsync(
+        CollectionLookup lookup,
+        int layerIndex,
+        CancellationToken cancellationToken)
+    {
+        var (context, visible, collectionId) = lookup;
+        var matches = visible.FindAll(item => MatchesCollectionId(item.Publication, collectionId, layerIndex)).ToArray();
+        if (matches.Length == 0)
+        {
+            return default;
+        }
+
+        var index = LayerIndexName(matches[0].Snapshot, layerIndex);
+        matches = AmongMeant(index, matches);
+        if (index.IsUndecidedFor(matches.Select(static item => item.Publication)))
+        {
+            matches = await FilterReadableStacMatchesAsync(context, matches, cancellationToken).ConfigureAwait(false);
+            index.EnsureDecidedFor(matches.Select(static item => item.Publication));
         }
 
         // Only collections the caller may read decide whether a layer index is ambiguous.
@@ -153,6 +225,16 @@ internal static class StacV2Lookups
             : matches;
         return SelectNumericStacResolution(readableMatches, collectionId);
     }
+
+    private static ResolvedStacPublication[] AmongMeant(SharedLayerName name, ResolvedStacPublication[] matches)
+    {
+        var meant = name.MeantAmong(matches.Select(static item => item.Publication)).ToHashSet();
+        return Array.FindAll(matches, item => meant.Contains(item.Publication));
+    }
+
+    internal static SharedLayerName LayerIndexName(MetadataV2GraphSnapshot snapshot, int layerIndex)
+        => SharedLayerName.SharedBy(snapshot, snapshot.Graph.Publications.Where(layer => MatchesCollectionId(
+            layer, layerIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), layerIndex)));
 
     private static async Task<ResolvedStacPublication[]> FilterReadableStacMatchesAsync(
         HttpContext context,
@@ -174,8 +256,18 @@ internal static class StacV2Lookups
         return [.. readable];
     }
 
-    private static StacPublicationResolution SelectNamedStacResolution(ResolvedStacPublication[] matches)
-        => matches.Length == 0 ? default : new StacPublicationResolution(matches[0], null);
+    internal static ResolvedStacPublication[] MeantByName(
+        MetadataV2GraphSnapshot snapshot, ResolvedStacPublication[] matches, string collectionId)
+        => Array.FindAll(matches, item => LayerValidationHelpers.NameLeadsTo(snapshot, item.Publication, collectionId));
+
+    internal static void EnsureNameLeadsToOneOf(
+        MetadataV2GraphSnapshot snapshot, ResolvedStacPublication[] readable, string collectionId)
+    {
+        if (readable.Length > 0 && MeantByName(snapshot, readable, collectionId).Length == 0)
+        {
+            LayerValidationHelpers.EnsureNameLeadsTo(snapshot, readable[0].Publication, collectionId);
+        }
+    }
 
     private static StacPublicationResolution SelectNumericStacResolution(
         ResolvedStacPublication[] matches,
@@ -213,7 +305,7 @@ internal static class StacV2Lookups
             }
 
             if (!snapshot.Index.ServicesById.TryGetValue(pub.ServiceId, out var service) ||
-                !StacProtocolConstants.IsEnabled(service))
+                !StacProtocolConstants.IsEnabled(service, pub))
             {
                 continue;
             }

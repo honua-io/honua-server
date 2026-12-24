@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Admin.Abstractions;
+using Honua.Server.Features.Protocols.Zarr.Models;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -25,13 +26,14 @@ public static class CorsConfiguration
         "X-Grpc-Web", "X-User-Agent", "Grpc-Timeout", "Cache-Control", "Pragma", "Range", "If-Range",
         "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since",
         "Prefer", "X-Honua-Embed-Key", "MCP-Protocol-Version", "Mcp-Method", "Mcp-Name", "Mcp-Session-Id",
-        "Idempotency-Key"
+        "Idempotency-Key", "Content-Digest"
     ];
 
     private static readonly string[] BrowserExposedHeaders =
     [
         "Grpc-Status", "Grpc-Message", "Grpc-Encoding", "Grpc-Accept-Encoding",
-        "Accept-Ranges", "Content-Range", "Content-Length", "ETag", "Last-Modified", "Mcp-Session-Id"
+        "Accept-Ranges", "Content-Range", "Content-Length", "ETag", "Last-Modified", "Mcp-Session-Id",
+        ZarrTilePlanConstants.StoreIdHeader
     ];
 
     public const string DevelopmentPolicy = HttpCorsPolicyNames.Development;

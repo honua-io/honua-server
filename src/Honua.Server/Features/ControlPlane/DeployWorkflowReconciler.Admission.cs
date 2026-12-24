@@ -23,17 +23,8 @@ internal sealed partial class DeployWorkflowReconciler
         }
         if (step.Status == WorkflowOperationStatus.Failed)
         {
-            var rollback = await backend.RollbackAsync(operation, cancellationToken).ConfigureAwait(false);
-            var status = rollback.Status is WorkflowOperationStatus.RollbackRequested or WorkflowOperationStatus.RolledBack
-                ? rollback.Status : WorkflowOperationStatus.ManualInterventionRequired;
-            var recovering = operation with
-            {
-                Status = status,
-                CurrentPhase = rollback.Message ?? "Canary ramp failed; rollback requested.",
-                UpdatedAt = DateTimeOffset.UtcNow,
-                CompletedAt = status == WorkflowOperationStatus.ManualInterventionRequired ? DateTimeOffset.UtcNow : null
-            };
-            await workflowStore.TrySetAsync(recovering, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var failed = operation with { ErrorMessage = step.Message ?? "Canary ramp failed; rollback requested." };
+            await RollBackFailedStepAsync(failed, backend, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -65,13 +56,13 @@ internal sealed partial class DeployWorkflowReconciler
                 Parameters = observation.UpdatedDeployParameters ?? operation.Deploy.Parameters
             }
         };
-        // The next step has not been applied, so its bake clock must stay stopped.
-        // Evaluate the currently exposed candidate without allowing forward promotion.
+        var alarmRollback = IsAlarmHoldWithoutTelemetryGate(operation.Deploy, refusal);
         var monitored = await ApplyRollbackSignalsAsync(
             operation, observed, backend, false, false,
-            observation.RollbackRecommended || observation.Status == WorkflowOperationStatus.Failed,
-            observation.Message, telemetrySignalEvaluator, cancellationToken).ConfigureAwait(false);
-        if (monitored.Status == operation.Status && monitored.Deploy?.Protection?.Phase != DeployProtectionPhase.Recovering)
+            observation.RollbackRecommended || observation.Status == WorkflowOperationStatus.Failed || alarmRollback,
+            alarmRollback ? refusal.Message : observation.Message, telemetrySignalEvaluator, cancellationToken).ConfigureAwait(false);
+        if (monitored.Status == operation.Status && monitored.Deploy?.Protection?.Phase != DeployProtectionPhase.Recovering &&
+            !HasPendingRollbackRetry(monitored))
         {
             monitored = monitored with
             {
@@ -85,7 +76,7 @@ internal sealed partial class DeployWorkflowReconciler
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<WorkflowOperationRecord> ApplyPostActivationProtectionWindowAsync(
+    private async Task<WorkflowOperationRecord> ApplyPostActivationProtectionWindowAsync(
         WorkflowOperationRecord current,
         IDeployBackend backend,
         CancellationToken cancellationToken)
@@ -94,10 +85,80 @@ internal sealed partial class DeployWorkflowReconciler
         {
             return await ApplyPostActivationProtectionWindowCoreAsync(current, backend, cancellationToken).ConfigureAwait(false);
         }
+        catch (DeployAdmissionBlockedException ex) when (IsAlarmHoldWithoutTelemetryGate(current.Deploy!, ex))
+        {
+            return await HoldForAlarmAsync(new ProtectedCandidate(current, backend), ex, cancellationToken).ConfigureAwait(false);
+        }
         catch (DeployAdmissionBlockedException ex)
         {
             return current with { ErrorMessage = ex.Message, UpdatedAt = DateTimeOffset.UtcNow };
         }
+    }
+
+    // An alarm that cannot be read blocks like a firing one. The start of the hold is carried in the deploy parameters, so
+    // one failed read does not undo a healthy deploy and a restart does not extend the hold.
+    internal const string AlarmHoldSinceParameterKey = "deployment.protection.alarm_hold_since";
+
+    internal static readonly TimeSpan ProtectedCandidateAlarmHoldLimit = TimeSpan.FromMinutes(5);
+
+    private readonly record struct ProtectedCandidate(WorkflowOperationRecord Operation, IDeployBackend Backend);
+
+    private async Task<WorkflowOperationRecord> HoldForAlarmAsync(
+        ProtectedCandidate candidate, DeployAdmissionBlockedException refusal, CancellationToken cancellationToken)
+    {
+        var current = candidate.Operation;
+        var now = DateTimeOffset.UtcNow;
+        var heldSince = ReadTimestamp(current.Deploy!, AlarmHoldSinceParameterKey) ?? now;
+        return now - heldSince >= ProtectedCandidateAlarmHoldLimit
+            ? await RollBackAsync(candidate, refusal.Message, cancellationToken).ConfigureAwait(false)
+            : current with
+            {
+                ErrorMessage = refusal.Message,
+                UpdatedAt = now,
+                Deploy = WithTimestamp(current.Deploy!, AlarmHoldSinceParameterKey, heldSince)
+            };
+    }
+
+    private Task<WorkflowOperationRecord> RollBackAsync(
+        ProtectedCandidate candidate, string? reason, CancellationToken cancellationToken)
+        => ApplyRollbackSignalsAsync(
+            candidate.Operation, candidate.Operation, candidate.Backend, false, false, true, reason,
+            telemetrySignalEvaluator, cancellationToken);
+
+    private static DeployOperationSpec WithoutAlarmHold(DeployOperationSpec spec)
+    {
+        if (!spec.Parameters.ContainsKey(AlarmHoldSinceParameterKey))
+        {
+            return spec;
+        }
+
+        var parameters = new Dictionary<string, string>(spec.Parameters, StringComparer.Ordinal);
+        parameters.Remove(AlarmHoldSinceParameterKey);
+        return spec with { Parameters = parameters };
+    }
+
+    private static bool IsAlarmHoldWithoutTelemetryGate(
+        DeployOperationSpec spec, DeployAdmissionBlockedException refusal)
+        => refusal.Reason == DeployAdmissionHoldReason.DeploymentAlarm &&
+           spec.TrafficExposedAt is not null &&
+           DeployTelemetryPolicy.Parse(spec) is null;
+
+    private static async Task<(WorkflowOperationRecord Operation, string? RollbackReason)> AdvanceOrTriggerRollbackAsync(
+        WorkflowOperationRecord current,
+        IDeployBackend backend,
+        CancellationToken cancellationToken)
+    {
+        var advanced = await AdvanceOrPromoteAsync(current, backend, cancellationToken).ConfigureAwait(false);
+        if (advanced.Status == WorkflowOperationStatus.Failed &&
+            advanced.Deploy?.TrafficExposedAt is not null &&
+            advanced.Deploy.CanaryRamp is { IsValid: true })
+        {
+            return (
+                advanced with { Status = WorkflowOperationStatus.Reconciling, CompletedAt = null },
+                advanced.ErrorMessage ?? "Canary ramp step failed; rollback requested.");
+        }
+
+        return (advanced, null);
     }
 
     internal static async Task<WorkflowOperationRecord> AdvanceOrPromoteAsync(

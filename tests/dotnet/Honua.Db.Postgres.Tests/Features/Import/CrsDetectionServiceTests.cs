@@ -333,6 +333,30 @@ public class CrsDetectionServiceTests : IAsyncLifetime
         result.Should().Be(26917);
     }
 
+    [IntegrationTheory]
+    [InlineData("23N", -69, 26923)]
+    [InlineData("59N", 171, 3372)]
+    [InlineData("60N", 177, 3373)]
+    public async Task DetectFromPrjAsync_WithNad83UtmZoneName_ReturnsTheZonesOwnCode(string zone, int centralMeridian, int expectedSrid)
+    {
+        var prj = $"""
+            PROJCS["NAD_1983_UTM_Zone_{zone}",
+                GEOGCS["GCS_North_American_1983",
+                    DATUM["D_North_American_1983",
+                        SPHEROID["GRS_1980",6378137.0,298.257222101]],
+                    PRIMEM["Greenwich",0.0],
+                    UNIT["Degree",0.0174532925199433]],
+                PROJECTION["Transverse_Mercator"],
+                PARAMETER["False_Easting",500000.0],
+                PARAMETER["Central_Meridian",{centralMeridian}.0],
+                PARAMETER["Scale_Factor",0.9996],
+                PARAMETER["Latitude_Of_Origin",0.0],
+                UNIT["Meter",1.0]]
+            """;
+
+        (await _service!.DetectFromPrjAsync(prj)).Should().Be(expectedSrid);
+    }
+
     [IntegrationTest]
     public async Task DetectFromPrjAsync_WithGsrWebMercatorName_ReturnsSrid()
     {
@@ -484,6 +508,16 @@ public class CrsDetectionServiceTests : IAsyncLifetime
         var result = await _service!.DetectFromWktAsync(compound);
 
         result.Should().Be(32617);
+    }
+
+    [IntegrationTest]
+    public async Task DetectFromWktAsync_VerticalSystemFollowsTheProjectedOne_ResolvesTheProjectedAuthority()
+    {
+        const string wkt = """
+            PROJCS["Site grid",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],UNIT["Meter",1],AUTHORITY["EPSG",32617]],VERTCS["NAVD88",VDATUM["NAVD88"],UNIT["Meter",1],AUTHORITY["EPSG",5703]]
+            """;
+
+        (await _service!.DetectFromWktAsync(wkt)).Should().Be(32617);
     }
 
     [IntegrationTest]

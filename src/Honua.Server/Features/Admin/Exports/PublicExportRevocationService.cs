@@ -298,12 +298,9 @@ internal sealed partial class PublicExportRevocationService(
         PublicExportRevocationRecord record,
         CancellationToken cancellationToken)
     {
-        var remaining = (await deps.StateStore.ListPromotedAsync(cancellationToken).ConfigureAwait(false))
-            .Where(item => !string.Equals(item.PublicationId, record.PublicationId, StringComparison.Ordinal))
-            .ToArray();
-        var bytes = PublicExportCatalogDocument.Serialize(remaining);
-        using var stream = new MemoryStream(bytes, writable: false);
-        await deps.Destination!.PutRootCatalogAsync(stream, cancellationToken).ConfigureAwait(false);
+        await PublicExportCatalogWriter.RewriteAsync(
+            new PublicExportCatalogRewriteRequest { StateStore = deps.StateStore, Destination = deps.Destination!, ExcludePublicationId = record.PublicationId },
+            cancellationToken).ConfigureAwait(false);
 
         var updated = record with
         {
@@ -490,7 +487,7 @@ internal sealed partial class PublicExportRevocationService(
         MetadataV2GraphSnapshot snapshot,
         CancellationToken cancellationToken)
     {
-        var target = new PublicExportLayerTarget(export.ServiceId, export.ResourceId);
+        var target = new PublicExportLayerTarget(export.ServiceId, export.ResourceId, export.LayerId);
         var result = await deps.Eligibility.EvaluateSnapshotAsync(
             snapshot, target, cancellationToken).ConfigureAwait(false);
         return result.IsEligible;

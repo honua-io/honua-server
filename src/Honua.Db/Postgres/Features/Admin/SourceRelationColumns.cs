@@ -40,7 +40,13 @@ internal static class SourceRelationColumns
                 AND col_description(c.oid, a.attnum) = 'honua:import-bookkeeping:v1') IS TRUE AS is_internal_import_column,
             CASE WHEN starts_with(col_description(c.oid, a.attnum), @sourceNamePrefix)
                 THEN substr(col_description(c.oid, a.attnum), length(@sourceNamePrefix) + 1)
-            END AS source_name
+            END AS source_name,
+            information_schema._pg_numeric_precision(
+                information_schema._pg_truetypid(a.*, t.*),
+                information_schema._pg_truetypmod(a.*, t.*)) AS numeric_precision,
+            information_schema._pg_numeric_scale(
+                information_schema._pg_truetypid(a.*, t.*),
+                information_schema._pg_truetypmod(a.*, t.*)) AS numeric_scale
         FROM pg_catalog.pg_attribute AS a
         JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
         JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
@@ -85,15 +91,20 @@ internal static class SourceRelationColumns
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            var dataType = reader.GetString(1);
+            var isDecimal = dataType.Equals("numeric", StringComparison.OrdinalIgnoreCase)
+                || dataType.Equals("decimal", StringComparison.OrdinalIgnoreCase);
             columns.Add(new ColumnInfo
             {
                 Name = reader.GetString(0),
-                DataType = reader.GetString(1),
+                DataType = dataType,
                 IsNullable = reader.GetBoolean(2),
                 MaxLength = reader.IsDBNull(3) ? null : reader.GetInt32(3),
                 IsPrimaryKey = reader.GetBoolean(4),
                 IsInternalImportColumn = reader.GetBoolean(5),
-                SourceName = reader.IsDBNull(6) ? null : reader.GetString(6)
+                SourceName = reader.IsDBNull(6) ? null : reader.GetString(6),
+                NumericPrecision = isDecimal && !reader.IsDBNull(7) ? reader.GetInt32(7) : null,
+                NumericScale = isDecimal && !reader.IsDBNull(8) ? reader.GetInt32(8) : null
             });
         }
 

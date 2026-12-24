@@ -9,6 +9,7 @@ using Honua.Core.Features.Styling.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Rendering;
 
 namespace Honua.Ai.Protocols.Mcp.MapTools;
@@ -179,9 +180,10 @@ internal sealed class GetStyleTool : IMcpTool
             return null;
         }
 
-        return target.Resource is not null
+        var visible = target.Resource is not null
             ? await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, target.Resource, sheet).ConfigureAwait(false)
             : await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, target.StyleId, sheet).ConfigureAwait(false);
+        return visible.Content;
     }
 
     private static McpGetStyleOutput BuildStyleOutput(OgcStyleMetadata style, OgcStyleEncoding selected, string? selectedBody)
@@ -194,12 +196,17 @@ internal sealed class GetStyleTool : IMcpTool
             Encodings = SupportedEncodings.Select(supported =>
             {
                 var inlineBody = supported.Encoding == selected ? selectedBody : null;
+                if (inlineBody is not null && selected == OgcStyleEncoding.GlStyle)
+                {
+                    inlineBody = StyleGlyphs.EnsureReferenced(inlineBody);
+                }
+
                 return new McpStyleEncodingRef
                 {
                     Encoding = supported.Wire,
                     MediaType = supported.MediaType,
                     InlineBody = inlineBody,
-                    StorageRef = inlineBody is null ? $"honua://styles/{style.StyleId}" : null
+                    StorageRef = inlineBody is null ? McpResourceUris.StyleUri(style.StyleId) : null
                 };
             }).ToArray()
         };
@@ -211,7 +218,7 @@ internal sealed class GetStyleTool : IMcpTool
             {
                 StyleId = style.StyleId,
                 Title = style.Title,
-                Uri = $"honua://styles/{style.StyleId}"
+                Uri = McpResourceUris.StyleUri(style.StyleId)
             }).ToArray()
         };
 
@@ -236,7 +243,7 @@ internal sealed class GetStyleTool : IMcpTool
 
     // The encodings the OGC API - Styles surface can produce for a catalog style,
     // in advertise order: canonical MapLibre first, then the derived encodings.
-    private static readonly (OgcStyleEncoding Encoding, string Wire, string MediaType)[] SupportedEncodings =
+    internal static readonly (OgcStyleEncoding Encoding, string Wire, string MediaType)[] SupportedEncodings =
     [
         (OgcStyleEncoding.GlStyle, "mapbox-style", "application/vnd.mapbox.style+json"),
         (OgcStyleEncoding.GeoServicesDrawingInfo, "esri-drawing-info", "application/vnd.esri.drawinginfo+json"),

@@ -55,6 +55,10 @@ public static partial class VersionManagementServerEndpoints
 
     private readonly record struct RestoreParseInput(Guid VersionId, string Owner, IReadOnlyDictionary<string, StringValues> Values);
 
+    private readonly record struct RequestedResolution(VersionConflictResolution Resolution, int? ServiceLayerId);
+
+    private readonly record struct ShownConflict(VersionReconcileConflict Conflict, int[] ServiceLayerIds);
+
     private readonly record struct IntBounds(int Default, int Min, int Max);
 
     private readonly record struct DifferencesGateResult

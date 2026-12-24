@@ -66,6 +66,9 @@ internal static class JobOrchestrationServiceCollectionExtensions
         {
             services.AddJobWorkerOptions();
             services.AddHostedService<JobExecutionService>();
+            services.AddHostedService<JobWorkerPresenceAnnouncer>();
+            services.TryAddSingleton<RuntimeProfileAvailability>();
+            services.AddHostedService<UnservedJobSweepService>();
         }
 
         // JobReconciliationService is the PERIODIC heartbeat/timeout reaping sweep (bucket-b). Its

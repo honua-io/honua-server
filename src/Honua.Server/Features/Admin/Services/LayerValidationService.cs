@@ -1,26 +1,41 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Data.Common;
 using System.Globalization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Server.Features.Admin.Models;
+using Npgsql;
 using PermanentFilterLanguages = Honua.Core.Features.Metadata.Domain.V2.MetadataV2PermanentFilterLanguages;
 
 namespace Honua.Server.Features.Admin.Services;
 
+internal sealed record LayerValidationDependencies(
+    ITableDiscoveryService TableDiscoveryService,
+    IAdoNetDatabaseConnectionProvider ConnectionProvider,
+    ISecureConnectionResolver? ConnectionResolver = null);
+
 internal sealed class LayerValidationService(
-    ITableDiscoveryService tableDiscoveryService,
-    IAdoNetDatabaseConnectionProvider connectionProvider,
+    LayerValidationDependencies storage,
     IFilterExpressionService filterExpressionService,
     IMetadataV2GraphProvider metadataV2GraphProvider)
 {
+    internal const string ConnectionCheckCode = "storage-connection";
+    internal const string TableDiscoveryCheckCode = "storage-table-discovery";
+
+    private readonly ITableDiscoveryService tableDiscoveryService = storage.TableDiscoveryService;
+    private readonly IAdoNetDatabaseConnectionProvider connectionProvider = storage.ConnectionProvider;
+    private readonly ISecureConnectionResolver? connectionResolver = storage.ConnectionResolver;
     private const string SeverityPass = "pass";
     private const string SeverityWarning = "warning";
     private const string SeverityError = "error";
@@ -71,19 +86,14 @@ internal sealed class LayerValidationService(
             "storage-mapping",
             $"Layer is mapped to '{storageMapping.QualifiedName}'."));
 
-        await using var connection = await connectionProvider
-            .OpenConnectionAsync(cancellationToken)
+        var (table, discoveryError) = await DiscoverStorageTableAsync(storageMapping, cancellationToken)
             .ConfigureAwait(false);
-        var tables = await tableDiscoveryService
-            .DiscoverPostGisTablesAsync(connection, cancellationToken)
-            .ConfigureAwait(false);
-
-        var table = FindTable(tables, storageMapping);
-        if (table is null && !string.IsNullOrWhiteSpace(storageMapping.SchemaName))
+        if (discoveryError is not null)
         {
-            table = await tableDiscoveryService.DiscoverNonSpatialTableAsync(
-                connection, storageMapping.SchemaName, storageMapping.TableName, cancellationToken).ConfigureAwait(false);
+            checks.Add(discoveryError);
+            return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
         }
+
         if (table == null)
         {
             checks.Add(Error(
@@ -95,6 +105,13 @@ internal sealed class LayerValidationService(
             return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
         }
 
+        // A relation that was just found has columns, so an empty list means that reading them failed.
+        if (table.Columns.Count == 0)
+        {
+            checks.Add(Error(TableDiscoveryCheckCode, "Columns of the mapped storage table could not be read.", storageMapping.QualifiedName));
+            return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
+        }
+
         checks.Add(Pass(
             "storage-table",
             $"Mapped storage table '{table.Schema}.{table.Table}' is discoverable."));
@@ -102,10 +119,156 @@ internal sealed class LayerValidationService(
         ValidatePrimaryKey(storageMapping, table, checks);
         ValidateGeometry(resource, storageMapping, table, checks);
         ValidateSrid(storageMapping, table, checks);
-        ValidateDeclaredFields(resource, table, checks);
+        ValidateDeclaredFields(new FieldValidationInput(resource, storageMapping, table), checks);
 
         return ResourceValidationResult.Success(BuildResponse(storageLayerId, resource, storageMapping, checks));
     }
+
+    private async Task<(TableInfo? Table, LayerValidationCheck? Error)> DiscoverStorageTableAsync(
+        StorageValidationMapping storageMapping,
+        CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(storageMapping.ConnectionId))
+        {
+            return await DiscoverExternalTableAsync(storageMapping, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using var connection = await connectionProvider
+            .OpenConnectionAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var table = await FindStorageTableAsync(connection, storageMapping, cancellationToken)
+            .ConfigureAwait(false);
+        return (table, null);
+    }
+
+    private async Task<(TableInfo? Table, LayerValidationCheck? Error)> DiscoverExternalTableAsync(
+        StorageValidationMapping storageMapping,
+        CancellationToken cancellationToken)
+    {
+        LayerValidationCheck ConnectionError(string message) => Error(ConnectionCheckCode, message, storageMapping.ConnectionId, null);
+
+        var (connectionString, resolveError) = await ResolveExternalConnectionStringAsync(
+                storageMapping.ConnectionId!, cancellationToken)
+            .ConfigureAwait(false);
+        if (resolveError is not null)
+        {
+            return (null, ConnectionError(resolveError));
+        }
+
+        NpgsqlConnection externalConnection;
+        try
+        {
+            externalConnection = new NpgsqlConnection(connectionString);
+        }
+        catch (ArgumentException)
+        {
+            return (null, ConnectionError("Mapped external storage connection is not a supported PostgreSQL connection."));
+        }
+
+        await using (externalConnection)
+        {
+            try
+            {
+                await externalConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsExternalDatabaseFailure(ex))
+            {
+                return (null, ConnectionError("Mapped external storage connection could not be opened."));
+            }
+
+            return await ReadExternalTableAsync(externalConnection, storageMapping, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<(TableInfo? Table, LayerValidationCheck? Error)> ReadExternalTableAsync(
+        NpgsqlConnection openConnection,
+        StorageValidationMapping storageMapping,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await FindStorageTableAsync(openConnection, storageMapping, cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (Exception ex) when (IsExternalDatabaseFailure(ex))
+        {
+            return (null, Error(TableDiscoveryCheckCode,
+                "Tables on the mapped external storage connection could not be read.", storageMapping.ConnectionId, null));
+        }
+    }
+
+    private static bool IsExternalDatabaseFailure(Exception exception)
+        => exception is DbException or TimeoutException or System.Security.Authentication.AuthenticationException
+            or ServiceUnavailableException or DataConnectionUnusableException;
+
+    private async Task<(string? ConnectionString, string? Error)> ResolveExternalConnectionStringAsync(
+        string rawConnectionId,
+        CancellationToken cancellationToken)
+    {
+        if (connectionResolver is null)
+        {
+            return (null, "Secure connection resolver is unavailable for external storage binding.");
+        }
+
+        try
+        {
+            var connectionString = Guid.TryParse(rawConnectionId, out var connectionId)
+                ? await connectionResolver.ResolveConnectionStringAsync(connectionId, cancellationToken).ConfigureAwait(false)
+                : await connectionResolver.ResolveConnectionStringAsync(rawConnectionId, cancellationToken).ConfigureAwait(false);
+            return (connectionString, null);
+        }
+        catch (Exception ex) when (ex is ArgumentException or ResourceNotFoundException or UnauthorizedAccessException or InvalidOperationException or ServiceUnavailableException or DataConnectionInactiveException)
+        {
+            return (null, "Mapped external storage connection could not be resolved.");
+        }
+    }
+
+    private async Task<TableInfo?> FindStorageTableAsync(
+        DbConnection connection,
+        StorageValidationMapping storageMapping,
+        CancellationToken cancellationToken)
+    {
+        if (storageMapping.IsManagedStore)
+        {
+            return await tableDiscoveryService
+                .DiscoverManagedFeatureTableAsync(
+                    connection,
+                    new ManagedFeatureTableLookup { Schema = storageMapping.SchemaName, GeometryColumn = storageMapping.GeometryColumn },
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var matched = await TryDiscoverConfiguredTableAsync(connection, storageMapping, cancellationToken)
+            .ConfigureAwait(false);
+        if (matched is not null)
+        {
+            return matched;
+        }
+
+        var tables = await tableDiscoveryService
+            .DiscoverPostGisTablesAsync(connection, cancellationToken)
+            .ConfigureAwait(false);
+        var table = FindTable(tables, storageMapping);
+        return table is null && !string.IsNullOrWhiteSpace(storageMapping.SchemaName)
+            ? await tableDiscoveryService.DiscoverNonSpatialTableAsync(
+                connection, storageMapping.SchemaName, storageMapping.TableName, cancellationToken).ConfigureAwait(false)
+            : table;
+    }
+
+    private Task<TableInfo?> TryDiscoverConfiguredTableAsync(
+        DbConnection connection,
+        StorageValidationMapping storageMapping,
+        CancellationToken cancellationToken)
+        => string.IsNullOrWhiteSpace(storageMapping.SchemaName)
+            ? Task.FromResult<TableInfo?>(null)
+            : tableDiscoveryService.DiscoverTableAsync(
+                connection,
+                new TableDiscoveryLookup
+                {
+                    Schema = storageMapping.SchemaName,
+                    Table = storageMapping.TableName,
+                    GeometryColumn = storageMapping.GeometryColumn
+                },
+                cancellationToken);
 
     private static TableInfo? FindTable(
         IReadOnlyCollection<TableInfo> tables,
@@ -211,11 +374,7 @@ internal sealed class LayerValidationService(
 
         if (actualSrid is null or <= 0)
         {
-            checks.Add(Error(
-                "storage-srid",
-                "Storage table does not report a valid SRID.",
-                expectedSrid.Value.ToString(CultureInfo.InvariantCulture),
-                actualSrid?.ToString(CultureInfo.InvariantCulture)));
+            checks.Add(BuildMissingSridCheck(storageMapping, expectedSrid.Value, actualSrid));
             return;
         }
 
@@ -234,12 +393,39 @@ internal sealed class LayerValidationService(
             $"Storage SRID {actualSrid.Value} matches layer metadata."));
     }
 
+    private static LayerValidationCheck BuildMissingSridCheck(
+        StorageValidationMapping storageMapping,
+        int expectedSrid,
+        int? actualSrid)
+    {
+        var expected = expectedSrid.ToString(CultureInfo.InvariantCulture);
+        var actual = actualSrid?.ToString(CultureInfo.InvariantCulture);
+        return storageMapping.IsManagedStore
+            ? Pass(
+                "storage-srid",
+                $"Managed feature store geometry column is untyped; layer rows use SRID {expected}.",
+                expected,
+                actual)
+            : Error(
+                "storage-srid",
+                "Storage table does not report a valid SRID.",
+                expected,
+                actual);
+    }
+
+    private sealed record FieldValidationInput(
+        MetadataV2Object Resource,
+        StorageValidationMapping Mapping,
+        TableInfo Table);
+
     private static void ValidateDeclaredFields(
-        MetadataV2Object resource,
-        TableInfo table,
+        FieldValidationInput input,
         List<LayerValidationCheck> checks)
     {
-        foreach (var field in resource.SchemaFields)
+        var hasAttributesColumn = ValidateAttributesColumn(input.Mapping, input.Table, checks);
+        ValidateLayerDiscriminatorColumn(input.Mapping, input.Table, checks);
+
+        foreach (var field in input.Resource.SchemaFields)
         {
             if (string.IsNullOrWhiteSpace(field.Name) ||
                 field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
@@ -247,22 +433,49 @@ internal sealed class LayerValidationService(
                 continue;
             }
 
-            if (FindColumn(table, field.Name) != null)
+            var sourceColumn = string.IsNullOrWhiteSpace(field.SourceColumn) ? field.Name : field.SourceColumn;
+            if (FindColumn(input.Table, sourceColumn) != null)
             {
-                checks.Add(Pass(
-                    "declared-field",
-                    $"Declared field '{field.Name}' exists.",
-                    field.Name,
-                    field.Name));
+                checks.Add(Pass("declared-field", $"Declared field '{field.Name}' exists.", sourceColumn, sourceColumn));
                 continue;
             }
 
-            checks.Add(Error(
-                "declared-field",
-                $"Declared field '{field.Name}' is missing from the storage table.",
-                field.Name,
-                null));
+            checks.Add(hasAttributesColumn
+                ? Pass("declared-field", $"Declared field '{field.Name}' is stored in '{input.Mapping.AttributesColumn}'.", sourceColumn, input.Mapping.AttributesColumn)
+                : Error("declared-field", $"Declared field '{field.Name}' is missing from the storage table.", sourceColumn, null));
         }
+    }
+
+    private static bool ValidateAttributesColumn(
+        StorageValidationMapping storageMapping,
+        TableInfo table,
+        List<LayerValidationCheck> checks)
+    {
+        if (string.IsNullOrWhiteSpace(storageMapping.AttributesColumn))
+        {
+            return false;
+        }
+
+        var exists = FindColumn(table, storageMapping.AttributesColumn) is not null;
+        checks.Add(exists
+            ? Pass("attributes-column", $"Attributes column '{storageMapping.AttributesColumn}' exists.")
+            : Error("attributes-column", "Mapped attributes column is missing from the storage table.", storageMapping.AttributesColumn, null));
+        return exists;
+    }
+
+    private static void ValidateLayerDiscriminatorColumn(
+        StorageValidationMapping storageMapping,
+        TableInfo table,
+        List<LayerValidationCheck> checks)
+    {
+        if (string.IsNullOrWhiteSpace(storageMapping.LayerDiscriminatorColumn))
+        {
+            return;
+        }
+
+        checks.Add(FindColumn(table, storageMapping.LayerDiscriminatorColumn) is not null
+            ? Pass("layer-discriminator-column", $"Layer discriminator column '{storageMapping.LayerDiscriminatorColumn}' exists.")
+            : Error("layer-discriminator-column", "Mapped layer discriminator column is missing from the storage table.", storageMapping.LayerDiscriminatorColumn, null));
     }
 
     private void ValidatePermanentFilter(
@@ -332,13 +545,11 @@ internal sealed class LayerValidationService(
             return null;
         }
 
-        var (schemaName, tableName) = storageBinding.ResolveRelationalTable();
+        var (_, tableName) = storageBinding.ResolveRelationalTable();
 
         var primaryKeyColumn = storageBinding.ReadStringOption("primaryKeyColumn")
             ?? resource.FindPrimaryIdField()?.Name
             ?? FieldNames.ObjectId;
-        var geometryColumn = storageBinding.ReadStringOption("geometryColumn")
-            ?? resource.FindPrimaryGeometryField()?.Name;
         var storageSrid = storageBinding.ReadIntOption("storageSrid")
             ?? storageBinding.ReadIntOption("srid")
             ?? resource.Spatial?.StorageCrs?.ResolveSrid()
@@ -354,12 +565,29 @@ internal sealed class LayerValidationService(
             return null;
         }
 
-        return new StorageValidationMapping(
-            tableName!,
-            schemaName,
-            primaryKeyColumn,
-            geometryColumn,
-            storageSrid);
+        return BuildStorageValidationMapping(storageBinding, FeatureStorageMapping.FromMetadata(resource, storageBinding));
+    }
+
+    private static StorageValidationMapping BuildStorageValidationMapping(
+        MetadataV2StorageBinding storageBinding,
+        FeatureStorageMapping storage)
+    {
+        var usesServerFeatureTable = string.IsNullOrWhiteSpace(storageBinding.ConnectionId)
+            && storage.IsManagedFeatureTable
+            && !storage.IsSourceBacked;
+
+        return new StorageValidationMapping
+        {
+            TableName = storage.TableName,
+            SchemaName = storage.SchemaName,
+            PrimaryKeyColumn = storage.PrimaryKeyColumn,
+            GeometryColumn = storage.GeometryColumn,
+            StorageSrid = storage.StorageSrid,
+            ConnectionId = storageBinding.ConnectionId,
+            AttributesColumn = storage.AttributesColumn,
+            LayerDiscriminatorColumn = storage.LayerDiscriminatorColumn,
+            BindingKind = usesServerFeatureTable ? StorageBindingKind.ManagedFeatureStore : StorageBindingKind.Source
+        };
     }
 
     private static List<string> ValidateStorageMapping(
@@ -455,13 +683,26 @@ internal sealed class LayerValidationService(
             Actual = actual
         };
 
-    private sealed record StorageValidationMapping(
-        string TableName,
-        string? SchemaName,
-        string PrimaryKeyColumn,
-        string? GeometryColumn,
-        int? StorageSrid)
+    private enum StorageBindingKind
     {
+        Source,
+        ManagedFeatureStore
+    }
+
+    private sealed record StorageValidationMapping
+    {
+        public required string TableName { get; init; }
+        public string? SchemaName { get; init; }
+        public required string PrimaryKeyColumn { get; init; }
+        public string? GeometryColumn { get; init; }
+        public int? StorageSrid { get; init; }
+        public string? ConnectionId { get; init; }
+        public string? AttributesColumn { get; init; }
+        public string? LayerDiscriminatorColumn { get; init; }
+        public required StorageBindingKind BindingKind { get; init; }
+
+        public bool IsManagedStore => BindingKind == StorageBindingKind.ManagedFeatureStore;
+
         public string QualifiedName =>
             string.IsNullOrWhiteSpace(SchemaName) ? TableName : $"{SchemaName}.{TableName}";
     }

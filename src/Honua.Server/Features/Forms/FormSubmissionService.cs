@@ -10,13 +10,13 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 using Honua.Core.Features.Forms.Packages;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
 using Honua.ServiceDefaults;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -181,11 +181,7 @@ internal sealed partial class FormSubmissionService
                 var rejectedAttachmentOutcomes = rejectedAttachmentRecords
                     .Select(static record => record.Outcome)
                     .ToArray();
-                var statusCode = validation.Issues.Any(static issue =>
-                    string.Equals(issue.Code, "operationNotAllowed", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(issue.Code, "attachmentsNotAllowed", StringComparison.OrdinalIgnoreCase))
-                    ? StatusCodes.Status403Forbidden
-                    : StatusCodes.Status400BadRequest;
+                var statusCode = RejectionStatusCode(validation.Issues);
                 var rejected = BuildRejectedResponse(
                     submissionId,
                     packageVersion,
@@ -193,7 +189,7 @@ internal sealed partial class FormSubmissionService
                     validation.Issues,
                     statusCode == StatusCodes.Status403Forbidden,
                     rejectedAttachmentOutcomes);
-                await CompleteSubmissionAsync(submissionId, rejected, "rejected").ConfigureAwait(false);
+                await CompleteSubmissionAsync(submissionId, rejected, RejectedStatus).ConfigureAwait(false);
                 await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId, AuditOutcome.Failure, $"{{\"version\":{packageVersion.Version},\"issueCount\":{validation.Issues.Length}}}", CancellationToken.None)
                     .ConfigureAwait(false);
                 return Results.Json(rejected, FormPackageJsonContext.Default.FormSubmissionResponse, statusCode: statusCode);
@@ -294,13 +290,21 @@ internal sealed partial class FormSubmissionService
             request,
             [new FormValidationIssue { Code = refusal.Code, Severity = "error", Message = refusal.Message }],
             retryable: false);
-        await CompleteSubmissionAsync(submissionId, rejected, "rejected").ConfigureAwait(false);
+        await CompleteSubmissionAsync(submissionId, rejected, RejectedStatus).ConfigureAwait(false);
         await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId,
             refusal.IsPermissionDenied ? AuditOutcome.Denied : AuditOutcome.Failure,
             $"{{\"version\":{packageVersion.Version},\"refusal\":\"{refusal.Code}\"}}", CancellationToken.None).ConfigureAwait(false);
         return Results.Json(rejected, FormPackageJsonContext.Default.FormSubmissionResponse,
-            statusCode: refusal.IsPermissionDenied ? StatusCodes.Status403Forbidden : StatusCodes.Status400BadRequest);
+            statusCode: RejectionStatusCode(rejected.ValidationIssues));
     }
+
+    private static int RejectionStatusCode(IReadOnlyCollection<FormValidationIssue> issues)
+        => issues.Any(static issue =>
+            string.Equals(issue.Code, "operationNotAllowed", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(issue.Code, "attachmentsNotAllowed", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(issue.Code, FormEditRefusal.OwnerEditDenied, StringComparison.Ordinal))
+            ? StatusCodes.Status403Forbidden
+            : StatusCodes.Status400BadRequest;
 
     private async Task<FormPackageVersion?> ResolvePackageVersionAsync(
         string formId,
@@ -369,11 +373,9 @@ internal sealed partial class FormSubmissionService
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status409Conflict, "Submission with this idempotency key is still pending.");
         }
 
-        // A completed owner-policy refusal remains a refusal on replay. The idempotency
-        // lookup must not turn a previously denied write into an apparent HTTP success.
-        var statusCode = existing.Response.ValidationIssues.Any(static issue =>
-            string.Equals(issue.Code, FormEditRefusal.OwnerEditDenied, StringComparison.Ordinal))
-            ? StatusCodes.Status403Forbidden
+        // The idempotency lookup must not turn a rejected write into an apparent HTTP success.
+        var statusCode = existing.Response.Status == RejectedStatus
+            ? RejectionStatusCode(existing.Response.ValidationIssues)
             : StatusCodes.Status200OK;
         return Results.Json(CloneReplayResponse(existing.Response), FormPackageJsonContext.Default.FormSubmissionResponse,
             statusCode: statusCode);
@@ -767,7 +769,7 @@ internal sealed partial class FormSubmissionService
         var point = new GeometryFactory(new PrecisionModel(), srid)
             .CreatePoint(new Coordinate(longitude, latitude));
         point.SRID = srid;
-        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: true).Write(point);
+        return new GeometryWkbWriter { EmbedsSrid = true }.Write(point);
     }
 
     private static bool IsGeometryField(MetadataV2Field field)
@@ -913,7 +915,7 @@ internal sealed partial class FormSubmissionService
         => new()
         {
             SubmissionId = submissionId,
-            Status = "rejected",
+            Status = RejectedStatus,
             FormId = packageVersion.FormId,
             FormVersion = packageVersion.Version,
             Operation = request.Operation,

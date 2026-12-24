@@ -14,8 +14,6 @@ RYUK = "mirror.gcr.io/testcontainers/ryuk:0.14.0@sha256:7c1a8a9a47c780ed0f983770
 workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 UNCONDITIONAL_POSTGIS_SERVICES = 5
 assert workflow.count("image: " + PIN16) == UNCONDITIONAL_POSTGIS_SERVICES
-conditional_smoke_postgis = "image: ${{ vars.HONUA_BEDROCK_SMOKE_ROLE_ARN != '' && '" + PIN16 + "' || '' }}"
-assert workflow.count(conditional_smoke_postgis) == 1
 conditional_postgis = "image: ${{ toJSON(matrix.needs_postgres) != 'false' && '" + PIN16 + "' || '' }}"
 assert workflow.count(conditional_postgis) == 1
 assert "image: ${{ matrix.pg_service_image }}" in workflow

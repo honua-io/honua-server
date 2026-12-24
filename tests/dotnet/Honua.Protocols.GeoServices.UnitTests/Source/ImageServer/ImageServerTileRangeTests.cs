@@ -171,7 +171,8 @@ public sealed class ImageServerTileRangeTests
         rasterStore.QueryRastersAsync(default, default, default)
             .ReturnsForAnyArgs([]);
         var cogResolver = Substitute.For<ICogTileResolver>();
-        cogResolver.GetTileForLayerAsync(1, level, 0, 0, RasterFormat.COG, Arg.Any<CancellationToken>())
+        cogResolver.GetTileForLayerAsync(
+            new CogLayerTileRequest { LayerId = 1, Level = level, Row = 0, Col = 0, Format = RasterFormat.COG }, Arg.Any<CancellationToken>())
             .Returns(new CogTileLookup(
                 new RasterResult
                 {

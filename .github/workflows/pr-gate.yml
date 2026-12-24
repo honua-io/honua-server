@@ -99,20 +99,23 @@ jobs:
             echo "TMP=${RUNNER_TEMP}"
           } >> "${GITHUB_ENV}"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: vars.HONUA_PR_GATE_RUNNER != '' && env.REVIEW_FIRST_MODE != 'enforce'
+        id: trusted-base
+        if: vars.HONUA_PR_GATE_RUNNER != '' && env.REVIEW_FIRST_MODE != 'enforce' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
         continue-on-error: true
         timeout-minutes: 1
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
           sparse-checkout: |
             scripts/ci/select-gate-runner.sh
             scripts/ci/gate-runner-heartbeat.sh
           sparse-checkout-cone-mode: false
 
       - name: Assume the build-host wake role
-        if: vars.HONUA_PR_GATE_RUNNER != '' && env.REVIEW_FIRST_MODE != 'enforce' && github.event_name == 'pull_request'
+        if: vars.HONUA_PR_GATE_RUNNER != '' && env.REVIEW_FIRST_MODE != 'enforce' && steps.trusted-base.outcome == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         timeout-minutes: 2
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           role-to-assume: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
           aws-region: ${{ vars.HONUA_PR_GATE_RUNNER_REGION }}
@@ -120,7 +123,7 @@ jobs:
 
       - name: Select compute
         id: select
-        if: vars.HONUA_PR_GATE_RUNNER != '' && env.REVIEW_FIRST_MODE != 'enforce'
+        if: vars.HONUA_PR_GATE_RUNNER != '' && env.REVIEW_FIRST_MODE != 'enforce' && steps.trusted-base.outcome == 'success' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -196,9 +199,40 @@ jobs:
           analyzer-partition: ${{ matrix.analyzer-partition }}
           analyzer-test-partition: ${{ matrix.analyzer-test-partition || 'all' }}
 
+  flake-quarantine:
+    name: PR Gate / Flaky-test quarantine
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      quarantine_json: ${{ steps.quarantine.outputs.quarantine_json }}
+    steps:
+      - *job-temp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/quarantine-issues.py
+            scripts/ci/flake_quarantine.py
+            scripts/ci/quarantine_pr_guard.py
+            .github/test-projects.json
+          sparse-checkout-cone-mode: false
+      - name: Load validated flaky-test quarantine
+        id: quarantine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUARANTINE_OUT: ${{ runner.temp }}/honua-flake-quarantine.json
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/quarantine-issues.py snapshot --allow-unavailable --output "${QUARANTINE_OUT}"
+          python3 -c 'import sys; print("quarantine_json=" + open(sys.argv[1]).read().strip())' "${QUARANTINE_OUT}" >> "${GITHUB_OUTPUT}"
+
   fast-tests:
     name: PR Gate / Fast and architecture (${{ matrix.test-group }})
-    needs: runner-select
+    needs: [runner-select, flake-quarantine]
     # Hosted unless runner-select planned this group onto idle heavy runners
     # (start_heavy); forks always stay hosted.
     runs-on: ${{ contains(needs.runner-select.outputs.start_heavy, format(',{0},', matrix.test-group)) && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
@@ -270,10 +304,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
 
@@ -302,7 +342,7 @@ jobs:
     name: PR Gate / Fast and architecture (${{ matrix.test-group }})
     # Start after the parallel producer so a ready Server.Tests build is restored
     # instead of compiled again. Architecture and unit-fast stay on fast-tests.
-    needs: [runner-select, server-test-producer]
+    needs: [runner-select, server-test-producer, flake-quarantine]
     runs-on: ${{ contains(needs.runner-select.outputs.start_heavy, format(',{0},', matrix.test-group)) && vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
@@ -353,10 +393,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Plan server test restore
@@ -451,6 +497,7 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Plan server test producer
+        id: server-producer-plan
         if: (env.REVIEW_FIRST_MODE != 'enforce' || github.event_name != 'pull_request' || github.run_attempt > 1) && steps.docs-only.outputs.docs_only != 'true' && steps.generated-only.outputs.generated_only != 'true'
         env:
           CAP: ${{ env.AFFECTED_SHARDS_CAP }}
@@ -461,6 +508,7 @@ jobs:
           python3 scripts/ci/compute-affected-shards.py --cap "${CAP}" --time-budget --annotate-resources --json "artifacts/pr-gate/server-producer-shards.json"
           python3 scripts/ci/managed-test-build.py projects --lane pr-shards --matrix-file "artifacts/pr-gate/server-producer-shards.json" --output "artifacts/pr-gate/server-projects.json"
           python3 scripts/ci/partition-managed-producer.py server-projects --projects-file "artifacts/pr-gate/server-projects.json" --output "artifacts/pr-gate/server-projects.json"
+          echo "shards-consume-server-tests=$(jq 'length > 0' artifacts/pr-gate/server-projects.json)" >> "${GITHUB_OUTPUT}"
           python3 -c 'import json; from pathlib import Path; path = Path("artifacts/pr-gate/server-projects.json"); projects = json.loads(path.read_text() or "[]"); server = "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj"; projects = projects if server in projects else projects + [server]; path.write_text(json.dumps(projects) + "\n")'
 
       # Compile even when no selected shard consumes Server.Tests: this retains
@@ -483,6 +531,8 @@ jobs:
           mode: publish
           projects-file: artifacts/pr-gate/server-projects.json
           enabled: ${{ vars.HONUA_MANAGED_TEST_ARTIFACTS != 'false' && 'true' || 'false' }}
+          # The shards refuse to rebuild a missing output, and rerunning them never repeats a green producer.
+          require-restore: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && steps.server-producer-plan.outputs.shards-consume-server-tests == 'true' }}
 
       - name: Revalidate exact-head review before success
         if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt > 1
@@ -854,6 +904,7 @@ jobs:
       # Path-gated compatibility lanes (scripts/ci/affected-ci-lanes.py PR_GATE_LANES).
       postgres_compat: ${{ contains(steps.pr-gate-lanes.outputs.pr_gate_lanes, '"postgres":true') }}
       aot_publish_smoke: ${{ contains(steps.pr-gate-lanes.outputs.pr_gate_lanes, '"aot":true') }}
+      protocol_profiles: ${{ contains(steps.pr-gate-lanes.outputs.pr_gate_lanes, '"protocol_profiles":true') }}
       # Protocol change proofs (.github/protocol-change-proofs.json). Empty
       # unless the diff touches a protocol, naming, catalog or serving path.
       protocol_python_tests: ${{ steps.protocol-proofs.outputs.python_tests }}
@@ -970,7 +1021,7 @@ jobs:
     # Server.Tests shards restore the parallel producer. They do not read
     # pr-gate outputs, so they start when that producer finishes instead of
     # waiting for Build and tests (median 2.4 min later on 15-17 Nov).
-    needs: [affected-shards-select, server-test-producer, runner-select]
+    needs: [affected-shards-select, server-test-producer, runner-select, flake-quarantine]
     # Entries the selector marked `heavy` (shards short enough that the slower
     # pool cannot set this lane's wall clock; .github/ci-shards.json
     # pr_heavy_placement) run on the build host's honua-heavy runners when
@@ -1022,14 +1073,21 @@ jobs:
             echo "TMPDIR=${RUNNER_TEMP}"
             echo "TemporaryFiles__StorageDirectory=${RUNNER_TEMP}/honua-temp"
             echo "FileStorage__LocalStorage__BasePath=${RUNNER_TEMP}/honua-storage"
+            echo "SETUP_STARTED_EPOCH=$(date +%s)"
           } >> "${GITHUB_ENV}"
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Start freeing disk space
@@ -1064,15 +1122,17 @@ jobs:
 
       - name: Restore verified managed test outputs
         id: managed-consumer
+        timeout-minutes: 5
         uses: ./.github/actions/managed-test-artifacts
         with:
           mode: consume
           projects-file: artifacts/pr-gate/managed-projects.json
           producer-attempt: ${{ needs.server-test-producer.outputs.producer-attempt }}
           enabled: ${{ steps.consumer-plan.outputs.producer == 'server' && vars.HONUA_MANAGED_TEST_ARTIFACTS != 'false' && 'true' || 'false' }}
+          require-restore: 'true'
 
       - name: Build missing managed test outputs
-        timeout-minutes: 20
+        timeout-minutes: 8
         env:
           RESTORED_PROJECTS: ${{ steps.managed-consumer.outputs.restored-projects-file }}
         run: python3 scripts/ci/managed-test-build.py fallback --projects-file "artifacts/pr-gate/managed-projects.json" --restored-file "${RESTORED_PROJECTS}"
@@ -1106,6 +1166,27 @@ jobs:
           printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >&2 \
             || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
           scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
+
+      - name: Enforce setup time budget
+        env:
+          JOB_TIMEOUT_MINUTES: ${{ matrix.timeout_minutes }}
+          TEST_TIMEOUT_MINUTES: ${{ matrix.test_timeout_minutes }}
+        run: |
+          set -euo pipefail
+          now="$(date +%s)"
+          started="${SETUP_STARTED_EPOCH:-$now}"
+          elapsed=$((now - started))
+          reserve_minutes=3
+          budget_minutes=$((JOB_TIMEOUT_MINUTES - TEST_TIMEOUT_MINUTES - reserve_minutes))
+          if (( budget_minutes < 2 )); then
+            budget_minutes=2
+          fi
+          budget_seconds=$((budget_minutes * 60))
+          echo "Setup completed in ${elapsed}s (budget ${budget_seconds}s for job=${JOB_TIMEOUT_MINUTES}m, test=${TEST_TIMEOUT_MINUTES}m, reserve=${reserve_minutes}m)."
+          if (( elapsed > budget_seconds )); then
+            echo "::error title=Setup time budget exceeded (environment failure)::Shard setup took ${elapsed}s (budget ${budget_seconds}s); failing as an environment timeout before tests run rather than cancelling mid-test."
+            exit 1
+          fi
 
       - name: Run affected shard
         id: shard
@@ -1149,7 +1230,7 @@ jobs:
       && github.event_name == 'pull_request'
       && needs.affected-shards-select.outputs.skip != 'true'
       && needs.affected-shards-select.outputs.matrix_other != '[]'
-    needs: [affected-shards-select, pr-gate, server-test-producer]
+    needs: [affected-shards-select, pr-gate, server-test-producer, flake-quarantine]
     # Entries the selector marked `heavy` (shards short enough that the slower
     # pool cannot set this lane's wall clock; .github/ci-shards.json
     # pr_heavy_placement) run on the build host's honua-heavy runners when
@@ -1200,14 +1281,21 @@ jobs:
             echo "TMPDIR=${RUNNER_TEMP}"
             echo "TemporaryFiles__StorageDirectory=${RUNNER_TEMP}/honua-temp"
             echo "FileStorage__LocalStorage__BasePath=${RUNNER_TEMP}/honua-storage"
+            echo "SETUP_STARTED_EPOCH=$(date +%s)"
           } >> "${GITHUB_ENV}"
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Start freeing disk space
@@ -1235,6 +1323,7 @@ jobs:
 
       - name: Restore verified managed test outputs
         id: managed-consumer
+        timeout-minutes: 5
         uses: ./.github/actions/managed-test-artifacts
         with:
           mode: consume
@@ -1243,7 +1332,7 @@ jobs:
           enabled: ${{ steps.consumer-plan.outputs.producer != 'none' && vars.HONUA_MANAGED_TEST_ARTIFACTS != 'false' && 'true' || 'false' }}
 
       - name: Build missing managed test outputs
-        timeout-minutes: 20
+        timeout-minutes: 8
         env:
           RESTORED_PROJECTS: ${{ steps.managed-consumer.outputs.restored-projects-file }}
         run: python3 scripts/ci/managed-test-build.py fallback --projects-file "artifacts/pr-gate/managed-projects.json" --restored-file "${RESTORED_PROJECTS}"
@@ -1278,6 +1367,27 @@ jobs:
             || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
           scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
 
+      - name: Enforce setup time budget
+        env:
+          JOB_TIMEOUT_MINUTES: ${{ matrix.timeout_minutes }}
+          TEST_TIMEOUT_MINUTES: ${{ matrix.test_timeout_minutes }}
+        run: |
+          set -euo pipefail
+          now="$(date +%s)"
+          started="${SETUP_STARTED_EPOCH:-$now}"
+          elapsed=$((now - started))
+          reserve_minutes=3
+          budget_minutes=$((JOB_TIMEOUT_MINUTES - TEST_TIMEOUT_MINUTES - reserve_minutes))
+          if (( budget_minutes < 2 )); then
+            budget_minutes=2
+          fi
+          budget_seconds=$((budget_minutes * 60))
+          echo "Setup completed in ${elapsed}s (budget ${budget_seconds}s for job=${JOB_TIMEOUT_MINUTES}m, test=${TEST_TIMEOUT_MINUTES}m, reserve=${reserve_minutes}m)."
+          if (( elapsed > budget_seconds )); then
+            echo "::error title=Setup time budget exceeded (environment failure)::Shard setup took ${elapsed}s (budget ${budget_seconds}s); failing as an environment timeout before tests run rather than cancelling mid-test."
+            exit 1
+          fi
+
       - name: Run affected shard
         id: shard
         env:
@@ -1291,6 +1401,8 @@ jobs:
           HONUA_SERVER_TEST_CONFIGURATION: Release
           HONUA_SERVER_TEST_CSPROJ: ${{ matrix.csproj }}
           HONUA_SERVER_TEST_CSPROJS: ${{ toJSON(matrix.csprojs) }}
+          # Only Honua.Server.Tests has its Fast tests in another PR Gate job (server-fast).
+          HONUA_SERVER_TEST_EXCLUDE_FAST: 'false'
         run: scripts/ci/run-server-test-shard.sh
 
       # The timing artifact run-server-test-shard.sh writes is what the
@@ -1513,7 +1625,7 @@ jobs:
       github.event_name == 'pull_request'
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.postgres_compat == 'true'
-    needs: [affected-shards-select]
+    needs: [affected-shards-select, flake-quarantine]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -1562,10 +1674,16 @@ jobs:
 
       - name: Load validated flaky-test quarantine
         env:
-          GH_TOKEN: ${{ github.token }}
           HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+          HONUA_QUARANTINE_JSON: ${{ needs.flake-quarantine.outputs.quarantine_json }}
         run: |
-          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          set -euo pipefail
+          if [[ -n "${HONUA_QUARANTINE_JSON}" ]]; then
+            printf '%s\n' "${HONUA_QUARANTINE_JSON}" > "${HONUA_TEST_QUARANTINE_FILE}"
+          else
+            echo "::warning title=Flaky-test quarantine missing::Job output was empty; running with empty quarantine (every failure counts)."
+            printf '{"schema":"honua.flake-quarantine/v1","entries":[],"unavailable":true}\n' > "${HONUA_TEST_QUARANTINE_FILE}"
+          fi
           echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
 
       - name: Run Postgres compatibility tests
@@ -1732,6 +1850,32 @@ jobs:
             const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
             await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
 
+  protocol-profiles:
+    name: PR Gate / Reduced protocol profiles
+    if: >-
+      github.event_name == 'pull_request'
+      && !github.event.pull_request.draft
+      && needs.affected-shards-select.outputs.protocol_profiles == 'true'
+    needs: [affected-shards-select]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *job-temp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Select reduced protocol profiles
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/protocol-profile-selection.py --dry-run --all > "${RUNNER_TEMP}/protocol-profiles-all.json"
+          python3 -c 'import json, sys; d = json.loads(open(sys.argv[1]).read()); required = ["gsr", "ogc-api"]; missing = [p for p in required if p not in d["profiles"]]; assert not missing, missing; d["profiles"] = required; open(sys.argv[2], "w").write(json.dumps(d) + "\n")' "${RUNNER_TEMP}/protocol-profiles-all.json" "${RUNNER_TEMP}/protocol-profiles.json"
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Build selected protocol profiles
+        run: python3 scripts/ci/build-selected-protocol-profiles.py --selection "${RUNNER_TEMP}/protocol-profiles.json"
+
   serving-smoke-verdict:
     # The serving smoke builds an image, which stays out of this workflow
     # (ServingImageBoundaryTests), so it runs in protocol-serving-smoke.yml.
@@ -1767,7 +1911,7 @@ jobs:
     # PR marked ready merge before its heavy jobs ran. Ready runs keep the name.
     name: ${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}
     if: always()
-    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke]
+    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1786,6 +1930,7 @@ jobs:
           SERVING_SMOKE_RESULT: ${{ needs.serving-smoke-verdict.result }}
           POSTGRES_COMPAT_RESULT: ${{ needs.postgres-compat.result }}
           AOT_PUBLISH_SMOKE_RESULT: ${{ needs.aot-publish-smoke.result }}
+          PROTOCOL_PROFILES_RESULT: ${{ needs.protocol-profiles.result }}
         run: |
           # Draft admission deliberately skips heavy work. Failed or cancelled
           # work still fails, and the lightweight Format check must succeed.
@@ -1794,7 +1939,7 @@ jobs:
               echo "::error::Draft PR Gate failed: format=${FORMAT_RESULT}"
               exit 1
             fi
-            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}" "${POSTGRES_COMPAT_RESULT}" "${AOT_PUBLISH_SMOKE_RESULT}"; do
+            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}" "${POSTGRES_COMPAT_RESULT}" "${AOT_PUBLISH_SMOKE_RESULT}" "${PROTOCOL_PROFILES_RESULT}"; do
               if [[ "${result}" != success && "${result}" != skipped ]]; then
                 echo "::error::Draft PR Gate failed: heavy dependency=${result}"
                 exit 1
@@ -1823,6 +1968,10 @@ jobs:
           fi
           if [[ "${AOT_PUBLISH_SMOKE_RESULT}" != success && "${AOT_PUBLISH_SMOKE_RESULT}" != skipped ]]; then
             echo "::error::PR Gate failed: aot-publish-smoke=${AOT_PUBLISH_SMOKE_RESULT}"
+            exit 1
+          fi
+          if [[ "${PROTOCOL_PROFILES_RESULT}" != success && "${PROTOCOL_PROFILES_RESULT}" != skipped ]]; then
+            echo "::error::PR Gate failed: protocol-profiles=${PROTOCOL_PROFILES_RESULT}"
             exit 1
           fi
           if [[ "${SERVER_PRODUCER_RESULT}" != "success" ]]; then

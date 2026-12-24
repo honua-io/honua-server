@@ -115,7 +115,7 @@ jobs:
             github_actor=${{ github.actor }}
             github_token=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64
-          cache-to: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/trunk' && 'type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64,mode=max' || '' }}
           # buildx defaults to attaching provenance/SBOM attestations, which
           # produce an OCI image index (manifest list). The docker exporter
           # used by `load: true` cannot export a manifest list, so the build
@@ -266,7 +266,7 @@ jobs:
 
       - name: Upload GitHub Pages artifact
         if: inputs.publish_pages
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: artifacts/cite-evidence
 
@@ -457,7 +457,7 @@ jobs:
     steps:
       - name: Create organisation bot token
         id: bot
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}

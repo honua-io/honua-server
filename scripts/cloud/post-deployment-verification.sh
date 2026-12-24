@@ -28,7 +28,11 @@ echo "🔍 Starting post-deployment verification for Honua Server"
 echo "🔗 Base URL: $BASE_URL"
 echo "🏷️  Environment: $ENVIRONMENT"
 if [[ ${#ROUTING_ARGS[@]} -gt 0 ]]; then
-    echo "🧭 Route header: $EXTRA_CURL_HEADER"
+    if [[ "$EXTRA_CURL_HEADER" == *:* ]]; then
+        echo "🧭 Route header: ${EXTRA_CURL_HEADER%%:*}: [redacted]"
+    else
+        echo "🧭 Route header: [redacted]"
+    fi
 fi
 
 # Function to make HTTP requests with error handling

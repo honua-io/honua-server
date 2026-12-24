@@ -6,6 +6,7 @@ using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 
@@ -397,6 +398,8 @@ internal sealed partial class AlertPipeline : IAlertPipeline
             return null;
         }
 
+        // A rule watches the dataset, not one of its published layers, so only the dataset's own restrictions apply.
+        using var wholeResource = LayerDefinitionFilterScope.PushWholeResource();
         if (change.HasCommittedImage && _changeReader is IAlertCommittedSnapshotSource snapshots)
         {
             return await snapshots
@@ -436,6 +439,7 @@ internal sealed partial class AlertPipeline : IAlertPipeline
             return cachedFeature;
         }
 
+        using var wholeResource = LayerDefinitionFilterScope.PushWholeResource();
         var feature = await _featureReader.GetAsync(layerId, objectId, cancellationToken).ConfigureAwait(false);
         featureCache[key] = feature;
         return feature;

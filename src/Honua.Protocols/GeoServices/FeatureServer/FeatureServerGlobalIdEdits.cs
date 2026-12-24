@@ -26,6 +26,7 @@ internal sealed class GlobalIdSlotResolution
 
 internal static class FeatureServerGlobalIdEdits
 {
+    [RequiresPublishedLayerScope]
     internal static Task<IReadOnlyDictionary<long, Feature>> ResolveUpdateSlotsAsync(
         GeoServicesFeature[] updates,
         GlobalIdSlotResolution resolution,
@@ -54,6 +55,7 @@ internal static class FeatureServerGlobalIdEdits
         return MapSlotsAsync(resolution, lookupIds, cancellationToken);
     }
 
+    [RequiresPublishedLayerScope]
     internal static Task<IReadOnlyDictionary<long, Feature>> ResolveDeleteSlotsAsync(
         object[] deletes,
         GlobalIdSlotResolution resolution,
@@ -100,6 +102,7 @@ internal static class FeatureServerGlobalIdEdits
         }
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IReadOnlyDictionary<long, Feature>> MapSlotsAsync(
         GlobalIdSlotResolution resolution,
         List<string> lookupIds,
@@ -121,6 +124,7 @@ internal static class FeatureServerGlobalIdEdits
         return resolved;
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IReadOnlyDictionary<string, Feature>?> QuerySlotsAsync(
         GlobalIdSlotResolution resolution,
         List<string> lookupIds,

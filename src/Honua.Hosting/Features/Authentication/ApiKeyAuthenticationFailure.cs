@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using Grpc.AspNetCore.Server;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
@@ -16,6 +17,7 @@ internal static class ApiKeyAuthenticationFailure
     private const string GrpcUnauthenticated = "16";
     private const string ApiKeySchemeName = "ApiKey";
     private const string BearerSchemeName = "Bearer";
+    internal const string BasicSchemePrefix = "Basic ";
     private static readonly object ApiKeyHeaderFailureKey = new();
     private static readonly object RefusedCredentialKey = new();
     private static readonly object BearerFailureKey = new();
@@ -79,6 +81,42 @@ internal static class ApiKeyAuthenticationFailure
         var trimmed = value.TrimStart();
         return trimmed.StartsWith(ApiKeySchemeName, StringComparison.OrdinalIgnoreCase)
             && (trimmed.Length == ApiKeySchemeName.Length || char.IsWhiteSpace(trimmed[ApiKeySchemeName.Length]));
+    }
+
+    // The key of an "Authorization: ApiKey" value, or null when the value uses another scheme or names no key.
+    internal static string? ReadAuthorizationSchemeApiKey(string? value)
+    {
+        if (value is null || !IsAuthorizationApiKeyScheme(value))
+        {
+            return null;
+        }
+
+        var apiKey = value.TrimStart()[ApiKeySchemeName.Length..].Trim();
+        return apiKey.Length == 0 ? null : apiKey;
+    }
+
+    // The password of an "Authorization: Basic" value, or null when the value uses another scheme or is malformed.
+    internal static string? ReadBasicAuthorizationPassword(string? value)
+    {
+        if (value is null || !value.StartsWith(BasicSchemePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        byte[] decodedBytes;
+        try
+        {
+            decodedBytes = Convert.FromBase64String(value[BasicSchemePrefix.Length..].Trim());
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+
+        var decoded = Encoding.UTF8.GetString(decodedBytes);
+        var separatorIndex = decoded.IndexOf(':');
+        var password = separatorIndex < 0 ? string.Empty : decoded[(separatorIndex + 1)..];
+        return string.IsNullOrWhiteSpace(password) ? null : password;
     }
 
     internal static bool IsAuthorizationBearerScheme(string value)

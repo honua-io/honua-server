@@ -60,6 +60,29 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task GetStatisticsAsync_RasterIdBelongingToDifferentLayer_ReturnsEmpty()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreStatisticsTests));
+        try
+        {
+            await CreateRasterTablesAsync(schemaName);
+            var rasterId = await InsertConstantRasterAsync(schemaName, "owned-raster", value: 7, upperLeftX: 0);
+            var store = CreateStore(schemaName);
+
+            // Seed persisted statistics under the owning layer first.
+            (await store.GetStatisticsAsync(LayerId, rasterId)).Should().ContainSingle();
+
+            var fromOtherLayer = await store.GetStatisticsAsync(LayerId + 1, rasterId);
+
+            fromOtherLayer.Should().BeEmpty("persisted statistics must remain scoped to the raster's own layer");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
     public async Task GetStatisticsAsync_WhenPersistenceFails_StillCountsNoData()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreStatisticsTests));
@@ -182,6 +205,39 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
 
             (await CountAsync(schemaName, $"SELECT COUNT(DISTINCT raster_signature) FROM raster_layer_statistics WHERE layer_id = {LayerId}"))
                 .Should().Be(1, "stale signatures must be pruned when a new snapshot is persisted");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task UpdateRasterMetadataAsync_AcquisitionDateChange_InvalidatesCachedMosaicStatistics()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreStatisticsTests));
+        try
+        {
+            await CreateRasterTablesAsync(schemaName);
+            await CoreMigrationTestFixture.ApplyRasterLayerStatisticsAsync(fixture, schemaName);
+            var older = await InsertConstantRasterAsync(schemaName, "older", value: 10, upperLeftX: 0);
+            var newer = await InsertConstantRasterAsync(schemaName, "newer", value: 40, upperLeftX: 0);
+            await ExecuteAsync(schemaName, $"UPDATE raster_data SET acquisition_date = '2024-01-01T00:00:00Z' WHERE id = {older}");
+            await ExecuteAsync(schemaName, $"UPDATE raster_data SET acquisition_date = '2025-01-01T00:00:00Z' WHERE id = {newer}");
+            var store = CreateStore(schemaName);
+
+            var before = await store.GetMosaicStatisticsAsync(LayerId, [older, newer], RasterMergeStrategy.Newest);
+            before.Should().ContainSingle().Which.MaxValue.Should().Be(40);
+            (await CountAsync(schemaName, $"SELECT COUNT(*) FROM raster_layer_statistics WHERE layer_id = {LayerId}")).Should().Be(1);
+
+            await store.UpdateRasterMetadataAsync(
+                LayerId,
+                older,
+                new RasterMetadataUpdate { AcquisitionDate = Optional.Of<DateTimeOffset?>(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)) });
+
+            (await CountAsync(schemaName, $"SELECT COUNT(*) FROM raster_layer_statistics WHERE layer_id = {LayerId}")).Should().Be(0);
+            var after = await store.GetMosaicStatisticsAsync(LayerId, [older, newer], RasterMergeStrategy.Newest);
+            after.Should().ContainSingle().Which.MaxValue.Should().Be(10);
         }
         finally
         {

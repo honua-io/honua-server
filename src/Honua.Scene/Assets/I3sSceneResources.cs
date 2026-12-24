@@ -8,7 +8,18 @@ namespace Honua.Scene.Assets;
 
 internal interface II3sSceneResourceProvider
 {
-    Task<I3sSceneResources?> GetResourcesAsync(SceneDataset scene, CancellationToken cancellationToken);
+    Task<I3sSceneAvailability> GetResourcesAsync(SceneDataset scene, CancellationToken cancellationToken);
+}
+
+// The resources I3S serves for a scene, or why it serves none. The reason is shown to clients.
+internal sealed record I3sSceneAvailability(I3sSceneResources? Resources, string? UnavailableReason)
+{
+    public string? UnavailableNotice
+        => UnavailableReason is null ? null : $"This scene is not available as I3S: {UnavailableReason}";
+
+    public static I3sSceneAvailability Available(I3sSceneResources resources) => new(resources, UnavailableReason: null);
+
+    public static I3sSceneAvailability Unavailable(string reason) => new(Resources: null, reason);
 }
 
 internal sealed record I3sSceneResources(

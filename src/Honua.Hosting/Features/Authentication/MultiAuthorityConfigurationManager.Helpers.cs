@@ -23,8 +23,20 @@ internal readonly record struct AuthoritySource
 
 internal sealed partial class MultiAuthorityConfigurationManager
 {
-    private void StoreRefreshedConfiguration(AuthorityState state, OpenIdConnectConfiguration configuration)
+    private bool StoreRefreshedConfiguration(AuthorityState state, OpenIdConnectConfiguration configuration)
     {
+        if (!IsAllowedDiscoveryIssuer(configuration.Issuer, state.Authority, state.IssuerAliases))
+        {
+            var issuerMismatch = CreateIssuerMismatch();
+            RecordRefreshFailure(state, issuerMismatch);
+            lock (state.Gate)
+            {
+                state.IssuerMismatch = issuerMismatch;
+            }
+
+            return false;
+        }
+
         var now = _timeProvider.GetUtcNow();
         lock (state.Gate)
         {
@@ -32,6 +44,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
             state.CachedAtUtc = now;
             state.RefreshRequested = false;
             state.NextScheduledRefreshAttemptUtc = null;
+            state.IssuerMismatch = null;
         }
 
         if (_logger is not null)
@@ -39,7 +52,12 @@ internal sealed partial class MultiAuthorityConfigurationManager
             var keyCount = configuration.SigningKeys?.Count ?? 0;
             OidcAuthenticationLog.JwksRefreshSucceededForUnknownKid(_logger, state.Authority, keyCount);
         }
+
+        return true;
     }
+
+    private static InvalidOperationException CreateIssuerMismatch()
+        => new("OIDC discovery document issuer does not match the configured authority or its aliases.");
 
     private void RecordRefreshFailure(AuthorityState state, Exception ex)
     {
@@ -47,6 +65,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
         lock (state.Gate)
         {
             state.NextScheduledRefreshAttemptUtc = retryAt;
+            state.IssuerMismatch = null;
         }
 
         if (_logger is not null)
@@ -411,6 +430,7 @@ internal sealed partial class MultiAuthorityConfigurationManager
         public DateTimeOffset? CachedAtUtc { get; set; }
         public DateTimeOffset? LastOnDemandRefreshUtc { get; set; }
         public DateTimeOffset? NextScheduledRefreshAttemptUtc { get; set; }
+        public InvalidOperationException? IssuerMismatch { get; set; }
         public bool RefreshRequested { get; set; }
         public Task<OpenIdConnectConfiguration?>? InFlightRefresh { get; set; }
         public Task<(OpenIdConnectConfiguration? Configuration, Exception? Failure)>? InFlightColdLoad { get; set; }

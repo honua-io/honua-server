@@ -3,9 +3,9 @@
 
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Infrastructure.Helpers;
 
@@ -14,9 +14,9 @@ internal static class SpatialFilterHelpers
     private static readonly GeometryFactory _wgs84Factory = NtsGeometryServices.Instance.CreateGeometryFactory(srid: 4326);
 
     [ThreadStatic]
-    private static WKBWriter? _wkbWriter;
+    private static GeometryWkbWriter? _wkbWriter;
 
-    private static WKBWriter GetWkbWriter() => _wkbWriter ??= new WKBWriter();
+    private static GeometryWkbWriter GetWkbWriter() => _wkbWriter ??= new GeometryWkbWriter();
 
     public static SpatialFilter CreateBboxSpatialFilter(
         double minX, double minY, double maxX, double maxY, int srid)

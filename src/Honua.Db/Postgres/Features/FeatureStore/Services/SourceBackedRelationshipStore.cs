@@ -110,12 +110,10 @@ internal sealed class SourceBackedRelationshipStore(
 
         var binding = await router!.ResolveBindingAsync(snapshot, service, resource.Resource, publication, layerId,
             FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
-        var reader = binding.Provider is IBindableFeatureDataProvider bindable
-            ? bindable.CreateReaderForBinding(binding)
-            : binding.Provider.Reader;
-        return (reader, DataProviderNames.Normalize(binding.Provider.ProviderName) == DataProviderNames.Postgis);
+        return (FeatureProviderQueryRouter.CreateReader(binding with { NamedLayer = null }), DataProviderNames.Normalize(binding.Provider.ProviderName) == DataProviderNames.Postgis);
     }
 
+    [RequiresPublishedLayerScope]
     internal static async Task<QueryResult<Feature>> QueryReadersAsync(
         IFeatureReader originReader,
         IFeatureReader destinationReader,
@@ -200,6 +198,7 @@ internal sealed class SourceBackedRelationshipStore(
             outFields = outFields!.Value.Add(query.DestinationForeignKeyField);
         }
 
+        using var relatedFilterScope = LayerDefinitionFilterScope.NameOrKeep(query.RelatedPublication);
         var children = await destinationReader.QueryAsync(relatedLayerId, new FeatureQuery
         {
             Where = string.IsNullOrWhiteSpace(query.Where) ? joinWhere : $"({query.Where}) AND ({joinWhere})",

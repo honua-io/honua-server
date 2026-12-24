@@ -6,7 +6,7 @@ using Honua.Protocols.GeoServices.Models;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Models;
 
-public sealed class FeatureServerResponse
+public sealed record FeatureServerResponse
 {
     // No the reference GSR server version (currentVersion/fullVersion) is advertised. Honua is an
     // independent GeoServices REST server and must not impersonate a specific the reference GSR server
@@ -58,7 +58,7 @@ public sealed class FeatureServerResponse
 
     public GeoServicesFieldInfo[] Fields { get; init; } = [];
 
-    public ServiceRelationshipSummary[] Relationships { get; init; } = [];
+    public ServiceRelationshipSummary[]? Relationships { get; init; } = [];
 
     public bool SupportsRelationshipsResource { get; init; }
 

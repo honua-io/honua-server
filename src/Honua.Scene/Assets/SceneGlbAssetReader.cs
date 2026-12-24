@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -9,7 +10,6 @@ namespace Honua.Scene.Assets;
 
 internal sealed class SceneGlbAssetReader
 {
-    private const int MaxVertices = 250_000;
     private const int MaxVisitedNodes = 100_000;
     private const int MaxStructuralProperties = 256;
     private const long MaxStructuralCells = 1_000_000;
@@ -43,6 +43,11 @@ internal sealed class SceneGlbAssetReader
     public static IReadOnlyList<SceneDecodedMesh> Read(byte[] container, double[] tileTransform, string? upAxis, Func<string, byte[]> readRelativeAsset, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (container.AsSpan().StartsWith("pnts"u8))
+        {
+            throw PointOrLineGeometry();
+        }
+
         var glb = container.AsMemory();
         var batchCount = 0;
         JsonElement batch = default;
@@ -67,7 +72,7 @@ internal sealed class SceneGlbAssetReader
             using var featureDocument = JsonDocument.Parse(container.AsMemory(28, featureJsonLength));
             var feature = featureDocument.RootElement;
             batchCount = feature.GetProperty("BATCH_LENGTH").GetInt32();
-            if (batchCount < 0 || batchCount > MaxVertices)
+            if (batchCount < 0 || batchCount > I3sServingLimits.MaxMeshVertices)
             {
                 throw new InvalidDataException("Invalid B3DM batch count.");
             }
@@ -259,6 +264,11 @@ internal sealed class SceneGlbAssetReader
         }
 
         var mode = primitive.TryGetProperty("mode", out var encodedMode) ? encodedMode.GetInt32() : 4;
+        if (mode is >= 0 and < 4)
+        {
+            throw PointOrLineGeometry();
+        }
+
         if (mode is not (4 or 5 or 6) || primitive.TryGetProperty("targets", out _))
         {
             throw new InvalidDataException("Content is not a baked triangle mesh.");
@@ -312,9 +322,9 @@ internal sealed class SceneGlbAssetReader
         }
 
         var faceCount = mode == 4 ? indices.Length / 3 : indices.Length - 2;
-        if (checked((_triangles.Count + faceCount) * 3) > MaxVertices)
+        if (checked((_triangles.Count + faceCount) * 3) > I3sServingLimits.MaxMeshVertices)
         {
-            throw new InvalidDataException("Mesh exceeds the serving vertex budget.");
+            throw MeshVerticesExceeded();
         }
 
         for (var face = 0; face < faceCount; face++)
@@ -387,7 +397,8 @@ internal sealed class SceneGlbAssetReader
             _ => throw new InvalidDataException("Unsupported vertex accessor.")
         };
         var count = accessor.GetProperty("count").GetInt32();
-        if (count <= 0 || count > MaxVertices || (expectedComponents != 0 && expectedComponents != components))
+        if (count > I3sServingLimits.MaxMeshVertices) { throw MeshVerticesExceeded(); }
+        if (count <= 0 || (expectedComponents != 0 && expectedComponents != components))
         {
             throw new InvalidDataException("Invalid vertex accessor dimensions.");
         }
@@ -784,7 +795,7 @@ internal sealed class SceneGlbAssetReader
 
         var table = tables[0];
         var count = table.GetProperty("count").GetInt32();
-        if (count <= 0 || count > MaxVertices)
+        if (count <= 0 || count > I3sServingLimits.MaxMeshVertices)
         {
             throw new InvalidDataException("Invalid feature table count.");
         }
@@ -794,6 +805,7 @@ internal sealed class SceneGlbAssetReader
         foreach (var definition in schema.EnumerateObject())
         {
             RejectMetadataModifiers(definition.Value);
+            RejectNonScalarNoData(definition.Value);
         }
 
         var propertyCount = 0;
@@ -816,6 +828,8 @@ internal sealed class SceneGlbAssetReader
             }
 
             RejectMetadataModifiers(property.Value);
+            RejectPropertyNoData(property.Value);
+
             var definition = schema.GetProperty(property.Name);
             if (definition.TryGetProperty("array", out var array) && array.GetBoolean())
             {
@@ -876,9 +890,11 @@ internal sealed class SceneGlbAssetReader
                     throw new InvalidDataException("Scalar property buffer is truncated.");
                 }
 
+                var noData = ReadNoData(definition, component);
                 for (var row = 0; row < count; row++)
                 {
-                    rows[row][property.Name] = ReadStructuralScalar(values, row * width, component);
+                    var value = ReadStructuralScalar(values, row * width, component);
+                    rows[row][property.Name] = value.Equals(noData) ? null : value;
                 }
             }
             else
@@ -890,11 +906,27 @@ internal sealed class SceneGlbAssetReader
         return Features(rows);
     }
 
+    private static void RejectNonScalarNoData(JsonElement definition)
+    {
+        if (definition.TryGetProperty("noData", out _) && definition.GetProperty("type").GetString() != "SCALAR")
+        {
+            throw new InvalidDataException("Only scalar metadata may declare a noData value.");
+        }
+    }
+
+    private static void RejectPropertyNoData(JsonElement property)
+    {
+        if (property.TryGetProperty("noData", out _))
+        {
+            throw new InvalidDataException("A noData value must be declared by the metadata class.");
+        }
+    }
+
     private static void RejectMetadataModifiers(JsonElement declaration)
     {
         // Publishing raw values for these declarations would silently change the
         // source's meaning. This serving profile requires them to be baked.
-        foreach (var name in new[] { "normalized", "offset", "scale", "noData", "default" })
+        foreach (var name in new[] { "normalized", "offset", "scale", "default" })
         {
             if (declaration.TryGetProperty(name, out _))
             {
@@ -902,6 +934,16 @@ internal sealed class SceneGlbAssetReader
             }
         }
     }
+
+    // The result has the type ReadStructuralScalar returns for the component, so the two compare exactly.
+    private static object? ReadNoData(JsonElement definition, string? component)
+        => !definition.TryGetProperty("noData", out var noData) ? null
+            : component switch
+            {
+                "FLOAT32" or "FLOAT64" => (object)noData.GetDouble(),
+                "UINT64" => (object)noData.GetUInt64(),
+                _ => (object)noData.GetInt64()
+            };
 
     private static List<SceneCachedFeature> Features(Dictionary<string, object?>[] rows)
     {
@@ -968,6 +1010,13 @@ internal sealed class SceneGlbAssetReader
         JsonValueKind.Number => value.GetDouble(),
         _ => throw new InvalidDataException("Batch attributes must be scalar values.")
     };
+
+    private static InvalidDataException PointOrLineGeometry()
+        => new("It has point or line geometry; I3S serves triangle meshes only.");
+
+    private static InvalidDataException MeshVerticesExceeded()
+        => new(string.Create(CultureInfo.InvariantCulture,
+            $"One of its tiles holds more than {I3sServingLimits.MaxMeshVertices:N0} triangle vertices."));
 
     private static int CheckedIndex(double value, int count) => value >= 0 && value < count && value == Math.Truncate(value)
         ? (int)value : throw new InvalidDataException("Invalid mesh or feature index.");

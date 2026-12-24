@@ -51,15 +51,17 @@ public sealed class SldConstructsConversionTests
         ExpressionEvaluator.Evaluate(suffixFilter, Props("name", "Oak Rd Ext"), zoom).Should().Be(false);
     }
 
-    [UnitTest]
-    public void Convert_PropertyIsLike_ContainsCaseInsensitiveAndSingleChar_FiltersFeatures()
+    [UnitTheory]
+    [InlineData("false")]
+    [InlineData("0")]
+    public void Convert_PropertyIsLike_ContainsCaseInsensitiveAndSingleChar_FiltersFeatures(string matchCase)
     {
-        const string xml = @"<?xml version=""1.0"" encoding=""UTF-8""?>
+        var xml = $@"<?xml version=""1.0"" encoding=""UTF-8""?>
 <StyledLayerDescriptor version=""1.0.0"" xmlns=""http://www.opengis.net/sld"" xmlns:ogc=""http://www.opengis.net/ogc"">
   <NamedLayer><Name>like</Name><UserStyle><FeatureTypeStyle>
     <Rule>
       <Name>contains-ci</Name>
-      <ogc:Filter><ogc:PropertyIsLike wildCard=""*"" singleChar=""?"" escapeChar=""\"" matchCase=""false""><ogc:PropertyName>name</ogc:PropertyName><ogc:Literal>*Park*</ogc:Literal></ogc:PropertyIsLike></ogc:Filter>
+      <ogc:Filter><ogc:PropertyIsLike wildCard=""*"" singleChar=""?"" escapeChar=""\"" matchCase=""{matchCase}""><ogc:PropertyName>name</ogc:PropertyName><ogc:Literal>*Park*</ogc:Literal></ogc:PropertyIsLike></ogc:Filter>
       <PolygonSymbolizer><Fill><CssParameter name=""fill"">#654321</CssParameter></Fill></PolygonSymbolizer>
     </Rule>
     <Rule>

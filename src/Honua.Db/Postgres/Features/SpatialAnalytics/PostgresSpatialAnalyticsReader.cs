@@ -71,6 +71,7 @@ internal sealed class PostgresSpatialAnalyticsReader : ISpatialAnalyticsReader
         // matchCount, carry fields and join-side statistics only aggregate rows a direct
         // query of the join layer would return; its field masks decide which join-layer
         // fields carryFields / outStatistics may name.
+        using var joinFilterScope = LayerDefinitionFilterScope.NameOrKeep(joinQuery.JoinPublication);
         var joinLayerFilter = await _readSecurity
             .ResolveEnforcedSqlFilterAsync(joinQuery.JoinLayerId, cancellationToken)
             .ConfigureAwait(false);

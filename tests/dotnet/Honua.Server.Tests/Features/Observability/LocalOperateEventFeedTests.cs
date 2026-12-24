@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Tests.Features.Observability;
 
-public sealed class LocalOperateEventFeedTests
+public sealed partial class LocalOperateEventFeedTests
 {
     [UnitTest]
     public async Task ListAsync_MergesAndSortsAcrossSources()
@@ -1008,6 +1008,7 @@ public sealed class LocalOperateEventFeedTests
         private readonly List<string> _activeIds = new();
         private readonly Dictionary<string, IOperationProgress> _records = new();
         public int ActiveIdsCalls { get; private set; }
+        public string? UnreadableOperationId { get; init; }
 
         public void Add(IOperationProgress progress)
         {
@@ -1028,7 +1029,9 @@ public sealed class LocalOperateEventFeedTests
         }
 
         public Task<IOperationProgress?> GetProgressAsync(string operationId, CancellationToken cancellationToken = default)
-            => Task.FromResult(_records.GetValueOrDefault(operationId));
+            => operationId == UnreadableOperationId
+                ? Task.FromException<IOperationProgress?>(new InvalidOperationException("progress store offline"))
+                : Task.FromResult(_records.GetValueOrDefault(operationId));
 
         public Task<TProgress?> GetProgressAsync<TProgress>(string operationId, CancellationToken cancellationToken = default)
             where TProgress : class, IOperationProgress

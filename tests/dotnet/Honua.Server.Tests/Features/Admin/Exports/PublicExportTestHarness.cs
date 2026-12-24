@@ -45,6 +45,7 @@ internal sealed record PromotionScenario
 internal sealed class PromotionHarness
 {
     public required PublicExportPromoter Promoter { get; init; }
+    public required PublicExportRevocationService Revocation { get; init; }
     public IPublicPublicationDestination? Destination { get; init; }
     public required PublicExportPromotionInput Input { get; init; }
     public required InMemoryPublicExportStateStore StateStore { get; init; }
@@ -82,6 +83,7 @@ internal sealed class PromotionHarness
         return new PromotionHarness
         {
             Promoter = new PublicExportPromoter(deps, destination),
+            Revocation = revocation,
             Destination = destination,
             Input = input,
             StateStore = stateStore,
@@ -300,9 +302,17 @@ internal sealed class PromotionHarness
             PrivateStore = store,
             Resource = resource,
             Service = service,
+            Layer = LayerOf(service, resource),
             StorageLayerId = 7,
             LayerIndex = 0,
             MetadataRevision = 12
         };
     }
+
+    private static MetadataV2Layer LayerOf(MetadataV2Service service, MetadataV2Object resource) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "pub-parcels", Name = "parcels" },
+        ServiceId = service.Metadata.Id,
+        ResourceId = resource.Metadata.Id
+    };
 }

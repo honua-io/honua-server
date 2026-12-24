@@ -243,7 +243,7 @@ internal static partial class PrintingToolsRequestHandlers
             var styleLayers = resolved.StyleLayers;
 
             // Query features for the (potentially scale-adjusted) render extent
-            var serviceSrid = ResolveServiceSrid(resolved.Service, resolved.Resource);
+            var serviceSrid = resolved.Service.ResolveSrid(resolved.Resource);
             var spatialFilter = SpatialFilterHelpers.CreateBboxSpatialFilter(
                 renderExtent.MinX, renderExtent.MinY, renderExtent.MaxX, renderExtent.MaxY, extentSrid);
             var featureQuery = new FeatureQuery
@@ -265,6 +265,7 @@ internal static partial class PrintingToolsRequestHandlers
                     ? featureReader
                     : await LayerFeatureReaders.ResolveAsync(authorizationServices, resolved.Source, cancellationToken).ConfigureAwait(false),
                 LayerId = resolved.StorageLayerId,
+                Publication = resolved.Source.Publication,
                 Query = featureQuery
             };
             await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, cancellationToken))
@@ -347,13 +348,16 @@ internal static partial class PrintingToolsRequestHandlers
             var service = serviceResult.Resource;
             var targetLayers = opLayer.ResolvedLayerId.HasValue
                 ? ResolveSinglePublication(snapshot, service.Metadata.Id, opLayer.ResolvedLayerId.Value)
-                : ServiceSublayersBottomFirst(snapshot, service.Metadata.Id, opLayer);
+                : ServiceSublayersBottomFirst(
+                    snapshot,
+                    snapshot.LayersServedThrough(service, (opLayer.ResolvedServiceType ?? ServiceProtocols.MapServer, tenantId)),
+                    opLayer);
 
             foreach (var publication in targetLayers)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var resource = ResolveResource(snapshot, publication);
-                if (!snapshot.IsRoutable(publication)) continue;
+                if (!snapshot.IsRoutable(publication, opLayer.ResolvedServiceType ?? ServiceProtocols.MapServer)) continue;
 
                 var storageLayerId = snapshot.ResolveStorageLayerId(publication)
                     ?? snapshot.ResolveStorageLayerId(resource!);
@@ -409,11 +413,6 @@ internal static partial class PrintingToolsRequestHandlers
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Layer publication)
         => snapshot.ResolveResource(publication);
-
-    private static int ResolveServiceSrid(MetadataV2Service service, MetadataV2Object resource)
-        => service.SpatialReference?.ResolveSrid()
-            ?? resource.ReadSrid()
-            ?? 4326;
 
     private readonly record struct ResolvedLayer(
         WebMapOperationalLayer OperationalLayer,

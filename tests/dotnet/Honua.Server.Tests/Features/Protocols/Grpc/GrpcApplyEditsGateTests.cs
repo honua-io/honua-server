@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
 using Grpc.Core;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -198,6 +199,19 @@ public sealed partial class GrpcApplyEditsGateTests : IDisposable
                 Resource = resource ?? ShirtResource(),
                 ConfigureServices = services => services.AddSingleton<IFeatureEditHooks>(_hooks),
             });
+
+    private GrpcApplyEditsIdempotencyTests.ServiceHarness MaskedHarness(IFeatureReader reader, MetadataV2Object resource)
+    {
+        var masks = Substitute.For<IFieldMaskSource>();
+        masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>()).Returns(ImmutableArray.Create("color"));
+        return new(
+            _receipts,
+            new GrpcApplyEditsIdempotencyTests.ServiceHarness.HarnessParts(reader, RecordingWriter())
+            {
+                Resource = resource,
+                ConfigureServices = services => services.AddSingleton<IFeatureEditHooks>(_hooks).AddSingleton(masks),
+            });
+    }
 
     private static ServerCallContext Context(GrpcApplyEditsIdempotencyTests.ServiceHarness harness)
         => harness.Context(GrpcApplyEditsIdempotencyTests.Subject("editor", issuer: "https://issuer-a.example"), tenantId: null);

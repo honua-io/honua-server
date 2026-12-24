@@ -41,6 +41,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         AppendFilter(sql, query);
         // Positional: a source table may itself have a "boundary" column, which GROUP BY would prefer over the alias.
         sql.Append(CultureInfo.InvariantCulture, " GROUP BY 1 ORDER BY 1");
+        if (query.Limit is { } limit)
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" LIMIT {sql.AddParameter(limit)}");
+        }
 
         try
         {

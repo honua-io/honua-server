@@ -286,22 +286,29 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
     {
         var styleIdsByReference = BuildStyleReferenceLookup(serviceInfo.Styles);
 
-        var dataStores = request.DataStoreNames == null
-            ? serviceInfo.DataStores
-            : serviceInfo.DataStores.Where(ds => IsResourceRequested(ds.WorkspaceName, ds.Name, request.DataStoreNames)).ToArray();
+        var requestedWorkspaces = request.WorkspaceNames is { Length: > 0 } names ? names : null;
 
-        var layers = request.LayerNames == null
-            ? serviceInfo.Layers
-            : serviceInfo.Layers.Where(l => IsResourceRequested(l.WorkspaceName, l.Name, request.LayerNames)).ToArray();
+        var dataStores = serviceInfo.DataStores
+            .Where(ds => IsOwnedByRequestedWorkspace(ds.WorkspaceName, requestedWorkspaces) &&
+                (request.DataStoreNames == null || IsResourceRequested(ds.WorkspaceName, ds.Name, request.DataStoreNames)))
+            .ToArray();
+
+        var layers = serviceInfo.Layers
+            .Where(l => IsOwnedByRequestedWorkspace(l.WorkspaceName, requestedWorkspaces) &&
+                (request.LayerNames == null || IsResourceRequested(l.WorkspaceName, l.Name, request.LayerNames)))
+            .ToArray();
 
         var styles = request.ImportStyles
-            ? (request.LayerNames == null ? serviceInfo.Styles : serviceInfo.Styles.Where(s => IsResourceNeededForLayers(s, layers, styleIdsByReference)).ToArray())
+            ? serviceInfo.Styles
+                .Where(s => IsOwnedByRequestedWorkspace(s.WorkspaceName, requestedWorkspaces) &&
+                    (request.LayerNames == null || IsResourceNeededForLayers(s, layers, styleIdsByReference)))
+                .ToArray()
             : Array.Empty<GeoServerStyleInfo>();
 
         var layerGroups = request.LayerNames == null
             ? serviceInfo.LayerGroups
-                .Where(group => request.WorkspaceNames == null ||
-                    request.WorkspaceNames.Contains(group.WorkspaceName, StringComparer.OrdinalIgnoreCase))
+                .Where(group => requestedWorkspaces == null ||
+                    requestedWorkspaces.Contains(group.WorkspaceName, StringComparer.OrdinalIgnoreCase))
                 .ToArray()
             : Array.Empty<GeoServerLayerGroupInfo>();
 
@@ -312,10 +319,10 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
         // operator never asked to touch. When neither filter is set we
         // preserve the historical "all workspaces" behavior.
         GeoServerWorkspaceInfo[] workspaces;
-        if (request.WorkspaceNames != null)
+        if (requestedWorkspaces != null)
         {
             workspaces = serviceInfo.Workspaces
-                .Where(w => request.WorkspaceNames.Contains(w.Name, StringComparer.OrdinalIgnoreCase))
+                .Where(w => requestedWorkspaces.Contains(w.Name, StringComparer.OrdinalIgnoreCase))
                 .ToArray();
         }
         else if (request.LayerNames != null)
@@ -356,6 +363,12 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             SecurityRules = serviceInfo.SecurityRules
         };
     }
+
+    // Resources without a workspace are global and belong to every scope.
+    private static bool IsOwnedByRequestedWorkspace(string? workspaceName, string[]? requestedWorkspaces)
+        => requestedWorkspaces == null ||
+           string.IsNullOrWhiteSpace(workspaceName) ||
+           requestedWorkspaces.Contains(workspaceName, StringComparer.OrdinalIgnoreCase);
 
     private static bool IsResourceRequested(string workspaceName, string resourceName, string[] requestedNames)
     {

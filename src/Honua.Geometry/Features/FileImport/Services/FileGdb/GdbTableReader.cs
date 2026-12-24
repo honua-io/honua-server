@@ -134,17 +134,24 @@ internal sealed class GdbTableReader : IDisposable
         return null;
     }
 
-    public IEnumerable<Dictionary<string, object?>> ReadRows(
-        int? maxEntries = null,
-        CancellationToken cancellationToken = default)
+    internal void EnsureRowIndexPresent()
     {
-        var indexPath = Path.ChangeExtension(_tablePath, ".gdbtablx");
-        if (!File.Exists(indexPath))
+        if (RowCount == 0)
         {
-            yield break;
+            return;
         }
 
-        using var indexStream = new FileStream(indexPath, new FileStreamOptions
+        if (ValidateRowIndexPath() is not { } indexPath)
+        {
+            return;
+        }
+
+        using var indexStream = OpenRowIndexStream(indexPath);
+        _ = GdbRowIndex.Read(indexStream, Version, maxEntries: null);
+    }
+
+    private static FileStream OpenRowIndexStream(string indexPath)
+        => new(indexPath, new FileStreamOptions
         {
             Mode = FileMode.Open,
             Access = FileAccess.Read,
@@ -152,10 +159,33 @@ internal sealed class GdbTableReader : IDisposable
             BufferSize = 4096,
             Options = FileOptions.SequentialScan
         });
-        if (indexStream.Length < GdbRowIndex.HeaderLength)
+
+    private string? ValidateRowIndexPath()
+    {
+        var indexPath = Path.ChangeExtension(_tablePath, ".gdbtablx");
+        if (!File.Exists(indexPath))
+        {
+            return RowCount == 0 ? null : throw GdbRowIndex.Missing();
+        }
+
+        if (new FileInfo(indexPath).Length < GdbRowIndex.HeaderLength)
+        {
+            return RowCount == 0 ? null : throw GdbRowIndex.EndsTooEarly();
+        }
+
+        return indexPath;
+    }
+
+    public IEnumerable<Dictionary<string, object?>> ReadRows(
+        int? maxEntries = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (ValidateRowIndexPath() is not { } indexPath)
         {
             yield break;
         }
+
+        using var indexStream = OpenRowIndexStream(indexPath);
 
         var index = GdbRowIndex.Read(indexStream, Version, maxEntries);
         var entrySize = index.OffsetSize;
@@ -773,51 +803,31 @@ internal sealed class GdbTableReader : IDisposable
         };
     }
 
-    private static int DetectSridFromWkt(string? wkt)
+    internal static int DetectSridFromWkt(string? wkt)
     {
         if (string.IsNullOrWhiteSpace(wkt))
         {
             return 0;
         }
 
-        // Use LastIndexOf so we find the outermost CRS AUTHORITY, not a nested
-        // datum/spheroid AUTHORITY that appears earlier in projected WKT.
-        var authorityIndex = wkt.LastIndexOf("AUTHORITY[", StringComparison.OrdinalIgnoreCase);
-        if (authorityIndex >= 0)
+        var crs = WktCrsScope.ToHorizontalCrs(wkt);
+        if (WktCrsScope.DeclaredEpsgCode(crs) is { } declared)
         {
-            var epsgStart = wkt.IndexOf("\"EPSG\"", authorityIndex, StringComparison.OrdinalIgnoreCase);
-            if (epsgStart >= 0)
+            return declared;
+        }
+
+        // Only the exact names count: a longer one such as GCS_North_American_1983_HARN is another datum.
+        if (WktCrsScope.StartsWithKeyword(crs, "GEOGCS"))
+        {
+            if (WktCrsScope.ContainsQuotedName(crs, "GCS_WGS_1984") || WktCrsScope.ContainsQuotedName(crs, "D_WGS_1984"))
             {
-                var codeStart = wkt.IndexOf(',', epsgStart);
-                if (codeStart >= 0)
-                {
-                    codeStart++; // Skip comma.
-                    var codeEnd = wkt.IndexOf(']', codeStart);
-                    if (codeEnd > codeStart)
-                    {
-                        var codeStr = wkt[codeStart..codeEnd].Trim().Trim('"');
-                        if (int.TryParse(codeStr, out var srid))
-                        {
-                            return srid;
-                        }
-                    }
-                }
+                return 4326;
             }
-        }
 
-        // Fallback: detect from well-known datum names. Only if it's NOT a projected CRS.
-        if ((wkt.Contains("GCS_WGS_1984", StringComparison.OrdinalIgnoreCase) ||
-             wkt.Contains("D_WGS_1984", StringComparison.OrdinalIgnoreCase)) &&
-            !wkt.Contains("PROJCS", StringComparison.OrdinalIgnoreCase))
-        {
-            return 4326;
-        }
-
-        if ((wkt.Contains("GCS_North_American_1983", StringComparison.OrdinalIgnoreCase) ||
-             wkt.Contains("D_North_American_1983", StringComparison.OrdinalIgnoreCase)) &&
-            !wkt.Contains("PROJCS", StringComparison.OrdinalIgnoreCase))
-        {
-            return 4269;
+            if (WktCrsScope.ContainsQuotedName(crs, "GCS_North_American_1983") || WktCrsScope.ContainsQuotedName(crs, "D_North_American_1983"))
+            {
+                return 4269;
+            }
         }
 
         return 0;

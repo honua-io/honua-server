@@ -66,6 +66,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture hygiene-cancellation "${PYTHON_BIN}" scripts/ci/fixtures/test-repo-hygiene-cancellation.py
   run_fixture workflow-env-binding "${PYTHON_BIN}" scripts/ci/test_workflow_env_binding.py
   run_fixture cert-verify-fixture-manifest "${PYTHON_BIN}" scripts/certification/test_verify_fixture_manifest.py
+  run_fixture cert-verify-fixture-expansion-v2 "${PYTHON_BIN}" scripts/certification/test_verify_fixture_expansion_v2.py
   run_fixture cert-verify-terminal-error-receipts "${PYTHON_BIN}" scripts/certification/test_verify_terminal_error_receipts.py
   run_fixture ci-cut-rootfs-retry "${PYTHON_BIN}" scripts/ci/cut-rootfs-retry.test.py
   run_fixture ci-fixture-agent-notes "${PYTHON_BIN}" scripts/ci/fixtures/generate_agent_notes.py
@@ -86,6 +87,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture ci-summarize-arm64-gc-benchmark "${PYTHON_BIN}" scripts/ci/test-summarize-arm64-gc-benchmark.py
   run_fixture ci-aot-container-fixture "${PYTHON_BIN}" -m unittest discover -s scripts/ci -p 'test_aot_container_fixture.py' -v
   run_fixture ci-gp-devkit-publication "${PYTHON_BIN}" scripts/ci/test_gp_devkit_publication.py
+  run_fixture ci-feature-response-checks "${PYTHON_BIN}" scripts/ci/test_feature_response_checks.py
   run_fixture ci-run-aot-soak "${PYTHON_BIN}" scripts/ci/test_run_aot_soak.py
   run_fixture ci-verify-aot-runtime-parity "${PYTHON_BIN}" scripts/ci/test_verify_aot_runtime_parity.py
   run_fixture ci-check-retired-terms "${PYTHON_BIN}" -m unittest discover -s scripts/ci/tests -p 'test_check_retired_terms.py' -v
@@ -118,6 +120,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture cite-receipt "${PYTHON_BIN}" scripts/ci/cite-receipt.test.py
   run_fixture release-promise-receipt "${PYTHON_BIN}" scripts/ci/release_promise_receipt.test.py
   run_fixture rc2-rigor-proof "${PYTHON_BIN}" scripts/ci/test_emit_rc2_rigor_proof.py
+  run_fixture workflow-oidc-cache-provenance "${PYTHON_BIN}" scripts/ci/test_workflow_oidc_cache_provenance.py
   run_fixture protocol-change-proofs "${PYTHON_BIN}" scripts/ci/protocol_change_proofs.test.py
   run_fixture previous-image-compat "${PYTHON_BIN}" scripts/ci/previous-image-compat.test.py
   run_fixture serving-smoke-verdict "${PYTHON_BIN}" scripts/ci/serving-smoke-verdict.test.py
@@ -131,6 +134,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-heavy-shard-placement.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-heavy-shard-placement.py
   run_fixture scripts/ci/fixtures/validate-full-run-light-placement.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-full-run-light-placement.py
   run_fixture scripts/ci/fixtures/validate-full-run-light-workflow.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-full-run-light-workflow.py
+  run_fixture scripts/ci/fixtures/validate-trunk-full-run-pool.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-trunk-full-run-pool.py
   run_fixture scripts/ci/fixtures/test-server-test-shard-free-disk.py "${PYTHON_BIN}" scripts/ci/fixtures/test-server-test-shard-free-disk.py
   run_fixture scripts/ci/fixtures/test-affected-admission.py "${PYTHON_BIN}" scripts/ci/fixtures/test-affected-admission.py
   run_fixture scripts/ci/fixtures/validate-trunk-affected.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-trunk-affected.py
@@ -1742,6 +1746,7 @@ echo "Checking flake-hunt report contract..."
 # what counts as a flake candidate and whether the evidence is complete enough to
 # report at all. Untested, it silently emits an empty green report.
 run_fixture scripts/ci/summarize-flaky-detection.test.py "${PYTHON_BIN}" scripts/ci/summarize-flaky-detection.test.py
+run_fixture scripts/ci/test-workflow-input-hardening.py "${PYTHON_BIN}" scripts/ci/test-workflow-input-hardening.py
 
 echo "Checking shard headroom audit and its drain guard..."
 # #3204: the audit decides whether a shard still has room, and its

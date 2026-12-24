@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -81,24 +82,63 @@ internal static class ImageServerCatalogSecurity
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var pinned = ImageServerV2Lookups.FindPinnedStorageLayer(snapshot, secondaryLayerId);
-        MetadataV2Object? resource = pinned?.Resource;
-        if (resource is null && !snapshot.Index.ResourcesByStorageLayerId.TryGetValue(secondaryLayerId, out resource))
+        var resources = RasterSourcesOf(snapshot, secondaryLayerId, pinned?.Resource);
+        foreach (var resource in resources)
         {
-            return null;
+            var services = PublishingServices(snapshot, resource, pinned);
+            if (await AuthorizeThroughAnyServiceAsync(context, (resource, services), cancellationToken)
+                    .ConfigureAwait(false) is { } accessError)
+            {
+                return accessError;
+            }
         }
 
+        return null;
+    }
+
+    // The pixels come from raster storage, so a feature layer that shares the number never supplies the policy while a raster
+    // does. Published rasters are preferred, and the caller needs access to every one that remains.
+    private static MetadataV2Object[] RasterSourcesOf(
+        MetadataV2GraphSnapshot snapshot, int storageLayerId, MetadataV2Object? pinned)
+    {
+        var publishedRasters = ImageServerV2Lookups.PublishedRasters(snapshot, storageLayerId);
+        if (publishedRasters.Length > 0)
+        {
+            return publishedRasters;
+        }
+
+        var resources = snapshot.ResourcesForStorageLayer(storageLayerId).ToArray();
+        var rasters = resources.Where(static resource => resource.Type == MetadataV2ObjectType.RasterDataset).ToArray();
+        if (rasters.Length > 0)
+        {
+            return rasters;
+        }
+
+        return pinned is null ? resources : [pinned];
+    }
+
+    private static MetadataV2Service[] PublishingServices(
+        MetadataV2GraphSnapshot snapshot, MetadataV2Object resource, ImageServerV2Lookups.ResolvedImageLayer? pinned)
+    {
         var services = snapshot.Graph.Publications
             .Where(pub => string.Equals(pub.ResourceId, resource.Metadata.Id, StringComparison.Ordinal))
             .Select(pub => snapshot.Index.ServicesById.GetValueOrDefault(pub.ServiceId))
-            .Where(static svc => svc is not null)
+            .OfType<MetadataV2Service>()
             .Distinct()
             .ToArray();
-        if (services.Length == 0 && pinned is { } pinnedLayer &&
-            snapshot.Index.ServicesById.TryGetValue(pinnedLayer.Publication.ServiceId, out var pinnedService))
-        {
-            services = [pinnedService];
-        }
+        return services.Length == 0 && pinned is { } pinnedLayer &&
+            string.Equals(pinnedLayer.Resource?.Metadata.Id, resource.Metadata.Id, StringComparison.Ordinal) &&
+            snapshot.Index.ServicesById.TryGetValue(pinnedLayer.Publication.ServiceId, out var pinnedService)
+                ? [pinnedService]
+                : services;
+    }
 
+    private static async Task<IResult?> AuthorizeThroughAnyServiceAsync(
+        HttpContext context,
+        (MetadataV2Object Resource, MetadataV2Service[] Services) target,
+        CancellationToken cancellationToken)
+    {
+        var (resource, services) = target;
         if (services.Length == 0)
         {
             if (!TenantScopeHelpers.IsTenantVisible(context, resource, service: null))
@@ -146,6 +186,13 @@ internal static class ImageServerCatalogSecurity
             return;
         }
 
+        if (mosaicRule.Method == MosaicMethod.LockRaster &&
+            mosaicRule.LockRasterIds is { Length: > 0 } &&
+            IsMasked(maskedFields, "OBJECTID"))
+        {
+            throw MaskedFieldReference();
+        }
+
         var orderBy = new List<ImageServerCatalogOrderBy>(2);
         var canonicalSortField = mosaicRule.ResolveCanonicalSortField();
         if (!string.IsNullOrWhiteSpace(canonicalSortField))
@@ -174,15 +221,19 @@ internal static class ImageServerCatalogSecurity
         string errorMessage,
         CancellationToken cancellationToken)
     {
-        var maskedFields = await TryResolveMasksAsync(context, resource, cancellationToken).ConfigureAwait(false);
         try
         {
+            var maskedFields = await TryResolveMasksAsync(context, resource, cancellationToken).ConfigureAwait(false);
             ValidateMosaicAndTime(filter.Time, filter.TimeStart, filter.MosaicRule, maskedFields);
             return null;
         }
         catch (ImageServerCatalogFilterException)
         {
             return StandardErrorHelpers.CreateBadRequest(context, errorMessage);
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return StandardErrorHelpers.CreateFromException(context, ex);
         }
     }
 
@@ -203,6 +254,11 @@ internal static class ImageServerCatalogSecurity
             });
         }
         catch (ArgumentException)
+        {
+            throw MaskedFieldReference();
+        }
+
+        if ((query.ReturnIdsOnly || query.ObjectIds is { Count: > 0 }) && IsMasked(maskedFields, "OBJECTID"))
         {
             throw MaskedFieldReference();
         }

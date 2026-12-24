@@ -91,4 +91,6 @@ public static class OgcApiFeaturesImportErrorCodes
     public const string InvalidBbox = "ogc_api_features.invalid_bbox";
 
     public const string InvalidDatetime = "ogc_api_features.invalid_datetime";
+
+    public const string TargetSourceConflict = "ogc_api_features.target_source_conflict";
 }

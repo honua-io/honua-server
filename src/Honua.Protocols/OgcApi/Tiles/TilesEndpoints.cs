@@ -17,6 +17,8 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.Services;
+using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
@@ -34,7 +36,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Protocols.Ogc.Api.Tiles;
@@ -893,6 +894,7 @@ internal static partial class TilesEndpoints
         {
             Reader = readerResolution.Reader,
             LayerId = layer.StorageLayerId,
+            Publication = layer.Publication,
             Query = RasterMapRenderingPipeline.CreateRasterFeatureQuery(
                 stylePlan,
                 CreateBboxSpatialFilter(projection.QueryBounds, projection.QuerySrid),
@@ -906,7 +908,6 @@ internal static partial class TilesEndpoints
 
         try
         {
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             await foreach (var features in RasterMapRenderingPipeline
                 .ReadDrawBatchesAsync(source, stylePlan.StyleLayers, cancellationToken).ConfigureAwait(false))
             {
@@ -989,9 +990,9 @@ internal static partial class TilesEndpoints
             ]);
 
             var multiPolygon = geometryFactory.CreateMultiPolygon([westernHemisphere, easternHemisphere]);
-            // WKBWriter is not documented as thread-safe; construct per call like
+            // GeometryWkbWriter is not documented as thread-safe; construct per call like
             // the other writer call sites in this slice (antimeridian path only).
-            return SpatialFilter.Create(new WKBWriter().Write(multiPolygon), SpatialRelationship.Intersects, srid);
+            return SpatialFilter.Create(new GeometryWkbWriter().Write(multiPolygon), SpatialRelationship.Intersects, srid);
         }
 
         return SpatialFilterHelpers.CreateBboxSpatialFilter(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax, srid);
@@ -1405,7 +1406,7 @@ internal static partial class TilesEndpoints
 
         if (string.IsNullOrWhiteSpace(collections))
         {
-            var accessibleLayersByResource = new Dictionary<string, TileRequestLayer>(StringComparer.Ordinal);
+            var accessibleLayersByView = new Dictionary<(string DatasetId, string Filters), TileRequestLayer>();
             var requiresAuth = false;
             var hasDenied = false;
 
@@ -1442,11 +1443,12 @@ internal static partial class TilesEndpoints
                         context, resource!, cancellationToken).ConfigureAwait(false) is { } callerResource)
                 {
                     var layer = CreateTileRequestLayer(snapshot, publication, service, callerResource);
+                    var view = LayerReadSecurityTarget.ViewOf(snapshot, callerResource, publication);
                     if (layer is not null &&
-                        (!accessibleLayersByResource.TryGetValue(callerResource.Metadata.Id, out var existing) ||
+                        (!accessibleLayersByView.TryGetValue(view, out var existing) ||
                          (publication.IsPrimary && !existing.Publication.IsPrimary)))
                     {
-                        accessibleLayersByResource[callerResource.Metadata.Id] = layer;
+                        accessibleLayersByView[view] = layer;
                     }
                     continue;
                 }
@@ -1458,7 +1460,7 @@ internal static partial class TilesEndpoints
                 }
             }
 
-            var accessibleLayersArray = accessibleLayersByResource.Values
+            var accessibleLayersArray = accessibleLayersByView.Values
                 .OrderBy(layer => layer.PublicLayerId)
                 .ThenBy(layer => layer.CollectionId, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -1587,8 +1589,16 @@ internal static partial class TilesEndpoints
             return new TileRequestLayerResolution(null, accessError);
         }
 
+        LayerValidationHelpers.EnsureNameLeadsTo(snapshot, publication, collectionId);
         SharedCacheResponse.UsePublication(context, service, publication);
-        var layer = CreateTileRequestLayer(snapshot, publication, service, resource);
+        if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken)
+                .ConfigureAwait(false) is not { } callerResource)
+        {
+            return new TileRequestLayerResolution(
+                null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage));
+        }
+
+        var layer = CreateTileRequestLayer(snapshot, publication, service, callerResource);
         if (layer is null)
         {
             return new TileRequestLayerResolution(
@@ -1620,7 +1630,14 @@ internal static partial class TilesEndpoints
             return new TileRequestLayerResolution(null, error);
         }
 
-        var layer = CreateTileRequestLayer(snapshot, validation.Publication!, validation.Service!, validation.Resource!);
+        if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, validation.Resource!, cancellationToken)
+                .ConfigureAwait(false) is not { } callerResource)
+        {
+            return new TileRequestLayerResolution(
+                null, StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage));
+        }
+
+        var layer = CreateTileRequestLayer(snapshot, validation.Publication!, validation.Service!, callerResource);
         return new TileRequestLayerResolution(layer, layer is null
             ? StandardErrorHelpers.CreateInternalServerError(context, $"Collection '{collectionId}' is not bound to a storage layer.")
             : null);
@@ -1778,11 +1795,7 @@ internal static partial class TilesEndpoints
         CancellationToken cancellationToken)
     {
         var resolution = await new TileFeatureProviderResolver(providerQueryRouter).ResolveTileProviderAsync(
-            layer.Snapshot,
-            layer.Service,
-            layer.Resource,
-            layer.Publication,
-            layer.StorageLayerId,
+            new MetadataV2ServiceLayerTriple(layer.Service, layer.Publication, layer.Resource) { Snapshot = layer.Snapshot, StorageLayerId = layer.StorageLayerId },
             fallbackProvider,
             cancellationToken).ConfigureAwait(false);
 

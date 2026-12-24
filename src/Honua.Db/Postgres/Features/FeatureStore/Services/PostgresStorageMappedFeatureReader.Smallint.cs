@@ -134,6 +134,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var session = new FeatureReadSession(lease, ownership)
         {
             ReadsDistinctRows = query.Distinct,
+            ReadsDecimalsAsNumbers = query.ReadDecimalsAsNumbers,
             MatchedTotal = sql.ProjectsMatchedTotal ? 0 : null,
             ReadsTotalBasis = sql.RemembersTableTotal
         };
@@ -323,6 +324,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public long OmittedGeometryCount { get; set; }
         public bool HasProbeRow { get; set; }
         public bool ReadsDistinctRows { get; init; }
+        public bool ReadsDecimalsAsNumbers { get; init; }
 
         public async ValueTask DisposeQueryAsync()
         {

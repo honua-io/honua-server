@@ -11,6 +11,7 @@ namespace Honua.Core.Features.Publishing.Content.Domain;
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = false)]
 [JsonSerializable(typeof(ContentPublicationVersion))]
+[JsonSerializable(typeof(ContentPublicationVersionDocument))]
 [JsonSerializable(typeof(ContentPublicationRouteState))]
 [JsonSerializable(typeof(ContentPublicationEvent))]
 [JsonSerializable(typeof(ContentPublicationDetail))]

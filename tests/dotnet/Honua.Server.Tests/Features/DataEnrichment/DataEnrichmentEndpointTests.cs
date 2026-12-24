@@ -110,6 +110,35 @@ public sealed class DataEnrichmentEndpointTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Enrich)]
     [Endpoint("POST /api/enrich")]
+    public async Task Enrich_NumberIsAlsoTheStorageIdOfADisabledLayer_ReadsTheLayerThatWasChecked()
+    {
+        const int number = 2;
+        const long RowOfTheCheckedLayer = 1;
+        const long RowOfTheDisabledLayer = 201;
+        _fixture.MutateV2Graph(static graph => graph with
+        {
+            Resources = [.. graph.Resources.Select(static resource => resource.Metadata.Id == "res-layer-2"
+                ? resource with { Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Draft } }
+                : resource)],
+            Publications = [.. graph.Publications.Where(static layer => layer.ResourceId != "res-layer-2")
+                .Select(static layer => layer.ResourceId == "res-layer-0" ? layer with { LayerIndex = number } : layer)],
+        });
+        using var requestContent = new StringContent(
+            JsonSerializer.Serialize(new { datasetKey = DatasetKey, sourceLayerId = number, predicate = "intersects" }),
+            Encoding.UTF8,
+            "application/json");
+
+        using var response = await _fixture.CreateAdminClient().PostAsync("/api/enrich", requestContent);
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var document = JsonDocument.Parse(content);
+        IndexByObjectId(document.RootElement).Should().ContainKey(RowOfTheCheckedLayer).And.NotContainKey(RowOfTheDisabledLayer);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Enrich)]
+    [Endpoint("POST /api/enrich")]
     public async Task Enrich_UnknownDataset_ReturnsNotFound()
     {
         var payload = JsonSerializer.Serialize(new

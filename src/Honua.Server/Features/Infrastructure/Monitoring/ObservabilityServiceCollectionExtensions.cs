@@ -12,6 +12,7 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Compression;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Jobs;
+using Honua.Server.Features.ControlPlane.Remediation;
 using Honua.Server.Features.Operations.Status;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.ResponseCompression;
@@ -92,6 +93,7 @@ internal static class ObservabilityServiceCollectionExtensions
         // Singleton: the scoped engine must still report a store source's last successful collection
         // after a failed read in a later scope.
         services.AddSingleton(sp => new OpsFindingsCollectionLedger(sp.GetService<ILogger<OpsFindingsCollectionLedger>>()));
+        services.AddSingleton(sp => new LayerSourceDriftSweep(sp.GetService<TimeProvider>() ?? TimeProvider.System));
         AddOpsCacheObservabilitySignal(services);
         services.AddScoped(sp => new OpsFindingsExtendedSignals
         {
@@ -100,6 +102,10 @@ internal static class ObservabilityServiceCollectionExtensions
             CatalogActivationWatches = sp.GetService<Honua.Core.Features.Metadata.Abstractions.ICatalogActivationWatchStore>(),
             RollupStore = sp.GetService<IOpsHealthRollupStore>(),
             ExternalEventStore = sp.GetService<IOpsExternalEventStore>(),
+            LayerSourceDriftProbe = sp.GetService<Honua.Server.Features.Admin.Services.LayerValidationService>() is { } validation
+                && sp.GetService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>() is { } graph
+                ? new LayerValidationSourceDriftProbe(graph, validation, sp.GetRequiredService<LayerSourceDriftSweep>())
+                : null,
             CollectionLedger = sp.GetRequiredService<OpsFindingsCollectionLedger>(),
             TimeProvider = sp.GetService<TimeProvider>(),
             ManagedComposeObserver = sp.GetService<IManagedComposeObserver>(),
@@ -115,6 +121,7 @@ internal static class ObservabilityServiceCollectionExtensions
         services.AddScoped<IOpsAutonomyEvaluator, OpsAutonomyEvaluator>();
         services.AddScoped<IMcpOpsObservabilityReader, McpOpsObservabilityReader>();
         services.AddScoped<IMcpJobDiagnosticsReader, McpJobDiagnosticsReader>();
+        services.AddScoped<IMcpOperatorReadService, McpOperatorReadService>();
         services.AddScoped<IMcpPlatformOpsReader, McpPlatformOpsReader>();
         services.AddScoped<IOpsExternalEventConsumer>(sp => new OpsAlarmIncidentCollector(
             sp.GetRequiredService<IOpsIncidentObservationStore>(),
@@ -149,6 +156,7 @@ internal static class ObservabilityServiceCollectionExtensions
         // one server-authoritative verdict, and binds the SLO/error-budget contract.
         services.AddOperateStatus(configuration);
         services.AddOpsHeartbeat(configuration);
+        services.AddAutoRemediationCandidates(configuration);
         services.AddSupportTelemetryPush(configuration);
 
         return services;

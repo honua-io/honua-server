@@ -118,11 +118,12 @@ internal static class H3Endpoints
             return h3Error;
         }
 
-        var queryLimits = EffectiveLimits.For(context.RequestServices).Query;
+        var maxCells = EffectiveLimits.For(context.RequestServices).Query.MaxH3CellsPerQuery;
         var h3Query = new H3AggregationQuery
         {
             Resolution = resolution,
-            MaxCells = queryLimits.MaxH3CellsPerQuery
+            // One cell past the maximum tells a full response from a cut one.
+            MaxCells = maxCells > 0 && maxCells < int.MaxValue ? maxCells + 1 : maxCells
         };
 
         var featureQuery = new FeatureQuery
@@ -145,7 +146,8 @@ internal static class H3Endpoints
         }
 
         // Return as GeoJSON FeatureCollection using typed models for AOT safety
-        var features = rows.Select(row =>
+        var truncated = maxCells > 0 && rows.Length > maxCells;
+        var features = (truncated ? rows.Take(maxCells) : rows).Select(row =>
         {
             var properties = new Dictionary<string, object?>(row);
 
@@ -185,7 +187,8 @@ internal static class H3Endpoints
         var featureCollection = new FeatureCollection
         {
             Features = features,
-            NumberReturned = features.Length
+            NumberReturned = features.Length,
+            Truncated = truncated ? true : null
         };
 
         return Results.Json(featureCollection, OgcJsonContext.Default.FeatureCollection, contentType: "application/geo+json");

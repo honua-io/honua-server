@@ -49,6 +49,7 @@ internal sealed class WorkTaskAssetReader(
             return WorkTaskAsset.Fail("assetId", "No asset with this ID exists on the layer.");
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(target.Publication);
         var lookup = await FindUniqueAsync((target.Snapshot!, target), (subject.Profile, subject.AssetId, null), cancellationToken)
             .ConfigureAwait(false);
         if (lookup.ErrorMessage is { } error)
@@ -69,6 +70,7 @@ internal sealed class WorkTaskAssetReader(
     public Task<bool> AuthorizeUpdateAsync(WorkTaskAsset asset, ClaimsPrincipal user, CancellationToken cancellationToken)
         => AuthorizeAsync(asset.Target!.Value, (user, AuthorizationOperation.Update), cancellationToken);
 
+    [RequiresPublishedLayerScope]
     public async Task<WorkTaskAssetLookup> FindUniqueAsync(
         (MetadataV2GraphSnapshot Snapshot, FormTargetMetadataResolution Target) resolution,
         (AssetProfile Profile, string AssetId, int? OutputSrid) query,
@@ -115,6 +117,7 @@ internal sealed class WorkTaskAssetReader(
             _ => new() { ErrorMessage = "The asset ID is not unique on the layer; fix the data or the profile's ID field." },
         };
 
+    [RequiresPublishedLayerScope]
     private static async Task<WorkTaskAsset> ReadSnapshotAsync(
         IFeatureReader reader, (WorkTaskAsset Asset, long FeatureId) subject, CancellationToken cancellationToken)
     {

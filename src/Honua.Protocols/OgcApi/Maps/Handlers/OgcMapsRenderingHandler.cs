@@ -68,11 +68,12 @@ internal sealed class OgcMapsRenderingHandler
     }
 
     public async Task<IResult> RenderCollectionMapAsync(
-        int layerId,
+        RequestedMapCollection requested,
         OgcMapRequest request,
         HttpContext? context = null,
         CancellationToken cancellationToken = default)
     {
+        var layerId = requested.LayerId;
         using var scope = HonuaTelemetryScope.StartFeature(
             "render",
             HonuaTelemetry.Protocols.OgcMaps,
@@ -83,7 +84,7 @@ internal sealed class OgcMapsRenderingHandler
         {
             var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             var (collection, accessError) = await OgcMapsResourceResolver.ResolveAuthorizedCollectionAsync(
-                snapshot, (layerId, context, _logger), cancellationToken).ConfigureAwait(false);
+                snapshot, (requested, context, _logger), cancellationToken).ConfigureAwait(false);
             if (accessError is not null)
             {
                 return accessError;
@@ -118,7 +119,7 @@ internal sealed class OgcMapsRenderingHandler
             // pick the wrong (e.g. raster) resource for a colliding StorageLayerId.
             var mapRenderRequest = renderRequest.Value with
             {
-                ResolvedLayers = new[] { CreateResolvedLayer(snapshot, (layerId, resource, service), context) },
+                ResolvedLayers = new[] { collection.ToMapLayer(layerId) },
                 TemporalFiltersByResourceId = temporalFilters
             };
 
@@ -157,12 +158,12 @@ internal sealed class OgcMapsRenderingHandler
     }
 
     public async Task<IResult> RenderDatasetMapAsync(
-        int[] layerIds,
+        RequestedMapCollection[] collections,
         OgcMapRequest request,
         HttpContext? context = null,
         CancellationToken cancellationToken = default)
     {
-        if (layerIds.Length > OgcMapsLimits.MaxCollectionsPerDatasetMapRequest)
+        if (collections.Length > OgcMapsLimits.MaxCollectionsPerDatasetMapRequest)
         {
             return CreateBadRequestResult(
                 context,
@@ -172,10 +173,10 @@ internal sealed class OgcMapsRenderingHandler
         using var scope = HonuaTelemetryScope.StartFeature(
             "render",
             HonuaTelemetry.Protocols.OgcMaps,
-            string.Join(",", layerIds));
+            string.Join(",", collections.Select(static collection => collection.LayerId)));
         scope.WithTag(HonuaTelemetry.Tags.Operation, "render-dataset-map");
 
-        var resolvedLayerCount = layerIds.Length;
+        var resolvedLayerCount = collections.Length;
         try
         {
             var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -184,10 +185,10 @@ internal sealed class OgcMapsRenderingHandler
 
             // Resolve dataset entries (storage layer id + V2 resource + service) from explicit
             // selection or all accessible V2 resources that expose OGC API Maps.
-            var entries = new List<(int LayerId, MetadataV2Object Resource, MetadataV2Service? Service)>();
-            int[] resolvedLayerIds;
+            var entries = new List<OgcMapsResourceResolver.DatasetMapEntry>();
+            ResolvedMapLayer[] resolvedLayers;
 
-            if (layerIds.Length == 0)
+            if (collections.Length == 0)
             {
                 // Dataset discovery and dataset rendering enumerate through the same shared
                 // helper so /ogc/maps describes exactly what /ogc/maps/map renders.
@@ -283,27 +284,29 @@ internal sealed class OgcMapsRenderingHandler
                         $"A maximum of {OgcMapsLimits.MaxCollectionsPerDatasetMapRequest} collections can be rendered in a dataset map request.");
                 }
 
-                resolvedLayerIds = entries.Select(e => e.LayerId).ToArray();
+                resolvedLayers = [.. entries.Select(static entry => entry.ToMapLayer())];
             }
             else
             {
-                foreach (var layerId in layerIds)
+                var requestedLayers = new List<ResolvedMapLayer>(collections.Length);
+                foreach (var requested in collections)
                 {
                     var (collection, accessError) = await OgcMapsResourceResolver.ResolveAuthorizedCollectionAsync(
-                        snapshot, (layerId, context, _logger), cancellationToken).ConfigureAwait(false);
+                        snapshot, (requested, context, _logger), cancellationToken).ConfigureAwait(false);
                     if (accessError is not null)
                     {
                         return accessError;
                     }
                     var (resource, service) = collection!;
 
-                    entries.Add((layerId, resource, service));
+                    entries.Add(new OgcMapsResourceResolver.DatasetMapEntry(requested.LayerId, resource, service));
+                    requestedLayers.Add(collection.ToMapLayer(requested.LayerId));
                 }
 
-                resolvedLayerIds = layerIds;
+                resolvedLayers = [.. requestedLayers];
             }
 
-            resolvedLayerCount = resolvedLayerIds.Length;
+            resolvedLayerCount = resolvedLayers.Length;
             scope.WithTag("layer_count", resolvedLayerCount);
 
             var defaultExtentResource = entries[0].Resource;
@@ -379,7 +382,7 @@ internal sealed class OgcMapsRenderingHandler
             // re-resolve each layer through the first-wins storage-layer index.
             var datasetRenderRequest = renderRequest.Value with
             {
-                ResolvedLayers = entries.Select(e => CreateResolvedLayer(snapshot, (e.LayerId, e.Resource, e.Service), context)).ToArray(),
+                ResolvedLayers = resolvedLayers,
                 TemporalFiltersByResourceId = temporalFilters
             };
 
@@ -391,7 +394,8 @@ internal sealed class OgcMapsRenderingHandler
             }
             await using var _ = renderLease;
 
-            var result = await _mapRenderer.RenderDatasetMapAsync(resolvedLayerIds, datasetRenderRequest, cancellationToken);
+            int[] storageLayerIds = [.. resolvedLayers.Select(static layer => layer.LayerId).Distinct()];
+            var result = await _mapRenderer.RenderDatasetMapAsync(storageLayerIds, datasetRenderRequest, cancellationToken);
             if (result.Data.Length == 0)
             {
                 OgcMapsLog.NoDatasetMapDataFound(_logger, resolvedLayerCount);
@@ -455,28 +459,17 @@ internal sealed class OgcMapsRenderingHandler
                 RasterRenderCapacityLimiter.RetryAfterSeconds));
     }
 
-    private static ResolvedMapLayer CreateResolvedLayer(
-        MetadataV2GraphSnapshot snapshot,
-        (int LayerId, MetadataV2Object Resource, MetadataV2Service? Service) layer,
-        HttpContext? context)
-        => new(layer.LayerId, layer.Resource.Metadata.Id)
-        {
-            Source = OgcMapsResourceResolver.ResolveRenderSource(
-                snapshot,
-                layer,
-                context is null ? null : TenantScopeHelpers.ResolveRequestTenantId(context))
-        };
-
     private static bool IsOgcApiMapsEnabled(MetadataV2Service? service)
         => OgcMapsResourceResolver.IsProtocolEnabled(service, OgcApiMapsProtocol);
 
     public async Task<IResult> RenderStyledMapAsync(
-        int layerId,
+        RequestedMapCollection requested,
         string styleId,
         OgcMapRequest request,
         HttpContext? context = null,
         CancellationToken cancellationToken = default)
     {
+        var layerId = requested.LayerId;
         using var scope = HonuaTelemetryScope.StartFeature(
             "render",
             HonuaTelemetry.Protocols.OgcMaps,
@@ -488,7 +481,7 @@ internal sealed class OgcMapsRenderingHandler
         {
             var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             var (collection, accessError) = await OgcMapsResourceResolver.ResolveAuthorizedCollectionAsync(
-                snapshot, (layerId, context, _logger), cancellationToken).ConfigureAwait(false);
+                snapshot, (requested, context, _logger), cancellationToken).ConfigureAwait(false);
             if (accessError is not null)
             {
                 return accessError;
@@ -550,7 +543,7 @@ internal sealed class OgcMapsRenderingHandler
             if (ResourceHasGeometry(resource))
             {
                 return await RenderStyledVectorMapAsync(
-                    CreateResolvedLayer(snapshot, (layerId, resource, service), context),
+                    collection.ToMapLayer(layerId),
                     styleId,
                     resource,
                     service,
@@ -565,7 +558,7 @@ internal sealed class OgcMapsRenderingHandler
             // identity so the renderer does not re-resolve the layer first-wins.
             var styledRenderRequest = styledRequest with
             {
-                ResolvedLayers = new[] { CreateResolvedLayer(snapshot, (layerId, resource, service), context) }
+                ResolvedLayers = new[] { collection.ToMapLayer(layerId) }
             };
             var result = await _mapRenderer.RenderStyledMapAsync(layerId, styleId, styledRenderRequest, cancellationToken);
             if (result.Data.Length == 0)
@@ -637,9 +630,7 @@ internal sealed class OgcMapsRenderingHandler
         }
 
         var geometryType = resource.ReadGeometryType();
-        var serviceSrid = service?.SpatialReference?.ResolveSrid()
-            ?? resource.ReadSrid()
-            ?? DefaultBboxCrsSrid;
+        var serviceSrid = service.ResolveSrid(resource);
         var requestSrid = renderRequest.Crs ?? renderRequest.BoundingBoxCrs ?? DefaultBboxCrsSrid;
         var requestExtent = new SkiaMapRenderer.RenderExtent(
             renderRequest.BoundingBox[0],

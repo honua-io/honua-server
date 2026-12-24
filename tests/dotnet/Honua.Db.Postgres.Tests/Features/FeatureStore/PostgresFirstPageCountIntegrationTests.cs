@@ -448,7 +448,7 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
             ]
         },
         new FeatureStorageMapping("points", SchemaName: _schema, PrimaryKeyColumn: "id", GeometryColumn: "geom", StorageSrid: 4326),
-        connection: null, connectionEncryptionService: null, rlsFilterSource: _rows, fieldMaskSource: _masks);
+        connection: null, connectionEncryptionService: null, readSecurity: new(null, null, _rows, _masks));
 
     private sealed class SelectCommandObserver : IDisposable
     {

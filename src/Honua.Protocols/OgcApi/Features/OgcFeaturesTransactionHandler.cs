@@ -304,12 +304,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
-        catch (NotSupportedException ex)
+        catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (ResourceAccessDeniedException ex)
+        catch (Exception ex) when (ex is NotSupportedException || ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -411,6 +411,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             return (null, error);
         }
         var handler = ReferenceEquals(bound, dependencies) ? this : new OgcFeaturesTransactionHandler(bound, _logger);
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(validation.Publication);
         var feature = await OgcFeatureIdentifierResolver.ResolveAsync(
             bound.FeatureReader, _queryProcessor, snapshot, validation.Publication!, validation.Resource!,
             ids.Feature, requireEditSnapshot: true, cancellationToken).ConfigureAwait(false);
@@ -433,6 +434,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         return activity;
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IResult> CompleteUpdateAsync(UpdateTarget target, UpdateResponse response, CancellationToken cancellationToken)
     {
         var (context, collectionId, crs) = response;
@@ -465,7 +467,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
         var links = OgcFeaturesUtilities.BuildFeatureLinks(context.Request, collectionId,
             OgcFeatureIdentifierResolver.FormatPublicId(projectedFeature, resource), MediaTypes.GeoJson, crs.Uri);
-        context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(stored, _etagService, resource.HiddenSchemaFieldNames());
+        context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(stored, _etagService, resource);
         context.Response.Headers["Content-Crs"] = $"<{crs.Uri}>";
         var feature = ToOgcFeature(projectedFeature, resource, crs.AxisOrder, links);
         return Results.Json(feature, OgcJsonContext.Default.GeoJsonFeature, contentType: MediaTypes.GeoJson);
@@ -503,7 +505,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var preconditionInput = new OgcFeatureEntityTag.PreconditionInput
             {
                 Existing = existing,
-                HiddenFields = resource.HiddenSchemaFieldNames(),
+                Resource = resource,
                 IfMatch = ifMatch,
                 IfNoneMatch = ifNoneMatch
             };
@@ -604,7 +606,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 {
                     if (updateResult.IsPreconditionFailure)
                     {
-                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource.HiddenSchemaFieldNames());
+                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource);
                     }
 
                     if (IsNotFound(updateResult))
@@ -657,12 +659,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
-        catch (NotSupportedException ex)
+        catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (ResourceAccessDeniedException ex)
+        catch (Exception ex) when (ex is NotSupportedException || ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -678,13 +680,13 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
     }
 
-    private IResult CreateConcurrentUpdateResult(Feature? current, string? ifMatch, IReadOnlySet<string>? hiddenFields)
+    private IResult CreateConcurrentUpdateResult(Feature? current, string? ifMatch, MetadataV2Object resource)
     {
         var conditionFailed = false;
         if (!string.IsNullOrWhiteSpace(ifMatch))
         {
             conditionFailed = !current.HasValue || !OgcFeatureEntityTag.MatchesEntityOrRepresentation(
-                ifMatch, OgcFeatureEntityTag.Compute(current.Value, _etagService, hiddenFields), _etagService);
+                ifMatch, OgcFeatureEntityTag.Compute(current.Value, _etagService, resource), _etagService);
         }
         return !conditionFailed
             ? Results.Problem(
@@ -727,7 +729,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var preconditionInput = new OgcFeatureEntityTag.PreconditionInput
             {
                 Existing = existing,
-                HiddenFields = resource.HiddenSchemaFieldNames(),
+                Resource = resource,
                 IfMatch = ifMatch,
                 IfNoneMatch = ifNoneMatch
             };
@@ -845,12 +847,14 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 }
                 removals.Add(field?.Name ?? name);
             }
-            var submittedAttributes = _mutationValidator.ValidateAttributes(
+            var submittedAttributes = _mutationValidator.ValidateUpdate(
                 resource,
-                properties?.Where(property => property.Value is not null)
-                    .ToImmutableDictionary(property => property.Key, property => property.Value, StringComparer.OrdinalIgnoreCase),
-                ValidationExtensions.AttributeValidationMode.Json,
-                isUpdate: true);
+                new AttributeUpdate(
+                    (properties ?? ImmutableDictionary<string, object?>.Empty)
+                        .Where(property => property.Value is not null)
+                        .ToImmutableDictionary(property => property.Key, property => property.Value, StringComparer.OrdinalIgnoreCase),
+                    existing.Attributes.RemoveRange(removals)),
+                ValidationExtensions.AttributeValidationMode.Json);
             if (!submittedAttributes.IsValid)
             {
                 return StandardErrorHelpers.CreateBadRequest(
@@ -927,7 +931,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                 {
                     if (updateResult.IsPreconditionFailure)
                     {
-                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource.HiddenSchemaFieldNames());
+                        return CreateConcurrentUpdateResult(updateResult.PreconditionFailureFeature, ifMatch, resource);
                     }
 
                     if (IsNotFound(updateResult))
@@ -980,12 +984,12 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         {
             throw;
         }
-        catch (NotSupportedException ex)
+        catch (ResourceAccessDeniedException ex)
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (ResourceAccessDeniedException ex)
+        catch (Exception ex) when (ex is NotSupportedException || ExceptionMapper.IsLayerSourceRefusal(ex))
         {
             HonuaTelemetry.RecordException(Activity.Current, ex);
             return StandardErrorHelpers.CreateFromException(context, ex);
@@ -1001,6 +1005,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         }
     }
 
+    [RequiresPublishedLayerScope]
     internal async Task<FeatureEditResult> ExecuteEditAsync(
         HttpContext context,
         int layerId,
@@ -1148,6 +1153,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
            !string.IsNullOrWhiteSpace(result.ErrorMessage) &&
            result.ErrorMessage.Contains("not found", StringComparison.OrdinalIgnoreCase);
 
+    [RequiresPublishedLayerScope]
     private async Task<IReadOnlyDictionary<string, OgcFeatureIdentifierResolver.ResolvedFeature>> ResolveBatchOperationTargetsAsync(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Layer publication,
@@ -1471,6 +1477,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         });
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<PreparedBatchPlan> PrepareBatchOperationsAsync(
         HttpContext context,
         int layerId,
@@ -1616,6 +1623,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
         return new PreparedBatchPlan(editBatch, preparedOperations.ToImmutable(), null);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<List<BatchOperationResult>> MapBatchEditResultsAsync(
         int operationCount,
         int layerId,

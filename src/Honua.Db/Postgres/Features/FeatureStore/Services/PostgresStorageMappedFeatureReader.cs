@@ -9,7 +9,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
-using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -19,6 +18,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Caching;
@@ -41,6 +41,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private readonly ObjectPool<Dictionary<string, object?>> _dictionaryPool;
     private readonly MetadataV2Object _resource;
     private readonly ImmutableArray<string>? _jsonFields;
+    private readonly string[] _decimalFields;
     private readonly FeatureStorageMapping _mapping;
     private readonly DataConnection? _connection;
     private readonly IConnectionEncryptionService? _connectionEncryptionService;
@@ -75,6 +76,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     bool IRasterPointBatchReader.SupportsImplicitPrimaryKeyOrder => _mapping.IsSourceBacked;
 
+    internal MetadataV2Layer? NamedLayer { get; init; }
+
     public PostgresStorageMappedFeatureReader(
         IAdoNetDatabaseConnectionProvider connectionProvider,
         ObjectPool<Dictionary<string, object?>> dictionaryPool,
@@ -82,10 +85,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         FeatureStorageMapping mapping,
         DataConnection? connection,
         IConnectionEncryptionService? connectionEncryptionService,
+        LayerReadSecurityResolver readSecurity,
         ILogger? logger = null,
         IFilterExpressionService? filterExpressionService = null,
-        IRowLevelSecurityFilterSource? rlsFilterSource = null,
-        IFieldMaskSource? fieldMaskSource = null,
         string? managedFeatureSchema = null,
         PostgresBoundConnectionProvider? boundConnectionProvider = null,
         bool? preferSerialBoundedSpatialReads = null,
@@ -100,6 +102,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _dictionaryPool = dictionaryPool ?? throw new ArgumentNullException(nameof(dictionaryPool));
         _resource = resource ?? throw new ArgumentNullException(nameof(resource));
         _jsonFields = FeatureQuery.JsonFieldsOf(_resource.SchemaFields);
+        _decimalFields = ExactDecimalAttributes.FieldNames(_resource.SchemaFields);
         _mapping = mapping ?? throw new ArgumentNullException(nameof(mapping));
         _managedFeatureSchema = string.IsNullOrWhiteSpace(managedFeatureSchema) ? null : managedFeatureSchema.Trim();
         _preferSerialBoundedSpatialReads = preferSerialBoundedSpatialReads;
@@ -109,13 +112,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         _boundConnectionProvider = boundConnectionProvider;
         _connectionEncryptionService = connectionEncryptionService;
         _filterExpressionService = filterExpressionService;
-        // The reader is bound to its resource, so the shared resolver needs no layer-id lookup
-        // (and therefore no graph provider); it resolves the policy from the resource directly.
-        _readSecurity = new LayerReadSecurityResolver(
-            v2Provider: null,
-            filterExpressionService,
-            rlsFilterSource,
-            fieldMaskSource);
+        // Without a named layer the read depends on the layers that publish the resource, so the resolver must hold
+        // the graph.
+        _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _logger = logger ?? NullLogger.Instance;
         _planHealContext = new CachedPlanHealContext(StatementCache: null, _logger);
         _qualifiedTableName = QuoteQualifiedTableName(_mapping);
@@ -1066,16 +1065,18 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         await ValidateManagedPartitionAsync(cancellationToken).ConfigureAwait(false);
         await ValidateVersionedReadAsync(query, cancellationToken).ConfigureAwait(false);
 
+        using var layerScope = LayerDefinitionFilterScope.PushUnlessNamed(_resource, NamedLayer);
+        var target = await _readSecurity.ResolveTargetAsync(_resource, cancellationToken).ConfigureAwait(false);
         if (query.EnforcedSqlFilter is null &&
-            _resource.PermanentFilter is { Expression: { Length: > 0 } } &&
-            _filterExpressionService is null)
+            _filterExpressionService is null &&
+            target.PermanentFilters().Any())
         {
             throw new InvalidOperationException(
                 $"Permanent filter enforcement is unavailable for source-backed resource '{_resource.Metadata.Id}'.");
         }
 
         return RememberDriftHiddenFields(
-            await _readSecurity.ApplyAsync(_resource, query, cancellationToken).ConfigureAwait(false));
+            await _readSecurity.ApplyAsync(target, query, cancellationToken).ConfigureAwait(false));
     }
 
     // OGC API Features `datetime` (and any temporal query) lands here as a
@@ -1315,17 +1316,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 condition.StatisticType,
                 fieldExpression,
                 condition.FieldType ?? field.Type);
-            var comparison = condition.Operator switch
-            {
-                HavingComparisonOperator.Equal => "=",
-                HavingComparisonOperator.NotEqual => "<>",
-                HavingComparisonOperator.GreaterThan => ">",
-                HavingComparisonOperator.GreaterThanOrEqual => ">=",
-                HavingComparisonOperator.LessThan => "<",
-                HavingComparisonOperator.LessThanOrEqual => "<=",
-                _ => throw new ArgumentOutOfRangeException(nameof(query))
-            };
-            clauses.Add($"{aggregate} {comparison} {sql.AddParameter(condition.BoundValue())}");
+            clauses.Add($"{aggregate} {condition.Operator.ToSql()} {sql.AddParameter(condition.BoundValue())}");
         }
 
         sql.Append(CultureInfo.InvariantCulture, $" HAVING {string.Join(" AND ", clauses)}");
@@ -1916,10 +1907,26 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         // A distinct row aggregates many features: it has no key of its own, only the values it projects.
         public bool IsDistinctRow { get; init; }
+
+        public string[]? NumericDecimalFields { get; init; }
     }
 
     private Feature ReadFeature(NpgsqlDataReader reader, MappedFeatureRowContext context)
         => ReadFeatureRow(reader, context).Feature;
+
+    private static void ReadStoredAttributes(
+        NpgsqlDataReader reader,
+        MappedFeatureRowContext context,
+        Dictionary<string, object?> attributes)
+    {
+        if (!reader.IsDBNull(2) && (context.NativeAttributes is null || context.NativeAttributes.HasJsonFallback))
+        {
+            context.AttributesReader.ReadInto(reader, 2, attributes);
+        }
+
+        context.NativeAttributes?.ReadInto(reader, attributes);
+        ExactDecimalAttributes.ReadAsNumbers(context.NumericDecimalFields ?? [], attributes);
+    }
 
     private FeatureRowRead ReadFeatureRow(NpgsqlDataReader reader, MappedFeatureRowContext context)
     {
@@ -1929,12 +1936,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         try
         {
-            if (!reader.IsDBNull(2) && (context.NativeAttributes is null || context.NativeAttributes.HasJsonFallback))
-            {
-                context.AttributesReader.ReadInto(reader, 2, attributesDictionary);
-            }
-
-            context.NativeAttributes?.ReadInto(reader, attributesDictionary);
+            ReadStoredAttributes(reader, context, attributesDictionary);
             if (_injectObjectId)
             {
                 attributesDictionary[FieldNames.ObjectId] = id;

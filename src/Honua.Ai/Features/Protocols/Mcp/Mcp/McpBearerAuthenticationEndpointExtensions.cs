@@ -15,7 +15,6 @@ namespace Honua.Ai.Protocols.Mcp;
 
 internal static class McpBearerAuthenticationEndpointExtensions
 {
-    private const string BearerPrefix = "Bearer ";
     private const long MaxRequestIdProbeBytes = 64 * 1024;
     private static readonly object AuthenticationFailureKey = new();
     private static readonly object ValidatedPrincipalKey = new();
@@ -35,14 +34,22 @@ internal static class McpBearerAuthenticationEndpointExtensions
                 return;
             }
 
-            if (!IsMcpTransportPath(httpContext.Request.Path)
-                || !HasBearerCredential(httpContext))
+            var bearer = ApiKeyAuthenticationFailure.InspectAuthorizationBearerHeaders(
+                httpContext.Request.Headers.Authorization);
+            if (!IsMcpTransportPath(httpContext.Request.Path) || !bearer.HasBearer)
             {
                 await next().ConfigureAwait(false);
                 return;
             }
 
-            var authenticationScheme = ResolveBearerAuthenticationScheme(httpContext);
+            if (bearer.HasMalformed || bearer.HasConflict || bearer.Token is null)
+            {
+                httpContext.Items[AuthenticationFailureKey] = true;
+                await next().ConfigureAwait(false);
+                return;
+            }
+
+            var authenticationScheme = ResolveBearerAuthenticationScheme(httpContext, bearer.Token);
             if (authenticationScheme is null)
             {
                 // No matching operator credential and no external authority means no
@@ -110,9 +117,16 @@ internal static class McpBearerAuthenticationEndpointExtensions
         // Only engage when a bearer credential is actually presented. Absent an
         // Authorization header the anonymous handshake and the X-API-Key path are
         // untouched.
-        if (!HasBearerCredential(httpContext))
+        var bearer = ApiKeyAuthenticationFailure.InspectAuthorizationBearerHeaders(
+            httpContext.Request.Headers.Authorization);
+        if (!bearer.HasBearer)
         {
             return await next(context).ConfigureAwait(false);
+        }
+
+        if (bearer.HasMalformed || bearer.HasConflict || bearer.Token is null)
+        {
+            return BuildInvalidTokenResult();
         }
 
         // The application middleware already validated this exact principal before
@@ -124,34 +138,48 @@ internal static class McpBearerAuthenticationEndpointExtensions
             return await next(context).ConfigureAwait(false);
         }
 
-        var authenticationScheme = ResolveBearerAuthenticationScheme(httpContext);
+        var authenticationScheme = ResolveBearerAuthenticationScheme(httpContext, bearer.Token);
         if (authenticationScheme is null)
         {
             return await next(context).ConfigureAwait(false);
         }
 
-        var result = await httpContext
-            .AuthenticateAsync(authenticationScheme)
-            .ConfigureAwait(false);
-
-        if (result.Succeeded && result.Principal is not null)
+        if (await TryAuthenticateBearerAsync(httpContext, authenticationScheme).ConfigureAwait(false))
         {
-            // Bind the validated principal to the request so the JSON-RPC handler and the
-            // per-tool grant checks observe the same claim shape the X-API-Key path
-            // produces.
-            var trustedPrincipal = CreateTrustedBearerPrincipal(result);
-            if (trustedPrincipal is not null)
-            {
-                httpContext.User = trustedPrincipal;
-                AgentPrincipal.MarkRequestPrincipal(httpContext);
-                return await next(context).ConfigureAwait(false);
-            }
+            return await next(context).ConfigureAwait(false);
         }
 
         // A presented-but-invalid token is an RFC 6750 invalid_token rejection. Answer 401
         // with the MCP-structured error envelope; the RFC 9728 WWW-Authenticate challenge is
         // stamped by the response hook the transport arms on every MCP route.
         return BuildInvalidTokenResult();
+    }
+
+    private static async Task<bool> TryAuthenticateBearerAsync(
+        HttpContext httpContext,
+        string authenticationScheme)
+    {
+        var result = await httpContext
+            .AuthenticateAsync(authenticationScheme)
+            .ConfigureAwait(false);
+
+        if (!result.Succeeded || result.Principal is null)
+        {
+            return false;
+        }
+
+        // Bind the validated principal to the request so the JSON-RPC handler and the
+        // per-tool grant checks observe the same claim shape the X-API-Key path
+        // produces.
+        var trustedPrincipal = CreateTrustedBearerPrincipal(result);
+        if (trustedPrincipal is null)
+        {
+            return false;
+        }
+
+        httpContext.User = trustedPrincipal;
+        AgentPrincipal.MarkRequestPrincipal(httpContext);
+        return true;
     }
 
     public static ValueTask<object?> RequireDiscoveryAuthenticationAsync(
@@ -177,32 +205,8 @@ internal static class McpBearerAuthenticationEndpointExtensions
         && ReferenceEquals(principal, context.User)
         && CanonicalSecurityActor.IsBearerPrincipal(context.User);
 
-    private static bool HasBearerCredential(HttpContext context)
-        => GetBearerCredential(context) is not null;
-
-    private static string? GetBearerCredential(HttpContext context)
+    private static string? ResolveBearerAuthenticationScheme(HttpContext context, string token)
     {
-        var authorization = context.Request.Headers.Authorization;
-        var index = 0;
-        while (index < authorization.Count)
-        {
-            var value = authorization[index];
-            if (!string.IsNullOrEmpty(value) &&
-                value.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase) &&
-                value.Length > BearerPrefix.Length)
-            {
-                return value[BearerPrefix.Length..].Trim();
-            }
-
-            index++;
-        }
-
-        return null;
-    }
-
-    private static string? ResolveBearerAuthenticationScheme(HttpContext context)
-    {
-        var token = GetBearerCredential(context);
         var operatorBearer = context.RequestServices.GetService<OperatorBearerTokenService>();
         if (operatorBearer?.IsOperatorBearerCandidate(token) == true)
         {

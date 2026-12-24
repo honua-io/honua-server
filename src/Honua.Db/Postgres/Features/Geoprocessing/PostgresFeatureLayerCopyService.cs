@@ -24,7 +24,7 @@ using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Geoprocessing;
 
-internal sealed class PostgresFeatureLayerCopyService(
+internal sealed partial class PostgresFeatureLayerCopyService(
     FeatureProviderQueryRouter router,
     IAdoNetDatabaseConnectionProvider connections,
     IMetadataV2GraphStore metadata,
@@ -50,17 +50,12 @@ internal sealed class PostgresFeatureLayerCopyService(
         var snapshot = await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resource = ResolveFeatureResource(snapshot, sourceLayerId);
         var tenantId = JobSecurityScope.Current?.Submitter?.TenantId;
-        var publication = snapshot.Graph.Publications.FirstOrDefault(publication =>
-            publication.ResourceId == resource.Metadata.Id && snapshot.IsRoutable(publication)
-            && snapshot.ResolveStorageLayerId(publication, resource) == sourceLayerId
-            && snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidateService)
-            && MetadataV2TenantVisibility.IsVisibleToTenant(publication, resource, candidateService, tenantId))
-            ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
+        var publication = SelectLayerToCopy(snapshot, resource, sourceLayerId);
         var service = snapshot.Index.ServicesById[publication.ServiceId];
         var serviceName = service.Metadata.Name;
-        var reader = await router.ResolveReaderAsync(snapshot, service, resource, publication,
+        var binding = await router.ResolveBindingAsync(snapshot, service, resource, publication,
             sourceLayerId, FeatureProviderReadOperation.Query, cancellationToken).ConfigureAwait(false);
-        var source = reader as IStreamingFeatureStore
+        var source = FeatureProviderQueryRouter.CreateReader(binding with { NamedLayer = null }) as IStreamingFeatureStore
             ?? throw new InvalidOperationException("Source provider does not support streaming copy.");
         var srid = resource.Spatial?.SpatialReference?.ResolveSrid()
             ?? throw new InvalidOperationException("Source layer has no spatial reference.");
@@ -74,10 +69,22 @@ internal sealed class PostgresFeatureLayerCopyService(
                 : f).ToArray();
         var fields = schemaFields.Where(f => f.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)).ToArray();
         var primary = ResolvePrimaryKeyFieldName(fields);
-        var table = "gp_copy_" + Guid.NewGuid().ToString("N");
-        await using var connectionOwner = await connections.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var connection = connectionOwner.RequireNpgsqlConnection();
-        var schema = await ResolveTargetSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
+        var prepared = await PrepareCopyTableAsync(
+            new CopyTableSetup
+            {
+                OperationId = operationId,
+                SourceLayerId = sourceLayerId,
+                TenantId = tenantId,
+                Snapshot = snapshot
+            },
+            cancellationToken).ConfigureAwait(false);
+        if (prepared.Existing is { } existingCopy)
+        {
+            return existingCopy;
+        }
+
+        var (connectionOwner, connection, schema, table, connectionString) = prepared.Created!.Value;
+        await using var _ = connectionOwner;
         var qualified = SqlIdentifier.QuoteIdentifier(schema) + "." + SqlIdentifier.QuoteIdentifier(table);
         // A source with exact fields is copied as an exact layer; its DateTime fields then use a
         // zone-less column so the exact republish keeps them DateTime rather than TimestampOffset.
@@ -106,6 +113,7 @@ internal sealed class PostgresFeatureLayerCopyService(
             // Selection, permanent filters, RLS, field masking and geometry ordinates
             // remain owned by the canonical reader. No source table SQL is duplicated.
             var copyQuery = query with { IncludeZ = true, IncludeM = true, OutputSrid = srid };
+            using var layerScope = LayerDefinitionFilterScope.Push(publication);
             await foreach (var feature in UnsupportedWhereSelection.Explain(
                 source.StreamFeaturesAsync(sourceLayerId, copyQuery, cancellationToken),
                 copyQuery.SqlFilter is null ? query.Where : null,
@@ -129,10 +137,6 @@ internal sealed class PostgresFeatureLayerCopyService(
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        var connectionString = new NpgsqlConnectionStringBuilder(connections.GetConnectionString())
-        {
-            SearchPath = schema + ",public"
-        }.ConnectionString;
         // Keep the layer retired until its original schema, tenant and policies are
         // retained. A failed metadata copy cannot expose an unrestricted intermediate.
         try
@@ -193,6 +197,42 @@ internal sealed class PostgresFeatureLayerCopyService(
             await CleanupAsync(connectionString, schema, table, cleanup.Token).ConfigureAwait(false);
             throw;
         }
+    }
+
+    // The copy joins the service of the layer it is read through, so it must hold only rows that this layer shows. An
+    // administrator's job that named no layer copies the whole dataset, which only a layer without a filter shows.
+    private static MetadataV2Layer SelectLayerToCopy(
+        MetadataV2GraphSnapshot snapshot,
+        MetadataV2Object resource,
+        int sourceLayerId)
+    {
+        var visible = snapshot.Graph.Publications.Where(publication =>
+            publication.ResourceId == resource.Metadata.Id && snapshot.IsRoutable(publication)
+            && snapshot.ResolveStorageLayerId(publication, resource) == sourceLayerId
+            && snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var candidateService)
+            && MetadataV2TenantVisibility.IsVisibleToTenant(publication, resource, candidateService, JobSecurityScope.Current?.Submitter?.TenantId))
+            .ToArray();
+        if (visible.Length == 0)
+        {
+            throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
+        }
+
+        if (JobSecurityScope.Current?.InputLayerFor(sourceLayerId) is { } inputLayer)
+        {
+            return visible.FirstOrDefault(layer => string.Equals(layer.Metadata.Id, inputLayer, StringComparison.Ordinal))
+                ?? throw new UnauthorizedAccessException("Source layer is not accessible to the submitting tenant.");
+        }
+
+        if (LayerReadSecurityTarget.FindUnambiguousLayer(snapshot, resource) is not null)
+        {
+            return visible[0];
+        }
+
+        var showsWholeDataset = JobSecurityScope.Current is { SubmitterIsAdministrator: true }
+            ? visible.FirstOrDefault(layer => LayerReadSecurityTarget.ForLayer(snapshot, resource, layer).PermanentFilters()
+                .ToHashSet().SetEquals(new LayerReadSecurityTarget(resource).PermanentFilters()))
+            : null;
+        return showsWholeDataset ?? throw new PublishedLayerNotNamedException(resource.Metadata.Id);
     }
 
     private async Task CleanupAsync(string connectionString, string schema, string table, CancellationToken cancellationToken)

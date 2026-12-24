@@ -144,6 +144,7 @@ public sealed class MapServerRasterPagingTests
                 Canvas = surface.Canvas,
                 Reader = reader,
                 LayerId = 17,
+                Publication = null,
                 GeometryType = MetadataV2GeometryType.Point,
                 StylePlan = stylePlan,
                 Query = query,

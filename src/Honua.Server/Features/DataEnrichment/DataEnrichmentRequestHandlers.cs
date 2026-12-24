@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -16,6 +17,7 @@ using Honua.Core.Features.SpatialAnalytics.Domain;
 #if HONUA_EXCLUDE_GEOSERVICES
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Filtering;
 #else
 using Honua.Infrastructure.Analytics;
 #endif
@@ -248,6 +250,14 @@ internal static class DataEnrichmentRequestHandlers
             return datasetValidation.ErrorResult!;
         }
 
+        // The rows must come from the layers that passed the access check. The requested number can also be the storage
+        // id of another layer, one that is not served.
+        if (ResolveValidatedStorageLayerId(sourceValidation) is not { } sourceStorageLayerId
+            || ResolveValidatedStorageLayerId(datasetValidation) is not { } datasetStorageLayerId)
+        {
+            return StandardErrorHelpers.CreateNotFound(context, "The requested layers are not available for data enrichment.");
+        }
+
         var (carryFields, fieldVisibilityError) = await ResolveEnrichmentFieldsAsync(
             context,
             new EnrichmentFieldSelection
@@ -292,7 +302,8 @@ internal static class DataEnrichmentRequestHandlers
 
         var joinQuery = new SpatialJoinQuery
         {
-            JoinLayerId = dataset.LayerId,
+            JoinLayerId = datasetStorageLayerId,
+            JoinPublication = datasetValidation.Publication,
             JoinLayerSrid = joinLayerSrid,
             Predicate = predicate,
             DistanceMeters = distanceMeters,
@@ -312,10 +323,11 @@ internal static class DataEnrichmentRequestHandlers
                 ["Data enrichment is not supported by the active feature-store provider."]);
         }
 
+        using var definitionFilterScope = LayerDefinitionFilterScope.Push(sourceValidation.Publication);
         ImmutableArray<IReadOnlyDictionary<string, object?>> rows;
         try
         {
-            rows = await reader.QuerySpatialJoinAsync(sourceLayerId, featureQuery.Value, joinQuery, cancellationToken);
+            rows = await reader.QuerySpatialJoinAsync(sourceStorageLayerId, featureQuery.Value, joinQuery, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -379,6 +391,11 @@ internal static class DataEnrichmentRequestHandlers
             SpatialAnalyticsJsonContext.Default.SpatialAnalyticsFeatureCollection,
             contentType: "application/geo+json");
     }
+
+    private static int? ResolveValidatedStorageLayerId(LayerValidationHelpers.MetadataV2ValidationResult validation)
+        => validation is { Snapshot: { } snapshot, Publication: { } publication }
+            ? snapshot.ResolveStorageLayerId(publication, validation.Resource)
+            : null;
 
     private readonly record struct EnrichFailureContext(HttpContext Context, Activity? Activity, ILogger? Logger);
 
@@ -792,22 +809,13 @@ internal static class DataEnrichmentRequestHandlers
         }
 
         var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-        var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, where);
-        if (!parseResult.IsSuccess || parseResult.Expression is null)
+        var translation = GeoServicesWhereClause.Translate(filterService, resource, where);
+        if (!translation.IsSuccess || translation.SqlFilter is null)
         {
             return (null, StandardErrorHelpers.CreateBadRequest(
                 context,
                 ErrorMessages.Validation.InvalidParameter,
-                [parseResult.ErrorMessage ?? "Invalid filter syntax."]));
-        }
-
-        var translation = filterService.Translate(parseResult.Expression, resource);
-        if (!translation.IsSuccess)
-        {
-            return (null, StandardErrorHelpers.CreateBadRequest(
-                context,
-                ErrorMessages.Validation.InvalidParameter,
-                [translation.ErrorMessage ?? "Invalid filter syntax."]));
+                [translation.Error ?? "Invalid filter syntax."]));
         }
 
         return (new FeatureQuery

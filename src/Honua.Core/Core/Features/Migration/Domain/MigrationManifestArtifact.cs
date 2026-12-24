@@ -216,7 +216,8 @@ public sealed record MigrationManifestRelationshipRecord
 
     public string? Role { get; init; }
 
-    // For a simple GSR relationship this matches DestinationKeyField because both sides share one keyField.
+    // OriginKeyField is the key on the resource that lists this relationship and DestinationKeyField the key on the
+    // related one, whichever role the resource has.
     public string? OriginKeyField { get; init; }
 
     public string? DestinationKeyField { get; init; }

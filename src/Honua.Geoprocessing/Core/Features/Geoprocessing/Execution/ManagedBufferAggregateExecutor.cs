@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.Shared.Models;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
@@ -31,6 +32,7 @@ internal sealed class ManagedBufferAggregateExecutor(
         CancellationToken cancellationToken)
     {
         var declaredSrid = ReadSourceSrid(inputs);
+        EnsureNoMixedInputSrids(source);
         var sourceSrid = declaredSrid ?? ResolveInputSrid(source, inputs.ReadDistance(), inputs.ReadUnitFactor());
         var sourceUnits = sourceSrid is { } srid
             ? await _measurementFrame.ResolveUnitsAsync(srid, cancellationToken).ConfigureAwait(false)
@@ -199,6 +201,23 @@ internal sealed class ManagedBufferAggregateExecutor(
         return true;
     }
 
+    private static void EnsureNoMixedInputSrids(FeatureCollection source)
+    {
+        var positiveSrids = source
+            .Select(feature => feature.Geometry)
+            .Where(geometry => geometry is { IsEmpty: false, SRID: > 0 })
+            .Select(geometry => geometry!.SRID)
+            .Distinct()
+            .ToList();
+
+        if (positiveSrids.Count > 1)
+        {
+            throw new TransformInputException(
+                "the input mixes coordinate systems (SRIDs " + string.Join(", ", positiveSrids.Order()) + "); "
+                + "reproject it to one CRS first");
+        }
+    }
+
     // Without 'sourceCrs' the input's own frame decides the units; an unlabelled input is only
     // buffered when the distance is already in metres, the one unit that needs no CRS to apply.
     private static int? ResolveInputSrid(FeatureCollection source, double distance, double unitFactor)
@@ -245,28 +264,9 @@ internal sealed class ManagedBufferAggregateExecutor(
                 $"'sourceCrs' value '{rawCrs}' is not a recognized SRID or EPSG identifier");
     }
 
-    // Accepts a bare EPSG code ("4326"), an "EPSG:<code>" identifier, or the OGC CRS84 URIs;
-    // mirrors the SRID resolution the metadata spatial-reference helper performs.
     private static bool TryResolveSrid(string value, out int srid)
-    {
-        var trimmed = value.Trim();
-        if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid))
-        {
-            return true;
-        }
-
-        if (trimmed.Equals("CRS84", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("urn:ogc:def:crs:OGC:1.3:CRS84", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("http://www.opengis.net/def/crs/OGC/1.3/CRS84", StringComparison.OrdinalIgnoreCase))
-        {
-            srid = 4326;
-            return true;
-        }
-
-        var separator = trimmed.LastIndexOfAny([':', '/']);
-        var suffix = separator < 0 ? trimmed : trimmed[(separator + 1)..];
-        return int.TryParse(suffix, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid);
-    }
+        => (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid)
+            || CrsIdentifier.TryParseEpsgCode(value, out srid)) && srid > 0;
 
     private static List<string> ReadGroupByFields(StepInputReader inputs)
     {

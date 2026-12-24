@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
@@ -53,7 +54,11 @@ internal static class ODataV2Lookups
 
         var snapshot = await GetSnapshotAsync(context, cancellationToken).ConfigureAwait(false);
         var resolved = new List<ResolvedODataPublication>();
-        var publications = TenantScopeHelpers.FilterVisiblePublications(context, snapshot, snapshot.Graph.Publications).ToArray();
+        // OData identifies a layer by its storage number only, so a layer that the number does not lead to is not listed.
+        var publications = TenantScopeHelpers.FilterVisiblePublications(context, snapshot, snapshot.Graph.Publications)
+            .Where(layer => snapshot.ResolveStorageLayerId(layer) is not { } storageLayerId
+                || SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(layer))
+            .ToArray();
         var primaryServices = LayerValidationHelpers.BuildPrimaryServiceMapByResourceV2(snapshot, ODataProtocolConstants.ProtocolName, publications);
         var selectedPublicationIds = SelectODataPublicationIds(snapshot, primaryServices, publications);
 
@@ -75,7 +80,7 @@ internal static class ODataV2Lookups
             {
                 continue;
             }
-            if (!ODataProtocolConstants.IsEnabled(service))
+            if (!ODataProtocolConstants.IsEnabled(service, pub))
             {
                 continue;
             }
@@ -130,7 +135,7 @@ internal static class ODataV2Lookups
             .Where(publication => publication.LayerIndex.HasValue)
             .Where(publication => snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) &&
                 IsPrimaryPublicationForLayer(publication, service, primaryServices) &&
-                ODataProtocolConstants.IsEnabled(service) &&
+                ODataProtocolConstants.IsEnabled(service, publication) &&
                 snapshot.IsRoutable(publication))
             .GroupBy(publication => (publication.ServiceId, LayerIndex: publication.LayerIndex!.Value))
             .Select(group => group.FirstOrDefault(publication =>

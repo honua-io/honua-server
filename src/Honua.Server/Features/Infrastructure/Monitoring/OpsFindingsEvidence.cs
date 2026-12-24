@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 
@@ -14,6 +15,13 @@ internal sealed record OpsFindingsEvaluation
     public required IReadOnlyList<OpsFinding> Findings { get; init; }
 
     public required EvidencePosture Posture { get; init; }
+
+    // Findings whose own subject was not read in this pass, although the rest of a partial source was.
+    public IReadOnlySet<string> UncheckedFindingIds { get; init; } = new HashSet<string>();
+
+    // Every source on its own, without the aggregate that summarises them.
+    public IEnumerable<EvidenceSourceEnvelope> IndividualSources
+        => Posture.Sources.Where(source => source.SourceId != EvidencePostureVocabulary.SourceIds.Findings);
 }
 
 internal interface IOpsFindingsEvidenceSource : IOpsFindingsService
@@ -57,39 +65,49 @@ internal static class OpsFindingEvidenceMap
     private static readonly IReadOnlyList<string> CacheObservabilitySources =
         [EvidencePostureVocabulary.SourceIds.FindingsCacheObservability];
 
+    private static readonly IReadOnlyList<string> LayerSourceDriftSources =
+        [EvidencePostureVocabulary.SourceIds.FindingsLayerSourceDrift];
+
     private static readonly IReadOnlyList<string> ReleaseDivergenceSources =
     [
         EvidencePostureVocabulary.SourceIds.FindingsControlPlane,
         EvidencePostureVocabulary.SourceIds.FindingsWorkflowOperations,
     ];
 
+    private static readonly FrozenDictionary<string, IReadOnlyList<string>> SourcesByRule =
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+        {
+            [OpsFindingsService.RuleManagedComposeService] = [ManagedComposeObserver.SourceId],
+            [OpsFindingsService.RuleAlertDispatchBacklog] = AlertDispatchSources,
+            [OpsFindingsService.RuleAlertDispatchChannelFailure] = AlertDispatchSources,
+            [OpsFindingsService.RulePlatformReleaseSkew] = ControlPlaneSources,
+            [OpsFindingsService.RulePendingContractMigrations] = DeployPreflightSources,
+            [OpsFindingsService.RuleGpQueueDepth] = GpQueueSources,
+            [OpsFindingsService.RuleBackgroundJobFailed] = FailedJobSources,
+            [OpsFindingsService.RuleDeployManualIntervention] = WorkflowSources,
+            [OpsFindingsService.RuleLocalBackendSubstrate] = BatchBackendSources,
+            [OpsFindingsService.RuleDbBoundedAdmissionPressure] = DatabasePressureSources,
+            [OpsFindingsService.RuleAnonymousPressureAdmission] = [EvidencePostureVocabulary.SourceIds.FindingsAdmissionPressure],
+            [OpsFindingsService.RuleServingLatencySlo] = ServingLatencySources,
+            [OpsFindingsService.RulePlatformReleaseRuntimeDivergence] = ReleaseDivergenceSources,
+            [OpsFindingsService.RuleCatalogActivationRolledBack] = CatalogRollbackSources,
+            [OpsFindingsService.RuleCacheHitRatioLow] = CacheObservabilitySources,
+            [OpsFindingsService.RuleCacheInvalidationLag] = CacheObservabilitySources,
+            [OpsFindingsService.RuleCacheInProcessTtlExceedsCdn] = CacheObservabilitySources,
+            [OpsFindingsService.RuleCachePurgeStorm] = CacheObservabilitySources,
+            [OpsFindingsService.RuleCachePurgeFailed] = CacheObservabilitySources,
+            [OpsFindingsService.RuleCacheVariantExplosion] = CacheObservabilitySources,
+            [OpsFindingsService.RuleCacheSecurityViolation] = CacheObservabilitySources,
+            [OpsFindingsService.RuleLayerSourceDrift] = LayerSourceDriftSources,
+        }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    public static IEnumerable<string> SourcesOwnedByRules => SourcesByRule.Values.SelectMany(static sources => sources);
+
     // An unrecognized rule maps to the composite source and fails closed instead of being treated as dependency-free.
-    public static IReadOnlyList<string> RequiredSourceIds(string rule) => rule switch
-    {
-        OpsFindingsService.RuleManagedComposeService => [ManagedComposeObserver.SourceId],
-        OpsFindingsService.RuleAlertDispatchBacklog => AlertDispatchSources,
-        OpsFindingsService.RuleAlertDispatchChannelFailure => AlertDispatchSources,
-        OpsFindingsService.RulePlatformReleaseSkew => ControlPlaneSources,
-        OpsFindingsService.RulePendingContractMigrations => DeployPreflightSources,
-        OpsFindingsService.RuleGpQueueDepth => GpQueueSources,
-        OpsFindingsService.RuleBackgroundJobFailed => FailedJobSources,
-        OpsFindingsService.RuleDeployManualIntervention => WorkflowSources,
-        OpsFindingsService.RuleLocalBackendSubstrate => BatchBackendSources,
-        OpsFindingsService.RuleDbBoundedAdmissionPressure => DatabasePressureSources,
-        OpsFindingsService.RuleAnonymousPressureAdmission =>
-            [EvidencePostureVocabulary.SourceIds.FindingsAdmissionPressure],
-        OpsFindingsService.RuleServingLatencySlo => ServingLatencySources,
-        OpsFindingsService.RulePlatformReleaseRuntimeDivergence => ReleaseDivergenceSources,
-        OpsFindingsService.RuleCatalogActivationRolledBack => CatalogRollbackSources,
-        OpsFindingsService.RuleCacheHitRatioLow => CacheObservabilitySources,
-        OpsFindingsService.RuleCacheInvalidationLag => CacheObservabilitySources,
-        OpsFindingsService.RuleCacheInProcessTtlExceedsCdn => CacheObservabilitySources,
-        OpsFindingsService.RuleCachePurgeStorm => CacheObservabilitySources,
-        OpsFindingsService.RuleCachePurgeFailed => CacheObservabilitySources,
-        OpsFindingsService.RuleCacheVariantExplosion => CacheObservabilitySources,
-        OpsFindingsService.RuleCacheSecurityViolation => CacheObservabilitySources,
-        _ => [EvidencePostureVocabulary.SourceIds.Findings],
-    };
+    public static IReadOnlyList<string> RequiredSourceIds(string rule)
+        => SourcesByRule.GetValueOrDefault(rule) ?? [EvidencePostureVocabulary.SourceIds.Findings];
+
+    public static bool Recognizes(string rule) => SourcesByRule.ContainsKey(rule);
 
     public static IReadOnlyList<string> RequiredSourceIds(OpsFinding finding)
         => finding.Rule == OpsFindingsService.RulePlatformReleaseRuntimeDivergence

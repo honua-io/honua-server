@@ -255,6 +255,7 @@ internal static class SldToMapLibreConverter
             layout["icon-rotate"] = rotate;
         }
 
+        WarnIfMarkStrokeDropped(point, wellKnownName, slot.Context);
         var colorSource = point.Mark?.Fill?.Color ?? point.Mark?.Stroke?.Color;
         if (SldExpressionConverter.ConvertValue(colorSource, SldValueTargetKind.Color, slot.Context) is { } color)
         {
@@ -268,6 +269,16 @@ internal static class SldToMapLibreConverter
         }
 
         return CreateLayer(slot, new LayerSpec { Type = "symbol", Paint = paint.Count > 0 ? paint : null, Layout = layout });
+    }
+
+    private static void WarnIfMarkStrokeDropped(SldPointSymbolizer point, string wellKnownName, SldDiagnosticContext context)
+    {
+        if (point.Mark?.Fill != null && point.Mark?.Stroke != null)
+        {
+            context.Warn(
+                "Mark.Stroke",
+                $"WellKnownName '{wellKnownName}' has both Fill and Stroke; symbol icon-color carries only the fill, so the mark stroke was omitted.");
+        }
     }
 
     private static MapLibreExpression ScaleIconSize(MapLibreExpression sizeExpr)
@@ -315,19 +326,64 @@ internal static class SldToMapLibreConverter
             paint["line-dasharray"] = ToExpressionArray(dashArray);
         }
 
-        Dictionary<string, MapLibreExpression>? layout = null;
-        if (!string.IsNullOrEmpty(line.Stroke.LineCap))
-        {
-            layout = new Dictionary<string, MapLibreExpression> { ["line-cap"] = new MapLibreExpression(line.Stroke.LineCap) };
-        }
-
-        if (!string.IsNullOrEmpty(line.Stroke.LineJoin))
-        {
-            layout ??= new Dictionary<string, MapLibreExpression>();
-            layout["line-join"] = new MapLibreExpression(line.Stroke.LineJoin);
-        }
+        var layout = BuildStrokeLayout(line.Stroke, slot.Context);
 
         return CreateLayer(slot, new LayerSpec { Type = "line", Paint = paint, Layout = layout });
+    }
+
+    private static Dictionary<string, MapLibreExpression>? BuildStrokeLayout(SldStroke stroke, SldDiagnosticContext context)
+    {
+        Dictionary<string, MapLibreExpression>? layout = null;
+        if (NormalizeLineCap(stroke.LineCap, context) is { } lineCap)
+        {
+            layout = new Dictionary<string, MapLibreExpression> { ["line-cap"] = new MapLibreExpression(lineCap) };
+        }
+
+        if (NormalizeLineJoin(stroke.LineJoin, context) is { } lineJoin)
+        {
+            layout ??= new Dictionary<string, MapLibreExpression>();
+            layout["line-join"] = new MapLibreExpression(lineJoin);
+        }
+
+        return layout;
+    }
+
+    private static string? NormalizeLineCap(string? raw, SldDiagnosticContext context)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return null;
+        }
+
+        return raw.ToLowerInvariant() switch
+        {
+            "butt" => "butt",
+            "round" => "round",
+            "square" => "square",
+            _ => WarnAndOmitStrokeParam("stroke-linecap", raw, context)
+        };
+    }
+
+    private static string? NormalizeLineJoin(string? raw, SldDiagnosticContext context)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return null;
+        }
+
+        return raw.ToLowerInvariant() switch
+        {
+            "mitre" or "miter" => "miter",
+            "bevel" => "bevel",
+            "round" => "round",
+            _ => WarnAndOmitStrokeParam("stroke-linejoin", raw, context)
+        };
+    }
+
+    private static string? WarnAndOmitStrokeParam(string paramName, string value, SldDiagnosticContext context)
+    {
+        context.Warn(paramName, $"Unsupported {paramName} value '{value}'; property omitted.");
+        return null;
     }
 
     private static void BuildPolygonLayers(SldPolygonSymbolizer polygon, SymbolizerSlot slot, List<MapLibreStyleLayer> layers)
@@ -358,7 +414,8 @@ internal static class SldToMapLibreConverter
         }
 
         var suffix = polygon.Fill != null ? "-outline" : string.Empty;
-        layers.Add(CreateLayer(slot, new LayerSpec { Type = "line", Paint = linePaint, IdSuffix = suffix }));
+        var lineLayout = BuildStrokeLayout(stroke, slot.Context);
+        layers.Add(CreateLayer(slot, new LayerSpec { Type = "line", Paint = linePaint, Layout = lineLayout, IdSuffix = suffix }));
     }
 
     private static MapLibreStyleLayer BuildTextLayer(SldTextSymbolizer text, SymbolizerSlot slot)
@@ -394,6 +451,7 @@ internal static class SldToMapLibreConverter
             layout["text-font"] = new MapLibreExpression(new[] { new MapLibreExpression(family) });
         }
 
+        WarnIfFontStyleOrWeightUnsupported(text.Font, context);
         AddIfPresent(layout, "text-size", SldExpressionConverter.ConvertValue(text.Font?.Size, SldValueTargetKind.Number, context));
         if (text.Placement is not { } placement)
         {
@@ -433,6 +491,19 @@ internal static class SldToMapLibreConverter
         }
 
         AddIfPresent(layout, "text-rotate", SldExpressionConverter.ConvertValue(placement.Rotation, SldValueTargetKind.Number, context));
+    }
+
+    private static void WarnIfFontStyleOrWeightUnsupported(SldFont? font, SldDiagnosticContext context)
+    {
+        if (font?.Style is { Length: > 0 } style && !string.Equals(style, "normal", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Warn("Font.font-style", $"Font style '{style}' is not represented separately in MapLibre; select a matching font stack in text-font.");
+        }
+
+        if (font?.Weight is { Length: > 0 } weight && !string.Equals(weight, "normal", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Warn("Font.font-weight", $"Font weight '{weight}' is not represented separately in MapLibre; select a matching font stack in text-font.");
+        }
     }
 
     private static double ResolveFontSizePx(SldValueExpression? size)
@@ -481,7 +552,7 @@ internal static class SldToMapLibreConverter
             SldFilterNot not => BuildFilterExpression(not.Operand, context) is { } inner
                 ? SldExpressionConverter.Expr("!", inner)
                 : null,
-            SldFilterComparison comparison => BuildComparison(comparison),
+            SldFilterComparison comparison => BuildComparison(comparison, context),
             SldFilterLike like => SldLikeFilterConverter.Convert(like, context),
             SldFilterUnsupported => null,
             _ => null
@@ -513,7 +584,7 @@ internal static class SldToMapLibreConverter
         return new MapLibreExpression(operands.ToArray());
     }
 
-    private static MapLibreExpression BuildComparison(SldFilterComparison comparison)
+    private static MapLibreExpression BuildComparison(SldFilterComparison comparison, SldDiagnosticContext context)
     {
         var op = comparison.Operator switch
         {
@@ -526,10 +597,28 @@ internal static class SldToMapLibreConverter
             _ => "=="
         };
 
-        return SldExpressionConverter.Expr(
-            op,
-            SldExpressionConverter.Expr("get", new MapLibreExpression(comparison.PropertyName)),
-            SldExpressionConverter.ParseLiteralExpression(comparison.Literal));
+        var property = SldExpressionConverter.Expr("get", new MapLibreExpression(comparison.PropertyName));
+        var literal = SldExpressionConverter.ParseLiteralExpression(comparison.Literal);
+        var isEquality = comparison.Operator is SldFilterComparisonOperator.Equal or SldFilterComparisonOperator.NotEqual;
+        if (!isEquality || literal.Kind != MapLibreExpressionKind.Number)
+        {
+            return SldExpressionConverter.Expr(op, property, literal);
+        }
+
+        // SLD does not say whether the attribute holds text or a number, and MapLibre never equates the two.
+        var literalText = comparison.Literal.Trim();
+        if (SldExpressionConverter.IsNumberText(literalText))
+        {
+            return SldExpressionConverter.Expr(
+                op,
+                SldExpressionConverter.Expr("to-string", property),
+                new MapLibreExpression(literalText));
+        }
+
+        context.Warn(
+            "Literal",
+            $"Filter literal '{literalText}' is compared as a number; attribute '{comparison.PropertyName}' does not match it when it holds text.");
+        return SldExpressionConverter.Expr(op, property, literal);
     }
 
     private static MapLibreStyleLayer CreateLayer(SymbolizerSlot slot, LayerSpec spec)

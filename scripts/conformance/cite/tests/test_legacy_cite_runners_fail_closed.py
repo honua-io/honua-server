@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 CITE_DIR = REPO_ROOT / "scripts/conformance/cite"
 PARSER = CITE_DIR / "parse_legacy_cite_results.py"
 GATE_LIB = CITE_DIR / "lib/cite-result-gate.sh"
+PROFILE_UPDATER = CITE_DIR / "lib/update_test_params_profile.py"
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ def _stage_repo(workdir: Path, spec: RunnerSpec) -> Path:
     shutil.copy2(CITE_DIR / spec.script_name, cite_dest / spec.script_name)
     shutil.copy2(PARSER, cite_dest / "parse_legacy_cite_results.py")
     shutil.copy2(GATE_LIB, cite_dest / "lib/cite-result-gate.sh")
+    shutil.copy2(PROFILE_UPDATER, cite_dest / "lib/update_test_params_profile.py")
     isolate_dest = workdir / "scripts/ci/lib/isolate-test-compose.sh"
     isolate_dest.parent.mkdir(parents=True)
     _write_exec(isolate_dest, "#!/bin/bash\nhonua_isolate_test_compose() { :; }\n")

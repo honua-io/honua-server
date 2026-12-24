@@ -1,11 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Honua.Core.Features.Authorization.Abstractions;
-using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
@@ -13,6 +11,7 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security;
 using Honua.Geoprocessing;
@@ -51,8 +50,6 @@ internal static class PublishResultMaterializer
 {
     private const string TargetId = "publish-result";
 
-    private const string AudienceProbeActor = "publish-result-audience";
-
     // The materialized table is shared by every approver of the result, so the import ledger
     // that guards it is scoped to the server rather than to whoever approved this publish.
     internal const string ImportLedgerActor = "publish-result-materializer";
@@ -80,15 +77,10 @@ internal static class PublishResultMaterializer
                 + "an access policy that matches its inputs.");
         }
 
-        var authorizer = services.GetRequiredService<ILayerAccessAuthorizer>();
-        var signedInUser = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, AudienceProbeActor)], authenticationType: AudienceProbeActor));
+        var audience = await PublishResultAudience.OfSignedInUsersAsync(services, cancellationToken).ConfigureAwait(false);
         foreach (var layerId in lineage.Layers)
         {
-            var decision = await authorizer
-                .AuthorizeLayerAsync(signedInUser, layerId, AuthorizationOperation.Query, cancellationToken)
-                .ConfigureAwait(false);
-            if (!decision.IsAllowed)
+            if (!await audience.MayReadInputAsync(job.Audit.SubmitterSecurityContext, layerId, cancellationToken).ConfigureAwait(false))
             {
                 throw new GeoprocessingPreconditionFailedException(
                     "This result was computed from a layer that not every signed-in user may read, and a published "
@@ -124,14 +116,19 @@ internal static class PublishResultMaterializer
         }
 
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resource))
+        var names = snapshot.ResourcesForStorageLayer(layerId)
+            .Select(static resource => resource.Metadata.Name)
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var name in names)
         {
-            return true;
+            if (await ImmutableArchiveReadPolicy.AnyPolicyTargetsLayerAsync(services, name, cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
         }
 
-        return await ImmutableArchiveReadPolicy
-            .AnyPolicyTargetsLayerAsync(services, resource.Metadata.Name, cancellationToken)
-            .ConfigureAwait(false);
+        return names.Count == 0;
     }
 
     public static async Task<MaterializedResultTable> MaterializeAsync(

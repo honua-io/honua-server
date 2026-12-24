@@ -133,9 +133,9 @@ public sealed class PublicationFilterAdminEndpointTests
         await fixture.InitializeAsync();
         var adminClient = fixture.CreateAdminClient();
         var anonymousClient = fixture.CreateClient();
-        var (publicationId, collectionId) = await FindOgcCollectionTargetAsync(fixture);
+        var publicationId = await FindOgcCollectionAsync(fixture);
         var layerPath = $"{BasePath}/{Uri.EscapeDataString(publicationId)}/filter";
-        var collectionPath = $"/ogc/features/collections/{Uri.EscapeDataString(collectionId)}/items";
+        var collectionPath = $"/ogc/features/collections/{Uri.EscapeDataString(publicationId)}/items";
         var itemsPath = $"{collectionPath}?limit=100";
         var (baselineCount, excludedId) = await ReadUnfilteredItemsAsync(anonymousClient, itemsPath);
         var itemPath = $"{collectionPath}/{Uri.EscapeDataString(excludedId)}";
@@ -217,17 +217,14 @@ public sealed class PublicationFilterAdminEndpointTests
             && snapshot.ResolveStorageLayerId(p) == WebAppFixture.TestLayerId).Metadata.Id;
     }
 
-    private static async Task<(string PublicationId, string CollectionId)> FindOgcCollectionTargetAsync(WebAppFixture fixture)
+    private static async Task<string> FindOgcCollectionAsync(WebAppFixture fixture)
     {
         var snapshot = await fixture.Services.GetRequiredService<IMetadataV2GraphProvider>()
             .GetCurrentAsync(CancellationToken.None);
-        var publication = snapshot.Graph.Publications.First(p =>
+        return snapshot.Graph.Publications.First(p =>
             snapshot.ResolveStorageLayerId(p) == WebAppFixture.TestLayerId
             && snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var svc)
-            && MetadataV2ServiceProtocols.IsProtocolEnabled(svc, p, MetadataV2ServiceProtocols.OgcFeatures));
-        var resource = snapshot.ResolveResource(publication)!;
-        var collectionId = publication.ServiceLocalId ?? publication.Path ?? resource.Metadata.Id;
-        return (publication.Metadata.Id, collectionId);
+            && MetadataV2ServiceProtocols.IsProtocolEnabled(svc, p, MetadataV2ServiceProtocols.OgcFeatures)).Metadata.Id;
     }
 
     private static async Task<int> QueryFeatureCountAsync(HttpClient client, string queryPath)

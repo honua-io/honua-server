@@ -25,6 +25,22 @@ def workflow(name):
     return yaml.load((WORKFLOWS / name).read_text(), Loader=UniqueKeyLoader)
 
 
+# Stands in for dotnet test: every method of the filtered classes in the given project passes.
+PASSING_DOTNET = """#!/usr/bin/env python3
+import re, sys
+from pathlib import Path
+option = lambda name: sys.argv[sys.argv.index(name) + 1]
+classes = re.findall(r'FullyQualifiedName~(\\w+)', option('--filter'))
+sources = [text for path in Path(sys.argv[2]).parent.rglob('*.cs') for text in [path.read_text()]
+           if any(re.search(rf'class {name}\\b', text) for name in classes)]
+tests = [name for text in sources for name in re.findall(r'public async Task (\\w+)\\(', text)]
+results = ''.join(f'<UnitTestResult testName="{name}" outcome="Passed" />\\n' for name in tests)
+counters = f'<Counters total="{len(tests)}" executed="{len(tests)}" passed="{len(tests)}" failed="0" notExecuted="0" />'
+trx = option('--logger').split('LogFileName=')[1]
+Path(option('--results-directory'), trx).write_text(f'<TestRun>\\n{results}{counters}\\n</TestRun>')
+"""
+
+
 def wfs20_step(name):
     steps = workflow("cite-wfs20-conformance.yml")["jobs"]["wfs20-cite-conformance"]["steps"]
     return next(step for step in steps if step.get("name") == name)
@@ -170,17 +186,23 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             self.assertEqual(set(identities), {expected}, name)
 
     def test_every_suite_is_bound_to_the_candidate(self):
-        in_process_or_source_built = {"ogc-maps-conformance.yml", "ogc-api-building-block-conformance.yml"}
         for job in workflow("ogc-rc-conformance.yml")["jobs"].values():
             name = job["uses"].split("/")[-1]
             with self.subTest(workflow=name):
                 supplied = job.get("with", {})
                 self.assertEqual(supplied.get("source_sha"), "${{ inputs.source_sha }}")
-                if name not in in_process_or_source_built:
-                    image = "honua_image" if name == "cite-conformance.yml" else "server_image"
-                    self.assertEqual(supplied.get(image), "${{ inputs.server_image }}")
+                image = "honua_image" if name == "cite-conformance.yml" else "server_image"
+                self.assertEqual(supplied.get(image), "${{ inputs.server_image }}")
         self.assertEqual(wfs20_step("Pull and verify exact candidate image")["if"], "inputs.server_image != ''")
         self.assertEqual(wfs20_step("Build Honua Server image")["if"], "inputs.server_image == ''")
+        maps_steps = workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]
+        maps_pull = next(step for step in maps_steps if step.get("name") == "Pull and verify exact candidate image")
+        self.assertEqual(maps_pull["if"], "inputs.server_image != ''")
+        bb_steps = workflow("ogc-api-building-block-conformance.yml")["jobs"]["conformance"]["steps"]
+        bb_pull = next(step for step in bb_steps if step.get("name") == "Pull and verify exact candidate image")
+        bb_build = next(step for step in bb_steps if step.get("name") == "Build exact candidate server image (trusted package feed)")
+        self.assertEqual(bb_pull["if"], "inputs.server_image != ''")
+        self.assertEqual(bb_build["if"], "inputs.server_image == ''")
 
     def test_wfs20_verdict_requires_every_test_to_run_and_pass(self):
         self.assertEqual(judge_wfs20_report(wfs20_report())[0], 0)
@@ -217,6 +239,16 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             for step in job["steps"]:
                 self.assertNotRegex(step.get("run", ""), r"\$\{\{\s*(matrix|inputs|env)\.")
 
+    def test_wfs20_workflow_dispatch_accepts_candidate_image_inputs(self):
+        doc = workflow("cite-wfs20-conformance.yml")
+        dispatch_inputs = (doc["on"]["workflow_dispatch"] or {}).get("inputs", {})
+        call_inputs = (doc["on"]["workflow_call"] or {}).get("inputs", {})
+        for key in ("server_image", "source_sha"):
+            self.assertIn(key, dispatch_inputs)
+            self.assertIn(key, call_inputs)
+            self.assertEqual(dispatch_inputs[key].get("required"), "false")
+            self.assertEqual(dispatch_inputs[key].get("default"), "")
+
     def test_duplicate_yaml_keys_are_rejected(self):
         with self.assertRaises(ValueError):
             yaml.load("with:\n  profile: basic\n  profile: full\n", Loader=UniqueKeyLoader)
@@ -234,14 +266,23 @@ class OgcReleaseCandidateTests(unittest.TestCase):
         text = (WORKFLOWS / "ogc-api-building-block-conformance.yml").read_text()
         self.assertNotIn("pull_request", text)
 
-    def test_maps_conformance_receives_source_sha_and_fails_closed(self):
+    def test_maps_conformance_receives_candidate_image_and_fails_closed(self):
         call = workflow("ogc-rc-conformance.yml")["jobs"]["ogc-maps-conformance"]
-        self.assertEqual(call["with"], {"source_sha": "${{ inputs.source_sha }}"})
+        self.assertEqual(call["with"], {
+            "server_image": "${{ inputs.server_image }}",
+            "source_sha": "${{ inputs.source_sha }}",
+        })
         maps = workflow("ogc-maps-conformance.yml")
         steps = maps["jobs"]["ogc-maps-conformance"]["steps"]
         checkout = next(step for step in steps if step.get("name") == "Checkout code")
         self.assertEqual(checkout["with"]["ref"], "${{ inputs.source_sha || github.sha }}")
+        parse = next(step for step in steps if step.get("name") == "Parse results")
+        total_line = next(line for line in parse["run"].splitlines() if line.strip().startswith("TOTAL_TESTS="))
+        self.assertIn("| head -n 1", total_line)
         gate = next(step for step in steps if step.get("name") == "Fail on conformance issues")
+        self._assert_maps_gate_cases(gate["run"])
+
+    def _assert_maps_gate_cases(self, gate_script: str) -> None:
         base_env = {
             **os.environ,
             "RUN_EXIT_CODE": "0",
@@ -250,8 +291,25 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             "PASSED_TESTS": "5",
             "FAILED_TESTS": "0",
             "SKIPPED_TESTS": "0",
+            "CORE_PASSED": "true",
+            "COLLECTION_MAP_PASSED": "true",
+            "DATASET_MAP_PASSED": "true",
+            "FORMATS_PASSED": "true",
+            "SPATIAL_PASSED": "true",
         }
-        cases = {
+        for name, (overrides, expected_rc) in self._maps_gate_cases().items():
+            with self.subTest(case=name):
+                proc = subprocess.run(
+                    ["bash", "-c", gate_script],
+                    env={**base_env, **overrides},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(expected_rc, proc.returncode, proc.stdout + proc.stderr)
+
+    @staticmethod
+    def _maps_gate_cases() -> dict[str, tuple[dict[str, str], int]]:
+        return {
             "pass": ({}, 0),
             "crashed-runner": ({"RUN_EXIT_CODE": "1"}, 1),
             "missing-exit-code": ({"RUN_EXIT_CODE": ""}, 1),
@@ -261,16 +319,53 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             "failed-tests": ({"PASSED_TESTS": "4", "FAILED_TESTS": "1"}, 1),
             "count-mismatch": ({"PASSED_TESTS": "4"}, 1),
             "non-numeric-count": ({"SKIPPED_TESTS": ""}, 1),
+            "core-class-missing": ({"CORE_PASSED": "false"}, 1),
+            "collection-map-class-missing": ({"COLLECTION_MAP_PASSED": "false"}, 1),
+            "dataset-map-class-missing": ({"DATASET_MAP_PASSED": "false"}, 1),
+            "formats-class-missing": ({"FORMATS_PASSED": "false"}, 1),
+            "spatial-class-missing": ({"SPATIAL_PASSED": "false"}, 1),
+            "missing-class-env": ({"SPATIAL_PASSED": ""}, 1),
         }
-        for name, (overrides, expected_rc) in cases.items():
-            with self.subTest(case=name):
-                proc = subprocess.run(
-                    ["bash", "-c", gate["run"]],
-                    env={**base_env, **overrides},
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(expected_rc, proc.returncode, proc.stdout + proc.stderr)
+
+    def test_a_maps_run_without_a_server_image_covers_every_required_class(self):
+        steps = {step.get("name"): step for step in workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("scripts", "tests"):
+                (root / name).symlink_to(ROOT / name)
+            dotnet = root / "bin/dotnet"
+            dotnet.parent.mkdir()
+            dotnet.write_text(PASSING_DOTNET)
+            dotnet.chmod(0o755)
+            output = root / "github-output"
+            environment = {"PATH": f"{dotnet.parent}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)}
+            for name in ("Run OGC API - Maps conformance tests", "Parse results"):
+                subprocess.run(["bash", "-e", "-c", steps[name]["run"]], cwd=root, env=environment, capture_output=True, check=True)
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            gate = steps["Fail on conformance issues"]
+            results = {key: values.get(source.split(".")[-1].removesuffix(" }}"), "") for key, source in gate["env"].items()
+                       if source.startswith("${{ steps.")}
+            verdict = subprocess.run(["bash", "-c", gate["run"]], cwd=root, env={**environment, **results},
+                                     capture_output=True, text=True)
+            self.assertEqual(0, verdict.returncode, verdict.stdout + verdict.stderr)
+
+    def test_maps_candidate_image_gate_fails_closed(self):
+        steps = workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]
+        gate = next(step for step in steps if step.get("name") == "Fail on conformance issues")
+        with tempfile.TemporaryDirectory() as directory:
+            status_file = Path(directory) / "validator-status.tsv"
+            status_file.write_text("maps\t0\n")
+            candidate_env = {
+                **os.environ,
+                "SERVER_IMAGE": "ghcr.io/honua-io/honua-server@sha256:" + "a" * 64,
+                "CANDIDATE_IMAGE_EXIT_CODE": "0",
+                "CANDIDATE_STATUS_FILE": str(status_file),
+            }
+            self.assertEqual(0, subprocess.run(["bash", "-c", gate["run"]], env=candidate_env, capture_output=True).returncode)
+            self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env={**candidate_env, "CANDIDATE_IMAGE_EXIT_CODE": "1"}, capture_output=True).returncode)
+            self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env={**candidate_env, "CANDIDATE_STATUS_FILE": str(Path(directory) / "missing.tsv")}, capture_output=True).returncode)
+            status_file.write_text("maps\t1\n")
+            self.assertNotEqual(0, subprocess.run(["bash", "-c", gate["run"]], env=candidate_env, capture_output=True).returncode)
 
 
 if __name__ == "__main__":

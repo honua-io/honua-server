@@ -110,6 +110,7 @@ public sealed class MvtTileCacheTests
             new MvtTileCachePlanRequest
             {
                 StorageLayerId = 41,
+                ResourceId = "res-1",
                 X = 1,
                 Y = 3,
                 Z = 2,
@@ -238,6 +239,7 @@ public sealed class MvtTileCacheTests
         using var services = CreateServices(storage);
         var filteredLayer = new MetadataV2Layer
         {
+            ResourceId = "res-1",
             PermanentFilter = new MetadataV2PermanentFilter
             {
                 Expression = "status = 'open'",
@@ -313,7 +315,7 @@ public sealed class MvtTileCacheTests
         return services.BuildServiceProvider();
     }
 
-    private static (ICloudFileStorage Storage, ConcurrentDictionary<string, (byte[] Data, string ContentType)> Objects) CreateFakeStorage()
+    internal static (ICloudFileStorage Storage, ConcurrentDictionary<string, (byte[] Data, string ContentType)> Objects) CreateFakeStorage()
     {
         var objects = new ConcurrentDictionary<string, (byte[] Data, string ContentType)>(StringComparer.Ordinal);
         var storage = Substitute.For<ICloudFileStorage>();

@@ -132,7 +132,7 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
     }
 
     [IntegrationTest]
-    public async Task HonuaLayerSink_FailingRow_RollsBackKeyDeletionAndAllInsertedRows()
+    public async Task HonuaLayerSink_FailingRow_RollsBackKeyedUpdateAndAllInsertedRows()
     {
         var original = (await Read()).Should().ContainSingle().Which;
         var failed = await Run("upsert", "failed-batch", """
@@ -366,5 +366,61 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
         receipt.RootElement.GetProperty("featuresRejected").GetInt64().Should().Be(rejected);
         receipt.RootElement.GetProperty("loadMode").GetString().Should().Be(mode);
         receipt.RootElement.GetProperty("batchId").GetString().Should().Be(batch);
+    }
+
+    [IntegrationTest]
+    public async Task HonuaLayerSink_NewTableWithMixed2dAnd3dRows_PreservesZAndSubsequentAppend()
+    {
+        var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(4326);
+        var mixedPayload = FeatureCollectionArtifact.WriteFeatureCollection(
+            [
+                new NetTopologySuite.Features.Feature(factory.CreatePoint(new CoordinateZ(10, 20, 42.5)), Attrs(("key", "Z1"), ("value", 1))),
+                new NetTopologySuite.Features.Feature(factory.CreatePoint(new Coordinate(1, 2)), Attrs(("key", "D1"), ("value", 2))),
+            ],
+            "source.test");
+        var first = await RunStep(MixedSinkInputs(FeatureCollectionArtifact.BuildDataUri(mixedPayload), "mixed-z-1", "4326"));
+        AssertReceipt(first, 2, 0, "Append", "mixed-z-1");
+
+        var followUpPayload = FeatureCollectionArtifact.WriteFeatureCollection(
+            [new NetTopologySuite.Features.Feature(factory.CreatePoint(new CoordinateZ(3, 4, 9.25)), Attrs(("key", "Z2"), ("value", 3)))],
+            "source.test");
+        var second = await RunStep(MixedSinkInputs(FeatureCollectionArtifact.BuildDataUri(followUpPayload), "mixed-z-2", targetSrid: null));
+        AssertReceipt(second, 1, 0, "Append", "mixed-z-2");
+
+        var rows = await ReadKeyGeometryDimensionsAsync("sink_mixed_z");
+        rows.Should().BeEquivalentTo([("D1", 4326, (short)0, (double?)null), ("Z1", 4326, (short)2, 42.5), ("Z2", 4326, (short)2, 9.25)]);
+    }
+
+    private Dictionary<string, string> MixedSinkInputs(string inputUri, string batchId, string? targetSrid)
+    {
+        var inputs = new Dictionary<string, string>
+        {
+            ["input"] = inputUri,
+            ["schema"] = _schema,
+            ["layer"] = "sink_mixed_z",
+            ["loadMode"] = "append",
+            ["batchId"] = batchId,
+        };
+        if (targetSrid is not null)
+        {
+            inputs["targetSrid"] = targetSrid;
+        }
+
+        return inputs;
+    }
+
+    private async Task<List<(string Key, int Srid, short ZmFlag, double? Z)>> ReadKeyGeometryDimensionsAsync(string table)
+    {
+        await using var connection = await _fixture.Postgres.DataSource.OpenConnectionAsync();
+        await using var cmd = new NpgsqlCommand(
+            $"SELECT key, ST_SRID(geom), ST_Zmflag(geom), ST_Z(geom) FROM \"{_schema}\".{table} ORDER BY key", connection);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        var rows = new List<(string Key, int Srid, short ZmFlag, double? Z)>();
+        while (await reader.ReadAsync())
+        {
+            rows.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt16(2), reader.IsDBNull(3) ? null : reader.GetDouble(3)));
+        }
+
+        return rows;
     }
 }

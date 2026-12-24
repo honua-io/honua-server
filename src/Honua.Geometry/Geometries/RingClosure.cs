@@ -70,7 +70,7 @@ public static class RingClosure
 
             var emitZ = repaired.Coordinates.Any(coordinate => !double.IsNaN(coordinate.Z));
             var emitM = repaired.Coordinates.Any(coordinate => !double.IsNaN(coordinate.M));
-            return new WKBWriter(ByteOrder.LittleEndian, handleSRID: repaired.SRID > 0, emitZ, emitM).Write(repaired);
+            return new GeometryWkbWriter { EmbedsSrid = repaired.SRID > 0, WritesZ = emitZ, WritesM = emitM }.Write(repaired);
         }
         catch (Exception repairFailure) when (repairFailure is ArgumentException or ParseException)
         {

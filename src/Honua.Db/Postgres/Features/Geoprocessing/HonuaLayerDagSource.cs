@@ -15,6 +15,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -70,10 +71,11 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
 
         var query = BuildQuery(request);
         MetadataV2Object? resource = null;
+        MetadataV2GraphSnapshot? snapshot = null;
         var stream = _streamingStore;
         if (_metadata is not null)
         {
-            var snapshot = await _metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            snapshot = await _metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             if (!snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out resource))
             {
                 throw new InvalidOperationException("Source layer does not exist.");
@@ -93,7 +95,8 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
         var geoJsonWriter = new GeoJsonWriter();
 
         await foreach (var feature in UnsupportedWhereSelection.Explain(
-                stream.StreamFeaturesAsync(layerId, query, cancellationToken),
+                LayerDefinitionFilterScope.PushJobInputForStream(
+                    snapshot, layerId, () => stream.StreamFeaturesAsync(layerId, query, cancellationToken)),
                 query.SqlFilter is null ? request.Where : null,
                 cancellationToken)
             .ConfigureAwait(false))
@@ -278,7 +281,7 @@ internal sealed partial class HonuaLayerDagSource : IDagFeatureSource
         var srid = request.OutputSrid ?? 4326;
         var factory = new GeometryFactory(new PrecisionModel(), srid);
         var envelope = factory.ToGeometry(new Envelope(minX, maxX, minY, maxY));
-        var wkb = new WKBWriter().Write(envelope);
+        var wkb = new GeometryWkbWriter().Write(envelope);
         return SpatialFilter.Create(wkb, SpatialRelationship.Intersects, srid, isSimpleEnvelope: true);
     }
 }

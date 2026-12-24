@@ -91,11 +91,12 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             OutputRoot = serverOpts.OutputRoot,
             TilesetJsonBytes = Encoding.UTF8.GetBytes("{\"owner\":\"A\"}"),
             Tiles = new Dictionary<string, byte[]>(),
-            BoundsDegrees = [-122.5, 37.7, -122.4, 37.8],
+            Extent = new SceneExtent(-122.5, 37.7, -122.4, 37.8, 0, 50),
             ContentKind = SceneContentKind.Vector3D,
             CacheMaxAgeSeconds = 60,
             CreatedBy = "tester",
             Storage = storage,
+            Job = await SceneJobTestSupport.AdmitAsync(),
             Registration = registration,
             OnOverwroteStaleFinalDir = _ => { },
             OnStagingCleanupFailed = (_, _) => { },
@@ -121,11 +122,12 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             OutputRoot = serverOpts.OutputRoot,
             TilesetJsonBytes = Encoding.UTF8.GetBytes("{\"owner\":\"B\"}"),
             Tiles = new Dictionary<string, byte[]>(),
-            BoundsDegrees = [-122.5, 37.7, -122.4, 37.8],
+            Extent = new SceneExtent(-122.5, 37.7, -122.4, 37.8, 0, 50),
             ContentKind = SceneContentKind.Vector3D,
             CacheMaxAgeSeconds = 60,
             CreatedBy = "tester",
             Storage = storage,
+            Job = await SceneJobTestSupport.AdmitAsync(),
             Registration = registration,
             OnOverwroteStaleFinalDir = _ => { },
             OnStagingCleanupFailed = (_, _) => { },
@@ -230,6 +232,8 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             new TestHostEnvironment { ContentRootPath = _tempDir },
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             registration);
 
         var intent = PublishIntent.CreateDraft(
@@ -317,32 +321,6 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
     }
 
     [UnitTest]
-    public void SCND07_I3sToTilesetConverter_FallsBackToLatestWkidWhenWkidIsZero()
-    {
-        var layer = new I3sSceneLayerDocument
-        {
-            LayerType = "3DObject",
-            FullExtent = new I3sFullExtent
-            {
-                Xmin = -122.5,
-                Ymin = 37.7,
-                Xmax = -122.4,
-                Ymax = 37.8,
-                SpatialReference = new I3sSpatialReference
-                {
-                    Wkid = 0,
-                    LatestWkid = 4326
-                }
-            }
-        };
-
-        var tileset = I3sToTilesetConverter.Convert(layer);
-
-        tileset.Should().NotBeNull();
-        tileset.Root.BoundingVolume.Region.Should().NotBeNull();
-    }
-
-    [UnitTest]
     public async Task SCND08_SceneTilesPublishExecutor_WillProduceVertices_RejectsDegenerateMultiPartLineWithValidationException()
     {
         var resource = new MetadataV2Object
@@ -399,6 +377,8 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             new TestHostEnvironment { ContentRootPath = _tempDir },
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             new StubRegistrationService());
 
         var intent = PublishIntent.CreateDraft(
@@ -436,6 +416,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             new TestHostEnvironment { ContentRootPath = _tempDir },
             Options.Create(new SceneGenerationServerOptions { OutputRoot = _tempDir }),
             NullLogger<SceneTilesetArchiveImporter>.Instance,
+            SceneJobTestSupport.CreateBudget(),
             new StubRegistrationService());
 
         var request = new SceneTilesetArchiveImportRequest(

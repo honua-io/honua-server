@@ -255,7 +255,6 @@ internal static partial class RedshiftFeatureQueryBuilder
             QuoteAttribute = RedshiftIdentifier.QuoteAttribute,
             AddParameter = context.AddParameter,
             FormatStatistic = StatisticExpression,
-            FormatOperator = HavingOperator,
         });
 
     private static string StatisticExpression(StatisticType statisticType, string fieldExpr)
@@ -267,26 +266,13 @@ internal static partial class RedshiftFeatureQueryBuilder
             StatisticType.Sum => $"SUM({fieldExpr})",
             StatisticType.Min => $"MIN({fieldExpr})",
             StatisticType.Max => $"MAX({fieldExpr})",
-            StatisticType.Avg => $"AVG({fieldExpr})",
+            StatisticType.Avg => $"AVG(CAST({fieldExpr} AS DOUBLE PRECISION))",
             StatisticType.Stddev => $"STDDEV_SAMP({fieldExpr})",
             StatisticType.Var => $"VAR_SAMP({fieldExpr})",
             _ => throw new NotSupportedException(
                 $"Statistic type '{statisticType}' is not supported by the Redshift provider."),
         };
     }
-
-    private static string HavingOperator(HavingComparisonOperator op)
-        => op switch
-        {
-            HavingComparisonOperator.Equal => "=",
-            HavingComparisonOperator.NotEqual => "<>",
-            HavingComparisonOperator.GreaterThan => ">",
-            HavingComparisonOperator.GreaterThanOrEqual => ">=",
-            HavingComparisonOperator.LessThan => "<",
-            HavingComparisonOperator.LessThanOrEqual => "<=",
-            _ => throw new NotSupportedException(
-                $"Having operator '{op}' is not supported by the Redshift provider."),
-        };
 
     private static string BuildGeometryWkbExpression(RedshiftLayerMapping mapping)
     {

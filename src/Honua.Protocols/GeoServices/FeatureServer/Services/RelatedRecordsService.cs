@@ -26,6 +26,7 @@ internal interface IRelatedRecordsService
         int relatedStorageLayerId,
         SqlFragment? sqlFilter);
 
+    [RequiresPublishedLayerScope]
     Task<QueryResult<Feature>> ExecuteRelatedQueryAsync(
         int layerId,
         RelatedQuery query,
@@ -119,6 +120,7 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
         return query;
     }
 
+    [RequiresPublishedLayerScope]
     public async Task<QueryResult<Feature>> ExecuteRelatedQueryAsync(
         int layerId,
         RelatedQuery query,

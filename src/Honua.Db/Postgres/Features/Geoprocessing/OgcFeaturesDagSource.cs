@@ -51,12 +51,6 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (page >= maxPages)
-            {
-                Log.PageCapReached(_logger, SourceId, maxPages);
-                yield break;
-            }
-
             page++;
             var fetched = await GeoJsonPageReader
                 .FetchPageAsync(_httpClient, nextUri, (request.Username, request.Password), cancellationToken)
@@ -67,11 +61,21 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
                 yield break;
             }
 
+            // The request after the last allowed page tells a complete result from a truncated one.
+            if (page > maxPages)
+            {
+                Log.PageCapReached(_logger, SourceId, maxPages);
+                throw new DagSourceIncompleteReadException(
+                    $"{SourceId} stopped before reading all features: reached maxPages={maxPages}. Increase maxPages or narrow the filter.");
+            }
+
             // Guard against a non-advancing server returning the same first page.
             if (page > 1 && fetched.FirstFeatureRaw is not null
                 && string.Equals(fetched.FirstFeatureRaw, previousFirstFeatureRaw, StringComparison.Ordinal))
             {
-                yield break;
+                Log.RepeatedPageDetected(_logger, SourceId, page);
+                throw new DagSourceIncompleteReadException(
+                    $"{SourceId} stopped because the upstream service repeated the first feature on page {page}.");
             }
 
             previousFirstFeatureRaw = fetched.FirstFeatureRaw;
@@ -95,7 +99,7 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
         var next = new Uri(current, nextLink);
         if (Uri.Compare(current, next, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) != 0)
         {
-            throw new InvalidOperationException(
+            throw new DagSourceIncompleteReadException(
                 $"source.ogc-features stopped paging: the next link is on a different origin ({Origin(next)}) than the page that returned it ({Origin(current)}). Set serviceUrl to the origin the service links to.");
         }
 
@@ -142,5 +146,9 @@ internal sealed partial class OgcFeaturesDagSource : IDagFeatureSource
         [LoggerMessage(9271, LogLevel.Warning,
             "DAG source {SourceId} stopped after reaching the page cap of {MaxPages}")]
         public static partial void PageCapReached(ILogger logger, string sourceId, int maxPages);
+
+        [LoggerMessage(9274, LogLevel.Warning,
+            "DAG source {SourceId} stopped because page {Page} repeated the first feature")]
+        public static partial void RepeatedPageDetected(ILogger logger, string sourceId, int page);
     }
 }

@@ -149,7 +149,7 @@ internal static partial class MapServerEndpoints
             }
 
             imageSrid ??= CachedMapSpatialReferenceId;
-            var serviceSrid = ResolveExportServiceSrid(service, publishedLayers);
+            var serviceSrid = service.ResolveSrid(publishedLayers.Select(static layer => layer.Resource));
             var isGeographic = hasBboxCrs ? bboxCrs.IsGeographic : SpatialReference.Create(bboxSrid).IsGeographic;
 
             if (!TryNormalizeMapEnvelope(bboxValue, "bbox", out var normalizedBbox, out var bboxError))
@@ -452,7 +452,6 @@ internal static partial class MapServerEndpoints
                         sqlFilter,
                         stableOrderField: stableOrderField?.Name ?? GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
                         stableOrderFieldType: stableOrderField?.Type);
-                    using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
                     started = trace.Start();
                     var layerReader = prepared is null
                         ? await LayerFeatureReaders.ResolveAsync(context.RequestServices, boundLayer, cancellationToken).ConfigureAwait(false)
@@ -466,6 +465,7 @@ internal static partial class MapServerEndpoints
                             Trace = trace,
                             RenderLease = renderScope?.RenderLease,
                             LayerId = layer.StorageLayerId,
+                            Publication = layer.Publication,
                             GeometryType = geometryType,
                             StylePlan = stylePlan,
                             Query = featureQuery,
@@ -1619,13 +1619,6 @@ internal static partial class MapServerEndpoints
             .Where(trimmed => trimmed.Length > 0)
             .Any(trimmed => !int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out _));
     }
-
-    private static int ResolveExportServiceSrid(
-        MetadataV2Service service,
-        IReadOnlyList<MapServerMetadataLayerDescriptor> layers)
-        => service.SpatialReference?.ResolveSrid()
-            ?? layers.Select(static layer => layer.Resource.ReadSrid()).FirstOrDefault(static srid => srid.HasValue)
-            ?? SpatialReference.WGS84.Wkid;
 
     private static bool IsLayerVisibleAtScale(MapServerMetadataLayerDescriptor layer, double scaleDenominator)
     {

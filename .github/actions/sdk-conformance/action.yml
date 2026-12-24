@@ -1,0 +1,85 @@
+name: Honua SDK conformance environment
+description: >
+  Starts PostGIS, a seeded Honua Server, the fault proxy and a second origin for the cross-SDK
+  conformance suite. Works from any repository; the suite files come with this action. Run it on a
+  Linux runner with Docker and Python 3.12 or later. The verify action next to this one checks the results.
+
+inputs:
+  tier:
+    description: Scenario tier of this run, one of pr, nightly or candidate
+    required: false
+    default: pr
+  server-image:
+    description: >
+      Digest of a candidate server image, either sha256:... or a full reference that ends in one.
+      Empty uses the image in tests/sdk-conformance/server.lock.json. The tier candidate requires it.
+    required: false
+    default: ''
+  port:
+    description: HTTP port of the server. 0 picks a free one.
+    required: false
+    default: '0'
+
+outputs:
+  tier:
+    description: The tier input, for the verify action
+    value: ${{ steps.start.outputs.tier }}
+  server-image:
+    description: Digest of the image that runs
+    value: ${{ steps.start.outputs.server-image }}
+  server-url:
+    description: Address of the server without the proxy
+    value: ${{ steps.start.outputs.server-url }}
+  grpc-url:
+    description: Address of the gRPC endpoint, HTTP/2 without TLS and without the proxy
+    value: ${{ steps.start.outputs.grpc-url }}
+  proxy-url:
+    description: >
+      Address of the fault proxy. Point the SDK here, for native gRPC too; links in responses lead here.
+    value: ${{ steps.start.outputs.proxy-url }}
+  prefixed-url:
+    description: The same API under a path prefix, through the proxy
+    value: ${{ steps.start.outputs.prefixed-url }}
+  proxy-control-url:
+    description: Where a test arms faults and reads the request log
+    value: ${{ steps.start.outputs.proxy-control-url }}
+  second-origin-url:
+    description: Address of the second origin
+    value: ${{ steps.start.outputs.second-origin-url }}
+  second-origin-control-url:
+    description: Where a test reads the request log of the second origin
+    value: ${{ steps.start.outputs.second-origin-control-url }}
+  api-key:
+    description: Value of the X-API-Key header for calls that need an identity. New for every run.
+    value: ${{ steps.start.outputs.api-key }}
+  expected-path:
+    description: The answer key
+    value: ${{ steps.start.outputs.expected-path }}
+  scenarios-path:
+    description: The scenario list
+    value: ${{ steps.start.outputs.scenarios-path }}
+  data-command:
+    description: Executable that takes reset or server-edit and changes the seeded data
+    value: ${{ steps.start.outputs.data-command }}
+  environment-path:
+    description: JSON file that holds all of these values
+    value: ${{ steps.start.outputs.environment-path }}
+  ready-seconds:
+    description: Seconds from the start until everything was ready
+    value: ${{ steps.start.outputs.ready-seconds }}
+
+runs:
+  using: composite
+  steps:
+    - name: Start the conformance environment
+      id: start
+      shell: bash
+      run: |
+        python3 "$ACTION_DIR/../../../tests/sdk-conformance/environment.py" start \
+          --state-dir "$RUNNER_TEMP/sdk-conformance" \
+          --tier "$TIER" --server-image "$SERVER_IMAGE" --port "$PORT"
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        TIER: ${{ inputs.tier }}
+        SERVER_IMAGE: ${{ inputs.server-image }}
+        PORT: ${{ inputs.port }}

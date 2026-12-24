@@ -294,8 +294,7 @@ public sealed class PostgresStorageMappedFeatureReaderSchemaDriftIntegrationTest
             options.Mapping,
             connection: null,
             connectionEncryptionService: null,
-            rlsFilterSource: _rows,
-            fieldMaskSource: _masks)
+            readSecurity: new(null, null, _rows, _masks))
         {
             SourceChanges = options.Changes is null ? null : new(options.Changes, options.StorageLayerId),
         };

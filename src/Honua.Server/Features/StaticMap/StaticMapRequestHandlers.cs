@@ -359,7 +359,7 @@ internal static partial class StaticMapEndpoints
                 var featureQuery = new FeatureQuery
                 {
                     SpatialFilter = spatialFilter,
-                    SpatialReferenceSrid = ResolveLayerSrid(service, layer.Resource),
+                    SpatialReferenceSrid = service.ResolveSrid(layer.Resource),
                     OutputSrid = renderSrid,
                     Limit = MaxFeaturesPerLayer,
                     SqlFilter = sqlFilter
@@ -373,6 +373,7 @@ internal static partial class StaticMapEndpoints
                     Reader = await LayerFeatureReaders.ResolveAsync(context.RequestServices, layer.Source, context.RequestAborted)
                         .ConfigureAwait(false),
                     LayerId = layer.StorageLayerId,
+                    Publication = layer.Source.Publication,
                     Query = featureQuery
                 };
                 await foreach (var features in RasterMapRenderingPipeline.ReadDrawBatchesAsync(source, styleLayers, context.RequestAborted))
@@ -719,16 +720,11 @@ internal static partial class StaticMapEndpoints
         MetadataV2Service service,
         HttpContext context)
     {
-        foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
+        foreach (var publication in snapshot.LayersServedThrough(
+                     service, (MetadataV2ServiceProtocols.MapServer, TenantScopeHelpers.ResolveRequestTenantId(context))))
         {
-            var resource = snapshot.ResolveResource(publication);
-            if (!snapshot.IsRoutable(publication)
-                || !TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service))
-            {
-                continue;
-            }
-
-            var geometryType = resource!.ReadGeometryType();
+            var resource = snapshot.ResolveResource(publication)!;
+            var geometryType = resource.ReadGeometryType();
             if (geometryType is MetadataV2GeometryType.None)
             {
                 continue;
@@ -736,15 +732,15 @@ internal static partial class StaticMapEndpoints
 
             var publicLayerId = publication.LayerIndex;
             var storageLayerId = snapshot.ResolveStorageLayerId(publication)
-                ?? snapshot.ResolveStorageLayerId(resource!);
+                ?? snapshot.ResolveStorageLayerId(resource);
             if (!publicLayerId.HasValue || !storageLayerId.HasValue)
             {
                 continue;
             }
 
-            yield return new StaticMapRenderLayer(resource!, publicLayerId.Value, storageLayerId.Value, geometryType)
+            yield return new StaticMapRenderLayer(resource, publicLayerId.Value, storageLayerId.Value, geometryType)
             {
-                Source = new(service, publication, resource!) { StorageLayerId = storageLayerId.Value, Snapshot = snapshot }
+                Source = new(service, publication, resource) { StorageLayerId = storageLayerId.Value, Snapshot = snapshot }
             };
         }
     }
@@ -830,11 +826,6 @@ internal static partial class StaticMapEndpoints
 
         return (result.SqlFilter, null);
     }
-
-    private static int ResolveLayerSrid(MetadataV2Service service, MetadataV2Object resource)
-        => service.SpatialReference?.ResolveSrid()
-            ?? resource.ReadSrid()
-            ?? SpatialReference.WGS84.Wkid;
 
     internal readonly record struct StaticMapRenderLayer(
         MetadataV2Object Resource,

@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text;
 using System.Xml.Linq;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
@@ -131,6 +132,7 @@ internal static partial class ImageServerSoapEndpoints
                     CreateSoapFault("Image service was not found or is not accessible.", statusCode, soapNamespace));
             }
 
+            ImageServerV2Lookups.RecordRouteBinding(context, resolution, authorizationOperation.Value);
             scope.WithTag(HonuaTelemetry.Tags.LayerId, resolution.LayerId);
             var rasterRequest = new SoapRasterRequestContext(
                 soapNamespace,
@@ -264,6 +266,13 @@ internal static partial class ImageServerSoapEndpoints
                 soapNamespace));
             scope.RecordException(exception);
             return result;
+        }
+        catch (ResourceAccessDeniedException exception)
+        {
+            return CompleteSoapOperation(scope, CreateSoapFault(
+                exception.Message,
+                StatusCodes.Status403Forbidden,
+                soapNamespace));
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {

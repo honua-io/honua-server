@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Exports;
@@ -51,41 +52,85 @@ internal sealed class ExportStore
 
     public string VersionKey(string version, string fileName) => $"{_exportKey}/{version}/{fileName}";
 
-    // A create-only marker fences overlapping attempts before any artifact upload. It also
-    // survives a lost job receipt; retries recover its version instead of recapturing data.
+    private string OperationKey(string operationId)
+        => $"{_exportKey}/operations/{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(operationId)))}.json";
+
+    // One marker per operation fences overlapping attempts before any artifact upload. It also
+    // survives a lost job receipt: a retry recovers its version instead of recapturing data, and
+    // takes the marker over only when that attempt stopped before it stored a version.
     public async Task<ExportPointer?> BeginOperationAsync(string operationId, ExportVersionRun run, CancellationToken cancellationToken)
     {
-        var operationKey = $"{_exportKey}/operations/{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(operationId)))}.json";
+        var operationKey = OperationKey(operationId);
+        if (await TryReserveOperationAsync(new MarkerRevision(operationKey, ETag: null), run, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var metadata = await _storage.GetMetadataAsync(operationKey, cancellationToken).ConfigureAwait(false);
+        var reserved = await ReadJsonAsync(operationKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken).ConfigureAwait(false)
+            ?? throw new ExportActivationUnknownException("The publication operation reservation is unknown; no artifacts were uploaded.");
+        var takenOver = !string.IsNullOrWhiteSpace(metadata?.ETag)
+            && await StoppedBeforeActivationAsync(reserved, run, cancellationToken).ConfigureAwait(false)
+            && await TryReserveOperationAsync(new MarkerRevision(operationKey, metadata.ETag), run, cancellationToken).ConfigureAwait(false);
+        return takenOver ? null : reserved;
+    }
+
+    // A killed attempt cannot release its marker. Its collection document is stored before the pointer switches,
+    // so without one the attempt published nothing. The age keeps attempts that start together fenced.
+    private async Task<bool> StoppedBeforeActivationAsync(ExportPointer reserved, ExportVersionRun retry, CancellationToken cancellationToken)
+        => retry.CapturedAt - reserved.SwitchedAt > JobHeartbeatPolicy.Default.Interval
+            && await PointerStateAsync(reserved.Version).ConfigureAwait(false) == PointerState.NamesOther
+            && !await _storage.ExistsAsync(VersionKey(reserved.Version, ExportCollectionDocument.FileName), cancellationToken).ConfigureAwait(false);
+
+    private readonly record struct MarkerRevision(string Key, string? ETag);
+
+    private async Task<bool> TryReserveOperationAsync(MarkerRevision expected, ExportVersionRun run, CancellationToken cancellationToken)
+    {
         var pointer = new ExportPointer(run.ExportId, run.Version,
             $"{run.Version}/{ExportCollectionDocument.FileName}", DateTimeOffset.UtcNow);
         using var content = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(pointer, ExportVersionJsonContext.Default.ExportPointer));
-        UploadResult result;
         try
         {
-            result = await _storage.UploadIfMatchAsync(new FileUploadRequest
+            var result = await _storage.UploadIfMatchAsync(new FileUploadRequest
             {
                 Content = content,
-                FileName = Path.GetFileName(operationKey),
+                FileName = Path.GetFileName(expected.Key),
                 ContentType = JsonContentType,
                 CachePolicy = StoredObjectCachePolicy.NotShared,
                 SizeBytes = content.Length,
                 TimeToLive = null,
-                ObjectKeyOverride = operationKey,
+                ObjectKeyOverride = expected.Key,
                 Metadata = ImmutableDictionary<string, string>.Empty
-            }, expectedETag: null, cancellationToken).ConfigureAwait(false);
+            }, expected.ETag, cancellationToken).ConfigureAwait(false);
+            return result.Success;
         }
         catch (Exception)
         {
             throw new ExportActivationUnknownException("The publication operation could not be reserved; no artifacts were uploaded.");
         }
+    }
 
-        if (result.Success)
+    // Releases the reservation only when the pointer definitively names another version, so an
+    // uncertain activation remains fenced while a failed capture or build can be retried cleanly.
+    public async Task ReleaseOperationIfUnactivatedAsync(string operationId, ExportVersionRun run, CancellationToken cancellationToken)
+    {
+        if (await PointerStateAsync(run.Version).ConfigureAwait(false) != PointerState.NamesOther)
         {
-            return null;
+            return;
         }
 
-        return await ReadJsonAsync(operationKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken).ConfigureAwait(false)
-            ?? throw new ExportActivationUnknownException("The publication operation reservation is unknown; no artifacts were uploaded.");
+        var operationKey = OperationKey(operationId);
+        var marker = await ReadJsonAsync(operationKey, ExportVersionJsonContext.Default.ExportPointer, cancellationToken).ConfigureAwait(false);
+        if (marker is null || !string.Equals(marker.Version, run.Version, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var metadata = await _storage.GetMetadataAsync(operationKey, cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(metadata?.ETag))
+        {
+            await _storage.DeleteIfMatchAsync(operationKey, metadata.ETag, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     // Null when no version has been switched in yet.

@@ -346,14 +346,20 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
     private Task EvictOgcMetadataAsync(CancellationToken cancellationToken)
         => EvictTagsAsync(["ogc-metadata", "ogc-tiles", "ogc-maps"], cancellationToken);
 
-    public Task InvalidateSceneAsync(string? sceneId, CancellationToken cancellationToken)
+    // The scene change is already saved, so its invalidation finishes even when the request has ended.
+    // The caller still learns that its request ended.
+    public async Task InvalidateSceneAsync(string? sceneId, CancellationToken requestAborted)
     {
         var tags = new List<string> { "scene" };
         if (!string.IsNullOrWhiteSpace(sceneId))
         {
             tags.Add($"scene:{sceneId.Trim().ToLowerInvariant()}");
         }
-        return Task.WhenAll(EvictTagsAsync(tags, cancellationToken), InvalidateCdnForAdministrativeChangeAsync(cancellationToken));
+
+        await Task.WhenAll(
+            EvictTagsAsync(tags, CancellationToken.None),
+            InvalidateCdnForSceneAsync(sceneId, CancellationToken.None)).ConfigureAwait(false);
+        requestAborted.ThrowIfCancellationRequested();
     }
 
     private async Task NotifyPublicExportAccessChangeAsync(

@@ -24,63 +24,158 @@ public sealed class P0P1ClassLockAnalyzersTests
         using System.Data;
         using System.Data.Common;
 
-        public static class SqlIdentifier
+        namespace Honua.Core.Queries.Filters
         {
-            public static string QuoteIdentifier(string name) => $"\"{name}\"";
-        }
-
-        public static class JobStoreDatabase
-        {
-            public static string Table(string name) => $"\"honua\".\"{name}\"";
-        }
-
-        public static class RasterBlockSql
-        {
-            public static string All(string alias) => $"{alias}.rast";
-        }
-
-        public sealed record TargetTable(string QualifiedTable);
-
-        public sealed class FakeCommand : DbCommand
-        {
-            public FakeCommand() { }
-            public FakeCommand(string commandText) { CommandText = commandText; }
-            public override string CommandText { get; set; } = string.Empty;
-            public override int CommandTimeout { get; set; }
-            public override CommandType CommandType { get; set; }
-            public override bool DesignTimeVisible { get; set; }
-            public override UpdateRowSource UpdatedRowSource { get; set; }
-            protected override DbConnection? DbConnection { get; set; }
-            protected override DbParameterCollection DbParameterCollection => throw new System.NotImplementedException();
-            protected override DbTransaction? DbTransaction { get; set; }
-            public override void Cancel() { }
-            public override int ExecuteNonQuery() => 0;
-            public override object? ExecuteScalar() => null;
-            public override void Prepare() { }
-            protected override DbParameter CreateDbParameter() => throw new System.NotImplementedException();
-            protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new System.NotImplementedException();
-        }
-
-        public sealed class QueryRunner
-        {
-            private const string FixedTable = "items";
-            private readonly string _qualifiedTable = SqlIdentifier.QuoteIdentifier("items");
-
-            public void Run(FakeCommand cmd, string tableName, int limit, bool flag, TargetTable target, string rawWhere)
+            public static class SqlIdentifier
             {
-                // Unsafe: raw string hole, unparameterized LIMIT int, +=, ternary branch, DbCommand ctor, concatenation.
-                cmd.CommandText = $"SELECT * FROM {tableName} LIMIT {limit}";
-                cmd.CommandText += $" WHERE {rawWhere}";
-                cmd.CommandText = flag ? $"SELECT 1 FROM {tableName}" : "SELECT 1";
-                cmd.CommandText = $"SELECT 2 FROM {tableName}" + " ORDER BY 1";
-                _ = new FakeCommand($"SELECT * FROM {tableName}");
-                _ = new FakeCommand($"SELECT 3 FROM {tableName}" + " ORDER BY 1");
+                public static string QuoteIdentifier(string name) => $"\"{name}\"";
+            }
+        }
 
-                // Safe: const, readonly field, QuoteIdentifier, Table(const), RasterBlockSql, QualifiedTable.
-                cmd.CommandText = $"SELECT {RasterBlockSql.All("r")} FROM {FixedTable}";
-                cmd.CommandText = $"SELECT * FROM {_qualifiedTable} JOIN {target.QualifiedTable} ON true";
-                cmd.CommandText = $"SELECT * FROM {SqlIdentifier.QuoteIdentifier(tableName)}";
-                cmd.CommandText = $"SELECT * FROM {JobStoreDatabase.Table("jobs")}";
+        namespace Honua.ControlPlane
+        {
+            public static class JobStoreDatabase
+            {
+                public static string Table(string name) => $"\"honua\".\"{name}\"";
+            }
+        }
+
+        namespace Honua.Db.Postgres.Features.Raster
+        {
+            public static class RasterBlockSql
+            {
+                public static string All(string alias) => $"{alias}.rast";
+            }
+        }
+
+        namespace Sample
+        {
+            using Honua.ControlPlane;
+            using Honua.Core.Queries.Filters;
+            using Honua.Db.Postgres.Features.Raster;
+
+            public static class SqlIdentifier
+            {
+                public static string QuoteIdentifier(string name) => name;
+            }
+
+            public static class RasterBlockSql
+            {
+                public static string All(string alias) => alias;
+            }
+
+            public sealed record TargetTable(string QualifiedTable);
+
+            public sealed class FakeCommand : DbCommand
+            {
+                public FakeCommand() { }
+                public FakeCommand(string commandText) { CommandText = commandText; }
+                public FakeCommand(DbConnection? connection, string cmdText) { CommandText = cmdText; DbConnection = connection; }
+                public override string CommandText { get; set; } = string.Empty;
+                public override int CommandTimeout { get; set; }
+                public override CommandType CommandType { get; set; }
+                public override bool DesignTimeVisible { get; set; }
+                public override UpdateRowSource UpdatedRowSource { get; set; }
+                protected override DbConnection? DbConnection { get; set; }
+                protected override DbParameterCollection DbParameterCollection => throw new System.NotImplementedException();
+                protected override DbTransaction? DbTransaction { get; set; }
+                public override void Cancel() { }
+                public override int ExecuteNonQuery() => 0;
+                public override object? ExecuteScalar() => null;
+                public override void Prepare() { }
+                protected override DbParameter CreateDbParameter() => throw new System.NotImplementedException();
+                protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => throw new System.NotImplementedException();
+            }
+
+            public sealed class FakeBatchCommand : DbBatchCommand
+            {
+                public FakeBatchCommand() { }
+                public FakeBatchCommand(string commandText) { CommandText = commandText; }
+                public override string CommandText { get; set; } = string.Empty;
+                public override CommandType CommandType { get; set; }
+                public override int RecordsAffected => 0;
+                protected override DbParameterCollection DbParameterCollection => throw new System.NotImplementedException();
+            }
+
+            public sealed class QueryRunner
+            {
+                private const string FixedTable = "items";
+                private readonly string _qualifiedTable = Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier("items");
+
+                public void Run(FakeCommand cmd, string tableName, int limit, bool flag, TargetTable target, string rawWhere)
+                {
+                    // Unsafe: raw string hole, unparameterized LIMIT int, +=, ternary branch, DbCommand ctor, concatenation.
+                    cmd.CommandText = $"SELECT * FROM {tableName} LIMIT {limit}";
+                    cmd.CommandText += $" WHERE {rawWhere}";
+                    cmd.CommandText = flag ? $"SELECT 1 FROM {tableName}" : "SELECT 1";
+                    cmd.CommandText = $"SELECT 2 FROM {tableName}" + " ORDER BY 1";
+                    _ = new FakeCommand($"SELECT * FROM {tableName}");
+                    _ = new FakeCommand($"SELECT 3 FROM {tableName}" + " ORDER BY 1");
+
+                    // Safe: const, canonical QuoteIdentifier, Table(const), canonical RasterBlockSql.
+                    cmd.CommandText = $"SELECT {Honua.Db.Postgres.Features.Raster.RasterBlockSql.All("r")} FROM {FixedTable}";
+                    cmd.CommandText = $"SELECT * FROM {Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier(tableName)}";
+                    cmd.CommandText = $"SELECT * FROM {JobStoreDatabase.Table("jobs")}";
+                }
+
+                public void RunBatchAndDataSource(FakeBatchCommand batch, DbDataSource dataSource, string batchInput)
+                {
+                    batch.CommandText = $"SELECT * FROM {batchInput}";
+                    _ = new FakeBatchCommand("SELECT * FROM " + batchInput);
+                    _ = dataSource.CreateCommand($"SELECT * FROM {batchInput}");
+
+                    _ = dataSource.CreateCommand();
+                    _ = dataSource.CreateCommand($"SELECT * FROM {FixedTable}");
+                    _ = new FakeBatchCommand($"SELECT * FROM {Honua.Core.Queries.Filters.SqlIdentifier.QuoteIdentifier(batchInput)}");
+                }
+
+                public void RunSelfConcatenation(FakeCommand cmd, string baseInput, bool flag)
+                {
+                    var paged = BuildBase(baseInput);
+                    paged = paged + " LIMIT 10";
+                    cmd.CommandText = paged;
+
+                    var optional = BuildOptional(baseInput);
+                    cmd.CommandText = flag ? optional : optional + " LIMIT 10";
+
+                    var opaque = BuildUnchanged(baseInput);
+                    cmd.CommandText = flag ? opaque : opaque;
+                }
+
+                private static string BuildBase(string value) => value;
+                private static string BuildOptional(string value) => value;
+                private static string BuildUnchanged(string value) => value;
+
+                public void RunBypassCases(FakeCommand cmd, string userInput, TargetTable target)
+                {
+                    cmd.CommandText = "SELECT * FROM " + userInput;
+                    cmd.CommandText += userInput;
+                    cmd.CommandText = string.Format("SELECT * FROM {0}", userInput);
+                    cmd.CommandText = string.Concat("SELECT * FROM ", userInput);
+                    cmd.CommandText = System.FormattableString.Invariant($"SELECT * FROM {userInput}");
+                    cmd.CommandText = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"SELECT * FROM {userInput}");
+
+                    var deferred = $"SELECT * FROM {userInput}";
+                    cmd.CommandText = deferred;
+                    _ = new FakeCommand(null, deferred);
+
+                    var formatted = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"SELECT * FROM {userInput}");
+                    cmd.CommandText = formatted;
+
+                    System.Span<char> scratch = stackalloc char[32];
+                    cmd.CommandText = string.Create(System.Globalization.CultureInfo.InvariantCulture, scratch, $"SELECT * FROM {FixedTable}");
+
+                    var built = "SELECT * FROM ";
+                    built += userInput;
+                    cmd.CommandText = built;
+
+                    _ = new FakeCommand(cmdText: $"SELECT * FROM {userInput}", connection: null);
+
+                    cmd.CommandText = $"SELECT * FROM {_qualifiedTable}";
+                    cmd.CommandText = $"SELECT * FROM {target.QualifiedTable}";
+                    cmd.CommandText = $"SELECT * FROM {Sample.SqlIdentifier.QuoteIdentifier(userInput)}";
+                    cmd.CommandText = $"SELECT {Sample.RasterBlockSql.All("r")} FROM {FixedTable}";
+                }
             }
         }
         """;
@@ -211,15 +306,24 @@ public sealed class P0P1ClassLockAnalyzersTests
     [Fact]
     public async Task HN0002_UnsafeCommandTextInterpolationAnalyzer_FlagsUnsafeHolesAndAllowsSafeOnes()
     {
-        var diagnostics = await RunAnalyzerAsync(new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
+        var diagnostics = await RunAnalyzerOnCleanCompilationAsync(
+            new AnalyzerRunRequest { Source = Hn0002SampleSource, Analyzer = new UnsafeCommandTextInterpolationAnalyzer() });
         var hn0002 = diagnostics.Where(d => d.Id == UnsafeCommandTextInterpolationAnalyzer.DiagnosticId).ToArray();
 
-        Assert.Equal(7, hn0002.Length);
+        Assert.Equal(26, hn0002.Length);
         Assert.All(hn0002, d => Assert.Equal(DiagnosticSeverity.Info, d.Severity));
         var messages = hn0002.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Equal(5, messages.Count(m => m.Contains("'tableName'", StringComparison.Ordinal)));
         Assert.Single(messages, m => m.Contains("'limit'", StringComparison.Ordinal));
         Assert.Single(messages, m => m.Contains("'rawWhere'", StringComparison.Ordinal));
+        Assert.Equal(10, messages.Count(m => m.Contains("'userInput'", StringComparison.Ordinal)));
+        Assert.Equal(3, messages.Count(m => m.Contains("'batchInput'", StringComparison.Ordinal)));
+        Assert.Single(messages, m => m.Contains("'BuildBase(baseInput)'", StringComparison.Ordinal));
+        Assert.Single(messages, m => m.Contains("'BuildOptional(baseInput)'", StringComparison.Ordinal));
+        Assert.Single(messages, m => m.Contains("'_qualifiedTable'", StringComparison.Ordinal));
+        Assert.Single(messages, m => m.Contains("'target.QualifiedTable'", StringComparison.Ordinal));
+        Assert.Single(messages, m => m.Contains("'Sample.SqlIdentifier.QuoteIdentifier(userInput)'", StringComparison.Ordinal));
+        Assert.Single(messages, m => m.Contains("'Sample.RasterBlockSql.All(\"r\")'", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -281,20 +385,31 @@ public sealed class P0P1ClassLockAnalyzersTests
         public string FilePath { get; init; } = "/repo/src/Sample.cs";
     }
 
+    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerOnCleanCompilationAsync(AnalyzerRunRequest request)
+    {
+        var compilation = CreateCompilation(request);
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        return await compilation
+            .WithAnalyzers([request.Analyzer])
+            .GetAnalyzerDiagnosticsAsync();
+    }
+
     private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(AnalyzerRunRequest request)
     {
+        var compilation = CreateCompilation(request);
+        return await compilation
+            .WithAnalyzers([request.Analyzer])
+            .GetAnalyzerDiagnosticsAsync();
+    }
+
+    private static CSharpCompilation CreateCompilation(AnalyzerRunRequest request)
+    {
         var tree = CSharpSyntaxTree.ParseText(request.Source, path: request.FilePath);
-        var compilation = CSharpCompilation.Create(
+        return CSharpCompilation.Create(
             request.AssemblyName,
             [tree],
             CommonReferences,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-
-        var diagnostics = await compilation
-            .WithAnalyzers([request.Analyzer])
-            .GetAnalyzerDiagnosticsAsync();
-
-        return diagnostics;
     }
 
     private static MetadataReference[] BuildCommonReferences()
@@ -303,6 +418,7 @@ public sealed class P0P1ClassLockAnalyzersTests
         {
             typeof(object).Assembly,
             typeof(Task).Assembly,
+            typeof(System.ComponentModel.Component).Assembly,
             typeof(DbCommand).Assembly,
             typeof(IDbCommand).Assembly,
             typeof(JsonSerializer).Assembly,

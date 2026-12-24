@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <None Include="..\Honua.Core.Tests\Raster\CogParser\Fixtures\*" Link="CogFixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\fixtures\raster\titiler-golden\*" Link="ReprojectedCogFixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -50,6 +51,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Honua.TestKit.Postgres.Hosting\MemoryResponseCache.cs" Link="Infrastructure\Caching\MemoryResponseCache.cs" />
+    <Compile Include="..\Honua.Hosting.UnitTests\Source\Features\Infrastructure\Rendering\MapLibreExpressionParser.cs" Link="Features\Styling\MapLibreExpressionParser.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="Features/Security/route-authorization-allowlist.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
@@ -95,6 +101,7 @@
     <Compile Include="../Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs" Link="Shared/InMemoryCloudFileStorage.cs" />
     <Compile Include="../Shared/SceneUnitSupport/PointCloudSceneFixtures.cs" Link="Shared/PointCloudSceneFixtures.cs" />
     <Compile Include="../Shared/SceneUnitSupport/SceneExecutorTestStubs.cs" Link="Shared/SceneExecutorTestStubs.cs" />
+    <Compile Include="../Shared/SceneUnitSupport/SceneJobTestSupport.cs" Link="Shared/SceneJobTestSupport.cs" />
     <Compile Include="../Shared/SceneUnitSupport/QuantizedMeshTileReader.cs" Link="Shared/QuantizedMeshTileReader.cs" />
   </ItemGroup>
   <ItemGroup>
@@ -106,5 +113,8 @@
     <Compile Include="../Shared/ProtocolUnits/Ai/McpTestFactory.cs" Link="Shared/McpTestFactory.cs" />
     <Compile Include="../Shared/MetadataReleaseSupport/MetadataReleaseParcelsGraph.cs" Link="Shared/MetadataReleaseParcelsGraph.cs" />
     <Compile Include="../Shared/ParquetUnitSupport/ArrowParquetTestReader.cs" Link="Shared/ArrowParquetTestReader.cs" />
+    <Compile Include="../Shared/StagedUploadSupport/StagedUploadAssertions.cs" Link="Shared/StagedUploadAssertions.cs" />
+    <Compile Include="../Shared/StagedUploadSupport/StagedUploadSchema.cs" Link="Shared/StagedUploadSchema.cs" />
+    <Compile Include="../Shared/StagedUploadSupport/RecordingLogger.cs" Link="Shared/RecordingLogger.cs" />
   </ItemGroup>
 </Project>

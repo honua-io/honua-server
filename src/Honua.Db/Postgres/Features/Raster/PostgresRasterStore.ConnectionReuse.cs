@@ -4,6 +4,7 @@
 using System.Data.Common;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 
 namespace Honua.Db.Postgres.Features.Raster;
 

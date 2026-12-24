@@ -29,6 +29,17 @@ internal sealed class RepositoryReplicaStore(IReplicaRepository repository) : IR
         return ToState(registered);
     }
 
+    public async Task<ReplicaState> RegisterForInitialDownloadAsync(
+        ReplicaState replica,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(replica);
+        var registered = await _repository
+            .RegisterForInitialDownloadAsync(ToRecord(replica), cancellationToken)
+            .ConfigureAwait(false);
+        return ToState(registered);
+    }
+
     public Task<bool> TrySetSyncStateAsync(
         ReplicaState replica,
         long expectedLastSyncGeneration,
@@ -38,6 +49,15 @@ internal sealed class RepositoryReplicaStore(IReplicaRepository repository) : IR
         ArgumentNullException.ThrowIfNull(replica);
         return _repository.TryUpdateSyncStateAsync(
             ToRecord(replica), expectedLastSyncGeneration, expectedUploadBaseGeneration, cancellationToken);
+    }
+
+    public Task<bool> TrySetResyncTargetAsync(
+        string replicaId,
+        ResyncTargetUpdate update,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(replicaId);
+        return _repository.TryUpdateResyncTargetAsync(replicaId, update, cancellationToken);
     }
 
     public async Task<ReplicaState?> GetAsync(string replicaId, CancellationToken cancellationToken = default)
@@ -86,7 +106,8 @@ internal sealed class RepositoryReplicaStore(IReplicaRepository repository) : IR
         LastSyncGeneration = state.LastSyncGeneration,
         UploadBaseGeneration = state.UploadBaseGeneration,
         ScopeDefinition = state.ScopeDefinition,
-        StorageLayerIds = state.StorageLayerIds
+        StorageLayerIds = state.StorageLayerIds,
+        ResyncTargetGeneration = state.ResyncTargetGeneration
     };
 
     private static ReplicaState ToState(ReplicaRecord record) => new(
@@ -102,6 +123,7 @@ internal sealed class RepositoryReplicaStore(IReplicaRepository repository) : IR
         LastSyncGeneration = record.LastSyncGeneration,
         UploadBaseGeneration = record.UploadBaseGeneration,
         ScopeDefinition = record.ScopeDefinition,
-        StorageLayerIds = record.StorageLayerIds
+        StorageLayerIds = record.StorageLayerIds,
+        ResyncTargetGeneration = record.ResyncTargetGeneration
     };
 }

@@ -235,6 +235,35 @@ public sealed class FeatureChangeReadHorizonTests(FeatureChangeDatabaseFixture d
         }
     }
 
+    [IntegrationTest(Timeout = 120000)]
+    public async Task FeatureChangeCompactor_BatchLeavesOlderChangeForObject_DoesNotPromoteNewestUpdateEarly()
+    {
+        await using var layer = await FeatureChangeTestLayer.CreateAsync(database, 734308);
+        var oldTime = DateTimeOffset.UtcNow.AddDays(-120);
+        var now = DateTimeOffset.UtcNow.AddDays(120);
+
+        await ExecuteAsync("DELETE FROM honua.replicas; DELETE FROM honua.gdb_versions; UPDATE honua.feature_change_prefix SET compacted_through = 0 WHERE singleton;");
+        try
+        {
+            var objectId = await layer.InsertAsync("""{"name":"v1"}""");
+            await UpdateFeatureAsync(layer.LayerId, objectId, """{"name":"v2"}""");
+            await UpdateFeatureAsync(layer.LayerId, objectId, """{"name":"v3"}""");
+            await ExecuteAsync($"UPDATE honua.feature_changes SET changed_at = '{oldTime:O}'::timestamptz WHERE layer_id = {layer.LayerId};");
+
+            var compactor = CreateCompactor(TimeSpan.FromDays(90), now);
+            (await compactor.CompactOnceAsync(batchSize: 1, CancellationToken.None)).Should().Be(1);
+
+            var afterFirstBatch = await ReadLayerChangeRowsAsync(layer.LayerId);
+            afterFirstBatch.Should().HaveCount(2, "batch_size=1 removes only one of the two older rows");
+            afterFirstBatch.Count(static row => row.Operation == 1).Should().Be(1,
+                "the newest update must not be promoted while the original insert is still present");
+        }
+        finally
+        {
+            await ExecuteAsync("UPDATE honua.feature_change_prefix SET compacted_through = 0 WHERE singleton;");
+        }
+    }
+
     private async Task<SeededCompactionHistory> SeedCompactionHistoryAsync(
         FeatureChangeTestLayer layer,
         DateTimeOffset oldTime)

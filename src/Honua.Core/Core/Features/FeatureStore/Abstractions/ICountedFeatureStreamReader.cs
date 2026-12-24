@@ -17,6 +17,7 @@ public interface ICountedFeatureStreamReader
     // offset page be trusted as an authorized match count, even after deletes?
     bool ReturnsExactEmptyPageTotal(FeatureQuery query) => false;
 
+    [RequiresPublishedLayerScope]
     ValueTask<ICountedFeaturePage?> TryOpenCountedPageAsync(
         int layerId,
         FeatureQuery query,

@@ -384,7 +384,7 @@ public class ImageServerTileHandlerTests
     {
         var cogResolver = Substitute.For<ICogTileResolver>();
         cogResolver.GetTileForLayerAsync(
-                42, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>())
+                new CogLayerTileRequest { LayerId = 42, Level = 0, Row = 0, Col = 0, Format = RasterFormat.PNG }, Arg.Any<CancellationToken>())
             .Returns(new CogTileLookup(new RasterResult
             {
                 Data = [0x89, 0x50, 0x4E, 0x47],
@@ -416,9 +416,9 @@ public class ImageServerTileHandlerTests
         await _rasterStore.Received(1).QueryRastersAsync(42, Arg.Any<RasterSelectionQuery>(), Arg.Any<CancellationToken>());
         result.Should().BeOfType<FileContentHttpResult>();
         await cogResolver.Received(1).GetTileForLayerAsync(
-            42, 0, 0, 0, RasterFormat.PNG, Arg.Any<CancellationToken>());
+            new CogLayerTileRequest { LayerId = 42, Level = 0, Row = 0, Col = 0, Format = RasterFormat.PNG }, Arg.Any<CancellationToken>());
         await cogResolver.DidNotReceive().GetTileForLayerAsync(
-            7, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<RasterFormat>(), Arg.Any<CancellationToken>());
+            Arg.Is<CogLayerTileRequest>(tile => tile.LayerId == 7), Arg.Any<CancellationToken>());
     }
 
     [UnitTest]

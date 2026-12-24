@@ -11,9 +11,24 @@ You'll roll a new Honua version forward safely — preflight first, two-step mig
 
 ## Policy
 
+**2026.1-rc.3 is the first release that can be upgraded.** An installation of 2026.1-rc.2 or earlier cannot be: see [Releases that cannot be upgraded](#releases-that-cannot-be-upgraded).
+
 Schema changes ship in two steps. An additive step comes first, and the previous release keeps working on the changed database. The old shape is removed at least one release later. Between two releases later than 2026.1-rc.2 you can therefore return to the previous release's image without restoring the database.
 
-That covers one release back. It does not cover 2026.1-rc.2 or earlier, or going back more than one release: restore the matching database backup first. Starting an older image never reverses a migration, and a server that cannot use the schema refuses to start with `schema_reader_incompatible`. Upgrade through each release in order, and move on only once the current one is healthy: the server refuses an upgrade that would add a replacement and remove the old shape together. Take a verified backup before every upgrade; it is also your recovery from damaged data. Contributors: see [ADR-0093](../../adr/0093-two-step-schema-migrations.md).
+That covers one release back. It does not cover going back more than one release: restore the matching database backup first. Starting an older image never reverses a migration, and a server that cannot use the schema refuses to start with `schema_reader_incompatible`. Upgrade through each release in order, and move on only once the current one is healthy: the server refuses an upgrade that would add a replacement and remove the old shape together. Take a verified backup before every upgrade; it is also your recovery from damaged data. Contributors: see [ADR-0093](../../adr/0093-two-step-schema-migrations.md).
+
+### Releases that cannot be upgraded
+
+A newer server refuses a database last written by 2026.1-rc.2 or earlier. It stops before it changes anything, whether it starts normally or in migrate-only mode, and migrate-only mode exits with code `4`. The error is `schema_upgrade_unsupported`. A database last written by a development build from before migration `287_CreateMigrationFeatureCopies.sql` is refused in the same way. The database is unchanged, so the release that created it still runs on it.
+
+There is no migration tool and no supported way to convert such a database. To move to a current release:
+
+1. Install the current release as a new installation with a new, empty database. Keep the old installation running.
+2. Load your data again from its original files or databases ([import files](../publish/import-files.md), [serve existing databases](../publish/serve-existing-databases.md)). For a Layer whose only copy is in the old installation, export it there ([export data](../query-analyze/export-data.md)) and import that file into the new one.
+3. Create Services, Layers, styles, users, API keys and Connections again. Exported files hold features only.
+4. Check the new installation, then retire the old one.
+
+Restoring a backup from 2026.1-rc.2 or earlier into a newer release does not help: the server refuses that database too. Notes in this guide about 2026.1-rc.1 and 2026.1-rc.2 apply only to installations that stay on those releases.
 
 ### Managed key custody
 
@@ -264,6 +279,8 @@ Single-instance Docker is not zero-downtime: pull the new tag, stop the old cont
 
 Run the target image once with `HONUA_MIGRATE_ONLY=true` before the serving replicas start, then serve with `HONUA_SKIP_MIGRATIONS=true`. The serving replicas verify the journal against their binary at startup and never migrate themselves, so a rolling update cannot race migrations. Servers of the previous release may keep running while the migrations apply. Drain and stop anything older first, because startup checks cannot protect processes that are already running. Migrate-only records the compatibility declarations that let the previous image start again after a rollback. The same switch is accepted on the command line as `--HONUA_MIGRATE_ONLY=true`.
 
+If audit-chain verification is enabled, configure `AuditLog__ChainVerification__Key` before starting a rolling update. With a chain key set, correctly linked unnumbered rows written by the previous release during rollout overlap verify cleanly. Without a key, such a row after numbered rows is reported as a break, retention pruning stops, and gap attestation refuses because verification and attestation require a configured key. See [Verify the audit trail](../secure/compliance.md#verify-the-audit-trail).
+
 Give the migration workload the deployment's PostgreSQL connection, both managed
 wrapping-key identifiers and a workload identity authorized to use both keys.
 For a manual Compose install, set the target image and use the same `dc`
@@ -307,7 +324,7 @@ Standard output carries one JSON line; logs go to standard error. The summary (`
 | `0` | `completed` | The journal is current. Start or roll the serving replicas. |
 | `2` | `invalid-configuration` | Fix the configuration or launch mode reported in the summary. Check the PostgreSQL connection, managed wrapping-key settings and key access. |
 | `3` | `database-unavailable` | The database refused, timed out or ran out of connection slots. Retry once it is reachable. |
-| `4` | `database-incompatible` | PostGIS is missing or unsupported. Install or upgrade the extension. |
+| `4` | `database-incompatible` | PostGIS is missing or unsupported: install or upgrade the extension. With `schema_upgrade_unsupported`, the database is too old to upgrade: see [Releases that cannot be upgraded](#releases-that-cannot-be-upgraded). |
 | `5` | `contract-approval-required` | Review the scripts in `pendingScripts`, then re-run with `HONUA_APPROVE_CONTRACT_MIGRATIONS=<contractApproval.nonce>`. Unset it afterwards. |
 | `6` | `unannotated-contract-migration` | A contract-phase script lacks its compatibility review. Do not override `Enforce` to get past it; use an image whose scripts are reviewed. |
 | `7` | `backup-failed` | The backup command failed, so nothing was applied. Fix the backup and re-run. |
@@ -367,7 +384,7 @@ Per-target behaviour follows a fixed divergence contract:
 - **`unknown-treated-divergent`** — no terminal-Succeeded operation exists; converge creates a deploy operation. On a **first converge of a pre-existing install** the terminal index is empty, so every unpinned target deploys.
 - **`skipped-pinned`** — the target pins an explicit artifact that diverges from the release. Config-derived skew cannot be cleared at runtime, so the target is skipped; change its configuration instead.
 
-Every created deploy is routed through the same guardrail gateway and approval flow as any other deploy (Enterprise editions land the deploys as approval proposals in the console inbox, not a direct execute), and each is keyed by `converge:{version}:{targetId}` so re-invoking converge folds onto the in-flight operations rather than creating duplicates. The response lists the per-target outcome (with the created operation or proposal id).
+Every created deploy is routed through the same guardrail gateway and approval flow as any other deploy (Enterprise editions land the deploys as approval proposals in the console inbox, not a direct execute), and each is keyed by `converge:{version}:{targetId}` so re-invoking converge folds onto the in-flight operations rather than creating duplicates. When the last attempt ended `Failed`, `RolledBack` or `ManualInterventionRequired`, converge creates a new operation. The response lists the per-target outcome (with the created operation or proposal id).
 
 **Workers are not deployed by converge.** The geoprocessing worker images converge on the next GP dispatch via the release projection; the converge response states this explicitly (`workersDeferred: true`).
 
@@ -384,7 +401,23 @@ An MCP agent follows the same path with a human approval in the middle; it never
 
 5. `honua_propose_rollback` — if the observation window regresses, propose rolling the target back to its prior succeeded revision (again approved by a human). That rollback is a new deploy of the prior digest through the same executor, or a typed refusal when no prior revision exists. On ECS and other non-Compose targets, approval goes through the restore gate and is refused unless `ControlPlane:Restore:Revisions` maps the prior revision's maximum supported schema number — see [Agent rollback and restore-gate configuration](#agent-rollback-and-restore-gate-configuration).
 
-For an ECS image convergence target, configure `aws.ecs.stable_service` as a distinct service. Before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
+For an ECS target, configure `aws.ecs.stable_service` as a distinct service, whether deploys name an image digest or a task definition revision. After the observation window the executor moves the stable service to the new revision and returns traffic to it. A task definition deploy is refused before any change when all traffic is on the canary service and the stable service has not settled on the same revision: update the stable service to the serving revision, wait until it is steady, then submit the deploy again.
+
+Promotion to full traffic, automatic or manual, is held until the canary service runs only the new revision and every task has a healthy load balancer target. A canary that serves traffic with unhealthy targets is rolled back. While at least one other task is healthy, a task that ECS is replacing has three minutes to become healthy first; a canary with a single task whose service has settled is rolled back at once.
+
+An image candidate that already serves traffic is rolled back when its ECS service does not return to steady state within 15 minutes, for example when Fargate cannot place a replacement task. A task definition deploy has 30 minutes, because it serves traffic during its whole rollout. In both cases, while the service is unsettled and receiving traffic, a canary without any healthy target is rolled back three minutes after ECS started to replace its tasks. A task definition deploy whose canary service has no running tasks, or a desired count of 0, with a separate stable service leaves traffic on stable (resetting any leftover canary weight to zero) until the candidate has healthy targets and deployment alarms permit admission; the same applies when a submission interrupted before the traffic shift is resumed. That wait is bounded by the 30-minute rollout limit; the server does not change the desired count, so scale the canary service up. The first canary ramp step starts its bake time when the candidate first receives traffic.
+
+If you return traffic to the stable service yourself after the candidate has served it, the server leaves it there and rolls the deploy back, at the latest when the observation window ends or, with no window open, after the same time limit.
+
+Transient provider errors (including throttling) on task definition submission and observation are deferred under the 30-minute transient retry limit rather than failing immediately or looping without a deadline. When a deployment alarm blocks further steps on an exposed candidate and no telemetry gate is configured, the reconciler rolls the candidate back instead of holding traffic indefinitely: at once for a canary ramp step, and after five minutes for a candidate that already has all traffic at the end of its observation window, so one failed alarm read does not undo a healthy deploy; when a telemetry gate is configured, it keeps holding while telemetry remains healthy. On non-checkpointed backends, a failed canary ramp step on an exposed candidate triggers rollback through the same bounded retry path as checkpointed backends.
+
+### Worker rollback and contract compatibility
+
+Both single-job execution workers and shared-queue polling workers enforce the job execution contract window (`1..MaxSupportedContractVersion`, currently `2`) before transitioning a job to `Running` or invoking any executor. While two releases run side by side, a shared-queue worker leaves a job that needs a newer contract version in the queue, without using up an attempt, until a worker of the newer release claims it. After you return to the older release such a job stays `Queued`; upgrade again or cancel it. A single-job worker launched for a job it does not support, and a job with an invalid contract version, fail cleanly with a diagnostic naming the supported and required versions and zero partial mutation.
+
+During shutdown or rollback, an execution worker releases its exclusive partition lease and returns unstarted or unfinalized work to `Queued` so a compatible replacement can resume idempotently. A planned drain that expires stamps the worker's deployment revision; a worker on a different revision fails the attempt once instead of re-executing it on the replacement image. If a failed rollback leaves a stale PostgreSQL session holding the migration advisory lock, the lock timeout error reports the holder's `pid`, `application`, `state`, and age in seconds without exposing SQL text.
+
+For an ECS image convergence target, before shifting traffic or updating the canary service, the executor records the stable revision, candidate service revision, registered revision, and successful migration preparation in the durable operation. Reconciliation then submits activation and watches the rollout. If the host stops during migration preparation, the operation requires manual verification; it does not automatically repeat a migration whose outcome is unknown.
 
 ### Governed restart and config
 
@@ -611,7 +644,8 @@ To roll back across one, restore the backup you took before the upgrade
 | `144_RenameGeoServicesRestSourceKind.sql` | 2026.1-rc.1 and every earlier build | Stored migration source kinds become `geoservices-rest`, and older servers read only `arcgis-geoservices-rest`. |
 | `260_DropRasterDataPayload.sql` | 2026.1-rc.2 and earlier | Raster pixels move out of the column those servers read. |
 
-The upgrade from 2026.1-rc.2 therefore has no image rollback. Test restoring its pre-upgrade snapshot before you start.
+These migrations all predate the first upgradable release, so a supported upgrade never crosses one. See
+[Releases that cannot be upgraded](#releases-that-cannot-be-upgraded).
 
 After migration 144, servers older than the release that ships it (2026.1-rc.1 and every
 earlier build) refuse to start against the database; restore from the pre-upgrade backup to

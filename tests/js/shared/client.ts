@@ -63,11 +63,19 @@ export interface EditResult {
   };
 }
 
-/** ApplyEdits response */
+/** Error object of a GeoServices error body */
+export interface GeoServicesError {
+  code: number;
+  message: string;
+  details?: string[];
+}
+
+/** ApplyEdits response: edit results, or the GeoServices error body when the whole request fails */
 export interface ApplyEditsResponse {
   addResults?: EditResult[];
   updateResults?: EditResult[];
   deleteResults?: EditResult[];
+  error?: GeoServicesError;
 }
 
 /** Layer metadata response */

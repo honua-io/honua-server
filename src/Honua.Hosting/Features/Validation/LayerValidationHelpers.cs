@@ -357,18 +357,28 @@ internal static partial class LayerValidationHelpers
         if (!string.IsNullOrWhiteSpace(localId))
         {
             // Numeric service-local IDs are per-service GeoServices layer indexes; on unscoped
-            // OGC collection catalogs advertise the globally unique storage layer id instead.
+            // OGC collection catalogs advertise the globally unique storage layer id instead. When that number would not
+            // lead back to this layer, the layer is advertised by its own id.
             if (int.TryParse(localId, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
                 && snapshot.ResolveStorageLayerId(publication, resource) is int storageLayerId)
             {
-                return storageLayerId.ToString(CultureInfo.InvariantCulture);
+                return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication)
+                    ? storageLayerId.ToString(CultureInfo.InvariantCulture)
+                    : publication.Metadata.Id;
             }
 
-            return localId;
+            return NameLeadsTo(snapshot, publication, localId) ? localId : publication.Metadata.Id;
         }
 
-        var fallback = publication.Path ?? resource?.Metadata.Name;
-        return string.IsNullOrWhiteSpace(fallback) ? resource?.Metadata.Id : fallback;
+        if (!string.IsNullOrWhiteSpace(publication.Path))
+        {
+            return NameLeadsTo(snapshot, publication, publication.Path) ? publication.Path : publication.Metadata.Id;
+        }
+
+        // The name of the dataset is shared by all of its layers.
+        return resource is null || SharedLayerName.ForDataset(snapshot, publication.ResourceId).Means(publication)
+            ? string.IsNullOrWhiteSpace(resource?.Metadata.Name) ? resource?.Metadata.Id : resource.Metadata.Name
+            : publication.Metadata.Id;
     }
 
     internal static MetadataV2Layer? SelectMatchingCollectionPublication(
@@ -411,7 +421,14 @@ internal static partial class LayerValidationHelpers
         return bestEnabled ?? firstVisible;
     }
 
-    private static bool MatchesCollectionCandidate(
+    private static bool IsNamedItself(MetadataV2Layer publication, string collectionId)
+        => string.Equals(publication.ServiceLocalId, collectionId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(publication.Path, collectionId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(publication.Metadata.Name, collectionId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(publication.Metadata.Title, collectionId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(publication.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase);
+
+    public static bool MatchesCollectionCandidate(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Layer publication,
         string collectionId)
@@ -423,11 +440,7 @@ internal static partial class LayerValidationHelpers
             return false;
         }
 
-        if (string.Equals(publication.ServiceLocalId, collectionId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(publication.Path, collectionId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(publication.Metadata.Name, collectionId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(publication.Metadata.Title, collectionId, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(publication.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase))
+        if (IsNamedItself(publication, collectionId))
         {
             return true;
         }
@@ -525,7 +538,7 @@ internal static partial class LayerValidationHelpers
                 IsTenantVisible,
                 publication => string.IsNullOrWhiteSpace(requiredProtocol) ||
                     (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var serviceForProtocol) &&
-                     MetadataV2ServiceProtocols.IsProtocolEnabled(serviceForProtocol, requiredProtocol)),
+                     MetadataV2ServiceProtocols.IsProtocolEnabled(serviceForProtocol, publication, requiredProtocol)),
                 publication => !string.IsNullOrWhiteSpace(requiredProtocol) &&
                     MetadataV2ServiceProtocols.IsPreferredPublicationType(requiredProtocol, publication.PublicationType));
         }
@@ -545,9 +558,13 @@ internal static partial class LayerValidationHelpers
                 MatchesCollectionId(p) &&
                 IsTenantVisible(p) &&
                 snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var s) &&
-                MetadataV2ServiceProtocols.IsProtocolEnabled(s, requiredProtocol));
+                MetadataV2ServiceProtocols.IsProtocolEnabled(s, p, requiredProtocol));
             publication = protocolMatches
-                .OrderByDescending(p => MetadataV2ServiceProtocols.IsPreferredPublicationType(requiredProtocol, p.PublicationType))
+                .OrderByDescending(p => string.Equals(p.Metadata.Id, collectionId, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(p => string.Equals(
+                    AdvertisedCollectionId(snapshot, p, snapshot.ResolveResource(p)), collectionId, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(p => IsNamedItself(p, collectionId))
+                .ThenByDescending(p => MetadataV2ServiceProtocols.IsPreferredPublicationType(requiredProtocol, p.PublicationType))
                 .ThenByDescending(p => p.IsPrimary)
                 .FirstOrDefault();
         }
@@ -605,6 +622,7 @@ internal static partial class LayerValidationHelpers
             return new MetadataV2ValidationResult(false, publication, resource, service, error);
         }
 
+        EnsureNameLeadsTo(snapshot, publication, collectionId);
         ValidatedMetadataSnapshot.Remember(context, resource!, snapshot);
         SharedCacheResponse.UsePublication(context, service, publication);
         return new MetadataV2ValidationResult(true, publication, resource, service, null, snapshot);
@@ -838,14 +856,10 @@ internal static partial class LayerValidationHelpers
         }
 
         return string.IsNullOrWhiteSpace(requiredProtocol) ||
-               MetadataV2ServiceProtocols.IsProtocolEnabled(service, requiredProtocol)
+               MetadataV2ServiceProtocols.IsProtocolEnabled(service, publication, requiredProtocol)
             ? service
             : null;
     }
-
-    // A retired publication is missing, so a disabled layer answers 404 instead of being served.
-    internal static bool IsRetired(MetadataV2Object resource)
-        => resource.Status.Lifecycle == MetadataV2LifecycleStatus.Retired;
 
     private static async Task<MetadataV2GraphSnapshot> GetV2SnapshotAsync(
         HttpContext context,
@@ -866,9 +880,10 @@ internal static partial class LayerValidationHelpers
             var preferred = candidatePublications
                 .Where(p =>
                     snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var s) &&
-                    MetadataV2ServiceProtocols.IsProtocolEnabled(s, requiredProtocol))
+                    MetadataV2ServiceProtocols.IsProtocolEnabled(s, p, requiredProtocol))
                 .OrderByDescending(p => MetadataV2ServiceProtocols.IsPreferredPublicationType(requiredProtocol, p.PublicationType))
                 .ThenByDescending(p => p.IsPrimary)
+                .ThenBy(p => p.Metadata.Id, StringComparer.Ordinal)
                 .FirstOrDefault();
             if (preferred is not null)
             {

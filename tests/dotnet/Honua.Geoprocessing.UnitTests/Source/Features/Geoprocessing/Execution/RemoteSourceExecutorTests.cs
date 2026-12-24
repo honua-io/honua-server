@@ -313,6 +313,7 @@ public sealed class RemoteSourceExecutorTests
 
         status.Should().Be(ExecutionJobStatus.Failed,
             "the streaming byte-estimate guard must fire before the full feature list is serialized");
+        _lastResult!.IsRetryable.Should().BeFalse("the layer is as large on every attempt");
     }
 
     // -------------------------------------------------------------------------
@@ -333,6 +334,27 @@ public sealed class RemoteSourceExecutorTests
         uri.Should().BeNull();
         _lastResult!.ErrorMessage.Should().Be($"Invalid source.honua-layer inputs: {guidance}");
         _lastResult.IsRetryable.Should().BeFalse("a rejected selector fails the same way on every attempt");
+    }
+
+    [UnitTest]
+    public async Task RemoteSource_MalformedFeatureGeometry_IsTerminalAndSaysWhy()
+    {
+        var fake = new FakeDagFeatureSource("source.ogc-features",
+        [
+            new DagSourceFeature
+            {
+                GeometryGeoJson = """{"type":"LineString","coordinates":[[1,2]]}""",
+                Attributes = new Dictionary<string, object?> { ["name"] = "one-point line" }
+            }
+        ]);
+
+        var (status, uri, _) = await RunAsync(
+            fake, ("serviceUrl", "https://example.com/ogc"), ("collectionId", "roads"));
+
+        status.Should().Be(ExecutionJobStatus.Failed);
+        uri.Should().BeNull();
+        _lastResult!.ErrorMessage.Should().Contain("invalid GeoJSON geometry");
+        _lastResult.IsRetryable.Should().BeFalse("the same feature fails on every attempt");
     }
 
     private sealed class RejectingSelectionSource(string message) : IDagFeatureSource

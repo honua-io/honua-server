@@ -5,6 +5,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
+[RequiresPublishedLayerScope]
 public interface IPagedFeatureReader
 {
     // Opt in only when the page carries the same authorized fields, geometry and state as GetAsync.

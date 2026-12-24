@@ -157,7 +157,8 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
         {
             Options = "-c max_parallel_workers_per_gather=2"
         }.ConnectionString;
-        var binding = new FeatureProviderBinding(new MetadataV2Service(), resource, new MetadataV2Layer(),
+        var binding = new FeatureProviderBinding(new MetadataV2Service(), resource,
+            new MetadataV2Layer { ResourceId = resource.Metadata.Id },
             new MetadataV2StorageBinding { ResourceId = resource.Metadata.Id }, CreateMapping(sourceBacked: true),
             1, store, new DataConnection { Id = "planner-bound", IsEncrypted = false, ConnectionString = connectionString });
         var reader = (IPagedFeatureReader)((IBindableFeatureDataProvider)store).CreateReaderForBinding(binding);
@@ -447,8 +448,7 @@ public sealed partial class PostgresBoundedSpatialPlannerIntegrationTests(Databa
             new DefaultObjectPoolProvider().Create(new Honua.Core.Features.Infrastructure.ServiceRegistration.DictionaryPooledObjectPolicy()),
             resource,
             CreateMapping(settings.SourceBacked),
-            connection: null, connectionEncryptionService: null,
-            rlsFilterSource: settings.Secured ? rls : null, fieldMaskSource: settings.Secured ? masks : null,
+            connection: null, connectionEncryptionService: null, readSecurity: new(null, null, settings.Secured ? rls : null, settings.Secured ? masks : null),
             preferSerialBoundedSpatialReads: settings.Enabled)
         {
             ForceCustomPlanForPointViewports = settings.ForceCustomPlan

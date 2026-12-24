@@ -23,6 +23,7 @@ Honua implements the modern OGC API family — Features, Maps, Tiles, Coverages,
 | Maps | `GET /ogc/maps/openapi.json` |
 | Tiles | `GET /ogc/tiles/openapi.json` |
 | Coverages | `GET /ogc/coverages/openapi.json` and `GET /ogc/coverages/api` |
+| EDR (Preview) | `GET /edr/openapi.json` |
 | Processes | `GET /ogc/processes/openapi.json` |
 | Styles | `GET /ogc/styles/openapi.json` |
 | Records | `GET /ogc/records/openapi.json` |
@@ -42,7 +43,7 @@ Honua implements the modern OGC API family — Features, Maps, Tiles, Coverages,
 | POST | `/ogc/features/collections/{collectionId}/items/batch` | Batch create (Honua extension). |
 | PUT, PATCH, DELETE | `/ogc/features/collections/{collectionId}/items/{featureId}` | Replace, merge-patch, delete. |
 | POST | `/ogc/features/collections/{collectionId}/aggregate` | Named figures over the features an items query matches (Honua extension); see [Aggregate figures](#aggregate-figures). |
-| GET | `/ogc/features/collections/{collectionId}/h3` | H3 aggregation (Honua extension; requires `resolution`; returns `501` when the configured provider does not support H3, when the PostGIS database lacks the h3-pg extensions, or for a source-backed PostGIS layer; `limits.analysis.h3Available` in the capability manifest reports database support). |
+| GET | `/ogc/features/collections/{collectionId}/h3` | H3 aggregation (Honua extension; requires `resolution`; the response carries `"truncated": true` when more cells matched than the server's `MaxH3CellsPerQuery` limit, which the capability manifest reports; returns `501` when the configured provider does not support H3, when the PostGIS database lacks the h3-pg extensions, or for a source-backed PostGIS layer; `limits.analysis.h3Available` in the capability manifest reports database support). |
 | POST | `/ogc/features/collections/{collectionId}/clusters`, `/spatial-join`, `/buffer-aggregate`, `/density` | Spatial analytics extensions (Pro tier; 402 when entitlement inactive; 501 for a source-backed PostGIS layer, as either the target or the join layer). |
 | GET | `/ogc/features/schemas/honua-ogcapi-features.xsd` | GML application schema. |
 
@@ -53,7 +54,7 @@ On managed PostgreSQL layers, concurrent PATCH requests may return `409 Conflict
 | Parameter | Notes |
 | --- | --- |
 | `f` | `geojson`, `json`, `gml`, `csv`, `html`. |
-| `limit`, `offset` | Paging, normalized by server limits. `offset` stops at `Limits:Query:MaxOffset` (default 1,000,000): a page whose next offset would pass the cap carries a `Honua-Paging-Limit` response header and no `next` link, and a larger `offset` returns 400 naming the setting. Narrow a larger collection with `bbox`, `datetime` or `filter`, or export it. |
+| `limit`, `offset`, `cursor` | Paging, normalized by server limits. Default-order requests whose next page would pass `Limits:Query:MaxOffset` (default 1,000,000) continue via a keyset `next` link carrying `cursor=<last-id>` so every row remains reachable. Explicit `sortby` requests keep offset paging: a page that stops at the cap with rows remaining carries a `Honua-Paging-Limit` response header and no `next` link, and a larger `offset` returns 400 naming the setting. |
 | `ids`, `properties`, `sortby` | ID filter, property projection, `+`/`-`/`asc`/`desc` sorting. |
 | `bbox`, `bbox-crs` | 4 or 6 values; anti-meridian supported; any registry-resolvable EPSG CRS. |
 | `crs` | Output CRS; response includes `Content-Crs`. Part 2 CRS conformance is advertised and exercised by the CITE evidence bundle. |
@@ -153,7 +154,7 @@ Key coverage parameters: `f` (`geotiff`/`tiff`/`png` and MIME forms), `bbox`, `b
 
 Native-resolution coverage exports, including `bbox` and `subset` windows, are limited to 8192 pixels on either axis before the provider exports the image. Select a smaller window or supply a bounded scaling control for larger rasters.
 
-Zarr-backed (multidimensional) collections serve CoverageJSON by default, where `subset` takes grid indices per dimension. With `f=geotiff` (or `Accept: image/tiff; application=geotiff`) they return one 2D slice as a single-band GeoTIFF in the source data type: spatial `subset` trims use storage-CRS coordinates on the `domainset` axis labels (`Lon`/`Lat` for EPSG:4326 stores, otherwise `x`/`y`), `scale-size` or `scaleSize` names both spatial axes, `datetime` selects the time step (the first step by default), and at most one other axis takes a single-position `subset`. Without a scaling control the trim is clipped to the coverage and served at the native cell size. These collections advertise a GeoTIFF coverage link, `domainset` and a `rangetype` for the default variable, which is what GDAL's OGC API driver needs to open them; the link is omitted for lat/long-ordered CRSs other than EPSG:4326 and for data types GeoTIFF output cannot carry, and the `rangetype` widens 8-bit signed and 64-bit integers to types GDAL maps. GeoTIFF output is limited to 8192 pixels per axis and 16 MiB, and one request reads at most 64 MiB of native cells.
+Zarr-backed (multidimensional) collections serve CoverageJSON by default. There `subset` takes storage-CRS coordinates on the spatial axes, as a single value or a `low:high` range that selects every cell it overlaps, and coordinate values on declared vertical or named axes. Other axes, and every axis of a store without a CRS, take grid indices. Horizontal axes are written as `x` and `y`. With `f=geotiff` (or `Accept: image/tiff; application=geotiff`) they return one 2D slice as a single-band GeoTIFF in the source data type: spatial `subset` trims use storage-CRS coordinates on the `domainset` axis labels (`Lon`/`Lat` for EPSG:4326 stores, otherwise `x`/`y`), `scale-size` or `scaleSize` names both spatial axes, `datetime` selects the time step (the first step by default), and at most one other axis takes a single-position `subset`. Without a scaling control the trim is clipped to the coverage and served at the native cell size. These collections advertise a GeoTIFF coverage link, `domainset` and a `rangetype` for the default variable, which is what GDAL's OGC API driver needs to open them; the link is omitted for lat/long-ordered CRSs other than EPSG:4326 and for data types GeoTIFF output cannot carry, and the `rangetype` widens 8-bit signed and 64-bit integers to types GDAL maps. GeoTIFF output is limited to 8192 pixels per axis and 16 MiB, and one request reads at most 64 MiB of native cells.
 
 > Open `https://server.example.com/ogc/coverages/collections/0/coverage?bbox=-122.5,37.7,-122.3,37.9&properties=band_1` in a browser.
 

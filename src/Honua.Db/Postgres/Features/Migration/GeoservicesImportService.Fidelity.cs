@@ -410,11 +410,7 @@ internal sealed partial class GeoservicesImportService
             {
                 metadata["role"] = role!;
             }
-            if (!string.IsNullOrWhiteSpace(keyField))
-            {
-                metadata["originKeyField"] = keyField!;
-                metadata["destinationKeyField"] = keyField!;
-            }
+            AddRelationshipKeyFields(metadata, role, keyField);
             if (relatedTableId.HasValue)
             {
                 metadata["relatedLayerIds"] = $"layer:{relatedTableId.Value}";
@@ -439,6 +435,21 @@ internal sealed partial class GeoservicesImportService
                 reason,
                 manualSteps,
                 metadata: metadata);
+        }
+    }
+
+    private static void AddRelationshipKeyFields(SortedDictionary<string, string> metadata, string? role, string? keyField)
+    {
+        if (string.IsNullOrWhiteSpace(keyField))
+        {
+            return;
+        }
+
+        // Stored relationships name the declaring layer's own key as the origin key, whichever role that layer has.
+        metadata["originKeyField"] = keyField;
+        if (!IsPairedRelationshipRole(role))
+        {
+            metadata["destinationKeyField"] = keyField;
         }
     }
 

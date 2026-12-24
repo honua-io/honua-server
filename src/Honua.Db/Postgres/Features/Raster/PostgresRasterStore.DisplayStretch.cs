@@ -4,6 +4,7 @@
 using System.Data.Common;
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 
 namespace Honua.Db.Postgres.Features.Raster;
 
@@ -30,15 +31,65 @@ internal sealed partial class PostgresRasterStore
         CancellationToken cancellationToken)
     {
         var stats = await ReadDisplayStatisticsAsync(source, cancellationToken).ConfigureAwait(false);
-        var bounds = BuildAutoTileStretchBounds(stats);
-        return bounds is { Count: > 0 } ? BuildStretchedDisplayExpression(rasterExpr, bounds) : rasterExpr;
+        return BuildDefaultDisplayExpression(rasterExpr, stats);
+    }
+
+    private static string BuildDefaultDisplayExpression(string rasterExpression, RasterStatistics[] stats)
+    {
+        if (stats.Length == 0)
+        {
+            return rasterExpression;
+        }
+
+        return DefaultDisplayStretch.Resolve(stats) is { } bounds
+            ? BuildStretchedDisplayExpression(rasterExpression, bounds)
+            : BuildByteDisplayExpression(rasterExpression, stats.Length);
+    }
+
+    // A 16-bit PNG scales samples to 65535, so samples already inside the 8-bit range would be nearly
+    // black. The encoder narrows the other pixel types itself.
+    private static string BuildByteDisplayExpression(string rasterExpression, int colorBands)
+    {
+        var bands = string.Join(", ", Enumerable.Range(1, colorBands).Select(BuildByteBandExpression));
+        var bytes = $"ST_AddBand(NULL::raster, ARRAY[{bands}]::raster[])";
+        var withAlpha = colorBands == DefaultDisplayStretch.ColorBands
+            ? $"CASE WHEN ST_NumBands(u.rast) = 4 THEN ST_AddBand({bytes}, {BuildByteAlphaExpression("u.rast", 4)}) ELSE {bytes} END"
+            : bytes;
+        return $"(WITH u AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
+            + $"SELECT CASE WHEN ST_BandPixelType(u.rast, 1) = '16BUI' THEN {withAlpha} ELSE u.rast END FROM u)";
+    }
+
+    // A NoData value that does not fit a byte moves to 0, and valid black moves to 1 to stay opaque.
+    private static string BuildByteBandExpression(int band)
+    {
+        var bandText = band.ToString(CultureInfo.InvariantCulture);
+        var noData = $"ST_BandNoDataValue(u.rast, {bandText})";
+        return $"CASE WHEN {noData} > 255 "
+            + $"THEN ST_SetBandNoDataValue(ST_MapAlgebra(u.rast, {bandText}, '8BUI', 'GREATEST(1.0, LEAST(255.0, [rast.val]))', 0), 1, 0) "
+            + $"ELSE ST_SetBandNoDataValue(ST_MapAlgebra(u.rast, {bandText}, '8BUI', '[rast.val]', {noData}), 1, {noData}) END";
+    }
+
+    public async Task<RasterStatistics[]> GetDefaultDisplayStatisticsAsync(
+        int layerId,
+        long[] rasterIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (rasterIds.Length == 0)
+        {
+            return [];
+        }
+
+        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadDisplayStatisticsAsync(
+            new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = rasterIds },
+            cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<RasterStatistics[]> ReadDisplayStatisticsAsync(
         SourceRangeRequest source, CancellationToken cancellationToken)
     {
         var stats = await ReadSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
-        return source.Bands is not { Length: > 0 } && stats.Length > DisplayColorBands ? stats[..DisplayColorBands] : stats;
+        return source.Bands is not { Length: > 0 } && stats.Length > DefaultDisplayStretch.ColorBands ? stats[..DefaultDisplayStretch.ColorBands] : stats;
     }
 
     private static bool IsUnrenderedPicture(RasterQuery query)
@@ -57,8 +108,6 @@ internal sealed partial class PostgresRasterStore
             && query.BandArithmetic is null
             && query.Terrain is null
             && query.Colormap is null;
-
-    private const int DisplayColorBands = 3;
 
     internal static string BuildDisplayBandCapExpression(string rasterExpression, string fourthBandIsAlpha)
         => $"(WITH band_cap_input AS MATERIALIZED (SELECT {rasterExpression} AS rast) "
@@ -79,7 +128,7 @@ internal sealed partial class PostgresRasterStore
     // Three bounds over four bands means the display selection kept a recorded alpha band. Opacity
     // is an absolute scale, so it is converted to bytes instead of stretched over its observed range.
     internal static string BuildStretchedDisplayExpression(string rasterExpression, IReadOnlyList<StretchBounds> bounds)
-        => bounds.Count != DisplayColorBands
+        => bounds.Count != DefaultDisplayStretch.ColorBands
             ? BuildStretchedRasterExpression(rasterExpression, bounds)
             : $"(WITH display_source AS MATERIALIZED (SELECT {rasterExpression} AS rast), "
                 + $"display_colors AS MATERIALIZED (SELECT rast, {BuildStretchedRasterExpression("display_source.rast", bounds)} AS colors FROM display_source) "
@@ -94,7 +143,7 @@ internal sealed partial class PostgresRasterStore
 
     private static IReadOnlyList<StretchBounds>? CapDisplayStretchBounds(
         IReadOnlyList<StretchBounds>? stretchBounds, RasterFormat format)
-        => RequiresDisplayBandCap(format) && stretchBounds is { Count: > DisplayColorBands }
+        => RequiresDisplayBandCap(format) && stretchBounds is { Count: > DefaultDisplayStretch.ColorBands }
             ? [stretchBounds[0], stretchBounds[1], stretchBounds[2]]
             : stretchBounds;
 
@@ -112,7 +161,14 @@ internal sealed partial class PostgresRasterStore
         CancellationToken cancellationToken)
     {
         var rasterId = source.RasterIds[0];
-        var stats = await ReadPersistedRasterStatisticsAsync(source.Connection, transaction: null, rasterId, cancellationToken)
+        var stats = await ReadPersistedRasterStatisticsAsync(
+                new RasterStatisticsLookup
+                {
+                    Connection = source.Connection,
+                    LayerId = source.LayerId,
+                    RasterId = rasterId
+                },
+                cancellationToken)
             .ConfigureAwait(false);
         return stats.Count > 0
             ? stats
@@ -173,19 +229,24 @@ internal sealed partial class PostgresRasterStore
         return rasterIds;
     }
 
+    private string ReadPersistedSourceRangeSql() => $"""
+        SELECT rs.band_number, MIN(rs.min_value), MAX(rs.max_value), NULL::double precision, NULL::double precision,
+               NULL::bigint, NULL::bigint
+        FROM {_rasterStatisticsTable} rs
+        INNER JOIN {_rasterDataTable} rd ON rd.id = rs.raster_data_id
+        WHERE rd.layer_id = @layerId
+          AND rs.raster_data_id = ANY(@rasterIds)
+        GROUP BY rs.band_number
+        ORDER BY rs.band_number
+        """;
+
     private async Task<List<RasterStatistics>> ReadPersistedSourceRangeAsync(
         SourceRangeRequest source,
         CancellationToken cancellationToken)
     {
         await using var command = source.Connection.CreateCommand();
-        command.CommandText = $"""
-            SELECT band_number, MIN(min_value), MAX(max_value), NULL::double precision, NULL::double precision,
-                   NULL::bigint, NULL::bigint
-            FROM {_rasterStatisticsTable}
-            WHERE raster_data_id = ANY(@rasterIds)
-            GROUP BY band_number
-            ORDER BY band_number
-            """;
+        command.CommandText = ReadPersistedSourceRangeSql();
+        AddParameter(command, "@layerId", source.LayerId);
         AddParameter(command, "@rasterIds", source.RasterIds);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

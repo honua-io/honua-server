@@ -104,6 +104,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             if (connection is not null)
             {
                 await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                await VerifyUpgradeFloorAsync(connection, cancellationToken).ConfigureAwait(false);
             }
 
             var context = await ResolveMigrationContextAsync(connection, cancellationToken).ConfigureAwait(false);
@@ -140,7 +141,7 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                 ContractApprovalNonce = ComputeApprovalNonce(classifications, bindings)
             };
         }
-        catch (DatabaseSchemaCompatibilityException ex)
+        catch (Exception ex) when (ex is DatabaseSchemaCompatibilityException or DatabaseUpgradeNotSupportedException)
         {
             return DatabaseMigrationPlan.Failed(ex, ex.Message);
         }
@@ -298,6 +299,9 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
                 ? _schemaGuard.VerifyConsistencyAsync(connection, cancellationToken)
                 : _schemaGuard.VerifyConsistencyAsync(connection, readerVerified, cancellationToken);
 
+    private Task VerifyUpgradeFloorAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+        => _migrations.UpgradeFloor?.VerifyAsync(connection, cancellationToken) ?? Task.CompletedTask;
+
     private static string CreateMigrationRunId()
         => "schema-migration-" + Guid.NewGuid().ToString("N");
 
@@ -335,6 +339,11 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
             try
             {
                 var usesCanonicalMigrationRoots = UsesCanonicalMigrationRoots(migrationsAssembly);
+                if (usesCanonicalMigrationRoots)
+                {
+                    await VerifyUpgradeFloorAsync(lockConnection, cancellationToken).ConfigureAwait(false);
+                }
+
                 var context = await ResolveMigrationContextAsync(
                     usesCanonicalMigrationRoots ? lockConnection : null,
                     cancellationToken).ConfigureAwait(false);
@@ -429,7 +438,8 @@ internal sealed partial class PostgresDatabaseMigrationRunner : IDatabaseMigrati
 
                 return DatabaseMigrationResult.Succeeded(appliedScripts);
             }
-            catch (Exception ex) when (ex is DatabaseSchemaFloorException or DatabaseSchemaCompatibilityException or AttachmentSchemaBindingException)
+            catch (Exception ex) when (ex is DatabaseSchemaFloorException or DatabaseSchemaCompatibilityException
+                or DatabaseUpgradeNotSupportedException or AttachmentSchemaBindingException)
             {
                 return DatabaseMigrationResult.Failed(ex, ex.Message);
             }

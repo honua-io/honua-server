@@ -3,7 +3,6 @@
 
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
-using Honua.Infrastructure.Helpers;
 
 namespace Honua.Infrastructure.Filtering;
 
@@ -16,15 +15,10 @@ internal static class GeoServicesWhereClause
         MetadataV2Object callerResource,
         string whereClause)
     {
-        var parseResult = filterExpressionService.Parse(FilterLanguage.GeoServicesSql, whereClause);
+        var parseResult = Parse(filterExpressionService, callerResource, whereClause);
         if (!parseResult.IsSuccess)
         {
             return GeoServicesWhereTranslation.Failure(parseResult.ErrorMessage ?? "Invalid filter parameter.");
-        }
-
-        if (parseResult.Expression != null && !FilterExpressionHelpers.IsBooleanFilterExpression(parseResult.Expression))
-        {
-            return GeoServicesWhereTranslation.Failure("Invalid where clause.");
         }
 
         var translationResult = filterExpressionService.Translate(
@@ -33,6 +27,19 @@ internal static class GeoServicesWhereClause
         return translationResult.IsSuccess
             ? new GeoServicesWhereTranslation { IsSuccess = true, SqlFilter = translationResult.SqlFilter }
             : GeoServicesWhereTranslation.Failure(translationResult.ErrorMessage ?? "Invalid filter parameter.");
+    }
+
+    // For a caller that combines the clause with other conditions before translating it.
+    internal static FilterParseResult Parse(
+        IFilterExpressionService filterExpressionService,
+        MetadataV2Object callerResource,
+        string whereClause)
+    {
+        var parseResult = filterExpressionService.Parse(FilterLanguage.GeoServicesSql, whereClause);
+        return parseResult is { IsSuccess: true, Expression: { } expression }
+            && !GeoServicesBooleanExpression.IsBoolean(expression, callerResource)
+                ? FilterParseResult.Failure("Invalid where clause.")
+                : parseResult;
     }
 }
 

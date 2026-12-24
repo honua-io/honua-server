@@ -10,6 +10,7 @@ internal sealed partial class OgcFeaturesQueryHandler
 {
     private readonly record struct StreamingCountRequest(IFeatureReader Reader, int LayerId, FeatureQuery Query)
     {
+        [RequiresPublishedLayerScope]
         public async ValueTask<(long Total, ICountedFeaturePage? Page, QueryResult<Feature>? Buffered)> ReadAsync(
             HttpResponse response, ICountedFeatureStreamReader? countedReader, CancellationToken cancellationToken)
         {

@@ -23,6 +23,7 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
 {
     private readonly StubAuditReader _auditReader = new();
     private readonly StubAuditExporter _auditExporter = new();
+    private readonly StubAuditLog _auditLog = new();
     private readonly StubAuditVerifier _auditVerifier = new();
     private readonly StubGapAttestor _gapAttestor = new();
     private readonly StubOperateFeed _feed = new();
@@ -39,11 +40,13 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
 
                 services.RemoveAll<IAuditLogReader>();
                 services.RemoveAll<IAuditLogExporter>();
+                services.RemoveAll<IAuditLog>();
                 services.RemoveAll<IAuditLogIntegrityVerifier>();
                 services.RemoveAll<IAuditChainGapAttestor>();
                 services.RemoveAll<IOperateEventFeed>();
                 services.AddSingleton<IAuditLogReader>(_auditReader);
                 services.AddSingleton<IAuditLogExporter>(_auditExporter);
+                services.AddSingleton<IAuditLog>(_auditLog);
                 services.AddSingleton<IAuditLogIntegrityVerifier>(_auditVerifier);
                 services.AddSingleton<IAuditChainGapAttestor>(_gapAttestor);
                 services.AddSingleton<IOperateEventFeed>(_feed);
@@ -219,10 +222,90 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/observability/audit/export")]
+    public async Task ExportAudit_SetsTruncationTrailer_WhenTrailersSupported()
+    {
+        _auditExporter.Records = [ExportRecord(1, "a1"), ExportRecord(2, "a2"), ExportRecord(3, "a3")];
+
+        var truncated = await _client.GetAsync("/api/v1/admin/observability/audit/export?limit=2");
+        truncated.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await truncated.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(2);
+        truncated.TrailingHeaders.GetValues("X-Audit-Export-Truncated").Should().ContainSingle().Which.Should().Be("true");
+
+        var complete = await _client.GetAsync("/api/v1/admin/observability/audit/export?limit=3");
+        complete.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await complete.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().HaveCount(3);
+        complete.TrailingHeaders.GetValues("X-Audit-Export-Truncated").Should().ContainSingle().Which.Should().Be("false");
+    }
+
+    [UnitTest]
+    [Endpoint("GET /api/v1/admin/observability/audit/export")]
+    public async Task ExportAudit_SetsTruncationHeader_WhenTrailersUnsupported()
+    {
+        var exporter = new StubAuditExporter
+        {
+            Records = [ExportRecord(1, "a1"), ExportRecord(2, "a2"), ExportRecord(3, "a3")]
+        };
+
+        var truncatedContext = CreateHttp1ExportContext("?limit=2");
+        await Honua.Server.Features.Admin.ObservabilityAuditEndpoints.HandleExport(
+            truncatedContext, exporter, new StubAuditLog(), CancellationToken.None);
+        truncatedContext.Response.Headers["X-Audit-Export-Truncated"].ToString().Should().Be("true");
+
+        var completeContext = CreateHttp1ExportContext("?limit=3");
+        await Honua.Server.Features.Admin.ObservabilityAuditEndpoints.HandleExport(
+            completeContext, exporter, new StubAuditLog(), CancellationToken.None);
+        completeContext.Response.Headers["X-Audit-Export-Truncated"].ToString().Should().Be("false");
+    }
+
+    private static Microsoft.AspNetCore.Http.DefaultHttpContext CreateHttp1ExportContext(string queryString)
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        context.Request.QueryString = new Microsoft.AspNetCore.Http.QueryString(queryString);
+        context.Response.Body = new MemoryStream();
+        return context;
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/observability/audit/export")]
     public async Task ExportAudit_RejectsUnknownFormat()
     {
         var response = await _client.GetAsync("/api/v1/admin/observability/audit/export?format=xml");
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTheory]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("1000001")]
+    [Endpoint("GET /api/v1/admin/observability/audit/export")]
+    public async Task ExportAudit_RejectsOutOfRangeLimit(string limit)
+    {
+        var response = await _client.GetAsync($"/api/v1/admin/observability/audit/export?limit={limit}");
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/observability/audit/export")]
+    public async Task ExportAudit_WhenExportIsInterrupted_StillRecordsAuditEvent()
+    {
+        _auditExporter.Records = [ExportRecord(1, "auth.success")];
+        _auditExporter.ThrowAfterFirst = true;
+
+        try
+        {
+            using var response = await _client.GetAsync("/api/v1/admin/observability/audit/export");
+            _ = await response.Content.ReadAsStringAsync();
+        }
+        catch (Exception)
+        {
+            // Streaming failure may surface as an aborted response depending on the test host transport.
+        }
+
+        var recorded = _auditLog.Events.LastOrDefault(e => e.Action == "audit.export");
+        recorded.Should().NotBeNull();
+        recorded!.Outcome.Should().Be(AuditOutcome.Failure);
+        recorded.Details.Should().Contain("\"completed\":false");
+        recorded.Details.Should().Contain("\"rowsExported\":1");
     }
 
     [IntegrationTest]
@@ -345,21 +428,64 @@ public sealed class ObservabilityEventEndpointsTests : IAsyncLifetime
 
     private sealed class StubAuditExporter : IAuditLogExporter
     {
-        public IReadOnlyList<AuditEventRecord> Records { get; set; } = Array.Empty<AuditEventRecord>();
+        public AuditEventRecord[] Records { get; set; } = [];
         public AuditExportFilter? LastFilter { get; private set; }
+        public bool ThrowAfterFirst { get; set; }
+
+        public Task<bool?> CheckTruncatedAsync(
+            AuditExportFilter filter,
+            CancellationToken cancellationToken = default)
+        {
+            var limit = filter.Limit ?? AuditExportLimits.MaxRows;
+            return Task.FromResult<bool?>(Records.Length > limit);
+        }
+
+        public IAsyncEnumerable<AuditEventRecord> ExportAsync(
+            AuditExportFilter filter,
+            CancellationToken cancellationToken = default)
+            => ExportAsync(filter, new AuditExportStatus(), cancellationToken);
 
         public async IAsyncEnumerable<AuditEventRecord> ExportAsync(
             AuditExportFilter filter,
+            AuditExportStatus status,
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             LastFilter = filter;
+            var limit = filter.Limit ?? AuditExportLimits.MaxRows;
+            var emitted = 0;
             foreach (var record in Records)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (emitted >= limit)
+                {
+                    status.Truncated = true;
+                    yield break;
+                }
+
                 yield return record;
+                emitted++;
+                if (ThrowAfterFirst && emitted == 1)
+                {
+                    throw new OperationCanceledException("client disconnected");
+                }
             }
 
             await Task.CompletedTask;
+        }
+    }
+
+    private sealed class StubAuditLog : IAuditLog
+    {
+        public List<AuditEvent> Events { get; } = [];
+
+        public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
+        {
+            lock (Events)
+            {
+                Events.Add(auditEvent);
+            }
+
+            return Task.FromResult<string?>(null);
         }
     }
 

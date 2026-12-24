@@ -108,8 +108,12 @@ public sealed class GeoServicesParityMatrixDriftTests
     public void EveryJudgment_UsesTheDeclaredStatusVocabulary()
     {
         var judgment = SharedJoin.Value.Judgment;
-        var offenders = judgment.ServiceList
+        judgment.ServiceList.Should().NotBeEmpty("GeoServices parity judgment must declare services");
+        var operations = judgment.ServiceList
             .SelectMany(service => service.OperationList.Select(operation => (service.Id, operation.Name, operation.Status)))
+            .ToArray();
+        operations.Should().NotBeEmpty("GeoServices parity judgment must declare operations");
+        var offenders = operations
             .Where(entry => !GeoServicesParityGenerator.ServedStatuses.Contains(entry.Status, StringComparer.Ordinal))
             .Select(entry => $"{entry.Id}/{entry.Name}: '{entry.Status}'")
             .ToArray();
@@ -123,8 +127,11 @@ public sealed class GeoServicesParityMatrixDriftTests
     [ArchitectureTest]
     public void EveryJudgment_BindsToAtLeastOneOperation()
     {
-        var offenders = SharedJoin.Value.Judgment.ServiceList
+        var operations = SharedJoin.Value.Judgment.ServiceList
             .SelectMany(service => service.OperationList.Select(operation => (service.Id, operation.Name, operation.PathList)))
+            .ToArray();
+        operations.Should().NotBeEmpty("GeoServices parity judgment must declare operations");
+        var offenders = operations
             .Where(entry => entry.PathList.Length == 0)
             .Select(entry => $"{entry.Id}/{entry.Name}")
             .ToArray();
@@ -154,10 +161,13 @@ public sealed class GeoServicesParityMatrixDriftTests
     {
         var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
 
-        var missing = SharedJoin.Value.Judgment.ServiceList
+        var evidencePaths = SharedJoin.Value.Judgment.ServiceList
             .SelectMany(service => service.EvidenceMap
                 .SelectMany(kind => kind.Value.Select(path => (service.Id, Kind: kind.Key, Path: path))))
             .Where(entry => !string.IsNullOrWhiteSpace(entry.Path))
+            .ToArray();
+        evidencePaths.Should().NotBeEmpty("GeoServices parity judgment must cite evidence paths");
+        var missing = evidencePaths
             .Where(entry => !File.Exists(ArchitectureTestHelpers.CombinePath(
                 root, entry.Path.Replace('/', Path.DirectorySeparatorChar))))
             .Select(entry => $"{entry.Id}/{entry.Kind}: {entry.Path}")

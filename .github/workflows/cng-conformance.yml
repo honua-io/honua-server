@@ -366,7 +366,7 @@ jobs:
             --generator-source-sha "${CNG_GENERATOR_SOURCE_SHA:-$harness_sha}" \
             --image-digest "$image_digest" \
             --candidate-cut-at "$candidate_cut_at" \
-            --fixture-revision "docker/cng/seed.sql@$harness_sha" \
+            --fixture-revision "docker/cng/seed.sql@$source_sha" \
             --evidence-uri "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --base-url "http://localhost:8094" \
             --nightly-dispatch-id "$HONUA_NIGHTLY_DISPATCH_ID" \

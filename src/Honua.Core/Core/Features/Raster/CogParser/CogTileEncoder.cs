@@ -19,6 +19,21 @@ public static class CogTileEncoder
            && ((metadata.BandCount == 1 && metadata.PhotometricInterpretation is 0 or 1)
                || (metadata.BandCount == 3 && metadata.PhotometricInterpretation == 2));
 
+    // 8-bit samples are display values already; deeper samples are stretched over their valid range.
+    private static bool DrawsSamplesUnchanged(CogMetadata metadata)
+        => metadata.BitsPerSample == 8;
+
+    // The grey a sample gets in a tile whose valid samples span the given range.
+    public static byte ToDisplayGrey(CogMetadata metadata, double sample, (double Low, double High) range)
+    {
+        var low = NormalizeSample((int)Math.Round(range.Low), metadata);
+        var high = NormalizeSample((int)Math.Round(range.High), metadata);
+        var display = DrawsSamplesUnchanged(metadata)
+            ? new DisplayRange(0, byte.MaxValue)
+            : new DisplayRange(Math.Min(low, high), Math.Max(low, high));
+        return display.ToByte(NormalizeSample((int)Math.Round(sample), metadata));
+    }
+
     public static byte[]? EncodePng(byte[] samples, CogMetadata metadata)
     {
         if (!CanEncodeDisplaySamples(metadata))
@@ -60,14 +75,46 @@ public static class CogTileEncoder
             return null;
         }
 
+        return WriteRgba(samples, metadata, noData.Value);
+    }
+
+    // A warped tile already knows which pixels are valid, so its mask replaces the nodata comparison.
+    public static byte[]? DecodeToRgba8888(ReadOnlySpan<byte> samples, CogMetadata metadata, ReadOnlySpan<byte> validityMask)
+    {
+        if (!CanEncodeDisplaySamples(metadata) || !HasValidSampleLength(samples.Length, metadata)
+            || validityMask.Length != metadata.TileWidth * metadata.TileHeight)
+        {
+            return null;
+        }
+
+        var stride = metadata.BandCount * (metadata.BitsPerSample / 8);
+        var rgba = new byte[checked(validityMask.Length * 4)];
+        var context = new RgbaDecodeContext
+        {
+            Metadata = metadata,
+            Range = ResolveDisplayRange(samples, metadata, validityMask),
+        };
+        for (var i = 0; i < validityMask.Length; i++)
+        {
+            if (validityMask[i] != 0)
+            {
+                WriteRgbaPixel(samples.Slice(i * stride, stride), rgba.AsSpan(i * 4, 4), context);
+            }
+        }
+
+        return rgba;
+    }
+
+    private static byte[] WriteRgba(ReadOnlySpan<byte> samples, CogMetadata metadata, int? noData)
+    {
         var pixelCount = checked(metadata.TileWidth * metadata.TileHeight);
         var rgba = new byte[checked(pixelCount * 4)];
         var stride = metadata.BandCount * (metadata.BitsPerSample / 8);
         var context = new RgbaDecodeContext
         {
             Metadata = metadata,
-            NoData = noData.Value,
-            Range = ResolveDisplayRange(samples, metadata, noData.Value),
+            NoData = noData,
+            Range = ResolveDisplayRange(samples, metadata, noData),
         };
         for (var i = 0; i < pixelCount; i++)
         {
@@ -82,31 +129,54 @@ public static class CogTileEncoder
     // Bands share one range so RGB keeps its colour balance. 8-bit samples pass through unchanged.
     private static DisplayRange ResolveDisplayRange(ReadOnlySpan<byte> samples, CogMetadata metadata, int? noData)
     {
+        if (DrawsSamplesUnchanged(metadata))
+        {
+            return new DisplayRange(0, byte.MaxValue);
+        }
+
+        var range = DisplayRange.Empty;
+        var stride = metadata.BandCount * 2;
+        for (var offset = 0; offset < samples.Length; offset += stride)
+        {
+            var pixel = samples.Slice(offset, stride);
+            if (!IsNoDataPixel(pixel, metadata, noData))
+            {
+                range = ExtendRange(range, pixel, metadata);
+            }
+        }
+
+        return range.OrZero();
+    }
+
+    private static DisplayRange ResolveDisplayRange(ReadOnlySpan<byte> samples, CogMetadata metadata, ReadOnlySpan<byte> validityMask)
+    {
         if (metadata.BitsPerSample == 8)
         {
             return new DisplayRange(0, byte.MaxValue);
         }
 
-        var minimum = int.MaxValue;
-        var maximum = int.MinValue;
+        var range = DisplayRange.Empty;
         var stride = metadata.BandCount * 2;
-        for (var offset = 0; offset < samples.Length; offset += stride)
+        for (var i = 0; i < validityMask.Length; i++)
         {
-            var pixel = samples.Slice(offset, stride);
-            if (IsNoDataPixel(pixel, metadata, noData))
+            if (validityMask[i] != 0)
             {
-                continue;
-            }
-
-            for (var band = 0; band < metadata.BandCount; band++)
-            {
-                var value = NormalizeSample(ReadUnsignedSample(pixel, band * 2, metadata), metadata);
-                minimum = Math.Min(minimum, value);
-                maximum = Math.Max(maximum, value);
+                range = ExtendRange(range, samples.Slice(i * stride, stride), metadata);
             }
         }
 
-        return minimum > maximum ? new DisplayRange(0, 0) : new DisplayRange(minimum, maximum);
+        return range.OrZero();
+    }
+
+    private static DisplayRange ExtendRange(DisplayRange range, ReadOnlySpan<byte> pixel, CogMetadata metadata)
+    {
+        for (var band = 0; band < metadata.BandCount; band++)
+        {
+            var value = NormalizeSample(ReadUnsignedSample(pixel, band * 2, metadata), metadata);
+            range = new DisplayRange(Math.Min(range.Minimum, value), Math.Max(range.Maximum, value));
+        }
+
+        return range;
     }
 
     private static bool IsNoDataPixel(ReadOnlySpan<byte> pixel, CogMetadata metadata, int? noData)
@@ -261,6 +331,10 @@ public static class CogTileEncoder
 
     private readonly record struct DisplayRange(int Minimum, int Maximum)
     {
+        public static DisplayRange Empty => new(int.MaxValue, int.MinValue);
+
+        public DisplayRange OrZero() => Minimum > Maximum ? new DisplayRange(0, 0) : this;
+
         public byte ToByte(int value)
         {
             if (Maximum <= Minimum)

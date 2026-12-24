@@ -15,6 +15,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 
@@ -55,12 +56,14 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                     queryParams.RelationshipId);
             }
 
+            var protocol = requiredProtocol ?? ServiceProtocols.FeatureServer;
             var resourceValidationResult = await FeatureServerResourceValidationHelpers.ValidateServiceLayerV2Async(
                 _resourceValidator,
                 serviceId,
                 layerId,
                 httpContext,
                 _logger,
+                protocol,
                 cancellationToken);
             if (!resourceValidationResult.IsValid)
             {
@@ -133,7 +136,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
 
             // Get related layer information
             if (!TryResolveRelatedResource(
-                    new(snapshot, service, relationship, httpContext),
+                    new(snapshot, service, relationship, httpContext) { Protocol = protocol },
                     out var relatedResource,
                     out var relatedPublication,
                     out var relatedLayerId))
@@ -188,6 +191,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 GlobalIdField = sourceGlobalIdField,
                 QueryParams = queryParams
             };
+            using var definitionFilterScope = LayerDefinitionFilterScope.Push(publication);
             var sources = await ResolveSourceFeaturesAsync(httpContext, lookup, cancellationToken).ConfigureAwait(false);
             var sourceStorageIds = sources.Select(static source => source.StorageId).OfType<long>().Distinct().ToArray();
             var outputSrid = await _queryServices.ResolveSridAsync(validatedParams.OutSr, null, cancellationToken);
@@ -205,7 +209,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
             SqlFragment? sqlFilter = null;
             if (!string.IsNullOrWhiteSpace(validatedParams.Where))
             {
-                var parseResult = _filterExpressionService.Parse(FilterLanguage.GeoServicesSql, validatedParams.Where);
+                var parseResult = GeoServicesWhereClause.Parse(_filterExpressionService, resolvedRelatedResource, validatedParams.Where);
                 if (!parseResult.IsSuccess)
                 {
                     return StandardErrorHelpers.CreateBadRequest(httpContext,
@@ -236,7 +240,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 relatedStorageLayerId.Value,
                 sqlFilter)
                 with
-            { OrderBy = relatedOrderBy };
+            { OrderBy = relatedOrderBy, RelatedPublication = resolvedRelatedPublication };
 
             // Execute related query (skip storage call when no visible source row matched)
             QueryResult<Feature> result = sourceStorageIds.Length == 0
@@ -419,13 +423,16 @@ internal sealed class FeatureServerRelatedRecordsHandler(
     }
 
     private static int ResolveRelationshipId(MetadataV2Relationship relationship)
-        => relationship.GeoServicesRelationshipId ?? FeatureServerEndpoints.StableStringHash(relationship.Id);
+        => FeatureServerEndpoints.EffectiveRelationshipId(relationship);
 
     private readonly record struct RelatedResourceLookup(
         MetadataV2GraphSnapshot Snapshot,
         MetadataV2Service Service,
         MetadataV2Relationship Relationship,
-        HttpContext Context);
+        HttpContext Context)
+    {
+        public required string Protocol { get; init; }
+    }
 
     private static bool TryResolveRelatedResource(
         RelatedResourceLookup request,
@@ -445,11 +452,15 @@ internal sealed class FeatureServerRelatedRecordsHandler(
 
         var relatedResourceId = resource.Metadata.Id;
         var relatedResource = resource;
+        // The layer that the relationship in the layer description names as relatedTableId.
         publication = snapshot.PublicationsForService(service.Metadata.Id)
-            .FirstOrDefault(pub =>
+            .Where(pub =>
                 string.Equals(pub.ResourceId, relatedResourceId, StringComparison.OrdinalIgnoreCase) &&
-                snapshot.IsRoutable(pub) &&
-                TenantScopeHelpers.IsPublicationVisible(httpContext, pub, relatedResource, service));
+                snapshot.IsRoutable(pub, request.Protocol) &&
+                TenantScopeHelpers.IsPublicationVisible(httpContext, pub, relatedResource, service))
+            .OrderByDescending(static pub => pub.IsPrimary)
+            .ThenBy(pub => pub.LayerIndex ?? snapshot.ResolveStorageLayerId(relatedResource) ?? -1)
+            .FirstOrDefault();
         if (publication is null)
         {
             return false;
@@ -506,6 +517,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
     // ObjectId is the id the layer publishes; StorageId is null when no visible row carries it.
     private readonly record struct SourceFeature(long ObjectId, long? StorageId);
 
+    [RequiresPublishedLayerScope]
     private async Task<SourceFeature[]> ResolveSourceFeaturesAsync(
         HttpContext httpContext,
         SourceGlobalIdLookup lookup,
@@ -531,6 +543,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
         return [.. sources.Concat(globalIdSources).DistinctBy(static source => source.ObjectId)];
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<SourceFeature[]> ResolveObjectIdSourcesAsync(
         IFeatureReader reader,
         SourceGlobalIdLookup lookup,
@@ -549,6 +562,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
                 storageIds.TryGetValue(objectId, out var storageId) ? storageId : null))];
     }
 
+    [RequiresPublishedLayerScope]
     private static async Task<IEnumerable<SourceFeature>> ResolveGlobalIdSourcesAsync(
         GlobalIdLookupContext lookupContext,
         string[] globalIds,

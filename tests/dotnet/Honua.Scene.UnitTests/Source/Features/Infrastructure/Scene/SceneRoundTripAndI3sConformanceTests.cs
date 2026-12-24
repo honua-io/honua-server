@@ -35,7 +35,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             OutputRoot = _outputRoot,
             GeneratorTag = "honua-roundtrip/1.0",
         });
-        _i3sProvider = new HostedI3sSceneResourceProvider(TimeProvider.System);
+        _i3sProvider = new HostedI3sSceneResourceProvider(TimeProvider.System, NullLogger<HostedI3sSceneResourceProvider>.Instance);
     }
 
     public void Dispose()
@@ -51,7 +51,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_CityGmlIngest_Serves3DTilesAndConformantI3sRootGeometry()
     {
         var executor = new CityGmlScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<CityGmlScenePublishExecutor>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<CityGmlScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
 
         var outcome = await executor.IngestAsync(
             new CityGmlSceneIngestRequest(CityGmlSceneFixtures.SingleBuildingGeographic(), SceneId: "rt-citygml"),
@@ -61,7 +61,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         SceneAssetResolver.TryResolve(scene, "tileset.json", out var tilesetAsset, out _).Should().BeTrue();
         tilesetAsset.File.Length.Should().BeGreaterThan(0);
 
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
         resources.Should().NotBeNull();
         AssertValidI3sRootGeometry(resources!);
     }
@@ -153,6 +153,8 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             new TestHostEnvironment(),
             _options,
             NullLogger<SceneTilesPublishExecutor>.Instance,
+            SceneJobTestSupport.CreateBudget(),
+            EmptyServices.Instance,
             _registration);
 
         var intent = PublishIntent.CreateDraft(
@@ -169,7 +171,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         var outcome = await executor.RunDirectAsync(intent, CancellationToken.None);
         var scene = ToSceneDataset(outcome.Result.SceneId, outcome.Result.AssetRoot);
 
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
         resources.Should().NotBeNull();
         AssertValidI3sRootGeometry(resources!);
         resources!.Extent.ZMax.Should().BeApproximately(45.0, 0.5);
@@ -179,7 +181,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_ObjAndGlbModelIngest_Serves3DTilesAndConformantI3sRootGeometry()
     {
         var executor = new ModelScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
 
         const string obj = "v -10 0 -10\nv 10 0 -10\nv 10 0 10\nv -10 0 10\nv 0 20 0\nf 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5\n";
         var placement = new ModelPlacement(-157.8581, 21.3069, 12.0, HeadingDegrees: 45.0);
@@ -189,7 +191,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
             CancellationToken.None);
 
         var scene = ToSceneDataset(outcome.SceneId, outcome.AssetRoot);
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
         resources.Should().NotBeNull();
         AssertValidI3sRootGeometry(resources!);
         resources!.Extent.XMin.Should().BeApproximately(-157.8581, 0.01);
@@ -202,7 +204,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_ReplacementLods_RootAliasUsesCoarsestMesh()
     {
         var executor = new ModelScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance);
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget());
         var outcome = await executor.IngestAsync(
             new ModelSceneIngestRequest(
                 "v 0 0 0\nv 15 0 0\nv 0 15 0\nf 1 2 3\n"u8.ToArray(),
@@ -222,7 +224,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         await File.WriteAllTextAsync(tilesetPath, tileset.ToJsonString());
 
         var scene = ToSceneDataset(outcome.SceneId, outcome.AssetRoot);
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
 
         resources.Should().NotBeNull();
         resources!.Nodes.Values.Count(node => node.Geometry is not null).Should().Be(2);
@@ -234,7 +236,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_PreTiledZipArchive_Serves3DTilesAndConformantI3sRootGeometry()
     {
         var modelExecutor = new ModelScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance);
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget());
         const string obj = "v 0 0 0\nv 15 0 0\nv 0 15 0\nf 1 2 3\n";
         var staged = await modelExecutor.IngestAsync(
             new ModelSceneIngestRequest(Encoding.UTF8.GetBytes(obj), "seed.obj", new ModelPlacement(-122.4194, 37.7749, 5.0), SceneId: "rt-archive-seed"),
@@ -258,13 +260,13 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         }
 
         var importer = new SceneTilesetArchiveImporter(
-            new TestHostEnvironment(), _options, NullLogger<SceneTilesetArchiveImporter>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<SceneTilesetArchiveImporter>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
         var imported = await importer.ImportAsync(
             new SceneTilesetArchiveImportRequest(archiveBytes, SceneId: "rt-archive"),
             CancellationToken.None);
 
         var scene = ToSceneDataset(imported.SceneId, imported.AssetRoot);
-        var resources = await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None);
+        var resources = (await _i3sProvider.GetResourcesAsync(scene, CancellationToken.None)).Resources;
         resources.Should().NotBeNull();
         AssertValidI3sRootGeometry(resources!);
     }
@@ -273,7 +275,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task RoundTrip_LasPointCloudIngest_ServesValid3DTilesAndPntsAsset()
     {
         var executor = new PointCloudScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<PointCloudScenePublishExecutor>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<PointCloudScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
 
         var las = PointCloudSceneFixtures.ColoredGridGeographic();
         var outcome = await executor.IngestAsync(
@@ -296,7 +298,7 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
     public async Task AssetLifecycleProjector_ProjectsRegisteredSceneAndJobMetadata()
     {
         var executor = new ModelScenePublishExecutor(
-            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, _registration);
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
         const string obj = "v 0 0 0\nv 5 0 0\nv 0 5 0\nf 1 2 3\n";
         await executor.IngestAsync(
             new ModelSceneIngestRequest(Encoding.UTF8.GetBytes(obj), "asset.obj", new ModelPlacement(-157.85, 21.30), SceneId: "lifecycle-scene"),
@@ -326,6 +328,98 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
         view.ByteSize.Should().BeGreaterThan(0);
         view.FileCount.Should().Be(2);
         view.Warnings.Should().Contain("model normalized from obj");
+    }
+
+    [UnitTest]
+    public async Task HostedI3sProvider_ArchiveWithNormalizedContentUri_ServesResources()
+    {
+        var executor = new ModelScenePublishExecutor(
+            new TestHostEnvironment(), _options, NullLogger<ModelScenePublishExecutor>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
+        const string obj = "v 0 0 0\nv 5 0 0\nv 0 5 0\nf 1 2 3\n";
+        var staged = await executor.IngestAsync(
+            new ModelSceneIngestRequest(Encoding.UTF8.GetBytes(obj), "asset.obj", new ModelPlacement(-157.85, 21.30), SceneId: "uri-src"),
+            CancellationToken.None);
+
+        var glbFileName = Path.GetFileName(Directory.EnumerateFiles(staged.AssetRoot, "*.glb").Single());
+        var archiveBytes = await BuildArchiveWithContentUriAsync(
+            staged.AssetRoot,
+            glbFileName,
+            $"./nested/../{glbFileName}?v=1#part");
+
+        var importer = new SceneTilesetArchiveImporter(
+            new TestHostEnvironment(), _options, NullLogger<SceneTilesetArchiveImporter>.Instance, SceneJobTestSupport.CreateBudget(), _registration);
+        var imported = await importer.ImportAsync(
+            new SceneTilesetArchiveImportRequest(archiveBytes, SceneId: "uri-archive"),
+            CancellationToken.None);
+
+        var resources = (await _i3sProvider.GetResourcesAsync(ToSceneDataset(imported.SceneId, imported.AssetRoot), CancellationToken.None)).Resources;
+        resources.Should().NotBeNull("valid relative content URIs with query, fragment, dot, or parent segments accepted by import must resolve for I3S");
+        AssertValidI3sRootGeometry(resources!);
+    }
+
+    private static async Task<byte[]> BuildArchiveWithContentUriAsync(string assetRoot, string glbFileName, string contentUri)
+    {
+        var tilesetNode = JsonNode.Parse(await File.ReadAllTextAsync(Path.Join(assetRoot, "tileset.json")))!;
+        var content = (tilesetNode["root"]?["content"] ?? tilesetNode["root"]?["children"]?[0]?["content"])!.AsObject();
+        content["uri"] = contentUri;
+
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            await using (var tilesetStream = zip.CreateEntry("tileset.json").Open())
+            {
+                await tilesetStream.WriteAsync(Encoding.UTF8.GetBytes(tilesetNode.ToJsonString()));
+            }
+
+            await using var glbStream = zip.CreateEntry(glbFileName).Open();
+            await glbStream.WriteAsync(await File.ReadAllBytesAsync(Path.Join(assetRoot, glbFileName)));
+        }
+
+        return ms.ToArray();
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData("../../outside.glb")]
+    [InlineData("%2e%2e/outside.glb")]
+    [InlineData("a%252eb.glb")]
+    [InlineData("?v=1")]
+    [InlineData("#frag")]
+    [Trait("Category", "Unit")]
+    public async Task HostedI3sProvider_UnsafeContentUri_ReturnsNull(string contentUri)
+    {
+        var sceneDir = Path.Join(_outputRoot, $"unsafe-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(sceneDir);
+        var tilesetJson = $$"""
+            {
+              "asset": { "version": "1.1" },
+              "geometricError": 10,
+              "root": {
+                "boundingVolume": { "region": [-2.75, 0.37, -2.74, 0.38, 0, 10] },
+                "geometricError": 0,
+                "content": { "uri": "{{contentUri}}" }
+              }
+            }
+            """;
+        await File.WriteAllTextAsync(Path.Join(sceneDir, "tileset.json"), tilesetJson);
+
+        var resources = (await _i3sProvider.GetResourcesAsync(ToSceneDataset("unsafe", sceneDir), CancellationToken.None)).Resources;
+        resources.Should().BeNull();
+    }
+
+    [UnitTest]
+    public async Task PointTileContent_IsReportedAsTheReasonI3sHasNoResources()
+    {
+        var sceneDir = Path.Join(_outputRoot, "points");
+        Directory.CreateDirectory(sceneDir);
+        await File.WriteAllBytesAsync(Path.Join(sceneDir, "0.pnts"), "pnts\u0001"u8.ToArray());
+        await File.WriteAllTextAsync(Path.Join(sceneDir, "tileset.json"),
+            """{"asset":{"version":"1.0"},"geometricError":0,"root":{"geometricError":0,"refine":"ADD","content":{"uri":"0.pnts"}}}""");
+
+        var availability = await _i3sProvider.GetResourcesAsync(ToSceneDataset("points", sceneDir), CancellationToken.None);
+
+        availability.Resources.Should().BeNull();
+        availability.UnavailableReason.Should().Contain("point or line geometry");
     }
 
     private static SceneDataset ToSceneDataset(string sceneId, string assetRoot) => new()

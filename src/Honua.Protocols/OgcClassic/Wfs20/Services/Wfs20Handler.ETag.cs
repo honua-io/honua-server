@@ -33,7 +33,7 @@ internal sealed partial class Wfs20Handler
         var features = new List<GeoJsonFeature>();
         var reader = ReaderFor(plan);
 
-        if (reader is IGeoJsonFeatureStore geoJsonFeatureStore)
+        if (reader is IGeoJsonFeatureStore geoJsonFeatureStore && !NeedsStoredRowForETag(plan.Descriptor.Resource, plan.RequestedQuery))
         {
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(plan.Descriptor.Publication);
             var result = await geoJsonFeatureStore.QueryGeoJsonAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
@@ -65,6 +65,7 @@ internal sealed partial class Wfs20Handler
         return new JsonPlanBatch(features, singleFeature);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<PagedGetFeatureResult> BuildPagedCsvResultAsync(
         PagedGetFeatureInput input,
         CancellationToken cancellationToken)
@@ -74,7 +75,6 @@ internal sealed partial class Wfs20Handler
             throw new InvalidOperationException("Paged feature queries are not supported by the configured feature store.");
         }
 
-        using var definitionFilterScope = LayerDefinitionFilterScope.Push(input.Descriptor.Publication);
         var result = await pagedFeatureReader.QueryPageAsync(input.Descriptor.StorageLayerId, input.Query, cancellationToken);
         var attributeFields = GetProjectedAttributeFields(input.Descriptor.Resource, input.RequestedOutFields ?? input.Query.OutFields).ToArray();
         var includeGeometry = HasGeometry(input.Descriptor.Resource);
@@ -98,16 +98,14 @@ internal sealed partial class Wfs20Handler
 
     private readonly record struct PagedETagTarget(
         MetadataV2Object Resource,
-        FeatureQuery Query,
-        string? ResourceId);
+        FeatureQuery Query);
 
     private static void TryApplyPagedSingleFeatureETag(
         HttpContext context,
         PagedETagTarget target,
         PagedGetFeatureResult pagedResult)
     {
-        if (string.IsNullOrWhiteSpace(target.ResourceId) ||
-            pagedResult.ReturnedCount != 1 ||
+        if (pagedResult.ReturnedCount != 1 ||
             pagedResult.SingleFeature is not { } pagedSingle)
         {
             return;
@@ -120,19 +118,7 @@ internal sealed partial class Wfs20Handler
         HttpContext context,
         SingleFeatureETagSource source)
     {
-        var query = source.Query;
-        if (!query.ObjectIds.HasValue || query.ObjectIds.Value.Length != 1)
-        {
-            return;
-        }
-
-        if (query.ExcludeAttributes || query.OutFields is { IsDefaultOrEmpty: false })
-        {
-            return;
-        }
-
-        var storageSrid = source.Resource.ReadSrid() ?? query.SpatialReferenceSrid;
-        if (query.OutputSrid.HasValue && storageSrid.HasValue && query.OutputSrid != storageSrid)
+        if (!NeedsStoredRowForETag(source.Resource, source.Query))
         {
             return;
         }
@@ -140,6 +126,22 @@ internal sealed partial class Wfs20Handler
         // Hash the exact storage-SRID snapshot serialized in this response; never re-read.
         context.Response.Headers.ETag = FeatureVersionToken.Compute(
             source.Snapshot,
-            source.Resource.HiddenSchemaFieldNames());
+            source.Resource);
+    }
+
+    // The version token hashes the stored geometry bytes, which GML and GeoJSON encoded by the database
+    // do not carry, so a request for one whole feature in the storage CRS reads the row itself.
+    private static bool NeedsStoredRowForETag(MetadataV2Object resource, FeatureQuery query)
+    {
+        if (query.ObjectIds is not { Length: 1 }
+            || query.OutFields is { IsDefaultOrEmpty: false }
+            || query.ExcludeAttributes
+            || query.ExcludeGeometry)
+        {
+            return false;
+        }
+
+        var storageSrid = resource.ReadSrid() ?? query.SpatialReferenceSrid;
+        return !query.OutputSrid.HasValue || !storageSrid.HasValue || query.OutputSrid == storageSrid;
     }
 }

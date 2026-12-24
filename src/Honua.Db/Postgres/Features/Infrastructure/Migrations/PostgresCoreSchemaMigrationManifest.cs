@@ -3,7 +3,7 @@
 
 namespace Honua.Db.Postgres.Features.Infrastructure.Migrations;
 
-internal sealed class PostgresCoreSchemaMigrationManifest
+internal sealed record PostgresCoreSchemaMigrationManifest
 {
     public PostgresCoreSchemaMigrationManifest(
         string applicationMigrationAssemblyName,
@@ -48,6 +48,8 @@ internal sealed class PostgresCoreSchemaMigrationManifest
     public PostgresAttachmentMigrationContract? Attachments { get; init; }
 
     public IReadOnlyList<HonuaResidentTableBinding> ResidentTables { get; init; } = [];
+
+    public PostgresSchemaUpgradeFloor? UpgradeFloor { get; init; }
 
     public IReadOnlySet<string>? KnownMigrationNames { get; init; }
 

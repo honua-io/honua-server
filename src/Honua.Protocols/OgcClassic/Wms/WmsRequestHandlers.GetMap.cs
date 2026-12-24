@@ -194,7 +194,7 @@ internal static partial class WmsRequestHandlers
         // The lookup releases its connection before we queue for canvas memory.
         if (renderScope.HasHeavyWorkLease && !bboxOutsideCrsBounds && renderLayers.Length == 1 &&
             rasterLayerCount == 0 && OgcClassicRasterSupport.ResourceHasGeometry(renderLayers[0].Resource) &&
-            requestSrid == ResolveServiceSrid(service, renderLayers[0].Resource))
+            requestSrid == service.ResolveSrid(renderLayers[0].Resource))
         {
             started = trace.Start();
             singleStyle = await PrepareRasterStyleAsync(
@@ -286,10 +286,10 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
-            // Per-layer source SRID — see ResolveServiceSrid for the resolution order.
+            // Per-layer source SRID — see MetadataV2SpatialExtensions.ResolveSrid for the resolution order.
             // The feature store stores geometries in this CRS, so the request bbox is
             // reprojected into it before the SpatialFilter is issued.
-            var serviceSrid = ResolveServiceSrid(service, layer.Resource);
+            var serviceSrid = service.ResolveSrid(layer.Resource);
             var queryExtent = requestedExtent;
             if (requestSrid != serviceSrid)
             {
@@ -337,7 +337,6 @@ internal static partial class WmsRequestHandlers
                 stableOrderField?.Name,
                 stableOrderField?.Type);
 
-            using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             started = trace.Start();
             var layerReader = prepared is null
                 ? await ResolveLayerReaderAsync(context, layer, featureReader, cancellationToken).ConfigureAwait(false)
@@ -351,6 +350,7 @@ internal static partial class WmsRequestHandlers
                     Trace = trace,
                     RenderLease = renderScope.RenderLease,
                     LayerId = layer.StorageLayerId,
+                    Publication = layer.Publication,
                     GeometryType = geometryType,
                     StylePlan = stylePlan,
                     Query = featureQuery,
