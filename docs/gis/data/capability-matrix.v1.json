@@ -18,7 +18,7 @@
     "docs/gis/data/compatibility-matrix.v1.json"
   ],
   "evidenceFreshness": {
-    "anchor": "2026-12-22T15:04:18Z",
+    "anchor": "2026-12-23T14:52:40Z",
     "maxAgeDays": 14,
     "basis": "asOf of docs/gis/data/compatibility-matrix.v1.json: the newest client-lane run it was built from, so the drift gate stays byte-stable."
   },
@@ -29,10 +29,10 @@
       "category": "ControlPlane",
       "edition": "Community",
       "status": null,
-      "entryCount": 438,
-      "provingTestCount": 2375,
+      "entryCount": 439,
+      "provingTestCount": 2405,
       "maturity": {
-        "implemented": 436,
+        "implemented": 437,
         "experimental": 2
       },
       "noSurface": null,
@@ -121,7 +121,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 4,
-      "provingTestCount": 195,
+      "provingTestCount": 199,
       "maturity": {
         "implemented": 4
       },
@@ -259,7 +259,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 1,
-      "provingTestCount": 13,
+      "provingTestCount": 14,
       "maturity": {
         "implemented": 1
       },
@@ -277,7 +277,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 1,
-      "provingTestCount": 17,
+      "provingTestCount": 18,
       "maturity": {
         "implemented": 1
       },
@@ -313,7 +313,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 1,
-      "provingTestCount": 11,
+      "provingTestCount": 12,
       "maturity": {
         "implemented": 1
       },
@@ -331,7 +331,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 4,
-      "provingTestCount": 39,
+      "provingTestCount": 41,
       "maturity": {
         "implemented": 4
       },
@@ -403,7 +403,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 1,
-      "provingTestCount": 12,
+      "provingTestCount": 13,
       "maturity": {
         "implemented": 1
       },
@@ -801,7 +801,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 6,
-      "provingTestCount": 258,
+      "provingTestCount": 261,
       "maturity": {
         "implemented": 6
       },
@@ -821,7 +821,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 7,
-      "provingTestCount": 39,
+      "provingTestCount": 40,
       "maturity": {
         "implemented": 7
       },
@@ -859,7 +859,7 @@
       "edition": "Pro",
       "status": "preview",
       "entryCount": 20,
-      "provingTestCount": 261,
+      "provingTestCount": 270,
       "maturity": {
         "preview": 20
       },
@@ -961,7 +961,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 12,
-      "provingTestCount": 71,
+      "provingTestCount": 72,
       "maturity": {
         "implemented": 12
       },
@@ -1043,7 +1043,7 @@
       "edition": "Enterprise",
       "status": "experimental",
       "entryCount": 13,
-      "provingTestCount": 37,
+      "provingTestCount": 39,
       "maturity": {
         "experimental": 13
       },
@@ -1061,7 +1061,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 9,
-      "provingTestCount": 51,
+      "provingTestCount": 52,
       "maturity": {
         "implemented": 9
       },
@@ -1181,7 +1181,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 90,
-      "provingTestCount": 451,
+      "provingTestCount": 454,
       "maturity": {
         "implemented": 90
       },
@@ -1279,7 +1279,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 22,
-      "provingTestCount": 107,
+      "provingTestCount": 112,
       "maturity": {
         "implemented": 22
       },
@@ -1359,7 +1359,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 13,
-      "provingTestCount": 30,
+      "provingTestCount": 32,
       "maturity": {
         "implemented": 13
       },
@@ -1377,7 +1377,7 @@
       "edition": "Community",
       "status": "preview",
       "entryCount": 21,
-      "provingTestCount": 264,
+      "provingTestCount": 266,
       "maturity": {
         "preview": 21
       },
@@ -1527,7 +1527,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 14,
-      "provingTestCount": 39,
+      "provingTestCount": 44,
       "maturity": {
         "implemented": 14
       },
@@ -1585,7 +1585,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 34,
-      "provingTestCount": 147,
+      "provingTestCount": 148,
       "maturity": {
         "implemented": 34
       },
@@ -1714,7 +1714,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:55:47.248Z"
+            "runDate": "2026-12-23T14:49:46.034Z"
           }
         }
       ],
@@ -1727,7 +1727,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 50,
-      "provingTestCount": 820,
+      "provingTestCount": 846,
       "maturity": {
         "implemented": 50
       },
@@ -1759,7 +1759,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:59:51.810406+00:00"
+            "runDate": "2026-12-23T14:51:17.826833+00:00"
           }
         },
         {
@@ -1768,7 +1768,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:58:23.284796+00:00"
+            "runDate": "2026-12-23T14:50:22.885965+00:00"
           }
         },
         {
@@ -1814,7 +1814,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:59:52.110771+00:00"
+            "runDate": "2026-12-23T14:51:18.229915+00:00"
           }
         }
       ],
@@ -1848,7 +1848,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:59:52.146899+00:00"
+            "runDate": "2026-12-23T14:51:18.276950+00:00"
           }
         }
       ],
@@ -1861,7 +1861,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 143,
-      "provingTestCount": 501,
+      "provingTestCount": 502,
       "maturity": {
         "implemented": 139,
         "preview": 4
@@ -1885,7 +1885,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:59:52.251774+00:00"
+            "runDate": "2026-12-23T14:51:18.377020+00:00"
           }
         }
       ],
@@ -1898,7 +1898,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 47,
-      "provingTestCount": 596,
+      "provingTestCount": 602,
       "maturity": {
         "implemented": 45,
         "preview": 2
@@ -1922,7 +1922,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:57:39.997Z"
+            "runDate": "2026-12-23T14:51:35.242Z"
           }
         },
         {
@@ -1931,7 +1931,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:59:51.904767+00:00"
+            "runDate": "2026-12-23T14:51:17.947868+00:00"
           }
         },
         {
@@ -1940,7 +1940,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:58:23.284796+00:00"
+            "runDate": "2026-12-23T14:50:22.885965+00:00"
           }
         },
         {
@@ -1965,7 +1965,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 21,
-      "provingTestCount": 146,
+      "provingTestCount": 147,
       "maturity": {
         "implemented": 21
       },
@@ -1986,7 +1986,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:59:52.253841+00:00"
+            "runDate": "2026-12-23T14:51:18.380336+00:00"
           }
         }
       ],
@@ -1999,7 +1999,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 9,
-      "provingTestCount": 64,
+      "provingTestCount": 65,
       "maturity": {
         "implemented": 9
       },
@@ -2022,7 +2022,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:59:52.384701+00:00"
+            "runDate": "2026-12-23T14:51:18.559558+00:00"
           }
         }
       ],
@@ -2074,7 +2074,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:59:52.477286+00:00"
+            "runDate": "2026-12-23T14:51:18.694181+00:00"
           }
         }
       ],
@@ -2087,7 +2087,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 30,
-      "provingTestCount": 321,
+      "provingTestCount": 327,
       "maturity": {
         "implemented": 30
       },
@@ -2100,9 +2100,9 @@
           "clientLane": "cli",
           "protocol": "odata",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-21T18:12:58Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -2178,7 +2178,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 20,
-      "provingTestCount": 533,
+      "provingTestCount": 549,
       "maturity": {
         "implemented": 20
       },
@@ -2201,7 +2201,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:57:36.587Z"
+            "runDate": "2026-12-23T14:51:31.260Z"
           }
         },
         {
@@ -2210,7 +2210,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": -1,
-            "runDate": "2026-12-22T15:04:18.922185+00:00"
+            "runDate": "2026-12-23T14:52:40.646686+00:00"
           }
         },
         {
@@ -2219,7 +2219,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:58:23.284796+00:00"
+            "runDate": "2026-12-23T14:50:22.885965+00:00"
           }
         },
         {
@@ -2245,7 +2245,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 12,
-      "provingTestCount": 162,
+      "provingTestCount": 168,
       "maturity": {
         "implemented": 12
       },
@@ -2260,7 +2260,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:57:36.396Z"
+            "runDate": "2026-12-23T14:51:31.000Z"
           }
         },
         {
@@ -2269,7 +2269,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:55:47.248Z"
+            "runDate": "2026-12-23T14:49:46.034Z"
           }
         }
       ],
@@ -2297,7 +2297,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:57:04.430229+00:00"
+            "runDate": "2026-12-23T14:49:13.491855+00:00"
           }
         }
       ],
@@ -2310,7 +2310,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 13,
-      "provingTestCount": 97,
+      "provingTestCount": 99,
       "maturity": {
         "implemented": 13
       },
@@ -2333,7 +2333,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:55:47.248Z"
+            "runDate": "2026-12-23T14:49:46.034Z"
           }
         }
       ],
@@ -2372,7 +2372,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 11,
-      "provingTestCount": 206,
+      "provingTestCount": 209,
       "maturity": {
         "implemented": 11
       },
@@ -2387,7 +2387,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:59:33.964297+00:00"
+            "runDate": "2026-12-23T14:49:16.458522+00:00"
           }
         }
       ],
@@ -2415,7 +2415,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:55:47.248Z"
+            "runDate": "2026-12-23T14:49:46.034Z"
           }
         }
       ],
@@ -2428,7 +2428,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 12,
-      "provingTestCount": 166,
+      "provingTestCount": 174,
       "maturity": {
         "implemented": 12
       },
@@ -2443,7 +2443,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:57:46.319Z"
+            "runDate": "2026-12-23T14:51:43.130Z"
           }
         }
       ],
@@ -2479,7 +2479,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:58:23.284796+00:00"
+            "runDate": "2026-12-23T14:50:22.885965+00:00"
           }
         }
       ],
@@ -2494,7 +2494,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 274,
+      "provingTestCount": 285,
       "maturity": {
         "implemented": 2
       },
@@ -2531,7 +2531,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:57:37.120Z"
+            "runDate": "2026-12-23T14:51:31.971Z"
           }
         },
         {
@@ -2540,7 +2540,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": -1,
-            "runDate": "2026-12-22T15:04:18.922579+00:00"
+            "runDate": "2026-12-23T14:52:40.647012+00:00"
           }
         },
         {
@@ -2549,7 +2549,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:58:23.284796+00:00"
+            "runDate": "2026-12-23T14:50:22.885965+00:00"
           }
         }
       ],
@@ -2588,7 +2588,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:57:35.883Z"
+            "runDate": "2026-12-23T14:51:30.313Z"
           }
         },
         {
@@ -2597,7 +2597,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:55:47.248Z"
+            "runDate": "2026-12-23T14:49:46.034Z"
           }
         },
         {
@@ -2606,7 +2606,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": -1,
-            "runDate": "2026-12-22T15:04:18.923520+00:00"
+            "runDate": "2026-12-23T14:52:40.647915+00:00"
           }
         }
       ],
@@ -2624,7 +2624,7 @@
       "edition": "Community",
       "status": "preview",
       "entryCount": 2,
-      "provingTestCount": 26,
+      "provingTestCount": 27,
       "maturity": {
         "preview": 2
       },
@@ -2647,7 +2647,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:57:34.754Z"
+            "runDate": "2026-12-23T14:51:28.956Z"
           }
         },
         {
@@ -2656,7 +2656,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": 0,
-            "runDate": "2026-12-22T14:55:47.248Z"
+            "runDate": "2026-12-23T14:49:46.034Z"
           }
         },
         {
@@ -2665,7 +2665,7 @@
           "freshness": {
             "state": "fresh",
             "ageDays": -1,
-            "runDate": "2026-12-22T15:04:18.923659+00:00"
+            "runDate": "2026-12-23T14:52:40.648017+00:00"
           }
         }
       ],
@@ -2790,7 +2790,7 @@
       "edition": "Pro",
       "status": null,
       "entryCount": 2,
-      "provingTestCount": 28,
+      "provingTestCount": 29,
       "maturity": {
         "implemented": 2
       },
