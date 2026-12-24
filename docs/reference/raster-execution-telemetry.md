@@ -49,6 +49,9 @@ these series count them too.
 bytes, zones and expected scratch. When the request declares no grid, the opened input
 supplies the value and `usesMeasuredInput` is `true`.
 
+`sourceCount` counts the declared sources, or the inputs the worker opened when none are declared.
+It is `0` when the worker saw neither.
+
 `actual` holds what was measured: cells and bytes, artifact-store requests, failures and
 seconds, peak memory and scratch, and the seconds of each phase.
 
@@ -85,4 +88,5 @@ reason code and no failure class.
   user or tenant names, dataset or layer names, process parameters, or error text.
 - Error text is read only to choose a reason code. It is then dropped from telemetry.
 - The worker exports no logs, because its logs can contain tool arguments and object keys.
-- A trace link carries the trace id of the submitting request and nothing else about it.
+- A trace link carries the trace context of the submitting request (trace id, span id and trace
+  state) and nothing else about it.
