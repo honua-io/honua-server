@@ -1,14 +1,19 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.VersionManagementServer;
@@ -17,26 +22,48 @@ public static partial class VersionManagementServerEndpoints
 {
     private readonly record struct RowsParseInput(Guid VersionId, IReadOnlyDictionary<string, StringValues> Values);
 
-    private readonly record struct PostTarget(string ServiceId, Guid VersionId, VersionPostRowsRequest? Rows);
+    private sealed record NamedPostRows(VersionPostRowsRequest Request, VmsLayerMap Layers);
 
-    private static Task<VersionJob> StartPostJobAsync(
+    private readonly record struct PostTarget(string ServiceId, Guid VersionId, NamedPostRows? Rows);
+
+    private static async Task<VersionJob> StartPostJobAsync(
         IVersionJobRunner jobRunner,
         PostTarget target,
-        CancellationToken cancellationToken)
-        => target.Rows is { } rows
-            ? jobRunner.StartPostRowsAsync(target.ServiceId, rows, cancellationToken)
-            : jobRunner.StartPostAsync(target.ServiceId, target.VersionId, cancellationToken);
+        ContextToken call)
+    {
+        if (target.Rows is not { } rows)
+        {
+            return await jobRunner.StartPostAsync(target.ServiceId, target.VersionId, call.CancellationToken).ConfigureAwait(false);
+        }
 
-    private static Task<VersionPostResult> PostVersionAsync(
+        // The job runs after the request has ended, so it takes the caller's identity and layers along.
+        using var submitter = JobSecurityScope.Begin(CaptureSubmitter(call.Context));
+        using var layerScope = LayerDefinitionFilterScope.PushEach(rows.Layers.Publications);
+        return await jobRunner.StartPostRowsAsync(target.ServiceId, rows.Request, call.CancellationToken).ConfigureAwait(false);
+    }
+
+    private static JobSecurityContext CaptureSubmitter(HttpContext context)
+        => JobSecurityContextCapture.Capture(
+            context.User,
+            context.RequestServices.GetService<IOptions<RbacOptions>>()?.Value ?? new RbacOptions(),
+            context.RequestServices.GetService<ITenantContext>());
+
+    private static async Task<VersionPostResult> PostVersionAsync(
         IVersionManager versionManager,
         PostTarget target,
         CancellationToken cancellationToken)
-        => target.Rows is { } rows
-            ? versionManager.PostRowsAsync(rows, cancellationToken)
-            : versionManager.PostAsync(target.VersionId, cancellationToken);
+    {
+        if (target.Rows is not { } rows)
+        {
+            return await versionManager.PostAsync(target.VersionId, cancellationToken).ConfigureAwait(false);
+        }
+
+        using var layerScope = LayerDefinitionFilterScope.PushEach(rows.Layers.Publications);
+        return await versionManager.PostRowsAsync(rows.Request, cancellationToken).ConfigureAwait(false);
+    }
 
     // A null request with no error means that the caller did not name rows, so the whole version is posted.
-    private static async Task<(VersionPostRowsRequest? Request, IResult? Error)> ParsePostRowsAsync(
+    private static async Task<(NamedPostRows? Rows, IResult? Error)> ParsePostRowsAsync(
         MetadataV2Service service,
         RowsParseInput input,
         ContextToken call)
@@ -59,13 +86,20 @@ public static partial class VersionManagementServerEndpoints
             return (null, StandardErrorHelpers.CreateForbidden(call.Context, AccessPolicyHelpers.AccessForbiddenMessage));
         }
 
+        var postedThrough = rows!.Select(static row => row.LayerId).Distinct().ToArray();
+        if (MixViewsOfOneDataset(postedThrough.Select(publicId => layerMap.ByPublicId[publicId])))
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(
+                call.Context, "Layers with different filters over one dataset cannot be posted together. Send one request for each layer."));
+        }
+
         var request = new VersionPostRowsRequest
         {
             VersionId = input.VersionId,
             Rows = [.. rows!.Select(row => row with { LayerId = layerMap.ByPublicId[row.LayerId].StorageLayerId })],
             PublicObjectIdFieldsByLayer = ReadPublicObjectIdFields(rows!.Select(row => layerMap.ByPublicId[row.LayerId])),
         };
-        return (request, null);
+        return (new NamedPostRows(request, layerMap.ThroughLayers(postedThrough)), null);
     }
 
     private static Dictionary<int, string> ReadPublicObjectIdFields(IEnumerable<VmsLayerEntry> layers)

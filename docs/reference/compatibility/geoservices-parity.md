@@ -604,7 +604,9 @@ manager whose mutations return **501** rather than fabricating success.
 
 `post` and `restoreRows` take `rows` as `[{layerId, objectIds}]`; `[{layerId, objectId}]` is accepted
 too. A `post` with `rows` posts the named rows only and leaves the rest of the version pending. Without
-`rows` it posts the whole version. A pending conflict on any row of the version blocks both.
+`rows` it posts the whole version. A pending conflict on any row of the version blocks both. A `post`
+with `rows` is refused as a whole with a 403 when the caller may not see one of the named rows, before or
+after the edit, through the layer that the request names.
 
 ## Catalog / REST Info
 

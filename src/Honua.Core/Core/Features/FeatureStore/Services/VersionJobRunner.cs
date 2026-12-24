@@ -113,6 +113,7 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
             async (manager, job, token) => CompletePost(job, await manager.PostAsync(versionId, token).ConfigureAwait(false)),
             cancellationToken);
 
+    [RequiresPublishedLayerScope]
     public Task<VersionJob> StartPostRowsAsync(
         string service,
         VersionPostRowsRequest request,

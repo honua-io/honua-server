@@ -973,7 +973,7 @@ public static partial class VersionManagementServerEndpoints
         // Async fast path: start a durable, pollable post job under the version lock.
         if (ParseAsyncRequested(values!))
         {
-            var job = await StartPostJobAsync(jobRunner, new PostTarget(serviceId, versionId, partialPost), cancellationToken).ConfigureAwait(false);
+            var job = await StartPostJobAsync(jobRunner, new PostTarget(serviceId, versionId, partialPost), new ContextToken(context, cancellationToken)).ConfigureAwait(false);
             return AcceptedJob(context, serviceId, versionGuid, job);
         }
 
@@ -995,6 +995,10 @@ public static partial class VersionManagementServerEndpoints
         catch (AgentFeatureWriteApprovalRequiredException ex)
         {
             return StandardErrorHelpers.CreateForbidden(context, ex.Message);
+        }
+        catch (ResourceAccessDeniedException)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
         }
         catch (VersionLockedException ex)
         {

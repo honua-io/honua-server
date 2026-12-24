@@ -19,6 +19,7 @@ public interface IVersionJobRunner
         Guid versionId,
         CancellationToken cancellationToken = default);
 
+    [RequiresPublishedLayerScope]
     Task<VersionJob> StartPostRowsAsync(
         string service,
         VersionPostRowsRequest request,
