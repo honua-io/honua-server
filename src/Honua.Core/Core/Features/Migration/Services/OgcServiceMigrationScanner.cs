@@ -1794,7 +1794,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         {
             var separator = part.IndexOf('=', StringComparison.Ordinal);
             var key = separator < 0 ? Uri.UnescapeDataString(part) : Uri.UnescapeDataString(part[..separator]);
-            if (IsSensitiveCapabilitiesQueryParameter(key))
+            if (SourceCredentialParameters.IsCredential(key))
             {
                 continue;
             }
@@ -1806,28 +1806,6 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         return string.Join("&", pairs
             .OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .Select(static pair => $"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(pair.Value)}"));
-    }
-
-    private static bool IsSensitiveCapabilitiesQueryParameter(string key)
-    {
-        var normalized = key
-            .Replace("_", string.Empty, StringComparison.Ordinal)
-            .Replace("-", string.Empty, StringComparison.Ordinal)
-            .ToLowerInvariant();
-
-        return normalized.Contains("token", StringComparison.Ordinal) ||
-               normalized.Contains("secret", StringComparison.Ordinal) ||
-               normalized.Contains("credential", StringComparison.Ordinal) ||
-               normalized.Contains("signature", StringComparison.Ordinal) ||
-               normalized.Contains("apikey", StringComparison.Ordinal) ||
-               normalized.Contains("password", StringComparison.Ordinal) ||
-               normalized.Contains("passwd", StringComparison.Ordinal) ||
-               normalized.Equals("auth", StringComparison.Ordinal) ||
-               normalized.Equals("authorization", StringComparison.Ordinal) ||
-               normalized.Equals("key", StringComparison.Ordinal) ||
-               normalized.Equals("pwd", StringComparison.Ordinal) ||
-               normalized.Equals("session", StringComparison.Ordinal) ||
-               normalized.Equals("sig", StringComparison.Ordinal);
     }
 
     private static string? GetRootVersion(XDocument document)

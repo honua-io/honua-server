@@ -126,6 +126,53 @@ public sealed partial class OgcWfsImportServiceTests
         (await ReadCityRowsAsync(schema.Name, TableOf(first, "demo:roads"))).Should().ContainSingle().Which.Name.Should().Be("third");
     }
 
+    [Theory]
+    [InlineData("subscription-key=one", "subscription-key=two")]
+    [InlineData("x-api-key=one&pass=one", "x-api-key=two&pass=two")]
+    [InlineData("map=roads", "map=roads&acceptVersions=2.0.0&SessionId=two")]
+    public async Task ImportFeaturesAsync_CredentialOrProtocolParameterChanged_RefreshesTheSameTable(string firstQuery, string secondQuery)
+    {
+        await using var schema = await CreateTemporarySchemaAsync("wfs_credentials");
+        var inventory = WithFeatureTypes("demo:roads");
+        var overwrite = RequestInto(schema.Name) with { OverwriteExisting = true };
+
+        var first = await ImportAsync(inventory, NamedPoint("first"), overwrite with { ServiceUrl = $"{DefaultServiceUrl}?{firstQuery}" });
+        var second = await ImportAsync(inventory, NamedPoint("second"), overwrite with { ServiceUrl = $"{DefaultServiceUrl}?{secondQuery}" });
+
+        TableOf(second, "demo:roads").Should().Be(TableOf(first, "demo:roads"));
+        (await ReadCityRowsAsync(schema.Name, TableOf(first, "demo:roads"))).Should().ContainSingle().Which.Name.Should().Be("second");
+    }
+
+    [Theory]
+    [InlineData(DefaultServiceUrl)]
+    [InlineData("https://new.example/services/wfs")]
+    public async Task ImportFeaturesAsync_TypePrefixRenamed_ContinuesItsTable(string currentUrl)
+    {
+        await using var schema = await CreateTemporarySchemaAsync("wfs_renamed");
+        var overwrite = RequestInto(schema.Name) with { OverwriteExisting = true };
+        var first = await ImportAsync(WithFeatureTypes("old:roads"), NamedPoint("first"), overwrite);
+
+        var continued = await ImportAsync(WithFeatureTypes("new:roads"), NamedPoint("second"),
+            overwrite with { ServiceUrl = currentUrl, MovedFromServiceUrl = DefaultServiceUrl });
+
+        TableOf(continued, "new:roads").Should().Be(TableOf(first, "old:roads"));
+        (await ReadCityRowsAsync(schema.Name, TableOf(first, "old:roads"))).Should().ContainSingle().Which.Name.Should().Be("second");
+    }
+
+    [Fact]
+    public async Task ImportFeaturesAsync_EarlierTypeIsStillPublished_DoesNotTakeItsTable()
+    {
+        await using var schema = await CreateTemporarySchemaAsync("wfs_both");
+        var overwrite = RequestInto(schema.Name) with { OverwriteExisting = true };
+        var first = await ImportAsync(WithFeatureTypes("old:roads"), NamedPoint("first"), overwrite);
+
+        var second = await ImportAsync(WithFeatureTypes("old:roads", "new:roads"), NamedPoint("second"),
+            overwrite with { MovedFromServiceUrl = DefaultServiceUrl, FeatureTypeNames = ["new:roads"] });
+
+        TableOf(second, "new:roads").Should().NotBe(TableOf(first, "old:roads"));
+        (await ReadCityRowsAsync(schema.Name, TableOf(first, "old:roads"))).Should().ContainSingle().Which.Name.Should().Be("first");
+    }
+
     [Fact]
     public async Task ImportFeaturesAsync_MoveNamedAfterASeparateImport_ContinuesTheEarlierTable()
     {
