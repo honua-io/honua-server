@@ -68,11 +68,9 @@ def as_variant(scenario: dict[str, Any], variant: dict[str, Any]) -> dict[str, A
     return {**scenario, **{part: variant[part] for part in ("observations", "assertions") if part in variant}}
 
 
-def judged_for(scenario: dict[str, Any], entry: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+def judged_for(scenario: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
     """The scenario as it counts for these values: with what the first variant that applies replaces."""
-    pages_by_offset = values["transport"] in entry.get("pagesByOffset", [])
-    applicable = (variant for variant in scenario.get("variants", [])
-                  if applies(variant, values) and (pages_by_offset or "paging" not in variant))
+    applicable = (variant for variant in scenario.get("variants", []) if applies(variant, values))
     return as_variant(scenario, next(applicable, {}))
 
 
@@ -84,20 +82,20 @@ def cases_for(suite: Suite, sdk: str) -> Iterator[Case]:
             continue
         for transport in filter(supported.__contains__, scenario["appliesTo"]["transports"]):
             yield from (
-                Case(judged_for(scenario, suite.sdks[sdk], {**parameters, "transport": transport}), transport, parameters)
+                Case(judged_for(scenario, {**parameters, "transport": transport}), transport, parameters)
                 for parameters in parameter_combinations(scenario)
                 if can_occur(scenario, {**parameters, "transport": transport})
                 and all(parameters.get(name) in (None, *supported[transport]) for name in READ_PATH_PARAMETERS))
 
 
 def is_required(case: Case, tier: str) -> bool:
-    """A later tier also runs everything the earlier ones do."""
-    return TIERS.index(case.tier) <= TIERS.index(tier)
+    """A later tier also runs everything the earlier ones do, and none an optional scenario."""
+    return "optional" not in case.scenario and TIERS.index(case.tier) <= TIERS.index(tier)
 
 
 def required_counts(suite: Suite, sdk: str) -> dict[str, int]:
     """How many combinations the SDK runs at each tier, those of the earlier tiers included."""
-    added = Counter(case.tier for case in cases_for(suite, sdk))
+    added = Counter(case.tier for case in cases_for(suite, sdk) if "optional" not in case.scenario)
     return dict(zip(TIERS, accumulate(added[tier] for tier in TIERS)))
 
 
@@ -107,3 +105,13 @@ def count_problems(suite: Suite) -> Iterator[str]:
         counts = required_counts(suite, sdk)
         if support["requiredCases"] != counts:
             yield f"sdks.v1.json requires {support['requiredCases']} cases of {sdk}, but the scenario list gives {counts}"
+
+
+def process_problems(suite: Suite) -> Iterator[str]:
+    """Which processes that take a layer an SDK with geoprocessing does not have to run, although they are not excused."""
+    for sdk, support in suite.sdks.items():
+        if "ogc-processes" not in support["readPaths"]:
+            continue
+        covered = {case.scenario["id"] for case in cases_for(suite, sdk) if "optional" not in case.scenario}
+        yield from (f"no scenario covers {process['id']} for {sdk}, although the list of processes names {process['scenario']}"
+                    for process in suite.scenarios["processes"] if "scenario" in process and process["scenario"] not in covered)

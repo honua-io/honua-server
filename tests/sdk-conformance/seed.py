@@ -105,6 +105,9 @@ def compute_answer_key(connection, cursor) -> dict[str, Any]:
         run_script(cursor, "seed/expected.sql")
         cursor.execute("SELECT document FROM answer_key")
         answer_key = cursor.fetchone()[0]
+        run_script(cursor, "seed/expected_processes.sql")
+        cursor.execute("SELECT document FROM process_answers")
+        answer_key["processes"] = cursor.fetchone()[0]
         cursor.execute(in_feature_schema(
             cursor,
             "CREATE TEMPORARY TABLE seeded_replica_ids AS SELECT objectid FROM honua.features WHERE layer_id = 72007"))

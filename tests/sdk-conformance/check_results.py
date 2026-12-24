@@ -21,7 +21,7 @@ import sys
 from typing import Any, Iterator
 
 from assertions import ScenarioRun, checks_in, failures
-from cases import SDKS, TIERS, Case, Combination, Suite, cases_for, count_problems, is_required, label
+from cases import SDKS, TIERS, Case, Combination, Suite, cases_for, count_problems, is_required, label, process_problems
 from json_schema import load_json, schema_errors
 
 SUITE_DIR = Path(__file__).resolve().parent
@@ -164,7 +164,8 @@ class Exam:
     today: date
 
     def problems_in(self, run: dict[str, Any]) -> list[str]:
-        list_problems = [*count_problems(self.suite), *gap_list_problems(self.suite, self.today)]
+        list_problems = [
+            *count_problems(self.suite), *process_problems(self.suite), *gap_list_problems(self.suite, self.today)]
         if list_problems:
             return list_problems
         cases = {case.key: case for case in cases_for(self.suite, self.sdk)}

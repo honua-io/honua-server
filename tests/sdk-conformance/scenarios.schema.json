@@ -30,7 +30,7 @@
           },
           "rowCount": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 0
           },
           "service": {
             "description": "The service of the layer when it is not the one at the top of this document.",
@@ -50,6 +50,54 @@
         "name"
       ]
     },
+    "processes": {
+      "description": "Every process of the server that takes a layer, with the scenario that covers it or the reason why none does.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scenario": {
+                "type": "string",
+                "pattern": "^R[0-9]{2}$"
+              }
+            },
+            "required": [
+              "id",
+              "scenario"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "notRun": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "notRun"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "x-uniqueBy": [
+        "id"
+      ]
+    },
     "scenarios": {
       "type": "array",
       "minItems": 1,
@@ -65,6 +113,7 @@
     "version",
     "service",
     "layers",
+    "processes",
     "scenarios"
   ],
   "additionalProperties": false,
@@ -145,10 +194,6 @@
         "when": {
           "$ref": "#/$defs/condition"
         },
-        "paging": {
-          "description": "Limits the variant to the transports that pagesByOffset of the SDK names in sdks.v1.json.",
-          "enum": ["offset"]
-        },
         "observations": {
           "$ref": "#/$defs/observations"
         },
@@ -176,6 +221,11 @@
         },
         "tier": {
           "$ref": "#/$defs/tier"
+        },
+        "optional": {
+          "description": "Why no SDK has to report this scenario. A result that one reports still has to be right.",
+          "type": "string",
+          "minLength": 1
         },
         "tierOverrides": {
           "type": "array",
@@ -277,14 +327,17 @@
               "browser-or-emulator",
               "controlled-clock",
               "credential",
+              "enrichment-dataset",
               "fault-proxy",
               "feature-streams",
               "layer-export",
+              "layer-unpublish",
               "offline-sync",
               "path-prefix",
               "request-recorder",
               "second-origin",
-              "server-edit"
+              "server-edit",
+              "server-restart"
             ]
           },
           "minItems": 1,

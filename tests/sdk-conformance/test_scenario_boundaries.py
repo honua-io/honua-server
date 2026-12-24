@@ -178,10 +178,6 @@ class VariantTests(unittest.TestCase):
         return {(sdk, case.key) for sdk in SDKS for case in cases_for(SUITE, sdk)
                 if case.scenario["id"] == scenario_id and case.scenario != scenario}
 
-    def test_a_changed_next_link_is_judged_by_how_the_sdk_reads_the_next_page(self):
-        next_link = {"scenario": "R13", "transport": "odata", "parameters": {"route": "next-link"}}
-        self.assertEqual(self.judged_otherwise("R13"), {("python", Combination.of(next_link))})
-
     def test_only_a_collection_in_a_user_interface_may_hold_a_part_of_the_layer(self):
         self.assertEqual({(sdk, key.transport) for sdk, key in self.judged_otherwise("R01")},
                          {("js", transport) for transport in ("geoservices-rest", "ogc-features", "odata", "grpc")})

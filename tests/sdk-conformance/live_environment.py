@@ -10,7 +10,6 @@ checks out of the normal test discovery, so they fail and never skip when nothin
 from __future__ import annotations
 
 import http.client
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,9 +23,12 @@ from urllib.request import Request, urlopen
 
 import grpc
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "faults"))
+SUITE_DIR = Path(__file__).resolve().parent
+sys.path[:0] = [str(SUITE_DIR), str(SUITE_DIR / "faults")]
 
+from assertions import ScenarioRun, failures  # noqa: E402
 from grpc_messages import texts_of  # noqa: E402
+from process_runs import SCENARIO_RUNS, ProcessClient, hash_of  # noqa: E402
 
 SERVICE = "/rest/services/sdk_conformance/FeatureServer"
 READY_SECONDS_LIMIT = 180
@@ -37,9 +39,10 @@ FILTERED_LAYER, UNKNOWN_LAYER = 72005, 79999
 
 
 def setUpModule() -> None:
-    global ENVIRONMENT, EXPECTED
+    global ENVIRONMENT, EXPECTED, SCENARIOS
     ENVIRONMENT = json.loads(Path(os.environ["SDK_CONFORMANCE_ENVIRONMENT"]).read_text(encoding="utf-8"))
     EXPECTED = json.loads(Path(ENVIRONMENT["expectedPath"]).read_text(encoding="utf-8"))
+    SCENARIOS = json.loads(Path(ENVIRONMENT["scenariosPath"]).read_text(encoding="utf-8"))
 
 
 def fetch(url, body=None, method=None):
@@ -67,19 +70,9 @@ def operation(path, **form):
 
 def buffered_ids(**layer):
     """The object ids in the result of a buffer that does not dissolve, once its job has ended."""
-    processes = ENVIRONMENT["proxyUrl"] + "/ogc/processes"
-    inputs = {"distance": 10, "unit": "meters", "dissolve": False, **layer}
-    request = Request(f"{processes}/processes/analytics.buffer-aggregate/execution", json.dumps({"inputs": inputs}).encode(), {
-        "X-API-Key": ENVIRONMENT["apiKey"], "Content-Type": "application/json", "Prefer": "respond-async"})
-    with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-        job = f"{processes}/jobs/{json.load(response)['jobID']}"
-    deadline = time.monotonic() + TIMEOUT_SECONDS
-    while (status := json.loads(fetch(job))["status"]) in ("accepted", "running"):
-        if time.monotonic() > deadline:
-            raise AssertionError(f"the job is still {status}")
-        time.sleep(0.2)
-    features = json.loads(fetch(f"{job}/results"))["outputFeatureLayer"]["value"]["features"]
-    return sorted(int(feature["properties"]["objectid"]) for feature in features)
+    rows = ProcessClient(ENVIRONMENT).rows(
+        "analytics.buffer-aggregate", {"distance": 10, "unit": "meters", "dissolve": False, **layer})
+    return [int(row["properties"]["objectid"]) for row in rows]
 
 
 def control(method, path, base="proxyControlUrl"):
@@ -266,7 +259,7 @@ class LiveEnvironmentTests(unittest.TestCase):
     def test_a_process_honours_the_filters_of_a_layer(self):
         key = EXPECTED["queries"]["largeAmounts"]
         run = buffered_ids(layerId=FILTERED_LAYER, where=key["where"])
-        self.assertEqual(hashlib.sha256(",".join(map(str, run)).encode()).hexdigest(), key["idsSha256"])
+        self.assertEqual(hash_of(run), key["idsSha256"])
         selection = ",".join(map(str, key["selectedIds"]))
         self.assertEqual(buffered_ids(layerId=FILTERED_LAYER, where=key["where"], objectIds=selection), key["matchingIds"])
 
@@ -288,7 +281,33 @@ class LiveEnvironmentTests(unittest.TestCase):
         for layer, expected in ((named["id"], other), (f"{named['service']}/{named['id']}", named)):
             with self.subTest(layer):
                 ids = buffered_ids(layerId=layer)
-                self.assertEqual(hashlib.sha256(",".join(map(str, ids)).encode()).hexdigest(), expected["idsSha256"])
+                self.assertEqual(hash_of(ids), expected["idsSha256"])
+
+    def test_the_server_gives_the_answers_of_every_process_scenario(self):
+        client = ProcessClient(ENVIRONMENT)
+        by_id = {scenario["id"]: scenario for scenario in SCENARIOS["scenarios"]}
+        for scenario_id, (process, run) in SCENARIO_RUNS.items():
+            for name in by_id[scenario_id]["parameters"]["input"]:
+                with self.subTest(scenario=scenario_id, input=name):
+                    control("DELETE", "/log")
+                    started = time.monotonic()
+                    observed = run(client, EXPECTED["processes"][process][name])
+                    observed["endedInTime"] = time.monotonic() - started <= TIMEOUT_SECONDS
+                    observed["acceptedRunCount"] = self.accepted_run_count()
+                    self.assertEqual(failures(by_id[scenario_id], ScenarioRun({"input": name}, observed, EXPECTED)), [])
+
+    def accepted_run_count(self):
+        log = control("GET", "/log")
+        runs = {entry["sequence"] for entry in log if entry["event"] == "request" and entry["path"].endswith("/execution")}
+        return len([entry for entry in log if entry["event"] == "response" and entry["sequence"] in runs
+                    and entry["status"] in range(200, 300)])
+
+    def test_the_scenario_list_names_every_process_that_takes_a_layer(self):
+        processes = ENVIRONMENT["proxyUrl"] + "/ogc/processes/processes"
+        described = [json.loads(fetch(f"{processes}/{process['id']}"))
+                     for process in json.loads(fetch(f"{processes}?limit=1000"))["processes"]]
+        with_layer = {process["id"] for process in described if any(name.lower().endswith("layerid") for name in process["inputs"])}
+        self.assertEqual({process["id"] for process in SCENARIOS["processes"]}, with_layer)
 
     def test_only_these_transports_page_with_next_links(self):
         def first_page(path):

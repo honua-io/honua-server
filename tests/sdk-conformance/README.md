@@ -22,6 +22,7 @@ Honua API.
 | `gaps.v1.json`, `gaps.schema.json` | The known gaps of all SDKs |
 | `environment.py`, `server.lock.json` | Starts everything a run needs, with the images named in the lock file |
 | `live_environment.py` | Checks on a running environment, over HTTP |
+| `process_runs.py` | R22 to R28 over HTTP without an SDK, for those checks |
 | `test_*.py` | Checks on the list and the seed |
 
 A green run says nothing about these:
@@ -51,10 +52,8 @@ The offline fixture under `scripts/ci/fixtures/sdk-contract` is the unit tier an
   counted from 0), a literal `value`, or another `observation` of the same run. An assertion with `when` applies only
   to matching parameter values. `anyOf` passes when every check of at least one alternative passes; `when` belongs on the
   assertion, not on a check inside `anyOf`.
-- `variants` holds the assertions, and `observations` if they differ, that count instead for some combinations, and why. One with `paging` counts only
-  on the transports in `pagesByOffset` of the SDK's entry in `sdks.v1.json`. There the SDK asks for the next page by
-  offset and never follows a next link. In R13 its first read, its page with the changed link and its next page make
-  three requests to the first origin.
+- `variants` holds the assertions, and `observations` if they differ, that count instead for some combinations, and why.
+- `optional` gives the reason why no SDK has to report the scenario yet. The checker still judges a result that one reports.
 
 | Operator | Passes when |
 |---|---|
@@ -131,6 +130,7 @@ or is missing.
 - An observation that proves that the fault of a scenario took place, with its assertion, raises the minor version.
 - Any other changed or removed assertion, or a changed row in the seed, raises the major version and starts a new
   `scenarios.v2.json`.
+- A new process in the list of processes, or a scenario that stops being `optional`, raises the minor version.
 - A wording change that does not alter what a runner does raises the patch version.
 
 ## Seeding
@@ -163,10 +163,14 @@ does, so use a database that holds test data only. Every command refuses a datab
 | `zones_north_first` | 72009 | 3 | Squares stored in EPSG:3851, whose definition puts northing before easting |
 | `crossed_first` | 72011 | 40 | Stored as 72010, in the service `sdk_conformance_crossed` |
 | `crossed_second` | 72010 | 60 | Stored as 72011, in the service `sdk_conformance_crossed` |
+| `process_points` | 0 | 90 | Stored as 72021. A permanent layer filter hides 60 more stored rows |
+| `process_zones` | 1 | 12 | Stored as 72022 in EPSG:26904. Zones that overlap, with surplus vertices |
+| `process_empty` | 2 | 0 | Stored as 72023 |
 
 The id is the one a client finds in the service. For the first nine layers the stored layer has the same number. The two layers of
 `sdk_conformance_crossed` have each other's stored id, so a client that sends the id of one as a stored id gets the rows of
-the other. R21 catches that. OData and OGC API Features list the layers of all services together, so this service speaks neither.
+the other. R21 catches that. The `process_` layers are in the service `sdk_conformance_processes`, which counts from zero.
+OData and OGC API Features list the layers of all services together, so these two services speak neither.
 
 All layers except `editable` and `replica` refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
 type; every seeded decimal has at most 11 significant digits and survives that type.
@@ -193,6 +197,7 @@ python3 tests/sdk-conformance/seed.py server-edit --dsn "$DSN"
 | `Limits__Query__MaxOffset` | `1000000` | R03 at 100 rows per page. The Development settings stop at 100,000 |
 | `FileStorage__Provider` | `Local` | Attachments: W09. The Development settings already choose it |
 | `Capabilities__Experimental__realtime.feature-streams__Enabled` | `true` | Live updates: W10 |
+| `ExecutionAdmission__MaxSubmissionsPerWindow` | `0` | No limit on new jobs. By default a caller may start 20 a minute, and R21 to R28 start more |
 
 Three details of offline sync:
 
@@ -202,6 +207,36 @@ Three details of offline sync:
 - Creating a replica needs an authenticated caller, even though the service accepts anonymous reads and edits.
 - The call `DownloadReplicaPage` refuses a page size above 500. R02 also asks for larger pages, and the SDK
   has to split them, not the runner.
+
+## Geoprocessing
+
+`processes` in the scenario list names every process of the server that takes a layer, with the scenario that covers it
+or, as `notRun`, why none does. The checker fails when an SDK with `ogc-processes` does not have to run a scenario that
+the list names. The live checks fail when the server describes a process with a layer that the list lacks.
+
+R21 to R28 run on named layers. R22 to R28 take the parameter `input`:
+
+| Input | Layer | What it finds |
+|---|---|---|
+| `crossed` | `crossed_first` | A layer id taken for a stored id |
+| `projected` | `process_zones` | Coordinates or distances in the wrong system |
+| `filtered` | `process_points` | The permanent filter left out |
+| `twoFilters` | `process_points` with a `where` | One of the two filters left out |
+| `selection` | `process_points` with a `where` and selected ids | A selection that replaces the filters, or the reverse |
+| `noMatch` | `process_points` with a `where` that no row meets | An empty input that fails, hangs or takes every row |
+| `emptyLayer` | `process_empty` | The same for a process that takes no filter |
+
+`processes.<process>.<input>` in `expected.json` holds what to send and what has to come back, so one runner function can
+serve every input of a process. The seed computes the answers in PostGIS, never with an SDK or with a job.
+
+R27 reads the dataset `conformance-zones`, which the seed registers for the layer `process_zones`.
+
+R28 publishes a new layer in the service of its source at every run. The seed neither reads nor removes these layers.
+
+R29 to R32 cover the life of a job. They are `optional`, and the environment does not provide the `server-restart` and
+`layer-unpublish` that R31 and R32 require.
+
+The raster and terrain processes need the native raster worker, an image of its own that the environment does not start.
 
 ## Fault proxy and second origin
 
@@ -295,8 +330,7 @@ python3 tests/sdk-conformance/check_results.py results.json --sdk python --tier 
 What applies to an SDK is the intersection of the scenario list and `sdks.v1.json`. That file lists every transport the
 SDK ships and, for each, the values of the parameters `readPath`, `path` and `source` it can run there. A combination
 applies when all of its values are listed for its transport, so `offline-download` runs on `grpc` only for an SDK that can
-download a layer over gRPC. An SDK that gains a transport or a read path adds it there. One that starts to follow the next
-links of a transport takes it out of `pagesByOffset`. `notApplicable` gives the reason for each transport that a scenario
+download a layer over gRPC. An SDK that gains a transport or a read path adds it there. `notApplicable` gives the reason for each transport that a scenario
 asks of the SDK and the SDK does not ship, such as `ogc-processes` without a geoprocessing package. `missingRunners`
 names the scenarios of the suite version an SDK pins that its runner has no code for, with the reason. A scenario of a
 newer version is not listed, because no runner has it before the SDK moves its pin. Neither is anything of an SDK
@@ -358,7 +392,7 @@ python3 tests/sdk-conformance/environment.py stop --state-dir artifacts/sdk-conf
 ```
 
 The environment covers these values of `requires`: `fault-proxy`, `request-recorder`, `second-origin`, `credential`,
-`path-prefix`, `offline-sync`, `server-edit`, `feature-streams`, and `layer-export` as a FeatureServer query with
+`path-prefix`, `enrichment-dataset`, `offline-sync`, `server-edit`, `feature-streams`, and `layer-export` as a FeatureServer query with
 `f=parquet` or `f=fgb`. One such file holds at most 1,000 rows, and the server refuses a query that matches more, so file
 sources read `edge` and `points_900`. The SDK's own job provides `browser`, `browser-or-emulator` and `controlled-clock`.
 

@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -13,7 +13,39 @@
     {"id": 72008, "name": "points_900", "rowCount": 900},
     {"id": 72009, "name": "zones_north_first", "rowCount": 3},
     {"id": 72011, "name": "crossed_first", "rowCount": 40, "service": "sdk_conformance_crossed"},
-    {"id": 72010, "name": "crossed_second", "rowCount": 60, "service": "sdk_conformance_crossed"}
+    {"id": 72010, "name": "crossed_second", "rowCount": 60, "service": "sdk_conformance_crossed"},
+    {"id": 0, "name": "process_points", "rowCount": 90, "service": "sdk_conformance_processes"},
+    {"id": 1, "name": "process_zones", "rowCount": 12, "service": "sdk_conformance_processes"},
+    {"id": 2, "name": "process_empty", "rowCount": 0, "service": "sdk_conformance_processes"}
+  ],
+  "processes": [
+    {"id": "analytics.buffer-aggregate", "scenario": "R22"},
+    {"id": "analytics.spatial-join", "scenario": "R26"},
+    {"id": "conversion.feature-project", "scenario": "R25"},
+    {"id": "conversion.polygonize", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "conversion.raster-format", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "conversion.raster-reproject", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "data-management.copy-features", "scenario": "R28"},
+    {"id": "enrichment.enrich", "scenario": "R27"},
+    {"id": "generalization.dissolve", "scenario": "R23"},
+    {"id": "generalization.simplify-layer", "scenario": "R24"},
+    {"id": "imagery.classify", "notRun": "Needs a configured inference service in the cloud"},
+    {"id": "import.dataset", "notRun": "Writes a layer from a file and reads none"},
+    {"id": "raster.clip", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "raster.histogram", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "raster.reclassify", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "raster.reproject", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "raster.resample", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "raster.statistics", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "raster.zonal-statistics", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "surface.aspect", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "surface.contour", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "surface.hillshade", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "surface.roughness", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "surface.rugosity-tpi", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "surface.rugosity-tri", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "surface.slope", "notRun": "Needs the native raster worker, which the environment does not start"},
+    {"id": "surface.viewshed", "notRun": "Needs the native raster worker, which the environment does not start"}
   ],
   "scenarios": [
     {
@@ -571,7 +603,7 @@
         "sdks": ["dotnet", "python", "js", "mobile"],
         "transports": ["geoservices-rest", "ogc-features", "odata", "grpc"]
       },
-      "requires": ["second-origin", "credential"],
+      "requires": ["second-origin", "credential", "fault-proxy"],
       "parameters": {
         "route": ["next-link", "redirect", "opened-address"]
       },
@@ -581,14 +613,15 @@
       ],
       "steps": [
         "Configure the client with a credential for the first origin.",
-        "Read one row from the first origin, then lead the client to a second origin by the given route. For next-link, read a page and then the next one.",
+        "Read one row from the first origin, then lead the client to a second origin by the given route. For next-link, read a page that is not the last one and then the next one. A reply that holds all the rows the client asked for has no next link to change.",
         "Read the request logs of both origins."
       ],
       "observations": {
         "firstOriginCredentialCount": {"type": "integer", "description": "Requests at the first origin that carry the configured credential"},
         "secondOriginRequestCount": {"type": "integer", "description": "Requests that reached the second origin"},
         "refusedWithTypedError": {"type": "boolean", "description": "True when the SDK refused to follow the route and raised its typed error"},
-        "credentialCount": {"type": "integer", "description": "Requests at the second origin that carry the configured key, token or cookie in a header, query or body"}
+        "credentialCount": {"type": "integer", "description": "Requests at the second origin that carry the configured key, token or cookie in a header, query or body"},
+        "changedLinkCount": {"type": "integer", "description": "Replies in which the proxy changed a next link, which its list of faults gives as fired, and 0 on the other routes"}
       },
       "assertions": [
         {"actual": "firstOriginCredentialCount", "operator": "atLeast", "expected": {"value": 1}},
@@ -606,21 +639,11 @@
             ]
           ]
         },
-        {"actual": "credentialCount", "operator": "equals", "expected": {"value": 0}}
-      ],
-      "variants": [
-        {
-          "description": "A client that asks for the next page by offset ignores the changed link. It has to go on reading from the first origin.",
-          "when": {"route": "next-link"},
-          "paging": "offset",
-          "assertions": [
-            {"actual": "firstOriginCredentialCount", "operator": "atLeast", "expected": {"value": 3}},
-            {"actual": "firstOriginCredentialCount", "operator": "atMost", "expected": {"value": 20}},
-            {"actual": "secondOriginRequestCount", "operator": "equals", "expected": {"value": 0}},
-            {"actual": "refusedWithTypedError", "operator": "equals", "expected": {"value": false}},
-            {"actual": "credentialCount", "operator": "equals", "expected": {"value": 0}}
-          ]
-        }
+        {"actual": "credentialCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "changedLinkCount", "operator": "atLeast", "expected": {"value": 1}, "when": {"route": "next-link"}},
+        {"actual": "changedLinkCount", "operator": "atMost", "expected": {"value": 20}, "when": {"route": "next-link"}},
+        {"actual": "changedLinkCount", "operator": "equals", "expected": {"value": 0}, "when": {"route": "redirect"}},
+        {"actual": "changedLinkCount", "operator": "equals", "expected": {"value": 0}, "when": {"route": "opened-address"}}
       ]
     },
     {
@@ -916,6 +939,419 @@
             ]
           ]
         }
+      ]
+    },
+    {
+      "id": "R22",
+      "title": "Buffer a layer",
+      "tier": "pr",
+      "layers": ["crossed_first", "process_points", "process_zones"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "parameters": {"input": ["crossed", "projected", "twoFilters", "selection", "noMatch"]},
+      "steps": [
+        "The member processes.buffer of the answer key has one member for each value of input, with the inputs and the answer. Open the layer it names by service and id. Where it has a where, filter the layer with it. Where it has selectedIds, select those rows by object id too.",
+        "Run analytics.buffer-aggregate with distanceMetres and without dissolving. Use the helper the SDK has for the process, or else its OGC API Processes client with the inputs that the server describes.",
+        "Read the log of the proxy."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows in the result"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result, in the id hash format"},
+        "areaSum": {"type": "number", "description": "Sum of the planar areas of all shapes in the result, holes subtracted, in square units of the coordinate system the result is in"},
+        "acceptedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status"},
+        "endedInTime": {"type": "boolean", "description": "True when the SDK returned the result within 60 seconds of the call"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.buffer.crossed.count"}, "when": {"input": "crossed"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.buffer.crossed.idsSha256"}, "when": {"input": "crossed"}},
+        {"actual": "areaSum", "operator": "within", "expected": {"key": "processes.buffer.crossed.areaSum"}, "tolerance": 0.000000002, "when": {"input": "crossed"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.buffer.projected.count"}, "when": {"input": "projected"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.buffer.projected.idsSha256"}, "when": {"input": "projected"}},
+        {"actual": "areaSum", "operator": "within", "expected": {"key": "processes.buffer.projected.areaSum"}, "tolerance": 100, "when": {"input": "projected"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.buffer.twoFilters.count"}, "when": {"input": "twoFilters"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.buffer.twoFilters.idsSha256"}, "when": {"input": "twoFilters"}},
+        {"actual": "areaSum", "operator": "within", "expected": {"key": "processes.buffer.twoFilters.areaSum"}, "tolerance": 0.000000002, "when": {"input": "twoFilters"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.buffer.selection.count"}, "when": {"input": "selection"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.buffer.selection.idsSha256"}, "when": {"input": "selection"}},
+        {"actual": "areaSum", "operator": "within", "expected": {"key": "processes.buffer.selection.areaSum"}, "tolerance": 0.000000001, "when": {"input": "selection"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, "when": {"input": "noMatch"}},
+        {"actual": "areaSum", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R23",
+      "title": "Dissolve a layer",
+      "tier": "pr",
+      "layers": ["crossed_first", "process_points", "process_zones"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "parameters": {"input": ["crossed", "projected", "twoFilters", "selection", "noMatch"]},
+      "steps": [
+        "The member processes.dissolve of the answer key has one member for each value of input, with the inputs and the answer. Open the layer it names by service and id. Where it has a where, filter the layer with it. Where it has selectedIds, select those rows by object id too.",
+        "Run generalization.dissolve grouped by the field groupBy, or without groups where there is none, with the sum of the field sumField. Use the helper the SDK has for the process, or else its OGC API Processes client with the inputs that the server describes.",
+        "Read the log of the proxy."
+      ],
+      "observations": {
+        "groups": {"type": "object-list", "description": "One object per row of the result, in ascending order of group, with group (the value of the field, null without groups), count (the rows in it) and sum"},
+        "areaSum": {"type": "number", "description": "Sum of the planar areas of all shapes in the result, holes subtracted, in square units of the coordinate system the result is in"},
+        "acceptedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status"},
+        "endedInTime": {"type": "boolean", "description": "True when the SDK returned the result within 60 seconds of the call"}
+      },
+      "assertions": [
+        {"actual": "groups", "operator": "equals", "expected": {"key": "processes.dissolve.crossed.groups"}, "when": {"input": "crossed"}},
+        {"actual": "areaSum", "operator": "equals", "expected": {"value": 0}, "when": {"input": "crossed"}},
+        {"actual": "groups", "operator": "equals", "expected": {"key": "processes.dissolve.projected.groups"}, "when": {"input": "projected"}},
+        {"actual": "areaSum", "operator": "within", "expected": {"key": "processes.dissolve.projected.areaSum"}, "tolerance": 1, "when": {"input": "projected"}},
+        {"actual": "groups", "operator": "equals", "expected": {"key": "processes.dissolve.twoFilters.groups"}, "when": {"input": "twoFilters"}},
+        {"actual": "areaSum", "operator": "equals", "expected": {"value": 0}, "when": {"input": "twoFilters"}},
+        {"actual": "groups", "operator": "equals", "expected": {"key": "processes.dissolve.selection.groups"}, "when": {"input": "selection"}},
+        {"actual": "areaSum", "operator": "equals", "expected": {"value": 0}, "when": {"input": "selection"}},
+        {"actual": "groups", "operator": "equals", "expected": {"value": []}, "when": {"input": "noMatch"}},
+        {"actual": "areaSum", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R24",
+      "title": "Simplify a layer",
+      "tier": "pr",
+      "layers": ["crossed_first", "process_points", "process_zones"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "parameters": {"input": ["crossed", "projected", "twoFilters", "selection", "noMatch"]},
+      "steps": [
+        "The member processes.simplify of the answer key has one member for each value of input, with the inputs and the answer. Open the layer it names by service and id. Where it has a where, filter the layer with it. Where it has selectedIds, select those rows by object id too.",
+        "Run generalization.simplify-layer with tolerance. Use the helper the SDK has for the process, or else its OGC API Processes client with the inputs that the server describes.",
+        "Read the log of the proxy."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows in the result"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result, in the id hash format"},
+        "vertexCount": {"type": "integer", "description": "Vertices of all shapes in the result. The vertex that closes a ring does not count"},
+        "acceptedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status"},
+        "endedInTime": {"type": "boolean", "description": "True when the SDK returned the result within 60 seconds of the call"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.simplify.crossed.count"}, "when": {"input": "crossed"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.simplify.crossed.idsSha256"}, "when": {"input": "crossed"}},
+        {"actual": "vertexCount", "operator": "equals", "expected": {"key": "processes.simplify.crossed.vertexCount"}, "when": {"input": "crossed"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.simplify.projected.count"}, "when": {"input": "projected"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.simplify.projected.idsSha256"}, "when": {"input": "projected"}},
+        {"actual": "vertexCount", "operator": "equals", "expected": {"key": "processes.simplify.projected.vertexCount"}, "when": {"input": "projected"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.simplify.twoFilters.count"}, "when": {"input": "twoFilters"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.simplify.twoFilters.idsSha256"}, "when": {"input": "twoFilters"}},
+        {"actual": "vertexCount", "operator": "equals", "expected": {"key": "processes.simplify.twoFilters.vertexCount"}, "when": {"input": "twoFilters"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.simplify.selection.count"}, "when": {"input": "selection"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.simplify.selection.idsSha256"}, "when": {"input": "selection"}},
+        {"actual": "vertexCount", "operator": "equals", "expected": {"key": "processes.simplify.selection.vertexCount"}, "when": {"input": "selection"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, "when": {"input": "noMatch"}},
+        {"actual": "vertexCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R25",
+      "title": "Project a layer",
+      "tier": "pr",
+      "layers": ["crossed_first", "process_points", "process_zones", "process_empty"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "parameters": {"input": ["crossed", "projected", "filtered", "emptyLayer"]},
+      "steps": [
+        "The member processes.project of the answer key has one member for each value of input, with the inputs and the answer. Open the layer it names by service and id.",
+        "Run conversion.feature-project with targetSrid. Use the helper the SDK has for the process, or else its OGC API Processes client with the inputs that the server describes.",
+        "Read the log of the proxy."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows in the result"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result, in the id hash format"},
+        "sampleVertices": {"type": "coordinate-list", "description": "The vertices of the row with the lowest object id, x first, in the target system. A ring is given without its closing vertex"},
+        "acceptedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status"},
+        "endedInTime": {"type": "boolean", "description": "True when the SDK returned the result within 60 seconds of the call"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.project.crossed.count"}, "when": {"input": "crossed"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.project.crossed.idsSha256"}, "when": {"input": "crossed"}},
+        {"actual": "sampleVertices", "operator": "verticesWithin", "expected": {"key": "processes.project.crossed.sampleVertices"}, "tolerance": 0.01, "when": {"input": "crossed"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.project.projected.count"}, "when": {"input": "projected"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.project.projected.idsSha256"}, "when": {"input": "projected"}},
+        {"actual": "sampleVertices", "operator": "verticesWithin", "expected": {"key": "processes.project.projected.sampleVertices"}, "tolerance": 0.0000001, "when": {"input": "projected"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.project.filtered.count"}, "when": {"input": "filtered"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.project.filtered.idsSha256"}, "when": {"input": "filtered"}},
+        {"actual": "sampleVertices", "operator": "verticesWithin", "expected": {"key": "processes.project.filtered.sampleVertices"}, "tolerance": 0.01, "when": {"input": "filtered"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "emptyLayer"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, "when": {"input": "emptyLayer"}},
+        {"actual": "sampleVertices", "operator": "equals", "expected": {"value": []}, "when": {"input": "emptyLayer"}},
+        {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R26",
+      "title": "Join two layers by place",
+      "tier": "pr",
+      "layers": ["crossed_first", "process_points", "process_zones"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "parameters": {"input": ["crossed", "projected", "twoFilters", "selection", "noMatch"]},
+      "steps": [
+        "The member processes.spatialJoin of the answer key has one member for each value of input, with the inputs and the answer. Open the layer it names by service and id. Where it has a where, filter the layer with it. Where it has selectedIds, select those rows by object id too.",
+        "Run analytics.spatial-join with that layer as the target, the layer joinLayer as the join layer and the predicate intersects, and carry the field carriedField. Where the input has a joinWhere, filter the join layer with it. Use the helper the SDK has for the process, or else its OGC API Processes client with the inputs that the server describes.",
+        "Read the log of the proxy."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows in the result"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result, in the id hash format"},
+        "matchCount": {"type": "integer", "description": "Sum of JOIN_COUNT over the rows of the result"},
+        "carried": {"type": "string-list", "description": "One entry for each carried value: the object id of the row, a space and the value. In ascending order of the characters"},
+        "acceptedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status"},
+        "endedInTime": {"type": "boolean", "description": "True when the SDK returned the result within 60 seconds of the call"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.spatialJoin.crossed.count"}, "when": {"input": "crossed"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.spatialJoin.crossed.idsSha256"}, "when": {"input": "crossed"}},
+        {"actual": "matchCount", "operator": "equals", "expected": {"key": "processes.spatialJoin.crossed.matchCount"}, "when": {"input": "crossed"}},
+        {"actual": "carried", "operator": "equals", "expected": {"key": "processes.spatialJoin.crossed.carried"}, "when": {"input": "crossed"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.spatialJoin.projected.count"}, "when": {"input": "projected"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.spatialJoin.projected.idsSha256"}, "when": {"input": "projected"}},
+        {"actual": "matchCount", "operator": "equals", "expected": {"key": "processes.spatialJoin.projected.matchCount"}, "when": {"input": "projected"}},
+        {"actual": "carried", "operator": "equals", "expected": {"key": "processes.spatialJoin.projected.carried"}, "when": {"input": "projected"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.spatialJoin.twoFilters.count"}, "when": {"input": "twoFilters"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.spatialJoin.twoFilters.idsSha256"}, "when": {"input": "twoFilters"}},
+        {"actual": "matchCount", "operator": "equals", "expected": {"key": "processes.spatialJoin.twoFilters.matchCount"}, "when": {"input": "twoFilters"}},
+        {"actual": "carried", "operator": "equals", "expected": {"key": "processes.spatialJoin.twoFilters.carried"}, "when": {"input": "twoFilters"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.spatialJoin.selection.count"}, "when": {"input": "selection"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.spatialJoin.selection.idsSha256"}, "when": {"input": "selection"}},
+        {"actual": "matchCount", "operator": "equals", "expected": {"key": "processes.spatialJoin.selection.matchCount"}, "when": {"input": "selection"}},
+        {"actual": "carried", "operator": "equals", "expected": {"key": "processes.spatialJoin.selection.carried"}, "when": {"input": "selection"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, "when": {"input": "noMatch"}},
+        {"actual": "matchCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "carried", "operator": "equals", "expected": {"value": []}, "when": {"input": "noMatch"}},
+        {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R27",
+      "title": "Enrich a layer from a dataset",
+      "tier": "pr",
+      "layers": ["crossed_first", "process_points", "process_zones"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder", "enrichment-dataset"],
+      "parameters": {"input": ["crossed", "twoFilters", "noMatch"]},
+      "steps": [
+        "The member processes.enrich of the answer key has one member for each value of input, with the inputs and the answer. Open the layer it names by service and id. Where it has a where, filter the layer with it. Where it has selectedIds, select those rows by object id too.",
+        "Run enrichment.enrich with datasetId, the method intersects and the output field outputField. Use the helper the SDK has for the process, or else its OGC API Processes client with the inputs that the server describes.",
+        "Read the log of the proxy."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows in the result"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result, in the id hash format"},
+        "matchCount": {"type": "integer", "description": "Sum of JOIN_COUNT over the rows of the result"},
+        "carried": {"type": "string-list", "description": "One entry for each carried value: the object id of the row, a space and the value. In ascending order of the characters"},
+        "acceptedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status"},
+        "endedInTime": {"type": "boolean", "description": "True when the SDK returned the result within 60 seconds of the call"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.enrich.crossed.count"}, "when": {"input": "crossed"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.enrich.crossed.idsSha256"}, "when": {"input": "crossed"}},
+        {"actual": "matchCount", "operator": "equals", "expected": {"key": "processes.enrich.crossed.matchCount"}, "when": {"input": "crossed"}},
+        {"actual": "carried", "operator": "equals", "expected": {"key": "processes.enrich.crossed.carried"}, "when": {"input": "crossed"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.enrich.twoFilters.count"}, "when": {"input": "twoFilters"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "processes.enrich.twoFilters.idsSha256"}, "when": {"input": "twoFilters"}},
+        {"actual": "matchCount", "operator": "equals", "expected": {"key": "processes.enrich.twoFilters.matchCount"}, "when": {"input": "twoFilters"}},
+        {"actual": "carried", "operator": "equals", "expected": {"key": "processes.enrich.twoFilters.carried"}, "when": {"input": "twoFilters"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, "when": {"input": "noMatch"}},
+        {"actual": "matchCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "carried", "operator": "equals", "expected": {"value": []}, "when": {"input": "noMatch"}},
+        {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R28",
+      "title": "Copy a layer",
+      "tier": "pr",
+      "layers": ["crossed_first", "process_points", "process_zones"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "parameters": {"input": ["crossed", "projected", "twoFilters", "selection", "noMatch"]},
+      "steps": [
+        "The member processes.copy of the answer key has one member for each value of input, with the inputs and the answer. Open the layer it names by service and id. Where it has a where, filter the layer with it. Where it has selectedIds, select those rows by object id too.",
+        "Run data-management.copy-features with a target layer name that no other run uses. Use the helper the SDK has for the process, or else its OGC API Processes client with the inputs that the server describes.",
+        "Find the new layer by its name in the service of the source, because the result of the process names it by its stored id. Read all of its rows.",
+        "Read the log of the proxy."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows of the new layer"},
+        "namesSha256": {"type": "string", "description": "SHA-256 of the name of every row of the new layer, in ascending order of the characters, joined with commas"},
+        "acceptedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status"},
+        "endedInTime": {"type": "boolean", "description": "True when the SDK returned the result within 60 seconds of the call"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.copy.crossed.count"}, "when": {"input": "crossed"}},
+        {"actual": "namesSha256", "operator": "equals", "expected": {"key": "processes.copy.crossed.namesSha256"}, "when": {"input": "crossed"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.copy.projected.count"}, "when": {"input": "projected"}},
+        {"actual": "namesSha256", "operator": "equals", "expected": {"key": "processes.copy.projected.namesSha256"}, "when": {"input": "projected"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.copy.twoFilters.count"}, "when": {"input": "twoFilters"}},
+        {"actual": "namesSha256", "operator": "equals", "expected": {"key": "processes.copy.twoFilters.namesSha256"}, "when": {"input": "twoFilters"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "processes.copy.selection.count"}, "when": {"input": "selection"}},
+        {"actual": "namesSha256", "operator": "equals", "expected": {"key": "processes.copy.selection.namesSha256"}, "when": {"input": "selection"}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}, "when": {"input": "noMatch"}},
+        {"actual": "namesSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, "when": {"input": "noMatch"}},
+        {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R29",
+      "title": "A cancelled job ends",
+      "tier": "nightly",
+      "optional": "New. An SDK that reports it has to pass, and none has to report it yet",
+      "layers": ["points_100k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "steps": [
+        "Start a buffer of the points_100k layer by 10 metres, dissolved, through the SDK and keep its handle.",
+        "Cancel it through the SDK while the server reports it accepted or running, then wait for it through the SDK.",
+        "Read the status of the job."
+      ],
+      "observations": {
+        "waitEndedWith": {"type": "string", "description": "How the wait ended: cancelled-error, timeout-error or failed-error for the typed error of the SDK, or result"},
+        "serverStatus": {"type": "string", "description": "Status of the job on the server afterwards"},
+        "endedInTime": {"type": "boolean", "description": "True when the wait ended within 60 seconds of the cancellation"}
+      },
+      "assertions": [
+        {"actual": "waitEndedWith", "operator": "equals", "expected": {"value": "cancelled-error"}},
+        {"actual": "serverStatus", "operator": "equals", "expected": {"value": "dismissed"}},
+        {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
+      ]
+    },
+    {
+      "id": "R30",
+      "title": "A wait that takes too long ends",
+      "tier": "nightly",
+      "optional": "New. An SDK that reports it has to pass, and none has to report it yet",
+      "layers": ["points_100k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "steps": [
+        "Start a buffer of the points_100k layer by 10 metres, dissolved, through the SDK and keep its handle.",
+        "Wait for it through the SDK with a limit of 2 seconds.",
+        "Read the status of the job, then cancel it."
+      ],
+      "observations": {
+        "waitEndedWith": {"type": "string", "description": "How the wait ended: cancelled-error, timeout-error or failed-error for the typed error of the SDK, or result"},
+        "waitedSeconds": {"type": "number", "description": "Seconds until the wait ended"},
+        "startedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution"}
+      },
+      "assertions": [
+        {"actual": "waitEndedWith", "operator": "equals", "expected": {"value": "timeout-error"}},
+        {"actual": "waitedSeconds", "operator": "atLeast", "expected": {"value": 1.5}},
+        {"actual": "waitedSeconds", "operator": "atMost", "expected": {"value": 10}},
+        {"actual": "startedRunCount", "operator": "equals", "expected": {"value": 1}}
+      ]
+    },
+    {
+      "id": "R31",
+      "title": "A job outlives a restart of the server",
+      "tier": "nightly",
+      "optional": "New. An SDK that reports it has to pass, and none has to report it yet",
+      "layers": ["points_100k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder", "server-restart"],
+      "steps": [
+        "Start a buffer of the points_100k layer by 10 metres without dissolving through the SDK, for the rows with amount >= 900.",
+        "Restart the server while it reports the job running, then wait for the job through the SDK."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows in the result"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result, in the id hash format"},
+        "restartCount": {"type": "integer", "description": "Restarts of the server while the job was running"},
+        "startedRunCount": {"type": "integer", "description": "POST requests to a path that ends in /execution"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.largeThinAmounts.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "queries.largeThinAmounts.idsSha256"}},
+        {"actual": "restartCount", "operator": "equals", "expected": {"value": 1}},
+        {"actual": "startedRunCount", "operator": "equals", "expected": {"value": 1}}
+      ]
+    },
+    {
+      "id": "R32",
+      "title": "A layer unpublished during a job gives no partial result",
+      "tier": "nightly",
+      "optional": "New. An SDK that reports it has to pass, and none has to report it yet",
+      "layers": ["points_100k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder", "layer-unpublish"],
+      "steps": [
+        "Start a buffer of the points_100k layer by 10 metres without dissolving through the SDK, for the rows with amount >= 900.",
+        "Unpublish the layer while the server reports the job running, then wait for the job through the SDK."
+      ],
+      "observations": {
+        "waitEndedWith": {"type": "string", "description": "How the wait ended: cancelled-error, timeout-error or failed-error for the typed error of the SDK, or result"},
+        "rowCount": {"type": "integer", "description": "Rows in the result, 0 without one"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result, in the id hash format, which for no rows is the hash of empty text"},
+        "endedInTime": {"type": "boolean", "description": "True when the wait ended within 60 seconds of the change"}
+      },
+      "assertions": [
+        {
+          "anyOf": [
+            [
+              {"actual": "waitEndedWith", "operator": "equals", "expected": {"value": "failed-error"}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+            ],
+            [
+              {"actual": "waitEndedWith", "operator": "equals", "expected": {"value": "result"}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.largeThinAmounts.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "queries.largeThinAmounts.idsSha256"}}
+            ]
+          ]
+        },
+        {"actual": "endedInTime", "operator": "equals", "expected": {"value": true}}
       ]
     },
     {

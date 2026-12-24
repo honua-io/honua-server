@@ -214,23 +214,17 @@ class AlternativeOutcomeTests(unittest.TestCase):
 
     def test_second_origin(self):
         followed = {"firstOriginCredentialCount": 1, "secondOriginRequestCount": 1, "refusedWithTypedError": False,
-                    "credentialCount": 0}
-        self.assert_outcomes("R13", OutcomeExpectation({}, followed, [
+                    "credentialCount": 0, "changedLinkCount": 1}
+        refused = {**followed, "secondOriginRequestCount": 0, "refusedWithTypedError": True}
+        self.assert_outcomes("R13", OutcomeExpectation({"route": "next-link"}, followed, [
             ("firstOriginCredentialCount", 0), ("firstOriginCredentialCount", True), ("firstOriginCredentialCount", 1000),
             ("secondOriginRequestCount", 0), ("secondOriginRequestCount", 1000),
-            ("refusedWithTypedError", True), ("credentialCount", 1)]))
-        refused = {**followed, "secondOriginRequestCount": 0, "refusedWithTypedError": True}
+            ("refusedWithTypedError", True), ("credentialCount", 1),
+            ("changedLinkCount", 0), ("changedLinkCount", 1000)]))
+        self.assert_outcomes("R13", OutcomeExpectation({"route": "next-link"}, refused, [
+            ("secondOriginRequestCount", 1), ("refusedWithTypedError", False), ("changedLinkCount", 0)]))
         self.assert_outcomes("R13", OutcomeExpectation(
-            {}, refused, [("secondOriginRequestCount", 1), ("refusedWithTypedError", False)]))
-
-    def test_second_origin_when_the_client_asks_for_the_next_page_by_offset(self):
-        stayed = {"firstOriginCredentialCount": 3, "secondOriginRequestCount": 0, "refusedWithTypedError": False,
-                  "credentialCount": 0}
-        scenario = scenario_by_id("R13")
-        self.assert_outcomes(as_variant(scenario, scenario["variants"][0]), OutcomeExpectation({}, stayed, [
-            ("firstOriginCredentialCount", 2), ("firstOriginCredentialCount", 1000), ("secondOriginRequestCount", 1),
-            ("refusedWithTypedError", True), ("credentialCount", 1)]))
-        self.assertTrue(failures(scenario, ScenarioRun({}, stayed, ANSWER_KEY)))
+            {"route": "redirect"}, {**refused, "changedLinkCount": 0}, [("changedLinkCount", 1)]))
 
     def test_writes_without_a_key(self):
         reported = {"newRowCount": 1, "requestCount": 1, "distinctKeyCount": 0, "outcome": "unknown"}

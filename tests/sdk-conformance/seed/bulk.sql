@@ -7,7 +7,7 @@
 
 SET LOCAL honua.snapshot_load = 'on';
 
-DELETE FROM honua.features WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id BETWEEN 72008 AND 72011;
+DELETE FROM honua.features WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id BETWEEN 72008 AND 72023;
 
 INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 SELECT
@@ -116,5 +116,33 @@ SELECT
     jsonb_build_object('name', 'crossed ' || n)
 FROM (VALUES (72010, 40), (72011, 60)) AS layer(layer_id, row_count)
 CROSS JOIN LATERAL generate_series(1, row_count) AS n;
+
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+SELECT
+    720210000 + n,
+    72021,
+    ST_SetSRID(ST_MakePoint(-157.9 + 0.01 * ((n - 1) % 15), 21.3 + 0.01 * ((n - 1) / 15)), 4326),
+    jsonb_build_object(
+        'name', 'process point ' || n,
+        'kind', 'kind-' || (1 + n % 3),
+        'visibility', CASE WHEN n % 5 < 3 THEN 'public' ELSE 'hidden' END,
+        'amount', (n * 17) % 100)
+FROM generate_series(1, 150) AS n;
+
+-- Neighbours in a row overlap by 500 metres. The middle of each side stands out by one metre, which a simplification removes.
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+SELECT
+    720220000 + n,
+    72022,
+    ST_SetSRID(ST_MakePolygon(ST_MakeLine(ARRAY[
+        ST_MakePoint(west, south), ST_MakePoint(west + 1500, south - 1), ST_MakePoint(west + 3000, south),
+        ST_MakePoint(west + 3001, south + 1250), ST_MakePoint(west + 3000, south + 2500),
+        ST_MakePoint(west + 1500, south + 2501), ST_MakePoint(west, south + 2500),
+        ST_MakePoint(west - 1, south + 1250), ST_MakePoint(west, south)])), 26904),
+    jsonb_build_object(
+        'name', 'process zone ' || n, 'district', 'district-' || (1 + (n - 1) / 4), 'zone_code', 'Z' || lpad(n::text, 2, '0'), 'weight', n * 5)
+FROM generate_series(1, 12) AS n
+CROSS JOIN LATERAL (
+    SELECT 613300 + 2500 * ((n - 1) % 4) AS west, 2355300 + 2700 * ((n - 1) / 4) AS south) AS corner;
 
 SET LOCAL honua.snapshot_load TO DEFAULT;

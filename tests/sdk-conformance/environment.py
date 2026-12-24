@@ -87,6 +87,7 @@ def server_settings(public_url: str, api_key: str, database_host: str) -> dict[s
         "Public__BaseUrl": public_url,
         "Limits__Query__MaxOffset": "1000000",
         "FileStorage__Provider": "Local",
+        "ExecutionAdmission__MaxSubmissionsPerWindow": "0",
     }
 
 

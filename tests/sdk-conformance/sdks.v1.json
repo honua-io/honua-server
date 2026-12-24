@@ -3,7 +3,7 @@
   "sdks": {
     "dotnet": {
       "repository": "honua-io/honua-sdk-dotnet",
-      "requiredCases": {"pr": 193, "nightly": 201, "candidate": 201},
+      "requiredCases": {"pr": 225, "nightly": 233, "candidate": 233},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "read", "live"],
@@ -22,7 +22,7 @@
     },
     "python": {
       "repository": "honua-io/honua-sdk-python",
-      "requiredCases": {"pr": 198, "nightly": 206, "candidate": 206},
+      "requiredCases": {"pr": 230, "nightly": 238, "candidate": 238},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "data-frame", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "data-frame", "read", "live"],
@@ -33,8 +33,7 @@
         "flatgeobuf": ["flatgeobuf-file"],
         "feature-stream": [],
         "ogc-processes": []
-      },
-      "pagesByOffset": ["odata"]
+      }
     },
     "js": {
       "repository": "honua-io/honua-sdk-js",

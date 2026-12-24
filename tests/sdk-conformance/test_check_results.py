@@ -18,7 +18,7 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
 from cases import (  # noqa: E402
-    READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, label, required_counts)
+    READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, label, process_problems, required_counts)
 from check_results import (  # noqa: E402
     Exam, InvalidInput, coverage_problem, gap_list_problems, problem_with, read, repository_suite, stale_part)
 from json_schema import load_json, schema_errors  # noqa: E402
@@ -442,10 +442,42 @@ class RepositoryFilesTests(unittest.TestCase):
                 self.assertEqual(sorted([*support["readPaths"], *support.get("notApplicable", {})]), sorted(asked))
 
     def test_only_an_sdk_with_a_geoprocessing_package_runs_the_process_scenarios(self):
-        for sdk, runs in {"dotnet": 4, "python": 4, "js": 0, "mobile": 0}.items():
+        for sdk, runs in {"dotnet": 36, "python": 36, "js": 0, "mobile": 0}.items():
             with self.subTest(sdk=sdk):
-                self.assertEqual(len([case for case in cases_for(self.suite, sdk) if case.scenario["id"] in ("R19", "R20", "R21")]), runs)
+                self.assertEqual(len([case for case in cases_for(self.suite, sdk)
+                                      if case.transport == "ogc-processes" and is_required(case, "pr")]), runs)
                 self.assertEqual("ogc-processes" in self.suite.sdks[sdk].get("notApplicable", {}), not runs)
+
+    def run_with(self, results):
+        return {"sdk": "python", "suiteVersion": self.scenarios["version"], "results": results}
+
+    def test_a_process_without_a_required_scenario_is_reported(self):
+        self.assertEqual(list(process_problems(self.suite)), [])
+        for change in ("removed", "optional", "not for Python"):
+            scenarios = copy.deepcopy(self.scenarios)
+            joined = next(scenario for scenario in scenarios["scenarios"] if scenario["id"] == "R26")
+            if change == "removed":
+                scenarios["scenarios"].remove(joined)
+            elif change == "optional":
+                joined["optional"] = "reason"
+            else:
+                joined["appliesTo"]["sdks"].remove("python")
+            suite = self.suite._replace(scenarios=scenarios)
+            with self.subTest(change):
+                problems = Exam(suite, "python", "pr", {}, TODAY).problems_in(self.run_with([]))
+                self.assertIn("no scenario covers analytics.spatial-join for python, although the list of processes names R26", problems)
+
+    def test_an_optional_scenario_is_judged_only_when_it_is_reported(self):
+        optional = [case for case in cases_for(self.suite, "python") if "optional" in case.scenario]
+        self.assertEqual([case.scenario["id"] for case in optional], ["R29", "R30", "R31", "R32"])
+        exam = Exam(self.suite, "python", "candidate", {}, TODAY)
+        cancelled = {"scenario": "R29", "transport": "ogc-processes", "status": "passed",
+                     "observations": {"waitEndedWith": "cancelled-error", "serverStatus": "dismissed", "endedInTime": True}}
+        unfinished = {**cancelled, "observations": {**cancelled["observations"], "serverStatus": "running"}}
+        for results, is_reported in (([], False), ([cancelled], False), ([unfinished], True)):
+            with self.subTest(results):
+                problems = exam.problems_in(self.run_with(results))
+                self.assertEqual(any("R29" in problem for problem in problems), is_reported)
 
     def test_a_reader_that_does_not_load_and_a_filter_that_finds_nothing_fail_apart(self):
         answer_key = {"layers": {"edge": {"idsSha256": "ids", "bigValuesSha256": "values", "amountsSha256": "amounts",

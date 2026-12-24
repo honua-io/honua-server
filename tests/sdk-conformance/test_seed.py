@@ -47,7 +47,8 @@ class SeedDefinitionTests(unittest.TestCase):
     def test_declared_layers_are_the_seeded_layers(self):
         stored = seeded_layers()
         crossed = {"crossed_first": stored["crossed_second"], "crossed_second": stored["crossed_first"]}
-        self.assertEqual({**stored, **crossed}, {layer["name"]: layer["id"] for layer in SCENARIOS["layers"]})
+        counted = {name: number for number, name in enumerate(("process_points", "process_zones", "process_empty"))}
+        self.assertEqual({**stored, **crossed, **counted}, {layer["name"]: layer["id"] for layer in SCENARIOS["layers"]})
 
     def test_metadata_function_is_found_in_the_shared_seed(self):
         self.assertTrue(seed.metadata_function_sql().endswith("$$;"))
