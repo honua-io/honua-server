@@ -344,8 +344,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                         ? MetadataV2FieldType.Geography
                         : MetadataV2FieldType.Geometry)
                 {
-                    IsNullable = tableInfo.Columns
-                        .Find(candidate => candidate.Name.Equals(column, StringComparison.OrdinalIgnoreCase))?.IsNullable ?? true
+                    IsNullable = !tableInfo.IsGeometryRequired
+                        || !string.Equals(column, tableInfo.GeometryColumn, StringComparison.OrdinalIgnoreCase)
                 };
     }
 

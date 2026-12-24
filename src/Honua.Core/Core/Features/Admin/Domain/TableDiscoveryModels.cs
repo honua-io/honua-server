@@ -37,6 +37,9 @@ public sealed class TableInfo
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsGeography { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsGeometryRequired { get; init; }
 }
 
 public sealed class ColumnInfo

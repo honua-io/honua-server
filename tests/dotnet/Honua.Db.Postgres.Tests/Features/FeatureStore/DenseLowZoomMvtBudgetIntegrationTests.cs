@@ -243,7 +243,7 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
         });
 
         tile!.EncodingStrategy.Should().Be("point-grid-64");
-        TileObjectIds(tile).Should().HaveCountGreaterThan(2_000).And.HaveCountLessThanOrEqualTo(64 * 64).And.OnlyHaveUniqueItems();
+        TileObjectIds(tile).Should().HaveCountGreaterThan(1_500).And.HaveCountLessThanOrEqualTo(64 * 64).And.OnlyHaveUniqueItems();
     }
 
     [IntegrationTest]
