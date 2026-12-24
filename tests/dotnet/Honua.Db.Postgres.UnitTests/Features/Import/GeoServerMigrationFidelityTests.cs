@@ -252,6 +252,22 @@ public sealed class GeoServerMigrationFidelityTests
             c.Body.Contains("\"source_snapshot\"", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task ImportConfigurationAsync_WhenTheImportStopsAfterItsRunStarted_RecordsTheRunAsFailed()
+    {
+        var runCatalog = new RecordingRunCatalog { RejectSuccess = true };
+        using var handler = new DictionaryHttpHandler(BuildBaseResponses());
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(httpClient, new ServiceStubs { RunCatalog = runCatalog.Object });
+
+        var result = await service.ImportConfigurationAsync(BuildApplyRequest() with { JobId = "job7016" });
+
+        result.Success.Should().BeFalse();
+        runCatalog.CompletedRuns.Should().ContainSingle()
+            .Which.Should().Match<(string RunId, MigrationRunStatus Status, string? Fingerprint, string? Body)>(run =>
+                run.RunId == "geoserver-run-job7016" && run.Status == MigrationRunStatus.Failed);
+    }
+
     private static GeoServerImportRequest BuildApplyRequest()
         => new()
         {
@@ -297,6 +313,7 @@ public sealed class GeoServerMigrationFidelityTests
         {
             ["/geoserver/rest/about/version.xml"] = "<about><resource name=\"GeoServer\"><Version>2.28.0</Version></resource></about>",
             ["/geoserver/rest/settings.json"] = """{"global":{"title":"Demo GeoServer"}}""",
+            ["/geoserver/rest/security/acl/layers.json"] = "{}",
             ["/geoserver/rest/workspaces.json"] = """{"workspaces":{"workspace":[{"name":"demo"}]}}""",
             ["/geoserver/rest/workspaces/demo.json"] = """{"workspace":{"name":"demo","default":true}}""",
             ["/geoserver/rest/workspaces/demo/datastores.json"] = """{"dataStores":{"dataStore":[{"name":"pg"}]}}""",
@@ -313,7 +330,6 @@ public sealed class GeoServerMigrationFidelityTests
                     "defaultStyle":{"name":"roads_style","workspace":"demo"},
                     "resource":{"href":"https://geoserver.example.test/geoserver/rest/workspaces/demo/datastores/pg/featuretypes/roads.json"},
                     "srs":"EPSG:4326","latLonBoundingBox":{"minx":-122.5,"miny":37.7,"maxx":-122.3,"maxy":37.8,"crs":"EPSG:4326"}
-            ["/geoserver/rest/security/acl/layers.json"] = "{}",
                 }}
                 """,
             ["/geoserver/rest/layergroups.json"] = """{"layerGroups":{"layerGroup":""}}""",
@@ -406,6 +422,7 @@ public sealed class GeoServerMigrationFidelityTests
     {
         public List<MigrationRunRecord> StartedRuns { get; } = [];
         public List<(string RunId, MigrationRunStatus Status, string? Fingerprint, string? Body)> CompletedRuns { get; } = [];
+        public bool RejectSuccess { get; init; }
         public IMigrationRunCatalog Object { get; }
 
         public RecordingRunCatalog()
@@ -422,6 +439,11 @@ public sealed class GeoServerMigrationFidelityTests
                     It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string runId, MigrationRunStatus status, DateTimeOffset completedAt, string? packRef, string? fp, string? body, string? note, CancellationToken _) =>
                 {
+                    if (RejectSuccess && status == MigrationRunStatus.Succeeded)
+                    {
+                        throw new InvalidOperationException("The run catalog is unavailable.");
+                    }
+
                     CompletedRuns.Add((runId, status, fp, body));
                     return new MigrationRunRecord { RunId = runId, SourceKind = "geoserver-rest", Status = status, StartedAt = completedAt, CompletedAt = completedAt, EvidencePackRef = packRef, EvidencePackFingerprint = fp, StatusNote = note };
                 });

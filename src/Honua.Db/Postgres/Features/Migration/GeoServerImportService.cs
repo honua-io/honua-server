@@ -264,6 +264,7 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             // sanitized failure result/progress update rather than letting a raw exception (which may
             // carry GeoServer URLs/credentials context) propagate to the caller.
             Log.ImportFailed(_logger, ex.Message, ex);
+            await TryRecordMigrationRunFailedAsync(jobId).ConfigureAwait(false);
 
             var errorProgress = currentProgress with
             {
@@ -626,6 +627,9 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
         [LoggerMessage(7994, LogLevel.Error, "GeoServer import failed: {ErrorMessage}")]
         public static partial void ImportFailed(ILogger logger, string errorMessage, Exception exception);
+
+        [LoggerMessage(79947, LogLevel.Warning, "The failure of GeoServer import {JobId} could not be recorded on its migration run")]
+        public static partial void MigrationRunFailureNotRecorded(ILogger logger, string jobId, Exception exception);
 
         [LoggerMessage(79945, LogLevel.Warning, "GeoServer inventory scan failed for {GeoServerUrl}")]
         public static partial void InventoryScanFailed(ILogger logger, string geoServerUrl, Exception exception);

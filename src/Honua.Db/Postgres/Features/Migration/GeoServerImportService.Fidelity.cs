@@ -104,7 +104,7 @@ internal sealed partial class GeoServerImportService
             flow.MetricsRecorder.SampleResources();
         }
 
-        var migrationRunId = $"geoserver-run-{flow.JobId}";
+        var migrationRunId = GeoServerImportProgress.MigrationRunIdFor(flow.JobId);
         await TryRecordMigrationRunStartedAsync(migrationRunId, flow.ServiceInfo, cancellationToken).ConfigureAwait(false);
 
         MigrationApplyExecutionArtifact applyExecution;
@@ -255,6 +255,33 @@ internal sealed partial class GeoServerImportService
                 },
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    // Has no effect on a run that never started or already ended.
+    private async Task TryRecordMigrationRunFailedAsync(string jobId)
+    {
+        if (MigrationRunCatalog is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await MigrationRunCatalog.RecordCompletedAsync(
+                    GeoServerImportProgress.MigrationRunIdFor(jobId),
+                    MigrationRunStatus.Failed,
+                    DateTimeOffset.UtcNow,
+                    evidencePackRef: null,
+                    evidencePackFingerprint: null,
+                    evidencePackBody: null,
+                    statusNote: "The import stopped before it completed.",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.MigrationRunFailureNotRecorded(_logger, jobId, ex);
+        }
     }
 
     private async Task TryRecordMigrationRunCompletedAsync(
