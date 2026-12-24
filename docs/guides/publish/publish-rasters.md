@@ -83,7 +83,7 @@ For rasters imported into PostGIS, verify ImageServer export:
 
 Other protocol surfaces over the imported PostGIS raster backend:
 
-> Open `/ogc/coverages/collections`, `/rest/services/{layerId}/ImageServer/WCS?service=WCS&request=GetCapabilities` in a browser.
+> Open `/ogc/coverages/collections`, `/rest/services/{layerId}/ImageServer/WCS?service=WCS&request=GetCapabilities` in a browser. The WCS route needs the `Wcs` protocol enabled on the service.
 
 ```json
 {"collections": [{"id": "…", …}], …}

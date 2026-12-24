@@ -117,15 +117,11 @@ internal sealed partial class PostgresVersionManager
         }
 
         var diff = ComputeAttributeDiffs(row.BaseAttrs, row.DefaultAttrs, row.VersionAttrs);
-        if (diff.ReportedFields.Length > 0)
-        {
-            return row.ToConflict(ReplicaConflictType.Attribute, diff.FieldDiffs);
-        }
-
-        var geometryDrifted = !GeometriesEqual(row.BaseGeomEwkb, row.DefaultGeomEwkb);
-        return row.ToConflict(
-            geometryDrifted ? ReplicaConflictType.Geometry : ReplicaConflictType.Attribute,
-            ImmutableArray<VersionConflictFieldDiff>.Empty);
+        var onlyGeometryDrifted = diff.DefaultChangedFields.Count == 0
+            && !GeometriesEqual(row.BaseGeomEwkb, row.DefaultGeomEwkb);
+        return onlyGeometryDrifted
+            ? row.ToConflict(ReplicaConflictType.Geometry, ImmutableArray<VersionConflictFieldDiff>.Empty)
+            : row.ToConflict(ReplicaConflictType.Attribute, diff.FieldDiffs);
     }
 
     private static ThreeWayAttributeDiff ComputeAttributeDiffs(

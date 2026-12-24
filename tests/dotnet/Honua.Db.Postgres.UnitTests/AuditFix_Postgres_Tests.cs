@@ -229,6 +229,26 @@ public sealed class AuditFix_Postgres_Tests
     }
 
     [Fact]
+    public void PostgresVersionManager_ClassifyDriftConflict_BranchAttributeEditDoesNotHideGeometryDrift()
+    {
+        var conflict = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
+        {
+            LayerId = 1,
+            ObjectId = 12,
+            BranchOp = 2,
+            DefaultExists = true,
+            BaseAttrs = """{"name":"Original"}""",
+            DefaultAttrs = """{"name":"Original"}""",
+            VersionAttrs = """{"name":"Renamed"}""",
+            BaseGeomEwkb = [1, 2, 3],
+            DefaultGeomEwkb = [1, 2, 4],
+        });
+
+        conflict.ConflictType.Should().Be(ReplicaConflictType.Geometry);
+        conflict.FieldDiffs.Should().BeEmpty();
+    }
+
+    [Fact]
     public void PostgresVersionManager_ClassifyDriftConflict_ClassifiesEwkbGeometryAndAttributeDiffs()
     {
         var geometryDrift = PostgresVersionManager.ClassifyDriftConflict(new PostgresVersionManager.DriftRow
