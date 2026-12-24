@@ -26,7 +26,7 @@ Every schema change after the baseline in `eng/schema/expand-contract-baseline.t
    previous release no longer reads or writes what it removes.
 
 Three checks hold the rule. None can be waived by an annotation or a review comment. The first two run
-inside required checks. The third blocks a merge only once branch protection names it.
+inside required checks. `PR Gate` waits for the third and fails unless it succeeds.
 
 | Check | Where | What it proves |
 |---|---|---|

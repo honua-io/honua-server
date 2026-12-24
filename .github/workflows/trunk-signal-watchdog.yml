@@ -224,6 +224,17 @@ jobs:
             const repo = context.repo;
             const redRunsToAlarm = Number(process.env.RED_RUNS_TO_ALARM);
             const verdicts = ['success', ...process.env.RED_CONCLUSIONS.split(' ')];
+            // While a finished run is run again, and when that attempt is cancelled, the last attempt with a
+            // verdict still speaks for the run. auto-merge-ready.test.js keeps the copies of this function equal.
+            const attemptWithVerdict = async run => {
+              let attempt = run;
+              while (!verdicts.includes(attempt.conclusion) && attempt.run_attempt > 1) {
+                const earlier = await github.rest.actions.getWorkflowRunAttempt({
+                  ...context.repo, run_id: run.id, attempt_number: attempt.run_attempt - 1 });
+                attempt = earlier.data;
+              }
+              return verdicts.includes(attempt.conclusion) ? attempt : undefined;
+            };
             const fullTitles = ['CI full', 'CI routed '];
             const fullResults = [];
             for (let page = 1; page <= 10; page++) {
@@ -231,10 +242,9 @@ jobs:
                 ...repo, workflow_id: 'ci.yml', branch: 'trunk', per_page: 100, page,
               });
               for (const run of response.data.workflow_runs) {
-                if (fullTitles.some(prefix => (run.display_title || '').startsWith(prefix))
-                    && run.status === 'completed' && verdicts.includes(run.conclusion)) {
-                  fullResults.push(run);
-                }
+                if (!fullTitles.some(prefix => (run.display_title || '').startsWith(prefix))) continue;
+                const verdict = await attemptWithVerdict(run);
+                if (verdict) fullResults.push(verdict);
               }
               if (fullResults.some(run => run.conclusion === 'success')) break;
               if (!/;\s*rel="next"/.test(response.headers?.link ?? '')) break;

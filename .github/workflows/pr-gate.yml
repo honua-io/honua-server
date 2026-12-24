@@ -1911,7 +1911,7 @@ jobs:
     # PR marked ready merge before its heavy jobs ran. Ready runs keep the name.
     name: ${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}
     if: always()
-    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles]
+    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke, protocol-profiles, previous-image-compatibility]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_build && fromJSON('{"group":"honua-server-gate","labels":["honua-build"]}') || vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1931,6 +1931,7 @@ jobs:
           POSTGRES_COMPAT_RESULT: ${{ needs.postgres-compat.result }}
           AOT_PUBLISH_SMOKE_RESULT: ${{ needs.aot-publish-smoke.result }}
           PROTOCOL_PROFILES_RESULT: ${{ needs.protocol-profiles.result }}
+          PREVIOUS_IMAGE_RESULT: ${{ needs.previous-image-compatibility.result }}
         run: |
           # Draft admission deliberately skips heavy work. Failed or cancelled
           # work still fails, and the lightweight Format check must succeed.
@@ -1939,7 +1940,7 @@ jobs:
               echo "::error::Draft PR Gate failed: format=${FORMAT_RESULT}"
               exit 1
             fi
-            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}" "${POSTGRES_COMPAT_RESULT}" "${AOT_PUBLISH_SMOKE_RESULT}" "${PROTOCOL_PROFILES_RESULT}"; do
+            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}" "${POSTGRES_COMPAT_RESULT}" "${AOT_PUBLISH_SMOKE_RESULT}" "${PROTOCOL_PROFILES_RESULT}" "${PREVIOUS_IMAGE_RESULT}"; do
               if [[ "${result}" != success && "${result}" != skipped ]]; then
                 echo "::error::Draft PR Gate failed: heavy dependency=${result}"
                 exit 1
@@ -1972,6 +1973,11 @@ jobs:
           fi
           if [[ "${PROTOCOL_PROFILES_RESULT}" != success && "${PROTOCOL_PROFILES_RESULT}" != skipped ]]; then
             echo "::error::PR Gate failed: protocol-profiles=${PROTOCOL_PROFILES_RESULT}"
+            exit 1
+          fi
+          # The job also succeeds when no migration changed, so a skip is never a pass.
+          if [[ "${PREVIOUS_IMAGE_RESULT}" != success ]]; then
+            echo "::error::PR Gate failed: previous-image-compatibility=${PREVIOUS_IMAGE_RESULT}"
             exit 1
           fi
           if [[ "${SERVER_PRODUCER_RESULT}" != "success" ]]; then

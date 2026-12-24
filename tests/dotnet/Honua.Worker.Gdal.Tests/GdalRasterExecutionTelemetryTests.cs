@@ -8,6 +8,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.TestKit.Attributes;
+using Honua.Tests.Telemetry;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -97,8 +98,7 @@ public sealed class GdalRasterExecutionTelemetryTests
     {
         var capture = new TelemetryCapture();
         using var meterListener = capture.CreateMeterListener();
-        using var activityListener = capture.CreateActivityListener();
-        ActivitySource.AddActivityListener(activityListener);
+        using var activities = new ActivityCapture(GdalRasterExecutionTelemetry.TelemetrySourceName);
 
         var context = new RecordingJobExecutionContext("op-refused-secret");
         var observation = new DispatchTelemetryObservation
@@ -111,17 +111,22 @@ public sealed class GdalRasterExecutionTelemetryTests
         };
 
         await GdalRasterExecutionTelemetry.EmitAsync(context, observation, CancellationToken.None);
-
         capture.PhaseDurationRecorded.Should().BeTrue();
         capture.RejectionRecorded.Should().BeTrue();
         capture.RecordedTags.Should().NotBeEmpty();
         capture.RecordedTags.Should().OnlyContain(tag => RasterExecutionTelemetry.IsAllowedMetricDimension(tag.Key));
-        capture.CapturedActivity.Should().NotBeNull();
-        capture.CapturedActivity!.OperationName.Should().Be(RasterExecutionTelemetry.Activities.Run);
-        capture.CapturedActivity.GetTagItem(RasterExecutionTelemetry.TraceAttributes.Placement).Should().Be("local");
-        capture.CapturedActivity.GetTagItem(RasterExecutionTelemetry.TraceAttributes.WorkerVersion).Should().NotBeNull();
-        capture.CapturedActivity.GetTagItem(RasterExecutionTelemetry.TraceAttributes.Outcome).Should().Be("refused");
-        capture.CapturedActivity.GetTagItem(RasterExecutionTelemetry.TraceAttributes.ReasonCode).Should().Be("staged-input-invalid");
+
+        using (ActivityCapture.StartIndependentParent())
+        {
+            var unrelated = observation with { Outcome = RasterTelemetryOutcome.Succeeded, ReasonCode = "ok" };
+            await GdalRasterExecutionTelemetry.EmitAsync(context, unrelated, CancellationToken.None);
+        }
+
+        var span = activities.SingleActivity(RasterExecutionTelemetry.Activities.Run);
+        span.GetTagItem(RasterExecutionTelemetry.TraceAttributes.Placement).Should().Be("local");
+        span.GetTagItem(RasterExecutionTelemetry.TraceAttributes.WorkerVersion).Should().NotBeNull();
+        span.GetTagItem(RasterExecutionTelemetry.TraceAttributes.Outcome).Should().Be("refused");
+        span.GetTagItem(RasterExecutionTelemetry.TraceAttributes.ReasonCode).Should().Be("staged-input-invalid");
     }
 
     private sealed class TelemetryCapture
@@ -129,7 +134,6 @@ public sealed class GdalRasterExecutionTelemetryTests
         public List<KeyValuePair<string, object?>> RecordedTags { get; } = [];
         public bool PhaseDurationRecorded { get; private set; }
         public bool RejectionRecorded { get; private set; }
-        public Activity? CapturedActivity { get; private set; }
 
         public MeterListener CreateMeterListener()
         {
@@ -162,13 +166,6 @@ public sealed class GdalRasterExecutionTelemetryTests
             listener.Start();
             return listener;
         }
-
-        public ActivityListener CreateActivityListener() => new()
-        {
-            ShouldListenTo = static source => source.Name == GdalRasterExecutionTelemetry.TelemetrySourceName,
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => CapturedActivity = activity,
-        };
 
         private void AddTags(ReadOnlySpan<KeyValuePair<string, object?>> tags)
         {
