@@ -22,8 +22,10 @@ public sealed partial class PostgresOpsHealthRollupStoreTests
         {
             for (var minute = 0; minute < 60; minute++)
             {
-                await store.WriteSampleAsync(HealthSample("replica-a", Hour.AddMinutes(minute), incident: minute is 5 or 6));
-                await store.WriteSampleAsync(HealthSample("replica-b", Hour.AddMinutes(minute), incident: false));
+                await store.WriteSampleAsync(minute is 5 or 6
+                    ? IncidentSample("replica-a", Hour.AddMinutes(minute))
+                    : CalmSample("replica-a", Hour.AddMinutes(minute)));
+                await store.WriteSampleAsync(CalmSample("replica-b", Hour.AddMinutes(minute)));
             }
 
             var firstPass = HourLeavesRetention.AddMinutes(-10);
@@ -46,8 +48,8 @@ public sealed partial class PostgresOpsHealthRollupStoreTests
     public async Task DownsampleAndPrune_ConcurrentWhenHourExpires_KeepsIncident()
         => await WithStoreAsync(async store =>
         {
-            await store.WriteSampleAsync(HealthSample("replica-a", Hour, incident: true));
-            await store.WriteSampleAsync(HealthSample("replica-a", Hour.AddMinutes(4), incident: false));
+            await store.WriteSampleAsync(IncidentSample("replica-a", Hour));
+            await store.WriteSampleAsync(CalmSample("replica-a", Hour.AddMinutes(4)));
 
             await Task.WhenAll(Enumerable.Range(0, 4).Select(replica => store.DownsampleAndPruneAsync(
                 HourLeavesRetention.AddMinutes(58 + replica), OpsHealthRollupRetentionPolicy.Default)));
@@ -62,9 +64,9 @@ public sealed partial class PostgresOpsHealthRollupStoreTests
     public async Task DownsampleAndPrune_FirstPassAfterLongStop_IncludesSamplesWrittenSinceLastPass()
         => await WithStoreAsync(async store =>
         {
-            await store.WriteSampleAsync(HealthSample("replica-a", Hour, incident: false));
+            await store.WriteSampleAsync(CalmSample("replica-a", Hour));
             await store.DownsampleAndPruneAsync(Hour.AddMinutes(1), OpsHealthRollupRetentionPolicy.Default);
-            await store.WriteSampleAsync(HealthSample("replica-a", Hour.AddMinutes(3), incident: true));
+            await store.WriteSampleAsync(IncidentSample("replica-a", Hour.AddMinutes(3)));
 
             foreach (var now in new[] { Hour.AddDays(3), Hour.AddDays(3).AddMinutes(5) })
             {
@@ -81,11 +83,11 @@ public sealed partial class PostgresOpsHealthRollupStoreTests
         => await WithStoreAsync(async store =>
         {
             var lateSampleAt = Hour.AddMinutes(58);
-            await store.WriteSampleAsync(HealthSample("replica-a", Hour.AddMinutes(55), incident: false));
+            await store.WriteSampleAsync(CalmSample("replica-a", Hour.AddMinutes(55)));
             await store.DownsampleAndPruneAsync(HourLeavesRetention.AddMinutes(30), OpsHealthRollupRetentionPolicy.Default);
             (await SummarizeAsync(store, OpsHealthRollupTier.Hourly, Hour)).Should().Be(Calm);
 
-            await store.WriteSampleAsync(HealthSample("replica-a", lateSampleAt, incident: true));
+            await store.WriteSampleAsync(IncidentSample("replica-a", lateSampleAt));
             await store.DownsampleAndPruneAsync(HourLeavesRetention.AddMinutes(35), OpsHealthRollupRetentionPolicy.Default);
 
             (await SummarizeAsync(store, OpsHealthRollupTier.Hourly, Hour)).Should().Be(Incident);
@@ -96,10 +98,10 @@ public sealed partial class PostgresOpsHealthRollupStoreTests
     public async Task DownsampleAndPrune_SampleWrittenAfterItsHourWasPruned_DoesNotReplaceCoarseRows()
         => await WithStoreAsync(async store =>
         {
-            await store.WriteSampleAsync(HealthSample("replica-a", Hour, incident: true));
+            await store.WriteSampleAsync(IncidentSample("replica-a", Hour));
             await store.DownsampleAndPruneAsync(HourLeavesRetention.AddHours(1), OpsHealthRollupRetentionPolicy.Default);
 
-            await store.WriteSampleAsync(HealthSample("replica-a", Hour.AddMinutes(4), incident: false));
+            await store.WriteSampleAsync(CalmSample("replica-a", Hour.AddMinutes(4)));
             await store.DownsampleAndPruneAsync(HourLeavesRetention.AddMinutes(65), OpsHealthRollupRetentionPolicy.Default);
 
             foreach (var tier in CoarseTiers)
@@ -122,13 +124,16 @@ public sealed partial class PostgresOpsHealthRollupStoreTests
         }
     }
 
-    private static OpsHealthRollupSample HealthSample(string replicaId, DateTimeOffset capturedAt, bool incident)
+    private static OpsHealthRollupSample IncidentSample(string replicaId, DateTimeOffset capturedAt)
     {
-        var sample = Sample(replicaId, capturedAt, incident ? ("FeatureServer", 100, 60, 500, 8000, 8900, 9000) : ("FeatureServer", 100, 0, 5, 10, 15, 20));
-        return sample with
-        {
-            Vitals = sample.Vitals with { OverallStatus = incident ? "Unhealthy" : "Healthy", ErrorRate = incident ? 0.6 : 0 },
-        };
+        var sample = Sample(replicaId, capturedAt, ("FeatureServer", 100, 60, 500, 8000, 8900, 9000));
+        return sample with { Vitals = sample.Vitals with { OverallStatus = "Unhealthy", ErrorRate = 0.6 } };
+    }
+
+    private static OpsHealthRollupSample CalmSample(string replicaId, DateTimeOffset capturedAt)
+    {
+        var sample = Sample(replicaId, capturedAt, ("FeatureServer", 100, 0, 5, 10, 15, 20));
+        return sample with { Vitals = sample.Vitals with { ErrorRate = 0 } };
     }
 
     private static async Task<string> SummarizeAsync(PostgresOpsHealthRollupStore store, OpsHealthRollupTier tier, DateTimeOffset bucketStart)
