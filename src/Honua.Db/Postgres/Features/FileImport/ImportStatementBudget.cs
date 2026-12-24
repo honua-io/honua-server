@@ -12,6 +12,8 @@ internal static class ImportStatementBudget
 {
     internal static readonly TimeSpan Limit = TimeSpan.FromHours(1);
 
+    internal static readonly int CommandTimeoutSeconds = TransactionStatementBudget.CommandTimeoutSeconds(Limit);
+
     private static readonly string LimitSetting = TransactionStatementBudget.ToSetting(Limit);
 
     // Lock waits keep the session's lock timeout, so a long-running reader cannot stall the swap indefinitely.

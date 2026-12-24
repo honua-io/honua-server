@@ -701,6 +701,17 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
 
         public List<MigrationFeatureCopyRequest> FeatureCopyRequests { get; } = [];
 
+        public List<MigrationFeatureCopyRequest> DiscardedCopies { get; } = [];
+
+        public Task DiscardFeatureCopyAsync(
+            string connectionString,
+            MigrationFeatureCopyRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            DiscardedCopies.Add(request);
+            return Task.CompletedTask;
+        }
+
         public MigrationFeatureCopyStatus FeatureCopyStatus { get; init; } = MigrationFeatureCopyStatus.SourceMissing;
 
         public Task<MigrationCatalogWriteOutcome> EnsureCatalogServiceAsync(

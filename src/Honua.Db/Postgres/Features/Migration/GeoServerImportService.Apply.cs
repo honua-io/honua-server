@@ -327,21 +327,23 @@ internal sealed partial class GeoServerImportService
         // through to the original publish path which preserves slice-1 behavior.
         var publishSchema = target.Schema;
         var publishTable = target.Table;
+        MigrationFeatureCopyRequest? copyRequest = null;
         MigrationFeatureCopyOutcome? copyOutcome = null;
         if (scope.Request.ApplyMode && _catalogWriter != null)
         {
             var copyTargetTable = BuildFeatureCopyTargetTable(target, step.SourceId);
+            copyRequest = new MigrationFeatureCopyRequest
+            {
+                SourceSchema = target.Schema,
+                SourceTable = target.Table,
+                TargetSchema = "honua_data",
+                TargetTable = copyTargetTable
+            };
             try
             {
                 copyOutcome = await _catalogWriter.CopyFeatureDataAsync(
                         _connectionProvider.GetConnectionString(),
-                        new MigrationFeatureCopyRequest
-                        {
-                            SourceSchema = target.Schema,
-                            SourceTable = target.Table,
-                            TargetSchema = "honua_data",
-                            TargetTable = copyTargetTable
-                        },
+                        copyRequest,
                         cancellationToken)
                     .ConfigureAwait(false);
 
@@ -426,9 +428,12 @@ internal sealed partial class GeoServerImportService
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Validation)
         {
-            return CreateUnpublishedLayerResult(
-                step,
-                "The target table failed catalog publication validation and requires operator review.");
+            if (copyRequest is not null && copyOutcome?.Status == MigrationFeatureCopyStatus.Copied)
+            {
+                await DiscardUnpublishedCopyAsync(step, copyRequest, cancellationToken).ConfigureAwait(false);
+            }
+
+            return CreateUnpublishedLayerResult(step, DescribeRefusedTable($"{publishSchema}.{publishTable}", copyOutcome, ex.Message));
         }
         catch (LayerPublishingException)
         {
