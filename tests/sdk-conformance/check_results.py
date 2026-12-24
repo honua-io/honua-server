@@ -212,10 +212,15 @@ class Exam:
     def _outdated_gaps(self, outcomes: Outcomes, gaps: list[dict[str, Any]]) -> Iterator[str]:
         for gap in gaps:
             if self._is_expired(gap):
-                yield f"{gap_label(gap)} expired on {gap['expires']}"
+                yield f"{gap_label(gap)} expired on {gap['expires']}. {self._where_gaps_change()}"
             passing = stale_part(gap, outcomes)
             if passing:
-                yield f"{gap_label(gap)} is stale: {passing} passes, so remove it"
+                yield f"{gap_label(gap)} is stale: {passing} passes. {self._where_gaps_change()}"
+
+    def _where_gaps_change(self) -> str:
+        """An SDK repository reads the list at the commit it pins and cannot edit it."""
+        return (f"This is the gap list of suite {self.suite.scenarios['version']}. Pin the newest suite first, and change "
+                "gaps.v1.json in honua-server only if the gap is still there")
 
 
 def read(path: Path, schema_name: str | None = None) -> Any:

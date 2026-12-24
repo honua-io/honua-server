@@ -315,7 +315,8 @@ contain it, so a run that fails for another reason is not excused. The runner ha
 A gap with `observations` and without `onlyUnanswered` also excuses wrong values. Its optional `reason` says why they are wrong.
 
 An expired gap fails the run. So does a stale one, whose combinations all pass, or one that names an observation that is
-right in all of them: remove it, or that name.
+right in all of them: remove it, or that name. An SDK repository reads the list at the commit it pins, so it takes a newer
+pin first. Only a gap that the newest suite still lists has to change here.
 
 ## In another repository
 

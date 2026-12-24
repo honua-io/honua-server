@@ -181,6 +181,13 @@ class CheckResultsTests(unittest.TestCase):
     def test_a_stale_gap_fails(self):
         self.assert_one_problem(check(passing_run(), [gap()]), "stale")
 
+    def test_an_outdated_gap_says_whose_list_it_is_and_to_pin_the_newest_suite_first(self):
+        for outdated in (gap(), gap(added="2030-02-12", expires="2030-03-14")):
+            with self.subTest(outdated["expires"]):
+                for problem in check(passing_run(), [outdated]):
+                    self.assertRegex(problem, r"\. This is the gap list of suite 1\.0\.0\. Pin the newest suite first, and change "
+                                              r"gaps\.v1\.json in honua-server only if the gap is still there$")
+
     def test_a_gap_is_not_stale_while_one_combination_fails_or_its_tier_does_not_run(self):
         run = passing_run()
         run["results"][0]["status"] = "failed"
