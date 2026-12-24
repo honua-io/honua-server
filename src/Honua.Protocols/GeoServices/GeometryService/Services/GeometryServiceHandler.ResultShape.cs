@@ -2,9 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using Honua.Core.Geometries;
 using Honua.Protocols.GeoServices.GeometryService.Models;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Protocols.GeoServices.GeometryService.Services;
 
@@ -76,7 +76,7 @@ internal sealed partial class GeometryServiceHandler
     private static byte[] WriteKeepingOrdinates(Geometry geometry)
     {
         var first = geometry.Coordinate;
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: !double.IsNaN(first.Z), emitM: !double.IsNaN(first.M));
+        var writer = new GeometryWkbWriter { WritesZ = !double.IsNaN(first.Z), WritesM = !double.IsNaN(first.M) };
         return writer.Write(geometry);
     }
 

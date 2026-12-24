@@ -15,6 +15,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
@@ -54,10 +55,10 @@ public static partial class GeoParquetFeatureWriter
         => _dimensionPreservingWkbReader ??= new WKBReader(new NtsGeometryServices(PackedCoordinateSequenceFactory.DoubleFactory));
 
     [ThreadStatic]
-    private static WKBWriter? _wkbWriter2D;
+    private static GeometryWkbWriter? _wkbWriter2D;
 
     [ThreadStatic]
-    private static WKBWriter? _wkbWriter3D;
+    private static GeometryWkbWriter? _wkbWriter3D;
 
     public static async Task<(ReadOnlyMemory<byte> response, string contentType)> FormatAsGeoParquetAsync(
         GeoParquetPage page, GeoParquetStreamEncodingOptions options, CancellationToken cancellationToken = default)
@@ -1221,15 +1222,15 @@ public static partial class GeoParquetFeatureWriter
         };
     }
 
-    private static WKBWriter GetWkbWriter(bool emitZ)
+    private static GeometryWkbWriter GetWkbWriter(bool emitZ)
     {
         if (emitZ)
         {
-            _wkbWriter3D ??= new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true, emitM: false) { Strict = true };
+            _wkbWriter3D ??= new GeometryWkbWriter { WritesZ = true };
             return _wkbWriter3D;
         }
 
-        _wkbWriter2D ??= new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: false, emitM: false) { Strict = true };
+        _wkbWriter2D ??= new GeometryWkbWriter();
         return _wkbWriter2D;
     }
 

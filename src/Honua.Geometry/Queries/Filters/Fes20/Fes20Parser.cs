@@ -8,9 +8,9 @@ using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Core.Queries.Filters.Fes20;
 
@@ -623,7 +623,7 @@ public static class Fes20Parser
         }
 
         return new GeometryLiteral(
-            new WKBWriter(ByteOrder.LittleEndian, handleSRID: false).Write(geometry),
+            new GeometryWkbWriter().Write(geometry),
             srid,
             element.ToString(SaveOptions.DisableFormatting));
     }
@@ -1342,7 +1342,7 @@ public static class Fes20Parser
             geometry = geometryFactory.ToGeometry(new Envelope(minX, maxX, minY, maxY));
         }
 
-        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false).Write(geometry);
+        return new GeometryWkbWriter().Write(geometry);
     }
 
     private static void ValidateEnvelopeCoordinates(

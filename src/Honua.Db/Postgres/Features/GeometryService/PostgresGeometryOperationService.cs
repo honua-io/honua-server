@@ -7,6 +7,7 @@ using Honua.Core.Features.GeometryService.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -322,7 +323,7 @@ internal sealed class PostgresGeometryOperationService(
         var coordinates = geometry.Coordinates;
         var emitZ = coordinates.Any(static coordinate => !double.IsNaN(coordinate.Z));
         var emitM = coordinates.Any(static coordinate => !double.IsNaN(coordinate.M));
-        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ, emitM).Write(geometry);
+        return new GeometryWkbWriter { WritesZ = emitZ, WritesM = emitM }.Write(geometry);
     }
 
     private sealed class WebMercatorLatitudeClampFilter : ICoordinateSequenceFilter
