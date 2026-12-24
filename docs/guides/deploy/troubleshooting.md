@@ -218,6 +218,18 @@ before retrying; cancellation and deployment rollback do not undo data writes.
 Automatic remote-to-local reproduction and per-process Git rollback are separate
 capabilities and are not provided by these local commands.
 
+## Raster worker alerts
+
+| Alert | Diagnosis | Fix |
+|---|---|---|
+| `HonuaRasterQueueStale` | No worker takes the job. `local`: no raster worker runs, or all are busy. `batch`: the compute environment is full, disabled or cannot start the requested size | Start or add workers; for Batch, read the job's status reason and check the compute environment's limits |
+| `HonuaRasterScratchLow` | The worker's scratch volume is more than 90% full | Enlarge the volume behind `GdalWorker__ScratchRoot`, or run fewer jobs per volume |
+| `HonuaRasterScratchExhausted` | A job needed more scratch than was left | Compare `estimate.expectedScratchBytes` with `actual.peakScratchBytes` in the job's `rasterExecution`, then enlarge the volume or reduce the input |
+| `HonuaRasterArtifactBytesAbnormal` | Outputs are over 1 GiB and ten times larger than usual, often a wrong cell size or extent | Open the newest raster jobs and compare `actual.outputCells` with what the request needed |
+
+A failed raster job's `failureClass` says what ended it; see
+[Raster execution telemetry](../../reference/raster-execution-telemetry.md#failure-classes).
+
 ## Tiles and rendering
 
 | Symptom | Diagnosis | Fix |

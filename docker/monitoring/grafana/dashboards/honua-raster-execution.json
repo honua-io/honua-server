@@ -12,7 +12,7 @@
       }
     ]
   },
-  "description": "Raster execution telemetry (#3104): queue age, placement split (local vs batch), phase durations, admission rejections, cache efficiency, and approximate Batch cost estimate.",
+  "description": "Raster executions: how long jobs wait, what each phase takes, what is refused or fails and why, how much data moves, and the memory and scratch they use.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
@@ -21,14 +21,14 @@
   "panels": [
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "description": "Oldest queued raster job age by placement and backend family.",
+      "description": "How long the oldest waiting raster job has been ready to run. Zero means none waits; no line means the server is not scraped.",
       "fieldConfig": { "defaults": { "min": 0, "unit": "s" }, "overrides": [] },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
       "id": 1,
       "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
       "targets": [
         {
-          "expr": "max(raster_execution_queue_age_seconds) by (placement, backend_family)",
+          "expr": "max(raster_execution_queue_age) by (placement, backend_family)",
           "legendFormat": "{{placement}} / {{backend_family}}",
           "refId": "A"
         }
@@ -72,41 +72,132 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "description": "Raster artifact cache hit ratio by placement.",
-      "fieldConfig": { "defaults": { "min": 0, "max": 1, "unit": "percentunit" }, "overrides": [] },
+      "description": "Failed executions by what ended them: scratch, memory, time limit, artifact storage, algorithm, input or other.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "short" }, "overrides": [] },
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
       "id": 4,
       "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
       "targets": [
         {
-          "expr": "sum(rate(raster_artifact_cache_operations_total{cache_result=\"hit\"}[10m])) by (placement) / sum(rate(raster_artifact_cache_operations_total{cache_result=~\"hit|miss\"}[10m])) by (placement)",
-          "legendFormat": "{{placement}}",
+          "expr": "sum(increase(raster_execution_failures_total[15m])) by (placement, failure_class)",
+          "legendFormat": "{{placement}} {{failure_class}}",
           "refId": "A"
         }
       ],
-      "title": "Raster Artifact Cache Hit Ratio",
+      "title": "Raster Failures by Class",
       "type": "timeseries"
     },
     {
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "description": "Approximate rolling 24h Batch raster cost estimate by pricing model (not billing reconciliation).",
-      "fieldConfig": { "defaults": { "min": 0, "unit": "currencyUSD" }, "overrides": [] },
+      "description": "Artifact-store reads by cache result. The raster worker has no artifact cache, so every read is a bypass.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "ops" }, "overrides": [] },
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
       "id": 5,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }
-      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
       "targets": [
         {
-          "expr": "sum(increase(raster_batch_estimated_cost_total[24h])) by (pricing_model)",
-          "legendFormat": "{{pricing_model}}",
+          "expr": "sum(rate(raster_artifact_cache_operations_total[10m])) by (placement, cache_result)",
+          "legendFormat": "{{placement}} {{cache_result}}",
           "refId": "A"
         }
       ],
-      "title": "Batch Estimated Cost (24h)",
-      "type": "stat"
+      "title": "Artifact Reads by Cache Result",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Bytes per second read from and written to the artifact store.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "Bps" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
+      "id": 6,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(rate(raster_artifact_io_bytes_total[5m])) by (placement, operation)",
+          "legendFormat": "{{placement}} {{operation}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Artifact Store Throughput",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Input cells expected from the request, next to the cells of the rasters that were opened.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 16 },
+      "id": 7,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "sum(increase(raster_execution_estimated_cells_total[15m])) by (placement)",
+          "legendFormat": "{{placement}} estimated",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(increase(raster_execution_actual_cells_total[15m])) by (placement)",
+          "legendFormat": "{{placement}} actual",
+          "refId": "B"
+        }
+      ],
+      "title": "Input Cells: Estimated and Actual",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "P95 of the peak resident memory of the largest native tool process and of the peak scratch use, per execution.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+      "id": 8,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(raster_worker_peak_rss_bucket[15m])) by (le, placement))",
+          "legendFormat": "{{placement}} memory",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(raster_worker_peak_scratch_bucket[15m])) by (le, placement))",
+          "legendFormat": "{{placement}} scratch",
+          "refId": "B"
+        }
+      ],
+      "title": "Peak Memory and Scratch (p95)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "Free share of the scratch volume of each long-running worker.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "percentunit" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "id": 9,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "min(raster_worker_scratch_available_ratio) by (instance)",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Scratch Space Available",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "description": "P95 of the output bytes one execution published.",
+      "fieldConfig": { "defaults": { "min": 0, "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "id": 10,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(raster_artifact_size_bytes_bucket[1h])) by (le, placement))",
+          "legendFormat": "{{placement}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Output Size per Execution (p95)",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",

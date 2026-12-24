@@ -38,7 +38,7 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
         @"^""(?<value>(?:[^""\\]|\\.)*)""$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex HonuaSeriesReference = new(
-        @"honua_[a-z0-9_]+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        @"\b(?:honua|raster)_[a-z0-9_]+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex YamlExpression = new(
         @"^\s*expr:\s*(?<expr>.*)$",
@@ -216,7 +216,7 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
     {
         // The consumer half of the guard. Renaming a series is only half a break; the other half is
         // a dashboard or alert rule left pointing at the old name, which Prometheus answers with an
-        // empty vector and no error. Every `honua_`-prefixed identifier used inside a committed
+        // empty vector and no error. Every `honua_` or `raster_` identifier used inside a committed
         // PromQL expression must therefore resolve to a series this repository exports, to a label
         // name, or to an explicitly recorded known gap. Only expressions are scanned: prose in a
         // panel description may name a metric freely.

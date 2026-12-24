@@ -1,0 +1,92 @@
+# Run from this directory: promtool test rules alerts.test.yml
+rule_files:
+- alerts.yml
+evaluation_interval: 1m
+tests:
+- name: A stale queue fires for its own placement only
+  interval: 1m
+  input_series:
+  - series: raster_execution_queue_age{placement="batch",backend_family="aws-batch"}
+    values: 0+60x40
+  - series: raster_execution_queue_age{placement="local",backend_family="local-native"}
+    values: 0x40
+  alert_rule_test:
+  - eval_time: 19m
+    alertname: HonuaRasterQueueStale
+    exp_alerts: []
+  - eval_time: 21m
+    alertname: HonuaRasterQueueStale
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        placement: batch
+      exp_annotations:
+        summary: Raster jobs are waiting too long for a worker
+        description: The oldest waiting batch raster job has been ready for 21m 0s.
+        runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts
+
+- name: One scratch failure fires at once and a full volume fires after its hold
+  interval: 1m
+  input_series:
+  - series: raster_execution_failures_total{placement="local",failure_class="scratch-capacity"}
+    values: 0x10 1x20
+  - series: raster_execution_failures_total{placement="local",failure_class="algorithm"}
+    values: 0+5x30
+  - series: raster_worker_scratch_available_ratio{instance="worker-1"}
+    values: 0.5x10 0.05x20
+  - series: raster_worker_scratch_available_ratio{instance="worker-2"}
+    values: 0.5x30
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: HonuaRasterScratchExhausted
+    exp_alerts: []
+  - eval_time: 12m
+    alertname: HonuaRasterScratchExhausted
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        placement: local
+      exp_annotations:
+        summary: Raster jobs failed because scratch space ran out
+        description: local raster executions failed on a full scratch volume in the last 15 minutes.
+        runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts
+  - eval_time: 12m
+    alertname: HonuaRasterScratchLow
+    exp_alerts: []
+  - eval_time: 18m
+    alertname: HonuaRasterScratchLow
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        instance: worker-1
+      exp_annotations:
+        summary: A raster worker is running out of scratch space
+        description: Raster worker worker-1 has 5% of its scratch volume left.
+        runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts
+
+- name: Outputs far above the earlier average fire, a busier day of normal outputs does not
+  interval: 10m
+  input_series:
+  # Hourly outputs of 100 MiB for four days, then outputs of 2 GiB.
+  - series: raster_artifact_size_bytes_sum{placement="local"}
+    values: 0+104857600x576 60502835200+2147483648x18
+  - series: raster_artifact_size_bytes_count{placement="local"}
+    values: 0+1x594
+  - series: raster_artifact_size_bytes_sum{placement="batch"}
+    values: 0+104857600x576 60502835200+10485760000x18
+  - series: raster_artifact_size_bytes_count{placement="batch"}
+    values: 0+1x576 577+100x18
+  alert_rule_test:
+  - eval_time: 95h
+    alertname: HonuaRasterArtifactBytesAbnormal
+    exp_alerts: []
+  - eval_time: 98h
+    alertname: HonuaRasterArtifactBytesAbnormal
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        placement: local
+      exp_annotations:
+        summary: Raster outputs are far larger than usual
+        description: local raster executions of the last hour published 2GiB each on average, more than ten times the average of the previous days.
+        runbook_url: https://honua.io/docs/guides/deploy/troubleshooting/#raster-worker-alerts

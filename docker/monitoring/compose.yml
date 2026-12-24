@@ -54,6 +54,9 @@ services:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=200h'
+      # Raster workers serve no endpoint to scrape; they push metrics to /api/v1/otlp. The receiver
+      # has no authentication, so keep the published port on a private interface.
+      - '--web.enable-otlp-receiver'
     extra_hosts:
       # Lets the honua scrape target reach the Docker host on Linux engines too.
       - "host.docker.internal:host-gateway"
