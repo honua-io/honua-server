@@ -419,6 +419,10 @@ internal sealed partial class Wcs20Handler
         }
 
         query = grid.ApplyScaling(query);
+        if (grid.CoversCoverage)
+        {
+            query = query with { ClipRegion = null };
+        }
 
         if (!TryApplyTemporalSubset(context.Request.Query, coverage.Coverage.Value.Raster, out var temporalError))
         {
@@ -1403,14 +1407,14 @@ internal sealed partial class Wcs20Handler
 
             if (TrimMissesCoverage(raster, subsettingCrs, envelope))
             {
-                error = new WcsParameterError(
-                    Wcs20Utilities.ExceptionCodes.InvalidSubsetting,
-                    "The requested spatial subset does not intersect the coverage extent.",
-                    bySubset ? Wcs20Utilities.Parameters.Subset : Wcs20Utilities.Parameters.BBox);
+                error = CreateTrimMissesCoverageError(query);
                 return false;
             }
 
-            rasterQuery = rasterQuery with { ClipRegion = CreateClipRegion(envelope, subsettingCrs.Srid) };
+            rasterQuery = rasterQuery with
+            {
+                ClipRegion = CreateClipRegion(envelope, subsettingCrs.Srid) with { WholeCells = true }
+            };
             sliceBounds = CreateRasterExtent(envelope, subsettingCrs.Srid);
             trim = new CoverageTrim(envelope, subsettingCrs);
         }
@@ -1919,7 +1923,12 @@ internal sealed partial class Wcs20Handler
     // only comparable when the trim is in the coverage's native CRS and the extent is finite.
     private static bool TrimMissesCoverage(RasterInfo raster, CrsDefinition subsettingCrs, Envelope trim)
     {
-        if (!IsNativeSubsettingCrs(raster, subsettingCrs) || !TryResolveExtent(raster, out var extent) ||
+        return IsNativeSubsettingCrs(raster, subsettingCrs) && NativeTrimMissesCoverage(raster, trim);
+    }
+
+    private static bool NativeTrimMissesCoverage(RasterInfo raster, Envelope trim)
+    {
+        if (!TryResolveExtent(raster, out var extent) ||
             !double.IsFinite(extent.XMin) || !double.IsFinite(extent.YMin) ||
             !double.IsFinite(extent.XMax) || !double.IsFinite(extent.YMax))
         {
@@ -1951,17 +1960,17 @@ internal sealed partial class Wcs20Handler
 
         var clipWidth = Math.Min(clip.MaxX, extent.XMax) - Math.Max(clip.MinX, extent.XMin);
         var clipHeight = Math.Min(clip.MaxY, extent.YMax) - Math.Max(clip.MinY, extent.YMin);
-        if (clipWidth <= 0 || clipHeight <= 0)
+        if (clipWidth < 0 || clipHeight < 0)
         {
             return fullGrid;
         }
 
         // Round each edge outward: a window narrower than N pixels can still
-        // touch N+1 native cells when its edges are not aligned with the grid.
-        var width = Math.Ceiling((Math.Min(clip.MaxX, extent.XMax) - extent.XMin) / fullWidth * raster.Width) -
-            Math.Floor((Math.Max(clip.MinX, extent.XMin) - extent.XMin) / fullWidth * raster.Width);
-        var height = Math.Ceiling((Math.Min(clip.MaxY, extent.YMax) - extent.YMin) / fullHeight * raster.Height) -
-            Math.Floor((Math.Max(clip.MinY, extent.YMin) - extent.YMin) / fullHeight * raster.Height);
+        // touch N+1 native cells when its edges are not aligned with the grid. A slice selects one cell.
+        var width = Math.Max(1, Math.Ceiling((Math.Min(clip.MaxX, extent.XMax) - extent.XMin) / fullWidth * raster.Width) -
+            Math.Floor((Math.Max(clip.MinX, extent.XMin) - extent.XMin) / fullWidth * raster.Width));
+        var height = Math.Max(1, Math.Ceiling((Math.Min(clip.MaxY, extent.YMax) - extent.YMin) / fullHeight * raster.Height) -
+            Math.Floor((Math.Max(clip.MinY, extent.YMin) - extent.YMin) / fullHeight * raster.Height));
         if (!double.IsFinite(width) || !double.IsFinite(height) ||
             width < 1 || height < 1 || width > int.MaxValue || height > int.MaxValue)
         {
@@ -2018,7 +2027,18 @@ internal sealed partial class Wcs20Handler
             return TryResolveScaleExtent(scaleExtent, baseWidth, baseHeight, out width, out height, out error);
         }
 
-        return TryResolveScaleSize(query, out width, out height, out error);
+        if (!TryResolveScaleSize(query, out width, out height, out error))
+        {
+            return false;
+        }
+
+        if (width.HasValue || height.HasValue)
+        {
+            width ??= baseWidth;
+            height ??= baseHeight;
+        }
+
+        return true;
     }
 
     // WCS 2.0 Scaling extension (SCALEFACTOR, OGC 12-039): a single positive factor scaling
@@ -2211,7 +2231,8 @@ internal sealed partial class Wcs20Handler
         size = 0;
         exceptionCode = Wcs20Utilities.ExceptionCodes.InvalidExtent;
 
-        if (!TryParseSingleSubset(token, out axis, out var low, out var high, out var isSlice))
+        // The Scaling extension writes the interval as low:high; low,high is accepted as well.
+        if (!TryParseSingleSubset(token.Replace(':', ','), out axis, out var low, out var high, out var isSlice))
         {
             return false;
         }
@@ -2289,7 +2310,7 @@ internal sealed partial class Wcs20Handler
     private static WcsParameterError CreateScaleExtentError(string token, string exceptionCode)
         => new(
             exceptionCode,
-            $"SCALEEXTENT '{token}' must use axis(low,high) grid intervals on the x/E/Long or y/N/Lat axis.",
+            $"SCALEEXTENT '{token}' must use axis(low:high) grid intervals on the x/E/Long or y/N/Lat axis.",
             Wcs20Utilities.Parameters.ScaleExtent);
 
     // WCS 2.0 Scaling extension (SCALESIZE): sets an explicit output grid size per axis,
@@ -2567,6 +2588,10 @@ internal sealed partial class Wcs20Handler
 
             outputSrid = outputCrs.Srid;
         }
+        else if (!string.IsNullOrWhiteSpace(suppliedSubsettingCrs))
+        {
+            outputSrid = subsettingCrs.Srid;
+        }
 
         return true;
     }
@@ -2600,6 +2625,7 @@ internal sealed partial class Wcs20Handler
         double? maxX = null;
         double? minY = null;
         double? maxY = null;
+        var hasSlice = false;
 
         foreach (var subsetValue in subsetValues)
         {
@@ -2628,7 +2654,8 @@ internal sealed partial class Wcs20Handler
                     return false;
                 }
 
-                if (isSlice || low > high)
+                hasSlice |= isSlice;
+                if (low > high)
                 {
                     error = new WcsParameterError(
                         Wcs20Utilities.ExceptionCodes.InvalidSubsetting,
@@ -2651,7 +2678,8 @@ internal sealed partial class Wcs20Handler
                     return false;
                 }
 
-                if (isSlice || low > high)
+                hasSlice |= isSlice;
+                if (low > high)
                 {
                     error = new WcsParameterError(
                         Wcs20Utilities.ExceptionCodes.InvalidSubsetting,
@@ -2685,11 +2713,11 @@ internal sealed partial class Wcs20Handler
         }
 
         var hasUnboundedLimit = new[] { minX, maxX, minY, maxY }.Any(limit => limit is { } value && double.IsInfinity(value));
-        if ((hasXAxis != hasYAxis || hasUnboundedLimit) && !IsNativeSubsettingCrs(raster, subsettingCrs))
+        if ((hasXAxis != hasYAxis || hasUnboundedLimit || hasSlice) && !IsNativeSubsettingCrs(raster, subsettingCrs))
         {
             error = new WcsParameterError(
                 Wcs20Utilities.ExceptionCodes.InvalidSubsetting,
-                "A single-axis SUBSET or a '*' trim limit requires SUBSETTINGCRS or BBOXCRS to match the coverage native CRS.",
+                "A single-axis SUBSET, a slice, or a '*' trim limit requires SUBSETTINGCRS or BBOXCRS to match the coverage native CRS.",
                 Wcs20Utilities.Parameters.Subset);
             return false;
         }

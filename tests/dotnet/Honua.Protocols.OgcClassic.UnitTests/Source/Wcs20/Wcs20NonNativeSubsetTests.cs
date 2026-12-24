@@ -64,11 +64,10 @@ public sealed class Wcs20NonNativeSubsetTests
                 Srid = NativeSrid
             }));
 #pragma warning disable CA2012
-        _transforms.TransformExtentAsync(
+        _transforms.TransformQueryExtentAsync(
                 Arg.Any<double>(), Arg.Any<double>(), Arg.Any<double>(), Arg.Any<double>(),
                 4326, NativeSrid, Arg.Any<CancellationToken>())
-            .Returns(ValueTask.FromResult<(double MinX, double MinY, double MaxX, double MaxY)?>(
-                (600000d, 4100000d, 601000d, 4101000d)));
+            .Returns(ValueTask.FromResult(QueryExtentTransform.Within((600000d, 4100000d, 601000d, 4101000d))));
 #pragma warning restore CA2012
     }
 
