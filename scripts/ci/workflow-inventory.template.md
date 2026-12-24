@@ -1000,6 +1000,24 @@ and other refs never plan a light share. `Test Suite Summary` fails when a
 planned light share did not succeed. Setting `max_runners` to 0 turns the share
 off. A light job waits for its pool once queued, as heavy shards do.
 
+A full trunk run can instead use runners reserved for it. With the repository
+variable `HONUA_TRUNK_FULL_RUNNER` set (runner group and label as JSON; unset by
+default), `advisory-runner-select.yml` reads the pool's idle count beside its
+heavy-pool check and, when at least ten of its runners are idle, Build, the
+`server-tests` matrix and the AOT build run there. A light share still goes to
+`honua-light`. Anything else keeps the runners described above: no variable or
+credential, a stale or replaced host, too few idle runners. Each job repeats the
+event and ref guard, so only `schedule` and `workflow_dispatch` on trunk can name
+the pool (`scripts/ci/fixtures/validate-trunk-full-run-pool.py`); affected,
+deferred, routed and candidate runs never ask for it. The choice is made once, before
+Build: if the host is lost during the run, its queued jobs wait for the host to return
+or for someone to cancel the run. Any rerun, including the automatic one after a runner
+shutdown, uses the runners described above.
+
+`CI Gate` records every full trunk run's elapsed time and the pool, queued and run
+time of each job in its step summary and in the `runner-pools-attempt-N` artifact
+(`scripts/ci/summarize-runner-pools.py`).
+
 ### Covered trunk runs
 
 A full trunk run covers every merge up to its head. Its first job,
@@ -1121,7 +1139,7 @@ wake/wait orchestration. Both sparse checkouts include the shared validator.
 `heavy-shutdown-retry.yml` observes completed full trunk `CI` runs. It reads
 trusted trunk code and revalidates the source run before requesting one failed-job
 rerun. Only attempt 1 qualifies, and every failed non-summary job must have the
-`honua-heavy` label and the canonical runner shutdown message in its logs.
+`honua-heavy` or `honua-trunk-full` label and the canonical runner shutdown message in its logs.
 Successful jobs remain completed; failed jobs and their dependents run once more.
 Manual cancellations, selective runs, mixed product failures, unreadable logs and
 second interruptions do not retry. Summary failures qualify only in known dependent-verdict steps; independent foundation/artifact failures remain failures. Required job names and dependency contracts
@@ -1221,7 +1239,7 @@ dependency, workflow or shard definition.
 
 | Workflow file | Trigger | Compute policy |
 |---|---|---|
-| `advisory-runner-select.yml` | `workflow_call` from CodeQL, Store Image Size, Serving Image Boundary and the full-CI producer | Hosted bootstrap (honua-light has only the snap AWS CLI, which cannot start in the runner sandbox); same-repository PRs read existing instance/heartbeat with trusted base scripts; heavy pool while more than two of its runners are idle (two stay free for required PR Gate jobs), else the original hosted label. |
+| `advisory-runner-select.yml` | `workflow_call` from CodeQL, Store Image Size, Serving Image Boundary and the full-CI producer | Hosted bootstrap (honua-light has only the snap AWS CLI, which cannot start in the runner sandbox); same-repository PRs read existing instance/heartbeat with trusted base scripts; heavy pool while more than two of its runners are idle (two stay free for required PR Gate jobs), else the original hosted label. For a full trunk run it also offers the pool set by `HONUA_TRUNK_FULL_RUNNER`. |
 
 The selector is read-only: it never wakes or resizes capacity. Its 90-second
 heartbeat proof binds the current instance and available heavy worker. Forks,

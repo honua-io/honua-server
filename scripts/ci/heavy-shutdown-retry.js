@@ -1,5 +1,6 @@
 'use strict';
 
+const BUILD_HOST_LABELS = ['honua-heavy', 'honua-trunk-full'];
 const SHUTDOWN = /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z) ##\[error\]The runner has received a shutdown signal\. This can happen when the runner service is stopped, or a manually started runner is canceled\.\r?$/m;
 const SUMMARY_STEPS = new Map([
   ['Test Suite Summary', new Set(['Verify server shard execution receipts', 'Check required test job results'])],
@@ -15,7 +16,7 @@ function eligibleRun(run, repository) {
 }
 
 async function shutdownJob({ github, repo, job }) {
-  if (!job.labels?.includes('honua-heavy') || job.conclusion !== 'failure') return false;
+  if (!BUILD_HOST_LABELS.some(label => job.labels?.includes(label)) || job.conclusion !== 'failure') return false;
   const response = await github.rest.actions.downloadJobLogsForWorkflowRun({ ...repo, job_id: job.id });
   if (typeof response.data !== 'string') throw new Error(`Unreadable logs for job ${job.id}`);
   const signal = response.data.match(SHUTDOWN);
@@ -54,7 +55,7 @@ async function retryShutdown({ github, context, core }) {
   for (const job of failed) {
     if (dependentSummary(job)) continue;
     if (!await shutdownJob({ github, repo, job })) {
-      return core.info(`No retry: ${job.id} (${job.name}) is not a proven heavy-runner shutdown.`);
+      return core.info(`No retry: ${job.id} (${job.name}) is not a proven build-host runner shutdown.`);
     }
     interrupted.push(job.id);
   }
