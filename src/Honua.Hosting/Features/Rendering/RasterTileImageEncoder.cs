@@ -12,7 +12,7 @@ internal static class RasterTileImageEncoder
 {
     private const int LossyQuality = 85;
 
-    // Null when the format is not a display image. Transparent pixels become black in JPEG.
+    // Null when the format is not a display image. JPEG ignores the opacity.
     internal static (byte[] Data, string ContentType)? Encode(byte[] rgba, (int Width, int Height) size, CogTileOutputFormat format) => format switch
     {
         CogTileOutputFormat.Png => (PngEncoder.Encode(rgba, size.Width, size.Height), "image/png"),

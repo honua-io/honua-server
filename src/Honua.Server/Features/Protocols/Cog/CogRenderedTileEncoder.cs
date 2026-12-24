@@ -12,14 +12,47 @@ namespace Honua.Server.Features.Protocols.Cog;
 // Draws COG samples with render parameters. A stored tile becomes the same kind of block a reprojected one is read into.
 internal static class CogRenderedTileEncoder
 {
+    private const int MinIsWhite = 0;
+
     // The bands a source read has to return; null reads them all.
     public static RasterBandSelection SelectBands(RasterRenderSpec spec) => new(RasterRenderRules.ReferencedBands(spec));
 
-    public static (byte[] Data, string ContentType)? Encode(RasterBlock block, RasterRenderSpec spec, CogTileOutputFormat format)
-        => RasterTileImageEncoder.Encode(
-            RasterBlockRenderer.RenderRgba(block, spec, SelectBands(spec)),
-            (block.Width, block.Height),
-            format);
+    public static (byte[] Data, string ContentType)? Encode(
+        RasterBlock block,
+        CogMetadata source,
+        (RasterRenderSpec Spec, CogTileOutputFormat Format) output)
+    {
+        var rgba = RasterBlockRenderer.RenderRgba(block, ApplyPolarity(output.Spec, source), SelectBands(output.Spec));
+        if (output.Format == CogTileOutputFormat.Jpeg)
+        {
+            DrawOverBlack(rgba);
+        }
+
+        return RasterTileImageEncoder.Encode(rgba, (block.Width, block.Height), output.Format);
+    }
+
+    // Values the caller maps to colours are the stored numbers; only an unmapped picture follows the file's polarity.
+    private static RasterRenderSpec ApplyPolarity(RasterRenderSpec spec, CogMetadata source)
+    {
+        var isMapped = spec.Expression is not null || spec.Rescale is { Count: > 0 } || spec.ColormapName is not null
+            || spec.Colormap is not null || spec.ColormapIntervals is not null;
+        return source.PhotometricInterpretation == MinIsWhite && !isMapped
+            ? spec with { Rescale = [new RasterRescaleRange(byte.MaxValue, byte.MinValue)] }
+            : spec;
+    }
+
+    // JPEG has no opacity.
+    private static void DrawOverBlack(byte[] rgba)
+    {
+        for (var pixel = 0; pixel < rgba.Length; pixel += 4)
+        {
+            var alpha = rgba[pixel + 3];
+            for (var channel = pixel; alpha != byte.MaxValue && channel < pixel + 3; channel++)
+            {
+                rgba[channel] = (byte)(rgba[channel] * alpha / byte.MaxValue);
+            }
+        }
+    }
 
     // Null when the samples do not fill the declared tile.
     public static RasterBlock? ToBlock(byte[] samples, CogMetadata metadata, RasterRenderSpec spec)

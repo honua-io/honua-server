@@ -47,7 +47,7 @@ internal static class RasterRenderHttp
 
     private static string[]? DescribeLocation(RasterRenderError error)
     {
-        if (error.JsonPointer is { } pointer)
+        if (error.JsonPointer is { Length: > 0 } pointer)
         {
             return [$"JSON pointer: '{pointer}'"];
         }

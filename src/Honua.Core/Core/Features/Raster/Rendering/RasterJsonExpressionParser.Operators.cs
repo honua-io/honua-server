@@ -133,13 +133,13 @@ internal static partial class RasterJsonExpressionParser
         {
             RequireCount(operation, 2);
             var name = operation.Operands[0];
-            if (name.Element.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(name.Element.GetString()))
+            if (name.Element.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(ReadText(name.Element, name.Pointer)))
             {
                 throw Fail("Expected an asset name.", name.Pointer);
             }
 
             var band = ReadBandNumber(operation.Operands[1]);
-            var asset = name.Element.GetString()!;
+            var asset = ReadText(name.Element, name.Pointer);
             RegisterBand($"{asset}_b{band}", operation.Pointer);
             return Count(new RasterAssetBandNode(asset, band), operation.Pointer);
         }

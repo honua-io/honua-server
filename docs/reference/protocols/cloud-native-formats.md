@@ -102,7 +102,7 @@ The per-tile limits are `Raster__DynamicTiling__*` in
 
 The standalone COG tile route draws `png`, `jpg` and `webp` tiles with the query parameters below, whether the tile
 is stored on the grid or reprojected. Without any of them a tile is served as described above. Two requests
-that mean the same rendering share one cached tile, whichever spelling they use.
+that mean the same rendering get the same `ETag`, whichever spelling they use. Drawn tiles are sent with `Cache-Control: no-store`.
 
 | Parameter | Meaning |
 |---|---|
@@ -123,10 +123,11 @@ the same reference data to everyone. Sources and licences of the colours are in
 
 A colormap given in `colormap` is matched to the sample values, or to the rescaled values when `rescale` is present.
 Values it does not list are transparent. An interval includes its lower bound and excludes its upper bound.
-An expression that divides by zero, or reads a missing value, leaves the pixel transparent.
+An expression that divides by zero, or names a band that is missing at a pixel, leaves the pixel transparent.
+In a file whose zero means white, `rescale`, `colormap`, `colormapName` and `expression` work on the stored numbers. JPEG tiles have no opacity, so transparent pixels are black.
 
 A request that cannot be drawn answers `400` with one of these codes. An error in an expression also has
-`position` (the character offset in `expression`) or `jsonPointer` (the entry in `expressionJson`).
+`position` (the character offset in `expression`) or `jsonPointer` (the entry in `expressionJson`; empty for the whole expression).
 
 | Code | Meaning |
 |---|---|

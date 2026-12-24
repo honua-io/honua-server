@@ -37,6 +37,30 @@ public sealed class RasterColormapCatalogTests
     public void Find_KnownColormap_ReturnsItsPublishedColours(string id, int value, string rgba)
         => Convert.ToHexString(RasterColormapCatalog.Find(id)!.Value.Span.Slice(value * 4, 4)).Should().Be(rgba);
 
+    // protects=a colormap without colours is a mistake, not an empty tile; fails_when=it is accepted, where it also hashes
+    // like no colormap; no_claim=colormaps that miss some values.
+    [UnitTheory]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    public void TryBind_EmptyInlineColormap_ReturnsInvalidParameter(string colormap)
+        => RasterRenderSpecQueryBinder.TryBind(new Dictionary<string, IReadOnlyList<string>> { ["colormap"] = [colormap] })
+            .Error!.Code.Should().Be("invalid_parameter");
+
+    // protects=rendering rules with unsorted or repeated stops keep their colours; fails_when=a value at or above the last
+    // stop is blended; no_claim=what such a ramp should look like.
+    [UnitTheory]
+    [InlineData(10, 10)]
+    [InlineData(5, 7)]
+    public void At_ValueAtOrAboveTheLastStop_UsesTheLastColour(double lastStop, double value)
+    {
+        var colormap = new RasterColormap
+        {
+            Entries = [new(0, 1, 1, 1, 255), new(10, 2, 2, 2, 255), new(lastStop, 3, 3, 3, 255)],
+        };
+
+        RasterColormapInterpolator.At(colormap, value).Should().Be(((byte)3, (byte)3, (byte)3, (byte)255));
+    }
+
     // protects=a misspelled colormap is reported; fails_when=an unknown id is drawn in grey; no_claim=suggestions.
     [UnitTest]
     public void TryBind_UnknownColormapName_ReturnsInvalidParameter()

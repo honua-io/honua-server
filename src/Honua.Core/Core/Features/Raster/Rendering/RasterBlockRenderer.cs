@@ -18,7 +18,7 @@ public static class RasterBlockRenderer
         ArgumentNullException.ThrowIfNull(spec);
         var planes = RasterBandEvaluator.Evaluate(block, spec, held);
         var rgba = new byte[checked(block.Mask.Length * BytesPerPixel)];
-        var writer = SelectWriter(spec, planes.Bands);
+        var writer = SelectWriter(spec, planes);
         for (var pixel = 0; pixel < block.Mask.Length; pixel++)
         {
             var target = rgba.AsSpan(pixel * BytesPerPixel, BytesPerPixel);
@@ -38,8 +38,9 @@ public static class RasterBlockRenderer
 
     private delegate void PixelWriter(int pixel, Span<byte> target);
 
-    private static PixelWriter SelectWriter(RasterRenderSpec spec, double[][] bands)
+    private static PixelWriter SelectWriter(RasterRenderSpec spec, RasterOutputPlanes planes)
     {
+        var bands = planes.Bands;
         if (spec.ColormapIntervals is { } intervals)
         {
             var ordered = intervals.OrderBy(static interval => interval.Min).ThenBy(static interval => interval.Max).ToArray();
@@ -48,8 +49,8 @@ public static class RasterBlockRenderer
 
         if (spec.Colormap is { } colormap)
         {
-            var colors = colormap.Entries.GroupBy(static entry => entry.Value).ToDictionary(static group => group.Key, static group => group.Last());
-            return (pixel, target) => WriteEntry(colors, Rescale(spec, bands[0][pixel], 0), target);
+            var colors = colormap.Entries.GroupBy(entry => planes.AtSamplePrecision(entry.Value)).ToDictionary(static group => group.Key, static group => group.Last());
+            return (pixel, target) => WriteEntry(colors, planes.AtSamplePrecision(Rescale(spec, bands[0][pixel], 0)), target);
         }
 
         if (RasterColormapCatalog.Find(spec.ColormapName) is { } table)

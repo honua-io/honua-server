@@ -71,11 +71,11 @@ internal static class CogTileDecoder
                 return null;
             }
 
-            (samples, metadata) = jpeg;
+            (samples, metadata) = (jpeg.Samples, jpeg.Metadata with { NoData = metadata.NoData });
         }
 
         return CogRenderedTileEncoder.ToBlock(samples, metadata, spec) is { } block
-            && CogRenderedTileEncoder.Encode(block, spec, context.OutputFormat ?? MapOutputFormat(context.Format)) is { } encoded
+            && CogRenderedTileEncoder.Encode(block, metadata, (spec, context.OutputFormat ?? MapOutputFormat(context.Format))) is { } encoded
             ? new RasterResult { Data = encoded.Data, ContentType = encoded.ContentType, Width = block.Width, Height = block.Height, Srid = metadata.Srid }
             : null;
     }

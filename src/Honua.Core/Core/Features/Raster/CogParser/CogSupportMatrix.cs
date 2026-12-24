@@ -214,7 +214,7 @@ public static class CogSupportMatrix
             : Unsupported(
                 CogSupportDisposition.UnsupportedSampleLayout,
                 "COG_UNSUPPORTED_SAMPLE_TYPE",
-                $"Sample type {metadata.PixelType} cannot be reprojected without losing precision. " +
+                $"Sample type {metadata.PixelType} cannot be drawn or reprojected without losing precision. " +
                 "Convert the file to an 8-, 16- or 32-bit integer or a floating-point type, for example with gdal_translate -ot Float64 -of COG.");
 
     private static CogSupportEvaluation? EvaluateWarpedBands(CogMetadata metadata)

@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Raster.Admission;
+using Honua.Core.Features.Raster.CogParser;
 using Honua.TestKit.Attributes;
 using Xunit;
 
@@ -37,6 +38,20 @@ public sealed class RasterWorkEstimatorsWave4Tests
         decision.StatusCode.Should().Be(413);
         decision.Breach.Should().NotBeNull();
         decision.Breach!.Dimension.Should().Be("maxDecodedBytes");
+    }
+
+    // protects=drawing a huge stored tile is refused before it exhausts memory; fails_when=only the stored bytes are counted;
+    // no_claim=the time a long expression takes.
+    [UnitTest]
+    public void ForRenderedCogTile_LargeTileWithManyBands_IsOverBudget()
+    {
+        var metadata = new CogMetadata(4096, 4096, 8, "uint8", 3857, "NONE", 4096, 4096, [], default, BitsPerSample: 8);
+        using var stored = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions()).Admit(RasterWorkEstimators.ForCogTile(metadata, 1));
+        using var rendered = new InMemoryRasterAdmissionPolicy(new RasterAdmissionOptions()).Admit(RasterWorkEstimators.ForRenderedCogTile(metadata, 1, drawnBands: 9));
+
+        stored.IsAdmitted.Should().BeTrue();
+        rendered.IsAdmitted.Should().BeFalse();
+        rendered.Breach!.Dimension.Should().Be("maxDecodedBytes");
     }
 
     [UnitTest]

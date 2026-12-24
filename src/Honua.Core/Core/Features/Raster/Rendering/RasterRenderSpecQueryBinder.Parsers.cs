@@ -75,7 +75,9 @@ public static partial class RasterRenderSpecQueryBinder
                 points.Add(ReadRgba(value, prop.Value));
             }
 
-            return new ParsedColormap(new RasterColormap { Entries = points }, null);
+            return points.Count > 0
+                ? new ParsedColormap(new RasterColormap { Entries = points }, null)
+                : throw new FormatException("Colormap must define at least one colour.");
         }
 
         if (root.ValueKind == JsonValueKind.Array)
@@ -86,7 +88,9 @@ public static partial class RasterRenderSpecQueryBinder
                 intervals.Add(ReadInterval(item));
             }
 
-            return new ParsedColormap(null, intervals);
+            return intervals.Count > 0
+                ? new ParsedColormap(null, intervals)
+                : throw new FormatException("Colormap must define at least one colour.");
         }
 
         throw new FormatException("Unsupported colormap JSON shape.");

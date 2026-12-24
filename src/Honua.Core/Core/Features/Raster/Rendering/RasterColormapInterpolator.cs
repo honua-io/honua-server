@@ -22,6 +22,12 @@ public static class RasterColormapInterpolator
             return ColorOf(entries[0]);
         }
 
+        // Stops may be unsorted, so the last one is checked before the search.
+        if (value >= entries[^1].Value)
+        {
+            return ColorOf(entries[^1]);
+        }
+
         for (var i = 1; i < entries.Count; i++)
         {
             if (value <= entries[i].Value)

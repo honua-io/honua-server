@@ -269,8 +269,16 @@ internal sealed partial class CogTileResolver
         TileReadSpec spec,
         long tileByteLength,
         CancellationToken cancellationToken)
-        => await AdmitEstimateAsync(spec.Request, RasterWorkEstimators.ForCogTile(spec.Pinned.Metadata, tileByteLength), cancellationToken)
-            .ConfigureAwait(false);
+    {
+        var metadata = spec.Pinned.Metadata;
+        var estimate = spec.Request.RenderSpec is { IsDefault: false } render
+            ? RasterWorkEstimators.ForRenderedCogTile(metadata, tileByteLength, CountDrawnBands(render, metadata))
+            : RasterWorkEstimators.ForCogTile(metadata, tileByteLength);
+        return await AdmitEstimateAsync(spec.Request, estimate, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static int CountDrawnBands(RasterRenderSpec spec, CogMetadata metadata)
+        => (RasterRenderRules.ReferencedBands(spec)?.Count ?? metadata.BandCount) + (spec.Expression?.Outputs.Count ?? 0);
 
     private async ValueTask<RasterAdmissionDecision?> AdmitEstimateAsync(
         TileRequest request,

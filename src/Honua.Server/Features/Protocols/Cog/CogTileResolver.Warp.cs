@@ -108,7 +108,7 @@ internal sealed partial class CogTileResolver
         RasterBlock block,
         (CogTileOutputFormat Format, RasterExtent Extent) output)
         => serve.Request.RenderSpec is { IsDefault: false } spec
-            ? CogRenderedTileEncoder.Encode(block, spec, output.Format)
+            ? CogRenderedTileEncoder.Encode(block, serve.Pinned.Metadata, (spec, output.Format))
             : CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, output);
 
     private static RasterRenderError? FindRenderError(PinnedServeRequest serve)
@@ -191,6 +191,7 @@ internal sealed partial class CogTileResolver
             TileSize = tileSize,
             BandIndexes = serve.Request.RenderSpec is { } spec ? CogRenderedTileEncoder.SelectBands(spec).BandNumbers : null,
             NoDataOverride = serve.Request.RenderSpec?.NoData,
+            RequireEveryBand = serve.Request.RenderSpec?.Expression is not null,
             Resampling = ResolveResampling(serve.Request.RenderSpec),
         },
         AdmitAsync = (estimate, token) => AdmitEstimateAsync(serve.Request, estimate, token),

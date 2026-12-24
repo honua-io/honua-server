@@ -24,12 +24,9 @@ internal static partial class RasterJsonExpressionParser
             using var document = JsonDocument.Parse(json, ReadOptions);
             return new RasterExpression(new ParseState().ParseOutputs(document.RootElement));
         }
-        catch (JsonException exception)
+        catch (JsonException)
         {
-            throw new RasterExpressionException(
-                "Expression is not valid JSON or is nested too deeply.",
-                (int?)exception.BytePositionInLine,
-                string.Empty);
+            throw Fail("Expression is not valid JSON or is nested too deeply.", string.Empty);
         }
     }
 
@@ -92,7 +89,19 @@ internal static partial class RasterJsonExpressionParser
             var operands = element.EnumerateArray().Skip(1)
                 .Select((child, index) => new Operand(child, $"{operand.Pointer}/{index + 1}", operand.Depth + 1))
                 .ToArray();
-            return new Operation(element[0].GetString()!, operands, operand.Pointer);
+            return new Operation(ReadText(element[0], $"{operand.Pointer}/0"), operands, operand.Pointer);
+        }
+
+        private static string ReadText(JsonElement text, string pointer)
+        {
+            try
+            {
+                return text.GetString()!;
+            }
+            catch (InvalidOperationException)
+            {
+                throw Fail("Text contains an escape sequence that is not a valid character.", pointer);
+            }
         }
 
         private RasterExpressionNode Count(RasterExpressionNode node, string pointer)

@@ -115,6 +115,70 @@ public sealed class CogTileRenderSpecTests
         rgba.Should().Equal(100, 100, 100, 255, 0, 0, 0, 0);
     }
 
+    // protects=a JPEG file's own nodata value stays transparent; fails_when=it is dropped while the tile is decoded;
+    // no_claim=nodata pixels that JPEG compression changed.
+    [UnitTest]
+    public void DecodeAndFormat_JpegTileWithNoDataAndRenderParameters_HidesNoDataPixels()
+    {
+        var jpeg = EncodeSolidJpeg(new SolidJpegRequest { Width = 8, Height = 8, Red = 0, Green = 0, Blue = 0 });
+
+        var tile = CogTileDecoder.DecodeAndFormat(
+            new CogTileDecodeContext
+            {
+                RegistrationId = 1,
+                Tile = new TileIndex(0, 0, 0),
+                Format = RasterFormat.PNG,
+                OutputFormat = CogTileOutputFormat.Png,
+                Metadata = CreateMetadata(width: 8, height: 8, bandCount: 3) with { Compression = "JPEG", PhotometricInterpretation = 6, NoData = "0" },
+                Overview = new CogOverviewLevel(0, 8, 8, 0, [0], [jpeg.Length]),
+                MetadataSource = "memory",
+                RenderSpec = new RasterRenderSpec { IsDefault = false, Bands = [1, 2, 3] },
+            },
+            jpeg,
+            NullLogger.Instance);
+
+        using var bitmap = SKBitmap.Decode(tile!.Value.Data);
+        bitmap.GetPixel(4, 4).Alpha.Should().Be(0);
+    }
+
+    // protects=files whose zero means white keep their look when a parameter is added; fails_when=the picture turns into its
+    // negative; no_claim=values the caller maps with rescale, a colormap or an expression, which are the stored numbers.
+    [UnitTheory]
+    [InlineData("bands=1", 245)]
+    [InlineData("resampling=nearest", 245)]
+    [InlineData("rescale=0,255", 10)]
+    public void Encode_MinIsWhiteSource_InvertsOnlyUnmappedValues(string parameter, byte expected)
+    {
+        var metadata = CreateMetadata(width: 1, height: 1, bandCount: 1) with { PhotometricInterpretation = 0 };
+        var spec = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
+        {
+            [parameter.Split('=')[0]] = parameter.Split('=')[1],
+        })).Spec!;
+
+        var png = CogRenderedTileEncoder.Encode(CogRenderedTileEncoder.ToBlock([10], metadata, spec)!, metadata, (spec, CogTileOutputFormat.Png))!.Value.Data;
+
+        using var bitmap = SKBitmap.Decode(png);
+        bitmap.GetPixel(0, 0).Should().Be(new SKColor(expected, expected, expected));
+    }
+
+    // protects=JPEG tiles do not reveal colours that should be hidden; fails_when=opacity is dropped instead of drawn over
+    // black; no_claim=exact colours after JPEG compression.
+    [UnitTest]
+    public void Encode_TransparentColourAsJpeg_IsDrawnOverBlack()
+    {
+        var metadata = CreateMetadata(width: 8, height: 8, bandCount: 1);
+        var spec = CogTileEndpointService.BindRenderParameters(BuildQuery(new Dictionary<string, StringValues>
+        {
+            ["colormap"] = """{"1":[255,255,255,0]}""",
+        })).Spec!;
+        var samples = Enumerable.Repeat((byte)1, 64).ToArray();
+
+        var jpeg = CogRenderedTileEncoder.Encode(CogRenderedTileEncoder.ToBlock(samples, metadata, spec)!, metadata, (spec, CogTileOutputFormat.Jpeg))!.Value.Data;
+
+        using var bitmap = SKBitmap.Decode(jpeg);
+        bitmap.GetPixel(4, 4).Red.Should().BeLessThan(5);
+    }
+
     // protects=a short tile is a failed read, not a picture; fails_when=missing samples are drawn; no_claim=damaged samples.
     [UnitTest]
     public void ToBlock_SamplesShorterThanTheTile_ReturnsNull()

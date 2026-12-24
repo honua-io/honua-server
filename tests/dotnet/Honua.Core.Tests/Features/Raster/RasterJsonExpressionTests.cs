@@ -78,6 +78,8 @@ public sealed class RasterJsonExpressionTests
     [InlineData("""{"band":1}""", "")]
     [InlineData("[]", "")]
     [InlineData("null", "")]
+    [InlineData("""["\ud800",1]""", "/0")]
+    [InlineData("""["asset","\ud800",1]""", "/1")]
     [InlineData("[1,", "")]
     [InlineData("", "")]
     public void TryBind_MalformedExpressionJson_PointsAtTheMistake(string json, string place)
@@ -86,6 +88,7 @@ public sealed class RasterJsonExpressionTests
 
         error.Code.Should().Be("expression_invalid");
         error.JsonPointer.Should().Be(place);
+        error.Position.Should().BeNull();
     }
 
     // protects=a request never renders one of two different expressions; fails_when=one form silently

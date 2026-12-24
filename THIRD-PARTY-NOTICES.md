@@ -187,7 +187,7 @@ The raster colormap catalogue (`src/Honua.Core/Core/Features/Raster/Rendering/Co
 | `afmhot`, `autumn`, `binary`, `bone`, `brg`, `bwr`, `cividis`, `cmrmap`, `cool`, `coolwarm`, `copper`, `cubehelix`, `flag`, `gnuplot`, `gnuplot2`, `gray`, `hot`, `hsv`, `inferno`, `jet`, `magma`, `nipy_spectral`, `ocean`, `pink`, `plasma`, `prism`, `rainbow`, `seismic`, `spring`, `summer`, `tab10`, `tab20`, `tab20b`, `tab20c`, `terrain`, `turbo`, `twilight`, `twilight_shifted`, `viridis`, `winter` | matplotlib 3.11.2, https://matplotlib.org/ | Matplotlib license (below) |
 | `blues`, `brbg`, `bugn`, `bupu`, `gnbu`, `greens`, `greys`, `oranges`, `orrd`, `piyg`, `prgn`, `pubu`, `pubugn`, `puor`, `purd`, `purples`, `rdbu`, `rdgy`, `rdpu`, `rdylbu`, `rdylgn`, `reds`, `spectral`, `ylgn`, `ylgnbu`, `ylorbr`, `ylorrd`, `accent`, `dark2`, `paired`, `pastel1`, `pastel2`, `set1`, `set2`, `set3` | ColorBrewer schemes, https://colorbrewer2.org/, as distributed by matplotlib 3.11.2 | Apache-2.0; Copyright (c) 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University |
 | `gist_earth`, `gist_gray`, `gist_heat`, `gist_ncar`, `gist_rainbow`, `gist_stern`, `gist_yarg` | Yorick and Gist palettes, as distributed by matplotlib 3.11.2 | Yorick license (below) |
-| `wistia` | Wistia heatmap palette, https://github.com/wistia/heatmap-palette, as distributed by matplotlib 3.11.2 | MIT |
+| `wistia` | Wistia heatmap palette, https://github.com/wistia/heatmap-palette, as distributed by matplotlib 3.11.2 | MIT; Copyright (c) 2014 jringenberg (below) |
 | `algae`, `amp`, `balance`, `curl`, `deep`, `delta`, `dense`, `diff`, `haline`, `ice`, `matter`, `oxy`, `phase`, `rain`, `solar`, `speed`, `tarn`, `tempo`, `thermal`, `topo`, `turbid` | cmocean 4.0.3, https://github.com/matplotlib/cmocean | MIT; Copyright (c) 2015 Kristen M. Thyng (below) |
 
 The ColorBrewer schemes are licensed under the Apache License, Version 2.0; a copy is at http://www.apache.org/licenses/LICENSE-2.0. They are distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -348,6 +348,32 @@ although the Yorick implementations are unrelated to those in
 Numerical Recipes.  A small amount of code in Gist was adapted from
 the X11R4 release, copyright M.I.T. -- the complete copyright notice
 may be found in the (unused) file Gist/host.c.
+```
+
+### Wistia heatmap palette license
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2014 jringenberg
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ### cmocean license

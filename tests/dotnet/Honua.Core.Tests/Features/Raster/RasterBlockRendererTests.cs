@@ -81,6 +81,27 @@ public sealed class RasterBlockRendererTests
         Render(block, "colormap", "[[[0,2],[1,2,3,255]],[[2,300],[4,5,6,255]]]").Should().Equal(1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0);
     }
 
+    // protects=a colormap finds the decimal values its author wrote; fails_when=0.1 stored at single precision misses the
+    // key 0.1; no_claim=values that differ by more than single precision.
+    [UnitTest]
+    public void RenderRgba_FractionalColormapKeys_MatchSinglePrecisionValues()
+    {
+        const string colormap = """{"0.1":[1,2,3]}""";
+
+        Render(Block(RasterSampleType.Floating32, [0.1f]), "colormap", colormap).Should().Equal(1, 2, 3, 255);
+        Render(Block(RasterSampleType.Unsigned8, [1]), "expression", "b1/10", "colormap", colormap).Should().Equal(1, 2, 3, 255);
+    }
+
+    // protects=an expression never uses a pixel with missing data; fails_when=a branch that skips the missing band draws
+    // the pixel on some routes; no_claim=bands the expression does not name.
+    [UnitTest]
+    public void RenderRgba_ExpressionNamingAMissingBand_IsTransparentWhicheverBranchRuns()
+    {
+        var block = Block(RasterSampleType.Unsigned8, [7, 9], [5, 5]) with { NoData = 7 };
+
+        Alphas(Render(block, "expression", "where(b2>0,b2,b1)", "rescale", "0,255")).Should().Equal(0, 255);
+    }
+
     // protects=specs with one hash draw one picture; fails_when=overlapping intervals depend on the order they were written
     // in, which the hash does not record; no_claim=intervals with identical bounds.
     [UnitTest]

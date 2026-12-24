@@ -189,7 +189,7 @@ internal sealed partial class CogWarpedTileReader
             ? CogNoData.AtSamplePrecision(prepared.Metadata, noDataOverride)
             : CogNoData.ParseFinite(prepared.Metadata);
         var (resampledBands, mask) = ResampleSelectedBands(
-            (prepared.Request.Resampling, selectedBands, noData),
+            (prepared.Request, selectedBands, noData),
             assembled,
             ShiftSampleGrid(sampleGrid, assembled));
         return new RasterBlock
@@ -213,17 +213,17 @@ internal sealed partial class CogWarpedTileReader
     };
 
     private static (List<double[]> Bands, byte[] Mask) ResampleSelectedBands(
-        (Honua.Core.Features.Rasters.Warp.RasterResampling Resampling, int[] SelectedBands, double? NoData) options,
+        (RasterWindowRequest Request, int[] SelectedBands, double? NoData) options,
         AssembledPlanes assembled,
         SampleCoordinateGrid shifted)
     {
-        var validityMask = BuildSharedValidityMask(assembled, options.SelectedBands, options.NoData);
+        var validityMask = BuildSharedValidityMask(assembled, options);
         var resampledBands = new List<double[]>(options.SelectedBands.Length);
         byte[]? mask = null;
         foreach (var b in options.SelectedBands)
         {
             var plane = new SourceRasterPlane { Width = assembled.Width, Height = assembled.Height, Samples = assembled.Bands[b], ValidityMask = validityMask };
-            var resampled = RasterWarpResampler.ResamplePlane(plane, shifted, options.Resampling);
+            var resampled = RasterWarpResampler.ResamplePlane(plane, shifted, options.Request.Resampling);
             ApplyNoDataFallback(resampled.Values, resampled.Mask, options.NoData);
             resampledBands.Add(resampled.Values);
             mask ??= resampled.Mask;
@@ -253,22 +253,33 @@ internal sealed partial class CogWarpedTileReader
         return selected;
     }
 
-    private static byte[] BuildSharedValidityMask(AssembledPlanes assembled, int[] selectedBands, double? noData)
+    private static byte[] BuildSharedValidityMask(
+        AssembledPlanes assembled,
+        (RasterWindowRequest Request, int[] SelectedBands, double? NoData) options)
     {
         var count = assembled.Width * assembled.Height;
         var mask = new byte[count];
         for (var i = 0; i < count; i++)
         {
-            if (HasInvalidSelectedSample(assembled.Bands, selectedBands, i)
-                || IsNoDataPixel((assembled.Bands, selectedBands), i, noData))
+            if (!HasInvalidSelectedSample(assembled.Bands, options.SelectedBands, i) && !IsMissing(i))
             {
-                continue;
+                mask[i] = byte.MaxValue;
             }
-
-            mask[i] = byte.MaxValue;
         }
 
         return mask;
+
+        bool IsMissing(int pixel)
+        {
+            if (options.NoData is not { } code)
+            {
+                return false;
+            }
+
+            return options.Request.RequireEveryBand
+                ? Array.Exists(options.SelectedBands, band => CogNoData.Matches(assembled.Bands[band][pixel], code))
+                : Array.TrueForAll(options.SelectedBands, band => CogNoData.Matches(assembled.Bands[band][pixel], code));
+        }
     }
 
     private static bool HasInvalidSelectedSample(List<double[]> bands, int[] selectedBands, int index)
@@ -283,9 +294,6 @@ internal sealed partial class CogWarpedTileReader
 
         return false;
     }
-
-    private static bool IsNoDataPixel((List<double[]> Bands, int[] Selected) source, int index, double? noData)
-        => noData is { } code && Array.TrueForAll(source.Selected, band => CogNoData.Matches(source.Bands[band][index], code));
 
     private static void ApplyNoDataFallback(double[] values, byte[] mask, double? noData)
     {

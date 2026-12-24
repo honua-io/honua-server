@@ -33,14 +33,19 @@ internal sealed class RasterOutputPlanes
     public required double[][] Bands { get; init; }
 
     public required bool[] IsVisible { get; init; }
+
+    public required bool IsSinglePrecision { get; init; }
+
+    // 0.1 written by a user and 0.1 stored in single precision are different doubles.
+    public double AtSamplePrecision(double value) => IsSinglePrecision ? (float)value : value;
 }
 
 // Selects bands or evaluates the expression, and marks the pixels that have a value.
 internal static class RasterBandEvaluator
 {
     public static RasterOutputPlanes Evaluate(RasterBlock block, RasterRenderSpec spec, RasterBandSelection held)
-        => spec.Expression is { } expression
-            ? EvaluateExpression(block, expression, held)
+        => spec.Expression is not null
+            ? EvaluateExpression(block, spec, held)
             : SelectBands(block, spec, held);
 
     private static RasterOutputPlanes SelectBands(RasterBlock block, RasterRenderSpec spec, RasterBandSelection held)
@@ -54,7 +59,7 @@ internal static class RasterBandEvaluator
             visible[pixel] = block.Mask[pixel] != 0 && HasDrawableValue(selected, pixel, block.NoData);
         }
 
-        return new RasterOutputPlanes { Bands = selected, IsVisible = visible };
+        return new RasterOutputPlanes { Bands = selected, IsVisible = visible, IsSinglePrecision = block.SourceSampleType == RasterSampleType.Floating32 };
     }
 
     // A pixel is hidden when every selected band holds the nodata value or any of them is not a number.
@@ -74,15 +79,18 @@ internal static class RasterBandEvaluator
         return hasData;
     }
 
-    private static RasterOutputPlanes EvaluateExpression(RasterBlock block, RasterExpression expression, RasterBandSelection held)
+    // A pixel has a result only where every band the expression names has a value.
+    private static RasterOutputPlanes EvaluateExpression(RasterBlock block, RasterRenderSpec spec, RasterBandSelection held)
     {
         var pixelCount = block.Mask.Length;
+        var expression = spec.Expression!;
+        var operands = RasterRenderRules.ReferencedBands(spec)!.Select(band => block.Bands[held.IndexOf(band)]).ToArray();
         var outputs = expression.Outputs.Select(_ => new double[pixelCount]).ToArray();
         var visible = new bool[pixelCount];
         var pixel = 0;
         for (; pixel < pixelCount; pixel++)
         {
-            visible[pixel] = block.Mask[pixel] != 0;
+            visible[pixel] = block.Mask[pixel] != 0 && Array.TrueForAll(operands, HasValue);
             for (var output = 0; output < outputs.Length && visible[pixel]; output++)
             {
                 var value = (float)RasterExpressionEvaluator.EvaluateNode(expression.Outputs[output], ReadOperand);
@@ -91,12 +99,11 @@ internal static class RasterBandEvaluator
             }
         }
 
-        return new RasterOutputPlanes { Bands = outputs, IsVisible = visible };
+        return new RasterOutputPlanes { Bands = outputs, IsVisible = visible, IsSinglePrecision = true };
 
-        double ReadOperand(string? asset, int band)
-        {
-            var value = block.Bands[held.IndexOf(band)][pixel];
-            return block.NoData is { } code && CogNoData.Matches(value, code) ? double.NaN : value;
-        }
+        double ReadOperand(string? asset, int band) => block.Bands[held.IndexOf(band)][pixel];
+
+        bool HasValue(double[] band)
+            => double.IsFinite(band[pixel]) && (block.NoData is not { } code || !CogNoData.Matches(band[pixel], code));
     }
 }
