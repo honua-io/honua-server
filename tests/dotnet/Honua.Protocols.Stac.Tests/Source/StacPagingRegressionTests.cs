@@ -176,31 +176,43 @@ public sealed class StacPagingRegressionTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData("/stac/search?collections=0,1&sortby=name&limit=10&offset=9980", true)]
-    [InlineData("/stac/search?collections=0,1&sortby=name&limit=10&offset=9990", false)]
-    [InlineData("/stac/search?collections=0,1&limit=10&offset=9990", true)]
-    [InlineData("/stac/search?collections=0,1&limit=10&offset=9995", false)]
-    [InlineData("/stac/collections/0/items?limit=10&offset=999990", true)]
-    [InlineData("/stac/collections/0/items?limit=10&offset=999995", false)]
+    [InlineData("/stac/search?collections=0,1&sortby=name&limit=10&offset=9980")]
+    [InlineData("/stac/search?collections=0,1&limit=10&offset=9990")]
+    [InlineData("/stac/collections/0/items?limit=10&offset=999990")]
     [Endpoint("GET /stac/search")]
     [Endpoint("GET /stac/collections/{collectionId}/items")]
     [Operation(Operations.StacSearch)]
-    public async Task NextLink_AtThePagingLimit_IsOnlyGivenWhenThePageCanBeRead(string path, bool hasNext)
+    public async Task NextLink_BelowThePagingLimit_LeadsToAPage(string path)
     {
         _rows = RowsBeyondEveryPagingLimit;
 
-        using var page = JsonDocument.Parse(await _fixture.Client.GetStringAsync(path));
+        var next = await ReadNextLinkAsync(path);
 
-        var next = page.RootElement.GetProperty("links").EnumerateArray()
+        using var followed = await _fixture.Client.GetAsync(next);
+        followed.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [IntegrationTheory]
+    [InlineData("/stac/search?collections=0,1&sortby=name&limit=10&offset=9990")]
+    [InlineData("/stac/search?collections=0,1&limit=10&offset=9995")]
+    [InlineData("/stac/collections/0/items?limit=10&offset=999995")]
+    [Endpoint("GET /stac/search")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Operation(Operations.StacSearch)]
+    public async Task NextLink_AtThePagingLimit_IsLeftOut(string path)
+    {
+        _rows = RowsBeyondEveryPagingLimit;
+
+        (await ReadNextLinkAsync(path)).Should().BeNull();
+    }
+
+    private async Task<string?> ReadNextLinkAsync(string path)
+    {
+        using var page = JsonDocument.Parse(await _fixture.Client.GetStringAsync(path));
+        return page.RootElement.GetProperty("links").EnumerateArray()
             .Where(link => link.GetProperty("rel").GetString() == "next")
-            .Select(link => link.GetProperty("href").GetString()!)
+            .Select(link => link.GetProperty("href").GetString())
             .SingleOrDefault();
-        (next is not null).Should().Be(hasNext);
-        if (next is not null)
-        {
-            using var followed = await _fixture.Client.GetAsync(next);
-            followed.StatusCode.Should().Be(HttpStatusCode.OK);
-        }
     }
 
     [IntegrationTheory]

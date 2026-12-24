@@ -563,15 +563,10 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             SchemaName: _schema,
             PrimaryKeyColumn: "objectid",
             GeometryColumn: "geom",
-            StorageSrid: 4326,
-            AttributesColumn: null,
-            ProviderOptions: null);
+            StorageSrid: 4326, AttributesColumn: null, ProviderOptions: null);
 
         return new PostgresStorageMappedFeatureReader(
-            provider ?? new FixtureConnectionProvider(_fixture.ConnectionString),
-            DictionaryPool,
-            resource,
-            mapping,
+            provider ?? new FixtureConnectionProvider(_fixture.ConnectionString), DictionaryPool, resource, mapping,
             connection: null,
             connectionEncryptionService: null,
             readSecurity: new(null, null, null, null));

@@ -13,8 +13,10 @@ internal sealed partial class OgcFeaturesQueryHandler
 {
     // Pages follow the declared identifier, so a cursor holds its value. Feature.Id is the storage key,
     // which is a different number when the metadata declares another column as the identifier.
-    internal readonly record struct ItemsCursorKey(string FieldName, bool IsStorageKey)
+    internal readonly record struct ItemsCursorKey(string FieldName)
     {
+        private bool IsStorageKey { get; init; }
+
         public static ItemsCursorKey? For(MetadataV2Object resource, MetadataV2StorageBinding? binding)
         {
             if (resource.FindPrimaryIdField() is not { Type: MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger } idField)
@@ -25,9 +27,11 @@ internal sealed partial class OgcFeaturesQueryHandler
             var storageKey = binding is null
                 ? FieldNames.ObjectId
                 : binding.FindDocumentStoreKeyField(resource)?.Name ?? binding.ReadStringOption("primaryKeyColumn") ?? idField.Name;
-            return new ItemsCursorKey(idField.Name,
-                storageKey.Equals(idField.Name, StringComparison.OrdinalIgnoreCase) ||
-                storageKey.Equals(idField.SourceColumn, StringComparison.Ordinal));
+            return new ItemsCursorKey(idField.Name)
+            {
+                IsStorageKey = storageKey.Equals(idField.Name, StringComparison.OrdinalIgnoreCase) ||
+                    storageKey.Equals(idField.SourceColumn, StringComparison.Ordinal)
+            };
         }
 
         public long? Of(Feature feature) => Of(feature.Id, feature.Attributes);

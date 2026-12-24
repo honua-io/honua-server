@@ -42,7 +42,7 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
         // Slow path: PostGIS ST_Transform
         var sampled = await TransformExtentWithPostGisAsync(minX, minY, maxX, maxY, fromSrid, toSrid, selection: null, cancellationToken)
             .ConfigureAwait(false);
-        return await IncludePolesAsync(sampled, (minX, minY, maxX, maxY), (fromSrid, toSrid), cancellationToken)
+        return await IncludePolesAsync(sampled, new((minX, minY, maxX, maxY), fromSrid, toSrid), cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -69,7 +69,7 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
 
         var sampled = await TransformExtentWithPostGisAsync(minX, minY, maxX, maxY, fromSrid, toSrid, selection, cancellationToken)
             .ConfigureAwait(false);
-        return await IncludePolesAsync(sampled, (minX, minY, maxX, maxY), (fromSrid, toSrid), cancellationToken)
+        return await IncludePolesAsync(sampled, new((minX, minY, maxX, maxY), fromSrid, toSrid), cancellationToken)
             .ConfigureAwait(false);
     }
 

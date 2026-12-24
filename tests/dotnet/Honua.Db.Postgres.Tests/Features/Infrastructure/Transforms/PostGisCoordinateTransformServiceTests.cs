@@ -347,11 +347,11 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
-    [InlineData(3413, 500_000, -2_500_000, 1_500_000, -1_500_000)]
-    [InlineData(32633, 400_000, 7_000_000, 600_000, 7_200_000)]
-    public async Task TransformExtentAsync_BoxBesideThePole_KeepsItsOwnBounds(int srid, double minX, double minY, double maxX, double maxY)
+    [InlineData(3413, new double[] { 500_000, -2_500_000, 1_500_000, -1_500_000 })]
+    [InlineData(32633, new double[] { 400_000, 7_000_000, 600_000, 7_200_000 })]
+    public async Task TransformExtentAsync_BoxBesideThePole_KeepsItsOwnBounds(int srid, double[] box)
     {
-        var result = await _service!.TransformExtentAsync(minX, minY, maxX, maxY, srid, 4326);
+        var result = await _service!.TransformExtentAsync(box[0], box[1], box[2], box[3], srid, 4326);
 
         result.Should().NotBeNull();
         result!.Value.MaxY.Should().BeLessThan(85);

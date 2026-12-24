@@ -126,7 +126,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
             : $"({BuildRawPointAttributesExpression(query, sql)})::text";
         var publicIdSelect = BuildRawPointPublicIdSelect(query, sql);
         var pointGuard = _geometryColumn is not null && !query.ExcludeGeometry
-            ? TryBuildGeometryGuardParts(query, new(FiniteGeometrySql.IsFinitePoint, PointsOnly: true))
+            ? TryBuildGeometryGuardParts(query, new(FiniteGeometrySql.IsFinitePoint) { PointsOnly = true })
             : null;
         var isPointCondition = $"GeometryType({_geometryColumn}::geometry) = 'POINT'";
         // The binary PostgreSQL point carries both doubles. Evaluate the finite

@@ -42,13 +42,18 @@ internal sealed partial class OgcFeaturesQueryHandler
     {
         return new StreamingCsvItemsResult(
             token => ReadCsvPageAsync(store, query, token),
-            page => ProjectCsvFeatures(page, query),
+            query,
             new CsvResponseOptions(query.FieldNames,
-                query.ExposedFields.ExposedIdentifierName(query.Resource), cancellationToken),
-            query);
+                query.ExposedFields.ExposedIdentifierName(query.Resource), cancellationToken))
+        {
+            Project = page => ProjectCsvFeatures(page, query)
+        };
     }
 
-    private sealed record CsvPage(IReadOnlyList<Feature> Features, bool HasMoreResults);
+    private sealed record CsvPage(IReadOnlyList<Feature> Features)
+    {
+        public bool HasMoreResults { get; init; }
+    }
 
     // Links go in headers ahead of the rows, so the page and one probe row are read first.
     private static async Task<CsvPage> ReadCsvPageAsync(
@@ -63,13 +68,13 @@ internal sealed partial class OgcFeaturesQueryHandler
         {
             if (features.Count == limit)
             {
-                return new CsvPage(features, HasMoreResults: true);
+                return new CsvPage(features) { HasMoreResults = true };
             }
 
             features.Add(feature);
         }
 
-        return new CsvPage(features, HasMoreResults: false);
+        return new CsvPage(features);
     }
 
     private IEnumerable<GeoJsonFeature> ProjectCsvFeatures(CsvPage page, CsvStreamQuery query)
@@ -101,10 +106,11 @@ internal sealed partial class OgcFeaturesQueryHandler
 
     private sealed class StreamingCsvItemsResult(
         Func<CancellationToken, Task<CsvPage>> readPage,
-        Func<CsvPage, IEnumerable<GeoJsonFeature>> project,
-        CsvResponseOptions options,
-        CsvStreamQuery query) : IResult
+        CsvStreamQuery query,
+        CsvResponseOptions options) : IResult
     {
+        public required Func<CsvPage, IEnumerable<GeoJsonFeature>> Project { get; init; }
+
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
@@ -117,7 +123,7 @@ internal sealed partial class OgcFeaturesQueryHandler
                 AppendCsvLinkHeaders(httpContext, query, page);
                 await OgcResponseFormatter.StreamCsvResponseAsync(
                     httpContext.Response.BodyWriter.AsStream(leaveOpen: true),
-                    project(page).ToAsyncEnumerable(), options with { CancellationToken = linkedCts.Token });
+                    Project(page).ToAsyncEnumerable(), options with { CancellationToken = linkedCts.Token });
             }
             catch (Exception exception) when (!httpContext.Response.HasStarted &&
                 exception is not (OperationCanceledException or OutOfMemoryException))

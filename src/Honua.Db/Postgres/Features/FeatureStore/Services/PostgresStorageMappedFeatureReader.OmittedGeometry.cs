@@ -25,7 +25,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public bool GeometryOmitted { get; init; }
     }
 
-    private readonly record struct GeometryGuardChecks(Func<string, string> IsFinite, bool PointsOnly = false);
+    private readonly record struct GeometryGuardChecks(Func<string, string> IsFinite)
+    {
+        public bool PointsOnly { get; init; }
+    }
 
     private readonly record struct GeometryGuardParts(string Column, string Condition, string Expression);
 

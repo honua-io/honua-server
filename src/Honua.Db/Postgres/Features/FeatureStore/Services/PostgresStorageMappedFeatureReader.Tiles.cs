@@ -408,7 +408,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         (TileBuildSpec Spec, TileGeometryExpressions Geom, TileSelectParameters Select) tile,
         (string CellX, string CellY) grid)
     {
-        // The nearest-point probe of each cell needs an index on the planar geometry.
         if (tile.Geom.FilterGeometry == tile.Geom.Geometry && !_resource.HasGeodesicGeometry())
         {
             AppendPointSampleTileSql(sql, tile);

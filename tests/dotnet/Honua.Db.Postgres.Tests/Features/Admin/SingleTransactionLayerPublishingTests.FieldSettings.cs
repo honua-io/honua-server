@@ -33,18 +33,22 @@ public sealed partial class SingleTransactionLayerPublishingTests
         await AssertNameSettingsAsync(layer);
     }
 
-    [IntegrationTheory]
-    [InlineData("SET NOT NULL", false)]
-    [InlineData("DROP NOT NULL", true)]
-    public async Task PublishLayerAsync_GeometryColumn_KeepsWhetherItCanBeEmpty(string constraint, bool nullable)
+    [IntegrationTest]
+    public async Task PublishLayerAsync_GeometryColumnThatRefusesNull_IsPublishedAsRequired()
+        => (await PublishGeometryFieldAsync("SET NOT NULL")).Nullable.Should().BeFalse();
+
+    [IntegrationTest]
+    public async Task PublishLayerAsync_GeometryColumnThatAcceptsNull_IsPublishedAsNullable()
+        => (await PublishGeometryFieldAsync("DROP NOT NULL")).Nullable.Should().BeTrue();
+
+    private async Task<MetadataV2Field> PublishGeometryFieldAsync(string constraint)
     {
         await fixture.ExecuteAsync($"""ALTER TABLE "{_schema}".parcels ALTER COLUMN geom {constraint}""");
         var (publisher, graphStore) = CreatePublisher();
 
         await publisher.PublishLayerAsync(ConnectionString(), ParcelsRequest());
 
-        (await graphStore.GetCurrentAsync()).Graph.Resources.Single().SchemaFields
-            .Should().ContainSingle(field => field.Name == "geom").Which.Nullable.Should().Be(nullable);
+        return (await graphStore.GetCurrentAsync()).Graph.Resources.Single().SchemaFields.Single(field => field.Name == "geom");
     }
 
     private sealed record ConfiguredParcels(PostgreSqlLayerPublishingService Publisher, PostgresMetadataV2GraphStore GraphStore)

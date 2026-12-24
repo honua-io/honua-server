@@ -12,14 +12,16 @@ internal sealed partial class PostGisCoordinateTransformService
     // Samples of a box around a pole reach at least this latitude, so other extents skip the pole lookup.
     private const double PoleSearchLatitude = 45;
 
+    private readonly record struct ExtentSource(Extent Box, int FromSrid, int ToSrid);
+
     // The sampled edges and centre of a projected box can all miss a pole inside it. Around a pole every
     // longitude is present and the latitude reaches 90 degrees.
     private async Task<Extent?> IncludePolesAsync(
-        Extent? sampled, Extent source, (int From, int To) srids, CancellationToken cancellationToken)
+        Extent? sampled, ExtentSource source, CancellationToken cancellationToken)
     {
         if (sampled is not { } extent ||
-            !GeographicSridClassifier.IsGeographicSrid(srids.To) ||
-            GeographicSridClassifier.IsGeographicSrid(srids.From))
+            !GeographicSridClassifier.IsGeographicSrid(source.ToSrid) ||
+            GeographicSridClassifier.IsGeographicSrid(source.FromSrid))
         {
             return sampled;
         }
@@ -37,8 +39,8 @@ internal sealed partial class PostGisCoordinateTransformService
         return extent;
 
         async Task<bool> ContainsPoleAsync(double latitude)
-            => await TransformPointWithPostGisAsync(0, latitude, srids.To, srids.From, selection: null, cancellationToken)
+            => await TransformPointWithPostGisAsync(0, latitude, source.ToSrid, source.FromSrid, selection: null, cancellationToken)
                    .ConfigureAwait(false) is { } pole &&
-               pole.X > source.MinX && pole.X < source.MaxX && pole.Y > source.MinY && pole.Y < source.MaxY;
+               pole.X > source.Box.MinX && pole.X < source.Box.MaxX && pole.Y > source.Box.MinY && pole.Y < source.Box.MaxY;
     }
 }

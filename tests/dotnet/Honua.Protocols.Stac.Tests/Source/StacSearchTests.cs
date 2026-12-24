@@ -21,7 +21,7 @@ namespace Honua.Server.Tests.Features.Protocols.Stac;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Stac)]
-public sealed class StacSearchTests : IAsyncLifetime
+public sealed partial class StacSearchTests : IAsyncLifetime
 {
     private static readonly string[] NonNumericCollectionIds = ["sentinel-2-l2a"];
     private static readonly double[] ValidThreeDimensionalBbox = [100.0, 0.0, 0.0, 105.0, 1.0, 1.0];
@@ -305,54 +305,6 @@ public sealed class StacSearchTests : IAsyncLifetime
         detail.GetString().Should().Contain("undeclared_property");
     }
 
-    [IntegrationTheory]
-    [InlineData("id = 'scene-7'", false)]
-    [InlineData("'scene-7' = id", false)]
-    [InlineData("id <> 'scene-7'", true)]
-    [InlineData("NOT (id = 'scene-7')", true)]
-    [InlineData("id IN ('scene-7')", false)]
-    [InlineData("id IN ('scene-7', '__ITEM_ID__')", true)]
-    [InlineData("id NOT IN ('scene-7')", true)]
-    [InlineData("id = '__ITEM_ID__'", true)]
-    [InlineData("id = 'scene-7' OR id = '__ITEM_ID__'", true)]
-    [Operation(Operations.StacSearch)]
-    [Endpoint("GET /stac/search")]
-    public async Task SearchGet_TextIdOnACollectionWithNumericIds_IsComparedAsADifferentId(string filter, bool matches)
-    {
-        var featureId = await _fixture.InsertFeatureAsync(WebAppFixture.TestLayerId, $"Numeric id {Guid.NewGuid():N}");
-        var itemId = featureId.ToString(CultureInfo.InvariantCulture);
-        var expression = filter.Replace("__ITEM_ID__", itemId, StringComparison.Ordinal);
-
-        var response = await _fixture.Client.GetAsync(
-            $"/stac/search?collections={WebAppFixture.TestLayerId}&limit=1000&filter={Uri.EscapeDataString(expression)}");
-
-        var content = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        using var json = JsonDocument.Parse(content);
-        json.RootElement.GetProperty("features").EnumerateArray()
-            .Any(feature => feature.GetProperty("id").GetString() == itemId).Should().Be(matches);
-    }
-
-    [IntegrationTheory]
-    [InlineData("""{"include":["id","properties.start_datetime","properties.eo:cloud_cover"]}""")]
-    [InlineData("""{"exclude":["properties.end_datetime","properties.eo:cloud_cover"]}""")]
-    [Operation(Operations.StacSearch)]
-    [Endpoint("POST /stac/search")]
-    public async Task SearchPost_FieldsTheCollectionDoesNotHave_AreLeftOutWithoutAnError(string fields)
-    {
-        using var body = new StringContent(
-            $$"""{"collections":["{{WebAppFixture.TestLayerId}}"],"limit":1,"fields":{{fields}}}""", Encoding.UTF8, "application/json");
-
-        var response = await _fixture.Client.PostAsync("/stac/search", body);
-
-        var content = await response.Content.ReadAsStringAsync();
-        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        using var json = JsonDocument.Parse(content);
-        var item = json.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject;
-        item.GetProperty("id").GetString().Should().NotBeNullOrEmpty();
-        item.GetProperty("properties").TryGetProperty("eo:cloud_cover", out _).Should().BeFalse();
-    }
-
     [IntegrationTest]
     [Operation(Operations.StacSearch)]
     [Endpoint("GET /stac/search")]
@@ -442,33 +394,6 @@ public sealed class StacSearchTests : IAsyncLifetime
                 returnedIds.Should().NotContain(itemId, content);
             }
         }
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.StacSearch)]
-    [Endpoint("GET /stac/search")]
-    public async Task SearchGet_SortedByTextAcrossCollections_ReturnsEveryItemOnceInOneOrder()
-    {
-        var suffix = $" {Guid.NewGuid():N}";
-        await _fixture.InsertFeatureAsync(0, "apple" + suffix);
-        await _fixture.InsertFeatureAsync(0, "Zulu" + suffix);
-        await _fixture.InsertFeatureAsync(1, "banana" + suffix);
-        await _fixture.InsertFeatureAsync(1, "Yak" + suffix);
-
-        var names = new List<string>();
-        var next = $"/stac/search?collections=0,1&limit=1&sortby=name&filter={Uri.EscapeDataString($"name LIKE '%{suffix}'")}";
-        while (next is not null && names.Count < 10)
-        {
-            using var page = JsonDocument.Parse(await _fixture.Client.GetStringAsync(next));
-            names.AddRange(page.RootElement.GetProperty("features").EnumerateArray()
-                .Select(feature => feature.GetProperty("properties").GetProperty("name").GetString()!.Replace(suffix, string.Empty, StringComparison.Ordinal)));
-            next = page.RootElement.GetProperty("links").EnumerateArray()
-                .Where(link => link.GetProperty("rel").GetString() == "next")
-                .Select(link => link.GetProperty("href").GetString())
-                .SingleOrDefault();
-        }
-
-        names.Should().Equal("Yak", "Zulu", "apple", "banana");
     }
 
     private async Task AssertCrossCollectionMissingPropertyFilterAsync(
