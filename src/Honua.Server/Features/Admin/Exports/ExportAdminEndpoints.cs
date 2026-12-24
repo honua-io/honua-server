@@ -85,10 +85,10 @@ internal static class ExportAdminEndpoints
         }
 
         var catalog = services.GetRequiredService<ExportCatalog>();
-        var claim = new ExportIdClaim(
-            catalog,
-            request,
-            await ExportAdminTenantAuthorization.CreateVisibilityFilterAsync(context, cancellationToken).ConfigureAwait(false));
+        var claim = new ExportIdClaim(catalog, request, new ExportLayerOwnership(resolved.Source!, snapshot))
+        {
+            IsVisible = await ExportAdminTenantAuthorization.CreateVisibilityFilterAsync(context, cancellationToken).ConfigureAwait(false),
+        };
         resolved = await ClaimExportIdAsync(claim, resolved, cancellationToken).ConfigureAwait(false);
         if (resolved.Problem is { } claimProblem)
         {
@@ -107,10 +107,13 @@ internal static class ExportAdminEndpoints
     private sealed record ExportIdClaim(
         ExportCatalog Catalog,
         ExportCreateRequest Request,
-        Func<ExportVisibilitySubject, CancellationToken, ValueTask<bool>>? IsVisible);
+        ExportLayerOwnership Ownership)
+    {
+        public Func<ExportVisibilitySubject, CancellationToken, ValueTask<bool>>? IsVisible { get; init; }
+    }
 
     // An Export id belongs to the Layer its Versions were made from. A default id another Layer already holds
-    // (a same-named Layer in another Service) takes the Service-qualified slug; an explicit one is refused.
+    // (a same-named Layer in another Service, or another Layer of the same Dataset) takes the Service-qualified slug; an explicit one is refused.
     // An id another tenant's Export holds is refused without saying which Layer holds it.
     private static async Task<ExportCreatePlan> ClaimExportIdAsync(
         ExportIdClaim claim, ExportCreatePlan resolved, CancellationToken cancellationToken)
@@ -122,7 +125,7 @@ internal static class ExportAdminEndpoints
             return Conflict($"Export '{exportId}' is not available.");
         }
 
-        if (!await claim.Catalog.IsHeldByAnotherLayerAsync(exportId, source, cancellationToken).ConfigureAwait(false))
+        if (!await claim.Catalog.IsHeldByAnotherLayerAsync(exportId, claim.Ownership, cancellationToken).ConfigureAwait(false))
         {
             return resolved;
         }
@@ -138,7 +141,7 @@ internal static class ExportAdminEndpoints
             return Conflict($"Export '{qualified}' is not available.");
         }
 
-        return await claim.Catalog.IsHeldByAnotherLayerAsync(qualified, source, cancellationToken).ConfigureAwait(false)
+        return await claim.Catalog.IsHeldByAnotherLayerAsync(qualified, claim.Ownership, cancellationToken).ConfigureAwait(false)
             ? Conflict($"Export '{qualified}' already exports a different layer; choose another export id.")
             : resolved with { Start = resolved.Start with { ExportId = qualified } };
     }
