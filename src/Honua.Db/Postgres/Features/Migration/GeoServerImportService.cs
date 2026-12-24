@@ -554,9 +554,10 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             warnings.Add("ISldStyleConverter is not registered; SLD styles will be skipped or warned at import time.");
         }
 
-        if (serviceInfo.CompatibilityAssessment?.IncompatibleResources > 0)
+        var incompatibleCount = CountIncompatibleResources(CreateFilteredServiceInfoForPlan(serviceInfo, resources));
+        if (incompatibleCount > 0)
         {
-            warnings.Add($"{serviceInfo.CompatibilityAssessment.IncompatibleResources} resources are incompatible and would need manual intervention");
+            warnings.Add($"{incompatibleCount} resources are incompatible and would need manual intervention");
         }
 
         return GeoServerImportResult.CreateSuccess(
@@ -573,7 +574,12 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             wasDryRun: true);
     }
 
-
+    private static int CountIncompatibleResources(GeoServerServiceInfo serviceInfo)
+        => serviceInfo.DataStores.Select(static store => store.Compatibility)
+            .Concat(serviceInfo.CoverageStores.Select(static store => store.Compatibility))
+            .Concat(serviceInfo.Layers.Select(static layer => layer.Compatibility))
+            .Concat(serviceInfo.Styles.Select(static style => style.Compatibility))
+            .Count(static compatibility => compatibility?.CompatibilityLevel == GeoServerCompatibilityLevel.Incompatible);
 
     // Helper classes for internal state tracking
     private sealed record FilteredResources
@@ -622,14 +628,14 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             int layerCount,
             int styleCount);
 
+        [LoggerMessage(79947, LogLevel.Warning, "The failure of GeoServer import {JobId} could not be recorded on its migration run")]
+        public static partial void MigrationRunFailureNotRecorded(ILogger logger, string jobId, Exception exception);
+
         [LoggerMessage(7993, LogLevel.Warning, "GeoServer import was cancelled")]
         public static partial void ImportCancelled(ILogger logger);
 
         [LoggerMessage(7994, LogLevel.Error, "GeoServer import failed: {ErrorMessage}")]
         public static partial void ImportFailed(ILogger logger, string errorMessage, Exception exception);
-
-        [LoggerMessage(79947, LogLevel.Warning, "The failure of GeoServer import {JobId} could not be recorded on its migration run")]
-        public static partial void MigrationRunFailureNotRecorded(ILogger logger, string jobId, Exception exception);
 
         [LoggerMessage(79945, LogLevel.Warning, "GeoServer inventory scan failed for {GeoServerUrl}")]
         public static partial void InventoryScanFailed(ILogger logger, string geoServerUrl, Exception exception);
