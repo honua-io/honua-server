@@ -48,7 +48,7 @@ class Http2ExchangeHandler(ExchangeHandler):
         self._http2.reset()
 
     def forward(self, exchange: Exchange) -> None:
-        if exchange.kind == "next-link":
+        if exchange.kind in ("next-link", "cap"):
             self.withdraw_fault(exchange)
         call = Call(self.context.settings.grpc_upstream)
         try:

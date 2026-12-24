@@ -19,6 +19,7 @@ import grpc
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fault_test_case import SECRET, WAIT_SECONDS, ProxyTestCase, origin_of  # noqa: E402
+from fault_rules import Request  # noqa: E402
 from grpc_messages import EMPTY_MESSAGE  # noqa: E402
 from http2 import CLIENT_SIDE, Call, Http2Connection, serve_http2  # noqa: E402
 from http2_proxy import Http2ExchangeHandler  # noqa: E402
@@ -173,6 +174,12 @@ class GrpcFaultTests(ProxyTestCase):
         self.assertEqual(self.fired(), [])
         self.send("GET", "/page")
         self.assertEqual(self.fired(), ["link"])
+
+    def test_a_cap_never_acts_on_a_call(self):
+        self.arm(id="cap", kind="cap", rows=1)
+        with mock.patch.object(Request, "asks_for_every_row", True):
+            self.assertEqual(self.read(), b"rows")
+        self.assertEqual((self.fired(), self.armed()[0]["remaining"]), ([], 1))
 
     def test_delay_pauses_before_every_page_of_a_stream(self):
         self.arm(id="slow", kind="delay", milliseconds=100)

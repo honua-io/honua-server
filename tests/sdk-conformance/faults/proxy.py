@@ -23,7 +23,7 @@ import time
 from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
-from content import LINKED_CONTENT, Content, Headers, PathPrefix, StreamCut, lead_to_origin
+from content import LINKED_CONTENT, Content, Headers, PathPrefix, StreamCut, lead_to_origin, without_limit_mark
 from exchange import Exchange, ExchangeHandler, ProxyContext, ProxySettings, ServerLost, cut_chunks
 from fault_rules import Faults
 from http2 import opens_with_http2, serve_http2
@@ -112,9 +112,9 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
     def send_upstream(self, connection: http.client.HTTPConnection, exchange: Exchange) -> None:
         request = exchange.request
         dropped = CONNECTION_HEADERS | {"content-length"}
-        if exchange.is_under_prefix or exchange.kind in ("next-link", "cut"):
+        if exchange.is_under_prefix or exchange.kind in ("next-link", "cut", "cap"):
             dropped = dropped | {"accept-encoding"}
-        connection.putrequest(request.method, request.target, skip_host=True, skip_accept_encoding=True)
+        connection.putrequest(request.method, exchange.target, skip_host=True, skip_accept_encoding=True)
         for name, value in request.received.headers:
             if name.lower() not in dropped:
                 connection.putheader(name, value)
@@ -142,7 +142,7 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
         headers = [(name, value) for name, value in response.getheaders() if name.lower() not in CONNECTION_HEADERS]
         if exchange.is_under_prefix:
             headers = self.context.settings.prefix.add_to_headers(headers)
-        if exchange.kind in ("hold", "next-link") or exchange.is_under_prefix and has_links(response):
+        if exchange.kind in ("hold", "next-link", "cap") or exchange.is_under_prefix and has_links(response):
             return self.whole_reply(exchange, response, headers)
         chunks = iter(lambda: read_from_server(partial(response.read1, READ_SIZE)), b"")
         if self.command == "HEAD":
@@ -156,6 +156,8 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
             content = Content(headers, self.context.settings.prefix.add_to_body(content.body))
         if exchange.kind == "next-link":
             content = self.with_next_link_away(exchange, content)
+        if exchange.kind == "cap":
+            content = self.without_limit_mark(exchange, content)
         details = {}
         if exchange.kind == "hold":
             details["releasedBy"] = self.context.faults.hold(exchange.request)
@@ -168,6 +170,12 @@ class ProxyHandler(QuietHandler, ExchangeHandler):
     def with_next_link_away(self, exchange: Exchange, content: Content) -> Content:
         settings = self.context.settings
         changed = lead_to_origin(content, settings.second_origin, settings.prefix.public_origin + exchange.request.path)
+        if changed is None:
+            self.withdraw_fault(exchange)
+        return changed or content
+
+    def without_limit_mark(self, exchange: Exchange, content: Content) -> Content:
+        changed = without_limit_mark(content)
         if changed is None:
             self.withdraw_fault(exchange)
         return changed or content
