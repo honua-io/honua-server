@@ -89,7 +89,8 @@ class RequestTests(ScriptedTestCase):
             {"x-kept": "1", "accept-encoding": "gzip", "content-length": "3"})
 
     def test_a_reply_that_the_proxy_reads_is_asked_for_uncompressed(self):
-        for fault, path in (({}, "/gis/item"), ({"kind": "next-link"}, "/item"), ({"kind": "cut", "afterBytes": 1000}, "/item")):
+        for fault, path in (({}, "/gis/item"), ({"kind": "next-link"}, "/item"), ({"kind": "cut", "afterBytes": 1000}, "/item"),
+                            ({"kind": "cap", "rows": 5}, "/query")):
             with self.subTest(path=path, **fault):
                 if fault:
                     self.arm(**fault)
@@ -121,6 +122,33 @@ class RequestTests(ScriptedTestCase):
         self.assertIn(" 501 ", head)
         self.assertEqual(self.upstream.seen, [])
         self.assertEqual([(entry["outcome"], entry["status"]) for entry in self.logged()], [("answered-by-proxy", 501)])
+
+
+class CapTests(ScriptedTestCase):
+    def setUp(self):
+        super().setUp()
+        self.arm(id="cap", kind="cap", rows=1000, times="until-cleared")
+
+    def test_the_first_rows_arrive_without_the_mark(self):
+        self.upstream.reply = whole(b'{"features": [1], "exceededTransferLimit": true}', content_type="application/json")
+        status, headers, body = self.send("GET", "/query?f=json")
+        self.assertEqual((status, body, headers["Content-Length"]), (200, b'{"features": [1]}', "17"))
+        self.assertEqual(self.send("POST", "/query", body=b"f=json")[2], body)
+        self.assertEqual(self.upstream.seen, [
+            ("GET", "/query?f=json&resultRecordCount=1000", b""), ("POST", "/query?resultRecordCount=1000", b"f=json")])
+        self.assertEqual(self.fired(), ["cap"] * 2)
+
+    def test_a_page_keeps_its_mark(self):
+        page = b'{"features": [1], "exceededTransferLimit": true}'
+        self.upstream.reply = whole(page, content_type="application/json")
+        self.assertEqual(self.send("GET", "/query?resultRecordCount=5")[2], page)
+        self.assertEqual(self.upstream.seen, [("GET", "/query?resultRecordCount=5", b"")])
+        self.assertEqual(self.fired(), [])
+
+    def test_a_whole_answer_does_not_count_as_capped(self):
+        self.upstream.reply = whole(b'{"features":[1]}', content_type="application/json")
+        self.assertEqual(self.send("GET", "/query")[2], b'{"features":[1]}')
+        self.assertEqual((self.fired(), self.armed()[0]["fired"]), ([], 0))
 
 
 class ReplyFramingTests(ScriptedTestCase):

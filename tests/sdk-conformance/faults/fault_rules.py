@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from typing import Any, Iterator
-from urllib.parse import unquote_plus
+from urllib.parse import parse_qsl, unquote_plus
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -38,8 +38,11 @@ PARAMETERS: dict[str, dict[str, Any]] = {
         "eventText": {"type": "string"},
     },
     "delay": {"milliseconds": {"type": "integer", "minimum": 0}},
+    "cap": {"rows": {"type": "integer", "minimum": 1}},
 }
-REQUIRED_PARAMETERS = {"respond": ["status"], "hold": ["releaseAfter"], "delay": ["milliseconds"]}
+REQUIRED_PARAMETERS = {"respond": ["status"], "hold": ["releaseAfter"], "delay": ["milliseconds"], "cap": ["rows"]}
+ROW_COUNT_PARAMETER = "resultRecordCount"
+ANSWERS_WITHOUT_ROWS = ("returncountonly", "returnidsonly", "returnextentonly")
 UNTIL_CLEARED = "until-cleared"
 DELIVERY_GRACE_SECONDS = 0.1
 
@@ -116,6 +119,15 @@ class Request:
             self.method == pattern.upper() if name == "method" else re.search(pattern, texts[name]()) is not None
             for name, pattern in rule.items())
 
+    @property
+    def asks_for_every_row(self) -> bool:
+        """Whether it is a FeatureServer query for rows that names no page size and no ids, in the address or in a form."""
+        values = {name.lower(): value.lower() for text in (self.query, self.received.text)
+                  for name, value in parse_qsl(text, keep_blank_values=True)}
+        return (self.path.endswith("/query") and ROW_COUNT_PARAMETER.lower() not in values
+                and not any(map(values.get, ("objectids", "outstatistics")))
+                and all(values.get(name) != "true" for name in ANSWERS_WITHOUT_ROWS))
+
 
 @dataclass
 class Fault:
@@ -135,7 +147,8 @@ class Fault:
         return self.document.get(name, default)
 
     def acts_on(self, request: Request) -> bool:
-        return self.remaining > 0 and request.matches(self.parameter("match", {}))
+        return (self.remaining > 0 and request.matches(self.parameter("match", {}))
+                and (self.kind != "cap" or request.asks_for_every_row))
 
     def describe(self) -> dict[str, Any]:
         remaining = UNTIL_CLEARED if self.remaining == float("inf") else self.remaining

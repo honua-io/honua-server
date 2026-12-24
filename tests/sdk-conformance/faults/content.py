@@ -13,6 +13,8 @@ from urllib.parse import urljoin, urlsplit
 
 Headers = list[tuple[str, str]]
 LINKED_CONTENT = re.compile(r"json|xml|html", re.IGNORECASE)
+LIMIT_MARK = "exceededTransferLimit"
+COLUMNAR_CONTENT = re.compile(r"arrow|parquet", re.IGNORECASE)
 NEXT_LINK_MEMBERS = ("@odata.nextLink", "nextLink", "next")
 NEXT_LINK_HEADER = re.compile(
     r'<([^>]*)>(?=[^,]*;\s*rel=(?:"(?:[^"]*\s)?next(?:\s[^"]*)?"|next\s*(?:[;,]|$)))', re.IGNORECASE)
@@ -61,6 +63,23 @@ def lead_to_origin(content: Content, origin: str, base: str) -> Content | None:
     except ValueError:
         pass
     return Content(headers, body) if found else None
+
+
+def without_limit_mark(content: Content) -> Content | None:
+    """The first rows of a layer without the note that more exist, or None when the response is not a part of one.
+
+    A columnar file has no place for the note.
+    """
+    content_type = next((value for name, value in content.headers if name.lower() == "content-type"), "")
+    if COLUMNAR_CONTENT.search(content_type):
+        return content
+    try:
+        document = json.loads(content.body)
+    except ValueError:
+        return None
+    if not isinstance(document, dict) or document.pop(LIMIT_MARK, None) is not True:
+        return None
+    return Content(content.headers, json.dumps(document, ensure_ascii=False).encode("utf-8"))
 
 
 @dataclass(frozen=True)

@@ -232,6 +232,18 @@ class LiveEnvironmentTests(unittest.TestCase):
                 refusal = json.loads(query(POINTS_LAYER, f=file_format, outFields="*"))["error"]
                 self.assertIn("Result exceeds one page", refusal["details"])
 
+    def test_a_capped_read_looks_like_a_whole_layer_in_every_format(self):
+        arm(kind="cap", rows=1000, times="until-cleared", match={"path": "/query$"})
+        for file_format in ("json", "geojson"):
+            document = json.loads(query(POINTS_LAYER, f=file_format))
+            self.assertEqual(len(document["features"]), 1000)
+            self.assertNotIn("exceededTransferLimit", document)
+        for file_format in ("arrow", "parquet"):
+            capped = query(POINTS_LAYER, f=file_format)
+            self.assertEqual(capped, query(POINTS_LAYER, f=file_format, resultRecordCount=1000))
+        self.assertEqual(control("GET", "/faults")[0]["fired"], 4)
+        self.assertEqual(count(POINTS_LAYER), EXPECTED["layers"]["points_50k"]["count"])
+
     def test_only_these_transports_page_with_next_links(self):
         def first_page(path):
             return json.loads(fetch(ENVIRONMENT["proxyUrl"] + path))

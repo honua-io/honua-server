@@ -6,7 +6,7 @@ Honua API.
 
 | File | Purpose |
 |---|---|
-| `scenarios.v1.json` | The scenarios: reads R01 to R17, UI U01 to U03, writes W01 to W10 |
+| `scenarios.v1.json` | The scenarios: reads R01 to R18, UI U01 to U03, writes W01 to W10 |
 | `scenarios.schema.json` | The shape of that file |
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
@@ -207,6 +207,7 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
 | `redirect` | A redirect to the same path on the second origin | `status` (307) |
 | `cut` | A stream that breaks off after so many bytes, or after so many events that contain `eventText` | `afterBytes`, or `afterEvents` and `eventText` |
 | `delay` | The reply after a pause | `milliseconds` |
+| `cap` | The first rows of a FeatureServer layer, and nothing that says more exist | `rows` |
 
 - `times` is a number, 1 by default, or `until-cleared`.
 - `match` and `releaseAfter` hold a `method` and regular expressions for `path`, `query` and `body`, the last two
@@ -215,6 +216,9 @@ urllib.request.urlopen(f"{proxy_control_url}/faults", data=json.dumps(fault).enc
 - A request takes the first armed fault that matches. A `next-link` without a next link, or a `cut` that lies beyond the
   end, does not count. Neither does a fault other than `delay` on a reply that the server breaks off. A response that
   was cut does not release a held one.
+- A `cap` acts on a query for rows that names no page size, no ids and no statistics. It asks the server for that many
+  rows, so it works the same whatever the server does with such a query, and takes `exceededTransferLimit` out of JSON.
+  A reply that holds the whole answer, an error or a format other than JSON, Arrow or Parquet stays as it is and does not count.
 - The API is also served under `/gis`. There, links and redirects in responses carry the prefix.
 
 Native gRPC uses the same address, faults and log. A client that opens the connection with the HTTP/2 preface gets HTTP/2
@@ -225,7 +229,7 @@ without TLS, and its calls go to the gRPC endpoint of the server. There:
   the status 200, which R11 needs, send it the gRPC way: `"headers": {"Content-Type": "application/grpc",
   "grpc-status": "13", "grpc-message": "..."}` and no `body`.
 - `delay` pauses before every message, because each message of a stream is a page.
-- `next-link` never acts, because a reply has no links.
+- `next-link` and `cap` never act, because a reply has no links and a call is no FeatureServer query.
 - A path prefix comes before the name of the gRPC service, as in `/gis/geospatial.v1.FeatureService/QueryFeatures`.
 
 | Control request | Effect |

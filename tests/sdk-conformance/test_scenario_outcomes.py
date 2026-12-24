@@ -21,7 +21,7 @@ from cases import as_variant  # noqa: E402
 from test_scenarios import scenario_by_id  # noqa: E402
 
 ANSWER_KEY = {"layers": {
-    "points_50k": {"count": 50250, "amountSum": 900, "rank3Count": 7, "enabledCount": 8, "nullConditionCount": 9,
+    "points_50k": {"count": 50250, "idsSha256": "50k", "amountSum": 900, "rank3Count": 7, "enabledCount": 8, "nullConditionCount": 9,
                    "groups": [{}] * 6 + [{"count": 6, "amountSum": 60}]},
     "points_100k": {"count": 100500, "idsSha256": "all", "first1000IdsSha256": "first"},
     "points_filtered": {"count": 600}},
@@ -82,6 +82,22 @@ class AlternativeOutcomeTests(unittest.TestCase):
             {**complete, "rowCount": 1000, "distinctIdCount": 1000, "idsSha256": "first", "reportedPartial": True}, [
                 ("distinctIdCount", 1), ("rowCount", 0), ("idsSha256", "all"), ("errorKind", "other"),
                 ("reportedPartial", False), ("invalidRowCount", 999)]))
+
+    def test_a_capped_first_page_is_never_the_whole_layer(self):
+        asked_by_page = {"faultWasArmed": True, "cappedReplyCount": 0, "typedError": False, "rowCount": 50250,
+                         "distinctIdCount": 50250, "idsSha256": "50k"}
+        went_on = {**asked_by_page, "cappedReplyCount": 51}
+        for complete in (asked_by_page, went_on):
+            self.assert_outcomes("R18", OutcomeExpectation({}, complete, [
+                ("faultWasArmed", False), ("cappedReplyCount", 201), ("cappedReplyCount", -1), ("typedError", True),
+                ("rowCount", 1000), ("rowCount", 50249), ("distinctIdCount", 1000), ("idsSha256", "some")]))
+        raised = {**went_on, "cappedReplyCount": 1, "typedError": True, "rowCount": 0, "distinctIdCount": 0,
+                  "idsSha256": hashlib.sha256(b"").hexdigest()}
+        self.assert_outcomes("R18", OutcomeExpectation({}, raised, [
+            ("faultWasArmed", False), ("cappedReplyCount", 0), ("cappedReplyCount", 201), ("typedError", False),
+            ("rowCount", 1000), ("distinctIdCount", 1000), ("idsSha256", "some")]))
+        first_page_as_the_layer = {**went_on, "cappedReplyCount": 1, "rowCount": 1000, "distinctIdCount": 1000, "idsSha256": "some"}
+        self.assertTrue(failures(scenario_by_id("R18"), ScenarioRun({}, first_page_as_the_layer, ANSWER_KEY)))
 
     def test_a_collection_in_a_user_interface(self):
         collection = as_variant(scenario_by_id("R01"), scenario_by_id("R01")["variants"][0])

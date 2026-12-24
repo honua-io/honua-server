@@ -21,7 +21,7 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path[:0] = [str(SUITE_DIR), str(SUITE_DIR / "faults")]
 
 from content import (  # noqa: E402
-    Content, PathPrefix, StreamCut, cut_after_bytes, cut_after_events, events_in, lead_to_origin)
+    Content, PathPrefix, StreamCut, cut_after_bytes, cut_after_events, events_in, lead_to_origin, without_limit_mark)
 from fault_rules import Faults, Request  # noqa: E402
 from grpc_messages import frames_in, idempotency_key, messages_in, size_of  # noqa: E402
 from request_log import Credentials, ReceivedRequest, RequestLog  # noqa: E402
@@ -121,6 +121,7 @@ class FaultRuleTests(unittest.TestCase):
         smallest = [
             {"kind": "refuse", "id": "a"}, {"kind": "refuse", "times": 1}, {"kind": "respond", "status": 200},
             {"kind": "cut", "afterBytes": 0}, {"kind": "cut", "afterEvents": 1}, {"kind": "delay", "milliseconds": 0},
+            {"kind": "cap", "rows": 1},
             {**HOLD, "timeoutSeconds": 0.001},
             *({"kind": "redirect", "status": status} for status in (301, 302, 303, 307, 308))]
         for fault in smallest:
@@ -129,20 +130,64 @@ class FaultRuleTests(unittest.TestCase):
         too_small = [
             {"kind": "refuse", "id": ""}, {"kind": "refuse", "times": 0}, {"kind": "respond", "status": 199},
             {"kind": "cut", "afterBytes": -1}, {"kind": "cut", "afterEvents": 0}, {"kind": "delay", "milliseconds": -1},
+            {"kind": "cap", "rows": 0}, {"kind": "cap"},
             {"kind": "redirect", "status": 304}, {**HOLD, "timeoutSeconds": 0}]
         for fault in too_small:
             with self.subTest(fault), self.assertRaises(ValueError):
                 Faults().arm(fault)
 
     def test_an_unknown_kind_is_answered_with_the_known_ones(self):
-        with self.assertRaisesRegex(ValueError, "^the kind is one of drop-response, refuse, .*, delay$"):
+        with self.assertRaisesRegex(ValueError, "^the kind is one of drop-response, refuse, .*, delay, cap$"):
             Faults().arm({"kind": "explode"})
+
+    def test_a_cap_takes_only_a_read_of_every_row(self):
+        def takes_cap(target, form=b""):
+            faults = Faults()
+            faults.arm({"kind": "cap", "rows": 1000})
+            received = ReceivedRequest("POST" if form else "GET", target, [], form)
+            return faults.take(Request(received, received.path, {"sequence": 1})) is not None
+
+        read = "/FeatureServer/1/query"
+        for target in (read, f"{read}?where=1%3D1&f=arrow", f"{read}?resultOffset=1000", f"{read}?returnCountOnly=false",
+                       f"{read}?objectIds=&outStatistics="):
+            with self.subTest(target):
+                self.assertTrue(takes_cap(target))
+        self.assertTrue(takes_cap(read, b"where=1%3D1&f=json"))
+        others = ("resultRecordCount=1000", "RESULTRECORDCOUNT=5", "resultRecordCount=", "returnCountOnly=true", "returnIdsOnly=True",
+                  "returnExtentOnly=true", "objectIds=1,2", "outStatistics=%5B%7B%7D%5D")
+        for parameter in others:
+            with self.subTest(parameter):
+                self.assertFalse(takes_cap(f"{read}?f=json&{parameter}"))
+                self.assertFalse(takes_cap(read, f"f=json&{parameter}".encode()))
+        self.assertFalse(takes_cap("/FeatureServer/1"))
 
     def test_a_fault_that_lasts_until_cleared_says_so(self):
         faults = Faults()
         faults.arm({"kind": "refuse", "times": "until-cleared"})
         faults.take(request(1, "/first"))
         self.assertEqual([(fault["remaining"], fault["fired"]) for fault in faults.describe()], [("until-cleared", 1)])
+
+
+class CapTests(unittest.TestCase):
+    MARKED = b'{"features": [9223372036854775807], "exceededTransferLimit": true}'
+
+    def without_mark(self, body, content_type="application/json"):
+        changed = without_limit_mark(Content([("X-Other", "arrow"), ("content-type", content_type)], body))
+        return changed and changed.body
+
+    def test_a_part_of_a_layer_loses_its_mark_and_keeps_its_rows(self):
+        self.assertEqual(json.loads(self.without_mark(self.MARKED)), {"features": [9223372036854775807]})
+        self.assertEqual(self.without_mark('{"name": "é", "exceededTransferLimit": true}'.encode()), '{"name": "é"}'.encode())
+
+    def test_a_columnar_reply_has_no_mark_to_lose(self):
+        for content_type in ("application/vnd.apache.arrow.stream", "application/vnd.apache.parquet", "application/X-PARQUET"):
+            self.assertEqual(self.without_mark(b"rows", content_type), b"rows")
+
+    def test_a_reply_that_is_not_marked_json_is_no_part_of_a_layer(self):
+        for body in (b'{"features": []}', b'{"exceededTransferLimit": false}', b'{"error": {"code": 400}}', b"[]", b"", b"\x0a\xff"):
+            with self.subTest(body):
+                self.assertIsNone(self.without_mark(body))
+        self.assertIsNone(without_limit_mark(Content([], b"rows")))
 
 
 class CutTests(unittest.TestCase):

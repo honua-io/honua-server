@@ -694,6 +694,61 @@
       ]
     },
     {
+      "id": "R18",
+      "title": "A capped first page is not the whole layer",
+      "tier": "pr",
+      "layers": ["points_50k"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["geoservices-rest"]
+      },
+      "requires": ["fault-proxy"],
+      "parameters": {"readPath": ["collect", "table", "data-frame"]},
+      "steps": [
+        "Arm the fault {\"kind\": \"cap\", \"rows\": 1000, \"times\": \"until-cleared\", \"match\": {\"path\": \"/query$\"}}. A query that names no page size then gets the first 1000 rows, and nothing in the reply says that there are more.",
+        "Read the whole layer through the read path, with default options.",
+        "Read the armed fault with GET /faults, then clear it."
+      ],
+      "observations": {
+        "faultWasArmed": {"type": "boolean", "description": "True when GET /faults lists the fault after the read"},
+        "cappedReplyCount": {"type": "integer", "description": "The count fired of that fault"},
+        "typedError": {"type": "boolean", "description": "True when the read raised the SDK's typed error"},
+        "rowCount": {"type": "integer", "description": "Rows the caller received as the result, 0 when the read raised"},
+        "distinctIdCount": {"type": "integer", "description": "Distinct ids among those rows"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format, or of the empty text when the read raised"}
+      },
+      "assertions": [
+        {"actual": "faultWasArmed", "operator": "equals", "expected": {"value": true}},
+        {
+          "anyOf": [
+            [
+              {"actual": "typedError", "operator": "equals", "expected": {"value": false}},
+              {"actual": "cappedReplyCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "distinctIdCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_50k.idsSha256"}}
+            ],
+            [
+              {"actual": "typedError", "operator": "equals", "expected": {"value": false}},
+              {"actual": "cappedReplyCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "cappedReplyCount", "operator": "atMost", "expected": {"value": 200}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "distinctIdCount", "operator": "equals", "expected": {"key": "layers.points_50k.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.points_50k.idsSha256"}}
+            ],
+            [
+              {"actual": "typedError", "operator": "equals", "expected": {"value": true}},
+              {"actual": "cappedReplyCount", "operator": "atLeast", "expected": {"value": 1}},
+              {"actual": "cappedReplyCount", "operator": "atMost", "expected": {"value": 200}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "distinctIdCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+            ]
+          ]
+        }
+      ]
+    },
+    {
       "id": "U01",
       "title": "Dashboard tells the truth",
       "tier": "pr",
