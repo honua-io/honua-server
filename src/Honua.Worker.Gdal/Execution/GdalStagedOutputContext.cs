@@ -5,6 +5,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 
 namespace Honua.Worker.Gdal.Execution;
 
@@ -46,6 +47,7 @@ internal sealed class GdalStagedOutputContext : IJobExecutionContext
 
     public Task PublishArtifactAsync(string artifactReference, CancellationToken cancellationToken = default)
         => _inner.PublishArtifactAsync(artifactReference, cancellationToken);
+
     public Task<bool> TryPublishArtifactAsync(string artifactReference, CancellationToken cancellationToken = default)
         => _inner.TryPublishArtifactAsync(artifactReference, cancellationToken);
 
@@ -55,4 +57,7 @@ internal sealed class GdalStagedOutputContext : IJobExecutionContext
     public Task ThrowIfExecutionLeaseLostAsync(CancellationToken cancellationToken = default)
         => _inner.ThrowIfExecutionLeaseLostAsync(cancellationToken);
 
+    public Task RecordRasterExecutionAsync(
+        RasterExecutionTelemetrySummary summary, CancellationToken cancellationToken = default)
+        => _inner.RecordRasterExecutionAsync(summary, cancellationToken);
 }

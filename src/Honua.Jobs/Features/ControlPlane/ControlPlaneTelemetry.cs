@@ -220,13 +220,8 @@ internal static class ControlPlaneTelemetry
         string operation,
         ExecutionJobRecord job)
     {
-        // A durable job runs after a queue hop, often on another node: the submission is linked
-        // (not parented) so the execution keeps its own trace while staying navigable from it.
-        var links = TryGetSubmissionLink(job.Audit, out var submissionLink)
-            ? new[] { submissionLink }
-            : null;
         var activity = HonuaTelemetry.ActivitySource.StartActivity(
-            activityName, ActivityKind.Internal, parentContext: default, tags: null, links: links);
+            activityName, ActivityKind.Internal, parentContext: default, tags: null, links: SubmissionTraceLink.Create(job.Audit));
         activity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.Admin);
         activity?.SetTag(HonuaTelemetry.Tags.Operation, operation);
         activity?.SetTag(Tags.ExecutionJobKind, job.Spec.Kind.ToString());
@@ -244,20 +239,6 @@ internal static class ControlPlaneTelemetry
         }
 
         return activity;
-    }
-
-    private static bool TryGetSubmissionLink(OperationAuditInfo audit, out ActivityLink link)
-    {
-        if (!string.IsNullOrWhiteSpace(audit.TraceParent) &&
-            ActivityContext.TryParse(audit.TraceParent, audit.TraceState, isRemote: true, out var submission) &&
-            submission.TraceId != Activity.Current?.TraceId)
-        {
-            link = new ActivityLink(submission);
-            return true;
-        }
-
-        link = default;
-        return false;
     }
 
     public static TagList CreateExecutionTags(ExecutionJobRecord job, string? result = null, string? previousStatus = null)

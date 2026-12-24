@@ -106,6 +106,7 @@ public sealed class RasterExecutionTelemetryTests
     [InlineData("placement")]
     [InlineData("admission")]
     [InlineData("outcome")]
+    [InlineData("failure_class")]
     [InlineData("phase")]
     [InlineData("backend_family")]
     [InlineData("io_operation")]
@@ -135,6 +136,9 @@ public sealed class RasterExecutionTelemetryTests
             RasterExecutionPlacement.Local,
             RasterTelemetryAdmissionClass.Accepted,
             RasterTelemetryOutcome.Succeeded),
+        RasterExecutionTelemetry.CreateFailureMetricTags(
+            RasterExecutionPlacement.Batch,
+            RasterTelemetryFailureClass.ScratchCapacity),
         RasterExecutionTelemetry.CreatePromotionMetricTags(
             RasterExecutionPlacement.Batch,
             RasterTelemetryOutcome.Promoted),
@@ -183,6 +187,8 @@ public sealed class RasterExecutionTelemetryTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             RasterExecutionTelemetry.OutcomeValue((RasterTelemetryOutcome)999));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
+            RasterExecutionTelemetry.FailureClassValue((RasterTelemetryFailureClass)999));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
             RasterExecutionTelemetry.PhaseValue((RasterTelemetryPhase)999));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             RasterExecutionTelemetry.BackendFamilyValue((RasterTelemetryBackendFamily)999));
@@ -226,6 +232,7 @@ public sealed class RasterExecutionTelemetryTests
     private static string[] AllMetricNames() =>
     [
         RasterExecutionTelemetry.Metrics.AdmissionRejections,
+        RasterExecutionTelemetry.Metrics.Failures,
         RasterExecutionTelemetry.Metrics.SyncToAsyncPromotions,
         RasterExecutionTelemetry.Metrics.PhaseDuration,
         RasterExecutionTelemetry.Metrics.QueueAge,
@@ -241,6 +248,7 @@ public sealed class RasterExecutionTelemetryTests
         RasterExecutionTelemetry.Metrics.CacheOperations,
         RasterExecutionTelemetry.Metrics.WorkerPeakRss,
         RasterExecutionTelemetry.Metrics.WorkerPeakScratch,
+        RasterExecutionTelemetry.Metrics.WorkerScratchAvailableRatio,
         RasterExecutionTelemetry.Metrics.BatchRequestedVcpus,
         RasterExecutionTelemetry.Metrics.BatchRequestedMemory,
         RasterExecutionTelemetry.Metrics.BatchRequestedGpus,
@@ -358,7 +366,7 @@ public sealed class RasterExecutionTelemetryTests
         OutputCells = 1_000_000,
         DecodedBytes = 16_000_000,
         ExpectedScratchBytes = 64_000_000,
-        UsesConservativeValues = false,
+        UsesMeasuredInput = false,
     };
 
     private static RasterExecutionActualSummary CreateSampleActual() => new()

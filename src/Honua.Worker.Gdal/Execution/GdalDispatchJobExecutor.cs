@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
-using System.Diagnostics;
 using System.Security.Cryptography;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -18,7 +17,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
 
     private readonly FrozenDictionary<string, IProcessExecutor> _handlers;
     private readonly ILogger<GdalDispatchJobExecutor> _logger;
-    private readonly Honua.Core.Features.Geoprocessing.Abstractions.IGeoprocessingOutputObjectStore? _outputStore;
+    private readonly MeasuredOutputObjectStore? _outputStore;
     private readonly Microsoft.Extensions.Options.IOptionsMonitor<Honua.Core.Features.Geoprocessing.Domain.GeoprocessingOutputStagingOptions>? _stagingOptions;
     private readonly Microsoft.Extensions.Options.IOptionsMonitor<GdalWorkerOptions>? _workerOptions;
 
@@ -34,7 +33,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
 
         _handlers = ProcessExecutorRouteTable.Build(executors);
         _logger = logger;
-        _outputStore = outputStore;
+        _outputStore = outputStore is null ? null : new MeasuredOutputObjectStore(outputStore);
         _stagingOptions = stagingOptions;
         _workerOptions = workerOptions;
     }
@@ -53,26 +52,16 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
         ArgumentNullException.ThrowIfNull(job);
         ArgumentNullException.ThrowIfNull(context);
 
-        var processId = GdalJobInputReader.ResolveProcessId(job.Spec.Parameters);
-
-        if (string.IsNullOrWhiteSpace(processId) || !_handlers.TryGetValue(processId, out var handler))
+        var recorder = RasterExecutionRecorder.Begin(job);
+        context = new MeasuredJobExecutionContext(context);
+        var (handler, refusal) = SelectHandler(job);
+        if (refusal is not null)
         {
-            var supported = string.Join(", ", _handlers.Keys.OrderBy(id => id, StringComparer.Ordinal));
-            Log.UnsupportedProcessId(_logger, job.OperationId, processId ?? "<none>");
-            return JobExecutionResult.Failed(
-                $"Process id '{processId ?? "<none>"}' is not supported by the GDAL worker runtime. " +
-                $"Supported ids: {supported}.");
-        }
-
-        // The native worker has no workspace lifecycle provider. Reject old queued
-        // or directly authored controls before hydration/execution rather than
-        // reporting success while silently omitting their output/overwrite contract.
-        if (job.Spec.Parameters.ContainsKey(GdalWorkerParameterKeys.GPServerWorkspace)
-            || job.Spec.Parameters.ContainsKey(GdalWorkerParameterKeys.GPServerOverwriteOutput))
-        {
-            return JobExecutionResult.Failed(
-                "env:workspace and env:overwriteOutput are not supported by the native GDAL worker runtime.") with
-            { IsRetryable = false };
+            await TryEmitTelemetryAsync(
+                context,
+                recorder.Complete(RasterExecutionOutcome.Refused(RasterTelemetryAdmissionClass.Capability, refusal.ReasonCode)))
+                .ConfigureAwait(false);
+            return refusal.Result;
         }
 
         var staging = _stagingOptions?.CurrentValue;
@@ -81,8 +70,34 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
             context = new GdalStagedOutputContext(context, job, _outputStore, staging);
         }
 
-        return await RunWithTelemetryAsync(new DispatchTarget(job, handler), context, cancellationToken)
+        return await RunWithTelemetryAsync(new DispatchTarget(job, handler!, recorder), context, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private (IProcessExecutor? Handler, DispatchRefusal? Refusal) SelectHandler(ExecutionJobRecord job)
+    {
+        var processId = GdalJobInputReader.ResolveProcessId(job.Spec.Parameters);
+        if (string.IsNullOrWhiteSpace(processId) || !_handlers.TryGetValue(processId, out var handler))
+        {
+            var supported = string.Join(", ", _handlers.Keys.OrderBy(id => id, StringComparer.Ordinal));
+            Log.UnsupportedProcessId(_logger, job.OperationId, processId ?? "<none>");
+            return (null, new DispatchRefusal("process-unsupported", JobExecutionResult.Failed(
+                $"Process id '{processId ?? "<none>"}' is not supported by the GDAL worker runtime. " +
+                $"Supported ids: {supported}.")));
+        }
+
+        // The native worker has no workspace lifecycle provider. Reject old queued
+        // or directly authored controls before hydration/execution rather than
+        // reporting success while silently omitting their output/overwrite contract.
+        if (job.Spec.Parameters.ContainsKey(GdalWorkerParameterKeys.GPServerWorkspace)
+            || job.Spec.Parameters.ContainsKey(GdalWorkerParameterKeys.GPServerOverwriteOutput))
+        {
+            return (null, new DispatchRefusal("workspace-controls-unsupported", JobExecutionResult.Failed(
+                "env:workspace and env:overwriteOutput are not supported by the native GDAL worker runtime.") with
+            { IsRetryable = false }));
+        }
+
+        return (handler, null);
     }
 
     private async Task<JobExecutionResult> RunWithTelemetryAsync(
@@ -90,63 +105,47 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
         IJobExecutionContext context,
         CancellationToken cancellationToken)
     {
+        using var run = GdalRasterExecutionTelemetry.StartRun(target.Job);
+        var recorder = target.Recorder;
         var hydratedWorkspace = default(string);
-        var startTimestamp = Stopwatch.GetTimestamp();
-        var hydratedSourceCount = 0;
-        DispatchTelemetryObservation? observation = null;
+        var outcome = RasterFailureClassifier.Cancelled();
         try
         {
             var hydration = await TryHydrateStagedRasterSourcesAsync(target.Job, cancellationToken).ConfigureAwait(false);
             hydratedWorkspace = hydration.Workspace;
-            hydratedSourceCount = hydration.HydratedSourceCount;
             if (hydration.Failure is not null)
             {
-                observation = NewObservation(startTimestamp, hydratedSourceCount, (RasterTelemetryAdmissionClass.Input, RasterTelemetryOutcome.Refused, "staged-input-invalid"));
+                outcome = RasterExecutionOutcome.Refused(RasterTelemetryAdmissionClass.Input, "staged-input-invalid");
                 return JobExecutionResult.Failed(hydration.Failure);
             }
 
             var result = await target.Handler.ExecuteAsync(hydration.Job, context, cancellationToken).ConfigureAwait(false);
-            var (outcome, reasonCode) = GdalRasterExecutionTelemetry.ClassifyResult(result);
-            observation = NewObservation(startTimestamp, hydratedSourceCount, (RasterTelemetryAdmissionClass.Accepted, outcome, reasonCode));
+            outcome = RasterFailureClassifier.ClassifyResult(result, recorder);
             return result;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            observation = NewObservation(startTimestamp, hydratedSourceCount, (RasterTelemetryAdmissionClass.Accepted, RasterTelemetryOutcome.Cancelled, "cancelled"));
-            throw;
-        }
-        catch
-        {
-            observation = NewObservation(startTimestamp, hydratedSourceCount, (RasterTelemetryAdmissionClass.Accepted, RasterTelemetryOutcome.Failed, "unhandled-exception"));
+            outcome = RasterFailureClassifier.ClassifyException(ex, recorder);
             throw;
         }
         finally
         {
-            await FinalizeDispatchAsync(hydratedWorkspace, context, observation).ConfigureAwait(false);
+            if (hydratedWorkspace is not null)
+            {
+                GdalScratch.TryCleanup(hydratedWorkspace, _logger);
+            }
+
+            var summary = recorder.Complete(outcome);
+            GdalRasterExecutionTelemetry.Describe(run, summary);
+            await TryEmitTelemetryAsync(context, summary).ConfigureAwait(false);
         }
     }
 
-    private async Task FinalizeDispatchAsync(
-        string? hydratedWorkspace,
-        IJobExecutionContext context,
-        DispatchTelemetryObservation? observation)
-    {
-        if (hydratedWorkspace is not null)
-        {
-            GdalScratch.TryCleanup(hydratedWorkspace, _logger);
-        }
-
-        if (observation is not null)
-        {
-            await TryEmitTelemetryAsync(context, observation).ConfigureAwait(false);
-        }
-    }
-
-    private async Task TryEmitTelemetryAsync(IJobExecutionContext context, DispatchTelemetryObservation observation)
+    private async Task TryEmitTelemetryAsync(IJobExecutionContext context, RasterExecutionTelemetrySummary summary)
     {
         try
         {
-            await GdalRasterExecutionTelemetry.EmitAsync(context, observation, CancellationToken.None)
+            await GdalRasterExecutionTelemetry.EmitAsync(context, summary, CancellationToken.None)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -155,20 +154,9 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
         }
     }
 
-    private sealed record DispatchTarget(ExecutionJobRecord Job, IProcessExecutor Handler);
+    private sealed record DispatchTarget(ExecutionJobRecord Job, IProcessExecutor Handler, RasterExecutionRecorder Recorder);
 
-    private static DispatchTelemetryObservation NewObservation(
-        long startTimestamp,
-        int hydratedSourceCount,
-        (RasterTelemetryAdmissionClass Admission, RasterTelemetryOutcome Outcome, string ReasonCode) state)
-        => new()
-        {
-            StartTimestamp = startTimestamp,
-            HydratedSourceCount = hydratedSourceCount,
-            Admission = state.Admission,
-            Outcome = state.Outcome,
-            ReasonCode = state.ReasonCode,
-        };
+    private sealed record DispatchRefusal(string ReasonCode, JobExecutionResult Result);
 
     private async Task<StagedRasterHydration> TryHydrateStagedRasterSourcesAsync(
         ExecutionJobRecord job,
@@ -333,10 +321,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
             return new StagedRasterHydration(
                 job with { Spec = job.Spec with { Parameters = parameters } },
                 workspace,
-                null)
-            {
-                HydratedSourceCount = stagedSources.Count,
-            };
+                null);
         }
         catch
         {
@@ -348,10 +333,7 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
     private sealed record StagedRasterHydration(
         ExecutionJobRecord Job,
         string? Workspace,
-        string? Failure)
-    {
-        public int HydratedSourceCount { get; init; }
-    }
+        string? Failure);
 
     private static partial class Log
     {

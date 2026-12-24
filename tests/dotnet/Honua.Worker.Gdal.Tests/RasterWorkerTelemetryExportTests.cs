@@ -9,8 +9,10 @@ using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Honua.Worker.Gdal.Execution;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using OpenTelemetry.Metrics;
 using Xunit;
 
 namespace Honua.Worker.Gdal.Tests;
@@ -27,6 +29,8 @@ public sealed class RasterWorkerTelemetryExportTests
         await RunOneJobAsync("OTEL_EXPORTER_OTLP_ENDPOINT", collector.Endpoint);
 
         collector.Metrics.Should().Contain(RasterExecutionTelemetry.Metrics.PhaseDuration)
+            .And.Contain(RasterExecutionTelemetry.Metrics.WorkerScratchAvailableRatio)
+            .And.Contain(RasterExecutionTelemetry.Metrics.Failures, "an alert needs the zero before the first failure")
             .And.Contain(GdalWorkerTelemetry.ServiceName);
         collector.Traces.Should().Contain(RasterExecutionTelemetry.Activities.Run)
             .And.Contain(GdalWorkerTelemetry.ServiceName);
@@ -63,7 +67,22 @@ public sealed class RasterWorkerTelemetryExportTests
             .And.NotContain("private-object-key");
     }
 
-    private static async Task RunOneJobAsync(string endpointSetting, string endpoint, Func<Task>? work = null)
+    [UnitTest]
+    public async Task OneShotWorker_ExportsItsTraceAndNoMetrics()
+    {
+        await using var collector = await OtlpCaptureServer.StartAsync();
+
+        await RunOneJobAsync("OTEL_EXPORTER_OTLP_ENDPOINT", collector.Endpoint, signals: WorkerTelemetrySignals.Traces);
+
+        collector.Paths.Should().BeEquivalentTo("/v1/traces");
+        collector.Traces.Should().Contain(RasterExecutionTelemetry.Activities.Run);
+    }
+
+    private static async Task RunOneJobAsync(
+        string endpointSetting,
+        string endpoint,
+        Func<Task>? work = null,
+        WorkerTelemetrySignals signals = WorkerTelemetrySignals.MetricsAndTraces)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -72,7 +91,9 @@ public sealed class RasterWorkerTelemetryExportTests
             ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf",
             ["Tracing:SamplingRatio"] = "1",
         });
-        builder.AddWorkerTelemetry(GdalWorkerTelemetry.ServiceName);
+        builder.AddWorkerTelemetry(GdalWorkerTelemetry.ServiceName, signals);
+        builder.Services.AddOptions<GdalWorkerOptions>();
+        builder.Services.AddHostedService<RasterWorkerMetricsService>();
 
         using var host = builder.Build();
         await host.StartAsync();
@@ -81,6 +102,7 @@ public sealed class RasterWorkerTelemetryExportTests
             NullLogger<GdalDispatchJobExecutor>.Instance);
         var result = await executor.ExecuteAsync(CreateJob(), new RecordingJobExecutionContext("export-job"), CancellationToken.None);
         result.Status.Should().Be(ExecutionJobStatus.Succeeded);
+        host.Services.GetService<MeterProvider>()?.ForceFlush();
         await host.StopAsync();
     }
 

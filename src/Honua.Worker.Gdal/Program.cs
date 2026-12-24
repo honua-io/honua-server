@@ -15,8 +15,10 @@ using Honua.Worker.Gdal;
 // "native" (raster reproject, vector conversion, and future heavy GP families).
 // It is never reachable from public ingress.
 var builder = Host.CreateApplicationBuilder(args);
-builder.AddWorkerTelemetry(GdalWorkerTelemetry.ServiceName);
 var composition = HostCompositionSelection.Resolve(builder.Configuration);
+builder.AddWorkerTelemetry(
+    GdalWorkerTelemetry.ServiceName,
+    composition.IsExecutionWorker ? WorkerTelemetrySignals.Traces : WorkerTelemetrySignals.MetricsAndTraces);
 var licenseBootstrapServices = new ServiceCollection();
 licenseBootstrapServices.AddLogging(logging => logging.AddConsole());
 GdalWorkerServiceCollectionExtensions.AddLicenseSecretResolvers(licenseBootstrapServices, builder.Configuration);

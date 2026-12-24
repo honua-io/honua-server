@@ -102,6 +102,7 @@ internal static class GdalWorkerServiceCollectionExtensions
         // queue claim filter and the worker only claims native-profile jobs.
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IJobExecutor, GdalDispatchJobExecutor>());
+        services.AddHostedService<RasterWorkerMetricsService>();
 
         return services;
     }

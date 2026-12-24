@@ -7,6 +7,19 @@ using OpenTelemetry.Trace;
 
 namespace Honua.ServiceDefaults;
 
+/// <summary>What a worker process exports itself.</summary>
+public enum WorkerTelemetrySignals
+{
+    /// <summary>Metrics and traces, for a worker that runs many jobs.</summary>
+    MetricsAndTraces,
+
+    /// <summary>
+    /// Traces only, for a process that runs one job and exits. Its counters would each appear once
+    /// and never increase, and every process would add a new set of series.
+    /// </summary>
+    Traces,
+}
+
 public static partial class Extensions
 {
     private const string OtlpEndpointKey = "OTEL_EXPORTER_OTLP_ENDPOINT";
@@ -23,8 +36,10 @@ public static partial class Extensions
     /// </remarks>
     /// <param name="builder">The worker host builder.</param>
     /// <param name="serviceName">The service name reported on every exported signal.</param>
+    /// <param name="signals">The signals this process exports.</param>
     /// <returns>The same builder.</returns>
-    public static IHostApplicationBuilder AddWorkerTelemetry(this IHostApplicationBuilder builder, string serviceName)
+    public static IHostApplicationBuilder AddWorkerTelemetry(
+        this IHostApplicationBuilder builder, string serviceName, WorkerTelemetrySignals signals)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
@@ -44,12 +59,15 @@ public static partial class Extensions
             .ConfigureResource(resource => resource.AddService(
                 serviceName,
                 serviceVersion: HonuaTelemetry.ServiceVersion,
-                serviceInstanceId: Environment.MachineName))
-            .WithMetrics(metrics => metrics
+                serviceInstanceId: Environment.MachineName));
+        if (signals == WorkerTelemetrySignals.MetricsAndTraces)
+        {
+            telemetry.WithMetrics(metrics => metrics
                 .AddRuntimeInstrumentation()
                 .AddProcessInstrumentation()
                 .AddMeter(_meterNames)
                 .AddOtlpExporter());
+        }
 
         if (tracingOptions.Enabled)
         {

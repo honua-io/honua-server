@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Raster;
 
 namespace Honua.Worker.Gdal.Tests;
 
@@ -15,6 +16,8 @@ internal sealed class RecordingJobExecutionContext(string operationId) : IJobExe
     public List<ExecutionLogEntry> Logs { get; } = [];
 
     public List<string> Artifacts { get; } = [];
+
+    public List<RasterExecutionTelemetrySummary> RasterExecutions { get; } = [];
 
     public Task ReportProgressAsync(double? percentComplete, string? phase, CancellationToken cancellationToken = default)
     {
@@ -31,6 +34,13 @@ internal sealed class RecordingJobExecutionContext(string operationId) : IJobExe
     public Task PublishArtifactAsync(string artifactReference, CancellationToken cancellationToken = default)
     {
         Artifacts.Add(artifactReference);
+        return Task.CompletedTask;
+    }
+
+    public Task RecordRasterExecutionAsync(
+        RasterExecutionTelemetrySummary summary, CancellationToken cancellationToken = default)
+    {
+        RasterExecutions.Add(summary);
         return Task.CompletedTask;
     }
 }
