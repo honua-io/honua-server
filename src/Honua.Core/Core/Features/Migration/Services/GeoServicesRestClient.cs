@@ -394,7 +394,7 @@ internal sealed partial class GeoServicesRestClient
         // The attachment stream outlives this call, so the per-call source client is handed to the
         // download wrapper instead of being disposed here.
         var effectiveCredentials = await PrepareCredentialsAsync(
-            new TokenMintTarget(normalizedUrl, timeoutSeconds),
+            new TokenMintTarget(normalizedUrl, timeoutSeconds, maxRetries),
             credentials,
             cancellationToken).ConfigureAwait(false);
         var sourceHttpClient = CreateSourceHttpClient(effectiveCredentials);
