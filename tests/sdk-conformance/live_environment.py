@@ -276,6 +276,13 @@ class LiveEnvironmentTests(unittest.TestCase):
                 buffered_ids(**naming)
             self.assertIn(raised.exception.code, range(400, 500))
 
+    def test_a_service_can_number_its_layers_unlike_their_stored_ids(self):
+        for name in ("crossed_first", "crossed_second"):
+            layer = EXPECTED["layers"][name]
+            path = f"/rest/services/{layer['service']}/FeatureServer/{layer['id']}/query?where=1%3D1&returnCountOnly=true&f=json"
+            with self.subTest(name):
+                self.assertEqual(json.loads(fetch(ENVIRONMENT["proxyUrl"] + path))["count"], layer["count"])
+
     def test_a_process_reads_the_layer_that_a_service_and_an_id_name(self):
         named, other = (EXPECTED["layers"][name] for name in ("crossed_first", "crossed_second"))
         for layer, expected in ((named["id"], other), (f"{named['service']}/{named['id']}", named)):

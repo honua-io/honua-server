@@ -118,15 +118,16 @@ class AlternativeOutcomeTests(unittest.TestCase):
 
     def test_a_process_reads_the_named_layer_or_none(self):
         no_ids = hashlib.sha256(b"").hexdigest()
-        named = {"refusal": "none", "rowCount": 40, "idsSha256": "first"}
+        named = {"controlRowCount": 900, "refusal": "none", "rowCount": 40, "idsSha256": "first", "acceptedRunCount": 2}
         self.assert_outcomes("R21", OutcomeExpectation({}, named, [
             ("refusal", "typed-error"), ("refusal", "argument-error"), ("rowCount", 0), ("rowCount", 60), ("idsSha256", "second"),
-            ("idsSha256", no_ids)]))
-        refused = {"refusal": "typed-error", "rowCount": 0, "idsSha256": no_ids}
+            ("idsSha256", no_ids), ("controlRowCount", 0), ("acceptedRunCount", 1), ("acceptedRunCount", 3)]))
+        refused = {**named, "refusal": "typed-error", "rowCount": 0, "idsSha256": no_ids, "acceptedRunCount": 1}
         self.assert_outcomes("R21", OutcomeExpectation({}, refused, [
-            ("refusal", "none"), ("refusal", "argument-error"), ("rowCount", 40), ("idsSha256", "first")]))
+            ("refusal", "none"), ("refusal", "argument-error"), ("rowCount", 40), ("idsSha256", "first"),
+            ("controlRowCount", 0), ("acceptedRunCount", 0), ("acceptedRunCount", 2)]))
         for refusal in ("none", "typed-error"):
-            another_layer = {"refusal": refusal, "rowCount": 60, "idsSha256": "second"}
+            another_layer = {**named, "refusal": refusal, "rowCount": 60, "idsSha256": "second"}
             self.assertTrue(failures(scenario_by_id("R21"), ScenarioRun({}, another_layer, ANSWER_KEY)))
 
     def test_a_collection_in_a_user_interface(self):
