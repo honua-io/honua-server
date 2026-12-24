@@ -289,9 +289,13 @@ visible. Several gaps can then share a combination, each with its own ticket. Th
 SDK does not have yet, as its ticket records. A wrong answer from a capability it does have is never a gap.
 
 With `onlyUnanswered` such a gap excuses a missing value and never a wrong one: the result has to say `failed`, give a
-`message`, leave the observation out and report no name that the scenario does not have. The checker cannot tell whether
-the message is about that value, so the runner has to report there what the SDK said. Use it where the
+`message`, leave the observation out and report no name that the scenario does not have. Use it where the
 server cannot give an answer and the SDK has to say so, as for a total over a large layer.
+
+Add `expectedError` to it, with the class or code of the error that the ticket describes: the message has to contain that
+text, so a run that fails for another reason is not excused. The runner has to put in the message what the SDK said.
+
+A gap with `observations` and without `onlyUnanswered` also excuses wrong values. Say in `reason` why they are wrong.
 
 An expired gap fails the run. So does a stale one, whose combinations all pass, or one that names an observation that is
 right in all of them: remove it, or that name.

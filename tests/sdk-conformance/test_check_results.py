@@ -277,6 +277,21 @@ class ObservationGapTests(unittest.TestCase):
                 self.assertEqual(len(self.check([{}] * 2, unanswered, observations={**without_deleted, **others})), 2)
         self.assertEqual(len(self.check([{}] * 2, unanswered, observations={"rowCount": 7})), 2)
 
+    def test_an_expected_error_excuses_only_a_run_that_reports_it(self):
+        expecting = gap(observations=["deleted"], onlyUnanswered=True, expectedError="NOT_FOUND")
+        without_deleted = {"rowCount": 7, "moved": 2}
+        reported = {"observations": without_deleted, "message": "RpcError: NOT_FOUND: no feature 9"}
+        self.assertEqual(self.check([{}] * 2, expecting, **reported), [])
+        for message in ("RpcError: UNAVAILABLE: connection refused", "RpcError: not_found", ""):
+            with self.subTest(message=message):
+                self.assertEqual(len(self.check([{}] * 2, expecting, **{**reported, "message": message})), 2)
+        self.assertEqual(len(self.check([{"deleted": 0}] * 2, expecting, message=reported["message"])), 2)
+
+    def test_a_gap_that_expects_an_error_counts_only_for_unanswered_observations(self):
+        problems = self.check([{"deleted": 0}] * 2, gap(observations=["deleted"], expectedError="NOT_FOUND"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("expects an error and does not count only for unanswered observations", problems[0])
+
     def test_a_gap_for_unanswered_observations_names_them(self):
         problems = self.check([{"deleted": 0}] * 2, gap(onlyUnanswered=True))
         self.assertEqual(len(problems), 1, problems)
