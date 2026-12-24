@@ -91,6 +91,62 @@ public sealed class FormXlsFormMapperTests
             .Which.Should().Match<XlsFormDiagnostic>(issue => issue.Sheet == "survey" && issue.RowNumber == 2 && issue.Column == "default");
     }
 
+    [UnitTheory]
+    [InlineData("begin_group", "relevant")]
+    [InlineData("begin group", "relevant")]
+    [InlineData("begin group", "constraint")]
+    [InlineData("begin group", "constraint_message")]
+    [InlineData("begin group", "default")]
+    [InlineData(" begin group ", "relevant")]
+    [InlineData("begin repeat", "relevant")]
+    [InlineData("begin repeat", "constraint_message")]
+    public void ToPackage_RuleOnGroupRow_ReportsItsCell(string type, string column)
+    {
+        var result = FormXlsFormImportMapper.ToPackage(
+            Workbook(Row(2, type, "rounds", column, "1 = 2"), Row(3, "text", "name"), Row(4, EndOf(type))), Target);
+
+        ShouldReportOnly(result, 2, column);
+    }
+
+    [UnitTheory]
+    [InlineData("end_group")]
+    [InlineData("end group")]
+    public void ToPackage_RuleOnGroupEnd_ReportsItsCell(string type)
+    {
+        var end = Cells(4, ("type", type), ("relevant", "1 = 2"));
+
+        var result = FormXlsFormImportMapper.ToPackage(
+            Workbook(Row(2, "begin_group", "site"), Row(3, "text", "name"), end), Target);
+
+        ShouldReportOnly(result, 4, "relevant");
+    }
+
+    [UnitTest]
+    public void ToPackage_RuleOnRowWithoutType_ReportsItsCell()
+    {
+        var result = FormXlsFormImportMapper.ToPackage(
+            Workbook(Row(2, "text", "name"), Cells(3, ("relevant", "1 = 2"))), Target);
+
+        ShouldReportOnly(result, 3, "relevant");
+    }
+
+    [UnitTheory]
+    [InlineData("begin_group", false)]
+    [InlineData("begin group", false)]
+    [InlineData("begin_repeat", true)]
+    [InlineData("begin repeat", true)]
+    public void ToPackage_GroupWithoutRules_BecomesASection(string type, bool repeatable)
+    {
+        var package = Import(
+            Row(2, type, "rounds", "label", "Rounds"),
+            Row(3, "text", "name", "relevant", "1 = 1"),
+            Row(4, EndOf(type)));
+
+        package.Sections.Should().ContainSingle()
+            .Which.Should().Match<FormSectionDefinition>(section => section.SectionId == "rounds" && section.Repeatable == repeatable);
+        package.Fields.Should().ContainSingle().Which.RelevanceExpression.Should().Be("1 = 1");
+    }
+
     [UnitTest]
     public void ToPackage_Expressions_AreCarriedUnderTheXlsFormLanguage()
     {
@@ -219,6 +275,14 @@ public sealed class FormXlsFormMapperTests
         definition.Version.Should().Be("3");
         definition.Sections.Should().ContainSingle().Which.Fields.Should().ContainSingle()
             .Which.Should().Match<FormField>(field => field.FieldId == "name" && field.Type == FormFieldType.Text);
+    }
+
+    private static string EndOf(string type) => type.Replace("begin", "end", StringComparison.Ordinal);
+
+    private static void ShouldReportOnly(XlsFormResult<FormPackageDocument> result, int rowNumber, string column)
+    {
+        result.Value.Should().BeNull();
+        result.Diagnostics.Select(static issue => (issue.Sheet, issue.RowNumber, issue.Column)).Should().Equal(("survey", rowNumber, column));
     }
 
     private static FormPackageDocument Import(params XlsFormRow[] survey)

@@ -21,6 +21,11 @@ internal sealed class FormXlsFormImportMapper
     // The SDK importer adds this constraint to integer questions; an integer target attribute enforces it already.
     internal const string IntegerConstraint = "floor(.) = .";
 
+    // The SDK converter does not see these cells; every row that carries one must keep it or report it.
+    private static readonly string[] RuntimeRuleColumns = ["relevant", "constraint", "constraint_message", "default"];
+
+    private static readonly string[] UnsupportedGroupColumns = [.. RuntimeRuleColumns, "calculation", "required", "repeat_count"];
+
     private readonly XlsFormWorkbook _workbook;
     private readonly FormXlsFormTarget _target;
     private readonly List<XlsFormDiagnostic> _diagnostics = [];
@@ -45,10 +50,11 @@ internal sealed class FormXlsFormImportMapper
             Survey = workbook.Survey.Select(static row =>
             {
                 var cells = new Dictionary<string, string>(row.Cells, StringComparer.Ordinal);
-                cells.Remove("relevant");
-                cells.Remove("constraint");
-                cells.Remove("constraint_message");
-                cells.Remove("default");
+                foreach (var column in RuntimeRuleColumns)
+                {
+                    cells.Remove(column);
+                }
+
                 if (cells.TryGetValue("calculation", out var calculation) && !string.IsNullOrWhiteSpace(calculation))
                 {
                     cells["calculation"] = "1";
@@ -311,11 +317,15 @@ internal sealed class FormXlsFormImportMapper
         var groups = new Stack<bool>();
         foreach (var row in _workbook.Survey)
         {
-            var type = row.Cells.GetValueOrDefault("type")?.Trim();
+            var type = StructuralType(row);
+            if (type is "" or "begin_repeat" or "begin_group" or "end_repeat" or "end_group")
+            {
+                ReportUnsupportedGroupCells(row);
+            }
+
             if (type is "end_repeat" or "end_group")
             {
                 groups.TryPop(out _);
-                continue;
             }
 
             if (type is not ("begin_repeat" or "begin_group"))
@@ -324,23 +334,29 @@ internal sealed class FormXlsFormImportMapper
             }
 
             var repeat = type == "begin_repeat";
-            var name = row.Cells.GetValueOrDefault("name")?.Trim() ?? string.Empty;
             if (groups.Contains(true) || repeat && groups.Count > 0)
             {
-                Report(name, "type", "Repeat groups must be top-level and may contain only questions.");
-            }
-
-            foreach (var column in new[] { "relevant", "constraint", "calculation", "required", "repeat_count", "default" })
-            {
-                if (!string.IsNullOrWhiteSpace(row.Cells.GetValueOrDefault(column)))
-                {
-                    Report(name, column, "Rules on group and repeat rows are unsupported.");
-                }
+                Report(row, "type", "Repeat groups must be top-level and may contain only questions.");
             }
 
             groups.Push(repeat);
         }
     }
+
+    private void ReportUnsupportedGroupCells(XlsFormRow row)
+    {
+        foreach (var column in UnsupportedGroupColumns)
+        {
+            if (!string.IsNullOrWhiteSpace(row.Cells.GetValueOrDefault(column)))
+            {
+                Report(row, column, "Rules are supported only on question rows.");
+            }
+        }
+    }
+
+    // Matches the SDK converter, which also accepts "begin group" for "begin_group".
+    private static string StructuralType(XlsFormRow row)
+        => row.Cells.GetValueOrDefault("type")?.Trim().Replace(' ', '_') ?? string.Empty;
 
     private MetadataV2FieldType? AttributeType(string fieldId)
         => _target.Attributes.TryGetValue(fieldId, out var type) ? type : null;
@@ -352,10 +368,16 @@ internal sealed class FormXlsFormImportMapper
     }
 
     private void Report(string name, string column, string message)
+        => Report(SurveyRow(name)?.RowNumber ?? 1, column, message);
+
+    private void Report(XlsFormRow row, string column, string message)
+        => Report(row.RowNumber, column, message);
+
+    private void Report(int rowNumber, string column, string message)
         => _diagnostics.Add(new XlsFormDiagnostic
         {
             Sheet = "survey",
-            RowNumber = SurveyRow(name)?.RowNumber ?? 1,
+            RowNumber = rowNumber,
             Column = column,
             Message = message
         });
