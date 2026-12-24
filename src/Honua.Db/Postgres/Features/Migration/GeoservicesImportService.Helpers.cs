@@ -58,7 +58,9 @@ internal sealed partial class GeoservicesImportService
     }
 
     private static string GetServiceDisplayName(JsonElement serviceRoot, string serviceKey)
-        => GetOptionalStringProperty(serviceRoot, "serviceDescription") ?? serviceKey;
+        => GetOptionalStringProperty(serviceRoot, "serviceDescription") is { } description && !string.IsNullOrWhiteSpace(description)
+            ? description
+            : serviceKey;
 
     private static string GetServiceKey(string normalizedUrl)
         => ExtractServiceName(normalizedUrl);
@@ -138,7 +140,8 @@ internal sealed partial class GeoservicesImportService
 
     private static bool TryGetSpatialReference(JsonElement element, out JsonElement spatialReference)
     {
-        if (element.TryGetProperty("spatialReference", out spatialReference) &&
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty("spatialReference", out spatialReference) &&
             spatialReference.ValueKind == JsonValueKind.Object)
         {
             return true;

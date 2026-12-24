@@ -112,7 +112,9 @@ internal sealed partial class GeoServicesRestClient
         return new GeoservicesServiceInfo
         {
             ServiceUrl = normalizedUrl,
-            ServiceName = serviceResponse.ServiceDescription ?? ExtractServiceName(normalizedUrl),
+            ServiceName = string.IsNullOrWhiteSpace(serviceResponse.ServiceDescription)
+                ? ExtractServiceName(normalizedUrl)
+                : serviceResponse.ServiceDescription,
             Description = serviceResponse.Description,
             SpatialReferenceWkid = AdvertisedOrNull(serviceResponse.SpatialReference?.Wkid),
             MaxRecordCount = AdvertisedOrNull(serviceResponse.MaxRecordCount),
