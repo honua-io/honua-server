@@ -89,7 +89,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         }
 
         counts.Should().Equal(3, 1);
-        AssertProjectedLikePostGis(coordinates, expected);
+        AssertProjectedLikePostGis(coordinates, [.. expected.Select(point => (point.X, point.Y))]);
         await AssertSessionRestoredAsync();
     }
 
