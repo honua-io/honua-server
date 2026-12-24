@@ -940,9 +940,7 @@ internal sealed partial class Wcs20Handler
     }
 
     private static bool IsCoverageProtocol(MetadataV2Service service, MetadataV2Layer publication)
-        => !ServiceProtocols.IsDisabledOnLayer(publication, WcsProtocolName) &&
-           (ServiceProtocols.IsProtocolEnabled(service, WcsProtocolName) ||
-            ServiceProtocols.IsProtocolEnabled(service, publication, ServiceProtocols.ImageServer));
+        => ServiceProtocols.IsProtocolEnabled(service, publication, WcsProtocolName);
 
     private static MetadataV2Service? FindServiceForProtocol(
         MetadataV2GraphSnapshot snapshot,
