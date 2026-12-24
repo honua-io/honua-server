@@ -3,7 +3,6 @@
 
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using System.Globalization;
@@ -97,7 +96,7 @@ internal sealed partial class GeoServerRestClient
         var previousAllowUnsafeLocalUrls = UnsafeLocalUrlsAllowed.Value;
 
         _requestAuthorization.Value = !string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(password)
-            ? new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.ASCII.GetBytes($"{username}:{password}")))
+            ? BasicAuthenticationHeader.Create(username, password)
             : null;
         _requestTimeout.Value = TimeSpan.FromSeconds(timeoutSeconds);
         UnsafeLocalUrlsAllowed.Value = allowUnsafeLocalUrls;

@@ -3,8 +3,6 @@
 
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Import.Domain;
@@ -515,8 +513,7 @@ internal sealed partial class GeoServicesRestClient
             return;
         }
 
-        var encoded = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{credentials.Username}:{credentials.Password}"));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", encoded);
+        request.Headers.Authorization = BasicAuthenticationHeader.Create(credentials.Username, credentials.Password);
     }
 
     private static void EnsureSecretPermittedFor(HttpRequestMessage request, GeoservicesCredentialDescriptor? credentials)

@@ -2,8 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using Honua.Core.Features.Import.Abstractions;
@@ -134,9 +132,7 @@ public sealed partial class OgcServiceMigrationScanner : IOgcServiceMigrationSca
         using var requestMessage = new HttpRequestMessage(HttpMethod.Get, url);
         if (!string.IsNullOrWhiteSpace(request.Username))
         {
-            var token = Convert.ToBase64String(
-                Encoding.ASCII.GetBytes($"{request.Username}:{request.Password ?? string.Empty}"));
-            requestMessage.Headers.Authorization = new AuthenticationHeaderValue("Basic", token);
+            requestMessage.Headers.Authorization = BasicAuthenticationHeader.Create(request.Username, request.Password);
         }
 
         using var response = await _httpClient
