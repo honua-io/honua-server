@@ -8,7 +8,6 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Infrastructure.Progress;
 using Honua.Server.Features.Admin.TileOperations;
-using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -178,15 +177,25 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     }
 
     public async Task<bool> IsHeldByAnotherLayerAsync(
-        string exportId, PMTilesPublishedSource source, CancellationToken cancellationToken)
+        string exportId, ExportLayerOwnership ownership, CancellationToken cancellationToken)
     {
         var store = ExportStore.Create(storage, options.Value, exportId);
-        var (serviceId, layerId) = await ResolveSourceIdentityAsync(store, exportId, cancellationToken).ConfigureAwait(false);
-        return !string.IsNullOrEmpty(serviceId)
-            && (serviceId != source.Service.Metadata.Id || layerId != source.Resource.Metadata.Id);
+        if (await FindReadableVersionAsync(store, exportId, cancellationToken).ConfigureAwait(false) is { } version)
+        {
+            return await ownership.IsFromAnotherLayerAsync(store, version, cancellationToken).ConfigureAwait(false);
+        }
+
+        var (serviceId, datasetId) = await ReadUnpublishedSourceAsync(store, exportId, cancellationToken).ConfigureAwait(false);
+        return !string.IsNullOrEmpty(serviceId) && ownership.IsFromAnotherDataset(serviceId, datasetId);
     }
 
     internal async Task<(string ServiceId, string LayerId)> ResolveSourceIdentityAsync(
+        ExportStore store, string exportId, CancellationToken cancellationToken)
+        => await FindReadableVersionAsync(store, exportId, cancellationToken).ConfigureAwait(false) is { } version
+            ? (version.SourceLayer.Service, version.SourceLayer.Layer)
+            : await ReadUnpublishedSourceAsync(store, exportId, cancellationToken).ConfigureAwait(false);
+
+    private async Task<ExportVersion?> FindReadableVersionAsync(
         ExportStore store, string exportId, CancellationToken cancellationToken)
     {
         var pointer = await TryReadDocumentAsync(
@@ -197,13 +206,13 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
                 $"{pointer.Version}/{ExportCollectionDocument.FileName}",
                 () => store.ReadCollectionAsync(pointer, cancellationToken)).ConfigureAwait(false)
             : null;
-        version ??= await TryReadDocumentAsync(
+        return version ?? await TryReadDocumentAsync(
             exportId, ExportCollectionDocument.FileName, () => store.FindAnyStoredVersionAsync(cancellationToken)).ConfigureAwait(false);
-        if (version is not null)
-        {
-            return (version.SourceLayer.Service, version.SourceLayer.Layer);
-        }
+    }
 
+    private async Task<(string ServiceId, string LayerId)> ReadUnpublishedSourceAsync(
+        ExportStore store, string exportId, CancellationToken cancellationToken)
+    {
         var existing = await TryReadDocumentAsync(
             exportId, ExportStore.UnpublishedFileName, () => store.ReadUnpublishedAsync(cancellationToken)).ConfigureAwait(false);
         return existing is not null ? (existing.ServiceId, existing.LayerId) : (string.Empty, string.Empty);

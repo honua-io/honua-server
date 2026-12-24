@@ -20,7 +20,7 @@ namespace Honua.Protocols.GeoServices.VersionManagementServer;
 
 public static partial class VersionManagementServerEndpoints
 {
-    private const int MaxRestoreRowsPerRequest = 1000;
+    private const int MaxRowTargetsPerRequest = 1000;
 
     private static async Task<DifferencesGateResult> AuthorizeDifferencesRequestAsync(
         RouteVersionCall call,
@@ -171,7 +171,7 @@ public static partial class VersionManagementServerEndpoints
         if (string.IsNullOrWhiteSpace(raw))
         {
             return (default, StandardErrorHelpers.CreateBadRequest(
-                context, "rows parameter is required.", ["Provide a JSON array of { layerId, objectId } objects."]));
+                context, "rows parameter is required.", ["Provide a JSON array of { layerId, objectIds } objects."]));
         }
 
         var (rows, parseError) = ParseRowTargets(raw);
@@ -202,15 +202,15 @@ public static partial class VersionManagementServerEndpoints
             var targets = new List<VersionRowTarget>();
             foreach (var element in document.RootElement.EnumerateArray())
             {
-                if (ReadRowTarget(element) is not { } target)
+                if (ReadRowTargets(element) is not { } named)
                 {
-                    return (null, "Each row target requires numeric layerId and objectId.");
+                    return (null, "Each rows entry requires a numeric layerId and objectIds, an array of numeric object ids.");
                 }
 
-                targets.Add(target);
-                if (targets.Count > MaxRestoreRowsPerRequest)
+                targets.AddRange(named);
+                if (targets.Count > MaxRowTargetsPerRequest)
                 {
-                    return (null, $"At most {MaxRestoreRowsPerRequest} rows can be restored per request.");
+                    return (null, $"At most {MaxRowTargetsPerRequest} rows can be named per request.");
                 }
             }
 
@@ -224,21 +224,40 @@ public static partial class VersionManagementServerEndpoints
         }
     }
 
-    private static VersionRowTarget? ReadRowTarget(JsonElement element)
+    private static List<VersionRowTarget>? ReadRowTargets(JsonElement element)
     {
         if (element.ValueKind != JsonValueKind.Object
             || !element.TryGetProperty("layerId", out var layerProp)
-            || !element.TryGetProperty("objectId", out var objectProp)
             || layerProp.ValueKind != JsonValueKind.Number
-            || objectProp.ValueKind != JsonValueKind.Number
             || !layerProp.TryGetInt32(out var layerId)
-            || !objectProp.TryGetInt64(out var objectId))
+            || ReadRowObjectIds(element) is not { } objectIds)
         {
             return null;
         }
 
-        return new VersionRowTarget(layerId, objectId);
+        return objectIds.ConvertAll(objectId => new VersionRowTarget(layerId, objectId));
     }
+
+    // objectIds is the published shape; a single objectId is accepted as well.
+    private static List<long>? ReadRowObjectIds(JsonElement element)
+    {
+        var namesOneRow = element.TryGetProperty("objectId", out var single);
+        if (!element.TryGetProperty("objectIds", out var several))
+        {
+            return namesOneRow && ReadObjectId(single) is { } objectId ? [objectId] : null;
+        }
+
+        if (namesOneRow || several.ValueKind != JsonValueKind.Array || several.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        var objectIds = several.EnumerateArray().Select(ReadObjectId).ToList();
+        return objectIds.Contains(null) ? null : objectIds.ConvertAll(static objectId => objectId!.Value);
+    }
+
+    private static long? ReadObjectId(JsonElement element)
+        => element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var objectId) ? objectId : null;
 
     private static (long? Value, string? Error) ParseOptionalNonNegativeLong(
         IReadOnlyDictionary<string, StringValues> values,

@@ -38,7 +38,13 @@ public sealed record ReplicaLayerEditBatch
 public readonly record struct ReplicaUploadLayerEdits(
     int PublicLayerId,
     int StorageLayerId,
-    ImmutableArray<ReplicaUploadEdit> Edits);
+    ImmutableArray<ReplicaUploadEdit> Edits)
+{
+    public long? HeldGeneration { get; init; }
+
+    // The replica cursor can be behind a layer the client holds further on, or past one whose response was lost.
+    public long BaseGenerationWithin(ReplicaSyncRequest request) => HeldGeneration ?? request.BaseGeneration;
+}
 
 public readonly record struct ReplicaSyncRequest(
     string ReplicaId,

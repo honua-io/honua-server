@@ -26,8 +26,7 @@ internal sealed partial class TileOperationExecutionCore
         if (previous is not null)
         {
             if (previous.ExportId != context.Run.ExportId || previous.Version != recoveryPointer.Version
-                || previous.SourceLayer.Service != context.Source.Published.Service.Metadata.Id
-                || previous.SourceLayer.Layer != context.Source.Resource.Metadata.Id
+                || await context.Ownership.IsFromAnotherLayerAsync(context.Store, previous, cancellationToken).ConfigureAwait(false)
                 || previous.Validation.Status != ExportValidation.Passed
                 || ExportVersionRules.Violations(previous).Count != 0)
             {

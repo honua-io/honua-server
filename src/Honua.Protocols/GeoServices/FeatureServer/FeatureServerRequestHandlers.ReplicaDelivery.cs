@@ -1027,12 +1027,21 @@ internal static partial class FeatureServerEndpoints
         long MinSinceGeneration,
         bool ExceededTransferLimit);
 
+    private readonly record struct ReplicaExtractBounds(string? ReplicaId, long ThroughGeneration, long? ResyncTarget)
+    {
+        // Up to the resync target the client needs every row again, its own included. Past the target the replica
+        // already holds what it uploaded, so the two ranges never share a window.
+        public ReplicaExtractBounds ForLayersAt(long sinceGeneration)
+            => ResyncTarget is { } target && sinceGeneration < target
+                ? this with { ReplicaId = null, ThroughGeneration = Math.Min(ThroughGeneration, target) }
+                : this;
+    }
+
     private static async Task<(ReplicaExtractResult? Result, IResult? Error)> DeliverExtractWindowAsync(
         HttpContext context,
-        string? replicaId,
+        ReplicaExtractBounds bounds,
         ReplicaLayerV2[] layers,
         IReadOnlyDictionary<int, long> sinceByLayer,
-        long throughGeneration,
         ReplicaScopeDefinition? scope,
         ReplicaChangeSelection selection,
         bool returnIdsOnly,
@@ -1043,8 +1052,9 @@ internal static partial class FeatureServerEndpoints
         var exceeded = false;
         foreach (var group in layers.GroupBy(layer => sinceByLayer[layer.PublicLayerId]).OrderBy(static group => group.Key))
         {
+            var window = bounds.ForLayersAt(group.Key);
             var (delivery, error) = await AssembleReplicaDeliveryAsync(
-                context, replicaId, group.Key, throughGeneration, [.. group], scope, selection, returnIdsOnly, cancellationToken).ConfigureAwait(false);
+                context, window.ReplicaId, group.Key, window.ThroughGeneration, [.. group], scope, selection, returnIdsOnly, cancellationToken).ConfigureAwait(false);
             if (error is not null)
             {
                 return (null, error);
@@ -1056,13 +1066,13 @@ internal static partial class FeatureServerEndpoints
                 throughByLayer[layer.PublicLayerId] = delivery.ThroughGeneration;
             }
 
-            exceeded |= delivery.ExceededTransferLimit;
+            exceeded |= delivery.ExceededTransferLimit || window.ThroughGeneration < bounds.ThroughGeneration;
         }
 
         return (new ReplicaExtractResult(
             [.. deliveries.OrderBy(static delivery => delivery.Changes.Id)],
             throughByLayer,
-            sinceByLayer.Values.DefaultIfEmpty(throughGeneration).Min(),
+            sinceByLayer.Values.DefaultIfEmpty(bounds.ThroughGeneration).Min(),
             exceeded), null);
     }
 
@@ -1082,14 +1092,7 @@ internal static partial class FeatureServerEndpoints
             MaxServerGen = reached,
             TransportType = ReplicaEmbeddedTransportType,
             ResponseType = "esriReplicaResponseTypeEdits",
-            LayerServerGens = [.. result.ThroughByLayer
-                .OrderBy(static entry => entry.Key)
-                .Select(static entry => new ReplicaInfoLayerServerGeneration
-                {
-                    Id = entry.Key,
-                    ServerGen = entry.Value,
-                    ServerSibGen = entry.Value
-                })],
+            LayerServerGens = ToLayerServerGenerations(result.ThroughByLayer),
             Edits = BuildExtractChangesEdits(result.Layers, returnIdsOnly),
             ExceededTransferLimit = result.ExceededTransferLimit ? true : null
         };

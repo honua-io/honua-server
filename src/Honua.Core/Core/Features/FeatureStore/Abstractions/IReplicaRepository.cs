@@ -5,7 +5,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
-public readonly record struct ResyncTargetUpdate(long? Expected, long? Next);
+public readonly record struct ResyncTargetUpdate(long? Expected, long? Next, long? NextOrigin);
 
 public interface IReplicaRepository
 {

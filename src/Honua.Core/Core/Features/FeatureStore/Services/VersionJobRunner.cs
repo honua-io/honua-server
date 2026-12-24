@@ -79,6 +79,11 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
         _maxTerminalSaveRetryDelay = options.MaxTerminalSaveRetryDelay;
     }
 
+    private delegate Task<VersionJob> VersionJobWork(
+        IVersionManager manager,
+        VersionJob running,
+        CancellationToken cancellationToken);
+
     internal async Task WaitForInFlightJobsAsync(CancellationToken cancellationToken = default)
     {
         var pending = _inFlightJobs.Values.ToArray();
@@ -94,46 +99,55 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
         VersionReconcilePolicy policy,
         VersionConflictDetection detection = VersionConflictDetection.ByAttribute,
         CancellationToken cancellationToken = default)
-        => StartAsync(service, versionId, VersionJobKind.Reconcile, policy, detection, cancellationToken);
+        => StartAsync(
+            NewJob(service, versionId, VersionJobKind.Reconcile) with { Policy = policy, ConflictDetection = detection },
+            RunReconcileAsync,
+            cancellationToken);
 
     public Task<VersionJob> StartPostAsync(
         string service,
         Guid versionId,
         CancellationToken cancellationToken = default)
         => StartAsync(
-            service, versionId, VersionJobKind.Post, VersionReconcilePolicy.None,
-            VersionConflictDetection.ByAttribute, cancellationToken);
+            NewJob(service, versionId, VersionJobKind.Post),
+            async (manager, job, token) => CompletePost(job, await manager.PostAsync(versionId, token).ConfigureAwait(false)),
+            cancellationToken);
+
+    [RequiresPublishedLayerScope]
+    public Task<VersionJob> StartPostRowsAsync(
+        string service,
+        VersionPostRowsRequest request,
+        CancellationToken cancellationToken = default)
+        => StartAsync(
+            NewJob(service, request.VersionId, VersionJobKind.Post),
+            async (manager, job, token) => CompletePost(job, await manager.PostRowsAsync(request, token).ConfigureAwait(false)),
+            cancellationToken);
 
     public Task<VersionJob?> GetJobAsync(Guid jobId, CancellationToken cancellationToken = default)
         => _jobStore.GetAsync(jobId, cancellationToken);
 
-    private async Task<VersionJob> StartAsync(
-        string service,
-        Guid versionId,
-        VersionJobKind kind,
-        VersionReconcilePolicy policy,
-        VersionConflictDetection detection,
-        CancellationToken cancellationToken)
+    private static VersionJob NewJob(string service, Guid versionId, VersionJobKind kind)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(service);
-
-        var job = new VersionJob(
+        return new VersionJob(
             JobId: Guid.NewGuid(),
             Service: service,
             VersionId: versionId,
             Kind: kind,
             Status: VersionJobStatus.Pending,
-            Policy: policy,
-            CreatedAt: DateTimeOffset.UtcNow,
-            ConflictDetection: detection);
+            Policy: VersionReconcilePolicy.None,
+            CreatedAt: DateTimeOffset.UtcNow);
+    }
 
+    private async Task<VersionJob> StartAsync(VersionJob job, VersionJobWork work, CancellationToken cancellationToken)
+    {
         await _jobStore.SaveAsync(job, cancellationToken).ConfigureAwait(false);
-        TrackBackgroundExecution(job);
+        TrackBackgroundExecution(job, work);
 
         return job;
     }
 
-    private void TrackBackgroundExecution(VersionJob job)
+    private void TrackBackgroundExecution(VersionJob job, VersionJobWork work)
     {
         // Detach the execution from the request: the background task owns its own DI scope and
         // cancellation so the job completes even after the start response returns, while still
@@ -142,7 +156,7 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
         {
             try
             {
-                await ExecuteAsync(job).ConfigureAwait(false);
+                await ExecuteAsync(job, work).ConfigureAwait(false);
             }
             finally
             {
@@ -160,7 +174,7 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
         }
     }
 
-    private async Task ExecuteAsync(VersionJob job)
+    private async Task ExecuteAsync(VersionJob job, VersionJobWork work)
     {
         // Task.Run flows the ambient ExecutionContext by default, so Activity.Current
         // here would still be the HTTP request's activity — which ends when the response
@@ -199,9 +213,7 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
 
             await store.SaveAsync(running, CancellationToken.None).ConfigureAwait(false);
 
-            VersionJob completed = job.Kind == VersionJobKind.Reconcile
-                ? await RunReconcileAsync(manager, running, shutdownToken).ConfigureAwait(false)
-                : await RunPostAsync(manager, running, shutdownToken).ConfigureAwait(false);
+            var completed = await work(manager, running, shutdownToken).ConfigureAwait(false);
 
             activity?.SetTag("honua.version.conflict_count", completed.ConflictCount);
             activity?.SetTag("honua.version.auto_resolved_count", completed.AutoResolvedCount);
@@ -349,13 +361,8 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
         };
     }
 
-    private static async Task<VersionJob> RunPostAsync(
-        IVersionManager manager,
-        VersionJob job,
-        CancellationToken cancellationToken)
-    {
-        var result = await manager.PostAsync(job.VersionId, cancellationToken).ConfigureAwait(false);
-        return job with
+    private static VersionJob CompletePost(VersionJob job, VersionPostResult result)
+        => job with
         {
             Status = VersionJobStatus.Succeeded,
             CompletedAt = DateTimeOffset.UtcNow,
@@ -364,7 +371,6 @@ public sealed partial class VersionJobRunner : IVersionJobRunner
             BlockedByConflicts = result.BlockedByConflicts,
             CanPost = !result.BlockedByConflicts,
         };
-    }
 
     private static partial class Log
     {
