@@ -220,7 +220,7 @@ All WFS versions share `GET/POST /wfs`. WFS 2.0 operations:
 | --- | --- |
 | `GetCapabilities` | Version negotiation via `ACCEPTVERSIONS`. |
 | `DescribeFeatureType` | GML 3.2 application schema. |
-| `GetFeature` | `TYPENAMES`, `BBOX`, `FILTER` (FES 2.0 XML), `COUNT`, `STARTINDEX`, `SORTBY`, `OUTPUTFORMAT`, `SRSNAME`, stored query `GetFeatureById`. |
+| `GetFeature` | `TYPENAMES`, `BBOX`, `FILTER` (FES 2.0 XML), `COUNT`, `STARTINDEX`, `SORTBY`, `OUTPUTFORMAT`, `SRSNAME`, stored query `GetFeatureById`. A `gml:Surface` with several patches is merged into one area; a filter whose patches meet in more than about 25,000 places (a grid of a few hundred patches) returns an error. |
 | `GetPropertyValue` | Single property projection. |
 | `Transaction` | Insert/Update/Delete (CITE-validated transactional slice). |
 | `ListStoredQueries`, `DescribeStoredQueries`, `CreateStoredQuery`, `DropStoredQuery` | Stored query management. |
