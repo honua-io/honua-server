@@ -130,6 +130,7 @@ internal sealed partial class FeatureQueryBuilder
             AppendTemporalFilter(sql, query, ref paramIndex, parameters);
             AppendSpatialFilter(sql, query, geometryStorageType, ref paramIndex, parameters);
             sql.Append(CultureInfo.InvariantCulture, $" GROUP BY {bucketExpr} ORDER BY {bucketExpr}");
+            AppendBinLimit(sql, query);
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
         finally
@@ -197,7 +198,7 @@ internal sealed partial class FeatureQueryBuilder
                 $" GROUP BY width_bucket({numericExpr}, range.min_val, range.max_val + 0.0001, {numBins}), range.min_val, range.max_val");
             sql.Append(CultureInfo.InvariantCulture,
                 $" ORDER BY width_bucket({numericExpr}, range.min_val, range.max_val + 0.0001, {numBins})");
-
+            AppendBinLimit(sql, query);
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
         finally
@@ -300,7 +301,7 @@ internal sealed partial class FeatureQueryBuilder
 
             sql.Append(" GROUP BY bin_idx, \"lowerBoundary\", \"upperBoundary\"");
             sql.Append(" ORDER BY bin_idx");
-
+            AppendBinLimit(sql, query);
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
         finally
@@ -351,12 +352,20 @@ internal sealed partial class FeatureQueryBuilder
 
             sql.Append(CultureInfo.InvariantCulture, $" GROUP BY {fieldExpr}");
             sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {fieldExpr}");
-
+            AppendBinLimit(sql, query);
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
         finally
         {
             _stringBuilderPool.Return(sql);
+        }
+    }
+
+    private static void AppendBinLimit(StringBuilder sql, FeatureQuery query)
+    {
+        if (query.Limit is { } limit)
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" LIMIT {limit}");
         }
     }
 

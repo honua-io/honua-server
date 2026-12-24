@@ -189,16 +189,13 @@ internal sealed partial class Wfs20Handler
         {
             var requestedTypes = Wfs20Utilities.ParseTypeNames(typeNames);
             var publishedTypes = await GetPublishedFeatureTypesAsync(context, cancellationToken);
+            ThrowIfAnyTypeIsUnknown(publishedTypes, requestedTypes);
+
             var describedTypes = SelectDescribedFeatureTypes(publishedTypes, requestedTypes);
             var selectedTypes = await WithCallerMasksAsync(
                 context,
                 requestedTypes.Length == 0 ? await WithoutRefusedTypesAsync(context, describedTypes, cancellationToken).ConfigureAwait(false) : describedTypes,
                 cancellationToken).ConfigureAwait(false);
-            if (selectedTypes.Length == 0 && requestedTypes.Length > 0)
-            {
-                throw new ArgumentException($"Requested feature type(s) not found: {string.Join(", ", requestedTypes)}.");
-            }
-
             var schema = GenerateFeatureSchema(selectedTypes, context, "2.0.0");
 
             Wfs20Log.DescribeFeatureTypeReturned(_logger, selectedTypes.Length == 0 ? requestedTypes.Length : selectedTypes.Length);
@@ -523,6 +520,17 @@ internal sealed partial class Wfs20Handler
             && !string.Equals(requestedType[..separatorIndex], FeatureNamespacePrefix, StringComparison.Ordinal);
     }
 
+
+    private static void ThrowIfAnyTypeIsUnknown(
+        ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes,
+        string[] requestedTypes)
+    {
+        var unknownTypes = GetUnknownRequestedFeatureTypes(publishedTypes, requestedTypes);
+        if (unknownTypes.Length > 0)
+        {
+            throw new ArgumentException($"Requested feature type(s) not found: {string.Join(", ", unknownTypes)}.");
+        }
+    }
 
     private static string[] GetUnknownRequestedFeatureTypes(
         ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes,

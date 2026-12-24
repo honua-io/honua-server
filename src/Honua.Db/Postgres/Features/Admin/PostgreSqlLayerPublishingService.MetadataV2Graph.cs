@@ -343,8 +343,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 $"Linked layer metadata v2 graph is invalid: {string.Join("; ", validation.Errors)}");
         }
 
+        var graphChange = new MetadataV2GraphChange(graph, updatedGraph, expectedEtag);
+        RequireServable(graphChange);
         var mutation = await PersistMetadataV2MutationAsync(
-                new MetadataV2GraphChange(graph, updatedGraph, expectedEtag),
+                graphChange,
                 sharedMetadataTransaction,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -389,14 +391,27 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 $"Layer lifecycle metadata v2 graph is invalid: {string.Join("; ", validation.Errors)}");
         }
 
+        var graphChange = new MetadataV2GraphChange(graph, updatedGraph, expectedEtag);
+        RequireServable(graphChange);
         return await PersistMetadataV2MutationAsync(
-                new MetadataV2GraphChange(graph, updatedGraph, expectedEtag),
+                graphChange,
                 sharedMetadataTransaction,
                 cancellationToken)
             .ConfigureAwait(false);
     }
 
     internal sealed record MetadataV2GraphChange(MetadataV2Graph Previous, MetadataV2Graph Updated, string? ExpectedEtag);
+
+    private void RequireServable(MetadataV2GraphChange change)
+    {
+        var current = new MetadataV2GraphSnapshot(change.Previous, change.ExpectedEtag ?? string.Empty, DateTimeOffset.UtcNow);
+        var candidate = new MetadataV2GraphSnapshot(change.Updated, current.Etag, current.LoadedAt);
+        if (ServingRules.Select(rule => rule.DescribeRefusal(current, candidate)).FirstOrDefault(static refusal => refusal is not null)
+            is { } refused)
+        {
+            throw new LayerPublishingException(LayerPublishingErrorKind.Validation, refused);
+        }
+    }
 
     private async Task<MetadataV2GraphMutation> PersistMetadataV2MutationAsync(
         MetadataV2GraphChange change,

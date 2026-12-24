@@ -184,7 +184,7 @@ internal static class I3sPersistedResourceEncoder
         {
             PbrMetallicRoughness = new()
             {
-                BaseColorFactor = [Srgb(color[0]), Srgb(color[1]), Srgb(color[2]), color[3]],
+                BaseColorFactor = [SrgbTransfer.FromLinear(color[0]), SrgbTransfer.FromLinear(color[1]), SrgbTransfer.FromLinear(color[2]), color[3]],
                 MetallicFactor = Scalar(pbr, "metallicFactor", 1),
                 RoughnessFactor = Scalar(pbr, "roughnessFactor", 1),
                 BaseColorTexture = Texture("0"),
@@ -193,7 +193,7 @@ internal static class I3sPersistedResourceEncoder
             NormalTexture = Texture("2"),
             OcclusionTexture = Texture("3"),
             EmissiveTexture = Texture("4"),
-            EmissiveFactor = Vector(source, "emissiveFactor", [0, 0, 0]).Select(Srgb).ToArray(),
+            EmissiveFactor = Vector(source, "emissiveFactor", [0, 0, 0]).Select(SrgbTransfer.FromLinear).ToArray(),
             AlphaMode = alpha.ToLowerInvariant(),
             AlphaCutoff = alpha == "MASK" ? Scalar(source, "alphaCutoff", 0.5) : null,
             DoubleSided = doubleSided,
@@ -309,12 +309,8 @@ internal static class I3sPersistedResourceEncoder
         if (!float.IsFinite(narrowed)) { throw new InvalidDataException("Geometry component exceeds Float32 range."); }
         BinaryPrimitives.WriteSingleLittleEndian(buffer.AsSpan(offset), narrowed);
     }
-    private static byte Color(double value) => Channel(Srgb(value));
+    private static byte Color(double value) => Channel(SrgbTransfer.FromLinear(value));
     private static byte Channel(double value) => (byte)Math.Round(Math.Clamp(value, 0, 1) * 255);
-    // The transfer function preserves black and white exactly; evaluating its
-    // nonlinear branch at white otherwise introduces a rounding error.
-    private static double Srgb(double value) => value is 0 or 1 ? value
-        : value <= 0.0031308 ? value * 12.92 : 1.055 * Math.Pow(value, 1 / 2.4) - 0.055;
     private static double Scalar(JsonElement source, string property, double fallback)
     {
         var value = source.ValueKind == JsonValueKind.Object && source.TryGetProperty(property, out var scalar) ? scalar.GetDouble() : fallback;

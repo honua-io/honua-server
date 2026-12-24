@@ -56,6 +56,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     private const string ManagedSourceIdField = "honua_source_id";
     private readonly Honua.Core.Features.Infrastructure.Abstractions.IAdoNetDatabaseConnectionProvider? _managedConnectionProvider = featureStoreConnections;
 
+    internal IEnumerable<ILayerServingRule> ServingRules { get; init; } = [];
+
     private readonly ITableDiscoveryService _tableDiscoveryService = tableDiscoveryService;
     private readonly PostgresSchemaConfiguration _schemaConfiguration = schemaConfiguration ?? new(
         metadataSchema ?? PostgresSchemaConfiguration.DefaultMetadataSchema,

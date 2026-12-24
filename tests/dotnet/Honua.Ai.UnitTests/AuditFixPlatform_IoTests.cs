@@ -321,6 +321,7 @@ public sealed class AuditFixPlatform_IoTests : IDisposable
     private sealed class StubUploadProgressStore : IUploadProgressStore
     {
         public Task SetProgressAsync(string uploadId, UploadProgress progress, TimeSpan? ttl = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<bool> TrySetUnlessEndedAsync(UploadProgress progress, TimeSpan ttl, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task<UploadProgress?> GetProgressAsync(string uploadId, CancellationToken cancellationToken = default) => Task.FromResult<UploadProgress?>(null);
         public Task DeleteProgressAsync(string uploadId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<IReadOnlyList<string>> GetActiveUploadIdsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<string>>([]);

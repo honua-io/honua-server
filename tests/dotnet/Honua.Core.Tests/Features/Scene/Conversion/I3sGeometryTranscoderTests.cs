@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Scene.Conversion;
 using Honua.Core.Features.Scene.Domain;
 using Honua.TestKit.Attributes;
@@ -199,28 +200,64 @@ public sealed class I3sGeometryTranscoderTests
     }
 
     [UnitTest]
-    public void Transcode_ConcavePolygonAndPolygonWithHole_UseConstrainedTriangulation()
-    {
-        var concaveResult = I3sGeometryTranscoder.Transcode([CreateLShapeFeature(10)]);
-        concaveResult.VertexCount.Should().Be(12);
+    public void Transcode_ConcavePolygon_UsesConstrainedTriangulation()
+        => I3sGeometryTranscoder.Transcode([CreateLShapeFeature(10)]).VertexCount.Should().Be(12);
 
-        var holedResult = I3sGeometryTranscoder.Transcode([CreateHoledSquareFeature(11)]);
-        holedResult.VertexCount.Should().Be(24);
+    // A part is the outer ring of one polygon and holes are only counted, so a polygon with holes stays filled
+    // and a polygon inside another polygon is never cut out of it.
+    [Theory]
+    [Trait("Tier", "Fast")]
+    [InlineData(RingOrder.CounterClockwise, RingOrder.CounterClockwise)]
+    [InlineData(RingOrder.CounterClockwise, RingOrder.Clockwise)]
+    [InlineData(RingOrder.Clockwise, RingOrder.CounterClockwise)]
+    [InlineData(RingOrder.Clockwise, RingOrder.Clockwise)]
+    public void Transcode_PolygonParts_AreSeparateFilledPolygonsInEitherRingOrder(RingOrder first, RingOrder second)
+    {
+        var outer = Ordered(SquareRing(-122.4200, 37.7700, 0.0010), first);
+        var inside = Ordered(SquareRing(-122.4198, 37.7702, 0.0006), second);
+        var apart = Ordered(SquareRing(-122.4100, 37.7700, 0.0010), second);
+        var outerArea = TotalTriangleArea(I3sGeometryTranscoder.Transcode([CreatePolygonFeature(20, outer)]));
+
+        var withHole = CreatePolygonFeature(21, outer, [outer]);
+        withHole = withHole with { Geometry = withHole.Geometry with { InteriorRingCount = 1 } };
+        var nested = CreatePolygonFeature(22, [.. outer, .. inside], [outer, inside]);
+        var separate = CreatePolygonFeature(23, [.. outer, .. apart], [outer, apart]);
+
+        TotalTriangleArea(I3sGeometryTranscoder.Transcode([withHole])).Should().BeApproximately(outerArea, outerArea * 0.02);
+        TotalTriangleArea(I3sGeometryTranscoder.Transcode([nested])).Should().BeApproximately(outerArea * 1.36, outerArea * 0.02);
+        TotalTriangleArea(I3sGeometryTranscoder.Transcode([separate])).Should().BeApproximately(outerArea * 2, outerArea * 0.02);
     }
 
     [UnitTest]
-    public void Transcode_SameWindingHoleAndIsland_ComputesAreaAndParityCorrectly()
+    public void Transcode_ExtrudedPolygonParts_EachGetTheirOwnRoofFloorAndWalls()
     {
-        var (outer, sameWindingHole, island) = CreateCwNestedRings();
-        var solidArea = TotalTriangleArea(I3sGeometryTranscoder.Transcode([CreatePolygonFeature(20, outer)]));
-        var holed = I3sGeometryTranscoder.Transcode([CreatePolygonFeature(21, [.. outer, .. sameWindingHole], [outer, sameWindingHole])]);
-        var withIsland = I3sGeometryTranscoder.Transcode([CreatePolygonFeature(22, [.. outer, .. sameWindingHole, .. island], [outer, sameWindingHole, island])]);
+        const int extrudedSquareVertices = 36;
+        var outer = SquareRing(-122.4200, 37.7700, 0.0010);
+        var inside = SquareRing(-122.4198, 37.7702, 0.0006);
 
-        holed.VertexCount.Should().Be(24);
-        TotalTriangleArea(holed).Should().BeApproximately(solidArea * 0.64, solidArea * 0.02);
-        withIsland.VertexCount.Should().Be(30);
-        TotalTriangleArea(withIsland).Should().BeApproximately(solidArea * 0.68, solidArea * 0.02);
+        var result = I3sGeometryTranscoder.Transcode(
+            [CreatePolygonFeature(24, [.. outer, .. inside], [outer, inside])],
+            new MetadataV2ExtrusionInfo { HeightField = "height", DefaultHeight = 10 });
+
+        result.VertexCount.Should().Be(2 * extrudedSquareVertices);
     }
+
+    public enum RingOrder
+    {
+        CounterClockwise,
+        Clockwise,
+    }
+
+    private static List<SceneVertex> SquareRing(double west, double south, double side) =>
+    [
+        new(west, south, 0),
+        new(west + side, south, 0),
+        new(west + side, south + side, 0),
+        new(west, south + side, 0)
+    ];
+
+    private static List<SceneVertex> Ordered(List<SceneVertex> ring, RingOrder order)
+        => order == RingOrder.Clockwise ? [.. Enumerable.Reverse(ring)] : ring;
 
     private static SceneFeature CreateLShapeFeature(long id) => CreatePolygonFeature(id,
     [
@@ -231,52 +268,6 @@ public sealed class I3sGeometryTranscoderTests
         new(-122.4199, 37.7702, 0),
         new(-122.4200, 37.7702, 0)
     ]);
-
-    private static SceneFeature CreateHoledSquareFeature(long id)
-    {
-        List<SceneVertex> outer =
-        [
-            new(-122.4200, 37.7700, 0),
-            new(-122.4200, 37.7710, 0),
-            new(-122.4190, 37.7710, 0),
-            new(-122.4190, 37.7700, 0)
-        ];
-        List<SceneVertex> hole =
-        [
-            new(-122.4198, 37.7702, 0),
-            new(-122.4192, 37.7702, 0),
-            new(-122.4192, 37.7708, 0),
-            new(-122.4198, 37.7708, 0)
-        ];
-        return CreatePolygonFeature(id, [.. outer, .. hole], [outer, hole]);
-    }
-
-    // All three rings wound CW: outer (0.0010 x 0.0010), hole (0.0006 x 0.0006), island (0.0002 x 0.0002).
-    private static (List<SceneVertex> Outer, List<SceneVertex> Hole, List<SceneVertex> Island) CreateCwNestedRings()
-    {
-        List<SceneVertex> outer =
-        [
-            new(-122.4200, 37.7700, 0),
-            new(-122.4200, 37.7710, 0),
-            new(-122.4190, 37.7710, 0),
-            new(-122.4190, 37.7700, 0)
-        ];
-        List<SceneVertex> hole =
-        [
-            new(-122.4198, 37.7702, 0),
-            new(-122.4198, 37.7708, 0),
-            new(-122.4192, 37.7708, 0),
-            new(-122.4192, 37.7702, 0)
-        ];
-        List<SceneVertex> island =
-        [
-            new(-122.4196, 37.7704, 0),
-            new(-122.4196, 37.7706, 0),
-            new(-122.4194, 37.7706, 0),
-            new(-122.4194, 37.7704, 0)
-        ];
-        return (outer, hole, island);
-    }
 
     private static SceneFeature CreatePolygonFeature(
         long id,

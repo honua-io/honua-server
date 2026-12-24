@@ -445,17 +445,10 @@ internal sealed partial class GeoservicesImportService
             return;
         }
 
-        if (string.Equals(role, "esriRelRoleDestination", StringComparison.OrdinalIgnoreCase))
+        // Stored relationships name the declaring layer's own key as the origin key, whichever role that layer has.
+        metadata["originKeyField"] = keyField;
+        if (!IsPairedRelationshipRole(role))
         {
-            metadata["destinationKeyField"] = keyField;
-        }
-        else if (string.Equals(role, "esriRelRoleOrigin", StringComparison.OrdinalIgnoreCase))
-        {
-            metadata["originKeyField"] = keyField;
-        }
-        else
-        {
-            metadata["originKeyField"] = keyField;
             metadata["destinationKeyField"] = keyField;
         }
     }

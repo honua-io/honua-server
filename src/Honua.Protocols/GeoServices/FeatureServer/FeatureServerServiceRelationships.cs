@@ -85,7 +85,7 @@ internal static partial class FeatureServerEndpoints
     private static IEnumerable<RelationshipDeclaration> RelationshipDeclarations(Dictionary<string, VisibleResource> visible)
         => visible.Values
             .SelectMany(local => local.Resource.Relationships.Select(relationship => (Local: local, Relationship: relationship)))
-            .OrderBy(pair => IsDestinationRelationshipRole(pair.Relationship.Role))
+            .OrderBy(pair => GeoServicesRelationshipRole.IsDestination(pair.Relationship.Role))
             .ThenBy(pair => pair.Local.LayerId)
             .Where(pair => visible.ContainsKey(pair.Relationship.RelatedResourceId)
                 // Other canonical vocabularies do not establish GSR origin/destination roles.
@@ -96,7 +96,7 @@ internal static partial class FeatureServerEndpoints
     private static RelationshipDeclaration ToDeclaration(
         VisibleResource local, VisibleResource related, MetadataV2Relationship relationship)
     {
-        var destinationSide = IsDestinationRelationshipRole(relationship.Role);
+        var destinationSide = GeoServicesRelationshipRole.IsDestination(relationship.Role);
         var (origin, destination) = destinationSide ? (related, local) : (local, related);
         var (originPrimaryKey, originForeignKey) = destinationSide
             ? (relationship.DestinationField, relationship.OriginField)

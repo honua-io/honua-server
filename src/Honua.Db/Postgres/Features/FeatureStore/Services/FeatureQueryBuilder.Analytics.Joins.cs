@@ -92,24 +92,24 @@ internal sealed partial class FeatureQueryBuilder
             // operators. Under Geometry storage this reduces to `j.geometry`,
             // which keeps the existing GIST-index friendly `&&` fast-path intact
             // when the join layer happens to share the target layer's SRID.
-            var rawJoinGeometryOperand = _geometryProcessor.GetGeometryOperand(
+            var joinGeometryOperand = _geometryProcessor.GetGeometryOperand(
                 geometryStorageType,
                 $"j.{DatabaseSchema.GeometryColumn}",
                 joinQuery.JoinLayerSrid);
 
-            // Cross-CRS transform: when both SRIDs are known and differ, wrap the
-            // join operand with ST_Transform so planar spatial predicates evaluate in
-            // the target layer's CRS. Same-CRS or unknown SRIDs skip the wrap so
-            // PostGIS can keep using the GiST index on the join layer. DWithin
-            // normalizes both operands to EPSG:4326 geography in BuildSpatialJoinPredicate.
-            var joinGeometryOperand = rawJoinGeometryOperand;
-            if (joinQuery.Predicate != SpatialJoinPredicate.DWithin &&
+            // Planar predicates evaluate in the target layer's CRS. DWithin normalizes both
+            // operands to EPSG:4326 geography in BuildSpatialJoinPredicate instead.
+            var reprojectsJoinLayer = joinQuery.Predicate != SpatialJoinPredicate.DWithin &&
                 targetQuery.SpatialReferenceSrid.HasValue &&
                 joinQuery.JoinLayerSrid.HasValue &&
-                targetQuery.SpatialReferenceSrid.Value != joinQuery.JoinLayerSrid.Value)
+                targetQuery.SpatialReferenceSrid.Value != joinQuery.JoinLayerSrid.Value;
+            if (reprojectsJoinLayer)
             {
-                joinGeometryOperand = FormattableString.Invariant(
-                    $"ST_Transform({joinGeometryOperand}, {targetQuery.SpatialReferenceSrid.Value})");
+                AppendReprojectedJoinSource(
+                    sql,
+                    FormattableString.Invariant($"ST_Transform({joinGeometryOperand}, {targetQuery.SpatialReferenceSrid!.Value})"),
+                    $"{DatabaseSchema.LayerIdColumn} = {joinLayerParam}{(joinEnforcedSql is null ? "" : $" AND ({joinEnforcedSql})")}");
+                joinGeometryOperand = $"j.{DatabaseSchema.GeometryColumn}";
             }
 
             // Predicate clause references the typed operands established above.
@@ -136,7 +136,11 @@ internal sealed partial class FeatureQueryBuilder
             AppendJoinStatisticsColumns(sql, joinQuery.OutStatistics);
 
             sql.Append(" FROM target_src t");
-            if (joinEnforcedSql != null)
+            if (reprojectsJoinLayer)
+            {
+                sql.Append(CultureInfo.InvariantCulture, $" LEFT JOIN join_src j ON {predicate}");
+            }
+            else if (joinEnforcedSql != null)
             {
                 // Derived-table form: layer/geometry/permanent-filter predicates move
                 // into the subquery (equivalent for LEFT JOIN) so the enforced filter's
@@ -166,6 +170,17 @@ internal sealed partial class FeatureQueryBuilder
         {
             _stringBuilderPool.Return(sql);
         }
+    }
+
+    // No index serves a predicate between two coordinate systems: a bounding box carried from one to the other can miss
+    // matches near the poles, across the antimeridian or along long edges. Each join geometry is therefore
+    // reprojected once here instead of once for every target it is compared with.
+    private void AppendReprojectedJoinSource(StringBuilder sql, string reprojectedGeometry, string rowFilter)
+    {
+        sql.Append(CultureInfo.InvariantCulture,
+            $", join_src AS MATERIALIZED (SELECT {DatabaseSchema.ObjectIdColumn}, {DatabaseSchema.AttributesColumn}, {reprojectedGeometry} AS {DatabaseSchema.GeometryColumn}");
+        sql.Append(CultureInfo.InvariantCulture,
+            $" FROM {_tableName} j WHERE {DatabaseSchema.GeometryColumn} IS NOT NULL AND {rowFilter})");
     }
 
     private static string BuildSpatialJoinPredicate(
@@ -219,10 +234,12 @@ internal sealed partial class FeatureQueryBuilder
         }
     }
 
+    // The transform is a no-op for a layer already in EPSG:4326, but only this exact expression matches the
+    // geography index on the features table.
     private static string ToWgs84Geography(string geometryExpression, int? srid)
-        => srid is int sourceSrid && sourceSrid != 4326
-            ? FormattableString.Invariant($"ST_Transform({geometryExpression}, 4326)::geography")
-            : FormattableString.Invariant($"{geometryExpression}::geography");
+        => srid.HasValue
+            ? $"ST_Transform({geometryExpression}, 4326)::geography"
+            : $"{geometryExpression}::geography";
 
     private static void AppendJoinCarryFieldColumns(
         StringBuilder sql, ImmutableArray<string>? carryFields)

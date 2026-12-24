@@ -11489,7 +11489,7 @@
           "Metadata"
         ],
         "summary": "Set Layer Relationships",
-        "description": "Replaces the full relationship set on the layer's Metadata v2 resource. At most 64 relationships are accepted; each requires a unique id, a name, an origin field that exists on this layer, an existing related layer id, and a destination field that exists on the related layer. Cardinality must be `one-to-one`, `one-to-many`, or `many-to-many`. Any violation returns 400 and nothing is written. Composite mappings must remain reciprocal and read-only; use the batch operation to establish both ends together. Layer ids are global storage handles, not service-local indexes.",
+        "description": "Replaces the full relationship set on the layer's Metadata v2 resource. At most 64 relationships are accepted; each requires a unique id, a name, an origin field that exists on this layer, an existing related layer id, and a destination field that exists on the related layer. Cardinality must be `one-to-one`, `one-to-many`, or `many-to-many`. Any violation returns 400 and nothing is written. Composite mappings must remain reciprocal and read-only; use the batch operation to establish both ends together. Layer ids are global storage handles, not service-local indexes. A request that names one layer also updates the matching declaration on the related layer: its GeoServices id, keys, cardinality and composite flag.",
         "operationId": "setAdminLayerRelationships",
         "parameters": [
           {
@@ -24452,7 +24452,7 @@
           "Metadata"
         ],
         "summary": "Replace Layer Relationship Sets Atomically",
-        "description": "Replaces complete relationship sets on 1 to 64 distinct, explicitly selected resources in one canonical graph commit. All layer ids are global storage handles; ambiguous or retired targets are rejected. Composite mappings require both reciprocal sets and read-only resources. The entire candidate is validated before saving; invalid batches make no changes. Concurrent ETag conflicts trigger fresh resolution and validation, with a 409 after five conflicts. Unspecified resources are preserved. Repeating a batch does not append duplicate relationships. Catalog caches for affected storage layers are invalidated after saving.",
+        "description": "Replaces complete relationship sets on 1 to 64 distinct, explicitly selected resources in one canonical graph commit. All layer ids are global storage handles; ambiguous targets are rejected, and layers that are not served are accepted. Composite mappings require both reciprocal sets and read-only resources. The entire candidate is validated before saving; invalid batches make no changes. Concurrent ETag conflicts trigger fresh resolution and validation, with a 409 after five conflicts. Other resources are preserved, except that the matching declaration on a related layer the batch does not name follows the change of GeoServices id, keys, cardinality and composite flag. Repeating a batch does not append duplicate relationships. Catalog caches for affected storage layers are invalidated after saving.",
         "operationId": "setAdminLayerRelationshipsBatch",
         "requestBody": {
           "required": true,

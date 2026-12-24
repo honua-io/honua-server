@@ -131,6 +131,31 @@ public sealed class SceneQuadtreePartitionerTests
     }
 
     [UnitTest]
+    public void Partition_VertexLimit_BoundsLeavesAndSamplesAndGivesAnOversizedFeatureItsOwnLeaf()
+    {
+        const int maxVertices = 4;
+        SceneFeature[] features = [.. MakePointGrid(4, 4)];
+        var last = features[^1];
+        features[^1] = last with
+        {
+            Geometry = last.Geometry with { Vertices = [.. Enumerable.Repeat(last.Geometry.Vertices[0], 5 * maxVertices)] }
+        };
+        var options = new SceneLodOptions { MaxVerticesPerTile = maxVertices, MaxDepth = 8, InteriorSampleCount = 8 };
+
+        var tree = SceneQuadtreePartitioner.Partition(features, Bounds, 1000.0, options);
+
+        tree.Root.Features.Should().HaveCount(maxVertices);
+        var leaves = Leaves(tree.Root).ToArray();
+        leaves.SelectMany(static leaf => leaf.Features).Select(static feature => feature.Id).Should()
+            .BeEquivalentTo(features.Select(static feature => feature.Id));
+        leaves.Where(static leaf => leaf.Features.Sum(static feature => feature.Geometry.Vertices.Count) > maxVertices)
+            .Should().ContainSingle().Which.Features.Should().ContainSingle().Which.Id.Should().Be(last.Id);
+    }
+
+    private static IEnumerable<SceneTileNode> Leaves(SceneTileNode node)
+        => node.IsLeaf ? [node] : node.Children.SelectMany(Leaves);
+
+    [UnitTest]
     public void Partition_InteriorNodesCarryThinnedSample()
     {
         var features = MakePointGrid(50, 50); // 2500 features.
@@ -172,6 +197,39 @@ public sealed class SceneQuadtreePartitionerTests
         // Degenerate split collapses to a single leaf at the root.
         tree.Root.IsLeaf.Should().BeTrue();
         tree.Root.Features.Should().HaveCount(500);
+    }
+
+    [UnitTest]
+    public void Partition_DenseClusterWithOneDistantFeature_StillBoundsEveryLeaf()
+    {
+        const int clusterSize = 400;
+        List<SceneFeature> features =
+        [
+            .. Enumerable.Range(0, clusterSize).Select(i => MakePoint(i, -122.4 + (i % 20 * 1e-6), 37.7 + (i / 20 * 1e-6))),
+            MakePoint(clusterSize, 10.0, 60.0)
+        ];
+        var options = new SceneLodOptions { MaxFeaturesPerTile = 50, MaxDepth = 6, InteriorSampleCount = 0 };
+
+        var tree = SceneQuadtreePartitioner.Partition(features, [-122.4, 37.7, 10.0, 60.0], 1000.0, options);
+
+        AssertLeavesHoldAtMost(tree.Root, options.MaxFeaturesPerTile);
+        var ids = new List<long>();
+        CollectLeafFeatureIds(tree.Root, ids);
+        ids.Order().Should().Equal(Enumerable.Range(0, clusterSize + 1).Select(static id => (long)id));
+        tree.MaxDepthReached.Should().BeLessThanOrEqualTo(options.MaxDepth);
+    }
+
+    private static void AssertLeavesHoldAtMost(SceneTileNode node, int maxFeatures)
+    {
+        if (node.IsLeaf)
+        {
+            node.Features.Count.Should().BeLessThanOrEqualTo(maxFeatures);
+        }
+
+        foreach (var child in node.Children)
+        {
+            AssertLeavesHoldAtMost(child, maxFeatures);
+        }
     }
 
     [UnitTest]

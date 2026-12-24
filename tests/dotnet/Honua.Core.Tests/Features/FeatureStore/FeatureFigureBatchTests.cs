@@ -243,7 +243,7 @@ public sealed class FeatureFigureBatchTests
             new FeatureFigureBin(20, 30, 1));
         await reader.Received(1).QueryBinsAsync(
             LayerId,
-            Arg.Any<FeatureQuery>(),
+            Arg.Is<FeatureQuery>(query => query.Limit == null),
             Arg.Is<BinDefinition>(bin => bin.Type == BinType.FixedBoundaries && bin.Boundaries!.Value.SequenceEqual(new[] { 0d, 10, 20, 30 })),
             Arg.Any<CancellationToken>());
     }

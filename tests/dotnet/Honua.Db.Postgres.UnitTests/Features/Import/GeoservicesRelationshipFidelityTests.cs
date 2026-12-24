@@ -69,8 +69,8 @@ public sealed class GeoservicesRelationshipFidelityTests
 
         var destRecord = artifact.FidelityClassifications.Should().ContainSingle(r =>
             r.SourceId == "resource:Inspections:table:3" && r.Category == "relationships").Subject;
-        destRecord.Metadata["destinationKeyField"].Should().Be("ParentGlobalID");
-        destRecord.Metadata["originKeyField"].Should().Be("GlobalID");
+        destRecord.Metadata["originKeyField"].Should().Be("ParentGlobalID");
+        destRecord.Metadata["destinationKeyField"].Should().Be("GlobalID");
     }
 
     private static Dictionary<string, string> BuildPairedRelationshipResponses()

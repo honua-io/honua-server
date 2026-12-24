@@ -78,6 +78,7 @@ internal sealed partial class FeatureQueryBuilder
 
             // GROUP BY and ORDER BY
             sql.Append(" GROUP BY \"boundary\" ORDER BY \"boundary\"");
+            AppendBinLimit(sql, query);
 
             return new CoreParameterizedQuery(sql.ToString(), parameters);
         }
