@@ -604,9 +604,10 @@ manager whose mutations return **501** rather than fabricating success.
 
 `post` and `restoreRows` take `rows` as `[{layerId, objectIds}]`; `[{layerId, objectId}]` is accepted
 too. A `post` with `rows` posts the named rows only and leaves the rest of the version pending. Without
-`rows` it posts the whole version. A pending conflict on any row of the version blocks both. A `post`
-with `rows` is refused as a whole with a 403 when the caller may not see one of the named rows, before or
-after the edit, through the layer that the request names.
+`rows` it posts the whole version. A pending conflict on any row of the version blocks both. The
+layer that a request names must show every named row, before and after its edit. Otherwise the request is
+refused as a whole with a 403; a `post` with `async=true` returns 202 and its job ends as failed. Rows of
+one dataset named through layers with different filters are refused with a 400: send one request for each layer.
 
 ## Catalog / REST Info
 
