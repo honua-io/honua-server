@@ -229,7 +229,7 @@ class SeededDatabaseTests(unittest.TestCase):
 
     def test_bulk_rows_write_no_change_log_and_synchronized_rows_do(self):
         self.assertEqual(0, self.fetch("SELECT count(*) FROM honua.feature_changes "
-                                       "WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id BETWEEN 72008 AND 72011"))
+                                       "WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id BETWEEN 72008 AND 72023"))
         for layer_id, row_count in ((72006, 100), (72007, 2500)):
             self.assertGreaterEqual(
                 self.fetch(f"SELECT count(*) FROM honua.feature_changes WHERE layer_id = {layer_id}"), row_count)
@@ -253,6 +253,37 @@ class SeededDatabaseTests(unittest.TestCase):
             self.assertGreater(len(ids(*conditions)), key["count"])
             self.assertNotEqual(key["matchingIds"], ids(*conditions, selected))
         self.assertGreater(key["count"], len(key["matchingIds"]))
+
+    def test_the_inputs_of_a_process_have_different_answers(self):
+        ids = {name: self.answer_key["processes"]["buffer"][name]["idsSha256"]
+               for name in ("crossed", "projected", "twoFilters", "selection", "noMatch")}
+        ids["filtered"] = self.answer_key["processes"]["project"]["filtered"]["idsSha256"]
+        self.assertEqual(len(ids), len(set(ids.values())))
+
+        def stored(*conditions):
+            return hash_of(row[0] for row in self.connection.execute(
+                "SELECT objectid FROM (SELECT *, (attributes ->> 'amount')::int AS amount FROM honua.features) AS rows "
+                f"WHERE layer_id = 72021 AND {' AND '.join(conditions)} ORDER BY objectid"))
+
+        shown, large = "attributes ->> 'visibility' = 'public'", self.answer_key["processes"]["buffer"]["selection"]["where"]
+        selected = "objectid BETWEEN 720210001 AND 720210030"
+        self.assertEqual((ids["filtered"], ids["twoFilters"], ids["selection"]),
+                         (stored(shown), stored(shown, large), stored(shown, large, selected)))
+        for lost_one in ((large,), (selected,), (large, selected), (shown, selected)):
+            with self.subTest(lost_one):
+                self.assertNotIn(stored(*lost_one), ids.values())
+
+    def test_a_process_that_misreads_its_input_gives_another_answer(self):
+        processes = self.answer_key["processes"]
+        zones = processes["buffer"]["projected"]
+        stored_area, stored_vertices = self.connection.execute(
+            "SELECT sum(ST_Area(geometry)), sum(ST_NPoints(geometry) - 1) FROM honua.features WHERE layer_id = 72022").fetchone()
+        self.assertGreater(zones["areaSum"], stored_area + 100)
+        self.assertLess(processes["dissolve"]["projected"]["areaSum"], stored_area - 100)
+        self.assertLess(processes["simplify"]["projected"]["vertexCount"], stored_vertices)
+        joined = processes["spatialJoin"]
+        self.assertLess(joined["twoFilters"]["matchCount"], processes["enrich"]["twoFilters"]["matchCount"])
+        self.assertGreater(joined["projected"]["matchCount"], joined["projected"]["count"])
 
     def test_a_process_that_takes_a_layer_id_for_a_stored_one_reads_another_layer(self):
         layers = self.answer_key["layers"]
