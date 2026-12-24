@@ -131,6 +131,26 @@ public class GeoServerImportEndpointTests : IAsyncLifetime
         content.RootElement.GetProperty("workspaces").GetArrayLength().Should().Be(1);
     }
 
+    [IntegrationTheory]
+    [Endpoint("POST /api/v1/admin/import/geoserver/discover")]
+    [InlineData("discover", "TimeoutSeconds", 0)]
+    [InlineData("discover", "TimeoutSeconds", int.MaxValue)]
+    [InlineData("start", "RequestTimeoutSeconds", 0)]
+    [InlineData("start", "RequestTimeoutSeconds", int.MaxValue)]
+    public async Task ImportRequest_WithTimeoutOutOfRange_ReturnsBadRequest(string operation, string field, int seconds)
+    {
+        var client = await GetDefaultClientAsync();
+        var response = await client.PostAsJsonAsync($"/api/v1/admin/import/geoserver/{operation}", new Dictionary<string, object>
+        {
+            ["geoServerRestUrl"] = "https://example.com/geoserver/rest",
+            ["dryRun"] = true,
+            [JsonNamingPolicy.CamelCase.ConvertName(field)] = seconds
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain($"{field} must be");
+    }
+
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/geoserver/start")]
     public async Task Start_WithMissingGeoServerUrl_ReturnsBadRequest()
