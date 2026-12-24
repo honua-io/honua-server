@@ -468,6 +468,28 @@ class RepositoryFilesTests(unittest.TestCase):
                 self.assertEqual(wrong(exported, {**no_match, "readerLoaded": True}), {"matchCount", "matchedId", "matchedValue"})
                 self.assertEqual([wrong(case, right) for case in others], [None] * len(others))
 
+    def test_a_file_reader_that_does_not_load_and_a_combined_filter_that_finds_the_wrong_rows_fail_apart(self):
+        answer_key = {"queries": {"combined": {"count": 40, "orderedIdsSha256": "live ids"},
+                                  "combinedInFile": {"count": 5, "orderedIdsSha256": "file ids"}}}
+        live, in_file = ({"rowCount": 40, "orderedIdsSha256": "live ids"}, {"rowCount": 5, "orderedIdsSha256": "file ids"})
+        whole_file = {"rowCount": 900, "orderedIdsSha256": "all ids"}
+
+        def wrong(case, observations):
+            problem = problem_with(case, {"status": "passed", "observations": observations}, answer_key)
+            return problem and problem.observations
+
+        for sdk in ("dotnet", "python", "js"):
+            cases = {case.parameters["source"]: case for case in cases_for(self.suite, sdk) if case.scenario["id"] == "R15"}
+            self.assertEqual(set(cases), {"live", "geoparquet-export", "flatgeobuf-file"})
+            self.assertIsNone(wrong(cases.pop("live"), live))
+            for source, case in cases.items():
+                with self.subTest(sdk=sdk, source=source):
+                    self.assertIsNone(wrong(case, {**in_file, "readerLoaded": True}))
+                    self.assertEqual(wrong(case, {**in_file, "readerLoaded": False}), {"readerLoaded"})
+                    self.assertEqual(wrong(case, in_file), {"readerLoaded"})
+                    self.assertEqual(wrong(case, {**whole_file, "readerLoaded": True}), {"rowCount", "orderedIdsSha256"})
+                    self.assertEqual(wrong(case, {**live, "readerLoaded": True}), {"rowCount", "orderedIdsSha256"})
+
     def test_an_offline_download_over_grpc_that_ends_early_fails_even_when_it_reports_success(self):
         answer_key = {"layers": {"replica": {"count": 2500, "idsSha256": "all"}}}
         every_size = next(scenario for scenario in self.scenarios["scenarios"] if scenario["id"] == "R02")["parameters"]["pageSize"]
