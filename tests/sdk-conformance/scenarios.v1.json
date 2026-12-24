@@ -1011,6 +1011,33 @@
       ]
     },
     {
+      "id": "U04",
+      "title": "A map mounted with one call keeps its filter",
+      "tier": "pr",
+      "layers": ["points_filtered", "points_50k"],
+      "appliesTo": {
+        "sdks": ["js"],
+        "transports": ["geoservices-rest"]
+      },
+      "requires": ["browser"],
+      "parameters": {"filterSet": ["at-mount", "after-mount"]},
+      "steps": [
+        "Mount points_filtered in an empty page with the SDK's one-call mount and default options.",
+        "In a new page, mount points_50k the same way. For filterSet at-mount, give queries.group3.where in the mount options. For after-mount, mount without a filter and set it through the object that the call returned.",
+        "Move the view to queries.group3InView.bbox, pan one view width away and move back. Wait after each step until the map has loaded."
+      ],
+      "observations": {
+        "defaultDrawnCount": {"type": "integer", "description": "Features of points_filtered that the map holds"},
+        "filteredViewIdsSha256": {"type": "string", "description": "Id hash of the points_50k features that the map holds inside the bbox at the end"},
+        "unmatchedCount": {"type": "integer", "description": "Points_50k features that the map holds at the end, inside the bbox or not, and that the filter does not match"}
+      },
+      "assertions": [
+        {"actual": "defaultDrawnCount", "operator": "equals", "expected": {"key": "layers.points_filtered.count"}},
+        {"actual": "filteredViewIdsSha256", "operator": "equals", "expected": {"key": "queries.group3InView.idsSha256"}},
+        {"actual": "unmatchedCount", "operator": "equals", "expected": {"value": 0}}
+      ]
+    },
+    {
       "id": "W01",
       "title": "Edit receipts",
       "tier": "pr",

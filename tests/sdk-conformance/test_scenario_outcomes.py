@@ -173,6 +173,13 @@ class AlternativeOutcomeTests(unittest.TestCase):
         self.assertTrue(failures(
             scenario_by_id("U02"), ScenarioRun({}, {**partial, "largeDrawnCount": 0, "loadedRowCount": 0}, ANSWER_KEY)))
 
+    def test_a_mounted_map_keeps_its_filter(self):
+        kept = {"defaultDrawnCount": 600, "filteredViewIdsSha256": "view", "unmatchedCount": 0}
+        for filter_set in ("at-mount", "after-mount"):
+            self.assert_outcomes("U04", OutcomeExpectation({"filterSet": filter_set}, kept, [
+                ("defaultDrawnCount", 0), ("defaultDrawnCount", 1000), ("filteredViewIdsSha256", "every category"),
+                ("unmatchedCount", 1)]))
+
     def test_live_updates(self):
         complete = {"distinctChangeCount": 100, "unknownChangeCount": 0, "changesAfterReconnectCount": 10,
                     "gapNoticeCount": 0, "reconnectAttemptCount": 6, "reconnectDelays": [0, 0.5, 0.9, 0.8, 1.7, 1.6]}

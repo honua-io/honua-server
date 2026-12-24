@@ -24,7 +24,7 @@ SCENARIOS = load_json((SUITE_DIR / "scenarios.v1.json").read_text(encoding="utf-
 SCHEMA = load_json((SUITE_DIR / "scenarios.schema.json").read_text(encoding="utf-8"))
 EXPECTED_IDS = (
     [f"R{number:02}" for number in range(1, 21)]
-    + [f"U{number:02}" for number in range(1, 4)]
+    + [f"U{number:02}" for number in range(1, 5)]
     + [f"W{number:02}" for number in range(1, 11)])
 
 

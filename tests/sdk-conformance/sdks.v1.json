@@ -34,7 +34,7 @@
     },
     "js": {
       "repository": "honua-io/honua-sdk-js",
-      "requiredCases": {"pr": 187, "nightly": 195, "candidate": 195},
+      "requiredCases": {"pr": 189, "nightly": 197, "candidate": 197},
       "readPaths": {
         "geoservices-rest": ["collect", "table", "dashboard-source", "read", "live"],
         "ogc-features": ["collect", "table", "dashboard-source", "read", "live"],

@@ -6,7 +6,7 @@ Honua API.
 
 | File | Purpose |
 |---|---|
-| `scenarios.v1.json` | The scenarios: reads R01 to R20, UI U01 to U03, writes W01 to W10 |
+| `scenarios.v1.json` | The scenarios: reads R01 to R20, UI U01 to U04, writes W01 to W10 |
 | `scenarios.schema.json` | The shape of that file |
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
@@ -24,7 +24,14 @@ Honua API.
 | `live_environment.py` | Checks on a running environment, over HTTP |
 | `test_*.py` | Checks on the list and the seed |
 
-No scenario uses the WFS, GML and catalog clients that some SDKs ship, so a green run says nothing about them.
+A green run says nothing about these:
+
+- **The WFS, GML and catalog clients** that some SDKs ship. Each SDK ships a different set, and no transport of the suite is
+  common to them.
+- **The colours of a map.** How values fall into classes is a choice of the SDK, so SQL has no answer to compare with.
+- **An editor's second Save when the first sent nothing.** U03 already fails on the first.
+- **Replies of other servers that mark a capped page in their own way.** The suite runs against the Honua server. R18
+  covers the harder case, a reply without any mark.
 
 An SDK repository uses the suite through an action, as [below](#in-another-repository).
 
