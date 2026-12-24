@@ -51,8 +51,8 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         counts.Should().Equal(3, 3, 1);
         rows.Single().Should().Equal(page[1].Geometry!);
         var wkb = new WKBReader();
-        coordinates.Should().Equal(new[] { page[0], page[5], page[6] }
-            .Select(row => wkb.Read(row.Geometry!).Coordinate).Select(point => (point.X, point.Y)));
+        AssertProjectedLikePostGis(coordinates, [.. new[] { page[0], page[5], page[6] }
+            .Select(row => wkb.Read(row.Geometry!).Coordinate).Select(point => (point.X, point.Y))]);
         await AssertSessionRestoredAsync();
     }
 
@@ -89,12 +89,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         }
 
         counts.Should().Equal(3, 1);
-        coordinates.Should().HaveCount(expected.Count);
-        for (var i = 0; i < expected.Count; i++)
-        {
-            coordinates[i].X.Should().BeApproximately(expected[i].X, 0.000001);
-            coordinates[i].Y.Should().BeApproximately(expected[i].Y, 0.000001);
-        }
+        AssertProjectedLikePostGis(coordinates, expected);
         await AssertSessionRestoredAsync();
     }
 
@@ -351,5 +346,17 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var point = new WKBReader().Read(rows.Single()).Coordinate;
         point.X.Should().Be(1);
         point.Y.Should().Be(1);
+    }
+
+    // PROJ builds round the last bits of a projected coordinate differently.
+    private static void AssertProjectedLikePostGis(
+        IReadOnlyList<(double X, double Y)> actual, IReadOnlyList<(double X, double Y)> expected)
+    {
+        actual.Should().HaveCount(expected.Count);
+        for (var i = 0; i < expected.Count; i++)
+        {
+            actual[i].X.Should().BeApproximately(expected[i].X, 0.000001);
+            actual[i].Y.Should().BeApproximately(expected[i].Y, 0.000001);
+        }
     }
 }
