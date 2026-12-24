@@ -239,6 +239,7 @@ anonymous POST /ogc/features/collections/{collectionId}/density
 anonymous POST /ogc/features/collections/{collectionId}/items
 anonymous POST /ogc/features/collections/{collectionId}/items/batch
 anonymous POST /ogc/features/collections/{collectionId}/spatial-join
+anonymous POST /ogc/features/query
 anonymous POST /ogc/processes/processes/{processId}/execution
 anonymous POST /rest/admin/{folderName}/{serviceName}.{serviceType}
 anonymous POST /rest/admin/{serviceName}.{serviceType}

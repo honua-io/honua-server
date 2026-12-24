@@ -39,6 +39,7 @@ Honua implements the modern OGC API family — Features, Maps, Tiles, Coverages,
 | GET | `/ogc/features/collections/{collectionId}/queryables` | Filterable properties as JSON Schema. |
 | GET | `/ogc/features/collections/{collectionId}/items` | Feature query. |
 | GET | `/ogc/features/collections/{collectionId}/items/{featureId}` | Single feature. Accepts `f`, `crs` and `token`; any other query parameter returns `400`. To project properties, query `/items?ids={featureId}&properties=...`. |
+| POST | `/ogc/features/query` | Feature query with the filter in a JSON body; see [Queries in a request body](#queries-in-a-request-body). |
 | POST | `/ogc/features/collections/{collectionId}/items` | Create feature (GeoJSON). |
 | POST | `/ogc/features/collections/{collectionId}/items/batch` | Batch create (Honua extension). |
 | PUT, PATCH, DELETE | `/ogc/features/collections/{collectionId}/items/{featureId}` | Replace, merge-patch, delete. |
@@ -76,7 +77,55 @@ unadvertised until they are certified. Full operator tables:
 
 > Open `https://server.example.com/ogc/features/collections/roads/items?filter=S_INTERSECTS(geometry,POINT(-122.4%2037.8))&limit=10` in a browser.
 
+### Features without a geometry or a date
+
+`bbox` and `datetime` also select features that have no geometry or no date, as OGC API Features
+Part 1 requires. `numberMatched` counts them. A `filter` follows CQL2 instead: a feature without a value
+does not match a comparison with it. To leave such features out, use a spatial or temporal
+predicate in `filter`.
+
+If every feature has a geometry, declare the column `NOT NULL` before you publish the table. Honua
+then skips the search for features without one, which keeps `bbox` queries on large tables fastest.
+
+### Paging and CSV links
+
+The `next` link of GeoJSON, GML and CSV pages follows the primary key when the request names no
+`sortby`, also when that key is not among the requested `properties`. A CSV body has no place for
+links, so CSV responses carry `next`, `prev`, `self` and `alternate` in `Link` headers.
+
+### Heights
+
+Collections with Z values also list `http://www.opengis.net/def/crs/OGC/0/CRS84h`, longitude and
+latitude in WGS 84 with ellipsoidal height, among their supported CRSs.
+
+### Queries in a request body
+
+`POST /ogc/features/query` reads one collection as `/items` does, with the filter in the body, so a
+filter can be longer than a URL allows. It returns the same formats under the same access rules.
+
+```json
+{
+  "collections": ["roads"],
+  "filter": { "op": "=", "args": [{ "property": "surface" }, "gravel"] },
+  "properties": ["name", "surface"],
+  "sortby": ["-name"],
+  "limit": 100
+}
+```
+
+`filter` is a CQL2 JSON object or a CQL2 text string; `filter-lang` and `filter-crs` are optional.
+`f`, `crs`, `bbox`, `datetime`, `offset` and queryable parameters stay in the URL. To get the next
+page, send the same body to the `next` link. Unknown members and more than one collection return
+`400`.
+
+The request follows the query extension in the draft of OGC API Features Part 10. The draft can
+still change, so `/ogc/features/conformance` lists the operation under a Honua identifier and not
+under an OGC one.
+
 ### Aggregate figures
+
+OGC API Features defines no aggregate operation. Honua adds one as an extension.
+
 
 `POST /ogc/features/collections/{collectionId}/aggregate` answers several dashboard figures in one
 request. The query string takes the same `filter`, `filter-lang`, `filter-crs`, `bbox`, `bbox-crs`,

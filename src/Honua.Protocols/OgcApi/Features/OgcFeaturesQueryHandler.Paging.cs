@@ -111,30 +111,42 @@ internal sealed partial class OgcFeaturesQueryHandler
 
     private static ImmutableArray<Link> BuildItemsLinks(ItemsLinkTarget target, ItemsPagingState paging)
     {
-        const int maxPageLinks = 2;
-        const int queryablesLinks = 1;
-        var formats = OgcFeaturesUtilities.FeatureFormats;
-        var links = ImmutableArray.CreateBuilder<Link>(formats.Length + maxPageLinks + queryablesLinks);
-        new OgcFormatLinks(target.Request, target.Format.BasePath, target.Format.OutputFormat).AppendTo(links, formats, "Items");
-        AddItemsPagingLinks(links, target, paging);
-
         // Streams resolve the public URL when emitting their final links.
         var baseUrl = target.BaseUrl ?? BaseUrlResolver.GetBaseUrl(target.Request);
-        links.Add(Link.Create(
+        var queryables = Link.Create(
             href: $"{baseUrl}/ogc/features/collections/{Uri.EscapeDataString(target.CollectionId)}/queryables",
             rel: RelationTypes.Queryables,
             type: MediaTypes.SchemaJson,
-            title: "Queryables schema"));
+            title: "Queryables schema");
+        if (target.Request.HttpContext.Features.Get<AdHocQueryAddress>() is not { } address)
+        {
+            return [.. BuildPageLinks(target, target.Request.Query, paging), queryables];
+        }
+
+        // The body holds the filter, so each page and format is another POST of the same body.
+        var queryTarget = target with { Format = target.Format with { BasePath = baseUrl + FeaturesEndpoints.AdHocQueryPath } };
+        return [.. BuildPageLinks(queryTarget, address.Parameters, paging)
+            .Select(link => link with { Method = HttpMethods.Post }), queryables];
+    }
+
+    private static ImmutableArray<Link> BuildPageLinks(
+        ItemsLinkTarget target, IQueryCollection parameters, ItemsPagingState paging)
+    {
+        const int maxPageLinks = 2;
+        var formats = OgcFeaturesUtilities.FeatureFormats;
+        var links = ImmutableArray.CreateBuilder<Link>(formats.Length + maxPageLinks);
+        new OgcFormatLinks(target.Request, target.Format.BasePath, target.Format.OutputFormat) { Parameters = parameters }
+            .AppendTo(links, formats, "Items");
+        AddItemsPagingLinks(links, new OgcItemsPageLinks(parameters, target.Format.BasePath, target.Format.OutputFormat), paging);
 
         return links.DrainToImmutable();
     }
 
     private static void AddItemsPagingLinks(
         ImmutableArray<Link>.Builder links,
-        ItemsLinkTarget target,
+        OgcItemsPageLinks pages,
         ItemsPagingState paging)
     {
-        var pages = new OgcItemsPageLinks(target.Request.Query, target.Format.BasePath, target.Format.OutputFormat);
         if (!paging.AfterCursor.HasValue)
         {
             var nextOffset = (long)paging.Offset + paging.Limit;
