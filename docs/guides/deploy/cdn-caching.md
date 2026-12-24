@@ -31,7 +31,7 @@ A request counts as credentialed when it carries any of: the `Authorization`, `X
 
 | Change | What is invalidated | When |
 | --- | --- | --- |
-| A new release starts, or a release is rolled back | Everything | When the first task of that release starts |
+| A new release starts, or a release is rolled back | Everything | When the first task of that release starts; if the CDN refuses, when the next task starts. On ECS, again after the [deployment settles](#purge-after-an-ecs-deployment-settles) |
 | A layer or service is published, unpublished, enabled, disabled, secured or made public | Everything | Before the admin request returns |
 | A scene is published, replaced, unpublished, secured or made public | With cache tags, that scene's assets, its SceneServer and the GeoServices directory; without them, everything | Before the admin request returns |
 | A style or a read policy changes | Everything | Before the admin request returns |
@@ -196,7 +196,9 @@ When the ops event queue is enabled, the server consumes ECS
 replacement deployment settles. This removes responses that old tasks could
 have cached after the release-change purge.
 
-Only configured ECS deploy targets are eligible. Their `aws.ecs.cluster` (name
+The service the server itself runs in is eligible without configuration; the server
+reads its cluster and service name from the ECS task metadata. Configured ECS deploy
+targets are eligible too. Their `aws.ecs.cluster` (name
 or ARN) and canary or stable service must match the event, and so must
 `aws.region` when it is set. Parameters are read as the deploy backend reads
 them: values are trimmed, a blank value counts as unset, and the canary service
@@ -204,7 +206,7 @@ defaults to the target name.
 The supported backends are `honua-aws-ecs-alb` and `honua-gitops-aws-ecs`.
 The queue must receive ECS Deployment State Change events for these services,
 and the server's task role must allow describing them. Unrelated events do not
-cause a purge.
+cause a purge, and without a CDN no event does.
 
 Before purging, the consumer checks the live service: the event's deployment is
 primary, its rollout is complete, running tasks match the desired count, no tasks

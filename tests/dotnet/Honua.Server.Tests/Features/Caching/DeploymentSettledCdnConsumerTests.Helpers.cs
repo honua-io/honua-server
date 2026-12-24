@@ -73,7 +73,26 @@ public sealed partial class DeploymentSettledCdnConsumerTests
         var options = Substitute.For<IOptionsMonitor<ControlPlaneOptions>>();
         options.CurrentValue.Returns(new ControlPlaneOptions { DeployTargets = [target] });
         return new(database, ecs, new CdnInvalidationService(cdn, NullLogger<CdnInvalidationService>.Instance),
-            new ConfigurationDeployTargetRegistry(options));
+            new PurgeableEcsServices(new ConfigurationDeployTargetRegistry(options), ServingTask(null)));
+    }
+
+    private static DeploymentSettledCdnConsumer HostWithoutTargets(JobStoreDatabase database, IAwsEcsClient ecs,
+        ICdnInvalidator cdn, string? ownService)
+    {
+        var options = Substitute.For<IOptionsMonitor<ControlPlaneOptions>>();
+        options.CurrentValue.Returns(new ControlPlaneOptions());
+        return new(database, ecs, new CdnInvalidationService(cdn, NullLogger<CdnInvalidationService>.Instance),
+            new PurgeableEcsServices(new ConfigurationDeployTargetRegistry(options), ServingTask(ownService)));
+    }
+
+    private static IEcsServingTask ServingTask(string? serviceName)
+    {
+        var address = serviceName is null
+            ? null
+            : new EcsTaskAddress(Cluster, "arn:aws:ecs:us-west-2:123456789012:task/test/0f", serviceName);
+        var task = Substitute.For<IEcsServingTask>();
+        task.GetAddressAsync(default).ReturnsForAnyArgs(address);
+        return task;
     }
 
     private async Task InSchemaAsync(Func<JobStoreDatabase, Task> test)

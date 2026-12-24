@@ -172,6 +172,30 @@ public sealed partial class DeploymentSettledCdnConsumerTests(DatabaseFixtureAda
             await cdn.DidNotReceiveWithAnyArgs().InvalidateAsync(default!, default);
         });
 
+    [IntegrationTest]
+    public Task CompletionOfTheServersOwnService_PurgesWithoutAConfiguredTarget()
+        => InSchemaAsync(async database =>
+        {
+            var cdn = Cdn(CdnInvalidationOutcome.Submitted);
+            await HostWithoutTargets(database, Ecs(Settled()), cdn, "server").HandleAsync(Event(), default);
+            (await CountAsync(database)).Should().Be(1);
+            await cdn.Received(1).InvalidateAsync(Arg.Any<IReadOnlyCollection<string>>(), Arg.Any<CancellationToken>());
+        });
+
+    [IntegrationTest]
+    public Task CompletionOfAnotherServiceOrWithoutACdn_IsIgnoredWithoutAConfiguredTarget()
+        => InSchemaAsync(async database =>
+        {
+            var ecs = Ecs(Settled());
+            var cdn = Cdn(CdnInvalidationOutcome.Submitted);
+            await HostWithoutTargets(database, ecs, cdn, "other").HandleAsync(Event(), default);
+            await HostWithoutTargets(database, ecs, cdn, null).HandleAsync(Event(), default);
+            await HostWithoutTargets(database, ecs, new NoCdnInvalidator(), "server").HandleAsync(Event(), default);
+            (await CountAsync(database)).Should().Be(0);
+            await ecs.DidNotReceiveWithAnyArgs().DescribeServiceAsync(default!, default!, default, default);
+            await cdn.DidNotReceiveWithAnyArgs().InvalidateAsync(default!, default);
+        });
+
     private static async Task<bool> HandleOrRequeueAsync(DeploymentSettledCdnConsumer host)
     {
         try
