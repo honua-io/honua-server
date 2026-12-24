@@ -331,10 +331,11 @@ the spec prevents generated clients from emitting calls that cannot succeed.
 
 ## Service time info withdrawn from the published operations
 
-`PUT /api/v1/admin/services/{serviceName}/timeinfo` is not implemented and has only ever
-answered `501`. The API description no longer lists a `200` or `404` for it, and the
-operation `admin.services.timeinfo.set` and its MCP tool are no longer offered.
-Remove calls to them; there is no replacement.
+`PUT /api/v1/admin/services/{serviceName}/timeinfo` is not supported and answers `501`.
+The API description no longer lists a `200` or `404` for it, and the operation
+`admin.services.timeinfo.set` and its MCP tool are no longer offered. Set `timeInfo` on
+each layer with `PUT /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata`
+(operation `admin.services.layer-metadata.set`).
 
 ## Folder proposal authorization
 
