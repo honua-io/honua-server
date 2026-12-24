@@ -21,18 +21,18 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 public sealed partial class HonuaLayerSinkExecutorTests
 {
     [Theory]
-    [InlineData(42, 0, 42, 0)]
-    [InlineData(42, null, 7, 42)]
+    [InlineData(0, 42, 0)]
+    [InlineData(null, 7, 42)]
     [Trait("Tier", "Fast")]
     public async Task HonuaLayerSink_SubmitterMayNotLoadTheDatasetOfTheTable_IsDenied(
-        int storageNumber, int? layerIndex, int writableStorageNumber, int writableLayerIndex)
+        int? layerIndex, int writableStorageNumber, int writableLayerIndex)
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddService("svc-a", "svc-a", protocols: [ServiceProtocols.FeatureServer])
             .AddService("svc-b", "svc-b", protocols: [ServiceProtocols.FeatureServer])
             .AddResource("res-a", "parcels-a")
             .AddResource("res-b", "parcels-b")
-            .AddStorageBinding("bind-a", "res-a", "etl.parcels", storageLayerId: storageNumber)
+            .AddStorageBinding("bind-a", "res-a", "etl.parcels", storageLayerId: 42)
             .AddStorageBinding("bind-b", "res-b", "etl.roads", storageLayerId: writableStorageNumber)
             .AddPublication("pub-b", "svc-b", "res-b", layerIndex: writableLayerIndex, storageBindingId: "bind-b");
         if (layerIndex is { } index)
