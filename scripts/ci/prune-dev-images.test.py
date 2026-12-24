@@ -58,15 +58,30 @@ class PruneTests(unittest.TestCase):
                     {**version(3, 30, "dev-bbbbbbb"), "name": "sha256:other"}, version(4, 1, "dev-ccccccc")]
         self.assertEqual([v["id"] for v in MODULE.prunable(versions, NOW, pinned={"sha256:pinned"})], [3])
 
-    def test_failed_deletions_fail_the_run(self):
-        failed = subprocess.CompletedProcess([], 1, "", "HTTP 403")
-        listing = [version(1, 9, "dev-aaaaaaa"), version(2, 1, "dev-bbbbbbb")]
+    def run_main(self, *options, returncode=0):
+        """The exit status of one run over an expired, a pinned and a new image, and the versions it deleted."""
+        listing = [version(1, 9, "dev-aaaaaaa"), {**version(2, 9, "dev-ccccccc"), "name": "sha256:pinned"}, version(3, 1, "dev-bbbbbbb")]
+        deleted = []
+
+        def delete(path):
+            deleted.append(int(path.rsplit("/", 1)[1]))
+            return subprocess.CompletedProcess([], returncode, "", "HTTP 403")
+
         with mock.patch.object(MODULE.gh_api, "get_json", side_effect=[listing]), \
                 mock.patch.object(MODULE, "pinned_digests", return_value={"sha256:pinned"}), \
                 mock.patch.object(MODULE.dt, "datetime", wraps=dt.datetime) as clock, \
                 mock.patch("sys.stderr"), mock.patch("sys.stdout"):
             clock.now.return_value = NOW
-            self.assertEqual(MODULE.main(["--org", "o", "--package", "p"], delete=lambda path: failed), 1)
+            return MODULE.main(["--org", "o", "--package", "p", *options], delete=delete), deleted
+
+    def test_only_expired_images_that_nothing_pins_are_deleted(self):
+        self.assertEqual(self.run_main(), (0, [1]))
+
+    def test_a_dry_run_deletes_nothing(self):
+        self.assertEqual(self.run_main("--dry-run"), (0, []))
+
+    def test_failed_deletions_fail_the_run(self):
+        self.assertEqual(self.run_main(returncode=1), (1, [1]))
 
 
 class PinnedDigestTests(unittest.TestCase):
