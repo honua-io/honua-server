@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Services;
@@ -1262,6 +1263,37 @@ public class ImageServerCatalogQueryHandlerTests
             reader,
             fieldMaskSource,
             NullLogger<ImageServerCatalogQueryHandler>.Instance);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task QueryCatalogAsync_OrderByFieldsOverTheTermLimit_ReturnsBadRequestThatNamesTheLimit()
+    {
+        SetupLayerWithRasters([CreateRaster(1, "a"), CreateRaster(2, "b")]);
+        var values = EmptyValues();
+        values["orderByFields"] = string.Join(',', Enumerable.Repeat("Name", RequestedSort.MaxTerms + 1));
+
+        var context = CreateImageServerContext();
+        var result = await _handler.QueryCatalogAsync(context, 1, values, CancellationToken.None);
+
+        await AssertGeoServicesErrorAsync(context, result, StatusCodes.Status400BadRequest);
+        context.Response.Body.Position = 0;
+        using var reader = new StreamReader(context.Response.Body);
+        (await reader.ReadToEndAsync()).Should().Contain($"orderByFields accepts at most {RequestedSort.MaxTerms} sort terms");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task QueryCatalogAsync_OrderByFieldsAtTheTermLimit_SortsTheCatalog()
+    {
+        SetupLayerWithRasters([CreateRaster(1, "a"), CreateRaster(2, "b")]);
+        var values = EmptyValues();
+        values["orderByFields"] = string.Join(',', Enumerable.Repeat("Name DESC", RequestedSort.MaxTerms));
+
+        var result = await _handler.QueryCatalogAsync(CreateImageServerContext(), 1, values, CancellationToken.None);
+
+        var page = result.Should().BeOfType<JsonHttpResult<CatalogQueryResponse>>().Which.Value!;
+        page.Features.Select(feature => feature.Attributes["Name"]).Should().Equal("b", "a");
     }
 
     private void SetupLayerWithRasters(RasterInfo[] rasters, ICoordinateTransformService? filterTransform = null)
