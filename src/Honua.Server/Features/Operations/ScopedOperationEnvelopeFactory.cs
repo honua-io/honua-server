@@ -7,6 +7,7 @@ using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Services;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Features.Operations;
 
@@ -27,7 +28,10 @@ internal sealed class ScopedOperationEnvelopeFactory(
             useVolatileAudit
                 ? new VolatileOperationAuditLog()
                 : services.GetRequiredService<IAuditLog>(),
-            services.GetRequiredService<TimeProvider>());
+            services.GetRequiredService<TimeProvider>())
+        {
+            Logger = services.GetService<ILogger<OperationEnvelopeFactory>>() ?? NullLogger<OperationEnvelopeFactory>.Instance,
+        };
         return await factory.CreateAcceptedAsync(operationId, context, cancellationToken).ConfigureAwait(false);
     }
 
@@ -46,7 +50,10 @@ internal sealed class ScopedOperationEnvelopeFactory(
             useVolatileAudit
                 ? new VolatileOperationAuditLog()
                 : services.GetRequiredService<IAuditLog>(),
-            services.GetRequiredService<TimeProvider>());
+            services.GetRequiredService<TimeProvider>())
+        {
+            Logger = services.GetService<ILogger<OperationEnvelopeFactory>>() ?? NullLogger<OperationEnvelopeFactory>.Instance,
+        };
         return await factory.CompleteCacheHitAsync(
                 operationId,
                 context,
