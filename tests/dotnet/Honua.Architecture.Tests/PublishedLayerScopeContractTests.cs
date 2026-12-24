@@ -48,6 +48,8 @@ public sealed class PublishedLayerScopeContractTests
         typeof(IFeatureCacheManager),
         typeof(IGeoServicesStyleConverter),
         typeof(ILayerStyleCatalog),
+        typeof(IRegisteredLayerStyleLookup),
+        typeof(IRegisteredStylePolicyLookup),
         typeof(ISharedStyleConsumerIndex),
         typeof(IStyleCatalog),
     ];
@@ -56,6 +58,8 @@ public sealed class PublishedLayerScopeContractTests
     [
         $"{nameof(IChangeTracker)}.{nameof(IChangeTracker.GetLayerGenerationAsync)}",
         $"{nameof(IChangeTracker)}.{nameof(IChangeTracker.HasLayerChangedSinceAsync)}",
+        $"{nameof(ICountedFeatureStreamReader)}.{nameof(ICountedFeatureStreamReader.CanResolveEmptyPageFromCount)}",
+        $"{nameof(ICountedFeatureStreamReader)}.{nameof(ICountedFeatureStreamReader.ReturnsExactEmptyPageTotal)}",
         $"{nameof(IQueryProcessor)}.{nameof(IQueryProcessor.BuildCacheKey)}",
         $"{nameof(IQueryProcessor)}.{nameof(IQueryProcessor.OptimizeQuery)}",
         $"{nameof(IQueryProcessor)}.{nameof(IQueryProcessor.ShouldUseStreaming)}",
