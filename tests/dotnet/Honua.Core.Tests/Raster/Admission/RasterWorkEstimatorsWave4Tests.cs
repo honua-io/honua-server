@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
+using Honua.Core.Features.Raster.Domain;
 using Honua.TestKit.Attributes;
 using Xunit;
 
