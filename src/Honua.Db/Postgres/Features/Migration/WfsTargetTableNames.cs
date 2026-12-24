@@ -33,8 +33,10 @@ internal static class WfsTargetTableNames
 
     private static string BuildQualifiedName(string featureTypeName)
     {
-        var readable = OgcWfsImportService.BuildTableName(featureTypeName.Replace(':', '_'));
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(featureTypeName)))[..HashLength];
-        return $"{readable[..Math.Min(readable.Length, MaxIdentifierLength - HashLength - 1)]}_{hash}";
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(featureTypeName)));
+        return Qualify(OgcWfsImportService.BuildTableName(featureTypeName.Replace(':', '_')), hash);
     }
+
+    public static string Qualify(string tableName, string hash)
+        => $"{tableName[..Math.Min(tableName.Length, MaxIdentifierLength - HashLength - 1)]}_{hash[..HashLength]}";
 }

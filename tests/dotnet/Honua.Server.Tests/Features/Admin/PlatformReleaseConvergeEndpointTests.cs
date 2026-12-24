@@ -247,19 +247,22 @@ public sealed class PlatformReleaseConvergeEndpointTests : IAsyncLifetime
             "the converge:{version}:{targetId} idempotency key must fold a double-converge onto one operation");
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(WorkflowOperationStatus.Failed)]
+    [InlineData(WorkflowOperationStatus.RolledBack)]
+    [InlineData(WorkflowOperationStatus.ManualInterventionRequired)]
     [Endpoint("POST /api/v1/admin/platform-release/converge")]
-    public async Task Converge_AfterFailedDeploy_CreatesNewOperationAndFoldsRetriesWhileActive()
+    public async Task Converge_AfterUnsuccessfulDeploy_CreatesNewOperationAndFoldsRetriesWhileActive(WorkflowOperationStatus outcome)
     {
         _ladder.Tier = GuardrailTier.DirectExecute;
         SeedSucceededDeploy("srv-divergent", "ghcr.io/honua/server:2026.06.0");
 
         var firstOperationId = await ConvergeAndReadTargetOperationId("srv-divergent");
         firstOperationId.Should().NotBeNullOrWhiteSpace();
-        var failed = await _workflowStore.GetAsync(firstOperationId!);
-        _workflowStore.Seed(failed! with
+        var unsuccessful = await _workflowStore.GetAsync(firstOperationId!);
+        _workflowStore.Seed(unsuccessful! with
         {
-            Status = WorkflowOperationStatus.Failed,
+            Status = outcome,
             UpdatedAt = DateTimeOffset.UtcNow
         });
 

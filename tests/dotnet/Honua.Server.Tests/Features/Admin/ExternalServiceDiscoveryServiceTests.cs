@@ -105,6 +105,35 @@ public sealed class ExternalServiceDiscoveryServiceTests
     }
 
     [UnitTest]
+    public async Task DiscoverAsync_CollectionWithThreeDimensionalBbox_ReturnsItsHorizontalExtent()
+    {
+        var responses = OgcApiFeaturesResponses()
+            .ToDictionary(
+                static pair => pair.Key,
+                static pair => pair.Value.Replace("[-158.3, 21.2, -157.6, 21.8]", "[-158.3, 21.2, -10, -157.6, 21.8, 1200]", StringComparison.Ordinal));
+        using var factory = new StubHttpClientFactory(responses);
+        var service = new ExternalServiceDiscoveryService(
+            factory,
+            new AllowingNetworkGuard(),
+            NullLogger<ExternalServiceDiscoveryService>.Instance);
+
+        var response = await service.DiscoverAsync(new ExternalServiceDiscoveryRequest
+        {
+            Url = "https://ogc.example.test/api",
+            TimeoutSeconds = 5
+        });
+
+        response.Candidates.Should().ContainSingle().Which.Extent.Should().BeEquivalentTo(new ExternalServiceExtent
+        {
+            XMin = -158.3,
+            YMin = 21.2,
+            XMax = -157.6,
+            YMax = 21.8,
+            Srid = 4326
+        });
+    }
+
+    [UnitTest]
     public async Task DiscoverAsync_WithWfsGetCapabilitiesFixture_ReturnsFeatureTypeCandidates()
     {
         using var factory = new StubHttpClientFactory(WfsGetCapabilitiesResponses());

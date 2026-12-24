@@ -10,7 +10,7 @@ internal static class OgcApiFeaturesSourceScope
 {
     private const string SourcePrefix = "s=";
 
-    internal static string ComputeSourceKey(Uri serviceUri, string collectionId)
+    internal static string ComputeSourceKey(Uri serviceUri, string collectionId, string identifyingQuery = "")
     {
         ArgumentNullException.ThrowIfNull(serviceUri);
         var builder = new UriBuilder(serviceUri)
@@ -19,7 +19,7 @@ internal static class OgcApiFeaturesSourceScope
             Host = serviceUri.Host.ToLowerInvariant(),
             UserName = string.Empty,
             Password = string.Empty,
-            Query = string.Empty,
+            Query = identifyingQuery,
             Fragment = string.Empty,
             Path = serviceUri.AbsolutePath.TrimEnd('/')
         };

@@ -2,9 +2,11 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Data;
+using System.Data.Common;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
+using Microsoft.Extensions.Logging;
 
 namespace Honua.Routing.Features.Routing.Providers;
 
@@ -15,9 +17,13 @@ internal sealed class PostgresNetworkDatasetStore : INetworkDatasetStore
         "description, created_at, updated_at, created_by, updated_by";
 
     private readonly IDatabaseSessionFactory _sessionFactory;
+    private readonly ILogger<PostgresNetworkDatasetStore> _logger;
 
-    public PostgresNetworkDatasetStore(IDatabaseSessionFactory sessionFactory)
-        => _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
+    public PostgresNetworkDatasetStore(IDatabaseSessionFactory sessionFactory, ILogger<PostgresNetworkDatasetStore> logger)
+    {
+        _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
 
     public async Task<IReadOnlyList<NetworkDatasetRecord>> ListAsync(
         bool includeDisabled = false,
@@ -68,6 +74,13 @@ internal sealed class PostgresNetworkDatasetStore : INetworkDatasetStore
     {
         ArgumentNullException.ThrowIfNull(dataset);
 
+        var saved = await InsertAsync(dataset, cancellationToken).ConfigureAwait(false);
+        await EnsureGeographyIndexesAsync(saved).ConfigureAwait(false);
+        return saved;
+    }
+
+    private async Task<NetworkDatasetRecord> InsertAsync(NetworkDatasetRecord dataset, CancellationToken cancellationToken)
+    {
         const string sql = """
             INSERT INTO honua.network_datasets
                 (id, name, edge_table, vertex_table, srid, status, description, created_by, updated_by)
@@ -135,6 +148,17 @@ internal sealed class PostgresNetworkDatasetStore : INetworkDatasetStore
     {
         ArgumentNullException.ThrowIfNull(dataset);
 
+        if (!await TryUpdateAsync(dataset, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        await EnsureGeographyIndexesAsync(dataset).ConfigureAwait(false);
+        return await GetAsync(dataset.Id, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryUpdateAsync(NetworkDatasetRecord dataset, CancellationToken cancellationToken)
+    {
         const string sql = """
             UPDATE honua.network_datasets
             SET name = @name,
@@ -165,12 +189,27 @@ internal sealed class PostgresNetworkDatasetStore : INetworkDatasetStore
                 cancellationToken)
             .ConfigureAwait(false);
 
-        if (affected == 0)
-        {
-            return null;
-        }
+        return affected > 0;
+    }
 
-        return await GetAsync(dataset.Id, cancellationToken).ConfigureAwait(false);
+    // The dataset is saved by now and works without the indexes, so neither a failure nor a departed caller fails the request.
+    private async Task EnsureGeographyIndexesAsync(NetworkDatasetRecord dataset)
+    {
+        foreach (var table in new[] { dataset.EdgeTable, dataset.VertexTable })
+        {
+            try
+            {
+                await using var session = await _sessionFactory.OpenAsync().ConfigureAwait(false);
+                await session.ExecuteAsync(
+                        "SELECT honua.ensure_network_geography_index(@network_table);",
+                        new Dictionary<string, object?> { ["network_table"] = table })
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is DbException or InvalidOperationException)
+            {
+                _logger.NetworkGeographyIndexNotCreated(table, dataset.Id, exception);
+            }
+        }
     }
 
     public async Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)

@@ -20,7 +20,7 @@ sys.path.insert(0, str(SUITE_DIR))
 from cases import (  # noqa: E402
     READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
 from check_results import (  # noqa: E402
-    Exam, InvalidInput, coverage_problem, gap_list_problems, read, repository_suite, stale_part)
+    Exam, InvalidInput, coverage_problem, gap_list_problems, problem_with, read, repository_suite, stale_part)
 from json_schema import load_json, schema_errors  # noqa: E402
 
 TODAY = date(2030, 3, 15)
@@ -262,6 +262,26 @@ class ObservationGapTests(unittest.TestCase):
         self.assertEqual(self.check([{"deleted": 0}] * 2, deleted), [])
         self.assertEqual(len(self.check([{"deleted": 0, "rowCount": 6}, {"deleted": 0}], deleted)), 1)
 
+    def test_a_gap_for_unanswered_observations_excuses_an_error_and_no_wrong_value(self):
+        unanswered = gap(observations=["deleted"], onlyUnanswered=True)
+        without_deleted = {"rowCount": 7, "moved": 2}
+        self.assertEqual(self.check([{}] * 2, unanswered, observations=without_deleted), [])
+        for wrong in (0, None, "1"):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(len(self.check([{"deleted": wrong}] * 2, unanswered)), 2)
+        for unexplained in ({"status": "passed"}, {"message": ""}, {"message": " "}):
+            with self.subTest(**unexplained):
+                self.assertEqual(len(self.check([{}] * 2, unanswered, observations=without_deleted, **unexplained)), 2)
+        for others in ({"moved": 0}, {"Deleted": 0}):
+            with self.subTest(others):
+                self.assertEqual(len(self.check([{}] * 2, unanswered, observations={**without_deleted, **others})), 2)
+        self.assertEqual(len(self.check([{}] * 2, unanswered, observations={"rowCount": 7})), 2)
+
+    def test_a_gap_for_unanswered_observations_names_them(self):
+        problems = self.check([{"deleted": 0}] * 2, gap(onlyUnanswered=True))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("counts only for unanswered observations and names none", problems[0])
+
     def test_a_gap_for_observations_never_excuses_a_run_that_did_not_happen(self):
         everything = gap(observations=list(self.RIGHT))
         self.assertEqual(self.check([{}] * 2, everything, status="skipped"), self.check([{}] * 2, status="skipped"))
@@ -331,6 +351,25 @@ class RepositoryFilesTests(unittest.TestCase):
             with self.subTest(gap=listed):
                 all_pass = [(case, None) for case in cases_for(self.suite, listed["sdk"])]
                 self.assertEqual(stale_part(listed, all_pass), "everything it covers")
+
+    def test_a_dashboard_may_say_that_it_has_no_sum_but_not_show_a_wrong_one(self):
+        count, amount_sum = 50250, 900
+        answer_key = {"layers": {"points_50k": {"count": count, "amountSum": amount_sum}}}
+        without_sum = {"shownCount": count, "saysPartial": True, "rowCount": 2000, "distinctIdCount": 2000, "strayIdCount": 0}
+        for case in cases_for(self.suite, "js"):
+            gaps = [listed for listed in self.suite.gaps if listed["sdk"] == "js" and case.is_covered_by(listed)]
+            if case.scenario["id"] != "R01" or not gaps:
+                continue
+            with self.subTest(transport=case.transport):
+                def is_excused(status, observations):
+                    result = {"status": status, "message": "sum: not available", "observations": observations}
+                    return problem_with(case, result, answer_key).is_excused_by(gaps)
+
+                self.assertTrue(is_excused("failed", without_sum))
+                for wrong in (amount_sum - 1, 0, None):
+                    self.assertFalse(is_excused("failed", {**without_sum, "shownAmountSum": wrong}))
+                self.assertFalse(is_excused("passed", without_sum))
+                self.assertFalse(is_excused("failed", {**without_sum, "shownCount": 2000}))
 
     def test_every_supported_value_occurs_in_the_scenario_list(self):
         values = {value for scenario in self.scenarios["scenarios"] for name in READ_PATH_PARAMETERS

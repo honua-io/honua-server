@@ -25,6 +25,22 @@ def workflow(name):
     return yaml.load((WORKFLOWS / name).read_text(), Loader=UniqueKeyLoader)
 
 
+# Stands in for dotnet test: every method of the filtered classes in the given project passes.
+PASSING_DOTNET = """#!/usr/bin/env python3
+import re, sys
+from pathlib import Path
+option = lambda name: sys.argv[sys.argv.index(name) + 1]
+classes = re.findall(r'FullyQualifiedName~(\\w+)', option('--filter'))
+sources = [text for path in Path(sys.argv[2]).parent.rglob('*.cs') for text in [path.read_text()]
+           if any(re.search(rf'class {name}\\b', text) for name in classes)]
+tests = [name for text in sources for name in re.findall(r'public async Task (\\w+)\\(', text)]
+results = ''.join(f'<UnitTestResult testName="{name}" outcome="Passed" />\\n' for name in tests)
+counters = f'<Counters total="{len(tests)}" executed="{len(tests)}" passed="{len(tests)}" failed="0" notExecuted="0" />'
+trx = option('--logger').split('LogFileName=')[1]
+Path(option('--results-directory'), trx).write_text(f'<TestRun>\\n{results}{counters}\\n</TestRun>')
+"""
+
+
 def wfs20_step(name):
     steps = workflow("cite-wfs20-conformance.yml")["jobs"]["wfs20-cite-conformance"]["steps"]
     return next(step for step in steps if step.get("name") == name)
@@ -310,6 +326,28 @@ class OgcReleaseCandidateTests(unittest.TestCase):
             "spatial-class-missing": ({"SPATIAL_PASSED": "false"}, 1),
             "missing-class-env": ({"SPATIAL_PASSED": ""}, 1),
         }
+
+    def test_a_maps_run_without_a_server_image_covers_every_required_class(self):
+        steps = {step.get("name"): step for step in workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("scripts", "tests"):
+                (root / name).symlink_to(ROOT / name)
+            dotnet = root / "bin/dotnet"
+            dotnet.parent.mkdir()
+            dotnet.write_text(PASSING_DOTNET)
+            dotnet.chmod(0o755)
+            output = root / "github-output"
+            environment = {"PATH": f"{dotnet.parent}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)}
+            for name in ("Run OGC API - Maps conformance tests", "Parse results"):
+                subprocess.run(["bash", "-e", "-c", steps[name]["run"]], cwd=root, env=environment, capture_output=True, check=True)
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            gate = steps["Fail on conformance issues"]
+            results = {key: values.get(source.split(".")[-1].removesuffix(" }}"), "") for key, source in gate["env"].items()
+                       if source.startswith("${{ steps.")}
+            verdict = subprocess.run(["bash", "-c", gate["run"]], cwd=root, env={**environment, **results},
+                                     capture_output=True, text=True)
+            self.assertEqual(0, verdict.returncode, verdict.stdout + verdict.stderr)
 
     def test_maps_candidate_image_gate_fails_closed(self):
         steps = workflow("ogc-maps-conformance.yml")["jobs"]["ogc-maps-conformance"]["steps"]

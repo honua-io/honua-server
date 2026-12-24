@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Capabilities;
 using Honua.Infrastructure.Hosting;
 using Honua.Infrastructure.Middleware;
 using Scalar.AspNetCore;
@@ -58,6 +59,12 @@ internal static class ServerSurfacePlaneApiDocs
                 .AddDocument("records", "OGC API Records", "/ogc/records/openapi.json");
         }
 
+        if (ProtocolProfile.IsModuleEnabled(configuration, "ogc-api")
+            && CapabilityFlagOptions.IsExperimentalEnabled(configuration, "serve.ogc-api-edr"))
+        {
+            options.AddDocument("edr", "OGC API EDR (Preview)", "/edr/openapi.json");
+        }
+
         if (ProtocolProfile.IsModuleEnabled(configuration, "stac"))
         {
             options.AddDocument("stac", "STAC API", "/stac/openapi.json");
@@ -83,7 +90,7 @@ internal static class ServerSurfacePlaneApiDocs
 
         ## Explore in this reference (OpenAPI)
         Use the document switcher (top-left) to open any of these:
-        - **OGC API — Features**, **Tiles**, **Maps**, **Coverages**, **Styles**, **Processes**, **Records**
+        - **OGC API — Features**, **Tiles**, **Maps**, **Coverages**, **Styles**, **Processes**, **Records**, and **EDR** where that Preview surface is enabled
         - **STAC API**
         - **Admin API**
 

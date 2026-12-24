@@ -171,7 +171,7 @@ internal sealed class ImageServerWmtsHandler(
                     StatusCodes.Status400BadRequest);
             }
 
-            return await CreateCapabilitiesAsync(context, layerId, advertisedLayerIdentifier, cancellationToken).ConfigureAwait(false);
+            return await CreateCapabilitiesAsync(context, new(layerId, publicationId), advertisedLayerIdentifier, cancellationToken).ConfigureAwait(false);
         }
 
         if (string.Equals(request, "GetTile", StringComparison.OrdinalIgnoreCase))
@@ -219,7 +219,7 @@ internal sealed class ImageServerWmtsHandler(
             string.Equals(capabilitiesVersion, Version, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(segments[1], "WMTSCapabilities.xml", StringComparison.OrdinalIgnoreCase))
         {
-            return await CreateCapabilitiesAsync(context, layerId, advertisedLayerIdentifier, cancellationToken).ConfigureAwait(false);
+            return await CreateCapabilitiesAsync(context, new(layerId, publicationId), advertisedLayerIdentifier, cancellationToken).ConfigureAwait(false);
         }
 
         if (segments.Length != 6 ||
@@ -871,21 +871,32 @@ internal sealed class ImageServerWmtsHandler(
 
     private async Task<IResult> CreateCapabilitiesAsync(
         HttpContext context,
-        int layerId,
+        WmtsLayerReference layer,
         string layerIdentifier,
         CancellationToken cancellationToken)
     {
-        // Advertise a TIME dimension when the layer's rasters carry acquisition dates;
+        // Advertise a TIME dimension when the layer's rasters carry acquisition dates this caller may see;
         // GetTile/GetFeatureInfo already honour a TIME parameter via the shared tile pipeline.
         long?[]? timeExtent = null;
-        var rasters = await rasterStore.ListRastersAsync(layerId, cancellationToken).ConfigureAwait(false);
-        if (rasters.Any(static r => r.AcquisitionDate.HasValue))
+        var rasters = await rasterStore.ListRastersAsync(layer.LayerId, cancellationToken).ConfigureAwait(false);
+        if (rasters.Any(static r => r.AcquisitionDate.HasValue)
+            && !await IsAcquisitionDateMaskedAsync(context, layer, cancellationToken).ConfigureAwait(false))
         {
             timeExtent = ImageServerMosaicHelpers.CreateTimeExtent(rasters);
         }
 
         var xml = BuildCapabilitiesXml(context, layerIdentifier, timeExtent, ResolveEnabledGrids());
         return Results.Content(xml, ContentType, Encoding.UTF8, StatusCodes.Status200OK);
+    }
+
+    private async Task<bool> IsAcquisitionDateMaskedAsync(
+        HttpContext context, WmtsLayerReference layer, CancellationToken cancellationToken)
+    {
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var resolved = ImageServerWmtsFeatureInfoSupport.FindLayer(snapshot, layer, context);
+        var maskedFields = await ImageServerCatalogSecurity.TryResolveMasksAsync(context, resolved?.Resource, cancellationToken)
+            .ConfigureAwait(false);
+        return ImageServerCatalogSecurity.IsMasked(maskedFields, "AcquisitionDate");
     }
 
     internal static string BuildCapabilitiesXml(

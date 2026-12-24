@@ -180,9 +180,10 @@ internal sealed class GetStyleTool : IMcpTool
             return null;
         }
 
-        return target.Resource is not null
+        var visible = target.Resource is not null
             ? await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, target.Resource, sheet).ConfigureAwait(false)
             : await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, target.StyleId, sheet).ConfigureAwait(false);
+        return visible.Content;
     }
 
     private static McpGetStyleOutput BuildStyleOutput(OgcStyleMetadata style, OgcStyleEncoding selected, string? selectedBody)

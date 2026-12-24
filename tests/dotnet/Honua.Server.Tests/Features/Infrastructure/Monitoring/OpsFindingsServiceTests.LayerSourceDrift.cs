@@ -48,7 +48,7 @@ public sealed partial class OpsFindingsServiceTests
     {
         var probe = Substitute.For<ILayerSourceDriftProbe>();
         probe.ScanAsync(Arg.Any<CancellationToken>())
-            .Returns(new LayerSourceDriftScanResult([]) { Truncated = true });
+            .Returns(new LayerSourceDriftScanResult([]) { Truncated = true, UncheckedLayerIds = [42] });
 
         var evaluation = await CreateDriftService(probe).EvaluateWithEvidenceAsync();
 
@@ -57,6 +57,9 @@ public sealed partial class OpsFindingsServiceTests
             item => item.SourceId == OpsFindingsService.LayerSourceDriftSourceId);
         Assert.Equal(EvidencePostureVocabulary.Completeness.Partial, source.Completeness);
         Assert.Contains(EvidencePostureVocabulary.ReasonCodes.Truncated, source.ReasonCodes);
+        Assert.Equal(
+            [OpsFindingId.Create(OpsFindingsService.RuleLayerSourceDrift, new OpsFindingSubject { WorkloadId = "layer:42" })],
+            evaluation.UncheckedFindingIds);
     }
 
     [UnitTest]

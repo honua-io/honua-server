@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
 using FluentAssertions;
+using Honua.Core.Features.Migration.Domain;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.Import;
@@ -103,5 +105,59 @@ public sealed partial class OgcApiFeaturesImportServiceTests
         first.Success.Should().BeTrue();
         second.Success.Should().BeTrue();
         sink.WrittenFeatures.Should().HaveCount(2);
+    }
+
+    [UnitTest]
+    public async Task ImportCollectionAsync_FirstRunFailsBeforeAnyRow_LeavesTheTableFreeForTheCorrectedAddress()
+    {
+        using var httpClient = new HttpClient(new StubItemsHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/ogcapi/collections/roads/items" => FeaturePage(["road.1"]),
+            _ => new Honua.TestKit.CallerOwnedHttpResponseMessage(HttpStatusCode.NotFound)
+        }));
+        var sink = new RecordingSink();
+        var service = CreateService(httpClient, sink);
+
+        var mistyped = await service.ImportCollectionAsync(NewRequest() with { ServiceUrl = "https://demo.example/ogcapi/wrong/" });
+        var corrected = await service.ImportCollectionAsync(NewRequest());
+
+        mistyped.ErrorCode.Should().Be(OgcApiFeaturesImportErrorCodes.SourceUnreachable);
+        corrected.Success.Should().BeTrue(corrected.ErrorMessage);
+        sink.WrittenFeatures.Should().ContainSingle();
+    }
+
+    [UnitTest]
+    public async Task ImportCollectionAsync_CollectionMovedToANewAddress_ContinuesTheTableOnlyWhenAccepted()
+    {
+        using var httpClient = new HttpClient(new StubItemsHandler(_ => FeaturePage(["road.1"])));
+        var sink = new RecordingSink();
+        var service = CreateService(httpClient, sink);
+        var moved = NewRequest() with { ServiceUrl = "https://demo.example/ogcapi/v2/" };
+        (await service.ImportCollectionAsync(NewRequest())).Success.Should().BeTrue();
+
+        var refused = await service.ImportCollectionAsync(moved);
+        var accepted = await service.ImportCollectionAsync(moved with { AcceptMovedSource = true });
+        var afterwards = await service.ImportCollectionAsync(moved);
+
+        refused.ErrorCode.Should().Be(OgcApiFeaturesImportErrorCodes.TargetSourceConflict);
+        refused.ErrorMessage.Should().Contain("acceptMovedSource");
+        accepted.Success.Should().BeTrue(accepted.ErrorMessage);
+        accepted.Warnings.Should().Contain(warning => warning.Contains("another address", StringComparison.Ordinal));
+        afterwards.Success.Should().BeTrue(afterwards.ErrorMessage);
+    }
+
+    [UnitTest]
+    public async Task ImportCollectionAsync_TableHoldsAnotherCollection_DoesNotAdviseAcceptingAMove()
+    {
+        using var httpClient = new HttpClient(new StubItemsHandler(_ => FeaturePage(["road.1"])));
+        var sink = new RecordingSink
+        {
+            RecordFailure = OgcApiFeaturesTargetSourceConflictException.ForAnotherCollection("test_schema", "roads"),
+        };
+
+        var result = await CreateService(httpClient, sink).ImportCollectionAsync(NewRequest() with { AcceptMovedSource = true });
+
+        result.ErrorCode.Should().Be(OgcApiFeaturesImportErrorCodes.TargetSourceConflict);
+        result.ErrorMessage.Should().Contain("different collection").And.NotContain("acceptMovedSource");
     }
 }

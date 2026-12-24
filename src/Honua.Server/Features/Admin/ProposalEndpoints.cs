@@ -32,7 +32,7 @@ using CanonicalOperationExecutor = Honua.Core.Features.Operations.Abstractions.I
 
 namespace Honua.Server.Features.Admin;
 
-internal static partial class ProposalEndpoints
+internal static class ProposalEndpoints
 {
     public static void MapProposalEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -146,14 +146,10 @@ internal static partial class ProposalEndpoints
 
         var names = ProposalActorNames.For(context);
         var summaries = new List<ProposalSummaryResponse>();
-        foreach (var listed in filtered)
+        var approvable = await ListedProposalSettlement
+            .KeepApprovableAsync(filtered, context.RequestServices, context.RequestAborted).ConfigureAwait(false);
+        foreach (var proposal in approvable)
         {
-            var proposal = await SettleListedAsync(listed, context).ConfigureAwait(false);
-            if (proposal.Status != listed.Status)
-            {
-                continue;
-            }
-
             summaries.Add(await names.NameAsync(ToSummary(proposal), proposal).ConfigureAwait(false));
         }
 
@@ -520,26 +516,6 @@ internal static partial class ProposalEndpoints
         CreatedAt = proposal.CreatedAt,
         UpdatedAt = proposal.UpdatedAt,
     };
-
-    // One proposal whose target cannot be read must not take the whole approval queue down with it.
-    private static async Task<OperationProposal> SettleListedAsync(OperationProposal proposal, HttpContext context)
-    {
-        try
-        {
-            return await SettleAsync(proposal, context).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            LogSettlementFailed(
-                context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ProposalEndpoints)),
-                proposal.ProposalId,
-                ex);
-            return proposal;
-        }
-    }
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not check whether proposal {ProposalId} is still approvable")]
-    private static partial void LogSettlementFailed(ILogger logger, string proposalId, Exception exception);
 
     private static Task<OperationProposal> SettleAsync(OperationProposal proposal, HttpContext context)
         => context.RequestServices.GetService<IOperationProposalSettlement>() is { } settlement

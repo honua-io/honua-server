@@ -275,11 +275,9 @@ internal static partial class SceneDatasetEndpoints
         try
         {
             var saved = await service.UpdateAsync(updated, cancellationToken).ConfigureAwait(false);
-            await InvalidateSceneCacheAsync(context, saved.Id, cancellationToken).ConfigureAwait(false);
-            if (!string.Equals(existing.Id, saved.Id, StringComparison.OrdinalIgnoreCase))
-            {
-                await InvalidateSceneCacheAsync(context, existing.Id, cancellationToken).ConfigureAwait(false);
-            }
+            var affectedSceneIds = new[] { saved.Id, existing.Id }.Distinct(StringComparer.OrdinalIgnoreCase);
+            await Task.WhenAll(affectedSceneIds.Select(sceneId => InvalidateSceneCacheAsync(context, sceneId, cancellationToken)))
+                .ConfigureAwait(false);
             SceneDatasetEndpointsLog.SceneUpdated(logger, saved.Id, saved.DatasetId, saved.Revision);
             return Results.Json(ToDetail(saved), SceneDatasetJsonContext.Default.SceneDatasetDetail);
         }

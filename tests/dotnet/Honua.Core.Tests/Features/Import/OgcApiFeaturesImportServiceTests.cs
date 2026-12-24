@@ -528,6 +528,8 @@ public sealed partial class OgcApiFeaturesImportServiceTests
 
         public Dictionary<string, string> ScopeSignatures { get; } = new(StringComparer.Ordinal);
 
+        public Exception? RecordFailure { get; init; }
+
         public Task EnsureTargetAsync(OgcApiFeaturesSinkTarget target, CancellationToken cancellationToken)
         {
             EnsureTargetCalls++;
@@ -558,7 +560,7 @@ public sealed partial class OgcApiFeaturesImportServiceTests
         {
             var key = $"{target.Schema}.{target.Table}";
             ScopeSignatures[key] = scopeSignature;
-            return Task.CompletedTask;
+            return RecordFailure is null ? Task.CompletedTask : Task.FromException(RecordFailure);
         }
     }
 

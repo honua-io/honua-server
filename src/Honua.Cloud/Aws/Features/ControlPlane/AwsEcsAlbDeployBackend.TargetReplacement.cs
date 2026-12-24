@@ -63,18 +63,18 @@ internal sealed partial class AwsEcsAlbDeployBackend
         return observation with { UpdatedDeployParameters = parameters };
     }
 
-    private static bool IsStartingFromZeroTasks(DeployOperationSpec spec, AwsEcsServiceState canaryServiceState)
-        => !ReleaseImageDigest.IsImmutable(spec.DesiredRevision) &&
-           DistinctStableService(spec) is not null &&
-           canaryServiceState.RunningCount == 0 &&
-           canaryServiceState.PendingCount == 0 &&
-           canaryServiceState.DesiredCount > 0;
+    private static bool IsStartingWithoutServingTasks(DeployOperationSpec spec, AwsEcsServiceState canaryServiceState)
+        => CanStartWithTrafficOnStable(spec) &&
+           (canaryServiceState.RunningCount == 0 || canaryServiceState.DesiredCount <= 0);
+
+    private static bool CanStartWithTrafficOnStable(DeployOperationSpec spec)
+        => !ReleaseImageDigest.IsImmutable(spec.DesiredRevision) && DistinctStableService(spec) is not null;
 
     private static bool HasNonZeroCanaryWeight(AwsAlbListenerRuleState originalRuleState, AwsEcsAlbDeployTarget target)
         => !SummarizeAlbWeights(originalRuleState, target).MatchesExpectedShare(0);
 
-    private static string FormatZeroTaskSubmissionMessage(AwsEcsAlbDeployTarget target, DeployOperationSpec spec)
-        => $"ECS canary service '{target.CanaryService}' is starting from zero tasks for task definition '{spec.DesiredRevision}' with traffic held on stable.";
+    private static string FormatHeldSubmissionMessage(AwsEcsAlbDeployTarget target, DeployOperationSpec spec)
+        => $"ECS canary service '{target.CanaryService}' has no serving tasks yet for task definition '{spec.DesiredRevision}' with traffic held on stable.";
 
     private static string FormatRoutedSubmissionMessage(
         AwsEcsAlbDeployTarget target, DeployOperationSpec spec, int? canaryWeight)
@@ -82,21 +82,19 @@ internal sealed partial class AwsEcsAlbDeployBackend
             ? $"ECS canary service '{target.CanaryService}' is routing {canaryWeight.Value}% of traffic to task definition '{spec.DesiredRevision}'."
             : $"ECS canary service '{target.CanaryService}' is moving 100% of traffic to task definition '{spec.DesiredRevision}'.";
 
-    private static bool ShouldObserveZeroTrafficTaskDefinition(
-        WorkflowOperationRecord operation, AwsAlbWeightSummary albWeights, AwsEcsServiceState serviceState)
-        => !ReleaseImageDigest.IsImmutable(operation.Deploy!.DesiredRevision) &&
-           DistinctStableService(operation.Deploy) is not null &&
-           albWeights.MatchesExpectedShare(0) &&
-           serviceState.DesiredCount > 0 &&
-           operation.Status is WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling;
+    // A candidate that has carried traffic is at zero because someone returned the traffic to stable, so it stays there.
+    private static bool AwaitsFirstTraffic(WorkflowOperationRecord operation, AwsAlbWeightSummary albWeights)
+        => operation is
+        {
+            Status: WorkflowOperationStatus.Submitted or WorkflowOperationStatus.Reconciling,
+            Deploy: { TrafficExposedAt: null, Protection: null, ManualPromotionPending: false } spec
+        } && CanStartWithTrafficOnStable(spec) && albWeights.MatchesExpectedShare(0);
 
     private async Task<DeployObservation> ObserveUnsettledCanaryAsync(
         ZeroTrafficObservationContext context, AwsAlbWeightSummary albWeights, CancellationToken cancellationToken)
     {
         var spec = context.Operation.Deploy!;
-        var zeroTrafficTaskDefinition = !ReleaseImageDigest.IsImmutable(spec.DesiredRevision) &&
-            DistinctStableService(spec) is not null &&
-            albWeights.MatchesExpectedShare(0);
+        var zeroTrafficTaskDefinition = CanStartWithTrafficOnStable(spec) && albWeights.MatchesExpectedShare(0);
         var unsettled = new DeployObservation
         {
             Status = zeroTrafficTaskDefinition && spec.TrafficExposedAt is null
@@ -114,6 +112,12 @@ internal sealed partial class AwsEcsAlbDeployBackend
     private async Task<DeployObservation> ObserveZeroTrafficTaskDefinitionAsync(
         ZeroTrafficObservationContext context, CancellationToken cancellationToken)
     {
+        if (context.DesiredCount <= 0)
+        {
+            return ObserveBoundedWait(context.Operation, ZeroTrafficWaitingObservation(context,
+                $"ECS canary service '{context.Target.CanaryService}' has a desired count of 0; scale it up so the candidate can take traffic."));
+        }
+
         var spec = context.Operation.Deploy!;
         var health = await AlbClient.DescribeTargetHealthAsync(
                 context.Target.CanaryTargetGroupArn!, context.Target.Region, cancellationToken)

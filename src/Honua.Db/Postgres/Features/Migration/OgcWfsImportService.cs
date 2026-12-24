@@ -156,8 +156,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var skipped = 0;
         string? targetFailure = null;
         string? targetFailureCode = null;
-        var tableNames = WfsTargetTableNames.ByFeatureType(
-            SelectResources(inventory, requestedFeatureTypes: null).Resources.Select(resource => resource.Name));
+        var targetTables = CreateTargetTables(request, targetSchema, inventory);
 
         foreach (var resource in selectedResources)
         {
@@ -176,22 +175,23 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 continue;
             }
 
-            var tableName = tableNames[resource.Name];
+            var tableName = targetTables.DefaultName(resource.Name);
             var srid = request.TargetSrid is > 0 ? request.TargetSrid.Value : ResolveSourceSrid(resource);
 
             if (request.DryRun)
             {
+                var planned = await PlanTargetTableAsync(targetTables, resource.Name, cancellationToken).ConfigureAwait(false);
                 perFeatureType.Add(new OgcWfsImportedFeatureType
                 {
                     SourceName = resource.Name,
                     TargetSchema = targetSchema,
-                    TargetTable = tableName,
+                    TargetTable = planned.Table,
                     GeometryType = resource.GeometryType,
                     Srid = srid,
                     FeaturesCopied = 0,
                     FeaturesFailed = 0,
                     Classification = MigrationFidelityAutomationStatuses.Automated,
-                    Warnings = []
+                    Warnings = planned.Warning is null ? [] : [planned.Warning]
                 });
                 imported++;
                 continue;
@@ -199,18 +199,20 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
             try
             {
+                var target = await ResolveTargetTableAsync(targetTables, resource.Name, cancellationToken).ConfigureAwait(false);
+                tableName = target.Table;
                 var outcome = await ImportFeatureTypeAsync(
                         request,
                         serviceUri,
                         version,
                         resource,
                         targetSchema,
-                        tableName,
+                        target,
                         srid,
                         cancellationToken)
                     .ConfigureAwait(false);
 
-                perFeatureType.Add(outcome);
+                perFeatureType.Add(target.Warning is null ? outcome : outcome with { Warnings = [target.Warning, .. outcome.Warnings] });
                 featuresCopied += outcome.FeaturesCopied;
                 featuresFailed += outcome.FeaturesFailed;
                 if (string.Equals(outcome.Classification, MigrationFidelityAutomationStatuses.Automated, StringComparison.Ordinal))
@@ -236,6 +238,11 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 {
                     targetFailure = ex.Message;
                     targetFailureCode = ImportTableOwnershipException.Code;
+                }
+                else if (ex is WfsTargetTableTakenException)
+                {
+                    targetFailure = ex.Message;
+                    targetFailureCode = WfsTargetTableTakenException.Code;
                 }
                 else if (ImportTargetDependencies.IsFailure(ex))
                 {
@@ -291,10 +298,11 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         string version,
         MigrationInventoryResource resource,
         string targetSchema,
-        string tableName,
+        WfsTargetTable target,
         int srid,
         CancellationToken cancellationToken)
     {
+        var tableName = target.Table;
         var perTypeWarnings = new List<string>();
         var classification = MigrationFidelityAutomationStatuses.Automated;
 
@@ -307,6 +315,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var connection = session.Connection;
 
         await EnsureSchemaAsync(connection, targetSchema, cancellationToken).ConfigureAwait(false);
+        await ImportSourceScopes.EnsureCreatedAsync(connection, targetSchema, cancellationToken).ConfigureAwait(false);
 
         var fields = resource.Fields
             .Where(field => !IsGeometryField(field))
@@ -322,6 +331,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             // A cancelled request may still have been granted, so the release does not wait for confirmation.
             targetLockRequested = true;
             await AcquireTargetLockAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false);
+            await WfsTargetTables.RequireNotTakenAsync(connection, target, cancellationToken).ConfigureAwait(false);
             await DropTableAsync(connection, targetSchema, loadTableName, cancellationToken).ConfigureAwait(false);
             if (!request.OverwriteExisting &&
                 await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
@@ -451,6 +461,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                     Schema = targetSchema,
                     StagingTable = loadTableName,
                     TargetTable = tableName,
+                    Source = target.Source,
                     ExistingTarget = request.OverwriteExisting ? ExistingTarget.Replace : ExistingTarget.Keep
                 };
                 await PromoteStagingTableAsync(connection, promotion, cancellationToken).ConfigureAwait(false);
@@ -782,6 +793,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             $"ALTER TABLE {schema}.{SqlIdentifier.QuoteIdentifier(promotion.StagingTable)} RENAME TO {target}; " +
             $"ALTER INDEX {schema}.{SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.StagingTable))} RENAME TO {SqlIdentifier.QuoteIdentifier(BuildSpatialIndexName(promotion.TargetTable))}",
             cancellationToken).ConfigureAwait(false);
+        await ImportSourceScopes.RecordAsync(transaction, promotion.Schema, promotion.Source).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -1056,7 +1068,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
     private static string ToSafeFailureReason(Exception ex)
         => ex switch
         {
-            ImportTableOwnershipException => ex.Message,
+            ImportTableOwnershipException or WfsTargetTableTakenException => ex.Message,
             PostgresException { SqlState: PostgresErrorCodes.DependentObjectsStillExist } => ImportTargetDependencies.Message,
             HttpRequestException => "WFS endpoint could not be reached or returned an unsupported response.",
             TaskCanceledException => "WFS request timed out.",
@@ -1145,6 +1157,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
         public required string TargetTable { get; init; }
 
+        public required ImportSourceScope Source { get; init; }
+
         public required ExistingTarget ExistingTarget { get; init; }
     }
 
@@ -1183,5 +1197,9 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         [LoggerMessage(7908, LogLevel.Warning,
             "WFS import could not clean up after loading {Schema}.{Table}")]
         public static partial void CleanupFailed(ILogger logger, string schema, string table, Exception exception);
+
+        [LoggerMessage(7909, LogLevel.Warning,
+            "WFS dry run could not read earlier imports to plan the target table of {FeatureType}")]
+        public static partial void TargetTableNotChecked(ILogger logger, string featureType, Exception exception);
     }
 }

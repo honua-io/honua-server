@@ -70,9 +70,19 @@ internal static partial class MapLibreToGeoServicesConverter
         var map = new Dictionary<string, double>(StringComparer.Ordinal);
         for (var i = 2; i < items.Length - 1; i += 2)
         {
-            if (StyleParsingHelpers.TryGetDouble(items[i + 1], out var value))
+            if (!StyleParsingHelpers.TryGetDouble(items[i + 1], out var value))
             {
-                map[FormatMatchKey(items[i])] = value;
+                continue;
+            }
+
+            if (ReadMatchLabels(items[i]) is not { } labels)
+            {
+                return null;
+            }
+
+            foreach (var label in labels)
+            {
+                map[FormatMatchKey(label)] = value;
             }
         }
 
@@ -164,7 +174,13 @@ internal static partial class MapLibreToGeoServicesConverter
     }
 
     private static string FormatObjectKey(object? value)
-        => value is double num ? EcmaScriptNumberFormatter.Format(num) : value?.ToString() ?? string.Empty;
+        => value switch
+        {
+            null => string.Empty,
+            double number => EcmaScriptNumberFormatter.Format(number),
+            bool flag => flag ? "true" : "false",
+            _ => value.ToString() ?? string.Empty
+        };
 
     private static string FormatMatchKey(JsonElement element)
         => element.ValueKind switch

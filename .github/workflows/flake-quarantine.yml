@@ -20,7 +20,8 @@ jobs:
       group: publish-flaky-test-quarantine
       cancel-in-progress: false
     runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    # Twice the sweep's publication budget, so its last run and the checkpoint upload still fit.
+    timeout-minutes: 20
     steps:
       # workflow_run uses trusted default-branch code. Never check out the
       # originating branch or execute anything from its downloaded artifacts.

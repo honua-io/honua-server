@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Protocols.GeoServices.ImageServer.Services;
@@ -23,20 +24,30 @@ internal readonly record struct WmtsFeatureInfoQuery
     public string? MosaicRule { get; init; }
 }
 
+internal readonly record struct WmtsLayerReference(int LayerId, string? PublicationId);
+
 internal static class ImageServerWmtsFeatureInfoSupport
 {
+    public static ImageServerV2Lookups.ResolvedImageLayer? FindLayer(
+        MetadataV2GraphSnapshot snapshot, WmtsLayerReference layer, HttpContext context)
+        => layer.PublicationId is null
+            ? ImageServerV2Lookups.FindByStorageLayerId(snapshot, layer.LayerId, context)
+            : ImageServerV2Lookups.FindByPublicationId(snapshot, layer.PublicationId, context);
+
     public static async Task<(PixelValueResult? Pixel, IResult? Error)> ResolvePixelAsync(
         HttpContext context,
         WmtsFeatureInfoQuery request,
         CancellationToken cancellationToken)
     {
         var snapshot = await request.GraphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var featureInfoLayer = request.PublicationId is null
-            ? ImageServerV2Lookups.FindByStorageLayerId(snapshot, request.LayerId, context)
-            : ImageServerV2Lookups.FindByPublicationId(snapshot, request.PublicationId, context);
-        if (featureInfoLayer is not { } resolved)
+        if (FindLayer(snapshot, new(request.LayerId, request.PublicationId), context) is not { } resolved)
         {
             return (null, null);
+        }
+
+        if (await ValidateFieldsAsync(context, (request, resolved.Resource), cancellationToken).ConfigureAwait(false) is { } maskError)
+        {
+            return (null, maskError);
         }
 
         var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, request.MosaicRule);
@@ -61,6 +72,20 @@ internal static class ImageServerWmtsFeatureInfoSupport
             new ImageServerCogIdentifyRequest(new(snapshot, resolved.Publication, []), request.WorldX, request.WorldY) { Srid = request.LocationSrid },
             cancellationToken).ConfigureAwait(false);
         return cog?.Refusal is { } cogRefusal ? (null, cogRefusal) : (cog?.Pixel, null);
+    }
+
+    private static Task<IResult?> ValidateFieldsAsync(
+        HttpContext context,
+        (WmtsFeatureInfoQuery Request, MetadataV2Object? Resource) target,
+        CancellationToken cancellationToken)
+    {
+        _ = ImageServerMosaicRule.TryParse(target.Request.MosaicRule, out var mosaicRule, out _, out _);
+        return ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+            context,
+            target.Resource,
+            (target.Request.Timestamp, target.Request.TimeStart, mosaicRule),
+            "GetFeatureInfo references a masked catalog field.",
+            cancellationToken);
     }
 
     private static async Task<PixelValueResult?> IdentifySelectedAsync(

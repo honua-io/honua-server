@@ -34,6 +34,19 @@ public sealed partial class CdnCacheTagTests
         _cloudFront.WildcardPathsInProgress.Should().Be(0);
     }
 
+    [UnitTest]
+    public async Task InvalidateSceneAsync_RequestAlreadyEnded_StillPurgesTheSceneAndReportsTheEnd()
+    {
+        using var requestAborted = new CancellationTokenSource();
+        await requestAborted.CancelAsync();
+        var invalidation = Invalidation(Service(new SharedLeases(_time)));
+
+        var act = () => invalidation.InvalidateSceneAsync("Downtown", requestAborted.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _cloudFront.Accepted.SelectMany(static paths => paths).Should().Equal(CdnCacheTags.InvalidationsForScene("Downtown"));
+    }
+
     [UnitTheory]
     [InlineData("downtown", false)]
     [InlineData(null, true)]

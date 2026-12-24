@@ -5,7 +5,8 @@
 """Fail a pull request while the last nightly conformance run on the default branch is red, too old or missing.
 
 A pull request that repairs the nightly run passes once the last run of that workflow on its own head commit is a
-recent success. Cancelled and skipped runs prove nothing and are passed over.
+recent success. A skipped run and a first attempt that is still running are passed over. A cancelled run blocks,
+because a run that hangs until its time limit ends that way, and so does a run that is being run again.
 """
 
 from __future__ import annotations
@@ -21,7 +22,6 @@ from typing import Any
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-WITHOUT_VERDICT = frozenset({"cancelled", "skipped"})
 RUNS_PER_REQUEST = 50
 
 
@@ -30,25 +30,28 @@ class NightlyRuns:
     repository: str
     workflow: str
 
-    def completed(self, **filters: str) -> list[dict[str, Any]]:
-        """The completed runs in this repository that have a verdict, newest first."""
-        query = urlencode({"status": "completed", "per_page": RUNS_PER_REQUEST, **filters})
+    def deciding(self, **filters: str) -> list[dict[str, Any]]:
+        """The runs in this repository that open or close the gate, newest first."""
+        query = urlencode({"per_page": RUNS_PER_REQUEST, **filters})
         url = (f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{self.repository}"
                f"/actions/workflows/{quote(self.workflow, safe='')}/runs?{query}")
         request = Request(url, headers={"Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GH_TOKEN']}"})
         with urlopen(request, timeout=30) as response:
             runs = json.load(response)["workflow_runs"]
-        return sorted((run for run in runs if self.has_verdict(run)), key=lambda run: run["created_at"], reverse=True)
+        return sorted((run for run in runs if self.decides(run)), key=lambda run: run["created_at"], reverse=True)
 
-    def has_verdict(self, run: dict[str, Any]) -> bool:
+    def decides(self, run: dict[str, Any]) -> bool:
         source = run["head_repository"] or {}
-        return run["conclusion"] not in WITHOUT_VERDICT and source.get("full_name") == self.repository
+        first_attempt_is_running = run["status"] != "completed" and run["run_attempt"] == 1
+        return not first_attempt_is_running and run["conclusion"] != "skipped" and source.get("full_name") == self.repository
 
 
 def nightly_problem(runs: list[dict[str, Any]], now: datetime, longest_age: timedelta) -> str | None:
     if not runs:
         return "there is no finished nightly run"
     latest = runs[0]
+    if latest["status"] != "completed":
+        return f"the last nightly run is being run again: {latest['html_url']}"
     if latest["conclusion"] != "success":
         return f"the last nightly run ended with {latest['conclusion']}: {latest['html_url']}"
     if now - datetime.fromisoformat(latest["created_at"]) > longest_age:
@@ -68,10 +71,10 @@ def main() -> int:
         parser.error("--head-sha is not a full commit id")
     nightly = NightlyRuns(options.repository, options.workflow)
     now, longest_age = datetime.now(timezone.utc), timedelta(days=options.max_age_days)
-    if nightly_problem(nightly.completed(head_sha=options.head_sha), now, longest_age) is None:
+    if nightly_problem(nightly.deciding(head_sha=options.head_sha), now, longest_age) is None:
         print("The nightly workflow succeeded on this commit")
         return 0
-    problem = nightly_problem(nightly.completed(branch=options.branch), now, longest_age)
+    problem = nightly_problem(nightly.deciding(branch=options.branch), now, longest_age)
     print(f"::error::Nightly conformance: {problem}" if problem else "The last nightly run succeeded")
     return 1 if problem else 0
 

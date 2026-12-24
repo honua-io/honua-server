@@ -27,6 +27,7 @@ internal sealed partial class LayerUsageAuditSinkExporter : BackgroundService
     private readonly AuditExportDispatcher _dispatcher;
     private readonly ILogger<LayerUsageAuditSinkExporter> _logger;
     private readonly CancellationTokenSource _shutdownDrain = new();
+    private bool _drainLimitStarted;
 
     public LayerUsageAuditSinkExporter(
         IEnumerable<IAuditSink> sinks,
@@ -58,14 +59,20 @@ internal sealed partial class LayerUsageAuditSinkExporter : BackgroundService
             queue.Batches.Writer.TryComplete();
         }
 
-        _shutdownDrain.CancelAfter(ShutdownDrainLimit);
+        if (!Interlocked.Exchange(ref _drainLimitStarted, true))
+        {
+            _shutdownDrain.CancelAfter(ShutdownDrainLimit);
+        }
+
         return LayerUsageShutdown.TryFinishAsync(
             () => base.StopAsync(cancellationToken), ShutdownDrainLimit + CancelledSendGrace, cancellationToken);
     }
 
+    // A host stopped by two callers can dispose this service while the other call is still stopping it, so
+    // the source is cancelled and, like the base class's own, left undisposed.
     public override void Dispose()
     {
-        _shutdownDrain.Dispose();
+        _shutdownDrain.Cancel();
         base.Dispose();
     }
 

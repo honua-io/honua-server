@@ -15,6 +15,7 @@ using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
+using Honua.Server.Features.Operations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -126,14 +127,15 @@ internal sealed class McpOperatorReadService(
         var tenantId = services.GetService<ITenantContext>()?.TenantId;
 
         var proposals = await proposalStore.ListActiveAsync(kindFilter, cancellationToken).ConfigureAwait(false);
-        var items = proposals
+        var visible = proposals
             .Where(proposal =>
                 OperationTenantAuthorization.CanAccess(principal, services, proposal.TenantId)
                 && (proposal.Evidence is null || string.Equals(proposal.Evidence.TenantId, tenantId, StringComparison.Ordinal))
                 && (statusFilter is null || proposal.Status == statusFilter.Value)
-                && (requestedBy is null || string.Equals(proposal.RequestedBy, requestedBy, StringComparison.OrdinalIgnoreCase)))
-            .Select(MapProposalSummary)
-            .ToArray();
+                && (requestedBy is null || string.Equals(proposal.RequestedBy, requestedBy, StringComparison.OrdinalIgnoreCase)));
+        var approvable = await ListedProposalSettlement
+            .KeepApprovableAsync(visible, services, cancellationToken).ConfigureAwait(false);
+        var items = approvable.Select(MapProposalSummary).ToArray();
 
         return JsonSerializer.SerializeToElement(new McpProposalListDto
         {

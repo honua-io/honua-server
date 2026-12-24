@@ -26,4 +26,9 @@ internal static partial class PgRoutingProviderLog
         Level = LogLevel.Debug,
         Message = "The routing network of dataset {DatasetId} is not solvable; travel-time areas are reported unavailable.")]
     public static partial void NetworkProbeFailed(this ILogger logger, string datasetId, Exception exception);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "No geography index on table {NetworkTable} of network dataset {DatasetId}; nearest-vertex and nearest-edge searches scan the whole table.")]
+    public static partial void NetworkGeographyIndexNotCreated(this ILogger logger, string networkTable, string datasetId, Exception exception);
 }

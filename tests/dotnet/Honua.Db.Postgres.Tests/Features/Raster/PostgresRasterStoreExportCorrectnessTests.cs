@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Raster.Rendering;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -134,6 +135,78 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
             band.Min.Should().BeLessThan(40d, "the lowest stored value maps to the dark end of the display range");
             band.Max.Should().BeGreaterThan(215d, "the highest stored value maps to the bright end of the display range");
             band.SaturatedPixels.Should().Be(1, "a stretch keeps intermediate values distinct, where clamping saturates them");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTheory]
+    [InlineData("8BUI", 40, 120)]
+    [InlineData("16BUI", 40, 120)]
+    [InlineData("16BUI", 0, 10000)]
+    [InlineData("16BSI", -500, 3000)]
+    [InlineData("32BF", 0, 1)]
+    [InlineData("32BF", -10.5, 1500.25)]
+    public async Task GetDefaultDisplayStatisticsAsync_SingleBand_PredictsTheGreysOfTheDefaultPng(
+        string pixelType, double low, double high)
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var values = FormattableString.Invariant($"ARRAY[ARRAY[{low}, {low}], ARRAY[{high}, {high}]]::double precision[][]");
+            var grid = new RasterGrid($"'{pixelType}'::text, 0, NULL", values);
+            long[] rasterIds =
+            [
+                await InsertGridRasterAsync(schemaName, $"greys-{pixelType}", grid),
+                await InsertGridRasterAsync(schemaName, $"more-greys-{pixelType}", grid),
+            ];
+            var store = CreateStore(schemaName);
+            var query = new RasterQuery { OutputFormat = RasterFormat.PNG };
+
+            var bands = await store.GetDefaultDisplayStatisticsAsync(LayerId, rasterIds);
+            var single = await store.ExportImageAsync(LayerId, rasterIds[0], query);
+            var mosaic = await store.ExportMosaicAsync(LayerId, rasterIds, RasterMergeStrategy.Newest, query);
+
+            var stretch = DefaultDisplayStretch.Resolve(bands)?[0] ?? StretchBounds.Byte;
+            foreach (var exported in new[] { single, mosaic })
+            {
+                var drawn = await ReadBandDistributionAsync(schemaName, exported.Data);
+                drawn.PixelType.Should().Be("8BUI");
+                drawn.Min.Should().Be(stretch.ToDisplayByte(low));
+                drawn.Max.Should().Be(stretch.ToDisplayByte(high));
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTheory]
+    [InlineData("'16BUI'::text, 0, NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
+    [InlineData("'16BUI'::text, 0, 0", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{NULL,120},{255,7}}")]
+    [InlineData("'16BUI'::text, 0, 65535", "ARRAY[ARRAY[0, 120], ARRAY[255, 65535]]", "{{1,120},{255,NULL}}")]
+    [InlineData("'16BSI'::text, 0, NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
+    [InlineData("'32BF'::text, 0, NULL", "ARRAY[ARRAY[0, 120], ARRAY[255, 7]]", "{{0,120},{255,7}}")]
+    public async Task ExportImageAsync_SamplesInsideTheByteRange_KeepsValidBlackAndWhiteOpaque(
+        string bandDefinition, string values, string expected)
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var grid = new RasterGrid(bandDefinition, $"{values}::double precision[][]");
+            var rasterId = await InsertGridRasterAsync(schemaName, "byte-range", grid);
+
+            var exported = await CreateStore(schemaName).ExportImageAsync(
+                LayerId, rasterId, new RasterQuery { OutputFormat = RasterFormat.PNG });
+
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT ST_DumpValues(ST_FromGDALRaster(@png), 1)::text";
+            command.Parameters.AddWithValue("png", exported.Data);
+            (await command.ExecuteScalarAsync()).Should().Be(expected);
         }
         finally
         {
