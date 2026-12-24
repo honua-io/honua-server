@@ -7,6 +7,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Monitoring;
+using Honua.ServiceDefaults;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -14,6 +15,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Infrastructure.Monitoring;
 
@@ -133,6 +135,31 @@ public sealed class RecentErrorsEndpointTests
         var payload = await response.Content.ReadAsStringAsync();
         payload.Should().Contain("tracingEnabled");
         payload.Should().Contain("otlpConfigured");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/observability/telemetry")]
+    public async Task UnhandledEndpointException_IsRecordedWithItsRouteTemplate()
+    {
+        var tracing = new SwitchableTracingOptions();
+        using var factory = CreateFactory(capacity: 5).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<IOptions<TracingOptions>>(tracing)));
+        using var client = factory.CreateClient();
+        tracing.Fails = true;
+
+        var response = await client.GetAsync("/api/v1/admin/observability/telemetry");
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        var entry = factory.Services.GetRequiredService<RecentErrorBuffer>().Snapshot().Should().ContainSingle().Subject;
+        entry.RouteTemplate.Should().Be("/api/v{version:apiVersion}/admin/observability/telemetry");
+        entry.ErrorType.Should().Be(nameof(InvalidDataException));
+    }
+
+    private sealed class SwitchableTracingOptions : IOptions<TracingOptions>
+    {
+        public bool Fails { get; set; }
+
+        public TracingOptions Value => Fails ? throw new InvalidDataException("Synthetic failure") : new TracingOptions();
     }
 
     private static WebApplicationFactory<Program> CreateFactory(int capacity)

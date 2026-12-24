@@ -16,6 +16,12 @@ internal sealed class RecentErrorEntry
     public int StatusCode { get; init; }
 
     public string Message { get; init; } = string.Empty;
+
+    [JsonIgnore]
+    public string ErrorType { get; init; } = RecentErrorClassification.UnknownErrorType;
+
+    [JsonIgnore]
+    public string RouteTemplate { get; init; } = RecentErrorClassification.UnmatchedRoute;
 }
 
 internal sealed class RecentErrorsResponse

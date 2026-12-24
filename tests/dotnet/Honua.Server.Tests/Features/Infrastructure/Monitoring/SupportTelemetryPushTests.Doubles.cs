@@ -8,6 +8,8 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Infrastructure.Hosting;
 using Honua.Infrastructure.Models;
+using Honua.Server.Features.Infrastructure.Monitoring;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
@@ -41,6 +43,15 @@ public sealed partial class SupportTelemetryPushTests
             });
             return new HttpResponseMessage(statusCode);
         }
+    }
+
+    private sealed class FixedOptionsMonitor(SupportTelemetryPushOptions options) : IOptionsMonitor<SupportTelemetryPushOptions>
+    {
+        public SupportTelemetryPushOptions CurrentValue => options;
+
+        public SupportTelemetryPushOptions Get(string? name) => options;
+
+        public IDisposable? OnChange(Action<SupportTelemetryPushOptions, string?> listener) => null;
     }
 
     private sealed class FakeInstanceIdentity(string instanceId) : IServerInstanceIdentity
