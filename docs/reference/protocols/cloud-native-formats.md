@@ -109,7 +109,7 @@ that mean the same rendering get the same `ETag`, whichever spelling they use. D
 | `bands`, or repeated `bidx` | 1-based source bands to draw: one is grey, three are red, green and blue, and a fourth is the opacity. |
 | `expression` | Band math over `b1`, `b2`, …, for example `(b4-b3)/(b4+b3)`. Separate up to four output bands with `;`. |
 | `expressionJson` | The same as a JSON array, for example `["/",["-",["band",4],["band",3]],["+",["band",4],["band",3]]]`. |
-| `rescale` | `min,max` of the values to spread over the display range. Repeat it to give each output band its own range. |
+| `rescale` | `min,max` of the values to spread over the display range. Repeat it to give each output band its own range. Values between two of the 256 display levels take the lower one. |
 | `colormapName` or `colormap_name` | A colormap id for a single output band. |
 | `colormap` | Your own colours for a single output band: `{"1":[255,0,0],"2":[0,0,255,128]}` or intervals `[[[0,10],[255,0,0,255]]]`. |
 | `nodata` | The value to treat as missing, in place of the one the file declares. |
