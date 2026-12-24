@@ -13,6 +13,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 public sealed class OpsPlatformEventFindingsTests
 {
     private const string TaskEvent = "ECS Task State Change";
+    private const string UnhealthyTarget = "Task failed ELB health checks in (target-group arn:aws:elasticloadbalancing:eu-north-1:123456789012:targetgroup/server/1)";
     private const string ErrorExit = """{"lastStatus":"STOPPED","stopCode":"EssentialContainerExited","stoppedReason":"Essential container in task exited","taskArn":"TASK","containers":[{"name":"honua","exitCode":139}]}""";
 
     [UnitTheory]
@@ -106,6 +107,43 @@ public sealed class OpsPlatformEventFindingsTests
 
         Findings(Start.AddMinutes(3), crashes).Should().ContainSingle().Which.Rule.Should().Be("ecs-task-crash-loop");
         Findings(Start.AddHours(1), crashes).Should().ContainSingle().Which.Rule.Should().Be("ecs-task-stopped");
+    }
+
+    [UnitTheory]
+    [InlineData("ServiceSchedulerInitiated", UnhealthyTarget)]
+    [InlineData("ServiceSchedulerInitiated", "Task failed container health checks")]
+    [InlineData("EssentialContainerExited", UnhealthyTarget)]
+    [InlineData("", UnhealthyTarget)]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_TasksRepeatedlyReplacedAfterFailedHealthChecks_AreOneFinding(string stopCode, string reason)
+    {
+        var detail = $$"""{"lastStatus":"STOPPED","stopCode":"{{stopCode}}","stoppedReason":"{{reason}}","taskArn":"TASK","containers":[{"name":"honua","exitCode":137}]}""";
+        var replaced = StoppedTasks(detail, count: 3, apart: TimeSpan.FromMinutes(5));
+
+        Findings(Start.AddMinutes(1), replaced[0]).Should().BeEmpty();
+        Findings(Start.AddMinutes(1), replaced[0], replaced[0]).Should().BeEmpty("one task may be reported twice");
+        var finding = Findings(Start.AddMinutes(11), replaced).Should().ContainSingle().Subject;
+        finding.Rule.Should().Be("ecs-task-unhealthy");
+        finding.Severity.Should().Be(OpsFindingSeverity.Warning);
+        finding.Explanation.Should().Contain("3 tasks").And.Contain(reason);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_ReplacementsMoreThanADayApart_AreNotReported()
+    {
+        var detail = $$"""{"lastStatus":"STOPPED","stopCode":"ServiceSchedulerInitiated","stoppedReason":"{{UnhealthyTarget}}","taskArn":"TASK"}""";
+
+        Findings(Start.AddDays(3), StoppedTasks(detail, count: 3, apart: TimeSpan.FromHours(25))).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_DeploymentsAndScaleIn_RaiseNothing()
+    {
+        const string detail = """{"lastStatus":"STOPPED","stopCode":"ServiceSchedulerInitiated","stoppedReason":"Scaling activity initiated by (deployment ecs-svc/6072597177557303032)","taskArn":"TASK","containers":[{"name":"honua","exitCode":143}]}""";
+
+        Findings(Start.AddMinutes(5), StoppedTasks(detail, count: 5, apart: TimeSpan.FromMinutes(1))).Should().BeEmpty();
     }
 
     [UnitTheory]

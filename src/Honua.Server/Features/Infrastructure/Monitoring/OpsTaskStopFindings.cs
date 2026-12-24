@@ -13,23 +13,25 @@ internal static class OpsTaskStopFindings
     private const string ErrorExitRule = "ecs-task-stopped";
     private const string OutOfMemoryRule = "ecs-task-oom";
     private const string StartFailedRule = "ecs-task-start-failed";
+    private const string FailedHealthChecksRule = "ecs-task-unhealthy";
 
     private const int CrashLoopTasks = 3;
+    private const int RepeatedReplacements = 2;
     private static readonly TimeSpan CrashLoopWindow = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan CountedWindow = OpsExternalEventMapper.OneTimeEventActionableFor;
 
     internal static bool Covers(string rule)
-        => rule is ErrorExitRule or OutOfMemoryRule or StartFailedRule;
+        => rule is ErrorExitRule or OutOfMemoryRule or StartFailedRule or FailedHealthChecksRule;
 
     internal static OpsExternalEventTemplate? Template(JsonElement detail)
     {
-        if (Text(detail, "lastStatus") != "STOPPED" ||
-            Text(detail, "stopCode") is "UserInitiated" or "ServiceSchedulerInitiated" or "SpotInterruption" or "TerminationNotice")
+        var stoppedReason = Text(detail, "stoppedReason");
+        var failedHealthChecks = IsFailedHealthCheck(stoppedReason);
+        if (Text(detail, "lastStatus") != "STOPPED" || (!failedHealthChecks && IsPlannedStop(Text(detail, "stopCode"))))
         {
             return null;
         }
 
-        var stoppedReason = Text(detail, "stoppedReason");
         var containers = OpsPlatformEventReason.Containers(detail);
         bool Mentions(string cause) => stoppedReason.Contains(cause, StringComparison.OrdinalIgnoreCase)
             || containers.Any(container => Text(container, "reason").Contains(cause, StringComparison.OrdinalIgnoreCase));
@@ -42,6 +44,11 @@ internal static class OpsTaskStopFindings
         if (Mentions("OutOfMemory"))
         {
             return new(OutOfMemoryRule, "A server task ran out of memory", "Check task memory and workload pressure. A memory increase changes cost and requires operator approval.");
+        }
+
+        if (failedHealthChecks)
+        {
+            return new(FailedHealthChecksRule, "Server tasks keep failing their health checks", "The server stopped answering and was replaced. Check the replaced tasks' logs and memory for what blocked them.");
         }
 
         if (Text(detail, "stopCode") == "TaskFailedToStart" || Mentions("ResourceInitializationError"))
@@ -61,13 +68,19 @@ internal static class OpsTaskStopFindings
 
     private static IEnumerable<OpsFinding> OpenForService(OpsFinding[] newestFirst, DateTimeOffset now)
     {
-        var crashLoop = CrashLoop(newestFirst, now);
+        var crashLoop = CrashLoop(newestFirst.Where(finding => finding.Rule != FailedHealthChecksRule), now);
         if (crashLoop is not null)
         {
-            return [crashLoop];
+            yield return crashLoop;
         }
 
-        return newestFirst.GroupBy(finding => finding.Rule, StringComparer.Ordinal).Select(stops => Summarize([.. stops], now));
+        foreach (var stops in newestFirst.GroupBy(finding => finding.Rule, StringComparer.Ordinal))
+        {
+            if ((crashLoop is null || stops.Key == FailedHealthChecksRule) && Summarize([.. stops], now) is { } summary)
+            {
+                yield return summary;
+            }
+        }
     }
 
     private static OpsFinding? CrashLoop(IEnumerable<OpsFinding> newestFirst, DateTimeOffset now)
@@ -95,12 +108,17 @@ internal static class OpsTaskStopFindings
         };
     }
 
-    private static OpsFinding Summarize(OpsFinding[] newestFirst, DateTimeOffset now)
+    private static OpsFinding? Summarize(OpsFinding[] newestFirst, DateTimeOffset now)
     {
         var latest = newestFirst[0];
         var counted = newestFirst.Where(finding => finding.DetectedAt > latest.DetectedAt - CountedWindow)
             .DistinctBy(finding => finding.Subject.OperationId ?? finding.EvidenceRefs[0])
             .ToArray();
+        if (latest.Rule == FailedHealthChecksRule && counted.Length < RepeatedReplacements)
+        {
+            return null;
+        }
+
         return OpsExternalEventMapper.AgeOneTimeEvent(latest, now) with
         {
             Id = OpsFindingId.Create(latest.Rule, latest.Subject.TargetId ?? "unknown"),
@@ -110,6 +128,15 @@ internal static class OpsTaskStopFindings
             EvidenceRefs = [.. counted.SelectMany(finding => finding.EvidenceRefs)],
         };
     }
+
+    private static bool IsPlannedStop(string stopCode)
+        => stopCode is "UserInitiated" or "ServiceSchedulerInitiated" or "SpotInterruption" or "TerminationNotice";
+
+    // The load balancer and the container runtime word this differently: "Task failed ELB health checks in (...)" and
+    // "Task failed container health checks".
+    private static bool IsFailedHealthCheck(string stoppedReason)
+        => stoppedReason.Contains("failed", StringComparison.OrdinalIgnoreCase)
+            && stoppedReason.Contains("health check", StringComparison.OrdinalIgnoreCase);
 
     private static string Text(JsonElement element, string name) => OpsExternalEventMapper.Text(element, name);
 }

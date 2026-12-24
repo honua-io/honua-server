@@ -192,6 +192,7 @@ internal static class OpsExternalEventMapper
         "ecs-task-oom",
         "ecs-task-stopped",
         "ecs-task-start-failed",
+        "ecs-task-unhealthy",
         "image-pull-failed",
         "gp-job-failed",
         "backup-job-failed",
