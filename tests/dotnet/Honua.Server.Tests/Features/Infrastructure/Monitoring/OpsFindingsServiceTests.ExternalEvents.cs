@@ -76,6 +76,32 @@ public sealed partial class OpsFindingsServiceTests
 
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
+    public Task Evaluate_FailedDeployment_ShowsItsReasonInTheInboxTheNoticeAndTheAgentView()
+        => WithExternalEventStoreAsync(async database =>
+        {
+            const string reason = "ECS deployment circuit breaker: tasks failed to start.";
+            await database.SeedAsync(
+                $$$"""{"source":"aws.ecs","detail-type":"ECS Deployment State Change","detail":{"eventName":"SERVICE_DEPLOYMENT_FAILED","reason":"{{{reason}}}"}}""",
+                count: 1, age: TimeSpan.FromMinutes(5));
+
+            var finding = Assert.Single((await EvaluateExternalEventsAsync(database.Store)).Findings, f => f.Rule == "ecs-deployment-failed");
+            var schedule = new OpsNotificationSchedule
+            {
+                Source = "finding",
+                SubjectId = finding.Id,
+                EpisodeId = Guid.NewGuid(),
+                FirstSeenAt = finding.DetectedAt,
+                Severity = finding.Severity,
+                NoticeNumber = 0,
+                Revision = 1,
+            };
+
+            Assert.Contains(reason, OpsFindingResponseMapper.Map(finding).Explanation, StringComparison.Ordinal);
+            Assert.Contains(reason, OpsReminderNotices.ForFinding(schedule, finding).Body, StringComparison.Ordinal);
+        });
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
     public Task Evaluate_MoreReportableEventsThanOnePassKeeps_PublishesPartialEvidence()
         => WithExternalEventStoreAsync(async database =>
         {

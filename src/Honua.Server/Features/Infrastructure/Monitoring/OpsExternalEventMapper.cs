@@ -71,12 +71,19 @@ internal static class OpsExternalEventMapper
             Rule = template.Rule,
             Severity = template.Severity,
             Title = template.Title,
-            Explanation = costAnomaly?.Explanation ?? template.Explanation,
+            Explanation = costAnomaly?.Explanation ?? WithReason(template.Explanation, OpsPlatformEventReason.Read(detail)),
             DetectedAt = externalEvent.OccurredAt,
             Subject = new OpsFindingSubject { TargetId = targetId, OperationId = operationId },
             EvidenceRefs = [$"aws-event:{externalEvent.Id}"],
         };
     }
+
+    private static string WithReason(string explanation, string reason) => reason.Length switch
+    {
+        0 => explanation,
+        _ when reason[^1] is '.' or '!' or '?' or '…' => $"AWS reported: {reason} {explanation}",
+        _ => $"AWS reported: {reason}. {explanation}",
+    };
 
     internal static IReadOnlyList<OpsFinding> MapRecent(IReadOnlyList<OpsExternalEvent> events, DateTimeOffset now)
         => Consolidate(MapEach(events.DistinctBy(e => e.Id), now).ToArray(), now);
@@ -279,8 +286,7 @@ internal static class OpsExternalEventMapper
         }
 
         var reason = Text(detail, "stoppedReason");
-        var containers = detail.TryGetProperty("containers", out var array) && array.ValueKind == JsonValueKind.Array
-            ? array.EnumerateArray().ToArray() : [];
+        var containers = OpsPlatformEventReason.Containers(detail);
         if (reason.Contains("CannotPullContainerError", StringComparison.OrdinalIgnoreCase) ||
             containers.Any(c => Text(c, "reason").Contains("CannotPullContainerError", StringComparison.OrdinalIgnoreCase)))
         {
@@ -292,7 +298,7 @@ internal static class OpsExternalEventMapper
             return Warning("ecs-task-oom", "A server task ran out of memory", "Check task memory and workload pressure. A memory increase changes cost and requires operator approval.");
         }
 
-        return containers.Any(c => ExitCode(c) is { } code && code != 0)
+        return containers.Any(c => OpsPlatformEventReason.ExitCode(c) is { } code && code != 0)
             ? Warning("ecs-task-stopped", "A server task stopped with an error", "Inspect the stopped-task reason and active deployment. Repeated failures may indicate a crash loop.")
             : null;
     }
@@ -380,8 +386,6 @@ internal static class OpsExternalEventMapper
             ? resources.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()).FirstOrDefault() ?? Text(root, "source")
             : Text(root, "source");
     }
-
-    private static int? ExitCode(JsonElement container) => container.ValueKind == JsonValueKind.Object && container.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var value) ? value : null;
 
     private static bool IsFailure(string state) => state is "FAILED" or "EXPIRED" or "ABORTED";
 
