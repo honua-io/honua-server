@@ -33,4 +33,7 @@ public readonly record struct ReplicaRecord
 
     // Generation that an in-progress full resync or initial download must pass before compaction restarts or own edits are omitted.
     public long? ResyncTargetGeneration { get; init; }
+
+    // Generation the client held when the full resync in progress started; the same generation again is a repeat of that start.
+    public long? ResyncOriginGeneration { get; init; }
 }

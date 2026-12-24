@@ -1,0 +1,214 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using FluentAssertions;
+using Honua.TestKit;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+
+namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
+
+public sealed partial class FeatureServerReplicaDeliveryWindowTests
+{
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_LayerDirectionUpload_AppliesTheEditsOfThatLayer()
+    {
+        AllowUploads();
+        var (replicaId, layerGen) = await CreateDrainedPerLayerReplicaAsync();
+
+        var synced = await PostJsonAsync("synchronizeReplica", new
+        {
+            replicaID = replicaId,
+            syncLayers = FormatLayers((0, layerGen, "upload")),
+            edits = "[{\"id\":0,\"adds\":[{\"attributes\":{\"name\":\"layer-upload\"},\"geometry\":{\"x\":-79.5,\"y\":-59.5}}]}]",
+            f = "json"
+        });
+
+        synced.GetProperty("appliedAdds").GetInt32().Should().Be(1, synced.GetRawText());
+        synced.GetProperty("syncDirection").GetString().Should().Be("upload");
+        synced.TryGetProperty("edits", out _).Should().BeFalse("the layer asked for an upload only");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_OneLayerDownloads_LeavesTheOtherLayerWhereTheClientHoldsIt()
+    {
+        var (replicaId, held) = await CreateTwoLayerReplicaAsync("one-of-two");
+        await InsertFeaturesAsync(7_540_000_000, count: 2, longitude: -80.0, latitude: -60.0);
+
+        var synced = await SyncLayersAsync(replicaId, (0, held, "download"), (1, held, "none"));
+
+        synced.GetProperty("edits").EnumerateArray().Select(static layer => layer.GetProperty("id").GetInt32()).Should().Equal(0);
+        LayerGeneration(synced, 0).Should().BeGreaterThan(held);
+        LayerGeneration(synced, 1).Should().Be(held);
+    }
+
+    [IntegrationTheory]
+    [Operation(Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    [InlineData("download", null)]
+    [InlineData("bidirectional", "[{\"id\":0,\"syncDirection\":\"download\"}]")]
+    public async Task SynchronizeReplica_EditsForALayerThatDoesNotUpload_IsRefused(string syncDirection, string? syncLayers)
+    {
+        AllowUploads();
+        var (replicaId, _) = await CreateDrainedPerLayerReplicaAsync();
+
+        using var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/synchronizeReplica",
+            new FormUrlEncodedContent(new Dictionary<string, string?>
+            {
+                ["replicaID"] = replicaId,
+                ["syncDirection"] = syncDirection,
+                ["syncLayers"] = syncLayers,
+                ["edits"] = "[{\"id\":0,\"deletes\":[1]}]",
+                ["f"] = "json"
+            }));
+
+        (await response.Content.ReadAsStringAsync()).Should().Contain("syncDirection does not upload");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_FullResyncOneLayerAtATime_RestartsBothLayersAndKeepsOwnUploads()
+    {
+        const long firstObjectId = 7_560_000_000;
+        AllowUploads();
+        var (replicaId, held) = await CreateTwoLayerReplicaAsync("layered-resync");
+        await InsertFeaturesAsync(firstObjectId, count: 600, longitude: -90.0, latitude: -60.0);
+        await UploadOwnFeatureAsync(replicaId, held);
+        await SetCompactedThroughAsync(await ReadObjectGenerationAsync(firstObjectId));
+        try
+        {
+            var started = await SyncLayersAsync(replicaId, (0, held, "download"), (1, held, "none"));
+            IsFlagged(started, "fullResyncRequired").Should().BeTrue();
+            LayerGeneration(started, 1).Should().Be(0, "the client discards every layer when a full resync starts");
+            var firstLayerGen = LayerGeneration(started, 0);
+
+            var other = await SyncLayersAsync(replicaId, (0, firstLayerGen, "none"), (1, 0, "download"));
+            var names = AddedNames(started).ToList();
+            JsonElement window;
+            do
+            {
+                window = await SyncLayersAsync(replicaId, (0, firstLayerGen, "download"), (1, LayerGeneration(other, 1), "none"));
+                IsFlagged(window, "fullResyncRequired").Should().BeFalse();
+                names.AddRange(AddedNames(window));
+                firstLayerGen = LayerGeneration(window, 0);
+            }
+            while (IsFlagged(window, "exceededTransferLimit"));
+
+            names.Should().Contain("own-upload", "the other layer reaching the target does not end this layer's resync");
+        }
+        finally
+        {
+            await SetCompactedThroughAsync(0);
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_UploadAfterLayerDownloadedThePeerEdit_IsNotAConflict()
+    {
+        const long objectId = 7_570_000_000;
+        AllowUpdates();
+        var (replicaId, held) = await CreateTwoLayerReplicaAsync("layered-upload-base");
+        await InsertFeaturesAsync(objectId, count: 1, longitude: -80.0, latitude: -60.0);
+        var downloaded = await SyncLayersAsync(replicaId, (0, held, "download"), (1, held, "none"));
+
+        var uploaded = await UploadNameAsync(replicaId, (objectId, "after-peer"), (0, LayerGeneration(downloaded, 0), "upload"), (1, held, "none"));
+        var again = await UploadNameAsync(replicaId, (objectId, "after-peer-again"), (0, LayerGeneration(uploaded, 0), "upload"), (1, held, "none"));
+
+        uploaded.GetProperty("appliedUpdates").GetInt32().Should().Be(1, uploaded.GetRawText());
+        LayerGeneration(uploaded, 0).Should().Be(LayerGeneration(downloaded, 0));
+        again.GetProperty("appliedUpdates").GetInt32().Should().Be(1, again.GetRawText());
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_UploadAfterLostDownload_ConflictsWithThePeerEdit()
+    {
+        const long objectId = 7_580_000_000;
+        AllowUpdates();
+        var (replicaId, held) = await CreateTwoLayerReplicaAsync("lost-download");
+        await InsertFeaturesAsync(objectId, count: 1, longitude: -80.0, latitude: -60.0);
+        await SyncLayersAsync(replicaId, (0, held, "download"), (1, held, "download"));
+
+        var uploaded = await UploadNameAsync(replicaId, (objectId, "without-the-peer-edit"), (0, held, "upload"), (1, held, "none"));
+
+        uploaded.GetProperty("appliedUpdates").GetInt32().Should().Be(0, uploaded.GetRawText());
+        uploaded.GetProperty("conflicts").GetArrayLength().Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_UploadStatingGenerationZero_ComparesWithTheReplicaCursor()
+    {
+        const long objectId = 7_600_000_000;
+        AllowUpdates();
+        await InsertFeaturesAsync(objectId, count: 1, longitude: -80.0, latitude: -60.0);
+        var (replicaId, held) = await CreateTwoLayerReplicaAsync("zero-generation");
+
+        var uploaded = await UploadNameAsync(replicaId, (objectId, "stated-zero"), (0, 0, "upload"), (1, held, "none"));
+
+        uploaded.GetProperty("appliedUpdates").GetInt32().Should().Be(1, uploaded.GetRawText());
+    }
+
+    private void AllowUpdates()
+    {
+        _fixture.EnableV2ServiceEditingCapabilities(WebAppFixture.TestServiceId, ["Query", "Update", "Sync"]);
+        _fixture.UpdateV2ServiceMetadata(WebAppFixture.TestServiceId, capabilities: ["Query", "Update", "Sync"]);
+    }
+
+    private Task<JsonElement> UploadNameAsync(
+        string replicaId,
+        (long ObjectId, string Name) row,
+        params (int Id, long ServerGen, string Direction)[] layers)
+        => PostJsonAsync("synchronizeReplica", new
+        {
+            replicaID = replicaId,
+            syncLayers = FormatLayers(layers),
+            conflictHandling = "manualReview",
+            edits = $"[{{\"id\":0,\"updates\":[{{\"attributes\":{{\"objectid\":{row.ObjectId},\"name\":\"{row.Name}\"}}}}]}}]",
+            f = "json"
+        });
+
+    [IntegrationTest]
+    [Operation(Operations.CreateReplica, Operations.SynchronizeReplica)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
+    public async Task SynchronizeReplica_LayerWithoutDirectionOrGeneration_IsNotReported()
+    {
+        var (replicaId, held) = await CreateTwoLayerReplicaAsync("unlisted-layer");
+
+        var synced = await SyncLayersAsync(replicaId, (0, held, "download"));
+
+        synced.GetProperty("layerServerGens").EnumerateArray().Select(static layer => layer.GetProperty("id").GetInt32()).Should().Equal(0);
+    }
+
+    private async Task<(string ReplicaId, long Held)> CreateTwoLayerReplicaAsync(string replicaName)
+    {
+        var created = await PostJsonAsync("createReplica", new { replicaName, layers = "0,1", syncModel = "perLayer", f = "json" });
+        IsFlagged(created, "exceededTransferLimit").Should().BeFalse();
+        return (created.GetProperty("replicaID").GetString()!, LayerGeneration(created, 0));
+    }
+
+    private Task<JsonElement> SyncLayersAsync(string replicaId, params (int Id, long ServerGen, string Direction)[] layers)
+        => PostJsonAsync("synchronizeReplica", new { replicaID = replicaId, syncLayers = FormatLayers(layers), f = "json" });
+
+    private static string FormatLayers(params (int Id, long ServerGen, string Direction)[] layers)
+        => JsonSerializer.Serialize(layers.Select(static layer => new { id = layer.Id, serverGen = layer.ServerGen, syncDirection = layer.Direction }));
+
+    private static long LayerGeneration(JsonElement response, int layerId)
+        => response.GetProperty("layerServerGens").EnumerateArray()
+            .Single(layer => layer.GetProperty("id").GetInt32() == layerId).GetProperty("serverGen").GetInt64();
+}

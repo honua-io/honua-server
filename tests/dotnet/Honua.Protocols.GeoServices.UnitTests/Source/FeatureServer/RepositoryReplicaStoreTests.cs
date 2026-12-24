@@ -129,7 +129,8 @@ public sealed class RepositoryReplicaStoreTests
                 LastSyncTime = record.LastSyncTime,
                 LastSyncGeneration = record.LastSyncGeneration,
                 UploadBaseGeneration = record.UploadBaseGeneration,
-                ResyncTargetGeneration = record.ResyncTargetGeneration
+                ResyncTargetGeneration = record.ResyncTargetGeneration,
+                ResyncOriginGeneration = record.ResyncOriginGeneration
             };
             return Task.FromResult(true);
         }
@@ -140,13 +141,12 @@ public sealed class RepositoryReplicaStoreTests
             CancellationToken cancellationToken = default)
         {
             if (!_rows.TryGetValue(replicaId, out var existing) ||
-                existing.ResyncTargetGeneration != update.Expected ||
-                (update.Next is { } next && existing.LastSyncGeneration >= next))
+                existing.ResyncTargetGeneration != update.Expected)
             {
                 return Task.FromResult(false);
             }
 
-            _rows[replicaId] = existing with { ResyncTargetGeneration = update.Next };
+            _rows[replicaId] = existing with { ResyncTargetGeneration = update.Next, ResyncOriginGeneration = update.NextOrigin };
             return Task.FromResult(true);
         }
 
