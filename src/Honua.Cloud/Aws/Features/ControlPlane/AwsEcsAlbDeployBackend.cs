@@ -47,10 +47,15 @@ internal sealed record AwsAlbWeightSummary
 
     public bool IsNormalized => Sum == 100 && !HasUnexpectedTargets;
 
+    // Weights are relative, so any positive stable weight carries all traffic when the canary weight is zero.
+    private bool AllTrafficIsOnStable => CanaryShare == 0 && StableShare > 0 && !HasUnexpectedTargets;
+
     public bool MatchesExpectedShare(int expectedCanaryShare)
-        => IsNormalized
-            && CanaryShare == expectedCanaryShare
-            && StableShare == 100 - expectedCanaryShare;
+        => expectedCanaryShare == 0
+            ? AllTrafficIsOnStable
+            : IsNormalized
+                && CanaryShare == expectedCanaryShare
+                && StableShare == 100 - expectedCanaryShare;
 }
 
 internal sealed record AwsEcsDeploymentConvergence
