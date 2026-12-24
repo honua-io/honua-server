@@ -18,6 +18,7 @@ using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Tiles.Services;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Licensing;
@@ -35,7 +36,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Protocols.Ogc.Api.Tiles;
@@ -990,9 +990,9 @@ internal static partial class TilesEndpoints
             ]);
 
             var multiPolygon = geometryFactory.CreateMultiPolygon([westernHemisphere, easternHemisphere]);
-            // WKBWriter is not documented as thread-safe; construct per call like
+            // GeometryWkbWriter is not documented as thread-safe; construct per call like
             // the other writer call sites in this slice (antimeridian path only).
-            return SpatialFilter.Create(new WKBWriter().Write(multiPolygon), SpatialRelationship.Intersects, srid);
+            return SpatialFilter.Create(new GeometryWkbWriter().Write(multiPolygon), SpatialRelationship.Intersects, srid);
         }
 
         return SpatialFilterHelpers.CreateBboxSpatialFilter(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax, srid);

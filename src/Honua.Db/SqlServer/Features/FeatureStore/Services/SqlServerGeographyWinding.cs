@@ -29,14 +29,14 @@ internal static class SqlServerGeographyWinding
             return wkb;
         }
 
-        // Always re-serialize through WKBWriter so EWKB Z/M high-bit type words (e.g. 0xC0000001)
+        // Always re-serialize through GeometryWkbWriter so EWKB Z/M high-bit type words (e.g. 0xC0000001)
         // are normalized to ISO WKB (e.g. 3001) even for non-polygonal or already-CCW geometries.
         var oriented = RingOrientationNormalizer.Reorient(geometry, wantExteriorCcw: true) ?? geometry;
 
         var coordinates = oriented.Coordinates;
         var hasZ = coordinates.Any(coordinate => !double.IsNaN(coordinate.Z));
         var hasM = coordinates.Any(coordinate => !double.IsNaN(coordinate.M));
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
+        var writer = new GeometryWkbWriter { WritesZ = hasZ, WritesM = hasM };
         return writer.Write(oriented);
     }
 
@@ -59,7 +59,7 @@ internal static class SqlServerGeographyWinding
         var coordinates = geometry.Coordinates;
         var hasZ = coordinates.Any(coordinate => !double.IsNaN(coordinate.Z));
         var hasM = coordinates.Any(coordinate => !double.IsNaN(coordinate.M));
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
+        var writer = new GeometryWkbWriter { WritesZ = hasZ, WritesM = hasM };
         return writer.Write(geometry);
     }
 
@@ -85,7 +85,7 @@ internal static class SqlServerGeographyWinding
         }
 
         // SQL Server STGeomFromWKB only accepts 2D OGC WKB (type codes 1-7), matching STAsBinary().
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: false, emitM: false);
+        var writer = new GeometryWkbWriter();
         return writer.Write(geometry);
     }
 }
