@@ -934,8 +934,8 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionJobRunner jobRunner,
         CancellationToken cancellationToken)
     {
-        var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
+        var (gate, service, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
+            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -944,6 +944,13 @@ public static partial class VersionManagementServerEndpoints
         if (AgentFeatureWriteGuard.IsBlocked)
         {
             return StandardErrorHelpers.CreateForbidden(context, AgentFeatureWriteApprovalRequiredException.DefaultMessage);
+        }
+
+        var (partialPost, rowsError) = await ParsePostRowsAsync(
+            service!, new RowsParseInput(versionId, values!), new ContextToken(context, cancellationToken)).ConfigureAwait(false);
+        if (rowsError is not null)
+        {
+            return rowsError;
         }
 
         var editSessionBlock = await EnsureNoBlockingEditSessionAsync(
@@ -956,13 +963,13 @@ public static partial class VersionManagementServerEndpoints
         // Async fast path: start a durable, pollable post job under the version lock.
         if (ParseAsyncRequested(values!))
         {
-            var job = await jobRunner.StartPostAsync(serviceId, versionId, cancellationToken).ConfigureAwait(false);
+            var job = await StartPostJobAsync(jobRunner, new PostTarget(serviceId, versionId, partialPost), cancellationToken).ConfigureAwait(false);
             return AcceptedJob(context, serviceId, versionGuid, job);
         }
 
         try
         {
-            var result = await versionManager.PostAsync(versionId, cancellationToken).ConfigureAwait(false);
+            var result = await PostVersionAsync(versionManager, new PostTarget(serviceId, versionId, partialPost), cancellationToken).ConfigureAwait(false);
             var response = new PostResponse
             {
                 Success = result.Posted,

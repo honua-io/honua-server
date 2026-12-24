@@ -19,5 +19,10 @@ public interface IVersionJobRunner
         Guid versionId,
         CancellationToken cancellationToken = default);
 
+    Task<VersionJob> StartPostRowsAsync(
+        string service,
+        VersionPostRowsRequest request,
+        CancellationToken cancellationToken = default);
+
     Task<VersionJob?> GetJobAsync(Guid jobId, CancellationToken cancellationToken = default);
 }

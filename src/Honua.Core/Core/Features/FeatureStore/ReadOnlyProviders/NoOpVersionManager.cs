@@ -61,6 +61,9 @@ public sealed class NoOpVersionManager : IVersionManager
     public Task<VersionPostResult> PostAsync(Guid versionId, CancellationToken cancellationToken = default)
         => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
 
+    public Task<VersionPostResult> PostRowsAsync(VersionPostRowsRequest request, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("Branch versioning is not supported by this data provider.");
+
     public Task<VersionDifferencesResult> GetDifferencesAsync(
         VersionDifferencesRequest request,
         CancellationToken cancellationToken = default)

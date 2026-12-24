@@ -96,6 +96,15 @@ public readonly record struct VersionRestoreRowsRequest
     public IReadOnlyDictionary<int, string>? PublicObjectIdFieldsByLayer { get; init; }
 }
 
+public readonly record struct VersionPostRowsRequest
+{
+    public required Guid VersionId { get; init; }
+
+    public required IReadOnlyList<VersionRowTarget> Rows { get; init; }
+
+    public IReadOnlyDictionary<int, string>? PublicObjectIdFieldsByLayer { get; init; }
+}
+
 public readonly record struct VersionRestoreRowOutcome
 {
     public required int LayerId { get; init; }

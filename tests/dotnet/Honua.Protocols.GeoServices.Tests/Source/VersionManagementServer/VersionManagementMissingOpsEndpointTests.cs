@@ -24,7 +24,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.VersionManagementSer
 
 [Collection("Database")]
 [Protocol(TestProtocols.VersionManagementServer)]
-public sealed class VersionManagementMissingOpsEndpointTests
+public sealed partial class VersionManagementMissingOpsEndpointTests
     : IClassFixture<VersionManagementServerEndpointTests.VersioningHost>, IAsyncLifetime
 {
     private const string ServiceBase = "/rest/services/" + WebAppFixture.TestServiceId + "/VersionManagementServer";
