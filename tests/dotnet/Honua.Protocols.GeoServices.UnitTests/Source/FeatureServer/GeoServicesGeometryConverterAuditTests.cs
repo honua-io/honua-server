@@ -230,12 +230,12 @@ public sealed class GeoServicesGeometryConverterAuditTests
     [UnitTest]
     public void ConvertGeoServicesJsonToWkb_GeometriesOfOneRequest_ShareTheRingWork()
     {
-        var rings = Enumerable.Range(0, 120).Select(RingWithLateSpike).ToArray();
+        var rings = Enumerable.Range(0, 40).Select(RingWithLateSpike).ToArray();
         var json = JsonSerializer.Serialize(new { rings });
         var converter = new GeometryConverter();
 
         converter.ConvertGeoServicesJsonToWkb(json).Should().NotBeEmpty();
-        var act = () => Enumerable.Range(0, 20).Select(_ => converter.ConvertGeoServicesJsonToWkb(json)).ToArray();
+        var act = () => Enumerable.Range(0, 50).Select(_ => converter.ConvertGeoServicesJsonToWkb(json)).ToArray();
 
         act.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
     }
