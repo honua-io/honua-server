@@ -39,6 +39,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         var visitedOffsets = new HashSet<long>();
         var baseState = new BaseImageState { IsLittleEndian = parser.IsLittleEndian };
         var currentOffset = firstIfdOffset;
+        var everyMaskIsUsable = true;
 
         while (currentOffset > 0 && overviewLevels.Count < MaxOverviewLevels && visitedOffsets.Count < MaxVisitedIfds)
         {
@@ -50,6 +51,7 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             var (entries, nextIfdOffset) = await ReadIfdAsync(source, currentOffset, cancellationToken).ConfigureAwait(false);
             if (IsInternalMaskIfd(entries))
             {
+                everyMaskIsUsable &= await AttachMaskAsync(source, (entries, overviewLevels), cancellationToken).ConfigureAwait(false);
                 currentOffset = nextIfdOffset;
                 continue;
             }
@@ -63,6 +65,11 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             };
             overviewLevels.Add(await ParseLevelAsync(source, context, cancellationToken).ConfigureAwait(false));
             currentOffset = nextIfdOffset;
+        }
+
+        if (!everyMaskIsUsable && overviewLevels.Count > 0)
+        {
+            overviewLevels[0] = overviewLevels[0] with { Mask = CogLevelMask.Unusable };
         }
 
         return BuildMetadata(baseState, overviewLevels);
@@ -98,25 +105,42 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
         return false;
     }
 
+    // False unless the mask follows an image of the same size and tile layout and holds one bit per pixel.
+    private static async Task<bool> AttachMaskAsync(
+        HeaderSliceReader source,
+        (IfdEntry[] Entries, List<CogOverviewLevel> Levels) target,
+        CancellationToken cancellationToken)
+    {
+        var mask = new IfdLevelState();
+        foreach (var entry in target.Entries)
+        {
+            ApplyLevelScalarEntry(entry, mask);
+        }
+
+        var index = target.Levels.FindIndex(level => level.Mask is null
+            && (level.Width, level.Height) == (mask.Width, mask.Height)
+            && (level.TileWidth, level.TileHeight) == (mask.TileWidth, mask.TileHeight));
+        var isOneBit = target.Entries.All(static entry => entry.Tag != TiffConstants.TagBitsPerSample || (ushort)entry.ValueOrOffset == 1);
+        if (index < 0 || !isOneBit)
+        {
+            return false;
+        }
+
+        var (offsets, byteCounts) = await ReadTileIndexAsync(source, mask, cancellationToken).ConfigureAwait(false);
+        target.Levels[index] = target.Levels[index] with
+        {
+            Mask = new CogLevelMask(offsets, byteCounts, TiffConstants.GetCompressionName(mask.Compression)),
+        };
+        return true;
+    }
+
     private static async Task<CogOverviewLevel> ParseLevelAsync(
         HeaderSliceReader source,
         LevelParseContext context,
         CancellationToken cancellationToken)
     {
         var levelState = new IfdLevelState();
-        foreach (var entry in context.Entries)
-        {
-            if (context.LevelIndex == 0)
-            {
-                var target = new BaseLevelEntry { Entry = entry, Level = levelState, Base = context.BaseState };
-                await ApplyBaseLevelEntryAsync(source, target, cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                var target = new OverviewLevelEntry { Entry = entry, Level = levelState };
-                await ApplyOverviewLevelEntryAsync(source, target, cancellationToken).ConfigureAwait(false);
-            }
-        }
+        await ApplyLevelEntriesAsync(source, (context, levelState), cancellationToken).ConfigureAwait(false);
 
         if (context.LevelIndex == 0)
         {
@@ -132,7 +156,33 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             tileOffsets,
             tileByteCounts,
             levelState.JpegTables,
-            levelState.Predictor);
+            levelState.Predictor)
+        {
+            TileWidth = levelState.TileWidth,
+            TileHeight = levelState.TileHeight,
+            Compression = TiffConstants.GetCompressionName(levelState.Compression),
+        };
+    }
+
+    private static async Task ApplyLevelEntriesAsync(
+        HeaderSliceReader source,
+        (LevelParseContext Context, IfdLevelState State) level,
+        CancellationToken cancellationToken)
+    {
+        var (context, levelState) = level;
+        foreach (var entry in context.Entries)
+        {
+            if (context.LevelIndex == 0)
+            {
+                var target = new BaseLevelEntry { Entry = entry, Level = levelState, Base = context.BaseState };
+                await ApplyBaseLevelEntryAsync(source, target, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var target = new OverviewLevelEntry { Entry = entry, Level = levelState };
+                await ApplyOverviewLevelEntryAsync(source, target, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     private static async Task ApplyOverviewLevelEntryAsync(
@@ -367,12 +417,8 @@ public sealed class CogMetadataExtractor : ICogMetadataReader
             return;
         }
 
-        if (!IsNonZero(state.XMax) && !IsNonZero(state.XMin) && state.Width > 0)
-        {
-            state.XMax = state.Width;
-            state.YMin = 0;
-            state.YMax = state.Height;
-        }
+        // Without a pixel size nothing places the image, so its extent is its own pixel grid.
+        (state.XMin, state.YMin, state.XMax, state.YMax) = (0, 0, state.Width, state.Height);
     }
 
     private static bool IsNonZero(double value) => (BitConverter.DoubleToInt64Bits(value) & long.MaxValue) != 0;

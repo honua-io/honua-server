@@ -1393,22 +1393,13 @@ internal sealed partial class GeometryServiceHandler(
         HonuaTelemetryScope scope,
         CancellationToken ct)
     {
-        var strings = new string[parameters.Coordinates.Length];
-        for (var i = 0; i < parameters.Coordinates.Length; i++)
-        {
-            var coordinate = parameters.Coordinates[i];
-            var (longitude, latitude) = await ToWgs84Async(coordinate[0], coordinate[1], parameters.SR, ct)
-                .ConfigureAwait(false);
-
-            strings[i] = MgrsConverter.ToMgrs(
-                longitude,
-                latitude,
-                parameters.NumOfDigits,
-                parameters.AddSpaces,
-                parameters.Rounding,
-                parameters.OldStyle,
-                parameters.ZoneOneAt180);
-        }
+        // MGRS and USNG are defined on geographic coordinates, so projected inputs go to WGS84 first.
+        var strings = await GeometryServiceItemBatches.RunAsync(
+            parameters.Coordinates.Length,
+            index => WritePoint(parameters.Coordinates[index][0], parameters.Coordinates[index][1]),
+            async points => (await ProjectItemsAsync(points, new ProjectionSrids(parameters.SR, 4326), ct).ConfigureAwait(false))
+                .Select(point => FormatGridReference(ReadPoint(point), parameters))
+                .ToArray()).ConfigureAwait(false);
 
         var response = new GeometryServiceToGeoCoordinateStringResponse { Strings = strings };
         GeometryServiceLog.BinaryOperationCompleted(_logger, "toGeoCoordinateString", strings.Length);
@@ -1424,13 +1415,17 @@ internal sealed partial class GeometryServiceHandler(
         HonuaTelemetryScope scope,
         CancellationToken ct)
     {
-        var coordinates = new double[parameters.Strings.Length][];
-        for (var i = 0; i < parameters.Strings.Length; i++)
-        {
-            var (longitude, latitude) = MgrsConverter.FromMgrs(parameters.Strings[i], parameters.OldStyle);
-            var (x, y) = await FromWgs84Async(longitude, latitude, parameters.SR, ct).ConfigureAwait(false);
-            coordinates[i] = [x, y];
-        }
+        var coordinates = await GeometryServiceItemBatches.RunAsync(
+            parameters.Strings.Length,
+            index =>
+            {
+                var (longitude, latitude) = MgrsConverter.FromMgrs(parameters.Strings[index], parameters.OldStyle);
+                return WritePoint(longitude, latitude);
+            },
+            async points => (await ProjectItemsAsync(points, new ProjectionSrids(4326, parameters.SR), ct).ConfigureAwait(false))
+                .Select(static point => ReadPoint(point))
+                .Select(static point => new[] { point.X, point.Y })
+                .ToArray()).ConfigureAwait(false);
 
         var response = new GeometryServiceFromGeoCoordinateStringResponse { Coordinates = coordinates };
         GeometryServiceLog.BinaryOperationCompleted(_logger, "fromGeoCoordinateString", coordinates.Length);
@@ -1441,35 +1436,29 @@ internal sealed partial class GeometryServiceHandler(
             contentType: "application/json");
     }
 
-    // MGRS / USNG are defined on geographic (longitude/latitude) coordinates, so
-    // projected inputs are reprojected to WGS84 before grid encoding.
-    private async Task<(double Longitude, double Latitude)> ToWgs84Async(double x, double y, int srid, CancellationToken ct)
-    {
-        if (srid == 4326)
-        {
-            return (x, y);
-        }
+    private static string FormatGridReference(Point point, ToGeoCoordinateStringParameters parameters)
+        => MgrsConverter.ToMgrs(
+            point.X,
+            point.Y,
+            parameters.NumOfDigits,
+            parameters.AddSpaces,
+            parameters.Rounding,
+            parameters.OldStyle,
+            parameters.ZoneOneAt180);
 
-        var pointWkb = new WKBWriter().Write(
+    private static byte[] WritePoint(double x, double y)
+        => new WKBWriter().Write(
             NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory().CreatePoint(new Coordinate(x, y)));
-        var projectedWkb = await _operationService.ProjectAsync(pointWkb, srid, 4326, ct).ConfigureAwait(false);
-        var projected = (Point)new WKBReader().Read(projectedWkb);
-        return (projected.X, projected.Y);
-    }
 
-    private async Task<(double X, double Y)> FromWgs84Async(double longitude, double latitude, int srid, CancellationToken ct)
-    {
-        if (srid == 4326)
-        {
-            return (longitude, latitude);
-        }
+    private static Point ReadPoint(byte[] wkb) => (Point)new WKBReader().Read(wkb);
 
-        var pointWkb = new WKBWriter().Write(
-            NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory().CreatePoint(new Coordinate(longitude, latitude)));
-        var projectedWkb = await _operationService.ProjectAsync(pointWkb, 4326, srid, ct).ConfigureAwait(false);
-        var projected = (Point)new WKBReader().Read(projectedWkb);
-        return (projected.X, projected.Y);
-    }
+    private async Task<IReadOnlyList<byte[]>> ProjectItemsAsync(
+        IReadOnlyList<byte[]> wkbs,
+        ProjectionSrids srids,
+        CancellationToken ct)
+        => srids.Source == srids.Target
+            ? wkbs
+            : await _operationService.ProjectManyAsync(wkbs, srids, ct).ConfigureAwait(false);
 
     private static (string ConversionType, string? Error) ResolveGeoCoordinateConversionType(
         IReadOnlyDictionary<string, StringValues> values)
@@ -1552,7 +1541,7 @@ internal sealed partial class GeometryServiceHandler(
                 return ([], "Parameter 'coordinates' must be a JSON array of [x, y] pairs.");
             }
 
-            // Each pair costs a projection round trip on non-4326 SRs; bound the count
+            // Each pair costs a projection on non-4326 SRs; bound the count
             // like ParseGeometries does for the geometry operations.
             if (doc.RootElement.GetArrayLength() > maxCoordinates)
             {
@@ -1603,7 +1592,7 @@ internal sealed partial class GeometryServiceHandler(
                     return ([], "Parameter 'strings' must be a JSON array of grid reference strings.");
                 }
 
-                // Each string costs a projection round trip on non-4326 SRs; bound the
+                // Each string costs a projection on non-4326 SRs; bound the
                 // count like ParseGeometries does for the geometry operations.
                 if (doc.RootElement.GetArrayLength() > maxStrings)
                 {
@@ -2617,23 +2606,6 @@ internal sealed partial class GeometryServiceHandler(
             DensifyInRequestCrs(geometries.Second, spatialContext, vertexBudget));
     }
 
-    // Without a unit geodesic and preserveShape answer in the unit of a projected CRS; ground stays in meters.
-    private static double ConvertSpheroidArea(double squareMeters, MeasurementParameters parameters, MeasurementSpatialContext spatialContext)
-    {
-        if (parameters.CalculationType == MeasurementCalculationType.Ground || !string.IsNullOrWhiteSpace(parameters.AreaUnit))
-        {
-            return ConvertAreaFromMetersSquared(squareMeters, parameters.AreaUnit);
-        }
-
-        var unitMeters = GroundLengthUnitMeters(unit: null, spatialContext);
-        return squareMeters / (unitMeters * unitMeters);
-    }
-
-    private static double ConvertSpheroidPerimeter(double meters, MeasurementParameters parameters, MeasurementSpatialContext spatialContext)
-        => parameters.CalculationType == MeasurementCalculationType.Ground
-            ? ConvertLengthFromMeters(meters, parameters.LengthUnit)
-            : meters / GroundLengthUnitMeters(parameters.LengthUnit, spatialContext);
-
     // Without a unit a ground length is in the unit of a projected CRS, or in meters on a geographic one.
     private static double GroundLengthUnitMeters(string? unit, MeasurementSpatialContext spatialContext)
     {
@@ -3088,55 +3060,94 @@ internal sealed partial class GeometryServiceHandler(
         HonuaTelemetryScope scope,
         CancellationToken ct)
     {
-        var areas = new double[parameters.GeometryJsonStrings.Length];
-        var lengths = new double[parameters.GeometryJsonStrings.Length];
+        var measurements = parameters.CalculationType == MeasurementCalculationType.Planar
+            ? Array.ConvertAll(
+                parameters.GeometryJsonStrings,
+                geometryJson => MeasurePlanarArea(geometryJson, parameters, spatialContext))
+            : Array.ConvertAll(
+                await GeometryServiceItemBatches.RunAsync(
+                    parameters.GeometryJsonStrings.Length,
+                    index => PrepareForSpheroid(parameters.GeometryJsonStrings[index], parameters, spatialContext),
+                    wkbs => MeasureSpheroidAreasAsync(wkbs, parameters.SR, ct)).ConfigureAwait(false),
+                meters => ConvertFromMeters(meters, parameters, spatialContext));
 
-        for (var i = 0; i < parameters.GeometryJsonStrings.Length; i++)
+        var response = new GeometryServiceAreasAndLengthsResponse
         {
-            var wkb = _geometryConverter.ConvertGeoServicesJsonToWkb(parameters.GeometryJsonStrings[i]);
+            Areas = Array.ConvertAll(measurements, static measurement => measurement.Area),
+            Lengths = Array.ConvertAll(measurements, static measurement => measurement.Perimeter)
+        };
+        GeometryServiceLog.MeasurementOperationCompleted(_logger, "area", measurements.Length);
+        scope.SetSuccess(measurements.Length);
+        return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceAreasAndLengthsResponse, contentType: "application/json");
+    }
 
-            if (parameters.CalculationType == MeasurementCalculationType.Planar)
-            {
-                var geometry = new WKBReader().Read(wkb);
-                var planarLength = ConvertPlanarLengthFromNativeUnits(
-                    geometry.Length,
-                    spatialContext,
-                    parameters.LengthUnit);
-                var planarArea = ConvertPlanarAreaFromNativeUnits(
-                    ApplyPlanarAreaOrientation(geometry.Area, parameters.GeometryJsonStrings[i]),
-                    spatialContext,
-                    parameters.AreaUnit);
-                if (!double.IsFinite(planarLength) || !double.IsFinite(planarArea))
-                {
-                    throw new ArgumentException("Computed planar area or length is not finite.");
-                }
+    private sealed record AreaMeasurement(double Area, double Perimeter);
 
-                lengths[i] = planarLength;
-                areas[i] = planarArea;
-                continue;
-            }
-
-            // preserveShape samples the request-CRS shape. geodesic and ground measure
-            // the input vertices on the existing spheroidal length and area path.
-            var measureWkb = parameters.CalculationType == MeasurementCalculationType.PreserveShape
-                ? DensifyInRequestCrs(new WKBReader().Read(wkb), spatialContext, parameters.VertexBudget)
-                : wkb;
-            var measurementGeometry = await ProjectForGeodeticMeasurementAsync(measureWkb, parameters.SR, ct).ConfigureAwait(false);
-            var measurementBoundary = new WKBWriter().Write(new WKBReader().Read(measurementGeometry).Boundary);
-            var area = await _operationService.AreaAsync(measurementGeometry, 4326, ct).ConfigureAwait(false);
-            var perimeter = await _operationService.LengthAsync(
-                measurementBoundary,
-                4326,
-                ct).ConfigureAwait(false);
-
-            areas[i] = ConvertSpheroidArea(area, parameters, spatialContext);
-            lengths[i] = ConvertSpheroidPerimeter(perimeter, parameters, spatialContext);
+    private AreaMeasurement MeasurePlanarArea(
+        string geometryJson,
+        MeasurementParameters parameters,
+        MeasurementSpatialContext spatialContext)
+    {
+        var geometry = new WKBReader().Read(_geometryConverter.ConvertGeoServicesJsonToWkb(geometryJson));
+        var planarLength = ConvertPlanarLengthFromNativeUnits(geometry.Length, spatialContext, parameters.LengthUnit);
+        var planarArea = ConvertPlanarAreaFromNativeUnits(
+            ApplyPlanarAreaOrientation(geometry.Area, geometryJson),
+            spatialContext,
+            parameters.AreaUnit);
+        if (!double.IsFinite(planarLength) || !double.IsFinite(planarArea))
+        {
+            throw new ArgumentException("Computed planar area or length is not finite.");
         }
 
-        var response = new GeometryServiceAreasAndLengthsResponse { Areas = areas, Lengths = lengths };
-        GeometryServiceLog.MeasurementOperationCompleted(_logger, "area", areas.Length);
-        scope.SetSuccess(areas.Length);
-        return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceAreasAndLengthsResponse, contentType: "application/json");
+        return new AreaMeasurement(planarArea, planarLength);
+    }
+
+    private async Task<AreaMeasurement[]> MeasureSpheroidAreasAsync(
+        IReadOnlyList<byte[]> wkbs,
+        int srid,
+        CancellationToken ct)
+    {
+        var projected = await ProjectItemsAsync(wkbs, new ProjectionSrids(srid, 4326), ct).ConfigureAwait(false);
+        var boundaries = projected
+            .Select(static wkb => new WKBWriter().Write(new WKBReader().Read(wkb).Boundary))
+            .ToArray();
+        var areas = await _operationService.AreaManyAsync(projected, 4326, ct).ConfigureAwait(false);
+        var perimeters = await _operationService.LengthManyAsync(boundaries, 4326, ct).ConfigureAwait(false);
+
+        return areas
+            .Zip(perimeters, static (area, perimeter) => new AreaMeasurement(area, perimeter))
+            .ToArray();
+    }
+
+    // Without a unit geodesic and preserveShape answer in the unit of a projected CRS; ground stays in meters.
+    private static AreaMeasurement ConvertFromMeters(
+        AreaMeasurement meters,
+        MeasurementParameters parameters,
+        MeasurementSpatialContext spatialContext)
+    {
+        var defaultUnitMeters = parameters.CalculationType == MeasurementCalculationType.Ground
+            ? 1d
+            : GroundLengthUnitMeters(unit: null, spatialContext);
+        var area = string.IsNullOrWhiteSpace(parameters.AreaUnit)
+            ? meters.Area / (defaultUnitMeters * defaultUnitMeters)
+            : ConvertAreaFromMetersSquared(meters.Area, parameters.AreaUnit);
+        var perimeter = string.IsNullOrWhiteSpace(parameters.LengthUnit)
+            ? meters.Perimeter / defaultUnitMeters
+            : ConvertLengthFromMeters(meters.Perimeter, parameters.LengthUnit);
+        return new AreaMeasurement(area, perimeter);
+    }
+
+    // preserveShape samples the request-CRS shape. geodesic and ground measure
+    // the input vertices on the existing spheroidal length and area path.
+    private byte[] PrepareForSpheroid(
+        string geometryJson,
+        MeasurementParameters parameters,
+        MeasurementSpatialContext spatialContext)
+    {
+        var wkb = _geometryConverter.ConvertGeoServicesJsonToWkb(geometryJson);
+        return parameters.CalculationType == MeasurementCalculationType.PreserveShape
+            ? DensifyInRequestCrs(new WKBReader().Read(wkb), spatialContext, parameters.VertexBudget)
+            : wkb;
     }
 
     private async Task<IResult> ExecuteLengthAsync(
@@ -3145,42 +3156,36 @@ internal sealed partial class GeometryServiceHandler(
         HonuaTelemetryScope scope,
         CancellationToken ct)
     {
-        var values = new double[parameters.GeometryJsonStrings.Length];
-
-        for (var i = 0; i < parameters.GeometryJsonStrings.Length; i++)
-        {
-            var wkb = _geometryConverter.ConvertGeoServicesJsonToWkb(parameters.GeometryJsonStrings[i]);
-            if (parameters.CalculationType == MeasurementCalculationType.Planar)
-            {
-                var geometry = new WKBReader().Read(wkb);
-                var planarLength = ConvertPlanarLengthFromNativeUnits(
-                    geometry.Length,
-                    spatialContext,
-                    parameters.LengthUnit);
-                if (!double.IsFinite(planarLength))
+        var values = parameters.CalculationType == MeasurementCalculationType.Planar
+            ? Array.ConvertAll(
+                parameters.GeometryJsonStrings,
+                geometryJson => MeasurePlanarLength(geometryJson, parameters, spatialContext))
+            : await GeometryServiceItemBatches.RunAsync(
+                parameters.GeometryJsonStrings.Length,
+                index => PrepareForSpheroid(parameters.GeometryJsonStrings[index], parameters, spatialContext),
+                async wkbs =>
                 {
-                    throw new ArgumentException("Computed planar length is not finite.");
-                }
-
-                values[i] = planarLength;
-                continue;
-            }
-
-            var measureWkb = wkb;
-            if (parameters.CalculationType == MeasurementCalculationType.PreserveShape)
-            {
-                measureWkb = DensifyInRequestCrs(new WKBReader().Read(wkb), spatialContext, parameters.VertexBudget);
-            }
-
-            var measurementGeometry = await ProjectForGeodeticMeasurementAsync(measureWkb, parameters.SR, ct).ConfigureAwait(false);
-            var length = await _operationService.LengthAsync(measurementGeometry, 4326, ct).ConfigureAwait(false);
-            values[i] = ConvertLengthFromMeters(length, parameters.LengthUnit);
-        }
+                    var projected = await ProjectItemsAsync(wkbs, new ProjectionSrids(parameters.SR, 4326), ct).ConfigureAwait(false);
+                    var lengths = await _operationService.LengthManyAsync(projected, 4326, ct).ConfigureAwait(false);
+                    return lengths.Select(length => ConvertLengthFromMeters(length, parameters.LengthUnit)).ToArray();
+                }).ConfigureAwait(false);
 
         var response = new GeometryServiceLengthResponse { Lengths = values };
         GeometryServiceLog.MeasurementOperationCompleted(_logger, "length", values.Length);
         scope.SetSuccess(values.Length);
         return Results.Json(response, GeometryServiceJsonContext.Default.GeometryServiceLengthResponse, contentType: "application/json");
+    }
+
+    private double MeasurePlanarLength(
+        string geometryJson,
+        MeasurementParameters parameters,
+        MeasurementSpatialContext spatialContext)
+    {
+        var geometry = new WKBReader().Read(_geometryConverter.ConvertGeoServicesJsonToWkb(geometryJson));
+        var planarLength = ConvertPlanarLengthFromNativeUnits(geometry.Length, spatialContext, parameters.LengthUnit);
+        return double.IsFinite(planarLength)
+            ? planarLength
+            : throw new ArgumentException("Computed planar length is not finite.");
     }
 
     private static async Task<MeasurementSpatialContext> ResolveMeasurementSpatialContextAsync(
@@ -3426,8 +3431,8 @@ internal sealed partial class GeometryServiceHandler(
             return new WKBWriter().Write(geometry);
         }
 
-        // Sampling inserts vertices from a length and a spacing, as densify does. Each geometry
-        // is measured and dropped before the next is sampled, so only the per-geometry limit
+        // Sampling inserts vertices from a length and a spacing, as densify does. Sampled
+        // geometries are held one size-bounded batch at a time, so only the per-geometry limit
         // applies, checked before this geometry is sampled.
         if (!vertexBudget.FitsOneGeometry(EstimateDensifiedVertices(geometry.Length, spacingNative, 1d)))
         {
@@ -3466,13 +3471,6 @@ internal sealed partial class GeometryServiceHandler(
         }
 
         return Math.Min(PreserveShapeSegmentMeters, Math.Max(extentMeters / 8d, 1d));
-    }
-
-    private async Task<byte[]> ProjectForGeodeticMeasurementAsync(byte[] wkb, int srid, CancellationToken ct)
-    {
-        return srid == 4326
-            ? wkb
-            : await _operationService.ProjectAsync(wkb, srid, 4326, ct).ConfigureAwait(false);
     }
 
     private static double ConvertPlanarLengthFromNativeUnits(

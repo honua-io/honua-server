@@ -33,6 +33,10 @@ public readonly record struct Vector2D(double X, double Y);
 public sealed record SourceTilePlan
 {
     public required IReadOnlyList<SourceTileCoord> Tiles { get; init; }
+
+    // Source pixels the resampler can touch, padded and clipped to the source.
+    public SourcePixelWindow Window { get; init; }
+
     public bool ExceededBudget { get; init; }
     public string? ErrorMessage { get; init; }
 
@@ -96,8 +100,9 @@ public static class RasterWarpPlanner
     public static SourceTilePlan PlanSourceTiles(
         SourcePixelWindow window,
         SourceGridSpec grid,
-        RasterResampling resampling)
-        => PlanSourceTilesCore(window, grid, new TilePlanOptions(resampling == RasterResampling.Bilinear ? 1.0 : 0.0, DefaultMaxSourceTiles));
+        RasterResampling resampling,
+        int maxSourceTiles = DefaultMaxSourceTiles)
+        => PlanSourceTilesCore(window, grid, new TilePlanOptions(resampling == RasterResampling.Bilinear ? 1.0 : 0.0, maxSourceTiles));
 
     public static SourceTilePlan PlanSourceTiles(
         SourcePixelWindow window,
@@ -143,7 +148,7 @@ public static class RasterWarpPlanner
             }
         }
 
-        return new SourceTilePlan { Tiles = tiles };
+        return new SourceTilePlan { Tiles = tiles, Window = clipped };
     }
 
     private static SourcePixelWindow ClipWindow(SourcePixelWindow window, SourceGridSpec grid, double padPixels)

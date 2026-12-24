@@ -426,7 +426,7 @@ internal static partial class Wps20Endpoint
         }
         if (string.Equals(responseForm, "raw", StringComparison.OrdinalIgnoreCase))
         {
-            return Results.Content(value.Value, value.MimeType ?? "text/plain", Encoding.UTF8);
+            return Wps20ConformanceEcho.CreateSafeContentResult(context, value);
         }
         return EchoResult(context, echo, value, outputId, transmission, null);
     }
@@ -596,7 +596,8 @@ internal static partial class Wps20Endpoint
         {
             var token = echo.Store(value, outputId, "value", "raw");
             var href = X(echo.BuildPublicUrl(context, $"/wps/conformance/results/{token}"));
-            body = $"<wps:Reference xmlns:xlink=\"http://www.w3.org/1999/xlink\" mimeType=\"{X(value.MimeType ?? "text/plain")}\" xlink:href=\"{href}\"/>";
+            var safeMimeType = Wps20ConformanceEcho.ResolveSafeResponseMediaType(value.MimeType);
+            body = $"<wps:Reference xmlns:xlink=\"http://www.w3.org/1999/xlink\" mimeType=\"{X(safeMimeType)}\" xlink:href=\"{href}\"/>";
         }
         else if (value.Kind == EchoValueKind.ComplexText)
         {
@@ -610,17 +611,18 @@ internal static partial class Wps20Endpoint
         {
             body = $"<wps:Data mimeType=\"{X(value.MimeType ?? "text/plain")}\"><wps:LiteralValue>{X(value.Value)}</wps:LiteralValue></wps:Data>";
         }
+        Wps20ConformanceEcho.MarkAsDownload(context);
         var jobAttribute = jobId is null ? string.Empty : $" jobID=\"{X(jobId)}\"";
         return Xml($"<?xml version=\"1.0\" encoding=\"UTF-8\"?><wps:Result xmlns:wps=\"{WpsNamespace}\" xmlns:ows=\"{OwsNamespace}\"{jobAttribute}><wps:Output><ows:Identifier>{X(outputId)}</ows:Identifier>{body}</wps:Output></wps:Result>");
     }
 
-    private static IResult GetConformanceResultReference(string token, Wps20ConformanceEcho echo)
+    private static IResult GetConformanceResultReference(HttpContext context, string token, Wps20ConformanceEcho echo)
     {
         if (!echo.Enabled || !echo.TryGet(token, out var stored))
         {
             return Results.NotFound();
         }
-        return Results.Content(stored.Value.Value, stored.Value.MimeType ?? "text/plain", Encoding.UTF8);
+        return Wps20ConformanceEcho.CreateSafeContentResult(context, stored.Value);
     }
 
     private static IResult StatusInfo(ExecutionJobRecord job, int statusCode = StatusCodes.Status200OK)

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Queries.Filters;
 using Npgsql;
 using NpgsqlTypes;
@@ -65,9 +66,11 @@ internal static class LayerSinkRowSql
     private static string TypedFields(LayerSinkTable table)
         => $"CROSS JOIN LATERAL jsonb_populate_record(NULL::{table.QualifiedName}, incoming.field_values) AS fields";
 
-    // Geometry is transformed from the SRID each feature carries into the destination's SRID.
+    // Geometry is transformed from the SRID each feature carries into the destination's SRID and dimension.
     public static string Geometry(LayerSinkTable table)
-        => $"ST_Transform(ST_SetSRID(ST_GeomFromWKB(incoming.wkb), incoming.srid), {table.Srid.ToString(CultureInfo.InvariantCulture)})";
+        => GeometryColumnDimension.Conform(
+            $"ST_Transform(ST_SetSRID(ST_GeomFromWKB(incoming.wkb), incoming.srid), {table.Srid.ToString(CultureInfo.InvariantCulture)})",
+            table.Columns.Single(column => column.Name == table.GeometryColumn).ForceDimensionFunction);
 
     public static string MirroredAttributes => $"(incoming.attributes - {LayerSinkSql.Literal(LayerSinkSql.ReservedBatchField)})";
 

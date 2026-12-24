@@ -11,10 +11,12 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
+using Honua.Core.Features.Raster.Warp;
 using Honua.Core.Features.Tiles;
 using Honua.FileStorage;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Protocols.Cog;
 
@@ -29,6 +31,8 @@ internal static class CogServiceCollectionExtensions
         // enforces the ceiling from its own ETag-pinned bounded header probe.
         services.Configure<CatalogRasterSourceOptions>(
             configuration.GetSection(CatalogRasterSourceOptions.SectionName));
+
+        ConfigureDynamicTiling(services, configuration);
 
         // Register the tile resolver and public tile endpoint orchestration service
         AddCogTileServing(services);
@@ -51,6 +55,35 @@ internal static class CogServiceCollectionExtensions
         return services;
     }
 
+    private static void ConfigureDynamicTiling(IServiceCollection services, IConfiguration configuration)
+        => services.AddOptions<RasterDynamicTilingOptions>()
+            .Configure(options =>
+            {
+                configuration.GetSection(RasterDynamicTilingOptions.SectionName).Bind(options);
+                var failures = new List<string>();
+                options.Validate(failures);
+                if (failures.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        "Invalid raster dynamic tiling configuration:" + Environment.NewLine + string.Join(Environment.NewLine, failures));
+                }
+            })
+            .ValidateOnStart();
+
+    private static void AddCogReprojection(IServiceCollection services)
+    {
+        services.AddSingleton<CogControlGridCache>();
+        services.AddScoped(sp => new CogControlGridTransformer(
+            sp.GetService<ICoordinateTransformService>(),
+            sp.GetRequiredService<CogControlGridCache>().Entries));
+        services.AddScoped<ICogFootprintTransformer>(static sp => sp.GetRequiredService<CogControlGridTransformer>());
+        services.AddScoped<ICogWarpedReader>(sp => new CogWarpedTileReader(
+            sp.GetServices<ICloudRangeReader>(),
+            sp.GetRequiredService<ITileMatrixSetRegistry>(),
+            sp.GetRequiredService<CogControlGridTransformer>(),
+            sp.GetRequiredService<IOptions<RasterDynamicTilingOptions>>()));
+    }
+
     private static void AddCogTileServing(IServiceCollection services)
     {
         services.TryAddSingleton<RuntimeProfileAvailability>();
@@ -60,13 +93,7 @@ internal static class CogServiceCollectionExtensions
             sp.GetServices<ICloudRangeReader>(),
             sp.GetRequiredService<ICogMetadataReader>(),
             sp.GetRequiredService<ILogger<CogRegistrationSourceCheck>>()));
-        services.AddScoped(sp => new CogControlGridTransformer(
-            sp.GetService<ICoordinateTransformService>(),
-            sp.GetRequiredService<IMemoryCache>()));
-        services.AddScoped<ICogWarpedReader>(sp => new CogWarpedTileReader(
-            sp.GetServices<ICloudRangeReader>(),
-            sp.GetRequiredService<ITileMatrixSetRegistry>(),
-            sp.GetRequiredService<CogControlGridTransformer>()));
+        AddCogReprojection(services);
         services.AddScoped(sp => new CogTileResolver(new CogTileResolverDependencies
         {
             RangeReaders = sp.GetServices<ICloudRangeReader>(),
@@ -77,7 +104,9 @@ internal static class CogServiceCollectionExtensions
             LicenseEntitlementService = sp.GetService<ILicenseEntitlementService>(),
             AdmissionPolicy = sp.GetService<IRasterAdmissionPolicy>(),
             NativeWorkers = sp.GetRequiredService<NativeGeoprocessingWorkers>(),
-            WarpedReader = sp.GetService<ICogWarpedReader>()
+            WarpedReader = sp.GetRequiredService<ICogWarpedReader>(),
+            TileMatrixSets = sp.GetRequiredService<ITileMatrixSetRegistry>(),
+            Footprints = sp.GetRequiredService<ICogFootprintTransformer>()
         }));
         services.AddScoped<ICogTileResolver>(sp => sp.GetRequiredService<CogTileResolver>());
         services.AddScoped(sp => new CogTileEndpointService(new CogTileEndpointDependencies
@@ -87,6 +116,7 @@ internal static class CogServiceCollectionExtensions
             GraphProvider = sp.GetRequiredService<IMetadataV2GraphProvider>(),
             LayerAccessAuthorizer = sp.GetRequiredService<ILayerAccessAuthorizer>(),
             ProblemWriter = sp.GetRequiredService<CogUnsupportedProblemWriter>(),
+            TileMatrixSets = sp.GetRequiredService<ITileMatrixSetRegistry>(),
             LicenseEntitlementService = sp.GetService<ILicenseEntitlementService>()
         }));
     }

@@ -208,26 +208,52 @@ internal sealed class PostgresGeometryOperationService(
     }
 
     public async Task<byte[]> ProjectAsync(byte[] wkb, int fromSrid, int toSrid, CancellationToken ct = default)
+        => (await ProjectManyAsync([wkb], new ProjectionSrids(fromSrid, toSrid), ct).ConfigureAwait(false))[0];
+
+    public async Task<IReadOnlyList<byte[]>> ProjectManyAsync(
+        IReadOnlyList<byte[]> wkbs,
+        ProjectionSrids srids,
+        CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(wkbs);
+
         // Same-SRID no-op optimization
-        if (fromSrid == toSrid)
+        if (srids.Source == srids.Target || wkbs.Count == 0)
         {
-            return wkb;
+            return wkbs;
         }
 
         await using var connection = await _connectionProvider.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
+        cmd.CommandText = SelectPerItem("ST_AsBinary(ST_Transform(ST_SetSRID(item.wkb::geometry, $2), $3))");
+        cmd.Parameters.Add(new NpgsqlParameter
+        {
+            Value = wkbs.Select(wkb => ClampSourceForWebMercator(wkb, srids.Source, srids.Target)).ToArray()
+        });
+        cmd.Parameters.Add(new NpgsqlParameter { Value = srids.Source });
+        cmd.Parameters.Add(new NpgsqlParameter { Value = srids.Target });
 
-        wkb = ClampSourceForWebMercator(wkb, fromSrid, toSrid);
+        return await ReadPerItemAsync<byte[]>(cmd, "project", ct).ConfigureAwait(false);
+    }
 
-        cmd.CommandText = "SELECT ST_AsBinary(ST_Transform(ST_SetSRID($1::geometry, $2), $3))";
+    private static string SelectPerItem(string expression)
+        => $"SELECT {expression} FROM unnest($1::bytea[]) WITH ORDINALITY AS item(wkb, position) ORDER BY item.position";
 
-        cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
-        cmd.Parameters.Add(new NpgsqlParameter { Value = fromSrid });
-        cmd.Parameters.Add(new NpgsqlParameter { Value = toSrid });
+    private static async Task<IReadOnlyList<T>> ReadPerItemAsync<T>(DbCommand cmd, string operation, CancellationToken ct)
+    {
+        var results = new List<T>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            if (await reader.IsDBNullAsync(0, ct).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException($"PostGIS {operation} returned null.");
+            }
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return result as byte[] ?? throw new InvalidOperationException("PostGIS project returned null.");
+            results.Add(await reader.GetFieldValueAsync<T>(0, ct).ConfigureAwait(false));
+        }
+
+        return results;
     }
 
     public async Task<byte[]> ProjectAsync(
@@ -444,55 +470,52 @@ internal sealed class PostgresGeometryOperationService(
     }
 
     public async Task<double> AreaAsync(byte[] wkb, int srid, CancellationToken ct = default)
-    {
-        await using var connection = await _connectionProvider.OpenConnectionAsync(ct).ConfigureAwait(false);
-        var crsMetrics = await GetCrsMetricsAsync(connection, srid, ct).ConfigureAwait(false);
-        await using var cmd = connection.CreateCommand();
+        => (await AreaManyAsync([wkb], srid, ct).ConfigureAwait(false))[0];
 
-        if (crsMetrics.MeasuresOnSpheroid)
-        {
-            cmd.CommandText = "SELECT ST_Area(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography)";
-            cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
-            cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
-        }
-        else
-        {
-            cmd.CommandText = "SELECT ST_Area(ST_SetSRID($1::geometry, $2)) * $3";
-            cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
-            cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
-            cmd.Parameters.Add(new NpgsqlParameter { Value = crsMetrics.MetersPerUnit * crsMetrics.MetersPerUnit });
-        }
-
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return Convert.ToDouble(
-            result ?? throw new InvalidOperationException("PostGIS area returned null."),
-            System.Globalization.CultureInfo.InvariantCulture);
-    }
+    public Task<IReadOnlyList<double>> AreaManyAsync(IReadOnlyList<byte[]> wkbs, int srid, CancellationToken ct = default)
+        => MeasurePerItemAsync(new PerItemMeasurement(_areaMeasure, wkbs, srid), ct);
 
     public async Task<double> LengthAsync(byte[] wkb, int srid, CancellationToken ct = default)
+        => (await LengthManyAsync([wkb], srid, ct).ConfigureAwait(false))[0];
+
+    public Task<IReadOnlyList<double>> LengthManyAsync(IReadOnlyList<byte[]> wkbs, int srid, CancellationToken ct = default)
+        => MeasurePerItemAsync(new PerItemMeasurement(_lengthMeasure, wkbs, srid), ct);
+
+    private sealed record Measure(string Name, string SqlFunction, Func<double, double> UnitFactor);
+
+    private sealed record PerItemMeasurement(Measure Measure, IReadOnlyList<byte[]> Wkbs, int Srid);
+
+    private static readonly Measure _areaMeasure = new(
+        "area", "ST_Area", static metersPerUnit => metersPerUnit * metersPerUnit);
+    private static readonly Measure _lengthMeasure = new(
+        "length", "ST_Length", static metersPerUnit => metersPerUnit);
+
+    private async Task<IReadOnlyList<double>> MeasurePerItemAsync(PerItemMeasurement measurement, CancellationToken ct)
     {
+        var (measure, wkbs, srid) = measurement;
+        ArgumentNullException.ThrowIfNull(wkbs);
+        if (wkbs.Count == 0)
+        {
+            return [];
+        }
+
         await using var connection = await _connectionProvider.OpenConnectionAsync(ct).ConfigureAwait(false);
         var crsMetrics = await GetCrsMetricsAsync(connection, srid, ct).ConfigureAwait(false);
         await using var cmd = connection.CreateCommand();
-
+        cmd.Parameters.Add(new NpgsqlParameter { Value = wkbs.ToArray() });
+        cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
         if (crsMetrics.MeasuresOnSpheroid)
         {
-            cmd.CommandText = "SELECT ST_Length(ST_Transform(ST_SetSRID($1::geometry, $2), 4326)::geography)";
-            cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
-            cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
+            cmd.CommandText = SelectPerItem(
+                $"{measure.SqlFunction}(ST_Transform(ST_SetSRID(item.wkb::geometry, $2), 4326)::geography)");
         }
         else
         {
-            cmd.CommandText = "SELECT ST_Length(ST_SetSRID($1::geometry, $2)) * $3";
-            cmd.Parameters.Add(new NpgsqlParameter { Value = wkb });
-            cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
-            cmd.Parameters.Add(new NpgsqlParameter { Value = crsMetrics.MetersPerUnit });
+            cmd.CommandText = SelectPerItem($"{measure.SqlFunction}(ST_SetSRID(item.wkb::geometry, $2)) * $3");
+            cmd.Parameters.Add(new NpgsqlParameter { Value = measure.UnitFactor(crsMetrics.MetersPerUnit) });
         }
 
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        return Convert.ToDouble(
-            result ?? throw new InvalidOperationException("PostGIS length returned null."),
-            System.Globalization.CultureInfo.InvariantCulture);
+        return await ReadPerItemAsync<double>(cmd, measure.Name, ct).ConfigureAwait(false);
     }
 
     public async Task<double> DistanceAsync(byte[] wkbA, byte[] wkbB, int srid, CancellationToken ct = default)

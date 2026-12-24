@@ -66,8 +66,8 @@ Single-geometry operations; inputs are base64-encoded WKB plus an SRID. Managed 
 | `geometry.intersect` | Intersection of two geometries. | `targetWkb`, `intersectorWkb`, `srid` | job, workflow |
 | `geometry.clip` | Clip to the bounding envelope of a clip geometry. | `targetWkb`, `clipEnvelopeWkb`, `srid` | job, workflow |
 | `geometry.difference` | Subtract an eraser geometry. | `targetWkb`, `eraserWkb`, `srid` | job, workflow |
-| `geometry.area` | Planar or geodesic (WGS84 ellipsoid, any input CRS) area of a polygon, in `unit` (default square meters; planar area on a geographic CRS stays in square degrees; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
-| `geometry.length` | Planar or geodesic (WGS84 ellipsoid, any input CRS) length of a line (or polygon perimeter), in `unit` (default meters; planar length on a geographic CRS stays in degrees; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.area` | Planar or geodesic (WGS84 ellipsoid, any input CRS) area of a polygon, in `unit` (default square meters; planar area on a geographic CRS stays in square degrees and refuses `unit`; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
+| `geometry.length` | Planar or geodesic (WGS84 ellipsoid, any input CRS) length of a line (or polygon perimeter), in `unit` (default meters; planar length on a geographic CRS stays in degrees and refuses `unit`; Web Mercator is always measured on the ellipsoid). | `wkb`, `srid`, `geodesic`, `unit` | job, workflow |
 | `geometry.centroid` | Centroid point. | `wkb`, `srid` | job, workflow |
 | `geometry.convex-hull` | Convex hull (PostGIS `ST_ConvexHull` semantics). | `wkb`, `srid` | job, workflow |
 | `geometry.dissolve` | Union by optional group key, one feature per group. | `wkbs`, `srid`, `groupKeys` | job, workflow |
@@ -151,9 +151,9 @@ DEM-derived raster products executed by the GDAL worker via `gdaldem` / `gdal_co
 
 | Process ID | Description | Key parameters | Entry points |
 | --- | --- | --- | --- |
-| `surface.slope` | Slope raster. | `units` (degrees/percent), `zFactor` | job, workflow |
+| `surface.slope` | Slope raster. | `units` (degrees/percent), `zFactor` (omit to scale from the raster CRS) | job, workflow |
 | `surface.aspect` | Compass-bearing aspect raster. | `source` | job, workflow |
-| `surface.hillshade` | Hillshade raster. | `azimuth` (315), `altitude` (45), `zFactor` | job, workflow |
+| `surface.hillshade` | Hillshade raster. | `azimuth` (315), `altitude` (45), `zFactor` (omit to scale from the raster CRS) | job, workflow |
 | `surface.rugosity-tri` | Terrain ruggedness index (3×3 window only). | `windowRadius` (must be 1) | job, workflow |
 | `surface.rugosity-tpi` | Topographic position index (3×3 window only). | `windowRadius` (must be 1) | job, workflow |
 | `surface.roughness` | Roughness raster (3×3 window only). | `windowRadius` (must be 1) | job, workflow |
@@ -246,7 +246,7 @@ GeoETL DAG sources that produce a FeatureCollection artifact. Seven are managed 
 | Process ID | Description | Key parameters | Profile | Entry points |
 | --- | --- | --- | --- | --- |
 | `source.geojson` | Parse inline GeoJSON (or a data URI) into the standard FeatureCollection. | `inline` or `input` | managed | workflow |
-| `source.csv` | Parse inline CSV; geometry from a WKT column or lon/lat pair. | `inline`, `delimiter` | managed | workflow |
+| `source.csv` | Parse inline CSV; geometry from a WKT column or lon/lat pair. A field is quoted only when it starts with a quote; an unbalanced quote fails the job and names its line. | `inline`, `delimiter` | managed | workflow |
 | `source.honua-layer` | Stream a Honua catalog layer through the canonical query pipeline. | `layerId`, `where`, `bbox`, `outFields`, `outSrid`, `since`, `watermarkField` | managed | workflow |
 | `source.esri-featureserver` | Stream a GeoServices REST FeatureServer/MapServer layer (paged), GSR JSON → GeoJSON. | `serviceUrl`, `esriLayerId`, `where`, `outFields`, `outSrid`, `pageSize`, token/credential params, `since` | managed | workflow |
 | `source.ogc-features` | Stream an OGC API Features collection via `rel=next` link paging; `where` is CQL2-text. | `serviceUrl`, `collectionId`, `where`, `bbox`, `pageSize`, credential params, `since` | managed | workflow |
@@ -262,8 +262,8 @@ Terminate a workflow by writing the input FeatureCollection and emitting a resul
 | --- | --- | --- | --- |
 | `sink.geojson-file` | Write an immutable GeoJSON file in the admitted job and attempt namespace. | `input`, `path` | workflow |
 | `sink.quarantine` | Write immutable job-owned rejected rows with batch id and reason. | `input`, `path`, `reasonField`, `batchId` | workflow |
-| `sink.external-postgis` | Load features into a customer-owned PostGIS database via a registered secure connection (never a raw connection string). Geometry is transformed from the features' SRID into `targetSrid`. | `input`, `connectionName`/`connectionId`, `table`, `targetSrid`, `schema`, `geometryColumn`, `batchSize` | workflow |
-| `sink.honua-layer` | Load features into a table in the Honua catalog database (append/replace/upsert). Fields are written by name to the destination's typed columns; a field with no matching column or a value of the wrong type fails the load and names the field. Geometry is transformed into the destination's SRID. A missing table is created with typed columns and a generated `id` key (`honua_id` when the features carry their own `id`) and is not published until you publish it as a layer. An `upsert` updates every row whose key fields match in place: the row keeps its id and any column the feature does not carry, an explicit null clears a column, and features that match no row are inserted. Two input features with the same key fail the load. Loading into a published layer's table needs insert permission on the layer, plus delete for `replace` and update for `upsert`, and refreshes the layer's extent, tiles and caches. Executed by `HonuaLayerSinkExecutor` through the optional `IHonuaLayerSink` capability; **fails closed with a clear "unavailable in this deployment" message in lean, database-free deployments**. | `input`, `layer`, `targetSrid`, `loadMode`, `keyFields`, `schema`, `geometryColumn`, `batchId` | workflow |
+| `sink.external-postgis` | Load features into a customer-owned PostGIS database via a registered secure connection (never a raw connection string). Geometry is transformed from the features' SRID into `targetSrid`, and Z or M is dropped or filled with 0 to match a column that declares its dimension. A `batchId` that is already loaded writes nothing: the result carries `replayed: true` and a warning. | `input`, `connectionName`/`connectionId`, `table`, `targetSrid`, `schema`, `geometryColumn`, `batchSize`, `batchId` | workflow |
+| `sink.honua-layer` | Load features into a table in the Honua catalog database (append/replace/upsert). Fields are written by name to the destination's typed columns; a field with no matching column or a value of the wrong type fails the load and names the field. Geometry is transformed into the destination's SRID, and Z or M is dropped or filled with 0 to match a column that declares its dimension. A `batchId` that is already loaded writes nothing: the result carries `replayed: true` and a warning. A missing table is created with typed columns and a generated `id` key (`honua_id` when the features carry their own `id`) and is not published until you publish it as a layer. An `upsert` updates every row whose key fields match in place: the row keeps its id and any column the feature does not carry, an explicit null clears a column, and features that match no row are inserted. Two input features with the same key fail the load. Loading into a published layer's table needs insert permission on the layer, plus delete for `replace` and update for `upsert`, and refreshes the layer's extent, tiles and caches. Executed by `HonuaLayerSinkExecutor` through the optional `IHonuaLayerSink` capability; **fails closed with a clear "unavailable in this deployment" message in lean, database-free deployments**. | `input`, `layer`, `targetSrid`, `loadMode`, `keyFields`, `schema`, `geometryColumn`, `batchId` | workflow |
 
 Native-format sinks (shapefile, GeoPackage) are deferred to the GDAL worker stream; for those, convert with `gdal.ogr2ogr`.
 

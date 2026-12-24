@@ -76,9 +76,9 @@ public sealed class GeometryServiceAnswerTests
     public async Task AreasAndLengths_OnTheSpheroid_AnswersInTheCrsUnitExceptForGround(
         string calculationType, string? lengthUnit, double expectedLength)
     {
-        _engine.ProjectAsync(default!, default, default, default(CancellationToken)).ReturnsForAnyArgs(call => (byte[])call.Args()[0]);
-        _engine.AreaAsync(default!, default, default).ReturnsForAnyArgs(1000d);
-        _engine.LengthAsync(default!, default, default).ReturnsForAnyArgs(1000d);
+        _engine.ProjectManyAsync(default!, default, default).ReturnsForAnyArgs(call => call.Arg<IReadOnlyList<byte[]>>());
+        _engine.AreaManyAsync(default!, default, default).ReturnsForAnyArgs([1000d]);
+        _engine.LengthManyAsync(default!, default, default).ReturnsForAnyArgs([1000d]);
 
         var answer = await AnswerAsync(handler => handler.HandleAreaAsync, new()
         {

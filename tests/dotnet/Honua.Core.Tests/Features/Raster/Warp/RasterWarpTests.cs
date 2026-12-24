@@ -133,6 +133,43 @@ public sealed class RasterWarpTests
         nearNoData.IsValid.Should().BeFalse();
     }
 
+    // protects=imagery stays smooth up to its outer edge; fails_when=samples in the outer half pixel snap to the nearest
+    // pixel or leave the image; no_claim=pixels next to nodata, which stay nearest.
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void SampleBilinear_OuterHalfPixel_InterpolatesAlongTheEdge()
+    {
+        var plane = new SourceRasterPlane { Width = 2, Height = 2, Samples = [10, 20, 30, 40] };
+
+        RasterWarpResampler.SampleBilinear(plane, 0.2, 1.0).Value.Should().BeApproximately(20.0, 1e-9);
+        RasterWarpResampler.SampleBilinear(plane, 1.0, 1.9).Value.Should().BeApproximately(35.0, 1e-9);
+        RasterWarpResampler.SampleBilinear(plane, 0.1, 0.1).Should().Be(RasterSample.Valid(10));
+        RasterWarpResampler.SampleBilinear(plane, -0.1, 1.0).IsValid.Should().BeFalse();
+        RasterWarpResampler.SampleBilinear(plane, 1.0, 2.0).IsValid.Should().BeFalse();
+    }
+
+    // protects=a wrong tiling limit stops the server at startup; fails_when=a limit outside its range is accepted;
+    // no_claim=whether a permitted limit suits a given host.
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Validate_LimitsOutsideTheirRange_AreRefused()
+    {
+        FailuresOf(new RasterDynamicTilingOptions()).Should().BeEmpty();
+        FailuresOf(new RasterDynamicTilingOptions { MaxSourceTilesPerOutputTile = 64 }).Should().BeEmpty();
+
+        FailuresOf(new RasterDynamicTilingOptions { MaxSourceTilesPerOutputTile = 0 }).Should().ContainSingle();
+        FailuresOf(new RasterDynamicTilingOptions { MaxSourceTilesPerOutputTile = 65 }).Should().ContainSingle();
+        FailuresOf(new RasterDynamicTilingOptions { MaxCompressedBytesPerOutputTile = 0, MaxDecodedBytesPerOutputTile = long.MaxValue })
+            .Should().HaveCount(2);
+    }
+
+    private static List<string> FailuresOf(RasterDynamicTilingOptions options)
+    {
+        var failures = new List<string>();
+        options.Validate(failures);
+        return failures;
+    }
+
     [Trait("Tier", "Fast")]
     [Fact]
     public void ResamplePlane_SetsMaskZeroForNoDataAndOutside()

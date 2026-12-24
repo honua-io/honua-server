@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json.Serialization;
 using Honua.Core.Features.Infrastructure.Domain;
 
 namespace Honua.Core.Features.Raster.Domain;
@@ -31,7 +32,27 @@ public sealed record CogOverviewLevel(
     long[] TileOffsets,
     int[] TileByteCounts,
     byte[]? JpegTables = null,
-    int Predictor = 0);
+    int Predictor = 0)
+{
+    // Zero and null mean the level is stored like the full-resolution image.
+    public int TileWidth { get; init; }
+
+    public int TileHeight { get; init; }
+
+    public string? Compression { get; init; }
+
+    public CogLevelMask? Mask { get; init; }
+}
+
+// One-bit validity tiles on the same tile grid as the level they belong to; a set bit marks a valid pixel.
+public sealed record CogLevelMask(long[] TileOffsets, int[] TileByteCounts, string Compression)
+{
+    // Marks a file whose mask cannot be matched to its image; the marker is stored with the tile index.
+    public static CogLevelMask Unusable { get; } = new([], [], string.Empty);
+
+    [JsonIgnore]
+    public bool IsUsable => Compression.Length > 0;
+}
 
 public sealed record CogOverviewLevelSummary(int Level, int Width, int Height);
 

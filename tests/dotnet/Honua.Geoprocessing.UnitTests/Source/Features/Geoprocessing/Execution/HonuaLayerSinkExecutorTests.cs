@@ -124,6 +124,47 @@ public sealed partial class HonuaLayerSinkExecutorTests
     }
 
     [UnitTest]
+    public async Task HonuaLayerSink_BatchAlreadyLoaded_ReportsThatNothingWasWritten()
+    {
+        var (warnings, receipt) = await LoadNightlyBatchAsync(new CapturingLayerSink { Replays = true });
+
+        warnings.Should().Contain(warning => warning.Contains("wrote nothing", StringComparison.Ordinal));
+        receipt.TryGetProperty("replayed", out _).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task HonuaLayerSink_NewBatch_IsNotReportedAsAlreadyLoaded()
+    {
+        var (warnings, receipt) = await LoadNightlyBatchAsync(new CapturingLayerSink());
+
+        warnings.Should().NotContain(warning => warning.Contains("wrote nothing", StringComparison.Ordinal));
+        receipt.TryGetProperty("replayed", out _).Should().BeFalse();
+    }
+
+    private static async Task<(IReadOnlyList<string> Warnings, JsonElement Receipt)> LoadNightlyBatchAsync(CapturingLayerSink sink)
+    {
+        using var securityScope = BeginAdminSubmitterScope();
+        var receipts = new List<JsonElement>();
+        var context = GpGeometryAndLayerHardeningTests.CreateContext();
+        context.When(c => c.RecordCommittedEffectAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(call => receipts.Add(DecodeDescriptor(call.Arg<string>())));
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, sink, EmptyCatalogScopeFactory());
+
+        var result = await executor.ExecuteAsync(
+            GpGeometryAndLayerHardeningTests.CreateJob(
+                HonuaLayerSinkExecutor.HandledProcessId,
+                ("input", BuildInputUri(Feature(Point(1, 2), ("name", "a")))),
+                ("layer", "parcels"),
+                ("batchId", "nightly")),
+            context,
+            CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionJobStatus.Succeeded, result.ErrorMessage);
+        return (result.Warnings, receipts.Should().ContainSingle().Which);
+    }
+
+    [UnitTest]
     public async Task HonuaLayerSink_LoadsRowsThroughCapability_AppendMode()
     {
         using var securityScope = BeginAdminSubmitterScope();
@@ -594,6 +635,8 @@ public sealed partial class HonuaLayerSinkExecutorTests
 
         public IReadOnlyList<HonuaLayerSinkRow>? Rows { get; private set; }
 
+        public bool Replays { get; init; }
+
         public Task<HonuaLayerSinkOutcome> LoadAsync(
             HonuaLayerSinkRequest request,
             IReadOnlyList<HonuaLayerSinkRow> rows,
@@ -601,7 +644,7 @@ public sealed partial class HonuaLayerSinkExecutorTests
         {
             Request = request;
             Rows = rows;
-            return Task.FromResult(new HonuaLayerSinkOutcome(rows.Count, request.Schema, request.Table, request.BatchId));
+            return Task.FromResult(new HonuaLayerSinkOutcome(rows.Count, request.Schema, request.Table, request.BatchId) { Replayed = Replays });
         }
     }
 

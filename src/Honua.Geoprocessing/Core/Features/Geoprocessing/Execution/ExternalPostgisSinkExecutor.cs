@@ -9,6 +9,7 @@ using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
@@ -158,6 +159,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
 
         long written = 0;
         long rejected = 0;
+        var replayed = false;
         try
         {
             await using var connection = target.Connection!;
@@ -184,6 +186,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
                 if (await TryReadReceiptAsync(tx, receiptKey, cancellationToken).ConfigureAwait(false) is { } replay)
                 {
                     (written, rejected) = replay;
+                    replayed = true;
                     await tx.CommitAsync(CancellationToken.None).ConfigureAwait(false);
                 }
                 else
@@ -199,6 +202,8 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
                             Table = table,
                             GeometryColumn = geometryColumn,
                             TargetSrid = targetSrid,
+                            ForceDimensionFunction = await ReadForceDimensionFunctionAsync(
+                                tx, new DatabaseColumnName(new DatabaseTableName(schema, table), geometryColumn), cancellationToken).ConfigureAwait(false),
                             BatchSize = batchSize,
                             BatchId = batchId,
                             IdempotencyColumn = idempotencyColumn,
@@ -244,14 +249,16 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
 
         // The transaction has committed. Cancellation may stop later work, but must
         // not suppress this destination receipt or misreport the committed load.
+        var receipt = ReceiptMembers(schema, table, batchId, written, rejected, endpointFingerprint, committed: true);
         await context.RecordCommittedEffectAsync(
-            SinkResultArtifact.Build(
-                HandledProcessId,
-                ReceiptMembers(schema, table, batchId, written, rejected, endpointFingerprint, committed: true)),
+            SinkResultArtifact.Build(HandledProcessId, replayed ? SinkBatchReplay.MarkReceipt(receipt) : receipt),
             CancellationToken.None).ConfigureAwait(false);
         await context.ReportProgressAsync(100, $"{HandledProcessId} completed", CancellationToken.None).ConfigureAwait(false);
 
-        return JobExecutionResult.Succeeded() with { CompletedWithCommittedEffects = true };
+        return JobExecutionResult.Succeeded(replayed ? [SinkBatchReplay.Warning(batchId)] : []) with
+        {
+            CompletedWithCommittedEffects = true,
+        };
     }
 
     private static (string Name, object Value)[] ReceiptMembers(
@@ -496,6 +503,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         public required string Table { get; init; }
         public required string GeometryColumn { get; init; }
         public required int TargetSrid { get; init; }
+        public string? ForceDimensionFunction { get; init; }
         public required int BatchSize { get; init; }
         public required string BatchId { get; init; }
         public string? IdempotencyColumn { get; init; }
@@ -551,14 +559,12 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         CancellationToken cancellationToken)
     {
         await write.Context.ThrowIfExecutionLeaseLostAsync(cancellationToken).ConfigureAwait(false);
-        return await InsertBatchAsync(
-            write.Connection, write.Transaction, write.Schema, write.Table, write.GeometryColumn,
-            write.TargetSrid, write.Buffer, write.BatchId, write.IdempotencyColumn,
-            write.IdempotencyConstraint, write.IdempotencyKey, acceptedOffset, cancellationToken)
-            .ConfigureAwait(false);
+        return await InsertBatchAsync(write, acceptedOffset, cancellationToken).ConfigureAwait(false);
     }
 
     private readonly record struct ReceiptKey(string Schema, string Table, string BatchId);
+
+    private readonly record struct DatabaseColumnName(DatabaseTableName Table, string Column);
 
     private readonly record struct CommitReceipt(ReceiptKey Key, long Written, long Rejected);
 
@@ -573,6 +579,25 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             transaction);
         command.Parameters.AddWithValue("lockKey", lockKey);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<string?> ReadForceDimensionFunctionAsync(
+        NpgsqlTransaction transaction,
+        DatabaseColumnName geometry,
+        CancellationToken cancellationToken)
+    {
+        const string sql = $"""
+            SELECT {GeometryColumnDimension.ForceFunctionSql}
+            FROM pg_attribute a
+            JOIN pg_type t ON t.oid = a.atttypid
+            WHERE a.attrelid = to_regclass(format('%I.%I', @schema, @table)) AND a.attname = @column
+            """;
+
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("schema", geometry.Table.Schema);
+        command.Parameters.AddWithValue("table", geometry.Table.Table);
+        command.Parameters.AddWithValue("column", geometry.Column);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
     }
 
     private static async Task<(long Written, long Rejected)?> TryReadReceiptAsync(
@@ -616,24 +641,15 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
     }
 
     private static async Task<long> InsertBatchAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        string schema,
-        string table,
-        string geometryColumn,
-        int targetSrid,
-        List<IFeature> features,
-        string batchId,
-        string? idempotencyColumn,
-        string? idempotencyConstraint,
-        string? idempotencyKey,
+        StreamWriteContext write,
         long acceptedOffset,
         CancellationToken cancellationToken)
     {
+        var features = write.Buffer;
         var wkbs = new byte[features.Count][];
         var srids = new int[features.Count];
         var attributes = new string[features.Count];
-        var idempotencyKeys = idempotencyColumn is null ? null : new string[features.Count];
+        var idempotencyKeys = write.IdempotencyColumn is null ? null : new string[features.Count];
 
         // Reuse a single buffer + Utf8JsonWriter across the whole batch instead of
         // allocating a fresh MemoryStream/Utf8JsonWriter per feature: Reset()/Clear()
@@ -646,28 +662,31 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             cancellationToken.ThrowIfCancellationRequested();
             wkbs[i] = SinkFeatureEncoder.WriteWkb(features[i].Geometry!);
             srids[i] = features[i].Geometry!.SRID;
-            attributes[i] = BuildAttributesJson(jsonWriter, bufferWriter, features[i], batchId);
+            attributes[i] = BuildAttributesJson(jsonWriter, bufferWriter, features[i], write.BatchId);
             if (idempotencyKeys is not null)
             {
-                idempotencyKeys[i] = $"{idempotencyKey}:{(acceptedOffset + i).ToString(CultureInfo.InvariantCulture)}";
+                idempotencyKeys[i] = $"{write.IdempotencyKey}:{(acceptedOffset + i).ToString(CultureInfo.InvariantCulture)}";
             }
         }
 
-        var idempotencyInsertColumn = idempotencyColumn is null ? string.Empty : $", \"{idempotencyColumn}\"";
-        var idempotencySelectColumn = idempotencyColumn is null ? string.Empty : ", payload.idempotencyKey";
-        var idempotencyConflict = idempotencyConstraint is null
+        var idempotencyInsertColumn = write.IdempotencyColumn is null ? string.Empty : $", \"{write.IdempotencyColumn}\"";
+        var idempotencySelectColumn = write.IdempotencyColumn is null ? string.Empty : ", payload.idempotencyKey";
+        var idempotencyConflict = write.IdempotencyConstraint is null
             ? string.Empty
-            : $"ON CONFLICT ON CONSTRAINT \"{idempotencyConstraint}\" DO NOTHING";
+            : $"ON CONFLICT ON CONSTRAINT \"{write.IdempotencyConstraint}\" DO NOTHING";
+        var geometry = GeometryColumnDimension.Conform(
+            $"ST_Transform(ST_SetSRID(ST_GeomFromWKB(payload.wkb), payload.srid), {write.TargetSrid.ToString(CultureInfo.InvariantCulture)})",
+            write.ForceDimensionFunction);
         var sql = $"""
-            INSERT INTO "{schema}"."{table}" ("{geometryColumn}", attributes{idempotencyInsertColumn})
-            SELECT ST_Transform(ST_SetSRID(ST_GeomFromWKB(payload.wkb), payload.srid), {targetSrid.ToString(CultureInfo.InvariantCulture)}),
+            INSERT INTO "{write.Schema}"."{write.Table}" ("{write.GeometryColumn}", attributes{idempotencyInsertColumn})
+            SELECT {geometry},
                    payload.attributes{idempotencySelectColumn}
             FROM unnest(@wkbs, @srids, @attributes{(idempotencyKeys is null ? string.Empty : ", @idempotencyKeys")})
                 AS payload(wkb, srid, attributes{(idempotencyKeys is null ? string.Empty : ", idempotencyKey")})
             {idempotencyConflict}
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await using var command = new NpgsqlCommand(sql, write.Connection, write.Transaction);
         command.Parameters.Add("wkbs", NpgsqlDbType.Array | NpgsqlDbType.Bytea).Value = wkbs;
         command.Parameters.Add("srids", NpgsqlDbType.Array | NpgsqlDbType.Integer).Value = srids;
         command.Parameters.Add("attributes", NpgsqlDbType.Array | NpgsqlDbType.Jsonb).Value = attributes;

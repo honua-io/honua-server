@@ -332,9 +332,9 @@ public sealed class CogStandaloneTileEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/cloud-rasters/{id}/tiles/{tms}/{z}/{x}/{y}.{format}")]
-    public async Task GetCogTile_UnsupportedTileMatrixSetOnManagedOnlyInstall_Returns501WithoutGdalPromotion()
+    public async Task GetCogTile_UnregisteredTileMatrixSetOnManagedOnlyInstall_Returns501WithoutGdalPromotion()
     {
-        var response = await _client.GetAsync("/api/v1/cloud-rasters/1/tiles/WorldCRS84Quad/8/0/0.png");
+        var response = await _client.GetAsync("/api/v1/cloud-rasters/1/tiles/EuropeanETRS89_LAEAQuad/8/0/0.png");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotImplemented);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");

@@ -235,11 +235,8 @@ internal static class GdalNoData
             return false;
         }
 
-        var sourceNoData = ParseBandNoData(gdalinfoJson);
-        if (sourceNoData.HasValue)
+        if (TryAppendWarpNoData(args, gdalinfoJson))
         {
-            args.Add("-dstnodata");
-            args.Add(sourceNoData.Value.ToString("R", CultureInfo.InvariantCulture));
             return false;
         }
 
@@ -251,6 +248,40 @@ internal static class GdalNoData
         args.Add("-dstalpha");
         return true;
     }
+
+    // The warper clamps a nodata value the band type cannot hold, which would turn valid edge values such as 0 into nodata.
+    internal static bool TryAppendWarpNoData(List<string> args, string? gdalinfoJson)
+    {
+        if (string.IsNullOrWhiteSpace(gdalinfoJson)
+            || ParseBandNoData(gdalinfoJson) is not { } sourceNoData
+            || !ReadAllBandTypes(gdalinfoJson).TrueForAll(bandType => CanHold(bandType, sourceNoData)))
+        {
+            return false;
+        }
+
+        args.Add("-dstnodata");
+        args.Add(sourceNoData.ToString("R", CultureInfo.InvariantCulture));
+        return true;
+    }
+
+    // 64-bit limits are compared after the same rounding that reading the value as a double applied.
+    private static bool CanHold(string bandType, double value) => bandType.ToUpperInvariant() switch
+    {
+        "BYTE" or "UINT8" => IsWholeNumberWithin(value, byte.MinValue, byte.MaxValue),
+        "INT8" => IsWholeNumberWithin(value, sbyte.MinValue, sbyte.MaxValue),
+        "UINT16" => IsWholeNumberWithin(value, ushort.MinValue, ushort.MaxValue),
+        "INT16" => IsWholeNumberWithin(value, short.MinValue, short.MaxValue),
+        "UINT32" => IsWholeNumberWithin(value, uint.MinValue, uint.MaxValue),
+        "INT32" => IsWholeNumberWithin(value, int.MinValue, int.MaxValue),
+        "UINT64" => IsWholeNumberWithin(value, ulong.MinValue, ulong.MaxValue),
+        "INT64" => IsWholeNumberWithin(value, long.MinValue, long.MaxValue),
+        "FLOAT16" => !double.IsFinite(value) || Half.IsFinite((Half)value),
+        "FLOAT32" => !double.IsFinite(value) || float.IsFinite((float)value),
+        _ => true,
+    };
+
+    private static bool IsWholeNumberWithin(double value, double minimum, double maximum)
+        => value >= minimum && value <= maximum && double.IsInteger(value);
 
     public static void AppendNoDataArg(List<string> args, double? noData)
     {
@@ -310,18 +341,22 @@ internal static class GdalNoData
         return new CalcFallbackNoDataResult(raw, null);
     }
 
-    internal static string WrapNonFiniteSourceMask(string calc, double sourceNoData, string outputNoDataLiteral)
+    internal readonly record struct CalcSourceMask(char BandLetter, double SourceNoData, string OutputNoDataLiteral);
+
+    // gdal_calc.py masks source nodata with `==`, which never matches NaN and lets an expression turn the hole into data.
+    // The sentinel is an array of its own type because a bare literal would take the narrower type of the calculation and round.
+    internal static string WrapNonFiniteSourceMask(string calc, CalcSourceMask mask)
     {
-        if (double.IsFinite(sourceNoData))
+        if (double.IsFinite(mask.SourceNoData))
         {
             return calc;
         }
 
-        var maskPredicate = double.IsNaN(sourceNoData)
-            ? "isnan(A)"
-            : double.IsPositiveInfinity(sourceNoData)
-                ? "isposinf(A)"
-                : "isneginf(A)";
-        return $"where({maskPredicate},{outputNoDataLiteral},{calc})";
+        var maskPredicate = double.IsNaN(mask.SourceNoData)
+            ? "isnan"
+            : double.IsPositiveInfinity(mask.SourceNoData)
+                ? "isposinf"
+                : "isneginf";
+        return $"where({maskPredicate}({mask.BandLetter}),full({mask.BandLetter}.shape,{mask.OutputNoDataLiteral}),{calc})";
     }
 }

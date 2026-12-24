@@ -136,8 +136,7 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
         var units = await ResolveUnitsAsync(inputs.Srid, cancellationToken).ConfigureAwait(false);
         if (inputs.IsGeodesic || units.IsWebMercator)
         {
-            var isGeodesicSafe = units.IsGeographic && GeographicSridClassifier.IsGeodesicDistanceSafeSrid(inputs.Srid);
-            var geodetic = isGeodesicSafe
+            var geodetic = MeasuresOnWgs84Unchanged(units, inputs.Srid)
                 ? request.Geometry
                 : await ReprojectAsync(request.Geometry, GeometryReprojector.GeodeticSrid, cancellationToken).ConfigureAwait(false);
             return geodetic is null
@@ -164,6 +163,10 @@ internal sealed class CrsMeasurementFrame(IServiceScopeFactory? scopes = null)
         var inMeters = planar * Math.Pow(units.MetersPerUnit, request.Measure.UnitExponent);
         return new MeasureOutcome(inMeters / inputs.MetersPerUnit, inputs.Unit, null);
     }
+
+    public static bool MeasuresOnWgs84Unchanged(CrsUnits units, int srid)
+        => units.IsGeographic
+            && (GeographicSridClassifier.IsGeodesicDistanceSafeSrid(srid) || GeographicSridClassifier.IsWgs84AlignedSrid(srid));
 
     private static CrsUnits StaticUnits(int srid)
     {
