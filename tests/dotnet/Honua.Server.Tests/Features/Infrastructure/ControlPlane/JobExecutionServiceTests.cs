@@ -1165,6 +1165,7 @@ public sealed partial class JobExecutionServiceTests
     {
         var provisioning = CreateProvisioningJob() with
         {
+            RasterExecutionJson = "{}",
             RetryPolicy = new JobRetryPolicy
             {
                 MaxAttempts = 3,
@@ -1198,11 +1199,12 @@ public sealed partial class JobExecutionServiceTests
 
         await InvokeProcessJobAsync(service, provisioning.OperationId, provisioning.ClaimedBy!);
 
-        // The requeued record must have cleared warnings.
+        // The requeued record must not carry the warnings or measurements of the failed attempt.
         await jobStore.Received().TrySetAsync(
             Arg.Is<ExecutionJobRecord>(j =>
                 j.Status == ExecutionJobStatus.Queued &&
-                j.Warnings.Count == 0),
+                j.Warnings.Count == 0 &&
+                j.RasterExecutionJson == null),
             Arg.Any<TimeSpan?>(),
             Arg.Any<CancellationToken>());
     }

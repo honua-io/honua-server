@@ -1383,6 +1383,7 @@ internal sealed partial class JobExecutionService : BackgroundService
                 PercentComplete = null,
                 ErrorMessage = null,
                 ProviderOperationId = null,
+                RasterExecutionJson = null,
                 CompletedAt = null,
                 ArtifactReferences = latestBeforeRequeue.CommittedEffectReferences,
                 Warnings = latestBeforeRequeue.CommittedEffectReferences.Count > 0
