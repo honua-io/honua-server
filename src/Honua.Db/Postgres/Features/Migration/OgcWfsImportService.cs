@@ -359,6 +359,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             var hasMore = true;
             var pageNumber = 0;
             var mixedGeometryDetected = false;
+            int? reportedTotal = null;
 
             // Track the raw JSON of the first feature of the previous page. Non-conformant
             // WFS servers that ignore startIndex return the same page on every request; when we
@@ -394,6 +395,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                     break;
                 }
 
+                reportedTotal = page.NumberMatched ?? reportedTotal;
                 if (page.Features.Count == 0)
                 {
                     break;
@@ -445,6 +447,16 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             if (mixedGeometryDetected)
             {
                 perTypeWarnings.Add("Source features contained mixed geometry types; coercion to declared geometry type may have occurred.");
+            }
+
+            var sourceReadToTheEnd = reportedTotal is { } total ? startIndex >= total : startIndex > 0;
+            if (classification == MigrationFidelityAutomationStatuses.Automated && !sourceReadToTheEnd &&
+                await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
+            {
+                perTypeWarnings.Add(reportedTotal is null
+                    ? "The source returned no features and did not report how many it holds, so the existing table was kept."
+                    : $"The source reported {reportedTotal} feature(s) but returned {startIndex}, so the existing table was kept.");
+                classification = MigrationFidelityAutomationStatuses.ManualReview;
             }
 
             if (failed > 0)
