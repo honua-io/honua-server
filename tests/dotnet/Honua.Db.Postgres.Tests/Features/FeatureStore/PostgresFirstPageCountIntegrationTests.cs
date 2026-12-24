@@ -67,20 +67,10 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
     [IntegrationTest]
     public async Task QueryAsync_ShortSpatialPage_PreservesBoundaryAndSecurityWithOneDatabaseRead()
     {
-        _rows.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
-            .Returns(new SqlFragment("\"tenant\" = @p0", ["a"]));
+        RestrictToTenantA();
         _masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
             .Returns(ImmutableArray.Create("secret"));
-        var query = new FeatureQuery
-        {
-            Limit = 100,
-            SpatialFilter = new SpatialFilter
-            {
-                Geometry = new WKTReader().Read("POLYGON((0 0,0 2,2 2,2 0,0 0))").AsBinary(),
-                Srid = 4326,
-                SpatialRelationship = SpatialRelationship.Intersects
-            }
-        };
+        var query = new FeatureQuery { Limit = 100, SpatialFilter = TenantViewport() };
 
         using var observer = ObserveSelectCommands();
         var result = await CreateReader().QueryAsync(1, query);
@@ -112,7 +102,7 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         result.Items.Should().HaveCount(expectedItems);
         result.HasMoreResults.Should().Be(hasMore);
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
-        observer.Count.Should().Be(2);
+        observer.Count.Should().Be(expectedItems == 0 ? 1 : 2);
     }
 
     [IntegrationTest]
@@ -124,6 +114,26 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         result.TotalCount.Should().Be(0);
         result.Items.Should().BeEmpty();
         result.HasMoreResults.Should().BeFalse();
+        await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+        observer.Count.Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(0, 2)]
+    [InlineData(10, 2)]
+    [InlineData(10, 2_000_000)]
+    public async Task QueryAsync_CountProvesEmptyPage_SkipsPageRead(int limit, int offset)
+    {
+        RestrictToTenantA();
+        using var observer = ObserveSelectCommands();
+
+        var result = await CreateReader().QueryAsync(1, new FeatureQuery { Limit = limit, Offset = offset });
+
+        result.TotalCount.Should().Be(2);
+        result.Items.Should().BeEmpty();
+        result.HasMoreResults.Should().Be(offset < 2);
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
         observer.Count.Should().Be(1);
     }
@@ -159,13 +169,225 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
         observer.Count.Should().Be(2);
     }
 
+    [IntegrationTheory]
+    [InlineData(1, 2, 3)]
+    [InlineData(2, 3, 4)]
+    [InlineData(3, 3, 5)]
+    public async Task QueryAsync_LaterPageGrowsAfterCount_ReconcilesAuthorizedTotal(
+        int inserted, int expectedRows, int expectedTotal)
+    {
+        RestrictToTenantA();
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: () =>
+        {
+            // Commit after the count sees two authorized rows and before the page SELECT.
+            fixture.ExecuteAsync($$"""
+                INSERT INTO {{_schema}}.points (id, tenant)
+                SELECT id + 4, 'a' FROM generate_series(1, {{inserted}}) AS id;
+                """).GetAwaiter().GetResult();
+        });
+
+        var result = await CreateReader().QueryAsync(1, new FeatureQuery { Offset = 1, Limit = 3 });
+
+        result.Items.Should().HaveCount(expectedRows).And.OnlyContain(row => Equals(row.Attributes["tenant"], "a"));
+        result.TotalCount.Should().Be(expectedTotal);
+        result.HasMoreResults.Should().Be(expectedTotal > 1 + expectedRows);
+        await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+        await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
+        observer.Count.Should().Be(expectedTotal > 1 + expectedRows ? 3 : 2);
+    }
+
+    [IntegrationTheory]
+    [InlineData(5, 2)]
+    [InlineData(6, 3)]
+    public async Task QueryAsync_FullSpatialPageAfterCount_DetectsDeletedLastMatch(int deletedId, int expectedTotal)
+    {
+        RestrictToTenantA();
+        await fixture.ExecuteAsync($$"""
+            INSERT INTO {{_schema}}.points (id, geom, tenant) VALUES
+                (5, ST_SetSRID(ST_MakePoint(2,2),4326), 'a'),
+                (6, ST_SetSRID(ST_MakePoint(3,3),4326), 'a');
+            """);
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: () =>
+            fixture.ExecuteAsync($"DELETE FROM {_schema}.points WHERE id = {deletedId}").GetAwaiter().GetResult());
+        var pool = CreateObservedPool();
+        var query = new FeatureQuery { Offset = 1, Limit = 1, SpatialFilter = TenantViewport() };
+
+        var result = await CreateReader(pool).QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        result.TotalCount.Should().Be(expectedTotal);
+        result.HasMoreResults.Should().Be(expectedTotal > 2);
+        observer.Count.Should().Be(2);
+        pool.Received(1).Get();
+    }
+
+    [IntegrationTheory]
+    [InlineData(2, 3)]
+    [InlineData(3, 2)]
+    public async Task QueryAsync_OffsetProbe_DoesNotTransformUnservedGeometry(int matchesAtCount, int expectedReads)
+    {
+        RestrictToTenantA();
+        await fixture.ExecuteAsync($"ALTER TABLE {_schema}.points ALTER COLUMN geom TYPE geometry");
+        var insert = $"INSERT INTO {_schema}.points (id, geom, tenant) VALUES (5, ST_MakePoint(1,1), 'a')";
+        if (matchesAtCount == 3)
+        {
+            await fixture.ExecuteAsync(insert);
+        }
+
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: matchesAtCount == 2
+            ? () => fixture.ExecuteAsync(insert).GetAwaiter().GetResult()
+            : null);
+        var query = new FeatureQuery { Offset = 1, Limit = 1, OutputSrid = 32631 };
+
+        var result = await CreateReader().QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        new WKBReader().Read(result.Items[0].Geometry!).Coordinate.X.Should().BeApproximately(277438, 1);
+        result.TotalCount.Should().Be(3);
+        result.HasMoreResults.Should().BeTrue();
+        observer.Count.Should().Be(expectedReads);
+    }
+
     [IntegrationTest]
-    public async Task QueryAsync_NearestNeighbors_RetainsNearestCountWithoutAnExtraRead()
+    public async Task QueryAsync_OffsetProbe_PreservesDistanceWithDescendingOrder()
+    {
+        var query = new FeatureQuery
+        {
+            Offset = 1,
+            Limit = 1,
+            OrderBy = [new OrderByClause("id", ascending: false)],
+            SpatialFilter = TenantViewport() with { ReturnDistance = true },
+            ExcludeGeometry = true
+        };
+
+        var result = await CreateReader().QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        result.Items[0].Geometry.Should().BeNull();
+        result.Items[0].Attributes["distance"].Should().Be(0d);
+        result.TotalCount.Should().Be(3);
+        result.HasMoreResults.Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    public async Task QueryAsync_OffsetProbe_DoesNotConvertUnservedJsonToJsonb()
+    {
+        RestrictToTenantA();
+        await fixture.ExecuteAsync($$"""
+            ALTER TABLE {{_schema}}.points ALTER COLUMN secret TYPE json USING to_json(secret);
+            UPDATE {{_schema}}.points SET tenant = 'a', secret = '1e1000000'::json WHERE id = 3;
+            """);
+        using var observer = ObserveSelectCommands();
+        var query = new FeatureQuery { Offset = 1, Limit = 1, ExcludeGeometry = true };
+
+        var result = await CreateReader().QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        result.Items[0].Attributes["secret"].Should().Be("two");
+        result.TotalCount.Should().Be(3);
+        result.HasMoreResults.Should().BeTrue();
+        observer.Count.Should().Be(2);
+    }
+
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task QueryAsync_FullFinalSpatialPageAfterInserts_ProbesOnlyAuthorizedMatches(int inserted)
+    {
+        RestrictToTenantA();
+        _masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(ImmutableArray.Create("secret"));
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: () => fixture.ExecuteAsync($$"""
+            INSERT INTO {{_schema}}.points (id, geom, tenant) VALUES
+                (5, ST_SetSRID(ST_MakePoint(1,1),4326), 'b'),
+                (6, ST_SetSRID(ST_MakePoint(3,3),4326), 'a');
+            INSERT INTO {{_schema}}.points (id, geom, tenant)
+            SELECT id + 6, ST_SetSRID(ST_MakePoint(2,2),4326), 'a' FROM generate_series(1, {{inserted}}) AS id;
+            """).GetAwaiter().GetResult());
+        var query = new FeatureQuery { Offset = 1, Limit = 1, SpatialFilter = TenantViewport() };
+        var pool = CreateObservedPool();
+
+        var result = await CreateReader(pool).QueryAsync(1, query);
+
+        result.Items.Select(row => row.Id).Should().Equal(2L);
+        result.Items[0].Attributes.Should().NotContainKey("secret");
+        result.TotalCount.Should().Be(2 + inserted);
+        result.HasMoreResults.Should().Be(inserted > 0);
+        observer.Count.Should().Be(inserted > 0 ? 3 : 2);
+        pool.Received(1).Get();
+        await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+        await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task QueryAsync_LaterPageDisappearsAfterCount_RechecksAuthorizedTotal(int remaining)
+    {
+        RestrictToTenantA();
+        using var observer = ObserveSelectCommands(onFirstCommandStopped: () =>
+        {
+            fixture.ExecuteAsync($$"""
+                DELETE FROM {{_schema}}.points WHERE tenant = 'a' AND id > {{remaining}};
+                """).GetAwaiter().GetResult();
+        });
+
+        var result = await CreateReader().QueryAsync(1, new FeatureQuery { Offset = 1, Limit = 3 });
+
+        result.Items.Should().BeEmpty();
+        result.TotalCount.Should().Be(remaining);
+        result.HasMoreResults.Should().BeFalse();
+        await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
+        await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
+        observer.Count.Should().Be(3);
+    }
+
+    private static SpatialFilter TenantViewport() => new()
+    {
+        Geometry = new WKTReader().Read("POLYGON((0 0,0 2,2 2,2 0,0 0))").AsBinary(),
+        Srid = 4326,
+        SpatialRelationship = SpatialRelationship.Intersects
+    };
+
+    private void RestrictToTenantA() =>
+        _rows.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
+            .Returns(new SqlFragment("\"tenant\" = @p0", ["a"]));
+
+    [IntegrationTest]
+    public async Task QueryAsync_OffsetPageFilteredOutByPolicy_ReportsExactZeroWithOneRead()
+    {
+        RestrictToTenantA();
+        using var observer = ObserveSelectCommands();
+        var reader = CreateReader();
+        var query = new FeatureQuery { Limit = 10, Offset = 1, Where = "id > 2" };
+
+        var result = await reader.QueryAsync(1, query);
+
+        result.TotalCount.Should().Be(0);
+        result.Items.Should().BeEmpty();
+        result.HasMoreResults.Should().BeFalse();
+        reader.ReturnsExactEmptyPageTotal(query).Should().BeTrue();
+        reader.ReturnsExactEmptyPageTotal(query with { IncludeReadStateToken = true }).Should().BeFalse();
+        observer.Count.Should().Be(1);
+        await _rows.Received(1).ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>());
+    }
+
+    [IntegrationTheory]
+    [InlineData(0, 100)]
+    [InlineData(0, 0)]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    [InlineData(2, 1)]
+    public async Task QueryAsync_NearestNeighbors_RetainsNearestCountWithoutAnExtraRead(int offset, int limit)
     {
         using var observer = ObserveSelectCommands();
-        var result = await CreateReader().QueryAsync(1, new FeatureQuery
+        var pool = CreateObservedPool();
+        var reader = CreateReader(pool);
+        var query = new FeatureQuery
         {
-            Limit = 100,
+            Offset = offset,
+            Limit = limit,
             SpatialFilter = new SpatialFilter
             {
                 Geometry = new WKTReader().Read("POINT(0 0)").AsBinary(),
@@ -173,11 +395,14 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
                 SpatialRelationship = SpatialRelationship.NearestNeighbor,
                 NearestCount = 2
             }
-        });
+        };
+        var result = await reader.QueryAsync(1, query);
 
-        result.TotalCount.Should().Be(2);
-        result.Items.Select(feature => feature.Id).Should().Equal(1L, 2L);
-        result.HasMoreResults.Should().BeFalse();
+        reader.ReturnsExactEmptyPageTotal(query with { Offset = 1 }).Should().BeFalse();
+        result.TotalCount.Should().Be(result.Items.Length);
+        result.Items.Select(feature => feature.Id).Should().Equal(new long[] { 1, 2 }.Skip(offset).Take(limit));
+        result.HasMoreResults.Should().Be(offset + limit < 2);
+        pool.Received(result.Items.Length).Get();
         await _provider.Received(1).OpenConnectionAsync(Arg.Any<CancellationToken>());
         observer.Count.Should().Be(1);
     }
@@ -201,9 +426,16 @@ public sealed class PostgresFirstPageCountIntegrationTests(PostgresFixture fixtu
     private SelectCommandObserver ObserveSelectCommands(Action? onFirstCommandStopped = null)
         => new(_schema, onFirstCommandStopped);
 
-    private PostgresStorageMappedFeatureReader CreateReader() => new(
+    private static ObjectPool<Dictionary<string, object?>> CreateObservedPool()
+    {
+        var pool = Substitute.For<ObjectPool<Dictionary<string, object?>>>();
+        pool.Get().Returns(_ => new Dictionary<string, object?>());
+        return pool;
+    }
+
+    private PostgresStorageMappedFeatureReader CreateReader(ObjectPool<Dictionary<string, object?>>? pool = null) => new(
         _provider,
-        new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
+        pool ?? new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
         new MetadataV2Object
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "first-page", Name = "points" },

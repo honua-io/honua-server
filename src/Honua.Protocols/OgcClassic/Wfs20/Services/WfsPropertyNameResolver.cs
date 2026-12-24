@@ -3,6 +3,7 @@
 
 using System.Xml;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Helpers;
 using Honua.Protocols.Ogc.Common;
 
@@ -17,18 +18,39 @@ internal sealed record WfsPropertyNameRequest(MetadataV2Object Resource, string 
 
 internal static class WfsPropertyNameResolver
 {
+    internal static FilterExpression ResolveFilterProperties(
+        FilterExpression expression, OgcClassicFilterFields fields, OgcClassicFilterSyntax syntax)
+    {
+        var resource = fields.Resource;
+        var exposed = fields.Aliases is { Count: > 0 } aliases ? OgcExposedFieldMapping.For(resource, aliases) : null;
+        return FilterExpressionHelpers.NormalizeFilterPropertyReferences(expression, resource, ResolveProperty);
+
+        string? ResolveProperty(string name)
+        {
+            // CQL identifiers are literal. Only XML gives prefixes and encoded names priority.
+            if (syntax == OgcClassicFilterSyntax.Cql &&
+                (exposed?.ResolvePhysicalName(name) ?? FindExactField(resource, name)) is { } exact)
+            {
+                return exact;
+            }
+
+            return ResolveField(new WfsPropertyNameRequest(resource, name) { AllowGeometryAlias = true }, resource, exposed);
+        }
+    }
+
     internal static string? Resolve(WfsPropertyNameRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Resource);
         ArgumentNullException.ThrowIfNull(request.RequestedName);
 
-        var resource = request.IncludeHiddenFields
-            ? request.Resource
-            : request.Resource with
-            {
-                SchemaFields = request.Resource.SchemaFields.Where(field => !field.Hidden).ToArray()
-            };
+        var resource = request.IncludeHiddenFields ? request.Resource : request.Resource.WithoutHiddenSchemaFields();
+        var exposed = request.FieldAliases is { Count: > 0 } aliases ? OgcExposedFieldMapping.For(resource, aliases) : null;
+        return ResolveField(request, resource, exposed);
+    }
+
+    private static string? ResolveField(WfsPropertyNameRequest request, MetadataV2Object resource, OgcExposedFieldMapping? exposed)
+    {
         var requested = request.RequestedName.Trim();
         if (requested.Length == 0)
         {
@@ -36,14 +58,11 @@ internal static class WfsPropertyNameResolver
         }
 
         var localName = ExtractLocalName(requested);
-        var exposed = OgcExposedFieldMapping.For(resource, request.FieldAliases);
-        if (exposed.HasAliases && ResolveExposedField(exposed, localName) is { } aliasedField)
+        if (exposed is { HasAliases: true } && ResolveExposedField(exposed, localName) is { } aliasedField &&
+            (request.AllowGeometryAlias ||
+                aliasedField.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)))
         {
-            if (request.AllowGeometryAlias ||
-                aliasedField.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
-            {
-                return aliasedField.Name;
-            }
+            return aliasedField.Name;
         }
 
         // Prefer the schema-advertised spelling. A canonical field can itself look like an

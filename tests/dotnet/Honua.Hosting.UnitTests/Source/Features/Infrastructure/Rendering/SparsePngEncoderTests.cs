@@ -14,6 +14,93 @@ namespace Honua.Server.Tests.Features.Infrastructure.Rendering;
 public class SparsePngEncoderTests
 {
     [UnitTest]
+    public void TryEncode_SparseColors_AllocatesOneOwnedPng()
+    {
+        var info = new SKImageInfo(256, 256, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var pixels = surface.PeekPixels();
+        var rgba = pixels.GetPixelSpan<uint>();
+        var random = new Random(42);
+        for (var i = 127; i < rgba.Length; i += 128)
+        {
+            rgba[i] = 0xff000000u | (uint)random.Next(1 << 24);
+        }
+
+        var first = SparsePngEncoder.TryEncode(pixels)!;
+        first[0] = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var png = SparsePngEncoder.TryEncode(pixels)!;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        first[0].Should().Be(0, "a later encode must not overwrite an earlier response");
+        png[0].Should().Be(0x89);
+        png.AsSpan()[^8..^4].SequenceEqual("IEND"u8).Should().BeTrue("the response ends at the IEND checksum");
+        allocated.Should().BeLessThan(png.Length * 2L, "the encoded response should not be copied into a second array");
+    }
+
+    [UnitTest]
+    public void TryEncode_RepeatedTransparentMaps_OnlyCopiesTheOutput()
+    {
+        var info = new SKImageInfo(256, 256, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var pixels = surface.PeekPixels();
+        var first = SparsePngEncoder.TryEncode(pixels)!;
+        first[0] = 0;
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var second = SparsePngEncoder.TryEncode(pixels)!;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        second[0].Should().Be(0x89, "the caller owns its response buffer");
+        allocated.Should().BeLessThan(second.Length + 256, "a blank map of the same size needs no compressor");
+    }
+
+    [UnitTest]
+    public void TryEncode_ScatteredEdgePixels_PreservesEmptyRowsAndPartialAlpha()
+    {
+        foreach (var width in new[] { 64, 257, 512 })
+        {
+            var info = new SKImageInfo(width, 511, SKColorType.Rgba8888, SKAlphaType.Premul);
+            using var surface = SKSurface.Create(info);
+            surface.Canvas.Clear(SKColors.Transparent);
+            using var pixels = surface.PeekPixels();
+            var rgba = pixels.GetPixelSpan<uint>();
+            for (var y = 0; y < info.Height; y += 3)
+            {
+                if (y is < 90 or > 420)
+                {
+                    rgba[y * width] = 0x80402010;
+                    rgba[(y + 1) * width - 1] = 0xff234567;
+                }
+            }
+
+            SparsePngEncoder.TryEncode(pixels).Should().NotBeNull();
+            AssertSparsePng(surface, info);
+        }
+    }
+
+    [UnitTest]
+    public void TryEncode_BlankMapsOfDifferentSizes_RechecksTheWholeSurface()
+    {
+        AssertBlankThenLastPixel(257, 253);
+        AssertBlankThenLastPixel(253, 257);
+        AssertBlankThenLastPixel(257, 253);
+    }
+
+    private static void AssertBlankThenLastPixel(int width, int height)
+    {
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.Transparent);
+        AssertSparsePng(surface, info);
+        using var paint = new SKPaint();
+        paint.Color = SKColors.Red;
+        surface.Canvas.DrawRect(width - 1, height - 1, 1, 1, paint);
+        AssertSparsePng(surface, info);
+    }
+
+    [UnitTest]
     public void EncodeInteractiveSurface_SparseAntialiasedPoints_PreservesStraightRgba()
     {
         var info = new SKImageInfo(257, 253, SKColorType.Rgba8888, SKAlphaType.Premul);
@@ -83,6 +170,74 @@ public class SparsePngEncoderTests
 
             SkiaMapRenderer.EncodeInteractiveSurface(surface, "png").Should().Equal(EncodeUsingSkia(surface));
         }
+    }
+
+    [UnitTheory]
+    [InlineData(256, 256)]
+    [InlineData(257, 255)]
+    public void TryEncode_UnfilteredPointMaps_PreservesAllStraightChannelsAcrossRows(int width, int height)
+    {
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var pixels = surface.PeekPixels();
+        var rgba = pixels.GetPixelSpan<uint>();
+        var index = rgba.Length;
+        for (var alpha = 0; alpha <= 255; alpha++)
+        {
+            for (var channel = 0; channel <= alpha; channel++)
+            {
+                rgba[--index] = (uint)(alpha << 24 | channel << 16 | (alpha - channel) << 8 | channel / 2);
+            }
+        }
+
+        SparsePngEncoder.TryEncode(pixels).Should().BeNull();
+        SparsePngEncoder.TryEncode(pixels, SKPngEncoderFilterFlags.Sub).Should().BeNull();
+        var png = SparsePngEncoder.TryEncode(pixels, SKPngEncoderFilterFlags.None);
+        png.Should().NotBeNull();
+        var response = SkiaMapRenderer.EncodeInteractiveSurface(surface, "png", SKPngEncoderFilterFlags.None);
+        response.Should().Equal(png!);
+        var straight = info.WithAlphaType(SKAlphaType.Unpremul);
+        using var expected = SKBitmap.Decode(EncodeUsingSkia(surface), straight);
+        using var actual = SKBitmap.Decode(response, straight);
+        actual.GetPixelSpan().SequenceEqual(expected.GetPixelSpan()).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void TryEncode_UnfilteredMixedRows_PreservesEveryTailWidth()
+    {
+        ReadOnlySpan<uint> colors = [0, 0xff395163, 0x80402010, 0x01010001, 0xfefe80fe];
+        for (var width = 64; width < 72; width++)
+        {
+            var info = new SKImageInfo(width, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
+            using var surface = SKSurface.Create(info);
+            using var pixels = surface.PeekPixels();
+            var rgba = pixels.GetPixelSpan<uint>();
+            rgba[..width].Clear();
+            rgba.Slice(width, width).Fill(colors[1]);
+            rgba.Slice(width * 2, width).Fill(colors[2]);
+            for (var i = width * 3; i < rgba.Length; i++)
+            {
+                rgba[i] = colors[i % colors.Length];
+            }
+
+            var png = SparsePngEncoder.TryEncode(pixels, SKPngEncoderFilterFlags.None);
+            png.Should().NotBeNull();
+            var straight = info.WithAlphaType(SKAlphaType.Unpremul);
+            using var expected = SKBitmap.Decode(EncodeUsingSkia(surface), straight);
+            using var actual = SKBitmap.Decode(png!, straight);
+            actual.GetPixelSpan().SequenceEqual(expected.GetPixelSpan()).Should().BeTrue("width {0}", width);
+        }
+    }
+
+    [UnitTest]
+    public void TryEncode_UnfilteredPointMapAbovePixelBudget_LeavesEncodingToSkia()
+    {
+        var info = new SKImageInfo(257, 256, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.SteelBlue);
+        using var pixels = surface.PeekPixels();
+        SparsePngEncoder.TryEncode(pixels, SKPngEncoderFilterFlags.None).Should().BeNull();
     }
 
     private static void AssertSparsePng(SKSurface surface, SKImageInfo info)

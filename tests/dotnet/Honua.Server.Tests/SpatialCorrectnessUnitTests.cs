@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Infrastructure.Helpers;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -78,6 +79,60 @@ public sealed class SpatialCorrectnessUnitTests
     #endregion
 
     #region SpatialFilterHelpers Direct Testing
+
+    [UnitTheory]
+    [InlineData(new double[] { -122.4912, 37.7217, -122.3912, 37.8217 }, 4326)]
+    [InlineData(new double[] { -5.1283, 48.9123, -0.1283, 53.9123 }, 4326)]
+    [InlineData(new double[] { -180, -90, 180, 90 }, 4326)]
+    [InlineData(new double[] { -20037508.34, -1, 1234.5, 9876.5 }, 3857)]
+    [InlineData(new double[] { 170, -10, -170, 10 }, 4326)]
+    [InlineData(new double[] { 100, -10, -50, 10 }, 3857)]
+    [InlineData(new double[] { 1, 5, 3, -5 }, 4326)]
+    [InlineData(new double[] { 1, 2, 1, 3 }, 4326)]
+    [InlineData(new double[] { 1, 2, 3, 2 }, 4326)]
+    [InlineData(new double[] { 1, 2, 1, 2 }, 4326)]
+    [InlineData(new double[] { 1, 2, double.PositiveInfinity, 3 }, 3857)]
+    [Operation(Operations.Query)]
+    public void CreateBboxSpatialFilter_VariedExtents_PreservesNtsBytesAndFilterMetadata(double[] bounds, int srid)
+    {
+        var (minX, minY, maxX, maxY) = (bounds[0], bounds[1], bounds[2], bounds[3]);
+        var expectedWkb = SpatialFilterHelpers.CreateEnvelopeWkb(minX, minY, maxX, maxY, srid);
+        var simple = minX <= maxX;
+
+        var filter = SpatialFilterHelpers.CreateBboxSpatialFilter(minX, minY, maxX, maxY, srid);
+
+        filter.Geometry.Should().Equal(expectedWkb);
+        filter.Srid.Should().Be(srid);
+        filter.SpatialRelationship.Should().Be(SpatialRelationship.Intersects);
+        filter.IsSimpleEnvelope.Should().Be(simple);
+        filter.AllowEnvelopeOnly.Should().Be(simple);
+        filter.EnvelopeMinX.Should().Be(simple ? minX : null);
+        filter.EnvelopeMinY.Should().Be(simple ? minY : null);
+        filter.EnvelopeMaxX.Should().Be(simple ? maxX : null);
+        filter.EnvelopeMaxY.Should().Be(simple ? maxY : null);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void CreateBboxSpatialFilter_OrdinaryRectangle_AvoidsIntermediateGeometryAllocations()
+    {
+        const int iterations = 128;
+        const long bytesPerFilter = 192;
+        for (var i = 0; i < 16; i++)
+        {
+            _ = SpatialFilterHelpers.CreateBboxSpatialFilter(-122.5, 37.7, -122.4, 37.8, 4326);
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < iterations; i++)
+        {
+            _ = SpatialFilterHelpers.CreateBboxSpatialFilter(-122.5, 37.7, -122.4, 37.8, 4326);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        allocated.Should().BeLessThanOrEqualTo(iterations * bytesPerFilter,
+            "a rectangle needs only the 93-byte WKB array and its object header");
+    }
 
     [UnitTest]
     [Operation(Operations.Query)]

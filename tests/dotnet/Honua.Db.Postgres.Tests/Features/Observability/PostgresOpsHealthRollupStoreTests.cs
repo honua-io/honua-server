@@ -14,7 +14,7 @@ using Npgsql;
 namespace Honua.Db.Postgres.Tests.Features.Observability;
 
 [Collection("Database")]
-public sealed class PostgresOpsHealthRollupStoreTests(PostgresFixture fixture)
+public sealed partial class PostgresOpsHealthRollupStoreTests(PostgresFixture fixture)
 {
     [IntegrationTest]
     public async Task WriteSample_RoundTripsLatencyAndVitals()

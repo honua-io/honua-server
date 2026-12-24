@@ -90,7 +90,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
             {
                 // An immediate admission waited zero: averaging it in lets the queue-wait EWMA
                 // fall once queueing stops, instead of holding the last burst's wait forever.
-                RecordQueueWaitLocked(_timeProvider.GetTimestamp());
+                RecordQueueWaitLocked(waitMs: 0);
                 _inFlight++;
                 return true;
             }
@@ -416,16 +416,15 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         {
             var waiter = node.Value;
             _waiters.RemoveFirst();
-            RecordQueueWaitLocked(waiter.EnqueuedAtTimestamp);
+            var elapsedTicks = Math.Max(0, _timeProvider.GetTimestamp() - waiter.EnqueuedAtTimestamp);
+            RecordQueueWaitLocked(elapsedTicks * 1000d / _timestampFrequency);
             _inFlight++;
             waiter.Completion.SetResult(true);
         }
     }
 
-    private void RecordQueueWaitLocked(long enqueuedAtTimestamp)
+    private void RecordQueueWaitLocked(double waitMs)
     {
-        var elapsedTicks = Math.Max(0, _timeProvider.GetTimestamp() - enqueuedAtTimestamp);
-        var waitMs = elapsedTicks * 1000d / _timestampFrequency;
         // Seed from the first sample only: an average that has decayed to zero is still an average,
         // so one queued wait must not jump it straight to that wait's raw value.
         _queueWaitEwmaMs = _hasQueueWaitSample

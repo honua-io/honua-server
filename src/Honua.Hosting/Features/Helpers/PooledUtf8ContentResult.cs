@@ -42,7 +42,7 @@ internal sealed class PooledUtf8ContentResult : IResult
             var response = httpContext.Response;
             response.ContentType = ContentType;
             response.ContentLength = _content.Length;
-            await response.BodyWriter.WriteAsync(_content.WrittenMemory).ConfigureAwait(false);
+            await response.BodyWriter.WriteAsync(_content.WrittenMemory, httpContext.RequestAborted).ConfigureAwait(false);
         }
         finally
         {

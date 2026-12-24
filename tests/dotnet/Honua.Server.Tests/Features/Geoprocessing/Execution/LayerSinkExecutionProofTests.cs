@@ -44,6 +44,7 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
     private readonly WebAppFixture _fixture = new WebAppFixture().ConfigureServices(_ => { });
     private int _layerId;
     private string _schema = "";
+    private string? _submitterTenant;
 
     public async Task InitializeAsync()
     {
@@ -264,7 +265,7 @@ public sealed partial class LayerSinkExecutionProofTests : IAsyncLifetime
         // catalog layer in InitializeAsync, so the submitter needs the administrative
         // role (the fixture registers no data-editor grant for this synthetic principal).
         using var securityScope = JobSecurityScope.Begin(
-            new JobSecurityContext(PrincipalId: "sink-proof-test", TenantId: null,
+            new JobSecurityContext(PrincipalId: "sink-proof-test", TenantId: _submitterTenant,
                 Claims: [new JobSecurityClaim(ClaimTypes.Role, "admin")]));
 
         var options = Substitute.For<IOptionsMonitor<GeoprocessingExecutorOptions>>();

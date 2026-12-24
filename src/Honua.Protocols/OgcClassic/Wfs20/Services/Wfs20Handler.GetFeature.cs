@@ -152,13 +152,14 @@ internal sealed partial class Wfs20Handler
 
             var requested = SelectRequestedFeatureTypes(
                 publishedTypes, requestedTypes, ResourceIdSelectingTypes(resourceId, filter));
+            var page = new LayerPage(offset, maxFeatures, isHitsRequest ? null : normalizedFormat);
             var canPage = CanAttemptPagedGetFeatureFastPath(requested, isHitsRequest, maxFeatures);
-            var binding = canPage
-                ? await TryResolveMaskedBindingAsync(context, requested[0], cancellationToken).ConfigureAwait(false)
+            var registration = canPage || CanReadExactFirstPage(requested.Length, page)
+                ? await TryPrepareRegisteredQueryAsync(context, requested[0], cancellationToken).ConfigureAwait(false)
                 : null;
-            var selectedTypes = binding is null
+            var selectedTypes = registration is null
                 ? await WithCallerMasksAsync(context, requested, cancellationToken).ConfigureAwait(false)
-                : ImmutableArray.Create(WithVisibleResource(requested[0], binding.Resource));
+                : ImmutableArray.Create(WithVisibleResource(requested[0], registration.CallerResource));
             var wfsUrl = $"{BaseUrlResolver.GetBaseUrl(context)}/wfs";
             if (selectedTypes.Length == 0)
             {
@@ -169,14 +170,13 @@ internal sealed partial class Wfs20Handler
                         : CreateEmptyFeatureCollectionResult(normalizedFormat);
             }
 
+            IFeatureReader? resolvedReader = null;
             if (canPage)
             {
                 var descriptor = selectedTypes[0];
                 // The publication may be bound to a provider that does not page, even when
                 // the injected reader does. Decide from the reader this request will use.
-                var resolvedReader = binding is null
-                    ? await ResolveQueryReaderAsync(descriptor, cancellationToken).ConfigureAwait(false)
-                    : ReaderFor(StorageBoundFeatureReader.Create(binding));
+                resolvedReader = await ResolveQueryReaderAsync(descriptor, cancellationToken, registration).ConfigureAwait(false);
                 if (ReaderSupportsPagedGetFeatureFastPath(resolvedReader, normalizedFormat))
                 {
                     using var singleCqlScope = WfsCqlFilterHelper.BeginScope(
@@ -242,14 +242,17 @@ internal sealed partial class Wfs20Handler
 
             var planSet = await BuildLayerQueryPlansAsync(
                 selectedTypes,
-                propertyName,
-                sortBy,
-                bbox,
-                filter,
-                resourceId,
-                srsName,
-                offset,
-                maxFeatures,
+                new LayerQueryRequest(page)
+                {
+                    Registration = registration,
+                    ResolvedReader = resolvedReader,
+                    PropertyName = propertyName,
+                    SortBy = sortBy,
+                    Bbox = bbox,
+                    Filter = filter,
+                    ResourceId = resourceId,
+                    SrsName = srsName
+                },
                 cancellationToken);
 
             if (planSet.TotalMatched == 0)
@@ -762,7 +765,7 @@ internal sealed partial class Wfs20Handler
         return tokens.Select(token => token.Trim()).ToArray();
     }
 
-    private async Task<FeatureProviderBinding?> TryResolveMaskedBindingAsync(
+    private ValueTask<FeatureProviderQueryRouter.RegisteredQuery?> TryPrepareRegisteredQueryAsync(
         HttpContext context,
         WfsFeatureTypeDescriptor descriptor,
         CancellationToken cancellationToken)
@@ -771,7 +774,7 @@ internal sealed partial class Wfs20Handler
             descriptor.Publication is not { } publication || descriptor.Snapshot is not { } snapshot ||
             context.RequestServices.GetService<IFieldMaskSource>() is not IRegisteredLayerMaskSource masks)
         {
-            return null;
+            return default;
         }
 
         // Resolve policy scopes against the publication this request was authorized to read.
@@ -781,7 +784,6 @@ internal sealed partial class Wfs20Handler
             Snapshot = snapshot,
             StorageLayerId = descriptor.StorageLayerId
         };
-        return await _providerQueryRouter.TryResolveMaskedQueryBindingAsync(layer, masks, cancellationToken)
-            .ConfigureAwait(false);
+        return _providerQueryRouter.TryPrepareRegisteredQueryAsync(layer, masks, cancellationToken);
     }
 }

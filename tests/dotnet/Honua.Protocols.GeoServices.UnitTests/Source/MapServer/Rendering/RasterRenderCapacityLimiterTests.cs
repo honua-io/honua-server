@@ -11,6 +11,63 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.Rendering;
 public sealed class RasterRenderCapacityLimiterTests
 {
     [Fact]
+    public async Task TryAcquireAsync_LargeCanvasReleased_ServesEachWaitingCallerBeforeASecondRender()
+    {
+        var limiter = new RasterRenderCapacityLimiter(3, 1024, TimeSpan.FromSeconds(30));
+        using var fullCanvas = await limiter.TryAcquireAsync(16, 16, CancellationToken.None);
+        var first = QueueRender("one");
+        var repeat = QueueRender("one");
+        var second = QueueRender("two");
+        var third = QueueRender("three");
+
+        fullCanvas!.Dispose();
+
+        using var firstLease = await first.WaitAsync(TimeSpan.FromSeconds(10));
+        using var secondLease = await second.WaitAsync(TimeSpan.FromSeconds(10));
+        firstLease.Should().NotBeNull();
+        secondLease.Should().NotBeNull();
+        var admitted = await Task.WhenAny(repeat, third).WaitAsync(TimeSpan.FromSeconds(10));
+        admitted.Should().BeSameAs(third);
+        using var thirdLease = await third;
+        thirdLease.Should().NotBeNull();
+        repeat.IsCompleted.Should().BeFalse();
+
+        firstLease!.Dispose();
+        using var repeatLease = await repeat.WaitAsync(TimeSpan.FromSeconds(10));
+        repeatLease.Should().NotBeNull();
+
+        Task<RasterRenderCapacityLimiter.Lease?> QueueRender(string caller)
+        {
+            using var scope = WorkCaller.Begin(WorkCaller.SignedIn(caller));
+            return limiter.TryAcquireAsync(4, 4, CancellationToken.None).AsTask();
+        }
+    }
+
+    [Fact]
+    public async Task TryAcquireAsync_OldestCanvasDoesNotFit_AdmitsSmallerRenderAndRecoversAfterCancellation()
+    {
+        var limiter = new RasterRenderCapacityLimiter(2, 1024, TimeSpan.FromSeconds(30));
+        using var large = await limiter.TryAcquireAsync(16, 12, CancellationToken.None);
+        using var small = await limiter.TryAcquireAsync(16, 4, CancellationToken.None);
+        using var cancellation = new CancellationTokenSource();
+        var blocked = limiter.TryAcquireAsync(12, 8, cancellation.Token).AsTask();
+        var fitting = limiter.TryAcquireAsync(4, 4, CancellationToken.None).AsTask();
+
+        small!.Dispose();
+
+        using var granted = await fitting.WaitAsync(TimeSpan.FromSeconds(10));
+        granted.Should().NotBeNull();
+        blocked.IsCompleted.Should().BeFalse();
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blocked);
+
+        large!.Dispose();
+        granted!.Dispose();
+        using var restored = await limiter.TryAcquireAsync(16, 16, CancellationToken.None);
+        restored.Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task TryAcquireAsync_WaitsForReleasedSlotWithinTimeout()
     {
         var limiter = new RasterRenderCapacityLimiter(

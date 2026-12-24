@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Text.Json;
 using Honua.Core.Features.AttributeRules;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -76,7 +77,14 @@ internal sealed class OgcExposedFieldMapping
     public static bool IsComputed(MetadataV2Field field) => !string.IsNullOrWhiteSpace(field.Expression);
 
     public string ExposedNameOf(MetadataV2Field field)
-        => _index.PhysicalToExposed.TryGetValue(field.Name, out var exposed) ? exposed : field.Name;
+        => ExposedNameOf(field.Name);
+
+    public string ExposedNameOf(string physicalName)
+        => _index.PhysicalToExposed.TryGetValue(physicalName, out var exposed) ? exposed : physicalName;
+
+    public string? ExposedIdentifierName(MetadataV2Object resource)
+        => resource.FindPrimaryIdField() is { } identifier &&
+           _index.PhysicalToExposed.TryGetValue(identifier.Name, out var name) ? name : null;
 
     public string? ExposedGeometryName(MetadataV2Object resource, string? fallback)
     {
@@ -119,6 +127,24 @@ internal sealed class OgcExposedFieldMapping
     public bool IsComputedName(string requestedName)
         => FindField(requestedName) is { } field && IsComputed(field);
 
+    public bool IncludesComputedField(ImmutableArray<string> physicalNames)
+    {
+        if (_index.ComputedFields.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var name in physicalNames)
+        {
+            if (_index.PhysicalToField.TryGetValue(name, out var field) && IsComputed(field))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public string? FindComputedFieldInFilter(FilterExpression expression)
     {
         if (_index.ComputedFields.Count == 0)
@@ -157,54 +183,44 @@ internal sealed class OgcExposedFieldMapping
         IReadOnlyDictionary<string, object?> physicalAttributes,
         IReadOnlySet<string>? allowedExposedNames = null)
     {
-        var projected = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var (key, value) in physicalAttributes)
+        var allowedFields = allowedExposedNames is null
+            ? null
+            : allowedExposedNames.Select(name => ResolvePhysicalName(name) ?? name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return ProjectPreparedProperties(physicalAttributes, physicalAttributes, allowedFields);
+    }
+
+    private Dictionary<string, object?> ProjectPreparedProperties(
+        IReadOnlyDictionary<string, object?> prepared,
+        IReadOnlyDictionary<string, object?> physicalAttributes,
+        IReadOnlySet<string>? allowedFields)
+    {
+        var projected = new Dictionary<string, object?>(prepared.Count, StringComparer.Ordinal);
+        foreach (var (key, value) in prepared)
         {
-            if (!_index.PhysicalToField.TryGetValue(key, out var field) || IsComputed(field))
+            if (allowedFields is not null && !allowedFields.Contains(key))
             {
                 continue;
             }
 
-            var targetName = _index.PhysicalToExposed.TryGetValue(key, out var exposed) ? exposed : key;
-            if (allowedExposedNames is null || allowedExposedNames.Contains(targetName) || allowedExposedNames.Contains(key))
+            if (IsVisibleStoredField(key))
             {
-                projected[targetName] = value;
+                projected[ExposedNameOf(key)] = value;
             }
         }
 
-        AppendComputedProperties(projected, physicalAttributes, allowedExposedNames);
+        AppendComputedProperties(projected, physicalAttributes, allowedFields);
         return projected;
     }
 
-    // Renames a built GeoJSON feature's properties to their exposed names and adds the computed ones.
+    // Both the built properties and the projection use physical names. An alias may match another stored field.
     public GeoJsonFeature ApplyTo(
         GeoJsonFeature feature,
         IReadOnlyDictionary<string, object?> physicalAttributes,
         IReadOnlySet<string>? projectedProperties)
-    {
-        var exposedProperties = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var (key, value) in feature.Properties)
+        => feature with
         {
-            // Keys are physical names. An alias that equals another field's physical name must not redirect them.
-            var targetName = _index.PhysicalToExposed.GetValueOrDefault(key, key);
-            if (projectedProperties is null || projectedProperties.Contains(key) || projectedProperties.Contains(targetName))
-            {
-                exposedProperties[targetName] = value;
-            }
-        }
-
-        var computed = ProjectProperties(physicalAttributes, projectedProperties);
-        foreach (var computedField in _index.ComputedFields)
-        {
-            var exposedName = ExposedNameOf(computedField);
-            if (computed.TryGetValue(exposedName, out var computedValue))
-            {
-                exposedProperties[exposedName] = computedValue;
-            }
-        }
-
-        return feature with { Properties = exposedProperties };
-    }
+            Properties = ProjectPreparedProperties(feature.Properties, physicalAttributes, projectedProperties)
+        };
 
     public FilterExpression RewriteFilter(FilterExpression expression)
     {
@@ -218,31 +234,29 @@ internal sealed class OgcExposedFieldMapping
             property => new PropertyReference(ResolvePhysicalName(property.PropertyName) ?? property.PropertyName));
     }
 
-    private void AppendComputedProperties(
+    public void AppendComputedProperties(
         Dictionary<string, object?> target,
         IReadOnlyDictionary<string, object?> physicalAttributes,
-        IReadOnlySet<string>? allowedExposedNames)
+        IReadOnlySet<string>? projectedFields)
     {
         if (_index.ComputedFields.Count == 0)
         {
             return;
         }
 
-        var normalized = NormalizeVisibleAttributes(physicalAttributes);
+        IReadOnlyDictionary<string, object?>? normalized = null;
         foreach (var field in _index.ComputedFields)
         {
-            var exposedName = ExposedNameOf(field);
-            if (allowedExposedNames is not null &&
-                !allowedExposedNames.Contains(exposedName) &&
-                !allowedExposedNames.Contains(field.Name))
+            if (projectedFields is not null && !projectedFields.Contains(field.Name))
             {
                 continue;
             }
 
+            normalized ??= NormalizeVisibleAttributes(physicalAttributes);
             var result = AttributeRuleExpression.Evaluate(field.Expression, normalized, expectBoolean: false);
             if (result.Status == AttributeRuleExpressionStatus.Computed)
             {
-                target[exposedName] = result.Value;
+                target[ExposedNameOf(field)] = result.Value;
             }
         }
     }
@@ -265,13 +279,16 @@ internal sealed class OgcExposedFieldMapping
         return field.Name;
     }
 
+    private bool IsVisibleStoredField(string key)
+        => _index.PhysicalToField.TryGetValue(key, out var field) && !IsComputed(field);
+
     private Dictionary<string, object?> NormalizeVisibleAttributes(
         IReadOnlyDictionary<string, object?> source)
     {
         var normalized = new Dictionary<string, object?>(source.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in source)
         {
-            if (!_index.PhysicalToField.ContainsKey(key))
+            if (!IsVisibleStoredField(key))
             {
                 continue;
             }

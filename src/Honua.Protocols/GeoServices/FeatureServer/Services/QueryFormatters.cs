@@ -708,7 +708,7 @@ internal sealed class QueryFormatter
             return null;
         }
 
-        geometry = GeometryOutputProcessor.ApplyLimitsInPlace(geometry, geometryLimits) ?? geometry;
+        geometry = GeometryOutputProcessor.ApplyGeoServicesLimitsInPlace(geometry, geometryLimits) ?? geometry;
         if (!returnZ || !returnM)
         {
             geometry = GeometryOutputProcessor.ApplyDimensionFilterInPlace(geometry, returnZ, returnM);

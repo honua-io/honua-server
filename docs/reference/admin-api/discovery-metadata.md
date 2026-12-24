@@ -51,6 +51,8 @@ In the authorized [API explorer](../openapi-and-explorer.md), run `GET /api/v1/a
 
 People edit; agents propose. A write from an AI agent or from a stored API key returns `403` with title "Approval required" and policy `operator.agent.layer-metadata`. To propose the change instead, submit it to `POST /api/v1/operations/admin.metadata.service-discovery.set/submit` or `.../admin.metadata.layer-discovery.set/submit` (or the matching MCP tool). That files a proposal, and the change is applied when a person approves it in Console Approvals.
 
+Over MCP, `honua_admin_metadata_service_discovery_get` and `honua_admin_metadata_layer_discovery_get` return the `etag` that `honua_admin_metadata_service_discovery_set` and `honua_admin_metadata_layer_discovery_set` need. Filing a proposal does not change the `etag`. Applying an approved proposal, or any other edit to the same item, does: read the item again before the next proposal.
+
 ## Edit history
 
 | Method | Path | Purpose |

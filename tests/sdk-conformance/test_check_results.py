@@ -18,7 +18,7 @@ SUITE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SUITE_DIR))
 
 from cases import (  # noqa: E402
-    READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, required_counts)
+    READ_PATH_PARAMETERS, SDKS, Suite, cases_for, count_problems, is_required, label, required_counts)
 from check_results import (  # noqa: E402
     Exam, InvalidInput, coverage_problem, gap_list_problems, problem_with, read, repository_suite, stale_part)
 from json_schema import load_json, schema_errors  # noqa: E402
@@ -180,6 +180,13 @@ class CheckResultsTests(unittest.TestCase):
 
     def test_a_stale_gap_fails(self):
         self.assert_one_problem(check(passing_run(), [gap()]), "stale")
+
+    def test_an_outdated_gap_says_whose_list_it_is_and_to_pin_the_newest_suite_first(self):
+        for outdated in (gap(), gap(added="2030-02-12", expires="2030-03-14")):
+            with self.subTest(outdated["expires"]):
+                for problem in check(passing_run(), [outdated]):
+                    self.assertRegex(problem, r"\. This is the gap list of suite 1\.0\.0\. Pin the newest suite first, and change "
+                                              r"gaps\.v1\.json in honua-server only if that suite still lists the gap$")
 
     def test_a_gap_is_not_stale_while_one_combination_fails_or_its_tier_does_not_run(self):
         run = passing_run()
@@ -460,6 +467,40 @@ class RepositoryFilesTests(unittest.TestCase):
                 self.assertEqual(wrong(exported, right), {"readerLoaded"})
                 self.assertEqual(wrong(exported, {**no_match, "readerLoaded": True}), {"matchCount", "matchedId", "matchedValue"})
                 self.assertEqual([wrong(case, right) for case in others], [None] * len(others))
+
+    def test_a_file_reader_that_does_not_load_and_a_combined_filter_that_finds_the_wrong_rows_fail_apart(self):
+        answer_key = {"queries": {"combined": {"count": 40, "orderedIdsSha256": "live ids"},
+                                  "combinedInFile": {"count": 5, "orderedIdsSha256": "file ids"}}}
+        live, in_file = ({"rowCount": 40, "orderedIdsSha256": "live ids"}, {"rowCount": 5, "orderedIdsSha256": "file ids"})
+        whole_file = {"rowCount": 900, "orderedIdsSha256": "all ids"}
+
+        def wrong(case, observations):
+            problem = problem_with(case, {"status": "passed", "observations": observations}, answer_key)
+            return problem and problem.observations
+
+        for sdk in ("dotnet", "python", "js"):
+            cases = {case.parameters["source"]: case for case in cases_for(self.suite, sdk) if case.scenario["id"] == "R15"}
+            self.assertEqual(set(cases), {"live", "geoparquet-export", "flatgeobuf-file"})
+            self.assertIsNone(wrong(cases.pop("live"), live))
+            for source, case in cases.items():
+                with self.subTest(sdk=sdk, source=source):
+                    self.assertIsNone(wrong(case, {**in_file, "readerLoaded": True}))
+                    self.assertEqual(wrong(case, {**in_file, "readerLoaded": False}), {"readerLoaded"})
+                    self.assertEqual(wrong(case, in_file), {"readerLoaded"})
+                    self.assertEqual(wrong(case, {**whole_file, "readerLoaded": True}), {"rowCount", "orderedIdsSha256"})
+                    self.assertEqual(wrong(case, {**live, "readerLoaded": True}), {"rowCount", "orderedIdsSha256"})
+
+    def test_a_missing_runner_names_a_scenario_of_the_sdk_and_excuses_nothing(self):
+        self.assertEqual(set(self.suite.sdks["dotnet"]["missingRunners"]), {"R16", "W10"})
+        for sdk, support in self.suite.sdks.items():
+            cases = list(cases_for(self.suite, sdk))
+            for scenario in support.get("missingRunners", {}):
+                with self.subTest(sdk=sdk, scenario=scenario):
+                    without_code = [label(scenario, case.transport, case.parameters) for case in cases if case.scenario["id"] == scenario]
+                    self.assertTrue(without_code)
+                    run = {"sdk": sdk, "suiteVersion": self.scenarios["version"], "results": []}
+                    problems = Exam(self.suite._replace(gaps=[]), sdk, "nightly", {}, TODAY).problems_in(run)
+                    self.assertLessEqual({f"{name} has no result" for name in without_code}, set(problems))
 
     def test_an_offline_download_over_grpc_that_ends_early_fails_even_when_it_reports_success(self):
         answer_key = {"layers": {"replica": {"count": 2500, "idsSha256": "all"}}}

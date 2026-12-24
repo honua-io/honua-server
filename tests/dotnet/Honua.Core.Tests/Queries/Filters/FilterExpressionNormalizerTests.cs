@@ -227,6 +227,85 @@ public sealed class FilterExpressionNormalizerTests
         };
 
     [UnitTest]
+    public void EnumerateChildren_EachNodeShape_PreservesOrderAndRepeatedReferences()
+    {
+        var field = new PropertyReference("temperature");
+        var first = new Literal(1, LiteralType.Number);
+        var second = new Literal(2, LiteralType.Number);
+        var geometry = new GeometryLiteral([], 4326, "WKT");
+        var interval = new IntervalLiteral(first, second);
+        FilterExpression[] arguments = [field, first, second, first];
+
+        AssertChildren(field);
+        AssertChildren(first);
+        AssertChildren(geometry);
+        AssertChildren(new UnaryExpression(UnaryOperator.IsNull, field), field);
+        AssertChildren(new BinaryExpression(field, BinaryOperator.Equal, first), field, first);
+        AssertChildren(new SpatialPredicate(SpatialOperator.Intersects, field, geometry), field, geometry);
+        AssertChildren(new SpatialDistancePredicate(SpatialOperator.DWithin, field, geometry, first), field, geometry, first);
+        AssertChildren(new TemporalPredicate(TemporalOperator.During, field, interval), field, interval);
+        AssertChildren(new ArrayPredicate(ArrayOperator.Contains, field, first), field, first);
+        AssertChildren(interval, first, second);
+        AssertChildren(new IntervalLiteral(first, null), first);
+        AssertChildren(new IntervalLiteral(null, second), second);
+        AssertChildren(new IntervalLiteral(null, null));
+        AssertChildren(new FunctionCall("NOW", []));
+        AssertChildren(new FunctionCall("COALESCE", arguments), arguments);
+        AssertChildren(new ArrayLiteral(arguments), arguments);
+        AssertChildren(new ValueList(arguments), arguments);
+
+        static void AssertChildren(FilterExpression node, params FilterExpression[] expected)
+        {
+            var index = 0;
+            foreach (var child in FilterExpressionNormalizer.EnumerateChildren(node))
+            {
+                child.Should().BeSameAs(expected[index++]);
+            }
+
+            index.Should().Be(expected.Length);
+        }
+    }
+
+    [UnitTest]
+    public void EnumerateChildren_RepeatedFilterWalks_AvoidPerNodeAllocations()
+    {
+        var field = new PropertyReference("temperature");
+        var values = new ValueList(Literals(4));
+        FilterExpression[] nodes = [new BinaryExpression(field, BinaryOperator.In, values), field, values, .. values.Values];
+        const int iterations = 512;
+
+        CountChildren(nodes).Should().Be(6);
+        var count = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < iterations; i++)
+        {
+            count += CountChildren(nodes);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        count.Should().Be(6 * iterations);
+        // Allow incidental runtime overhead, while catching even one boxed enumerator per walk.
+        allocated.Should().BeLessThan(1024L);
+
+        static int CountChildren(FilterExpression[] nodes)
+        {
+            var count = 0;
+            foreach (var node in nodes)
+            {
+                foreach (var child in FilterExpressionNormalizer.EnumerateChildren(node))
+                {
+                    if (child is not null)
+                    {
+                        count++;
+                    }
+                }
+            }
+
+            return count;
+        }
+    }
+
+    [UnitTest]
     public void EnsureWithinBounds_NodeCountWithinCap_DoesNotThrow()
     {
         // One array node plus four elements.
@@ -246,7 +325,7 @@ public sealed class FilterExpressionNormalizerTests
         var act = () => FilterExpressionNormalizer.EnsureWithinBounds(expression, maxNodes: 5);
 
         act.Should().Throw<ArgumentException>().WithMessage("*maximum size of 5 nodes*");
-        elements.Enumerated.Should().BeLessThanOrEqualTo(5);
+        elements.Enumerated.Should().Be(5);
     }
 
     private static FilterExpression[] Literals(int count)
@@ -260,7 +339,14 @@ public sealed class FilterExpressionNormalizerTests
 
         public int Count => inner.Count;
 
-        public FilterExpression this[int index] => inner[index];
+        public FilterExpression this[int index]
+        {
+            get
+            {
+                Enumerated++;
+                return inner[index];
+            }
+        }
 
         public IEnumerator<FilterExpression> GetEnumerator()
         {

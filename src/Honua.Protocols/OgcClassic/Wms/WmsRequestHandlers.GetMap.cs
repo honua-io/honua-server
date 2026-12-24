@@ -5,9 +5,11 @@ using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.Rendering;
@@ -84,11 +86,7 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "InvalidParameterValue", "Invalid BBOX parameter. Expected format: xmin,ymin,xmax,ymax.");
         }
 
-        // Only short-circuit to a blank image when the requested bbox does NOT
-        // intersect the CRS bounds at all. A partial overlap (e.g. a longitude
-        // range that extends past ±180) still renders: the feature query filters
-        // to in-bounds geometry and the canvas is georeferenced to the full
-        // requested bbox, so the out-of-bounds margin simply paints as background.
+        // Partial overlaps render at the full requested extent with the outside margin left blank.
         var bboxOutsideCrsBounds = !DoesExtentIntersectCrsBounds(requestedExtent, normalizedCrs);
 
         var (imageWidth, imageHeight, sizeError) = ReadWmsImageSize(context);
@@ -179,29 +177,50 @@ internal static partial class WmsRequestHandlers
 
         var effectiveTransparent = transparent && !string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase);
         var rasterLayerCount = renderLayers.Count(static layer => OgcClassicRasterSupport.IsRasterResource(layer.Resource));
-        var (renderLease, renderError) = await TryAcquireWmsRenderLeaseAsync(
-            context, (imageWidth, imageHeight), rasterLayerCount, cancellationToken).ConfigureAwait(false);
-        if (renderError is not null)
+        var trace = new RasterRenderTrace(activity);
+        var started = trace.Start();
+        var (admission, admissionError) = await TryAdmitWmsAsync(
+            context, (imageWidth, imageHeight, rasterLayerCount), cancellationToken).ConfigureAwait(false);
+        trace.Record(RasterRenderTrace.Admission, started);
+        if (admissionError is not null)
         {
-            return renderError;
+            return admissionError;
         }
 
-        await using var renderScope = renderLease;
+        using var renderScope = admission!;
+        var limiter = context.RequestServices.GetRequiredService<RasterRenderCapacityLimiter>();
+        PreparedRasterStyle? singleStyle = null;
+        // Only overlap metadata I/O with other renders when the heavy-work gate bounds it.
+        // The lookup releases its connection before we queue for canvas memory.
+        if (renderScope.HasHeavyWorkLease && !bboxOutsideCrsBounds && renderLayers.Length == 1 &&
+            rasterLayerCount == 0 && OgcClassicRasterSupport.ResourceHasGeometry(renderLayers[0].Resource) &&
+            requestSrid == service.ResolveSrid(renderLayers[0].Resource))
+        {
+            started = trace.Start();
+            singleStyle = await PrepareRasterStyleAsync(
+                GetStyleSources(context.RequestServices), GetRenderLayer(renderLayers[0], service), cancellationToken)
+                .ConfigureAwait(false);
+            trace.Record(RasterRenderTrace.Style, started);
+        }
+
+        started = trace.Start();
+        var reserved = await renderScope.TryReserveRendererAsync(limiter, (imageWidth, imageHeight), cancellationToken)
+            .ConfigureAwait(false);
+        trace.Record(RasterRenderTrace.RendererWait, started);
+        if (!reserved)
+        {
+            return CreateWmsServiceException(context, "NoApplicableCode",
+                RasterRenderCapacityLimiter.CapacityExceededMessage, StatusCodes.Status503ServiceUnavailable);
+        }
+
         var rasterBudget = rasterLayerCount > 0
             ? new OgcClassicRasterSupport.RasterMapRenderBudget { AdmissionLeaseHeld = true }
             : null;
 
         if (bboxOutsideCrsBounds)
         {
-            using var outsideSurface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
-            if (outsideSurface is null)
-            {
-                return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
-            }
-
-            outsideSurface.Canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor);
-            var outsideBytes = SkiaMapRenderer.EncodeInteractiveSurface(outsideSurface, imageFormat);
-            return Results.Bytes(outsideBytes, contentType);
+            return RenderOutsideWmsBounds(context, (imageWidth, imageHeight),
+                (effectiveTransparent ? SKColors.Transparent : backgroundColor, imageFormat, contentType));
         }
 
         var singleTransparentPng = renderLayers.Length == 1 && effectiveTransparent
@@ -210,40 +229,17 @@ internal static partial class WmsRequestHandlers
         {
             cancellationToken.ThrowIfCancellationRequested();
             var input = BuildRasterMapRenderInput(renderLayers[0], requestedExtent, (requestSrid, imageWidth, imageHeight), rasterBudget);
-            var result = await OgcClassicRasterSupport.TryRenderRasterMapLayerAsync(
-                context, input, cancellationToken).ConfigureAwait(false);
-            if (result.ErrorResult is not null)
-            {
-                return result.ErrorResult;
-            }
-
-            var png = RenderSingleRasterPng(result.ImageBytes, imageWidth, imageHeight);
-            if (png is null)
-            {
-                return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
-            }
-
-            stopwatch.Stop();
-            HonuaTelemetry.SetSuccess(activity, result.ImageBytes is { Length: > 0 } ? 1 : 0);
-            HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
-            return Results.Bytes(png, contentType);
+            return await RenderSingleWmsRasterAsync(context, input, (contentType, stopwatch, activity, cancellationToken))
+                .ConfigureAwait(false);
         }
 
-        // Resolve the source SRID per requested layer: the V2 graph carries spatial
-        // metadata on the service and on each resource, and they can diverge for
-        // services that aggregate resources from heterogeneous CRSes. Walk the
-        // request once and group layers by their effective rendering SRID so the
-        // single canvas can apply per-group reprojection of the request bbox into
-        // the storage CRS the feature reader expects.
-        using var surface = SKSurface.Create(new SKImageInfo(imageWidth, imageHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var surface = CreateRenderSurface(imageWidth, imageHeight);
         if (surface is null)
         {
             return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
         }
 
-        var styleSources = new RasterStyleSources(
-            context.RequestServices.GetRequiredService<ILayerStyleCatalog>(),
-            context.RequestServices.GetService<IGeoServicesStyleConverter>());
+        RasterStyleSources? styleSources = null;
         var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
         var totalFeatureCount = 0;
         var pngFilter = SKPngEncoderFilterFlags.Sub;
@@ -251,7 +247,7 @@ internal static partial class WmsRequestHandlers
         var canvas = surface.Canvas;
         canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor);
 
-        var (transformFn, zoomImageWidth, zoomImageHeight) = PrepareDpiCanvas(
+        var (transformFn, zoomImageWidth, zoomImageHeight, canvasScale) = PrepareDpiCanvas(
             canvas, (requestedExtent, imageWidth, imageHeight), requestedDpi);
 
         // BBOX + WIDTH/HEIGHT + CRS (and optional FORMAT_OPTIONS=dpi:) fix the scale the map is
@@ -314,11 +310,16 @@ internal static partial class WmsRequestHandlers
             var spatialFilter = CreateBboxSpatialFilter(queryExtent, serviceSrid);
             var geometryType = layer.Resource.ReadGeometryType();
 
-            var stylePlan = await GetRasterStylePlanAsync(
-                styleSources,
-                layer.Resource,
-                layer.StorageLayerId,
-                cancellationToken).ConfigureAwait(false);
+            if (singleStyle is not { } layerStyle)
+            {
+                var boundLayer = GetRenderLayer(layer, service);
+                started = trace.Start();
+                layerStyle = await PrepareRasterStyleAsync(
+                    styleSources ??= GetStyleSources(context.RequestServices), boundLayer, cancellationToken).ConfigureAwait(false);
+                trace.Record(RasterRenderTrace.Style, started);
+            }
+
+            var (stylePlan, prepared) = layerStyle;
             if (!StyleTranslator.IsAnyLayerInZoomRange(stylePlan.StyleLayers, renderZoom))
             {
                 continue;
@@ -336,16 +337,18 @@ internal static partial class WmsRequestHandlers
                 stableOrderField?.Name,
                 stableOrderField?.Type);
 
-            var layerReader = await ResolveLayerReaderAsync(
-                context,
-                layer,
-                featureReader,
-                cancellationToken).ConfigureAwait(false);
+            started = trace.Start();
+            var layerReader = prepared is null
+                ? await ResolveLayerReaderAsync(context, layer, featureReader, cancellationToken).ConfigureAwait(false)
+                : await ResolvePreparedLayerReaderAsync(prepared, featureReader, cancellationToken).ConfigureAwait(false);
+            trace.Record(RasterRenderTrace.Metadata, started);
             totalFeatureCount += await DrawAllLayerFeaturesAsync(
                 new RasterLayerDraw
                 {
                     Canvas = canvas,
                     Reader = layerReader,
+                    Trace = trace,
+                    RenderLease = renderScope.RenderLease,
                     LayerId = layer.StorageLayerId,
                     Publication = layer.Publication,
                     GeometryType = geometryType,
@@ -356,7 +359,7 @@ internal static partial class WmsRequestHandlers
                     ImageHeight = imageHeight,
                     Transform = transformFn,
                     Zoom = renderZoom,
-                    DrawsInDevicePixels = !requestedDpi.HasValue
+                    CanvasDpiScale = canvasScale
                 },
                 cancellationToken).ConfigureAwait(false);
 
@@ -368,13 +371,56 @@ internal static partial class WmsRequestHandlers
             }
         }
 
+        started = trace.Start();
         var imageBytes = SkiaMapRenderer.EncodeInteractiveSurface(surface, imageFormat, pngFilter);
+        trace.Record(RasterRenderTrace.Encode, started);
 
         stopwatch.Stop();
         HonuaTelemetry.SetSuccess(activity, totalFeatureCount);
         HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
 
         return Results.Bytes(imageBytes, contentType);
+    }
+
+    private static IResult RenderOutsideWmsBounds(
+        HttpContext context,
+        (int Width, int Height) size,
+        (SKColor Background, string Format, string ContentType) image)
+    {
+        using var outsideSurface = CreateRenderSurface(size.Width, size.Height);
+        if (outsideSurface is null)
+        {
+            return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
+        }
+
+        outsideSurface.Canvas.Clear(image.Background);
+        var outsideBytes = SkiaMapRenderer.EncodeInteractiveSurface(outsideSurface, image.Format);
+        return Results.Bytes(outsideBytes, image.ContentType);
+    }
+
+    private static async Task<IResult> RenderSingleWmsRasterAsync(
+        HttpContext context,
+        OgcClassicRasterSupport.RasterMapRenderInput input,
+        (string ContentType, Stopwatch Stopwatch, Activity? Activity, CancellationToken CancellationToken) request)
+    {
+        var (contentType, stopwatch, activity, cancellationToken) = request;
+        var result = await OgcClassicRasterSupport.TryRenderRasterMapLayerAsync(
+            context, input, cancellationToken).ConfigureAwait(false);
+        if (result.ErrorResult is not null)
+        {
+            return result.ErrorResult;
+        }
+
+        var png = RenderSingleRasterPng(result.ImageBytes, input.Width, input.Height);
+        if (png is null)
+        {
+            return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
+        }
+
+        stopwatch.Stop();
+        HonuaTelemetry.SetSuccess(activity, result.ImageBytes is { Length: > 0 } ? 1 : 0);
+        HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
+        return Results.Bytes(png, contentType);
     }
 
     private static (int Width, int Height, IResult? Error) ReadWmsImageSize(HttpContext context)
@@ -471,14 +517,13 @@ internal static partial class WmsRequestHandlers
         return (1, null);
     }
 
-    private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireWmsRenderLeaseAsync(
+    private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAdmitWmsAsync(
         HttpContext context,
-        (int Width, int Height) dimensions,
-        int rasterLayerCount,
+        (int Width, int Height, int RasterLayerCount) dimensions,
         CancellationToken cancellationToken)
     {
         RasterAdmissionDecision? admissionLease = null;
-        if (rasterLayerCount > 0)
+        if (dimensions.RasterLayerCount > 0)
         {
             var preEstimate = RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
             {
@@ -486,7 +531,7 @@ internal static partial class WmsRequestHandlers
                 Operation = "get-map",
                 Width = Math.Max(1, dimensions.Width),
                 Height = Math.Max(1, dimensions.Height),
-                Sources = rasterLayerCount,
+                Sources = dimensions.RasterLayerCount,
                 IncludesDatabaseRead = true
             });
             var (admitted, admissionError) = RasterAdmissionHttpResults.TryAdmit(context, preEstimate);
@@ -506,21 +551,33 @@ internal static partial class WmsRequestHandlers
             return (null, heavyError);
         }
 
-        var limiter = context.RequestServices.GetRequiredService<RasterRenderCapacityLimiter>();
-        var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
-                (limiter, admissionLease, heavyLease),
-                dimensions,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (scope is not null)
-        {
-            return (scope, null);
-        }
+        return (new RasterAdmissionLeaseScope(admissionLease, null, heavyLease), null);
+    }
 
-        return (null, CreateWmsServiceException(
-            context,
-            "NoApplicableCode",
-            RasterRenderCapacityLimiter.CapacityExceededMessage,
-            StatusCodes.Status503ServiceUnavailable));
+    private static RasterStyleSources GetStyleSources(IServiceProvider services)
+        => new RasterStyleSources(
+            services.GetRequiredService<ILayerStyleCatalog>(),
+            services.GetService<IGeoServicesStyleConverter>(),
+            services.GetService<IMetadataV2GraphProvider>() is null
+                ? null
+                : services.GetService<FeatureProviderQueryRouter>());
+
+    private static MetadataV2ServiceLayerTriple GetRenderLayer(WmsLayer layer, MetadataV2Service fallback)
+    {
+        // Only prepare a reader when the same service used by ResolveLayerReaderAsync is available.
+        layer.Snapshot.Index.ServicesById.TryGetValue(layer.Publication.ServiceId, out var service);
+        return new MetadataV2ServiceLayerTriple(service ?? fallback, layer.Publication, layer.Resource)
+        {
+            StorageLayerId = layer.StorageLayerId,
+            Snapshot = service is null ? null : layer.Snapshot
+        };
+    }
+
+    private static async Task<IFeatureReader> ResolvePreparedLayerReaderAsync(
+        FeatureProviderQueryRouter.StyledQuery prepared, IFeatureReader fallback, CancellationToken cancellationToken)
+    {
+        var binding = await prepared.ResolveBindingAsync(cancellationToken).ConfigureAwait(false);
+        var read = StorageBoundFeatureReader.Create(binding);
+        return read.UseInjectedReader ? fallback : read.Reader;
     }
 }

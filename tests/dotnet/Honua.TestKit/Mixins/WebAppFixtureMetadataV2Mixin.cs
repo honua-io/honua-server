@@ -122,7 +122,10 @@ internal static class WebAppFixtureMetadataV2Mixin
                 "res-image-test",
                 "rasters",
                 storageLayerId: TestLayerId)
-            .AddService("svc-image-test", TestServiceId, protocols: [MetadataV2ServiceProtocols.ImageServer])
+            .AddService(
+                "svc-image-test",
+                TestServiceId,
+                protocols: [MetadataV2ServiceProtocols.ImageServer, MetadataV2ServiceProtocols.Wcs])
             .AddPublication(
                 id: "pub-image-test",
                 serviceId: "svc-image-test",

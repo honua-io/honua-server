@@ -22,6 +22,8 @@ public sealed class OperationScopeMappingTests
     [InlineData("admin.import.upload", OperatorOperation.Create)]
     [InlineData("admin.layer.set-enabled", OperatorOperation.Update)]
     [InlineData("admin.layer.display.get", OperatorOperation.Read)]
+    [InlineData("admin.metadata.layer-discovery.get", OperatorOperation.Read)]
+    [InlineData("admin.metadata.service-discovery.get", OperatorOperation.Read)]
     [InlineData("admin.layer.display.set", OperatorOperation.Update)]
     [InlineData("admin.layer.extrusion.get", OperatorOperation.Read)]
     [InlineData("admin.layer.extrusion.set", OperatorOperation.Update)]

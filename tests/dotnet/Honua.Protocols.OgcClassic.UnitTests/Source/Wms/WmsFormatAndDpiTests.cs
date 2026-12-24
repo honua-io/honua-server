@@ -3,14 +3,19 @@
 
 using System.Text;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Styling.Abstractions;
+using Honua.Core.Features.Styling.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Rendering;
 using Honua.Protocols.Ogc.Classic.Wms;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using SkiaSharp;
 
@@ -298,6 +303,60 @@ public sealed class WmsFormatAndDpiTests
             sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName + "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&FORMAT_OPTIONS=dpi:notanumber");
         badDpiStatus.Should().Be(StatusCodes.Status400BadRequest);
         Encoding.UTF8.GetString(badDpiBytes).Should().Contain("InvalidParameterValue");
+    }
+
+    [UnitTheory]
+    [InlineData(null, 5)]
+    [InlineData(1, 5)]
+    [InlineData(2, 9)]
+    [InlineData(3, null)]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task HandleWms_FilteredCircleAtMapEdge_UsesBoundedDevicePixelMargin(int? scale, int? padding)
+    {
+        const double defaultDpi = 0.0254 / SpatialConstants.PixelSizeMeters;
+        var option = scale.HasValue ? FormattableString.Invariant($"&FORMAT_OPTIONS=dpi:{scale.Value * defaultDpi}") : "";
+        var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
+        FeatureQuery? query = null;
+        RasterPointMargin? margin = null;
+        ((IRasterPointBatchReader)reader).StreamRasterPointBatchesAsync(
+            Arg.Any<FeatureQuery>(), Arg.Any<RasterPointBatch>(), Arg.Any<CancellationToken>()).Returns(call =>
+            {
+                query = call.Arg<FeatureQuery>();
+                var batch = call.Arg<RasterPointBatch>();
+                margin = batch.Margin;
+                return EdgePointPage(batch, scale ?? 1);
+            });
+        await using var sp = WmsCqlAndHtmlTests.BuildWmsServices(WmsCqlAndHtmlTests.CreateResource(), reader, _sql);
+        sp.GetRequiredService<ILayerStyleCatalog>().GetLayerStyleAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new LayerStyleDefinition
+            {
+                LayerId = 1,
+                MapLibreStyleJson = """[{"id":"p","type":"circle","paint":{"circle-radius":4,"circle-color":"#ff0000"}}]"""
+            });
+
+        var (status, _, bytes) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(sp,
+            "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName +
+            "&STYLES=&CRS=CRS:84&BBOX=0,-50,100,50&WIDTH=100&HEIGHT=100&FORMAT=image/png&CQL_FILTER=population+%3E+100" + option);
+
+        status.Should().Be(StatusCodes.Status200OK);
+        (query?.SqlFilter).Should().NotBeNull();
+        (margin?.Width).Should().Be(padding);
+        (margin?.Height).Should().Be(padding);
+        using var bitmap = SKBitmap.Decode(bytes);
+        bitmap.GetPixel(50, 50).Should().Be(SKColors.Red);
+        bitmap.GetPixel(99, 50).Should().Be(padding.HasValue ? SKColors.Red : SKColors.White);
+        bitmap.GetPixel(96, 50).Should().Be(SKColors.White);
+    }
+
+    private static async IAsyncEnumerable<int> EdgePointPage(RasterPointBatch batch, int scale)
+    {
+        await Task.Yield();
+        // The centre lies outside the east edge, leaving two device pixels of the circle visible.
+        batch.Margin?.AddPoint(100 + 4 * scale - 2, 0);
+        batch.AddPoint(50, 0);
+        yield return 1;
     }
 
     private static int CountNonWhitePixels(byte[] imageBytes)

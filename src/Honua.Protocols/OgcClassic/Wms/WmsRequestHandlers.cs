@@ -7,12 +7,10 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
-using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Infrastructure.Admission;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -73,6 +71,8 @@ internal static partial class WmsRequestHandlers
         string Identifier,
         MetadataV2GraphSnapshot Snapshot)
     {
+        public OgcClassicFilterFields FilterFields => new(Resource, Publication.FieldAliases);
+
         public async Task<Feature?> ReadFirstFeatureAsync(IFeatureReader reader, FeatureQuery query, CancellationToken cancellationToken)
         {
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(Publication);
@@ -136,36 +136,26 @@ internal static partial class WmsRequestHandlers
                 return CreateWmsServiceException(context, "OperationNotSupported", "WMS protocol is not enabled for this service.");
             }
 
-            var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            var snapshot = serviceResult.Snapshot ?? await context.RequestServices
+                .GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
             var wmsLayers = ResolveWmsLayers(snapshot, svcDef, context);
+            var validatedMapLayer = serviceResult.Snapshot is not null && HttpMethods.IsGet(context.Request.Method)
+                && string.Equals(requestType, "GetMap", StringComparison.OrdinalIgnoreCase)
+                && GetQueryValue(query, "LAYERS") is { } requestedLayer && !requestedLayer.Contains(',')
+                ? requestedLayer.Trim() : null;
 
-            var accessError = wmsLayers.Length == 0
-                ? await AccessPolicyHelpers.RequireServiceAccessAsync(
-                    context, svcDef, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
-                : await AccessPolicyHelpers.RequireAnyResourceAccessAsync(
-                    context,
-                    wmsLayers.Select(l => l.Resource),
-                    svcDef,
-                    AuthorizationOperation.Query,
-                    cancellationToken).ConfigureAwait(false);
+            var (accessibleLayers, challengeLayers, accessError) = await ResolveAuthorizedWmsLayersAsync(
+                context, (svcDef, wmsLayers, validatedMapLayer), cancellationToken).ConfigureAwait(false);
             if (accessError != null)
             {
-                return CreateWmsAccessDenied(context);
+                return accessError;
             }
 
             if (wmsLayers.Length == 0 && !string.IsNullOrWhiteSpace(requestType) &&
                 !string.Equals(requestType, "GetCapabilities", StringComparison.OrdinalIgnoreCase))
             {
                 return CreateWmsServiceException(context, "LayerNotDefined", "No accessible WMS layers are available for this service.");
-            }
-
-            var (accessibleLayers, challengeLayers, challengeError) = await ResolveAuthorizedWmsLayersAsync(
-                context, (svcDef, wmsLayers), cancellationToken).ConfigureAwait(false);
-            if (challengeError != null)
-            {
-                return challengeError;
             }
 
             if (string.IsNullOrWhiteSpace(requestType) ||
@@ -386,6 +376,11 @@ internal static partial class WmsRequestHandlers
         WmsLayer[] layers,
         SqlFragment?[]? filters)
     {
+        if (layers.Length <= 1)
+        {
+            return (layers, filters);
+        }
+
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var kept = new List<int>(layers.Length);
         for (var i = 0; i < layers.Length; i++)
@@ -411,44 +406,61 @@ internal static partial class WmsRequestHandlers
         return (keptLayers, keptFilters);
     }
 
+    private static WmsLayer[] ResolveSingleWmsLayer(WmsLayer[] accessibleLayers, string identifier)
+    {
+        foreach (var layer in accessibleLayers)
+        {
+            if (string.Equals(layer.Identifier, identifier, StringComparison.Ordinal))
+            {
+                return [layer];
+            }
+        }
+
+        return [];
+    }
+
     private static bool TryResolveWmsRequestedLayers(
-        IReadOnlyList<WmsLayer> accessibleLayers,
+        WmsLayer[] accessibleLayers,
         string[] requestedTokens,
         out WmsLayer[] layers,
         out string? unresolvedToken)
     {
         layers = [];
         unresolvedToken = null;
-
         if (requestedTokens.Length == 0)
         {
-            // V2 has no per-publication "default visibility" flag; surface all accessible
-            // layers as the default LAYERS set (matches v1 which treated DefaultVisibility
-            // as on for every geometry-bearing layer in the test fixtures).
+            // V2 defaults to all accessible layers because publications have no visibility flag.
             layers = [.. accessibleLayers];
             return true;
         }
 
-        var byId = accessibleLayers.ToDictionary(static layer => layer.Identifier, StringComparer.Ordinal);
-
-        var resolved = new List<WmsLayer>(requestedTokens.Length);
-        foreach (var token in requestedTokens)
+        if (requestedTokens is [var token])
         {
-            if (byId.TryGetValue(token, out var byIdLayer))
-            {
-                resolved.Add(byIdLayer);
-                continue;
-            }
-
-            unresolvedToken = token;
-            return false;
+            layers = ResolveSingleWmsLayer(accessibleLayers, token);
+            unresolvedToken = layers.Length == 0 ? token : null;
+            return layers.Length != 0;
         }
 
-        layers = [.. resolved];
+        var byId = accessibleLayers.ToDictionary(static layer => layer.Identifier, StringComparer.Ordinal);
+        var resolved = new WmsLayer[requestedTokens.Length];
+        for (var i = 0; i < requestedTokens.Length; i++)
+        {
+            if (!byId.TryGetValue(requestedTokens[i], out resolved[i]))
+            {
+                unresolvedToken = requestedTokens[i];
+                return false;
+            }
+        }
+
+        layers = resolved;
         return true;
     }
 
-    private static async Task<(TemporalFilter?[]? Filters, string[] Warnings, IResult? Error)> TryResolveWmsLayerTemporalFiltersAsync(
+    private readonly record struct WmsTemporalSelection(
+        TemporalExtentHelpers.MetadataV2TemporalFieldSelection Fields,
+        DateTimeOffset DefaultValue);
+
+    private static async ValueTask<(TemporalFilter?[]? Filters, string[] Warnings, IResult? Error)> TryResolveWmsLayerTemporalFiltersAsync(
         HttpContext context,
         IQueryCollection query,
         WmsLayer[] layers,
@@ -456,56 +468,46 @@ internal static partial class WmsRequestHandlers
         ILogger logger,
         CancellationToken cancellationToken)
     {
-        var timeParam = GetQueryValue(query, "TIME");
-        var allDeclareTime = layers.Length > 0 && layers.All(HasDeclaredTimeDimension);
-
-        // Layers with a declared time dimension are never TIME-filtered.
-        if (allDeclareTime)
-        {
-            return (null, [], null);
-        }
-
-        var temporalSelections = new TemporalExtentHelpers.MetadataV2TemporalFieldSelection?[layers.Length];
-        var temporalRanges = new TemporalExtentHelpers.MetadataV2TemporalRange?[layers.Length];
-        var hasTemporalLayer = false;
+        WmsTemporalSelection?[]? temporalSelections = null;
         for (var i = 0; i < layers.Length; i++)
         {
-            if (!OgcClassicRasterSupport.IsRasterResource(layers[i].Resource) &&
-                !HasDeclaredTimeDimension(layers[i]) &&
-                TemporalExtentHelpers.TryResolveOptInTemporalFieldsV2(layers[i].Resource, out var selection))
+            if (OgcClassicRasterSupport.IsRasterResource(layers[i].Resource) ||
+                HasDeclaredTimeDimension(layers[i]) ||
+                !TemporalExtentHelpers.TryResolveOptInTemporalFieldsV2(layers[i].Resource, out var selection))
             {
-                // Match GetCapabilities' effective gate, not just the presence of
-                // metadata. Providers that cannot resolve the advertised extent
-                // (for example, SQL Server/MySQL temporal pushdown) do not expose a
-                // TIME dimension and must therefore ignore TIME for this layer.
-                var range = await ResolveTemporalRangeSafeAsync(
-                    context,
-                    layers[i],
-                    featureReader,
-                    logger,
-                    cancellationToken).ConfigureAwait(false);
-                if (range is { HasExtent: true, Min: not null, Max: not null })
-                {
-                    temporalSelections[i] = selection;
-                    temporalRanges[i] = range;
-                    hasTemporalLayer = true;
-                }
+                continue;
+            }
+
+            // Match GetCapabilities. Providers without a usable extent do not
+            // advertise TIME, even when temporal fields are configured.
+            var range = await ResolveTemporalRangeSafeAsync(
+                context,
+                layers[i],
+                featureReader,
+                logger,
+                cancellationToken).ConfigureAwait(false);
+            if (range is { HasExtent: true, Min: not null, Max: DateTimeOffset defaultValue })
+            {
+                temporalSelections ??= new WmsTemporalSelection?[layers.Length];
+                temporalSelections[i] = new WmsTemporalSelection(selection, defaultValue);
             }
         }
 
         // C.3.5 requires a dimension value to be ignored for an object that does
         // not have that dimension. This also means malformed TIME cannot turn a
         // request containing only static layers into an InvalidDimensionValue.
-        if (!hasTemporalLayer)
+        if (temporalSelections is null)
         {
             return (null, [], null);
         }
 
+        var timeParam = GetQueryValue(query, "TIME");
+        var hasExplicitTime = !string.IsNullOrWhiteSpace(timeParam);
         var warnings = new List<string>();
         DateTimeOffset? requestedStart;
         DateTimeOffset? requestedEnd;
 
-        if (string.IsNullOrWhiteSpace(timeParam))
+        if (!hasExplicitTime)
         {
             requestedStart = null;
             requestedEnd = null;
@@ -521,30 +523,20 @@ internal static partial class WmsRequestHandlers
         var temporalFilters = new TemporalFilter?[layers.Length];
         for (var i = 0; i < layers.Length; i++)
         {
-            var layer = layers[i];
-
-            // A declared time dimension stays unfiltered without dropping TIME for the other layers.
-            if (HasDeclaredTimeDimension(layer))
-            {
-                temporalFilters[i] = null;
-                continue;
-            }
-
-            if (temporalSelections[i] is not { } selection)
+            if (temporalSelections[i] is not { Fields: var selection, DefaultValue: var defaultValue })
             {
                 // TIME is a request-wide parameter, but its dimension is not.
                 // Leave this layer unfiltered when it has no advertised TIME.
                 continue;
             }
 
+            var layer = layers[i];
             var startFieldName = selection.StartFieldName;
             var startFieldType = ResolveTemporalPropertyType(layer.Resource, startFieldName);
             var effectiveStart = requestedStart;
             var effectiveEnd = requestedEnd;
 
-            var hasExplicitTime = !string.IsNullOrWhiteSpace(timeParam);
-            if (effectiveStart is null && effectiveEnd is null &&
-                temporalRanges[i] is { Max: DateTimeOffset defaultValue })
+            if (effectiveStart is null && effectiveEnd is null)
             {
                 effectiveStart = defaultValue;
                 effectiveEnd = defaultValue;
@@ -588,7 +580,7 @@ internal static partial class WmsRequestHandlers
             };
         }
 
-        return (temporalFilters.Any(filter => filter is not null) ? temporalFilters : null, [.. warnings.Distinct(StringComparer.Ordinal)], null);
+        return (temporalFilters, [.. warnings.Distinct(StringComparer.Ordinal)], null);
     }
 
     private static async Task<DateTimeOffset?> FindNearestWmsTemporalValueAsync(
@@ -795,11 +787,7 @@ internal static partial class WmsRequestHandlers
                     "FILTER is not supported for raster layers."));
             }
 
-            var (filter, error) = TranslateWmsLayerFilter(
-                context,
-                filterExpressionService,
-                layers[i].Resource,
-                token);
+            var (filter, error) = TranslateWmsLayerFilter(context, (filterExpressionService, layers[i].FilterFields), token);
             if (error is not null)
             {
                 return (null, error);
@@ -813,15 +801,15 @@ internal static partial class WmsRequestHandlers
 
     internal static (SqlFragment? Filter, IResult? Error) TranslateWmsLayerFilter(
         HttpContext context,
-        IFilterExpressionService filterExpressionService,
-        MetadataV2Object resource,
+        (IFilterExpressionService Service, OgcClassicFilterFields Fields) target,
         string token)
     {
+        var publicResource = target.Fields.Resource;
         FilterExpression expression;
         try
         {
             // Per layer: one FILTER token can apply to several layers with different CRSs.
-            var defaultSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
+            var defaultSrid = publicResource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
             expression = Fes20Parser.ParseFilter(token, defaultSrid);
         }
         catch (Fes20ParseException ex)
@@ -830,14 +818,10 @@ internal static partial class WmsRequestHandlers
                 Wfs20Handler.DescribeValidationFailure(ex)));
         }
 
-        var publicResource = resource.WithoutHiddenSchemaFields();
         try
         {
-            expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
-                expression,
-                publicResource,
-                propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(publicResource, propertyName) { AllowGeometryAlias = true }));
-            expression = filterExpressionService.Normalize(expression, publicResource);
+            expression = WfsPropertyNameResolver.ResolveFilterProperties(expression, target.Fields, OgcClassicFilterSyntax.Fes);
+            expression = target.Service.Normalize(expression, publicResource);
         }
         catch (ArgumentException)
         {
@@ -851,7 +835,16 @@ internal static partial class WmsRequestHandlers
                 "FILTER expression must be a boolean predicate."));
         }
 
-        var translation = filterExpressionService.Translate(expression, publicResource);
+        return TranslateWmsPredicate(context, target, expression);
+    }
+
+    private static (SqlFragment? Filter, IResult? Error) TranslateWmsPredicate(
+        HttpContext context,
+        (IFilterExpressionService Service, OgcClassicFilterFields Fields) target,
+        FilterExpression expression)
+    {
+        var publicResource = target.Fields.Resource;
+        var translation = target.Service.Translate(expression, publicResource);
         if (!translation.IsSuccess)
         {
             var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger(typeof(WmsRequestHandlers));
@@ -1378,7 +1371,7 @@ internal static partial class WmsRequestHandlers
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             var limiter = httpContext.RequestServices.GetService<RasterRenderCapacityLimiter>();
-            FairShareLease? lease = null;
+            RasterRenderCapacityLimiter.Lease? lease = null;
             if (limiter is not null)
             {
                 lease = await limiter.TryAcquireAsync(

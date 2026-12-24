@@ -40,11 +40,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         DisableJitSettings + ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)",
         "SELECT ALL /* honua:serial-jit-off-source-count */");
 
+    // Avoid competing for parallel workers and JIT time while requests queue for
+    // the shared admission gate. Source-bound pools also acquire slots here.
+    private bool IsAdmissionSaturated() =>
+        AdmissionGate?.GetPressure() is { QueuedWaiters: > 0, InFlight: > 1, CurrentLimit: > 0 } pressure &&
+        pressure.InFlight >= pressure.CurrentLimit;
+
     private ScopedPlannerStatement? ResolveCountPlan(FeatureQuery query, CountScope scope)
     {
         if (ShouldReplanOrderedViewport(query))
         {
-            return CustomOrderedViewportPlan;
+            return _preferSerialSourceSpatialCounts is not false && IsAdmissionSaturated()
+                ? SerialOrderedViewportCountPlan
+                : CustomOrderedViewportPlan;
         }
 
         var serial = ShouldUseSerialSourceSpatialCount(query, scope == CountScope.AssociatedFeatureRead);
@@ -62,7 +70,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         FeatureQuery query,
         CountExecutionOptions options)
     {
-        var sql = BuildCountSql(query);
+        var skipped = options.Scope == CountScope.AssociatedFeatureRead
+            ? await FindSkippedRowsAsync(connection, query, options.CancellationToken).ConfigureAwait(false)
+            : null;
+        var sql = AppendCount(new SqlBuilder { ReusesTableTotal = CanReuseTableTotal(connection), SkippedRows = skipped }, query);
+
         // A caller-owned transaction would retain SET LOCAL beyond this count.
         if (connection.Transaction is null && ResolveCountPlan(query, options.Scope) is { } plan)
         {
@@ -71,8 +83,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_count");
+        if (sql.RemembersTableTotal)
+        {
+            var counted = await ReadTableTotalAsync(connection, readRequest, options.CancellationToken).ConfigureAwait(false);
+            RememberLastTotal(query, ScannedRows(counted.Basis, counted.Total));
+            return counted.Total;
+        }
+
         var result = await ExecuteScalarWithPlanHealAsync(readRequest, options.CancellationToken).ConfigureAwait(false);
-        return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+        var total = Convert.ToInt64(result, CultureInfo.InvariantCulture);
+        RememberLastTotal(query, total);
+        return total;
     }
 
     // The count is the batch's second statement, so its error can surface while advancing to its result.

@@ -723,6 +723,14 @@ internal sealed partial class StreamingFileImportService : IFileImportService
                 stopwatch.Elapsed, warnings, ImportValidationErrorCodes.TargetExists);
             return result;
         }
+        catch (ImportTargetPublishedElsewhereException ex)
+        {
+            ImportLog.ImportFailedWithException(_logger, ex, jobId, request.TableName);
+            errorMessage = ex.Message;
+            result = ImportResult.CreateFailure(request.TableName, format ?? SupportedFileFormat.GeoJson, errorMessage,
+                stopwatch.Elapsed, warnings, ImportValidationErrorCodes.TargetPublishedElsewhere);
+            return result;
+        }
         catch (Exception ex) when (ex is UnreadableSourceAfterSkippedFeaturesException || IsUnreadableSource(ex))
         {
             // Preserve the specific message (e.g. "Row X in row group Y contains

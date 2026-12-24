@@ -183,7 +183,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         if (!query.PreferRecordPointAttributes &&
             fields.All(field => field.Type != MetadataV2FieldType.Json && Ascii.IsValid(field.Name)))
         {
-            return BuildCompactPointAttributes(fields, CompactPointSourceType(query, fields));
+            return BuildCompactPointAttributes(fields, DirectPageSourceType(query, fields));
         }
 
         if (!query.PreferRecordPointAttributes && fields.Length <= MaxJsonbBuildObjectPairs)
@@ -196,7 +196,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return $"(SELECT pg_catalog.to_jsonb(__honua_properties.*) FROM (SELECT {columns}) AS __honua_properties)";
     }
 
-    private string? CompactPointSourceType(FeatureQuery query, MetadataV2Field[] fields)
+    private string? DirectPageSourceType(FeatureQuery query, MetadataV2Field[] fields)
     {
         // A direct page preserves the physical column types. Branch and deep seek
         // pages can involve a UNION. Whole-row and system columns are not fields

@@ -187,7 +187,7 @@ Other protocols and exports keep working on such a layer: GeoServices, PBF, GeoA
 | PUT | `/api/v1/admin/services/{serviceName}/protocols` | Update enabled protocols |
 | PUT | `/api/v1/admin/services/{serviceName}/mapserver` | Update MapServer defaults and limits |
 | PUT | `/api/v1/admin/services/{serviceName}/access-policy` | Update service access policy (read/write roles, anonymous access) |
-| PUT | `/api/v1/admin/services/{serviceName}/timeinfo` | Update service-level temporal metadata |
+| PUT | `/api/v1/admin/services/{serviceName}/timeinfo` | Not supported; always returns `501`. Set `timeInfo` with the per-layer `metadata` route |
 | PUT | `/api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata` | Patch layer-level governance, editing bindings, access policy, and time info |
 
 Sending a non-null `rasterMosaic` payload on `PUT /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/metadata` currently returns `501 Not Implemented` (`Raster mosaic settings have no Metadata v2 representation yet.`), refusing the entire request so no unpersisted merge strategy is echoed; omit `rasterMosaic` (or pass `null`) when patching other fields.

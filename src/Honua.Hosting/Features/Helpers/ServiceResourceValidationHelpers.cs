@@ -22,7 +22,10 @@ internal static class ServiceResourceValidationHelpers
     internal readonly record struct ServiceValidationV2Result(
         bool IsValid,
         MetadataV2Service? Service,
-        IResult? ErrorResult);
+        IResult? ErrorResult)
+    {
+        public MetadataV2GraphSnapshot? Snapshot { get; init; }
+    }
 
     internal readonly record struct ServiceLayerValidationV2Result(
         bool IsValid,
@@ -111,7 +114,7 @@ internal static class ServiceResourceValidationHelpers
             }
         }
 
-        return new ServiceValidationV2Result(true, service, null);
+        return new ServiceValidationV2Result(true, service, null) { Snapshot = serviceResult.Snapshot };
     }
 
     public static async Task<ServiceLayerValidationV2Result> ValidateServiceLayerV2Async(

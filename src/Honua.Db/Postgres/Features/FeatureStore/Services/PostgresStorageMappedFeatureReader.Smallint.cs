@@ -91,7 +91,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         Exact,
         ProbeNextPage,
-        FirstPageWithTotal
+        PageWithTotal
     }
 
     private enum FeatureReadPlanMode
@@ -112,6 +112,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         NpgsqlConnectionLease? BorrowedConnection = null)
     {
         public FeatureSelectProjection Projection { get; init; }
+
+        public RasterPointWindow? Window { get; init; }
+
+        public SkippedRows? SkippedRows { get; init; }
+
+        public bool IsRaster => Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints;
     }
 
     private async Task<FeatureReadSession> OpenFeatureReadSessionAsync(
@@ -120,16 +126,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         CancellationToken cancellationToken)
     {
         var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
-        var sql = (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
-            ? BuildFeatureSelectCore(query, (options.Projection, probeLimit), TryGetSmallintComparison(query))
-            : BuildSessionSelect(query, options.PagingMode);
+        var sql = options.IsRaster
+            ? BuildRasterSelect(query, options, TryGetSmallintComparison(query))
+            : BuildSessionSelect(query, options);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var session = new FeatureReadSession(lease, ownership)
         {
             ReadsDistinctRows = query.Distinct,
             ReadsDecimalsAsNumbers = query.ReadDecimalsAsNumbers,
-            MatchedTotal = sql.CountsMatchedKeys ? 0 : null
+            MatchedTotal = sql.ProjectsMatchedTotal ? 0 : null,
+            ReadsTotalBasis = sql.RemembersTableTotal
         };
         try
         {
@@ -190,7 +197,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
                     if (sql.SmallintComparison is not null)
                     {
-                        sql = BuildFeatureSelectCore(query, (options.Projection, probeLimit), comparison: null);
+                        sql = options.IsRaster
+                            ? BuildRasterSelect(query, options, comparison: null)
+                            : BuildFeatureSelectCore(query, (options.Projection, probeLimit), comparison: null);
                     }
 
                     if (plan is not null)
@@ -218,7 +227,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     return session;
                 }
                 catch (PostgresException exception) when (
-                    attempt == 0 && !sql.CountsMatchedKeys && !cancellationToken.IsCancellationRequested &&
+                    attempt == 0 && !sql.ProjectsMatchedTotal && !cancellationToken.IsCancellationRequested &&
                     CanHealStorageMappedSelect(connection, exception))
                 {
                     var retrySpec = new StorageMappedHealRetrySpec { Sql = sql, Query = query, ProbeLimit = probeLimit };
@@ -309,8 +318,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public NpgsqlDataReader? Reader { get; set; }
         public NativeAttributeDecoder? NativeAttributes { get; set; }
         public long? MatchedTotal { get; set; }
+        public bool ReadsTotalBasis { get; init; }
+        public string? TotalBasis { get; set; }
 
         public long OmittedGeometryCount { get; set; }
+        public bool HasProbeRow { get; set; }
         public bool ReadsDistinctRows { get; init; }
         public bool ReadsDecimalsAsNumbers { get; init; }
 
