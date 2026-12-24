@@ -6,7 +6,7 @@ Honua API.
 
 | File | Purpose |
 |---|---|
-| `scenarios.v1.json` | The scenarios: reads R01 to R18, UI U01 to U03, writes W01 to W10 |
+| `scenarios.v1.json` | The scenarios: reads R01 to R20, UI U01 to U03, writes W01 to W10 |
 | `scenarios.schema.json` | The shape of that file |
 | `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
@@ -23,6 +23,8 @@ Honua API.
 | `environment.py`, `server.lock.json` | Starts everything a run needs, with the images named in the lock file |
 | `live_environment.py` | Checks on a running environment, over HTTP |
 | `test_*.py` | Checks on the list and the seed |
+
+No scenario uses the WFS, GML and catalog clients that some SDKs ship, so a green run says nothing about them.
 
 An SDK repository uses the suite through an action, as [below](#in-another-repository).
 
@@ -280,7 +282,8 @@ What applies to an SDK is the intersection of the scenario list and `sdks.v1.jso
 SDK ships and, for each, the values of the parameters `readPath`, `path` and `source` it can run there. A combination
 applies when all of its values are listed for its transport, so `offline-download` runs on `grpc` only for an SDK that can
 download a layer over gRPC. An SDK that gains a transport or a read path adds it there. One that starts to follow the next
-links of a transport takes it out of `pagesByOffset`.
+links of a transport takes it out of `pagesByOffset`. `notApplicable` gives the reason for each transport that a scenario
+asks of the SDK and the SDK does not ship, such as `ogc-processes` without a geoprocessing package.
 
 The checker evaluates the observations itself, so a result that says passed can still fail; one that says failed or
 skipped never passes. It fails when a combination that applies at the tier is missing, skipped or red, and on a result

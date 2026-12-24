@@ -749,6 +749,63 @@
       ]
     },
     {
+      "id": "R19",
+      "title": "A process honours the filter of its layer",
+      "tier": "pr",
+      "layers": ["points_filtered"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "Open the points_filtered layer with the filter queries.largeAmounts.where, in the way the geoprocessing package offers, and buffer it by 10 metres without dissolving. Collect the object id of every row in the result.",
+        "On the same filtered layer, select the rows queries.largeAmounts.selectedIds by object id and buffer it again. Collect the object ids of this result."
+      ],
+      "observations": {
+        "rowCount": {"type": "integer", "description": "Rows in the result of the first run"},
+        "idsSha256": {"type": "string", "description": "SHA-256 of the object ids in the result of the first run, in the id hash format"},
+        "selectedIds": {"type": "integer-list", "description": "Object ids in the result of the second run, ascending"}
+      },
+      "assertions": [
+        {"actual": "rowCount", "operator": "equals", "expected": {"key": "queries.largeAmounts.count"}},
+        {"actual": "idsSha256", "operator": "equals", "expected": {"key": "queries.largeAmounts.idsSha256"}},
+        {"actual": "selectedIds", "operator": "equals", "expected": {"key": "queries.largeAmounts.matchingIds"}}
+      ]
+    },
+    {
+      "id": "R20",
+      "title": "A process never guesses its layer",
+      "tier": "pr",
+      "layers": ["points_900"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential", "request-recorder"],
+      "parameters": {"naming": ["none", "unknown"]},
+      "steps": [
+        "Buffer the points_900 layer by 10 metres without dissolving, as proof that the process runs.",
+        "With the same client, ask for the same process again. For naming none, name no layer. For naming unknown, name no_such_layer, or 79999 where the SDK takes a layer id.",
+        "Read the log of the proxy."
+      ],
+      "observations": {
+        "controlRowCount": {"type": "integer", "description": "Rows in the result of the first run"},
+        "typedError": {"type": "boolean", "description": "True when the second request raised the SDK's typed error"},
+        "rowCount": {"type": "integer", "description": "Rows in the result of the second request, 0 when it raised"},
+        "acceptedRunCount": {
+          "type": "integer",
+          "description": "POST requests to a path that ends in /execution which the server answered with a 2xx status, for both requests together"
+        }
+      },
+      "assertions": [
+        {"actual": "controlRowCount", "operator": "equals", "expected": {"key": "layers.points_900.count"}},
+        {"actual": "typedError", "operator": "equals", "expected": {"value": true}},
+        {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+        {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}}
+      ]
+    },
+    {
       "id": "U01",
       "title": "Dashboard tells the truth",
       "tier": "pr",

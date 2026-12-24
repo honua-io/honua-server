@@ -23,7 +23,7 @@ from json_schema import canonical, load_json, schema_errors  # noqa: E402
 SCENARIOS = load_json((SUITE_DIR / "scenarios.v1.json").read_text(encoding="utf-8"))
 SCHEMA = load_json((SUITE_DIR / "scenarios.schema.json").read_text(encoding="utf-8"))
 EXPECTED_IDS = (
-    [f"R{number:02}" for number in range(1, 19)]
+    [f"R{number:02}" for number in range(1, 21)]
     + [f"U{number:02}" for number in range(1, 4)]
     + [f"W{number:02}" for number in range(1, 11)])
 

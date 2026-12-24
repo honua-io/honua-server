@@ -384,9 +384,23 @@ class RepositoryFilesTests(unittest.TestCase):
             with self.subTest(sdk=sdk):
                 self.assertEqual({case.transport for case in cases_for(self.suite, sdk)}, set(support["readPaths"]))
 
+    def test_every_transport_a_scenario_asks_of_an_sdk_is_shipped_or_not_applicable_with_a_reason(self):
+        for sdk, support in self.suite.sdks.items():
+            asked = {transport for scenario in self.scenarios["scenarios"] if sdk in scenario["appliesTo"]["sdks"]
+                     for transport in scenario["appliesTo"]["transports"]}
+            with self.subTest(sdk=sdk):
+                self.assertEqual(sorted([*support["readPaths"], *support.get("notApplicable", {})]), sorted(asked))
+
+    def test_only_an_sdk_with_a_geoprocessing_package_runs_the_process_scenarios(self):
+        for sdk, runs in {"dotnet": 3, "python": 3, "js": 0, "mobile": 0}.items():
+            with self.subTest(sdk=sdk):
+                self.assertEqual(len([case for case in cases_for(self.suite, sdk) if case.scenario["id"] in ("R19", "R20")]), runs)
+                self.assertEqual("ogc-processes" in self.suite.sdks[sdk].get("notApplicable", {}), not runs)
+
     def test_an_offline_download_over_grpc_that_ends_early_fails_even_when_it_reports_success(self):
         answer_key = {"layers": {"replica": {"count": 2500, "idsSha256": "all"}}}
-        for sdk, page_sizes in (("dotnet", [5, 100, 1000, 5000]), ("python", [5, 100, 1000, 5000]), ("mobile", [5, 100, 1000, 5000]), ("js", [])):
+        every_size = next(scenario for scenario in self.scenarios["scenarios"] if scenario["id"] == "R02")["parameters"]["pageSize"]
+        for sdk, page_sizes in {"dotnet": every_size, "python": every_size, "mobile": every_size, "js": []}.items():
             downloads = [case for case in cases_for(self.suite, sdk) if case.scenario["id"] == "R02"
                          and case.transport == "grpc" and case.parameters["path"] == "offline-download"]
             self.assertEqual([case.parameters["pageSize"] for case in downloads], page_sizes, sdk)

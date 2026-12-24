@@ -24,8 +24,9 @@ ANSWER_KEY = {"layers": {
     "points_50k": {"count": 50250, "idsSha256": "50k", "amountSum": 900, "rank3Count": 7, "enabledCount": 8, "nullConditionCount": 9,
                    "groups": [{}] * 6 + [{"count": 6, "amountSum": 60}]},
     "points_100k": {"count": 100500, "idsSha256": "all", "first1000IdsSha256": "first"},
-    "points_filtered": {"count": 600}},
-    "queries": {"group3InView": {"idsSha256": "view"}}}
+    "points_900": {"count": 900}, "points_filtered": {"count": 600}},
+    "queries": {"group3InView": {"idsSha256": "view"},
+                "largeAmounts": {"count": 300, "idsSha256": "large", "matchingIds": [5, 6]}}}
 
 DASHBOARD_THAT_IGNORES_A_LATE_RESPONSE = {
     "saysPartial": False, "shownCount": 50250, "shownAmountSum": 900, "loadedRowCount": 50250, "loadedAmountSum": 900,
@@ -98,6 +99,19 @@ class AlternativeOutcomeTests(unittest.TestCase):
             ("rowCount", 1000), ("distinctIdCount", 1000), ("idsSha256", "some")]))
         first_page_as_the_layer = {**went_on, "cappedReplyCount": 1, "rowCount": 1000, "distinctIdCount": 1000, "idsSha256": "some"}
         self.assertTrue(failures(scenario_by_id("R18"), ScenarioRun({}, first_page_as_the_layer, ANSWER_KEY)))
+
+    def test_a_process_runs_on_the_rows_its_layer_shows(self):
+        filtered = {"rowCount": 300, "idsSha256": "large", "selectedIds": [5, 6]}
+        self.assert_outcomes("R19", OutcomeExpectation({}, filtered, [
+            ("rowCount", 600), ("rowCount", 1000), ("idsSha256", "all"), ("selectedIds", [1, 2, 5, 6]), ("selectedIds", [])]))
+
+    def test_a_process_without_a_layer_is_refused(self):
+        refused = {"controlRowCount": 900, "typedError": True, "rowCount": 0, "acceptedRunCount": 1}
+        for naming in ("none", "unknown"):
+            self.assert_outcomes("R20", OutcomeExpectation({"naming": naming}, refused, [
+                ("controlRowCount", 0), ("typedError", False), ("rowCount", 900), ("acceptedRunCount", 0), ("acceptedRunCount", 2)]))
+        guessed = {"controlRowCount": 900, "typedError": False, "rowCount": 900, "acceptedRunCount": 2}
+        self.assertTrue(failures(scenario_by_id("R20"), ScenarioRun({"naming": "none"}, guessed, ANSWER_KEY)))
 
     def test_a_collection_in_a_user_interface(self):
         collection = as_variant(scenario_by_id("R01"), scenario_by_id("R01")["variants"][0])

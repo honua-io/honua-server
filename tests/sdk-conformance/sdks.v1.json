@@ -3,7 +3,7 @@
   "sdks": {
     "dotnet": {
       "repository": "honua-io/honua-sdk-dotnet",
-      "requiredCases": {"pr": 189, "nightly": 197, "candidate": 197},
+      "requiredCases": {"pr": 192, "nightly": 200, "candidate": 200},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "read", "live"],
@@ -12,12 +12,13 @@
         "replica-sync": ["offline-download"],
         "geoparquet": ["geoparquet-export"],
         "flatgeobuf": ["flatgeobuf-file"],
-        "feature-stream": []
+        "feature-stream": [],
+        "ogc-processes": []
       }
     },
     "python": {
       "repository": "honua-io/honua-sdk-python",
-      "requiredCases": {"pr": 194, "nightly": 202, "candidate": 202},
+      "requiredCases": {"pr": 197, "nightly": 205, "candidate": 205},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "data-frame", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "data-frame", "read", "live"],
@@ -26,7 +27,8 @@
         "replica-sync": ["offline-download"],
         "geoparquet": ["geoparquet-export"],
         "flatgeobuf": ["flatgeobuf-file"],
-        "feature-stream": []
+        "feature-stream": [],
+        "ogc-processes": []
       },
       "pagesByOffset": ["odata"]
     },
@@ -42,6 +44,9 @@
         "geoparquet": ["geoparquet-export"],
         "flatgeobuf": ["flatgeobuf-file"],
         "feature-stream": []
+      },
+      "notApplicable": {
+        "ogc-processes": "The SDK has no geoprocessing package"
       }
     },
     "mobile": {
@@ -53,6 +58,10 @@
         "grpc": ["collect", "stream", "read", "offline-download", "live"],
         "replica-sync": ["offline-download"],
         "geoparquet": ["geoparquet-export"]
+      },
+      "notApplicable": {
+        "odata": "The SDK has no OData client",
+        "ogc-processes": "The SDK has no geoprocessing package"
       }
     }
   }

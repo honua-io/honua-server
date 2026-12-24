@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 import unittest
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -32,6 +33,7 @@ READY_SECONDS_LIMIT = 180
 TIMEOUT_SECONDS = 60
 FEATURE_SERVICE = "/geospatial.v1.FeatureService"
 EDITABLE_LAYER, REPLICA_LAYER, POINTS_LAYER, EDGE_LAYER, FILE_LAYER = 72006, 72007, 72001, 72003, 72008
+FILTERED_LAYER, UNKNOWN_LAYER = 72005, 79999
 
 
 def setUpModule() -> None:
@@ -61,6 +63,23 @@ def operation(path, **form):
     if "error" in document:
         raise AssertionError(f"{path}: {document['error']}")
     return document
+
+
+def buffered_ids(**layer):
+    """The object ids in the result of a buffer that does not dissolve, once its job has ended."""
+    processes = ENVIRONMENT["proxyUrl"] + "/ogc/processes"
+    inputs = {"distance": 10, "unit": "meters", "dissolve": False, **layer}
+    request = Request(f"{processes}/processes/analytics.buffer-aggregate/execution", json.dumps({"inputs": inputs}).encode(), {
+        "X-API-Key": ENVIRONMENT["apiKey"], "Content-Type": "application/json", "Prefer": "respond-async"})
+    with urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        job = f"{processes}/jobs/{json.load(response)['jobID']}"
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    while (status := json.loads(fetch(job))["status"]) in ("accepted", "running"):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"the job is still {status}")
+        time.sleep(0.2)
+    features = json.loads(fetch(f"{job}/results"))["outputFeatureLayer"]["value"]["features"]
+    return sorted(int(feature["properties"]["objectid"]) for feature in features)
 
 
 def control(method, path, base="proxyControlUrl"):
@@ -243,6 +262,19 @@ class LiveEnvironmentTests(unittest.TestCase):
             self.assertEqual(capped, query(POINTS_LAYER, f=file_format, resultRecordCount=1000))
         self.assertEqual(control("GET", "/faults")[0]["fired"], 4)
         self.assertEqual(count(POINTS_LAYER), EXPECTED["layers"]["points_50k"]["count"])
+
+    def test_a_process_honours_the_filters_of_a_layer(self):
+        key = EXPECTED["queries"]["largeAmounts"]
+        run = buffered_ids(layerId=FILTERED_LAYER, where=key["where"])
+        self.assertEqual(hashlib.sha256(",".join(map(str, run)).encode()).hexdigest(), key["idsSha256"])
+        selection = ",".join(map(str, key["selectedIds"]))
+        self.assertEqual(buffered_ids(layerId=FILTERED_LAYER, where=key["where"], objectIds=selection), key["matchingIds"])
+
+    def test_a_process_without_a_known_layer_is_refused(self):
+        for naming in ({}, {"layerId": UNKNOWN_LAYER}):
+            with self.subTest(naming), self.assertRaises(HTTPError) as raised:
+                buffered_ids(**naming)
+            self.assertIn(raised.exception.code, range(400, 500))
 
     def test_only_these_transports_page_with_next_links(self):
         def first_page(path):
