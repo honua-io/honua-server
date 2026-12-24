@@ -58,6 +58,7 @@ internal sealed partial class ImportDatasetJobExecutor
             StorageCrsCoordinateEpoch = imported?.StorageCrsCoordinateEpoch,
             ServiceName = ServiceName,
             ConnectionId = ConnectionId,
+            RefreshesPublishedLayer = true,
             Enabled = true
         };
     }

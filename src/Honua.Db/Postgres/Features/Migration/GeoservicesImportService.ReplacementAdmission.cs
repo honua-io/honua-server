@@ -37,6 +37,8 @@ internal sealed partial class GeoservicesImportService
         await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(transaction, replacement.Publication, cancellationToken);
     }
 
+    private static string? AbortCodeOf(Exception exception) => (exception as GeoservicesImportAbortedException)?.ErrorCode;
+
     private static void RequireCompleteRead(MigrationFidelitySourceSnapshotInput source, int received, string tableName)
     {
         if (DescribeIncompleteRead(source, received) is { } incompleteRead)

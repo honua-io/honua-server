@@ -19,7 +19,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentNullException.ThrowIfNull(request);
-        await AdmitPublicationAsync(request, cancellationToken).ConfigureAwait(false);
+        RequireValidRequest(request);
         await using var databases = await OpenPublicationDatabasesAsync(connectionString, request.ConnectionId, cancellationToken)
             .ConfigureAwait(false);
         if (!databases.SourceIsCatalog)
@@ -28,6 +28,25 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 "Imported tables are stored in the server's own database, but this connection reaches another database. "
                 + "Use a connection to the server's database.");
         }
+
+        // Refreshing a layer creates no publication, so the import need not repeat the service's namespace.
+        if (!request.RefreshesPublishedLayer
+            || !await IsPublishedInRequestedServiceAsync((connectionString, databases.Catalog), request, cancellationToken).ConfigureAwait(false))
+        {
+            await AdmitPublicationAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    // Listing the service requires a tenant that can see it.
+    private async Task<bool> IsPublishedInRequestedServiceAsync(
+        (string ConnectionString, NpgsqlConnection Connection) catalog, LayerPublishRequest request, CancellationToken cancellationToken)
+    {
+        var (schema, table) = RequireSourceTable(request);
+        var layerId = await FindExistingLayerAsync(catalog.Connection, null, new SourceTableKey(null, schema, table), cancellationToken)
+            .ConfigureAwait(false);
+        return layerId is not null
+            && (await ListPublishedLayersAsync(catalog.ConnectionString, NormalizeServiceName(request.ServiceName), cancellationToken)
+                .ConfigureAwait(false)).Any(layer => layer.StorageLayerId == layerId);
     }
 
     public async Task RequireImportedTableCanBePublishedAsync(
@@ -39,35 +58,55 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             GeometryColumn = request.GeometryColumn
         };
-        var publishedSrids = await ReadPublishedSridsAsync(rows, cancellationToken).ConfigureAwait(false);
-        await RequireServableAsGeographyAsync(rows, publishedSrids, cancellationToken).ConfigureAwait(false);
+        await RequireServableByLayersOfAsync(
+            rows, new(_schemaConfiguration.MetadataSchema, rows.Schema, rows.Table), cancellationToken).ConfigureAwait(false);
         if (await FindExistingLayerAsync(
                 rows.Connection, rows.Transaction, new SourceTableKey(null, rows.Schema, rows.Table), cancellationToken)
             .ConfigureAwait(false) is null)
         {
             await RequireNewLayerCanBePublishedAsync(rows, request, cancellationToken).ConfigureAwait(false);
         }
+        else if (!request.RefreshesPublishedLayer)
+        {
+            // Publishing the table again validates it again, and only then finds the layer to reuse.
+            var validation = await ValidateImportedRowsAsync(rows, request, cancellationToken).ConfigureAwait(false);
+            ThrowIfPublishValidationFailed(validation, allowPublishedTable: true);
+        }
+    }
+
+    // The rows can still be in a staging table that is about to replace the table the layers read.
+    internal static async Task RequireServableByLayersOfAsync(
+        ImportedRows rows, PublishedImportLayers.Table publishedTable, CancellationToken cancellationToken)
+    {
+        var srids = await ReadPublishedSridsAsync(rows.Transaction, publishedTable, cancellationToken).ConfigureAwait(false);
+        await RequireServableAsGeographyAsync(rows, srids, cancellationToken).ConfigureAwait(false);
     }
 
     // The import holds its table exclusively, so every read of its rows stays on the import's own connection.
-    private sealed record ImportedRows(NpgsqlTransaction Transaction, string Schema, string Table)
+    internal sealed record ImportedRows(NpgsqlTransaction Transaction, string Schema, string Table)
     {
         public string? GeometryColumn { get; init; }
 
         public NpgsqlConnection Connection => Transaction.Connection!;
     }
 
-    private async Task RequireNewLayerCanBePublishedAsync(
+    private async Task<TablePublishValidationResult> ValidateImportedRowsAsync(
         ImportedRows rows, LayerPublishRequest request, CancellationToken cancellationToken)
     {
         await using var databases = new PublicationDatabases(rows.Connection) { EnclosingTransaction = rows.Transaction };
-        var validation = await ValidateTableForPublishCoreAsync(
+        return await ValidateTableForPublishCoreAsync(
                 rows.Connection.ConnectionString,
                 BuildValidationRequest(request, (rows.Schema, rows.Table), NormalizeServiceName(request.ServiceName)),
                 cancellationToken,
                 databases)
             .ConfigureAwait(false);
-        ThrowIfPublishValidationFailed(validation, createEditableCopy: false);
+    }
+
+    private async Task RequireNewLayerCanBePublishedAsync(
+        ImportedRows rows, LayerPublishRequest request, CancellationToken cancellationToken)
+    {
+        var validation = await ValidateImportedRowsAsync(rows, request, cancellationToken).ConfigureAwait(false);
+        ThrowIfPublishValidationFailed(validation, allowPublishedTable: false);
 
         var publishedSrid = PublishedSrid(validation.ServiceSrid, request, validation.SourceSrid);
         var validatedRows = rows with { GeometryColumn = validation.GeometryColumn };
@@ -97,17 +136,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
     }
 
-    private async Task<int[]> ReadPublishedSridsAsync(ImportedRows rows, CancellationToken cancellationToken)
+    private static async Task<int[]> ReadPublishedSridsAsync(
+        NpgsqlTransaction transaction, PublishedImportLayers.Table publishedTable, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand($"""
             SELECT COALESCE(
                 array_agg(DISTINCT COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @defaultSrid)), ARRAY[]::int[])
-            FROM {LayersTable}
+            FROM {SchemaSearchPath.QualifyTable("layers", publishedTable.MetadataSchema)}
             WHERE table_schema = @schema AND table_name = ANY(@tables) AND source_connection_id IS NULL;
-            """, rows.Connection, rows.Transaction);
+            """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("defaultSrid", DefaultPublishedSrid);
-        command.Parameters.AddWithValue("schema", rows.Schema);
-        command.Parameters.AddWithValue("tables", PublishedImportLayers.BoundTables(rows.Table));
+        command.Parameters.AddWithValue("schema", publishedTable.Schema);
+        command.Parameters.AddWithValue("tables", PublishedImportLayers.BoundTables(publishedTable.Name));
         return (int[])(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
@@ -138,6 +178,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
             catch (PostgresException ex) when (AntipodalEdgeRefusal.Matches(ex))
             {
                 throw AntipodalEdgeRefusal.Create();
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.InternalError)
+            {
+                throw InvalidPublication(
+                    $"Some rows have coordinates that cannot be converted to EPSG:{srid}, the coordinate system the layer is served in.");
             }
         }
     }
@@ -171,6 +216,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // The refusals that need only the request and the current catalog, not the source table.
     private async Task<AdmittedPublication> AdmitPublicationAsync(LayerPublishRequest request, CancellationToken cancellationToken)
     {
+        var source = RequireValidRequest(request);
+        var serviceName = NormalizeServiceName(request.ServiceName);
+        var publicationScope = ResolvePublicationScope(request.Namespace, _tenantContext?.TenantId);
+        var (scopeGraph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
+        ValidatePublicationScope(scopeGraph, serviceName, publicationScope);
+        PublishedServiceOrganization.RequirePublicNameForNewService(scopeGraph, serviceName, request);
+        return new(source, serviceName, publicationScope);
+    }
+
+    private (string Schema, string Table) RequireValidRequest(LayerPublishRequest request)
+    {
         var source = RequireSourceTable(request);
         if (string.IsNullOrWhiteSpace(request.LayerName))
         {
@@ -187,12 +243,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             throw InvalidPublication(sourceMetadataError!);
         }
 
-        var serviceName = NormalizeServiceName(request.ServiceName);
-        var publicationScope = ResolvePublicationScope(request.Namespace, _tenantContext?.TenantId);
-        var (scopeGraph, _) = await LoadCurrentOrEmptyGraphAsync(cancellationToken).ConfigureAwait(false);
-        ValidatePublicationScope(scopeGraph, serviceName, publicationScope);
-        PublishedServiceOrganization.RequirePublicNameForNewService(scopeGraph, serviceName, request);
-        return new(source, serviceName, publicationScope);
+        return source;
     }
 
     private (string Schema, string Table) RequireSourceTable(LayerPublishRequest request)

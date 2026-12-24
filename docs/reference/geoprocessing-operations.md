@@ -268,6 +268,27 @@ Terminate a workflow by writing the input FeatureCollection and emitting a resul
 
 Native-format sinks (shapefile, GeoPackage) are deferred to the GDAL worker stream; for those, convert with `gdal.ogr2ogr`.
 
+### Replacing rows that already exist
+
+`import.dataset` always replaces the rows of its table, and `sink.honua-layer` does with `loadMode=replace`.
+Neither removes the existing rows until the new ones are accepted; a refused job leaves the table and its
+published layer as they were.
+
+`import.dataset` is refused before it reads the source when:
+
+- `connection` reaches a database other than the server's own, because imported tables are stored there;
+- `serviceName` already exists with a different namespace or tenant. Running an import again into the service
+  that already publishes its table is allowed, whether or not that service has a namespace;
+- the submitter's tenant cannot see the service that publishes the table;
+- `geometryColumn` is given and is not `geometry`, the column an import stores geometry in.
+
+It is refused before the replacement is committed when a layer of another service publishes the table, or when
+the new rows cannot be served: for example, they are outside the area of use of the service's coordinate system.
+
+`sink.honua-layer` refuses a `replace` when the input holds no feature it can load, either because the input is
+empty or because every feature lacks a geometry. When only some features lack a geometry, the others replace the
+rows and the result's `featuresRejected` gives the count.
+
 ### File-sink destinations and cancellation
 
 For `sink.geojson-file` and `sink.quarantine`, `path` is a relative file name

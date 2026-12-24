@@ -152,7 +152,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                 $"Invalid {HandledProcessId} inputs: symbolic links and reparse points are not permitted in staged import paths.");
         }
 
-        using var scope = _serviceScopeFactory.CreateScope();
+        using var scope = _serviceScopeFactory.CreateScopeForTenant(tenantId);
         var services = scope.ServiceProvider;
 
         var connectionResolver = services.GetService<ISecureConnectionResolver>();
