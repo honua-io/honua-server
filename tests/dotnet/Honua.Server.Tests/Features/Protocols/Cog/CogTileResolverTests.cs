@@ -127,7 +127,7 @@ public class CogTileResolverTests
 
     [UnitTest]
     [Operation(Operations.GetTile)]
-    public async Task GetTileAsync_AbbreviatedJpegTileWithoutTables_ReturnsNull()
+    public async Task GetTileAsync_AbbreviatedJpegTileWithoutTables_ReportsAnUnreadableTile()
     {
         var source = await File.ReadAllBytesAsync(Path.Join(GdalJpegOracle.FixtureDirectory, "jpeg_gray_uint8.tif"));
         var rangeReader = CreateObjectRangeReader(source);
@@ -149,10 +149,10 @@ public class CogTileResolverTests
             cache,
             NullLogger<CogTileResolver>.Instance);
 
-        var result = await resolver.GetTileAsync(
+        var read = async () => await resolver.GetTileAsync(
             CreateRegistration(withoutTables), level: 8, row: 0, col: 0, RasterFormat.JPEG);
 
-        result.Should().BeNull();
+        (await read.Should().ThrowAsync<CogTileRefusedException>()).Which.Lookup.ReadFailed.Should().BeTrue();
     }
 
     [UnitTest]
@@ -473,7 +473,8 @@ public class CogTileResolverTests
 
         // Warm westCog into the live memory cache via a north-west tile, then request north-east (z=1, col=1, row=0).
         (await resolver.GetTileAsync(westCog, level: 1, row: 0, col: 0, RasterFormat.JPEG)).Should().NotBeNull();
-        var lookup = await resolver.GetTileForLayerAsync(1, level: 1, row: 0, col: 1, RasterFormat.JPEG);
+        var lookup = await resolver.GetTileForLayerAsync(
+            new CogLayerTileRequest { LayerId = 1, Level = 1, Row = 0, Col = 1, Format = RasterFormat.JPEG });
 
         lookup.Result.Should().NotBeNull();
         await rangeReader.Received(1).GetObjectMetadataAsync("bucket", "west.tif", Arg.Any<CancellationToken>());
@@ -496,7 +497,8 @@ public class CogTileResolverTests
         var resolver = new CogTileResolver([rangeReader], metadataReader, cogStore, cache, NullLogger<CogTileResolver>.Instance);
 
         // Persisted extent only covers west, but cold cache must verify live cloud object and serve east tile.
-        var lookup = await resolver.GetTileForLayerAsync(1, level: 1, row: 0, col: 1, RasterFormat.JPEG);
+        var lookup = await resolver.GetTileForLayerAsync(
+            new CogLayerTileRequest { LayerId = 1, Level = 1, Row = 0, Col = 1, Format = RasterFormat.JPEG });
 
         lookup.Result.Should().NotBeNull();
         await metadataReader.Received(1).ReadMetadataAsync(Arg.Any<ICloudRangeReader>(), "bucket", "west.tif", Arg.Any<CancellationToken>());

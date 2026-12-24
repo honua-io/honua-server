@@ -256,36 +256,12 @@ internal sealed class ImageServerTileHandler
                 }
             }
 
-            // Fallback: Check COGs (Pro edition required)
-            if (_cogTileResolver != null
-                && snapshot.ResolveStorageLayerId(resolvedLayer.Publication) is { } storageLayerId
-                && CogPublicationBinding.Resolve(snapshot, storageLayerId)?.Metadata.Id
-                    == resolvedLayer.Publication.Metadata.Id)
+            var cogRequest = new CogLayerTileRequest { LayerId = layerId, Level = level, Row = row, Col = col, Format = rasterFormat };
+            var cogTile = await TryServeCogTileAsync((context, scope), (snapshot, resolvedLayer.Publication, cogRequest), cancellationToken)
+                .ConfigureAwait(false);
+            if (cogTile is not null)
             {
-                var lookup = await _cogTileResolver.GetTileForLayerAsync(
-                    storageLayerId,
-                    level,
-                    row,
-                    col,
-                    rasterFormat,
-                    cancellationToken);
-
-                if (lookup.EditionGateHit)
-                {
-                    scope.WithTag("edition.gated", "true");
-                    return StandardErrorHelpers.CreatePaymentRequired(
-                        context,
-                        "COG Serving requires an active Pro entitlement. Install a license that includes 'raster.cloud-cog-serving'.",
-                        ["entitlement: raster.cloud-cog-serving"]);
-                }
-
-                if (lookup.Result != null)
-                {
-                    var cloudResult = lookup.Result.Value;
-                    ImageServerLog.ImageTileGenerated(_logger, layerId, cloudResult.Data.Length);
-                    scope.SetSuccess(1);
-                    return Results.File(cloudResult.Data, cloudResult.ContentType, enableRangeProcessing: true);
-                }
+                return cogTile;
             }
 
             ImageServerLog.ImageTileNotFound(_logger, layerId, level, row, col);
@@ -409,6 +385,14 @@ internal sealed class ImageServerTileHandler
 
             if (selectedRasters.Length == 0)
             {
+                var cogRequest = new CogLayerTileRequest { LayerId = layerId, TileMatrixSetId = grid.Id, Level = level, Row = row, Col = col, Format = rasterFormat };
+                var cogTile = await TryServeCogTileAsync((context, scope), (snapshot, resolvedLayer.Publication, cogRequest), cancellationToken)
+                    .ConfigureAwait(false);
+                if (cogTile is not null)
+                {
+                    return cogTile;
+                }
+
                 ImageServerLog.NoRastersFound(_logger, layerId);
                 return CreateMissingTileResponse(context, "No rasters found for layer.");
             }
@@ -529,6 +513,48 @@ internal sealed class ImageServerTileHandler
             scope.RecordException(ex);
             return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while retrieving the image tile.");
         }
+    }
+
+    // Null when no registered COG covers the tile. The request's layer id is replaced by the storage
+    // layer the publication is bound to, which is what COG registrations are keyed by.
+    private async Task<IResult?> TryServeCogTileAsync(
+        (HttpContext Context, HonuaTelemetryScope Scope) request,
+        (MetadataV2GraphSnapshot Snapshot, MetadataV2Layer Publication, CogLayerTileRequest Tile) layer,
+        CancellationToken cancellationToken)
+    {
+        if (_cogTileResolver is null
+            || layer.Snapshot.ResolveStorageLayerId(layer.Publication) is not { } storageLayerId
+            || CogPublicationBinding.Resolve(layer.Snapshot, storageLayerId)?.Metadata.Id != layer.Publication.Metadata.Id)
+        {
+            return null;
+        }
+
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireAsync(request.Context, "imageserver.tile", cancellationToken)
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return heavyError;
+        }
+
+        using var heavyScope = heavyLease;
+        var lookup = await _cogTileResolver
+            .GetTileForLayerAsync(layer.Tile with { LayerId = storageLayerId }, cancellationToken)
+            .ConfigureAwait(false);
+        if (lookup.EditionGateHit)
+        {
+            request.Scope.WithTag("edition.gated", "true");
+            return ImageServerCogRasters.PaymentRequired(request.Context);
+        }
+
+        if (lookup.Result is not { } result)
+        {
+            return CogTileRefusalHttpResults.TryCreate(request.Context, lookup);
+        }
+
+        ImageServerLog.ImageTileGenerated(_logger, layer.Tile.LayerId, result.Data.Length);
+        request.Scope.SetSuccess(1);
+        return Results.File(result.Data, result.ContentType, enableRangeProcessing: true);
     }
 
     private static bool HasExpectedPublicationBinding(

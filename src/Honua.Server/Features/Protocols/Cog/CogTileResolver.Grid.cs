@@ -19,6 +19,8 @@ internal sealed record CogStandaloneTileRequest
 {
     public required CogRegistration Registration { get; init; }
 
+    public string TileMatrixSetId { get; init; } = TileMatrixSetRegistry.WebMercatorQuadId;
+
     public required TileIndex Tile { get; init; }
 
     public required CogTileOutputFormat OutputFormat { get; init; }
@@ -40,9 +42,9 @@ internal sealed record CogStandaloneTileOutcome
 
     public RasterAdmissionDecision? AdmissionDenial { get; init; }
 
-    public string? BudgetExceededMessage { get; init; }
+    public CogTileFailure? Failure { get; init; }
 
-    public bool IsNotFound => Tile is null && SupportFailure is null && AdmissionDenial is null && BudgetExceededMessage is null;
+    public bool ReadFailed { get; init; }
 }
 
 internal sealed record CogTileResolverDependencies
@@ -64,6 +66,10 @@ internal sealed record CogTileResolverDependencies
     public NativeGeoprocessingWorkers? NativeWorkers { get; init; }
 
     public ICogWarpedReader? WarpedReader { get; init; }
+
+    public ITileMatrixSetRegistry? TileMatrixSets { get; init; }
+
+    public ICogFootprintTransformer? Footprints { get; init; }
 }
 
 internal sealed partial class CogTileResolver
@@ -75,24 +81,26 @@ internal sealed partial class CogTileResolver
         return IsTileByteRangeInObject(spec, offset, length) ? (offset, length) : null;
     }
 
-    private static bool ExtentIntersectsTile(CogMetadata metadata, TileBounds tileBounds)
+    // Only a Web Mercator extent can be compared with the tile here; the warped reader decides for the rest.
+    private static bool CannotIntersectTile(CogMetadata metadata, TileRequest request)
     {
-        if (metadata.Srid != 3857)
+        if (metadata.Srid != 3857 || !request.IsWebMercatorQuad)
         {
             return false;
         }
 
+        var tileBounds = TileMath.GetTileBounds(request.Tile.X, request.Tile.Y, request.Tile.Z);
         var extent = metadata.Extent;
         if (extent.XMax <= extent.XMin || extent.YMax <= extent.YMin)
         {
-            return true;
+            return false;
         }
 
-        return extent.XMax > tileBounds.XMin
-            && extent.XMin < tileBounds.XMax
-            && extent.YMax > tileBounds.YMin
-            && extent.YMin < tileBounds.YMax;
+        return !Overlaps(extent, ToExtent(tileBounds, 3857));
     }
+
+    private static bool Overlaps(RasterExtent first, RasterExtent second)
+        => first.XMin < second.XMax && second.XMin < first.XMax && first.YMin < second.YMax && second.YMin < first.YMax;
 
     private static CogOverviewLevel? FindBestOverviewLevel(CogMetadata metadata, int requestedLevel)
     {
@@ -299,6 +307,10 @@ internal sealed partial class CogTileResolver
     {
         public required CogRegistration Registration { get; init; }
 
+        public string TileMatrixSetId { get; init; } = TileMatrixSetRegistry.WebMercatorQuadId;
+
+        public bool IsWebMercatorQuad => string.Equals(TileMatrixSetId, TileMatrixSetRegistry.WebMercatorQuadId, StringComparison.OrdinalIgnoreCase);
+
         public required TileIndex Tile { get; init; }
 
         public required RasterFormat Format { get; init; }
@@ -310,6 +322,9 @@ internal sealed partial class CogTileResolver
         public bool AsyncRequested { get; init; }
 
         public RasterRenderSpec? RenderSpec { get; init; }
+
+        // Set for callers that draw the tile into a larger image instead of handing it out.
+        public bool IsForComposition { get; init; }
     }
 
     private sealed record MetadataLoadRequest(string CacheKey, CogRegistration Registration);

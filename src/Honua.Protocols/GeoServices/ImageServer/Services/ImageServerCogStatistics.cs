@@ -87,7 +87,8 @@ internal static class ImageServerCogStatistics
 
     // The tile decoder serves chunky EPSG:3857 COGs with lossless samples on the grid, as identify reads them.
     internal static bool IsReadable(CogRegistration registration)
-        => registration.Metadata is { Srid: 3857, Compression: not "JPEG", PlanarConfiguration: 1 } metadata
+        => registration.Metadata is { Compression: not "JPEG", PlanarConfiguration: 1 } metadata
+           && CogSupportMatrix.IsOnWebMercatorGrid(metadata)
            && metadata.BitsPerSample is 8 or 16 or 32 or 64
            && ImageServerCogExport.CogCanvas.ServableZooms([registration]).Length > 0;
 
@@ -169,7 +170,7 @@ internal static class ImageServerCogStatistics
         var tiles = await source.ReadAllAsync(reads, cancellationToken).ConfigureAwait(false);
         return reads
             .Where(tiles.ContainsKey)
-            .Select(read => new CogPixelBlock(read, tiles[read], registrations[..read.Order]))
+            .Select(read => new CogPixelBlock(read, tiles[read].Data, registrations[..read.Order]))
             .ToList();
     }
 
