@@ -2,7 +2,8 @@
 -- Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 -- The inputs and the answers of the geoprocessing scenarios, one member per process and one below it per
--- input. Runs after expected.sql, whose functions it uses.
+-- input. Runs after expected.sql, whose functions it uses. The order of the rows changes the last digits of a sum
+-- of areas, so every such sum has one.
 
 CREATE TEMPORARY TABLE process_rows AS
 SELECT layer_id, objectid, geometry, attributes, (attributes ->> 'amount')::bigint AS amount
@@ -50,11 +51,11 @@ CREATE FUNCTION pg_temp.dissolved(target_input text, group_field text, sum_field
 LANGUAGE sql STABLE AS $$
     SELECT jsonb_build_object(
         'groups', COALESCE(jsonb_agg(jsonb_build_object('group', group_name, 'count', group_count, 'sum', group_sum) ORDER BY group_name), '[]'),
-        'areaSum', COALESCE(sum(area), 0))
+        'areaSum', COALESCE(sum(area ORDER BY group_name), 0))
     FROM (
         SELECT attributes ->> group_field AS group_name, count(*) AS group_count,
             sum(CASE sum_field WHEN 'objectid' THEN objectid ELSE (attributes ->> sum_field)::bigint END) AS group_sum,
-            ST_Area(ST_Union(geometry)) AS area
+            ST_Area(ST_Union(geometry ORDER BY objectid)) AS area
         FROM process_input_rows WHERE input = target_input
         GROUP BY 1) AS grouped
 $$;
@@ -109,7 +110,7 @@ FROM (
     FROM (
         SELECT 'buffer' AS process, input, jsonb_build_object('distanceMetres', 100) AS parameters,
             pg_temp.input_totals(input) || jsonb_build_object('areaSum', (
-                SELECT COALESCE(sum(pg_temp.buffered_area(geometry, 100)), 0)
+                SELECT COALESCE(sum(pg_temp.buffered_area(geometry, 100) ORDER BY objectid), 0)
                 FROM process_input_rows AS stored WHERE stored.input = listed.input)) AS answer
         FROM unnest(ARRAY['crossed', 'projected', 'twoFilters', 'selection', 'noMatch']) AS listed(input)
         UNION ALL
@@ -127,7 +128,7 @@ FROM (
                 SELECT COALESCE(sum(CASE GeometryType(geometry) WHEN 'POINT' THEN 1
                     ELSE ST_NPoints(ST_SimplifyPreserveTopology(geometry, tolerance)) - 1 END), 0)
                 FROM process_input_rows AS stored WHERE stored.input = listed.input), 'areaSum', (
-                SELECT COALESCE(sum(ST_Area(ST_SimplifyPreserveTopology(geometry, tolerance))), 0)
+                SELECT COALESCE(sum(ST_Area(ST_SimplifyPreserveTopology(geometry, tolerance)) ORDER BY objectid), 0)
                 FROM process_input_rows AS stored WHERE stored.input = listed.input))
         FROM (VALUES
             ('crossed', 0.0001), ('projected', 5), ('twoFilters', 0.0001), ('selection', 0.0001), ('noMatch', 0.0001)

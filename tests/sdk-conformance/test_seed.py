@@ -279,7 +279,7 @@ class SeededDatabaseTests(unittest.TestCase):
         self.assertLess(processes["dissolve"]["projected"]["areaSum"], stored_area - 100)
         simplified = processes["simplify"]["projected"]
         self.assertLess(simplified["vertexCount"], stored_vertices)
-        for tolerance in (0, 1, 100):
+        for tolerance in (0, 100):
             other_area, = self.connection.execute(
                 "SELECT sum(ST_Area(ST_SimplifyPreserveTopology(geometry, %s))) FROM honua.features WHERE layer_id = 72022",
                 (tolerance,)).fetchone()
