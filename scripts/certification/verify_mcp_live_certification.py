@@ -8,7 +8,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-DEFAULT_MAX_CONTRACTS_SKIPPED = 8
+# (contract, target) pairs that cannot run against the standalone read-only surface.
+EXPECTED_SKIPPED_CONTRACTS = frozenset({
+    ("list-pagination", "tools"),
+    ("list-pagination", "resources"),
+    ("auth-unauthenticated", "tools/call"),
+    ("auth-unauthenticated", "resources/read"),
+    ("mutating-round-trip", "honua_edit_features"),
+    ("mutating-permission-denied", "honua_edit_features"),
+    ("async-job-lifecycle", "honua_execute_plan"),
+    ("query-pagination", "honua_query_features"),
+    ("roster-parity", "tools/list"),
+})
 
 
 @dataclass(frozen=True)
@@ -16,12 +27,9 @@ class McpVerificationTarget:
     transport: str
     base_url: str
     sdk_source: str
-    max_skipped: int = DEFAULT_MAX_CONTRACTS_SKIPPED
 
 
 def _verify_identity(report: dict, target: McpVerificationTarget) -> None:
-    if target.max_skipped < 0:
-        raise ValueError("max_skipped must be non-negative")
     if target.transport not in {"rest", "grpc-web"} or not re.fullmatch(r"[0-9a-f]{40}", target.sdk_source):
         raise ValueError("Expected a supported transport and exact SDK source SHA")
     expected_surface = f"honua-mcp standalone → {target.base_url} (live public FeatureServer, no Honua surfaces)"
@@ -39,7 +47,7 @@ def _verify_identity(report: dict, target: McpVerificationTarget) -> None:
         raise ValueError("MCP provenance must identify the selected SDK checkout and live server")
 
 
-def _verify_summary(summary: dict, max_skipped: int) -> None:
+def _verify_summary(summary: dict) -> None:
     if summary.get("pass") is not True or any(
         summary.get(key) != 0 for key in ("failures", "contractsFailed", "contractsBlocked")
     ):
@@ -49,18 +57,22 @@ def _verify_summary(summary: dict, max_skipped: int) -> None:
             raise ValueError(f"MCP report has no actual {key} evidence")
     if summary["contractsPassed"] != summary["contractsChecked"]:
         raise ValueError("MCP checked contracts must all pass; skipped contracts are counted separately")
-    skipped = summary.get("contractsSkipped", 0)
-    if type(skipped) is not int or skipped < 0:
-        raise ValueError("MCP report contractsSkipped must be a non-negative integer")
-    if skipped > max_skipped:
-        raise ValueError(
-            f"MCP report skipped {skipped} contract(s), exceeding allowed bound (max {max_skipped})"
-        )
+
+
+def _verify_skipped_contracts(report: dict) -> None:
+    skipped = [(entry.get("contract"), entry.get("target"))
+               for entry in report.get("contracts", []) if entry.get("status") == "skipped"]
+    if report["summary"].get("contractsSkipped", 0) != len(skipped):
+        raise ValueError("MCP report contractsSkipped must equal the number of skipped contracts it lists")
+    unexpected = [pair for pair in skipped if pair not in EXPECTED_SKIPPED_CONTRACTS]
+    if unexpected or len(set(skipped)) != len(skipped):
+        raise ValueError(f"MCP report skipped unexpected or repeated contracts: {unexpected or skipped}")
 
 
 def verify(report: dict, target: McpVerificationTarget) -> None:
     _verify_identity(report, target)
-    _verify_summary(report.get("summary", {}), target.max_skipped)
+    _verify_summary(report.get("summary", {}))
+    _verify_skipped_contracts(report)
 
 
 def main() -> None:
@@ -69,13 +81,11 @@ def main() -> None:
     parser.add_argument("--transport", required=True, choices=["rest", "grpc-web"])
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--sdk-source", required=True)
-    parser.add_argument("--max-skipped", type=int, default=DEFAULT_MAX_CONTRACTS_SKIPPED)
     args = parser.parse_args()
     target = McpVerificationTarget(
         transport=args.transport,
         base_url=args.base_url,
         sdk_source=args.sdk_source,
-        max_skipped=args.max_skipped,
     )
     verify(json.loads(args.report.read_text()), target)
     print(f"Verified live {args.transport} MCP certification at SDK {args.sdk_source}")

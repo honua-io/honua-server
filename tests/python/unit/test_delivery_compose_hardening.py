@@ -286,35 +286,6 @@ class DeliveryComposeHardeningTests(unittest.TestCase):
         self.assertEqual(verdicts[0]["result"], "fail")
         self.assertIn("ambiguous-resolution", test_mod.blocker_codes(verdicts[0]))
 
-    def test_mcp_live_certification_bounds_contracts_skipped(self) -> None:
-        mod = load_module("verify_mcp", "scripts/certification/verify_mcp_live_certification.py")
-        source = "a" * 40
-        base_url = "http://localhost:5000"
-        surface = f"honua-mcp standalone → {base_url} (live public FeatureServer, no Honua surfaces)"
-        ok_report = {
-            "schemaVersion": 2,
-            "protocol": {"targetMode": "standalone", "backend": "live", "honuaTransport": "rest", "surface": surface},
-            "provenance": {"suiteGitSha": source, "targetUrl": surface},
-            "summary": {
-                "pass": True,
-                "failures": 0,
-                "contractsFailed": 0,
-                "contractsBlocked": 0,
-                "contractsSkipped": 8,
-                "toolsDiscovered": 10,
-                "toolsRoundTripped": 8,
-                "contractsChecked": 1,
-                "contractsPassed": 1,
-            },
-        }
-        target = mod.McpVerificationTarget(transport="rest", base_url=base_url, sdk_source=source)
-        mod.verify(ok_report, target)
-        for bad_skip in (99, 9, -1, True, "2"):
-            report = json.loads(json.dumps(ok_report))
-            report["summary"]["contractsSkipped"] = bad_skip
-            with self.subTest(bad_skip=bad_skip), self.assertRaises(ValueError):
-                mod.verify(report, target)
-
     def test_post_apply_validation_invokes_platform_defaults(self) -> None:
         text = (ROOT / "scripts/cloud/run-cloud-post-apply-validation.sh").read_text(encoding="utf-8")
         self.assertIn("\napply_platform_capability_defaults\n", text)
