@@ -3,9 +3,9 @@
 
 using System.Globalization;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Core.Queries.Filters.Cql2;
 
@@ -736,7 +736,7 @@ public sealed class Cql2Parser
         try
         {
             var geometry = FilterParserGeometryGuard.ParseWktGeometry(wktText, "CQL2 geometry literal");
-            var writer = new WKBWriter();
+            var writer = new GeometryWkbWriter();
             var wkb = writer.Write(geometry);
 
             return new GeometryLiteral(wkb, geometry.SRID <= 0 ? 4326 : geometry.SRID, wktText);
@@ -800,7 +800,7 @@ public sealed class Cql2Parser
         var geometryFactory = NtsGeometryServices.Instance.CreateGeometryFactory(srid: 4326);
         ValidateBbox(minX, minY, maxX, maxY);
         var geometry = CreateBboxGeometry(geometryFactory, minX, minY, maxX, maxY);
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         var wkb = writer.Write(geometry);
 
         var original = _input[bboxToken.Position..(Previous().Position + Previous().Length)];

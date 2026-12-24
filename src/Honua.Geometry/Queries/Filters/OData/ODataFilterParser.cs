@@ -2,9 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Geometries;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Core.Queries.Filters.OData;
 
@@ -792,7 +792,7 @@ public sealed class ODataFilterParser
                 throw new ODataFilterParseException($"Invalid geometry literal '{value}'", position);
             }
 
-            var writer = new WKBWriter();
+            var writer = new GeometryWkbWriter();
             var wkb = writer.Write(geometry);
             return new GeometryLiteral(wkb, srid, value);
         }

@@ -7,6 +7,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.GeometryService.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Geometries;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Features;
@@ -188,7 +189,7 @@ internal sealed class LayerBufferAggregateExecutor : LayerSourcedFeatureExecutor
                 $"layer {layerId}'s storage CRS could not be resolved; the layer may not exist or have no relational storage binding.");
 
         var wkbReader = new WKBReader();
-        var wkbWriter = new WKBWriter();
+        var wkbWriter = new GeometryWkbWriter();
         for (var i = 0; i < source.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -40,7 +40,6 @@ using Honua.ServiceDefaults;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
@@ -1764,7 +1763,7 @@ internal sealed partial class Wfs20Handler
     internal static byte[] WriteTransactionWkb(Geometry geometry)
     {
         var (hasZ, hasM) = OgcFeaturesGeometryServices.GetHasZandM(geometry);
-        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM).Write(geometry);
+        return new GeometryWkbWriter { WritesZ = hasZ, WritesM = hasM }.Write(geometry);
     }
 
     private sealed class TransactionCoordinateRewriteFilter(double[] xs, double[] ys) : ICoordinateSequenceFilter

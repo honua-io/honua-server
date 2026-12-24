@@ -7,6 +7,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Geometries;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
@@ -32,7 +33,7 @@ internal sealed class GeometryService : IGeometryService
     // their Read/Write methods mutate instance state (coordinate buffers, input-dimension
     // tracking). Because GeometryService is registered as a singleton, instances must not
     // be shared across concurrent requests. Constructing per call is cheap and AOT-safe.
-    // See also: SpatialFilterHelpers uses [ThreadStatic] WKBWriter for the same reason.
+    // See also: SpatialFilterHelpers uses [ThreadStatic] GeometryWkbWriter for the same reason.
     private static WKTReader NewWktReader() => new();
     private static GeoJsonReader NewGeoJsonReader() => GeoJsonReaders.Create();
     private static GeoJsonWriter NewGeoJsonWriter() => GeoJsonWriters.Create();
@@ -144,11 +145,7 @@ internal sealed class GeometryService : IGeometryService
             }
 
             var (hasZ, hasM) = DetectZMFromGeometry(geometry);
-            var writer = new WKBWriter(
-                ByteOrder.LittleEndian,
-                handleSRID: srid.HasValue && srid.Value > 0,
-                emitZ: hasZ,
-                emitM: hasM);
+            var writer = new GeometryWkbWriter { EmbedsSrid = srid.HasValue && srid.Value > 0, WritesZ = hasZ, WritesM = hasM };
 
             return writer.Write(geometry);
         }
@@ -239,11 +236,7 @@ internal sealed class GeometryService : IGeometryService
             }
 
             var (hasZ, hasM) = DetectZMFromGeometry(geometry);
-            var writer = new WKBWriter(
-                ByteOrder.LittleEndian,
-                handleSRID: srid.HasValue && srid.Value > 0,
-                emitZ: hasZ,
-                emitM: hasM);
+            var writer = new GeometryWkbWriter { EmbedsSrid = srid.HasValue && srid.Value > 0, WritesZ = hasZ, WritesM = hasM };
 
             return writer.Write(geometry);
         }

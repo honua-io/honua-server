@@ -18,6 +18,7 @@ using Honua.Core.Features.Raster.ZarrParser;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
@@ -28,7 +29,6 @@ using Honua.ServiceDefaults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using Honua.Infrastructure.Rendering;
 
 using Honua.Core.Features.Metadata.Services;
@@ -2927,7 +2927,7 @@ internal sealed partial class Wcs20Handler
     private static RasterClipRegion CreateClipRegion(Envelope envelope, int srid)
     {
         var geometry = new GeometryFactory().ToGeometry(envelope);
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         return new RasterClipRegion
         {
             Geometry = writer.Write(geometry),

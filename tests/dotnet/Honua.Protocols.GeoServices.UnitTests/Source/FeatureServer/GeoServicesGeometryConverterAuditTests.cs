@@ -271,6 +271,20 @@ public sealed class GeoServicesGeometryConverterAuditTests
     }
 
     [UnitTest]
+    public void WriteWkb_LargePolygon_KeepsEveryRing()
+    {
+        var holes = Enumerable.Range(0, 20_000).Select(i => CounterClockwiseSquare((i * 2) + 1, 1, (i * 2) + 2, 2));
+        var polygon = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+            new GeoServicesGeometry { Rings = [ClockwiseSquare(0, 0, 50_000, 3), .. holes] })!;
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+
+        var wkb = GeoServicesGeometryConverter.WriteWkb(polygon);
+
+        (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore).Should().BeLessThan(20L * wkb.Length);
+        ((Polygon)new NetTopologySuite.IO.WKBReader().Read(wkb)).NumInteriorRings.Should().Be(20_000);
+    }
+
+    [UnitTest]
     public void ConvertPolygon_WithManyNestedContours_PairsEachHoleWithItsShell()
     {
         var contours = Enumerable.Range(0, 400)

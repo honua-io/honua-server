@@ -17,6 +17,7 @@ using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -667,7 +668,7 @@ internal static partial class ExportEndpoints
                 query = query with
                 {
                     SpatialFilter = SpatialFilter.Create(
-                        envelope.AsBinary(),
+                        new GeometryWkbWriter().Write(envelope),
                         SpatialRelationship.Intersects,
                         layerSrid)
                 };
