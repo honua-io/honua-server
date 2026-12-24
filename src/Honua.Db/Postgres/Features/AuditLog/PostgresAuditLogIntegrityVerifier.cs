@@ -20,7 +20,7 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
         IAdoNetDatabaseConnectionProvider connectionProvider,
         string? schemaName = null,
         ReadOnlyMemory<byte> chainKey = default)
-        : this(connectionProvider, schemaName, new AuditChainKeySet(chainKey.ToArray(), ReadOnlyMemory<byte>.Empty))
+        : this(connectionProvider, schemaName, new AuditChainKeySet(chainKey.ToArray()))
     {
     }
 
@@ -31,7 +31,7 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
         _table = SchemaSearchPath.QualifyTable("audit_log", schemaName);
-        _keys = new AuditChainKeySet(keys.Current.ToArray(), keys.Previous.ToArray());
+        _keys = keys;
     }
 
     // Null when the deployment keeps no chain head outside the database.
@@ -110,7 +110,7 @@ internal sealed class PostgresAuditLogIntegrityVerifier : IAuditLogIntegrityVeri
             return (null, AuditChainAnchorStatus.NotPublished);
         }
 
-        return anchor.Verifies(_keys.Current.Span) || (_keys.HasPrevious && anchor.Verifies(_keys.Previous.Span))
+        return anchor.Verifies(_keys.Current.Span) || _keys.Retired.Any(key => anchor.Verifies(key.Span))
             ? (anchor, AuditChainAnchorStatus.Checked)
             : (null, AuditChainAnchorStatus.Rejected);
     }

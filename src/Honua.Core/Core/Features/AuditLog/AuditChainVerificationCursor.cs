@@ -11,10 +11,10 @@ internal sealed class AuditChainVerificationCursor
 {
     private readonly IReadOnlyList<AuditChainGapAttestation> _attestations;
     private readonly AuditChainHeadTracker _head;
+    private readonly AuditChainKeyRotation _keyRotation = new();
     private readonly HashSet<long> _attestationsToConfirm = [];
     private bool _chainStarted;
     private bool _seenKeyed;
-    private bool _seenCurrentKey;
     private string? _expectedPreviousHash;
     private long _lastHashedAuditId;
     private long _rowsChecked;
@@ -43,7 +43,7 @@ internal sealed class AuditChainVerificationCursor
     }
 
     public AuditIntegrityReport? Observe(in AuditChainLink link, ReadOnlyMemory<byte> chainKey)
-        => Observe(in link, new AuditChainKeySet(chainKey, ReadOnlyMemory<byte>.Empty));
+        => Observe(in link, new AuditChainKeySet(chainKey));
 
     public AuditIntegrityReport? Observe(in AuditChainLink link, AuditChainKeySet keys)
     {
@@ -71,7 +71,7 @@ internal sealed class AuditChainVerificationCursor
     }
 
     public AuditIntegrityReport Complete(ReadOnlyMemory<byte> chainKey)
-        => Complete(new AuditChainKeySet(chainKey, ReadOnlyMemory<byte>.Empty));
+        => Complete(new AuditChainKeySet(chainKey));
 
     public AuditIntegrityReport Complete(AuditChainKeySet keys)
     {
@@ -168,13 +168,15 @@ internal sealed class AuditChainVerificationCursor
 
     private AuditIntegrityReport? VerifyHashedRow(in AuditChainLink link, HashedRowContext context)
     {
-        var matchedCurrent = context.Keys.HasCurrent
-            && HashesMatch(Mac(context.Keys.Current.Span, context.PreviousHash, link), context.EntryHash);
-        var matchedPrevious = !matchedCurrent
-            && !_seenCurrentKey
-            && context.Keys.HasPrevious
-            && HashesMatch(Mac(context.Keys.Previous.Span, context.PreviousHash, link), context.EntryHash);
-        var matchedKeyed = matchedCurrent || matchedPrevious;
+        var signingKeyAge = FindSigningKeyAge(in link, context);
+        if (signingKeyAge is { } keyAge && !_keyRotation.TryAccept(keyAge, link.Timestamp, context.Keys.Count))
+        {
+            return Failed(
+                link.AuditId,
+                $"audit_id {link.AuditId} is signed with a retired audit chain key after the overlap for that key ended.");
+        }
+
+        var matchedKeyed = signingKeyAge is not null;
 
         if (_attestationsToConfirm.Contains(link.AuditId) && !matchedKeyed)
         {
@@ -188,7 +190,6 @@ internal sealed class AuditChainVerificationCursor
         if (matchedKeyed)
         {
             _seenKeyed = true;
-            _seenCurrentKey |= matchedCurrent;
             _attestationsToConfirm.Remove(link.AuditId);
         }
         else if (!TryAcceptUnkeyedRow(in link, context))
@@ -201,6 +202,25 @@ internal sealed class AuditChainVerificationCursor
             CanRecordRetention = canRecordRetention,
             CoveredByKey = matchedKeyed || _openGap is not null,
         });
+    }
+
+    private static int? FindSigningKeyAge(in AuditChainLink link, HashedRowContext context)
+    {
+        var keys = context.Keys;
+        if (keys.HasCurrent && HashesMatch(Mac(keys.Current.Span, context.PreviousHash, link), context.EntryHash))
+        {
+            return 0;
+        }
+
+        for (var index = 0; index < keys.Retired.Count; index++)
+        {
+            if (HashesMatch(Mac(keys.Retired[index].Span, context.PreviousHash, link), context.EntryHash))
+            {
+                return index + 1;
+            }
+        }
+
+        return null;
     }
 
     private bool TryAcceptUnkeyedRow(in AuditChainLink link, HashedRowContext context)

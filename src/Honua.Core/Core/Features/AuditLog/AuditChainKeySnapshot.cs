@@ -12,8 +12,8 @@ public sealed class AuditChainKeySnapshot
     public AuditChainKeySnapshot(string? configuredKey, string? configuredPreviousKey = null)
     {
         Key = AuditChainKeyMaterial.Decode(configuredKey, AuditChainKeyMaterial.DefaultSettingName);
-        PreviousKey = AuditChainKeyMaterial.Decode(configuredPreviousKey, PreviousKeySettingName);
-        if (AuditChainKeyMaterial.IsConfigured(PreviousKey) && !AuditChainKeyMaterial.IsConfigured(Key))
+        RetiredKeys = DecodeRetiredKeys(configuredPreviousKey);
+        if (RetiredKeys.Count > 0 && !AuditChainKeyMaterial.IsConfigured(Key))
         {
             throw new InvalidOperationException(
                 $"{PreviousKeySettingName} cannot be configured without {AuditChainKeyMaterial.DefaultSettingName}.");
@@ -22,5 +22,11 @@ public sealed class AuditChainKeySnapshot
 
     public ReadOnlyMemory<byte> Key { get; }
 
-    public ReadOnlyMemory<byte> PreviousKey { get; }
+    public IReadOnlyList<ReadOnlyMemory<byte>> RetiredKeys { get; }
+
+    // Base64 never contains a comma, so a setting with a single key reads as a list of one.
+    private static ReadOnlyMemory<byte>[] DecodeRetiredKeys(string? configured)
+        => [.. (configured ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(key => AuditChainKeyMaterial.Decode(key, PreviousKeySettingName))];
 }
