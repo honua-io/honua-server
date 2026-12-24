@@ -7,17 +7,19 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.Federation.Services;
 
+public readonly record struct FeatureSort(ImmutableArray<OrderByClause> OrderBy, MetadataV2Object? Resource);
+
 public static class FeatureOrdering
 {
     public static ImmutableArray<Feature> Apply(
         ImmutableArray<Feature> features,
         ImmutableArray<OrderByClause> orderBy)
-        => Apply(features, orderBy, resource: null);
+        => Apply(features, new FeatureSort(orderBy, Resource: null), CancellationToken.None);
 
     public static ImmutableArray<Feature> Apply(
         ImmutableArray<Feature> features,
-        ImmutableArray<OrderByClause> orderBy,
-        MetadataV2Object? resource)
+        FeatureSort sort,
+        CancellationToken cancellationToken)
     {
         if (features.Length <= 1)
         {
@@ -27,7 +29,11 @@ public static class FeatureOrdering
         return features
             .OrderBy(
                 static feature => feature,
-                Comparer<Feature>.Create((left, right) => Compare(left, resource, right, resource, orderBy)))
+                Comparer<Feature>.Create((left, right) =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return Compare(left, sort.Resource, right, sort.Resource, sort.OrderBy);
+                }))
             .ToImmutableArray();
     }
 

@@ -298,6 +298,11 @@ internal sealed partial class Wfs20Handler
             return null;
         }
 
+        if (RequestedSort.ExceedsMaxTerms(sortBy))
+        {
+            throw new ArgumentException(RequestedSort.TooManyTermsMessage("sortBy"));
+        }
+
         var clauses = ImmutableArray.CreateBuilder<OrderByClause>();
         foreach (var rawClause in sortBy.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {

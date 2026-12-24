@@ -4,6 +4,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -35,6 +36,12 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
     public WebAppFixture Host { get; } = new WebAppFixture().WithTestLicense(HonuaEdition.Pro).UsePrivateDatabase();
 
     public PublishedEditableLayer Layer { get; private set; } = null!;
+
+    public static async Task<string> FindODataLayerIdAsync(HttpClient client)
+    {
+        var layers = JsonNode.Parse(await client.GetStringAsync("/odata/Layers"))!["value"]!.AsArray();
+        return layers.Single(static layer => layer!["Name"]?.ToString() == LayerName)!["Id"]!.ToString();
+    }
 
     public EditableLayerRoundTrip()
     {

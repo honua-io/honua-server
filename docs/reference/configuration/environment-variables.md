@@ -393,9 +393,9 @@ A refused request gets `429` with `Retry-After` and an error body that names the
 
 ### Fixed request limits
 
-Two request limits are fixed. A request over either one returns a 400 error that names the limit.
+These request limits are fixed. A request over one of them returns a 400 error that names the limit.
 
-- **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
+- **Sort terms:** at most 100 in one request, on every protocol: `orderByFields` in GeoServices, `sortby` in OGC API Features and STAC, `sortBy` in WFS, `$orderby` in OData and SensorThings, and `order_by` in gRPC.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
 
 ## Admission and pooling

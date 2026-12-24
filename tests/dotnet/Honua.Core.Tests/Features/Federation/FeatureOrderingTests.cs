@@ -5,7 +5,9 @@ using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Federation.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Infrastructure;
 
 namespace Honua.Core.Tests.Features.Federation;
 
@@ -24,7 +26,7 @@ public sealed class FeatureOrderingTests
             Feature(2, ("DisplayName", "Alpha")));
         var orderBy = ImmutableArray.Create(new OrderByClause("displayname", ascending));
 
-        var page = FeatureOrdering.Apply(features, orderBy, resource).Take(2).ToArray();
+        var page = FeatureOrdering.Apply(features, new FeatureSort(orderBy, resource), CancellationToken.None).Take(2).ToArray();
 
         Assert.Equal([firstId, secondId], page.Select(feature => feature.Id));
     }
@@ -39,8 +41,8 @@ public sealed class FeatureOrderingTests
 
         var ordered = FeatureOrdering.Apply(
             features,
-            ImmutableArray.Create(OrderByClause.Asc("objectid")),
-            resource);
+            new FeatureSort([OrderByClause.Asc("objectid")], resource),
+            CancellationToken.None);
 
         Assert.Equal([10L, 20L], ordered.Select(feature => feature.Id));
     }
@@ -60,6 +62,29 @@ public sealed class FeatureOrderingTests
             clauses);
 
         Assert.True(comparison > 0);
+    }
+
+    [UnitTest]
+    public async Task Apply_WhenTheRequestIsCancelled_StopsComparing()
+    {
+        using var request = new CancellationTokenSource();
+        await request.CancelAsync();
+        var sort = new FeatureSort([OrderByClause.Asc("name")], Resource("name", "OBJECTID"));
+
+        Assert.Throws<OperationCanceledException>(
+            () => FeatureOrdering.Apply([Feature(1, ("name", "b")), Feature(2, ("name", "a"))], sort, request.Token));
+    }
+
+    [UnitTest]
+    public void Apply_MaximumNumberOfSortTermsOnASmallThreadStack_SortsTheFeatures()
+    {
+        var sort = new FeatureSort(
+            [.. Enumerable.Repeat(OrderByClause.Asc("name"), RequestedSort.MaxTerms)], Resource("name", "OBJECTID"));
+
+        var ordered = SmallStackThread.Run(() => FeatureOrdering.Apply(
+            [Feature(2, ("name", "b")), Feature(1, ("name", "b")), Feature(3, ("name", "a"))], sort, CancellationToken.None));
+
+        Assert.Equal([3L, 1L, 2L], ordered.Select(feature => feature.Id));
     }
 
     private static MetadataV2Object Resource(string nameField, string idField) => new()

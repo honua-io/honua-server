@@ -205,6 +205,11 @@ internal sealed class ODataQueryParameterAdapter(
             return null;
         }
 
+        if (RequestedSort.ExceedsMaxTerms(orderBy))
+        {
+            throw new ArgumentException(RequestedSort.TooManyTermsMessage("$orderby"));
+        }
+
         var clauses = new List<OrderByClause>();
         var schemaFields = resource.VisibleSchemaFields().ToDictionary(
             field => field.Name,
