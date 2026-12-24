@@ -21,17 +21,23 @@ namespace Honua.Server.Tests.Features.Infrastructure.Resilience;
 [Protocol(TestProtocols.Health)]
 public sealed class HealthProbesDuringDatabaseOutageTests
 {
+    public enum DatabaseOutage
+    {
+        Stopped,
+        Hung,
+    }
+
     private static readonly TimeSpan _loadBalancerTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan _configurationStaleAfter = TimeSpan.FromSeconds(2);
 
     [IntegrationTheory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(DatabaseOutage.Stopped)]
+    [InlineData(DatabaseOutage.Hung)]
     [Operation(Operations.LivenessCheck)]
     [Operation(Operations.ReadinessCheck)]
     [Endpoint("GET /healthz/live")]
     [Endpoint("GET /healthz/ready")]
-    public async Task ProductionHost_WhenDatabaseIsUnavailable_StaysLiveAndReportsNotReady(bool databaseHangs)
+    public async Task ProductionHost_WhenDatabaseIsUnavailable_StaysLiveAndReportsNotReady(DatabaseOutage outage)
     {
         await using var container = new PostgreSqlBuilder()
             .WithImage("postgis/postgis:18-3.6")
@@ -45,7 +51,7 @@ public sealed class HealthProbesDuringDatabaseOutageTests
         using var client = factory.CreateClient();
         await AssertLiveAsync(client);
 
-        if (databaseHangs)
+        if (outage == DatabaseOutage.Hung)
         {
             await container.PauseAsync();
         }
@@ -64,7 +70,7 @@ public sealed class HealthProbesDuringDatabaseOutageTests
         }
         finally
         {
-            if (databaseHangs)
+            if (outage == DatabaseOutage.Hung)
             {
                 await container.UnpauseAsync();
             }
