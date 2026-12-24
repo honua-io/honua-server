@@ -50,7 +50,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         public bool IsValid => Error is null;
     }
 
-    private readonly record struct ItemsLastObjectIdSource
+    private readonly record struct ItemsLastRowSource
     {
         public PagedQueryResult<RawGeoServicesFeature>? RawPoints { get; init; }
         public PagedQueryResult<RawGeoJsonFeature>? RawGeoJson { get; init; }
@@ -61,9 +61,8 @@ internal sealed partial class OgcFeaturesQueryHandler
         public QueryResult<GmlFeature>? Gml { get; init; }
     }
 
-    private static bool CanUseKeysetCursor(MetadataV2Object resource, string? sortby)
-        => string.IsNullOrWhiteSpace(sortby)
-            && resource.FindPrimaryIdField() is { Type: MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger };
+    private static ItemsCursorKey? ResolveCursorKey(MetadataV2Object resource, string? sortby, MetadataV2StorageBinding? binding)
+        => string.IsNullOrWhiteSpace(sortby) ? ItemsCursorKey.For(resource, binding) : null;
 
     private static UnifiedQuery OrderForCursor(UnifiedQuery query, long? cursor, MetadataV2Object resource)
         => cursor.HasValue && resource.FindPrimaryIdField() is { } idField
@@ -86,15 +85,15 @@ internal sealed partial class OgcFeaturesQueryHandler
             : new CursorParseResult(null, "cursor must be a valid integer.");
     }
 
-    private static long? ResolveLastObjectId(in ItemsLastObjectIdSource source)
+    private static long? ResolveNextCursor(ItemsCursorKey key, in ItemsLastRowSource source)
     {
-        if (source.RawPoints is { Items.Length: > 0 } rp) return rp.Items[^1].Id;
-        if (source.RawGeoJson is { Items.Length: > 0 } rg) return rg.Items[^1].Id;
-        if (source.PagedEncoded is { Items.Length: > 0 } pe) return pe.Items[^1].Id;
-        if (source.PagedFeatures is { Items.Length: > 0 } pf) return pf.Items[^1].Id;
-        if (source.Encoded is { Items.Length: > 0 } e) return e.Items[^1].Id;
-        if (source.Features is { Items.Length: > 0 } f) return f.Items[^1].Id;
-        if (source.Gml is { Items.Length: > 0 } g) return g.Items[^1].Id;
+        if (source.RawPoints is { Items.Length: > 0 } rp) return key.Of(rp.Items[^1]);
+        if (source.RawGeoJson is { Items.Length: > 0 } rg) return key.Of(rg.Items[^1]);
+        if (source.PagedEncoded is { Items.Length: > 0 } pe) return key.Of(pe.Items[^1]);
+        if (source.PagedFeatures is { Items.Length: > 0 } pf) return key.Of(pf.Items[^1]);
+        if (source.Encoded is { Items.Length: > 0 } e) return key.Of(e.Items[^1]);
+        if (source.Features is { Items.Length: > 0 } f) return key.Of(f.Items[^1]);
+        if (source.Gml is { Items.Length: > 0 } g) return key.Of(g.Items[^1]);
         return null;
     }
 
@@ -162,7 +161,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         return BuildItemsLinks(target, paging);
     }
 
-    private static void BuildGmlPagingLinks(
+    private static void AppendItemsLinkHeaders(
         HttpContext httpContext,
         ItemsLinkTarget target,
         ItemsPagingState paging)

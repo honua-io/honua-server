@@ -9,6 +9,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.GeoJson;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.Ogc.Api.Features.Models;
 using Honua.Protocols.Ogc.Api.Features.Services;
@@ -28,6 +29,9 @@ internal sealed partial class OgcFeaturesQueryHandler
         public required AxisOrder AxisOrder { get; init; }
         public ImmutableHashSet<string>? ProjectedProperties { get; init; }
         public required string CrsUri { get; init; }
+        public required string CollectionId { get; init; }
+        public required ItemsPagingState Paging { get; init; }
+        public ItemsCursorKey? CursorKey { get; init; }
         public MetadataV2Layer? Publication { get; init; }
     }
 
@@ -37,16 +41,38 @@ internal sealed partial class OgcFeaturesQueryHandler
         CancellationToken cancellationToken)
     {
         return new StreamingCsvItemsResult(
-            token => StreamCsvFeaturesAsync(store, query, token),
+            token => ReadCsvPageAsync(store, query, token),
+            page => ProjectCsvFeatures(page, query),
             new CsvResponseOptions(query.FieldNames,
                 query.ExposedFields.ExposedIdentifierName(query.Resource), cancellationToken),
-            query.CrsUri);
+            query);
     }
 
-    private async IAsyncEnumerable<GeoJsonFeature> StreamCsvFeaturesAsync(
-        IStreamingFeatureStore store,
-        CsvStreamQuery query,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+    private sealed record CsvPage(IReadOnlyList<Feature> Features, bool HasMoreResults);
+
+    // Links go in headers ahead of the rows, so the page and one probe row are read first.
+    private static async Task<CsvPage> ReadCsvPageAsync(
+        IStreamingFeatureStore store, CsvStreamQuery query, CancellationToken cancellationToken)
+    {
+        var limit = query.Paging.Limit;
+        var features = new List<Feature>();
+        await foreach (var feature in LayerDefinitionFilterScope
+            .PushForStream(query.Publication, () => store.StreamFeaturesAsync(
+                query.LayerId, query.Query with { Limit = limit + 1 }, cancellationToken))
+            .WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            if (features.Count == limit)
+            {
+                return new CsvPage(features, HasMoreResults: true);
+            }
+
+            features.Add(feature);
+        }
+
+        return new CsvPage(features, HasMoreResults: false);
+    }
+
+    private IEnumerable<GeoJsonFeature> ProjectCsvFeatures(CsvPage page, CsvStreamQuery query)
     {
         var projection = new OgcFeatureProjection
         {
@@ -57,30 +83,41 @@ internal sealed partial class OgcFeaturesQueryHandler
             ExposedFields = query.ExposedFields,
             Schema = new GeoJsonFeatureBaseBuilder.PreparedSchema(query.Resource, false)
         };
-        await foreach (var feature in LayerDefinitionFilterScope
-            .PushForStream(query.Publication, () => store.StreamFeaturesAsync(query.LayerId, query.Query, cancellationToken))
-            .WithCancellation(cancellationToken).ConfigureAwait(false))
-        {
-            yield return ToOgcFeature(feature, projection);
-        }
+        return page.Features.Select(feature => ToOgcFeature(feature, projection));
+    }
+
+    private static void AppendCsvLinkHeaders(HttpContext context, CsvStreamQuery query, CsvPage page)
+    {
+        var basePath = $"{BaseUrlResolver.GetBaseUrl(context)}/ogc/features/collections/{Uri.EscapeDataString(query.CollectionId)}/items";
+        AppendItemsLinkHeaders(
+            context,
+            new ItemsLinkTarget(context.Request, query.CollectionId, new ItemsLinkFormat(basePath, MediaTypes.Csv)),
+            query.Paging with
+            {
+                HasMoreResults = page.HasMoreResults,
+                NextCursor = page.Features.Count > 0 ? query.CursorKey?.Of(page.Features[^1]) : null
+            });
     }
 
     private sealed class StreamingCsvItemsResult(
-        Func<CancellationToken, IAsyncEnumerable<GeoJsonFeature>> features,
+        Func<CancellationToken, Task<CsvPage>> readPage,
+        Func<CsvPage, IEnumerable<GeoJsonFeature>> project,
         CsvResponseOptions options,
-        string crsUri) : IResult
+        CsvStreamQuery query) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
                 httpContext.RequestAborted, options.CancellationToken);
-            httpContext.Response.ContentType = $"{MediaTypes.Csv}; charset=utf-8";
-            httpContext.Response.Headers["Content-Crs"] = FormatContentCrs(crsUri);
             try
             {
+                var page = await readPage(linkedCts.Token).ConfigureAwait(false);
+                httpContext.Response.ContentType = $"{MediaTypes.Csv}; charset=utf-8";
+                httpContext.Response.Headers["Content-Crs"] = FormatContentCrs(query.CrsUri);
+                AppendCsvLinkHeaders(httpContext, query, page);
                 await OgcResponseFormatter.StreamCsvResponseAsync(
                     httpContext.Response.BodyWriter.AsStream(leaveOpen: true),
-                    features(linkedCts.Token), options with { CancellationToken = linkedCts.Token });
+                    project(page).ToAsyncEnumerable(), options with { CancellationToken = linkedCts.Token });
             }
             catch (Exception exception) when (!httpContext.Response.HasStarted &&
                 exception is not (OperationCanceledException or OutOfMemoryException))
