@@ -101,7 +101,7 @@ The per-tile limits are `Raster__DynamicTiling__*` in
 ### Render parameters
 
 The standalone COG tile route draws `png`, `jpg` and `webp` tiles with the query parameters below, whether the tile
-is stored on the grid or reprojected. Without any of them a tile is served as described above. Two requests
+is stored on the grid or reprojected. Registration still refuses a file that needs reprojection and has two bands or more than three. Without any of them a tile is served as described above. Two requests
 that mean the same rendering get the same `ETag`, whichever spelling they use. Drawn tiles are sent with `Cache-Control: no-store`.
 
 | Parameter | Meaning |
@@ -133,9 +133,9 @@ A request that cannot be drawn answers `400` with one of these codes. An error i
 |---|---|
 | `invalid_parameter` | A value cannot be read, a band does not exist, or a colormap id is unknown. |
 | `conflicting_parameter` | Two parameters ask for different things. The message names both. |
-| `expression_invalid` | The expression is malformed or exceeds a limit: 512 characters, 128 nodes, 16 levels, 16 bands or 4 output bands. |
+| `expression_invalid` | The expression is malformed, names no band, or exceeds a limit: 512 characters, 128 nodes, 16 levels, 16 bands or 4 output bands. |
 | `band_count_unsupported` | The rendering gives a number of output bands an image cannot hold, or a colormap has more than one band to colour. |
-| `rescale_required` | The samples are not 8-bit, or come from an expression, so `rescale` has to say which values to show. |
+| `rescale_required` | The samples are not 8-bit, come from an expression, or are not grey or RGB colours (a palette, CMYK or uncompressed YCbCr), so `rescale` has to say which values to show. |
 | `unsupported_parameter` | The parameter, or the requested output format, is not supported for rendering. |
 
 Imported rasters can be deleted (`DELETE /api/v1/admin/import/raster/{rasterId}`) and have their descriptive metadata updated (`PATCH /api/v1/admin/import/raster/{rasterId}` — `name`/`description`/`acquisitionDate`); cloud-registered COGs use `DELETE /api/v1/admin/cloud-rasters/{id}`. These admin operations are the canonical equivalents of GeoServices REST ImageServer's `deleteRasters`/`updateRaster` — see the [ImageServer admin-op mapping](../compatibility/imageserver-admin-mapping.md).

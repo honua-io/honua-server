@@ -108,7 +108,8 @@ internal sealed partial class CogTileResolver
         RasterBlock block,
         (CogTileOutputFormat Format, RasterExtent Extent) output)
         => serve.Request.RenderSpec is { IsDefault: false } spec
-            ? CogRenderedTileEncoder.Encode(block, serve.Pinned.Metadata, (spec, output.Format))
+            // The mask already hides missing samples; a blended value may equal the nodata code by chance.
+            ? CogRenderedTileEncoder.Encode(block with { NoData = null }, serve.Pinned.Metadata, (spec, output.Format))
             : CogWarpedTileEncoder.Encode(block, serve.Pinned.Metadata, output);
 
     private static RasterRenderError? FindRenderError(PinnedServeRequest serve)
@@ -121,6 +122,7 @@ internal sealed partial class CogTileResolver
         var metadata = serve.Pinned.Metadata;
         return serve.Request.OutputFormat is CogTileOutputFormat.Png or CogTileOutputFormat.Jpeg or CogTileOutputFormat.WebP
             ? RasterRenderRules.Validate(spec, new RasterSourceBands(metadata.BandCount, CogSampleReader.SampleType(metadata)))
+                ?? CogRenderedTileEncoder.FindColourModelError(spec, metadata)
             : new RasterRenderError(
                 RasterRenderErrorCodes.UnsupportedParameter,
                 "Render parameters draw an image; request png, jpg or webp, or drop them to receive the sample values.");

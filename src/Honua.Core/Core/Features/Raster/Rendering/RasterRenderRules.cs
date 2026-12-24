@@ -20,7 +20,7 @@ public static class RasterRenderRules
         }
 
         return FindUnsupportedOption(spec)
-            ?? FindAssetReference(spec)
+            ?? FindUndrawableExpression(spec)
             ?? (OutputBandCount(spec) is { } outputs ? ValidateOutputBands(spec, outputs) : null)
             ?? (spec.Expression is not null && !HasDisplayRange(spec) ? RescaleRequired("Expression output") : null);
     }
@@ -89,10 +89,22 @@ public static class RasterRenderRules
             : new RasterRenderError(RasterRenderErrorCodes.UnsupportedParameter, $"Parameter '{parameter}' is not supported.");
     }
 
-    private static RasterRenderError? FindAssetReference(RasterRenderSpec spec)
-        => spec.Expression?.EnumerateNodes().OfType<RasterAssetBandNode>().FirstOrDefault() is { } asset
-            ? new RasterRenderError(
+    private static RasterRenderError? FindUndrawableExpression(RasterRenderSpec spec)
+    {
+        if (spec.Expression?.EnumerateNodes().ToArray() is not { } nodes)
+        {
+            return null;
+        }
+
+        if (nodes.OfType<RasterAssetBandNode>().FirstOrDefault() is { } asset)
+        {
+            return new RasterRenderError(
                 RasterRenderErrorCodes.ExpressionInvalid,
-                $"'{asset.Asset}_b{asset.Band}' names an asset, but this route draws a single raster; use 'b{asset.Band}'.")
-            : null;
+                $"'{asset.Asset}_b{asset.Band}' names an asset, but this route draws a single raster; use 'b{asset.Band}'.");
+        }
+
+        return nodes.OfType<RasterBandNode>().Any()
+            ? null
+            : new RasterRenderError(RasterRenderErrorCodes.ExpressionInvalid, "The expression names no band; use at least one, such as 'b1'.");
+    }
 }

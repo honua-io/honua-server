@@ -13,6 +13,8 @@ namespace Honua.Server.Features.Protocols.Cog;
 internal static class CogRenderedTileEncoder
 {
     private const int MinIsWhite = 0;
+    private const int MinIsBlack = 1;
+    private const int Rgb = 2;
 
     // The bands a source read has to return; null reads them all.
     public static RasterBandSelection SelectBands(RasterRenderSpec spec) => new(RasterRenderRules.ReferencedBands(spec));
@@ -31,15 +33,23 @@ internal static class CogRenderedTileEncoder
         return RasterTileImageEncoder.Encode(rgba, (block.Width, block.Height), output.Format);
     }
 
+    // Palette entries, inks and luma-chroma values are not colours. A decoded JPEG tile is RGB whatever the file stores.
+    public static RasterRenderError? FindColourModelError(RasterRenderSpec spec, CogMetadata source)
+        => IsMapped(spec) || source.PhotometricInterpretation is MinIsWhite or MinIsBlack or Rgb || source.Compression.Equals("JPEG", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : new RasterRenderError(
+                RasterRenderErrorCodes.RescaleRequired,
+                "The file does not store grey or RGB samples; add 'rescale', 'colormap' or 'expression' to map the stored numbers to colours.");
+
     // Values the caller maps to colours are the stored numbers; only an unmapped picture follows the file's polarity.
     private static RasterRenderSpec ApplyPolarity(RasterRenderSpec spec, CogMetadata source)
-    {
-        var isMapped = spec.Expression is not null || spec.Rescale is { Count: > 0 } || spec.ColormapName is not null
-            || spec.Colormap is not null || spec.ColormapIntervals is not null;
-        return source.PhotometricInterpretation == MinIsWhite && !isMapped
+        => source.PhotometricInterpretation == MinIsWhite && !IsMapped(spec)
             ? spec with { Rescale = [new RasterRescaleRange(byte.MaxValue, byte.MinValue)] }
             : spec;
-    }
+
+    private static bool IsMapped(RasterRenderSpec spec)
+        => spec.Expression is not null || spec.Rescale is { Count: > 0 } || spec.ColormapName is not null
+            || spec.Colormap is not null || spec.ColormapIntervals is not null;
 
     // JPEG has no opacity.
     private static void DrawOverBlack(byte[] rgba)

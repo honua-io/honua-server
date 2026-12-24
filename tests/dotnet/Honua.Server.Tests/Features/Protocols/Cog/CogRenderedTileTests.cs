@@ -65,6 +65,22 @@ public sealed class CogRenderedTileTests : IDisposable
         differences.Average().Should().BeLessThan(2);
     }
 
+    // protects=a blended value that happens to equal the nodata code is still data; fails_when=the code is compared after
+    // resampling; no_claim=samples that hold the code themselves.
+    [UnitTest]
+    public async Task ResolveStandaloneTileAsync_BlendEqualToNoDataCode_StaysVisible()
+    {
+        var samples = await ReadFixtureAsync($"{Fixture}_z13.bin");
+        var absentCodes = Enumerable.Range(samples.Min(), samples.Max() - samples.Min()).Where(code => !samples.Contains((byte)code));
+
+        foreach (var code in absentCodes)
+        {
+            using var bitmap = await RenderAsync(new RasterRenderSpec { IsDefault = false, Resampling = RasterResampling.Bilinear, NoData = code });
+
+            bitmap.Pixels.Should().OnlyContain(static pixel => pixel.Alpha == byte.MaxValue, "no sample holds {0}", code);
+        }
+    }
+
     private async Task<SKBitmap> RenderAsync(RasterRenderSpec spec)
     {
         var reader = new CountingRangeReader(await ReadFixtureAsync(Fixture + ".tif"));

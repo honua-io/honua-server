@@ -29,7 +29,7 @@ public sealed class RasterBlockRendererTests
 
         var rgba = Render(Block(RasterSampleType.Floating32, [-5, 0, 50, 100, 900]), "rescale", "0,100", "colormapName", "viridis");
 
-        rgba.Should().Equal([.. viridis[..4], .. viridis[..4], .. viridis[(128 * 4)..(129 * 4)], .. viridis[^4..], .. viridis[^4..]]);
+        rgba.Should().Equal([.. viridis[..4], .. viridis[..4], .. viridis[(127 * 4)..(128 * 4)], .. viridis[^4..], .. viridis[^4..]]);
     }
 
     // protects=pixels without a value are transparent, not a colour; fails_when=an infinite or undefined result is
@@ -45,6 +45,13 @@ public sealed class RasterBlockRendererTests
         rgba[..4].Should().Equal(0, 0, 0, 0);
         rgba[7].Should().Be(255);
     }
+
+    // protects=band ratios are drawn at their exact value; fails_when=an operand, its order or the range is wrong
+    // no_claim=ratios without a value.
+    [UnitTest]
+    public void RenderRgba_BandRatioWithRescale_DrawsTheRatio()
+        => Render(Block(RasterSampleType.Unsigned8, [100, 0], [50, 150]), "expression", "(b1-b2)/(b1+b2)", "rescale", "-1,1")
+            .Should().Equal(170, 170, 170, 255, 0, 0, 0, 255);
 
     // protects=missing data never enters a calculation or a picture; fails_when=the nodata code is drawn, or combined with a
     // valid band; no_claim=which code the source declares.
@@ -140,6 +147,8 @@ public sealed class RasterBlockRendererTests
     [InlineData("invalid_parameter", "Unsigned8/3", "bands=4")]
     [InlineData("invalid_parameter", "Unsigned8/3", "expression=b4;b1;b1")]
     [InlineData("expression_invalid", "Unsigned8/3", "expression=red_b1")]
+    [InlineData("expression_invalid", "Unsigned8/3", "expression=1")]
+    [InlineData("expression_invalid", "Unsigned8/3", "expression=pi;0;0")]
     [InlineData("unsupported_parameter", "Unsigned8/3", "algorithm=hillshade")]
     [InlineData("unsupported_parameter", "Unsigned8/3", "algorithm_params={}")]
     public void Validate_RequestWithoutAPicture_IsRefused(string code, string source, string parameter)

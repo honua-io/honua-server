@@ -73,10 +73,17 @@ internal static partial class RasterJsonExpressionParser
             };
         }
 
+        // The infix form has no negative literals: a minus sign is an operator there.
         private RasterExpressionNode ParseLiteral(Operand operand)
-            => operand.Element.TryGetDouble(out var value) && double.IsFinite(value)
-                ? Count(new RasterLiteralNode(value), operand.Pointer)
-                : throw Fail("Numeric literal is out of range.", operand.Pointer);
+        {
+            if (!operand.Element.TryGetDouble(out var value) || !double.IsFinite(value))
+            {
+                throw Fail("Numeric literal is out of range.", operand.Pointer);
+            }
+
+            var magnitude = Count(new RasterLiteralNode(Math.Abs(value)), operand.Pointer);
+            return double.IsNegative(value) ? Count(new RasterUnaryNode("-", magnitude), operand.Pointer) : magnitude;
+        }
 
         private static Operation ReadOperation(Operand operand)
         {

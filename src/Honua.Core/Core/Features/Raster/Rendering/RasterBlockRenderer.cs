@@ -106,16 +106,18 @@ public static class RasterBlockRenderer
     private static double Rescale(RasterRenderSpec spec, double value, int band)
         => spec.Rescale is { Count: > 0 } ? ToByte(spec, value, band) : value;
 
-    // One range serves every band; with fewer ranges than bands the last one covers the rest.
+    // One range serves every band; with fewer ranges than bands the last one covers the rest. Rescaled values drop their
+    // fraction, as the pictures the database stretches do.
     private static byte ToByte(RasterRenderSpec spec, double value, int band)
     {
-        if (spec.Rescale is { Count: > 0 } ranges)
+        if (spec.Rescale is not { Count: > 0 } ranges)
         {
-            var range = ranges[Math.Min(band, ranges.Count - 1)];
-            var span = range.Max - range.Min;
-            value = Math.Abs(span) < double.Epsilon ? 0 : (value - range.Min) / span * byte.MaxValue;
+            return (byte)Math.Clamp(Math.Round(value), byte.MinValue, byte.MaxValue);
         }
 
-        return (byte)Math.Clamp(Math.Round(value), byte.MinValue, byte.MaxValue);
+        var range = ranges[Math.Min(band, ranges.Count - 1)];
+        var span = range.Max - range.Min;
+        var level = Math.Abs(span) < double.Epsilon ? 0 : (value - range.Min) * byte.MaxValue / span;
+        return (byte)Math.Clamp(level, byte.MinValue, byte.MaxValue);
     }
 }

@@ -21,6 +21,8 @@ public sealed class RasterJsonExpressionTests
     [InlineData("""["clip",["arctan2",["band",1],["band",2]],0,["e"]]""", "clip(arctan2(b1,b2),0,e)")]
     [InlineData("""[["band",3],["band",2],["band",1]]""", "b3;b2;b1")]
     [InlineData("4.5", "4.5")]
+    [InlineData("""["*",["band",1],-1]""", "b1*-1")]
+    [InlineData("""["+",["band",1],-0.5]""", "b1+-0.5")]
     public void TryBind_ExpressionJson_HashesLikeItsInfixForm(string json, string infix)
     {
         var fromJson = Bind("expressionJson", json);

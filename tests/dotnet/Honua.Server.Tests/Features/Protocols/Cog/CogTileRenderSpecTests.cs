@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using FluentAssertions;
@@ -94,7 +95,7 @@ public sealed class CogTileRenderSpecTests
 
         var rgba = RasterBlockRenderer.RenderRgba(CogRenderedTileEncoder.ToBlock(samples, metadata, spec)!, spec, default);
 
-        rgba.Should().Equal(0, 0, 0, 0, 0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255);
+        rgba.Should().Equal(0, 0, 0, 0, 0, 0, 0, 255, 127, 127, 127, 255, 255, 255, 255, 255);
     }
 
     // protects=a value the caller declares as nodata replaces the file's own; fails_when=the override is ignored or both
@@ -177,6 +178,25 @@ public sealed class CogTileRenderSpecTests
 
         using var bitmap = SKBitmap.Decode(jpeg);
         bitmap.GetPixel(4, 4).Red.Should().BeLessThan(5);
+    }
+
+    // protects=samples that are not colours are never shown as colours; fails_when=palette entries or inks are drawn as they
+    // are stored; no_claim=the colours a caller maps them to.
+    [UnitTheory]
+    [InlineData("rescale_required", "3/NONE", "bands=1")]
+    [InlineData("rescale_required", "5/NONE", "resampling=nearest")]
+    [InlineData("rescale_required", "6/DEFLATE", "resampling=nearest")]
+    [InlineData(null, "6/JPEG", "resampling=nearest")]
+    [InlineData(null, "3/NONE", "colormapName=viridis")]
+    [InlineData(null, "2/NONE", "bands=1")]
+    public void FindColourModelError_SamplesThatAreNotColours_NeedAMapping(string? code, string source, string parameter)
+    {
+        var (photometric, compression) = (int.Parse(source.Split('/')[0], CultureInfo.InvariantCulture), source.Split('/')[1]);
+        var metadata = CreateMetadata(width: 1, height: 1, bandCount: 1) with { PhotometricInterpretation = photometric, Compression = compression };
+        var query = new Dictionary<string, StringValues> { [parameter.Split('=')[0]] = parameter.Split('=')[1] };
+        var spec = CogTileEndpointService.BindRenderParameters(BuildQuery(query)).Spec!;
+
+        (CogRenderedTileEncoder.FindColourModelError(spec, metadata)?.Code).Should().Be(code);
     }
 
     // protects=a short tile is a failed read, not a picture; fails_when=missing samples are drawn; no_claim=damaged samples.
