@@ -2035,18 +2035,13 @@ internal sealed partial class Wcs20Handler
             return TryResolveScaleExtent(scaleExtent, baseWidth, baseHeight, out width, out height, out error);
         }
 
-        if (!TryResolveScaleSize(query, out width, out height, out error))
-        {
-            return false;
-        }
-
+        var resolved = TryResolveScaleSize(query, out width, out height, out error);
         if (width.HasValue || height.HasValue)
         {
-            width ??= baseWidth;
-            height ??= baseHeight;
+            (width, height) = (width ?? baseWidth, height ?? baseHeight);
         }
 
-        return true;
+        return resolved;
     }
 
     // WCS 2.0 Scaling extension (SCALEFACTOR, OGC 12-039): a single positive factor scaling

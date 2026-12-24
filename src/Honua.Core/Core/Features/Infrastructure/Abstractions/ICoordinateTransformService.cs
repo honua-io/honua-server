@@ -23,10 +23,10 @@ public interface ICoordinateTransformService
 
     // Unlike TransformExtentAsync, a request box may reach past the area where the target CRS is defined.
     async ValueTask<QueryExtentTransform> TransformQueryExtentAsync(
-        double minX, double minY, double maxX, double maxY,
-        int fromSrid, int toSrid,
-        CancellationToken cancellationToken = default)
-        => await TransformExtentAsync(minX, minY, maxX, maxY, fromSrid, toSrid, cancellationToken).ConfigureAwait(false) is { } box
+        QueryExtentRequest request, CancellationToken cancellationToken = default)
+        => await TransformExtentAsync(
+            request.Box.MinX, request.Box.MinY, request.Box.MaxX, request.Box.MaxY,
+            request.FromSrid, request.ToSrid, cancellationToken).ConfigureAwait(false) is { } box
             ? QueryExtentTransform.Within(box)
             : QueryExtentTransform.Unknown;
 

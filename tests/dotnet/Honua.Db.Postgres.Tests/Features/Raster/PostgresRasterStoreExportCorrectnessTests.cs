@@ -107,13 +107,13 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
 
     // The 4 x 4 grid holds 0 to 15 row by row, from the top left cell.
     [IntegrationTheory]
-    [InlineData("NULL", 0d, 2d, 2d, 4d, "{{0,1},{4,5}}")]
-    [InlineData("NULL", 0.6, 1.4, 1.6, 3.6, "{{0,1},{4,5},{8,9}}")]
-    [InlineData("NULL", 2.5, 1.5, 9d, 1.5, "{{10,11}}")]
-    [InlineData("NULL", 4d, -1d, 4d, 0.5, "{{15}}")]
-    [InlineData("255", 0.6, 1.4, 1.6, 3.6, "{{0,1},{4,5},{8,9}}")]
+    [InlineData("NULL", new[] { 0d, 2d, 2d, 4d }, "{{0,1},{4,5}}")]
+    [InlineData("NULL", new[] { 0.6, 1.4, 1.6, 3.6 }, "{{0,1},{4,5},{8,9}}")]
+    [InlineData("NULL", new[] { 2.5, 1.5, 9d, 1.5 }, "{{10,11}}")]
+    [InlineData("NULL", new[] { 4d, -1d, 4d, 0.5 }, "{{15}}")]
+    [InlineData("255", new[] { 0.6, 1.4, 1.6, 3.6 }, "{{0,1},{4,5},{8,9}}")]
     public async Task ExportImageAsync_WholeCellTrim_KeepsTheTouchedCellsAndTheNoDataState(
-        string noData, double minX, double minY, double maxX, double maxY, string expectedValues)
+        string noData, double[] trim, string expectedValues)
     {
         var schemaName = await CreateIsolatedRasterSchemaAsync();
         try
@@ -133,7 +133,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                     OutputFormat = RasterFormat.TIFF,
                     ClipRegion = new RasterClipRegion
                     {
-                        Geometry = new WKBWriter().Write(new GeometryFactory().ToGeometry(new Envelope(minX, maxX, minY, maxY))),
+                        Geometry = new WKBWriter().Write(new GeometryFactory().ToGeometry(new Envelope(trim[0], trim[2], trim[1], trim[3]))),
                         Srid = 4326,
                         WholeCells = true
                     }

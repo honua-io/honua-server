@@ -309,7 +309,7 @@ internal static partial class WmsRequestHandlers
         var mapX = ComputeGetFeatureInfoMapX(requestedExtent, pixelX, imageWidth);
         var mapY = requestedExtent.MaxY - (((pixelY + 0.5) / imageHeight) * mapHeight);
 
-        var click = new WmsClick(mapX, mapY, mapWidth / imageWidth, mapHeight / imageHeight);
+        var click = new WmsClick((mapX, mapY), (mapWidth / imageWidth, mapHeight / imageHeight));
 
         // FEATURE_COUNT counts features per layer in WMS 1.3.0 and per response in 1.1.1.
         var remaining = isWms111 ? Math.Min(featureCount, WmsMaxFeatureInfoFeatures) : WmsMaxFeatureInfoFeatures;
@@ -368,8 +368,15 @@ internal static partial class WmsRequestHandlers
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
             var (nearest, clickExtentError) = await QueryNearestFeaturesAsync(
                 context,
-                layerReader,
-                new(click, requestSrid, layer.StorageLayerId, featureQuery, layerLimit),
+                new WmsFeatureInfoTarget
+                {
+                    Reader = layerReader,
+                    StorageLayerId = layer.StorageLayerId,
+                    Query = featureQuery,
+                    Limit = layerLimit,
+                    Click = click,
+                    RequestSrid = requestSrid,
+                },
                 cancellationToken).ConfigureAwait(false);
             if (clickExtentError is not null)
             {

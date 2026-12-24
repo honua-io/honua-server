@@ -41,7 +41,7 @@ public sealed class WmsFeatureInfoSelectionTests
     {
         var each = featureCount.EndsWith('2') ? 2 : 1;
 
-        var layers = await IdentifyAsync("1.3.0", $"{first},{second}", featureCount, PointsAtClick(5), "layer");
+        var layers = await IdentifyAsync(Query("1.3.0", $"{first},{second}", featureCount), PointsAtClick(5), "layer");
 
         layers.Should().Equal([.. Enumerable.Repeat(first, each), .. Enumerable.Repeat(second, each)]);
     }
@@ -50,7 +50,7 @@ public sealed class WmsFeatureInfoSelectionTests
     [InterfaceOperation(TestProtocols.Wms111, "GetFeatureInfo")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public async Task Wms111_FeatureCount_AppliesToTheWholeResponse()
-        => (await IdentifyAsync("1.1.1", $"{OpenLayer},{ClosedLayer}", "&FEATURE_COUNT=2", PointsAtClick(5), "layer"))
+        => (await IdentifyAsync(Query("1.1.1", $"{OpenLayer},{ClosedLayer}", "&FEATURE_COUNT=2"), PointsAtClick(5), "layer"))
             .Should().Equal(OpenLayer, OpenLayer);
 
     [UnitTest]
@@ -58,8 +58,7 @@ public sealed class WmsFeatureInfoSelectionTests
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public async Task Wms130_FeatureCountAboveTheResponseLimit_SharesTheLimitBetweenLayers()
     {
-        var layers = await IdentifyAsync(
-            "1.3.0", $"{OpenLayer},{ClosedLayer}", "&FEATURE_COUNT=100000", PointsAtClick(1500), "layer");
+        var layers = await IdentifyAsync(Query("1.3.0", $"{OpenLayer},{ClosedLayer}", "&FEATURE_COUNT=100000"), PointsAtClick(1500), "layer");
 
         layers.Should().HaveCount(1000);
         layers.Count(static layer => layer == OpenLayer).Should().Be(500);
@@ -72,7 +71,7 @@ public sealed class WmsFeatureInfoSelectionTests
     [InterfaceOperation(TestProtocols.Wms13, "GetFeatureInfo")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public async Task Wms130_FeatureCountThatIsNotAPositiveInteger_MeansOne(string featureCount)
-        => (await IdentifyAsync("1.3.0", OpenLayer, $"&FEATURE_COUNT={featureCount}", PointsAtClick(5), "layer"))
+        => (await IdentifyAsync(Query("1.3.0", OpenLayer, $"&FEATURE_COUNT={featureCount}"), PointsAtClick(5), "layer"))
             .Should().ContainSingle();
 
     [UnitTest]
@@ -99,8 +98,8 @@ public sealed class WmsFeatureInfoSelectionTests
             BoxAround(ClickX, PixelSize),
         ];
 
-        (await IdentifyAsync("1.3.0", OpenLayer, "", rows, "row")).Should().Equal("2");
-        (await IdentifyAsync("1.3.0", OpenLayer, "&FEATURE_COUNT=3", rows, "row")).Should().HaveCount(3).And.StartWith("2");
+        (await IdentifyAsync(Query("1.3.0", OpenLayer, ""), rows, "row")).Should().Equal("2");
+        (await IdentifyAsync(Query("1.3.0", OpenLayer, "&FEATURE_COUNT=3"), rows, "row")).Should().HaveCount(3).And.StartWith("2");
     }
 
     [UnitTest]
@@ -114,14 +113,13 @@ public sealed class WmsFeatureInfoSelectionTests
             new Point(ClickX, ClickY),
         ];
 
-        (await IdentifyAsync("1.3.0", OpenLayer, "", rows, "row")).Should().Equal("500");
+        (await IdentifyAsync(Query("1.3.0", OpenLayer, ""), rows, "row")).Should().Equal("500");
     }
 
-    private static async Task<string?[]> IdentifyAsync(
-        string version, string layers, string featureCount, Geometry[] rows, string member)
+    private static async Task<string?[]> IdentifyAsync(string query, Geometry[] rows, string member)
     {
         await using var services = CreateServices(rows);
-        var (status, _, body) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(services, Query(version, layers, featureCount));
+        var (status, _, body) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(services, query);
         status.Should().Be(StatusCodes.Status200OK, Encoding.UTF8.GetString(body));
         using var document = JsonDocument.Parse(body);
         return [.. document.RootElement.GetProperty("features").EnumerateArray()

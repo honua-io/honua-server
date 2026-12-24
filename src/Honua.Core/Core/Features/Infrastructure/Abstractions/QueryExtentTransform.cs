@@ -5,13 +5,16 @@ namespace Honua.Core.Features.Infrastructure.Abstractions;
 
 // The box to search in a storage CRS for a request box in another CRS. A known transform without a box means
 // that nothing stored in that CRS can lie in the request box.
-public readonly record struct QueryExtentTransform(
-    bool IsKnown,
-    (double MinX, double MinY, double MaxX, double MaxY)? Box)
+public readonly record struct QueryExtentTransform
 {
+    public bool IsKnown { get; private init; }
+
+    public (double MinX, double MinY, double MaxX, double MaxY)? Box { get; private init; }
+
     public static QueryExtentTransform Unknown => default;
 
-    public static QueryExtentTransform Outside => new(true, null);
+    public static QueryExtentTransform Outside => new() { IsKnown = true };
 
-    public static QueryExtentTransform Within((double MinX, double MinY, double MaxX, double MaxY) box) => new(true, box);
+    public static QueryExtentTransform Within((double MinX, double MinY, double MaxX, double MaxY) box)
+        => new() { IsKnown = true, Box = box };
 }

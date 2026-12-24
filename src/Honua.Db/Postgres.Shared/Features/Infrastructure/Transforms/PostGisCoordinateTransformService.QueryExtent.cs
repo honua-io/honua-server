@@ -22,10 +22,9 @@ internal sealed partial class PostGisCoordinateTransformService
     private static readonly ConcurrentDictionary<int, GeographicWindow> AreasOfUse = new();
 
     public async ValueTask<QueryExtentTransform> TransformQueryExtentAsync(
-        double minX, double minY, double maxX, double maxY,
-        int fromSrid, int toSrid,
-        CancellationToken cancellationToken = default)
+        QueryExtentRequest request, CancellationToken cancellationToken = default)
     {
+        var ((minX, minY, maxX, maxY), fromSrid, toSrid) = request;
         if (IsIdentityTransform(fromSrid, toSrid)
             || TryTransformExtentInMemory(minX, minY, maxX, maxY, fromSrid, toSrid, out _)
             || await GetStorageWindowAsync(toSrid, cancellationToken).ConfigureAwait(false) is not { } storage)
@@ -33,14 +32,14 @@ internal sealed partial class PostGisCoordinateTransformService
             return await TransformWholeAsync().ConfigureAwait(false);
         }
 
-        if (await ResolveRequestWindowAsync((minX, minY, maxX, maxY), fromSrid, cancellationToken).ConfigureAwait(false) is not { } request)
+        if (await ResolveRequestWindowAsync(request.Box, fromSrid, cancellationToken).ConfigureAwait(false) is not { } requested)
         {
             return QueryExtentTransform.Unknown;
         }
 
-        return !request.PastWorld && request.Window.Span <= CoarselySampledSpanDegrees && storage.Contains(request.Window)
+        return !requested.PastWorld && requested.Window.Span <= CoarselySampledSpanDegrees && storage.Contains(requested.Window)
             ? await TransformWholeAsync().ConfigureAwait(false)
-            : await TransformClippedAsync(storage.Intersect(request.Window), toSrid, cancellationToken).ConfigureAwait(false);
+            : await TransformClippedAsync(storage.Intersect(requested.Window), toSrid, cancellationToken).ConfigureAwait(false);
 
         async ValueTask<QueryExtentTransform> TransformWholeAsync()
             => await TransformExtentAsync(minX, minY, maxX, maxY, fromSrid, toSrid, cancellationToken).ConfigureAwait(false) is { } box
@@ -81,14 +80,14 @@ internal sealed partial class PostGisCoordinateTransformService
     {
         if (GeographicSridClassifier.IsGeographicSrid(fromSrid))
         {
-            return WithinWorld(box.MinX, box.MinY, box.MaxX, box.MaxY);
+            return WithinWorld(new((box.MinX, box.MaxX), (box.MinY, box.MaxY)));
         }
 
         if (IsWebMercatorSrid(fromSrid))
         {
             var (west, south) = WebMercatorToLonLat(box.MinX, box.MinY);
             var (east, north) = WebMercatorToLonLat(box.MaxX, box.MaxY);
-            return WithinWorld(west, south, east, north);
+            return WithinWorld(new((west, east), (south, north)));
         }
 
         var (xs, ys) = RingAround(box);
@@ -103,16 +102,14 @@ internal sealed partial class PostGisCoordinateTransformService
         return centre is null ? null : (GeographicWindow.World, true);
     }
 
-    private static (GeographicWindow Window, bool PastWorld) WithinWorld(double west, double south, double east, double north)
+    private static (GeographicWindow Window, bool PastWorld) WithinWorld(GeographicWindow window)
     {
         var world = GeographicWindow.World;
         var clamped = new GeographicWindow(
-            Math.Clamp(west, world.West, world.East),
-            Math.Clamp(south, world.South, world.North),
-            Math.Clamp(east, world.West, world.East),
-            Math.Clamp(north, world.South, world.North));
-        var pastWorld = clamped != new GeographicWindow(west, south, east, north);
-        return (west > east ? clamped with { East = clamped.East + 360 } : clamped, pastWorld);
+            (Math.Clamp(window.West, world.West, world.East), Math.Clamp(window.East, world.West, world.East)),
+            (Math.Clamp(window.South, world.South, world.North), Math.Clamp(window.North, world.South, world.North)));
+        var turned = window.West > window.East ? clamped with { Longitudes = (clamped.West, clamped.East + 360) } : clamped;
+        return (turned, clamped != window);
     }
 
     private static (double[] Xs, double[] Ys) RingAround((double MinX, double MinY, double MaxX, double MaxY) box)
@@ -153,7 +150,7 @@ internal sealed partial class PostGisCoordinateTransformService
             AddParameter(command, "@srid", srid);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
-                ? AreasOfUse.GetOrAdd(srid, new GeographicWindow(reader.GetDouble(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetDouble(3)))
+                ? AreasOfUse.GetOrAdd(srid, new GeographicWindow((reader.GetDouble(0), reader.GetDouble(2)), (reader.GetDouble(1), reader.GetDouble(3))))
                 : null;
         }
         catch (DbException exception)

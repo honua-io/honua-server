@@ -81,8 +81,8 @@ internal sealed partial class Wcs20Handler
 
         var envelope = requested.Envelope;
         var projected = await transforms.TransformQueryExtentAsync(
-                envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
-                requested.Crs.Srid, nativeSrid.Value, cancellationToken)
+                new((envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY), requested.Crs.Srid, nativeSrid.Value),
+                cancellationToken)
             .ConfigureAwait(false);
         return projected.Box is { } bounds
             ? (new NtsEnvelope(bounds.MinX, bounds.MaxX, bounds.MinY, bounds.MaxY), false)

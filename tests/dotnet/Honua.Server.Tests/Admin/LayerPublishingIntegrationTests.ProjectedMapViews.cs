@@ -40,12 +40,12 @@ public sealed partial class LayerPublishingIntegrationTests
             var size = 2 * WebMercatorHalfWorld / (1 << zoom);
             var west = -WebMercatorHalfWorld + (Math.Floor((x + WebMercatorHalfWorld) / size) * size);
             var south = -WebMercatorHalfWorld + (Math.Floor((y + WebMercatorHalfWorld) / size) * size);
-            var view = new MapView(west, south, west + size, south + size, 256);
+            var view = new MapView((west, south), (west + size, south + size), 256);
             await ExpectDrawnAsync(WmsMapUrl("1.3.0", $"CRS=EPSG:3857&BBOX={view.Bbox}", view), view, (x, y));
             await ExpectDrawnAsync(WmsMapUrl("1.1.1", $"SRS=EPSG:3857&BBOX={view.Bbox}", view), view, (x, y));
         }
 
-        var world = new MapView(-180, -90, 180, 90, 512);
+        var world = new MapView((-180, -90), (180, 90), 512);
         await ExpectDrawnAsync(WmsMapUrl("1.3.0", $"CRS=CRS:84&BBOX={world.Bbox}", world), world, (longitude, latitude));
         await ExpectDrawnAsync(WmsMapUrl("1.3.0", "CRS=EPSG:4326&BBOX=-90,-180,90,180", world), world, (longitude, latitude));
         await ExpectDrawnAsync(
@@ -64,7 +64,7 @@ public sealed partial class LayerPublishingIntegrationTests
         int storageSrid, double longitude, double latitude)
     {
         await PublishProjectedSquareAsync(storageSrid, SquareAround(longitude, latitude));
-        var view = new MapView(-180, -90, 180, 90, 512);
+        var view = new MapView((-180, -90), (180, 90), 512);
 
         (await FeatureInfoAsync(view.PixelOf((longitude, latitude)))).Should().Contain("county");
         foreach (var corner in new[] { (0d, 0d), (511d, 0d), (0d, 255d), (511d, 255d) })
@@ -73,7 +73,7 @@ public sealed partial class LayerPublishingIntegrationTests
         }
 
         var (x, y) = ToWebMercator(longitude, latitude);
-        var mercator = new MapView(-WebMercatorHalfWorld, -WebMercatorHalfWorld, WebMercatorHalfWorld, WebMercatorHalfWorld, 256);
+        var mercator = new MapView((-WebMercatorHalfWorld, -WebMercatorHalfWorld), (WebMercatorHalfWorld, WebMercatorHalfWorld), 256);
         (await TileFeatureInfoAsync(mercator.PixelOf((x, y)))).Should().Contain("county");
         (await TileFeatureInfoAsync((0, 0))).Should().Contain("\"features\":[]");
 
@@ -127,11 +127,11 @@ public sealed partial class LayerPublishingIntegrationTests
         => (longitude / 180 * WebMercatorHalfWorld,
             Math.Log(Math.Tan((Math.PI / 4) + (latitude * Math.PI / 360))) / Math.PI * WebMercatorHalfWorld);
 
-    private readonly record struct MapView(double West, double South, double East, double North, int Width)
+    private readonly record struct MapView((double X, double Y) LowerLeft, (double X, double Y) UpperRight, int Width)
     {
-        public string Bbox => FormattableString.Invariant($"{West:R},{South:R},{East:R},{North:R}");
+        public string Bbox => FormattableString.Invariant($"{LowerLeft.X:R},{LowerLeft.Y:R},{UpperRight.X:R},{UpperRight.Y:R}");
 
         public (double I, double J) PixelOf((double X, double Y) place)
-            => ((place.X - West) / (East - West) * Width, (North - place.Y) / (North - South) * 256);
+            => ((place.X - LowerLeft.X) / (UpperRight.X - LowerLeft.X) * Width, (UpperRight.Y - place.Y) / (UpperRight.Y - LowerLeft.Y) * 256);
     }
 }

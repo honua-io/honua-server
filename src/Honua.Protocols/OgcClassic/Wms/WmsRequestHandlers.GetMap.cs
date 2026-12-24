@@ -238,7 +238,7 @@ internal static partial class WmsRequestHandlers
             // reprojected into it before the SpatialFilter is issued.
             var serviceSrid = service.ResolveSrid(layer.Resource);
             var (queryExtent, extentError) = await TryTransformQueryExtentAsync(
-                context, requestedExtent, (requestSrid, serviceSrid), cancellationToken).ConfigureAwait(false);
+                context, new(requestedExtent, requestSrid, serviceSrid), cancellationToken).ConfigureAwait(false);
             if (extentError is not null)
             {
                 return CreateWmsServiceException(context, "InvalidCRS", extentError);

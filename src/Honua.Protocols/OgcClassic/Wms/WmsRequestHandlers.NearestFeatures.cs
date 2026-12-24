@@ -19,14 +19,14 @@ internal static partial class WmsRequestHandlers
     private const double HalfPixel = 0.5;
 
     // The point asked about, in the request CRS, with the size of one map pixel.
-    private readonly record struct WmsClick(double X, double Y, double PixelWidth, double PixelHeight)
+    private readonly record struct WmsClick((double X, double Y) Point, (double Width, double Height) Pixel)
     {
         private const double SmallestReach = 0.000001;
 
         public SkiaMapRenderer.RenderExtent Reach(double pixels)
         {
-            var (reachX, reachY) = (Math.Max(PixelWidth * pixels, SmallestReach), Math.Max(PixelHeight * pixels, SmallestReach));
-            return new(X - reachX, Y - reachY, X + reachX, Y + reachY);
+            var (reachX, reachY) = (Math.Max(Pixel.Width * pixels, SmallestReach), Math.Max(Pixel.Height * pixels, SmallestReach));
+            return new(Point.X - reachX, Point.Y - reachY, Point.X + reachX, Point.Y + reachY);
         }
 
         public double PixelsTo(byte[]? wkb)
@@ -36,19 +36,29 @@ internal static partial class WmsRequestHandlers
                 return double.MaxValue;
             }
 
-            var toPixels = new AffineTransformation().Translate(-X, -Y).Scale(1 / PixelWidth, 1 / PixelHeight);
+            var toPixels = new AffineTransformation().Translate(-Point.X, -Point.Y).Scale(1 / Pixel.Width, 1 / Pixel.Height);
             return toPixels.Transform(geometry).Distance(geometry.Factory.CreatePoint(new Coordinate(0, 0)));
         }
     }
 
-    private readonly record struct WmsFeatureInfoTarget(WmsClick Click, int RequestSrid, int StorageLayerId, FeatureQuery Query, int Limit);
+    private readonly record struct WmsFeatureInfoTarget
+    {
+        public required IFeatureReader Reader { get; init; }
+
+        public required int StorageLayerId { get; init; }
+
+        public required FeatureQuery Query { get; init; }
+
+        public required int Limit { get; init; }
+
+        public required WmsClick Click { get; init; }
+
+        public required int RequestSrid { get; init; }
+    }
 
     [RequiresPublishedLayerScope]
     private static async Task<(IReadOnlyList<Feature> Nearest, string? ExtentError)> QueryNearestFeaturesAsync(
-        HttpContext context,
-        IFeatureReader reader,
-        WmsFeatureInfoTarget target,
-        CancellationToken cancellationToken)
+        HttpContext context, WmsFeatureInfoTarget target, CancellationToken cancellationToken)
     {
         var candidateLimit = Math.Max(target.Limit, NearestFeatureCandidates);
         var (candidates, extentError) = await QueryWithinAsync(DefaultFeatureInfoTolerancePixels).ConfigureAwait(false);
@@ -70,14 +80,14 @@ internal static partial class WmsRequestHandlers
         {
             var storageSrid = target.Query.SpatialReferenceSrid ?? target.RequestSrid;
             var (searchExtent, error) = await TryTransformQueryExtentAsync(
-                context, target.Click.Reach(pixels), (target.RequestSrid, storageSrid), cancellationToken).ConfigureAwait(false);
+                context, new(target.Click.Reach(pixels), target.RequestSrid, storageSrid), cancellationToken).ConfigureAwait(false);
             if (searchExtent is not { } extent)
             {
                 return ([], error);
             }
 
             var query = target.Query with { SpatialFilter = CreateBboxSpatialFilter(extent, storageSrid), Limit = candidateLimit };
-            var result = await reader.QueryAsync(target.StorageLayerId, query, cancellationToken).ConfigureAwait(false);
+            var result = await target.Reader.QueryAsync(target.StorageLayerId, query, cancellationToken).ConfigureAwait(false);
             return (result.Items, null);
         }
     }

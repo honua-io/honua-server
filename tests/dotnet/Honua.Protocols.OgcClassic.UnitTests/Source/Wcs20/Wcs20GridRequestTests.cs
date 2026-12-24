@@ -34,7 +34,7 @@ public sealed class Wcs20GridRequestTests
     private static readonly XNamespace Wcs10 = "http://www.opengis.net/wcs";
 
     private readonly IRasterStore _store = Substitute.For<IRasterStore>();
-    private readonly FixedTransforms _transforms = new();
+    private readonly ICoordinateTransformService _transforms = Substitute.For<ICoordinateTransformService>();
     private RasterQuery? _exported;
     private byte[] _exportedData = [1];
 
@@ -88,7 +88,7 @@ public sealed class Wcs20GridRequestTests
     public async Task GetCoverage_SubsettingCrsWithoutOutputCrs_AnswersInTheSubsettingCrs(string parameters, int outputSrid)
     {
         SetCoverage(32632);
-        _transforms.QueryExtent = QueryExtentTransform.Within((450, 3050, 500, 3100));
+        SetTransformedTrim(QueryExtentTransform.Within((450, 3050, 500, 3100)));
 
         (await ExecuteAsync(GetCoverage20 + GeographicTrim + parameters)).Status.Should().Be(StatusCodes.Status200OK);
 
@@ -100,7 +100,7 @@ public sealed class Wcs20GridRequestTests
     public async Task GetCoverage_TrimAroundTheWholeCoverage_ReadsTheCoverageUntrimmed()
     {
         SetCoverage(32632);
-        _transforms.QueryExtent = QueryExtentTransform.Within((0, 0, 9000, 9000));
+        SetTransformedTrim(QueryExtentTransform.Within((0, 0, 9000, 9000)));
 
         (await ExecuteAsync(GetCoverage20 + GeographicTrim)).Status.Should().Be(StatusCodes.Status200OK);
 
@@ -108,14 +108,14 @@ public sealed class Wcs20GridRequestTests
     }
 
     [UnitTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task GetCoverage_ProjectedTrimOutsideTheCoverage_IsAnInvalidSubset(bool insideAreaOfUse)
+    [InlineData(new[] { 800d, 3050d, 900d, 3100d })]
+    [InlineData(null)]
+    public async Task GetCoverage_ProjectedTrimOutsideTheCoverage_IsAnInvalidSubset(double[]? projectedTrim)
     {
         SetCoverage(32632);
-        _transforms.QueryExtent = insideAreaOfUse
-            ? QueryExtentTransform.Within((800, 3050, 900, 3100))
-            : QueryExtentTransform.Outside;
+        SetTransformedTrim(projectedTrim is [var minX, var minY, var maxX, var maxY]
+            ? QueryExtentTransform.Within((minX, minY, maxX, maxY))
+            : QueryExtentTransform.Outside);
 
         var (status, body) = await ExecuteAsync(GetCoverage20 + GeographicTrim);
 
@@ -140,7 +140,7 @@ public sealed class Wcs20GridRequestTests
     public async Task GetCoverage10_ResolutionWithResponseCrs_IsMeasuredInTheResponseCrs()
     {
         SetCoverage(32632);
-        _transforms.Extent = (10, 50, 12, 51);
+        SetTransformedExtent((10, 50, 12, 51));
 
         var (status, body) = await ExecuteAsync(
             "?SERVICE=WCS&REQUEST=GetCoverage&VERSION=1.0.0&COVERAGE=coverage_1&FORMAT=GeoTIFF" +
@@ -156,7 +156,7 @@ public sealed class Wcs20GridRequestTests
     public async Task Metadata10_ProjectedCoverage_HasALonLatEnvelope(string operation)
     {
         SetCoverage(32632);
-        _transforms.Extent = (10, 50, 12, 51);
+        SetTransformedExtent((10, 50, 12, 51));
 
         var (status, body) = await ExecuteAsync("?SERVICE=WCS&VERSION=1.0.0&REQUEST=" + operation);
 
@@ -214,6 +214,25 @@ public sealed class Wcs20GridRequestTests
             });
     }
 
+#pragma warning disable CA2012
+    private void SetTransformedTrim(QueryExtentTransform trim)
+        => _transforms.TransformQueryExtentAsync(Arg.Any<QueryExtentRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult(trim));
+
+    private void SetTransformedExtent((double MinX, double MinY, double MaxX, double MaxY) extent)
+        => _transforms.TransformExtentAsync(
+                Arg.Any<double>(), Arg.Any<double>(), Arg.Any<double>(), Arg.Any<double>(),
+                Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(ValueTask.FromResult<(double MinX, double MinY, double MaxX, double MaxY)?>(extent));
+
+    private static ICrsRegistry CreateCrsRegistry()
+    {
+        var crs = Substitute.For<ICrsRegistry>();
+        crs.IsSridSupportedAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(ValueTask.FromResult(true));
+        return crs;
+    }
+#pragma warning restore CA2012
+
     private async Task<(int Status, string Body)> ExecuteAsync(string queryString)
     {
         var tenant = Substitute.For<ITenantContext>();
@@ -224,12 +243,8 @@ public sealed class Wcs20GridRequestTests
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
             .AddSingleton(tenant)
-            .AddSingleton<ICoordinateTransformService>(_transforms)
+            .AddSingleton(_transforms)
             .BuildServiceProvider();
-        var crs = Substitute.For<ICrsRegistry>();
-#pragma warning disable CA2012
-        crs.IsSridSupportedAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(ValueTask.FromResult(true));
-#pragma warning restore CA2012
         var handler = new Wcs20Handler(
             new TestMetadataV2GraphProvider(Wcs20HardeningTests.CreateSecuredImageryGraph()),
             new Wcs20CoverageBackend(new Wcs20CoverageBackendDependencies
@@ -238,7 +253,7 @@ public sealed class Wcs20GridRequestTests
                 ZarrStore = Substitute.For<IZarrStore>(),
                 ZarrRasterSliceReader = Substitute.For<IZarrRasterSliceReader>(),
             }),
-            crs,
+            CreateCrsRegistry(),
             Substitute.For<ILogger<Wcs20Handler>>());
         var context = new DefaultHttpContext
         {
@@ -254,24 +269,5 @@ public sealed class Wcs20GridRequestTests
         var result = await handler.HandleAsync(context, Wcs20RouteScope.ForService("imagery"));
         await result.ExecuteAsync(context);
         return (context.Response.StatusCode, Encoding.UTF8.GetString(((MemoryStream)context.Response.Body).ToArray()));
-    }
-
-    private sealed class FixedTransforms : ICoordinateTransformService
-    {
-        public QueryExtentTransform QueryExtent { get; set; }
-
-        public (double MinX, double MinY, double MaxX, double MaxY)? Extent { get; set; }
-
-        public ValueTask<(double MinX, double MinY, double MaxX, double MaxY)?> TransformExtentAsync(
-            double minX, double minY, double maxX, double maxY, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
-            => ValueTask.FromResult(Extent);
-
-        public ValueTask<QueryExtentTransform> TransformQueryExtentAsync(
-            double minX, double minY, double maxX, double maxY, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
-            => ValueTask.FromResult(QueryExtent);
-
-        public ValueTask<(double X, double Y)?> TransformPointAsync(
-            double x, double y, int fromSrid, int toSrid, CancellationToken cancellationToken = default)
-            => ValueTask.FromResult<(double X, double Y)?>(null);
     }
 }

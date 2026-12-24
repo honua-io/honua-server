@@ -1441,11 +1441,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         extraParams.Add((geomParam, clip.Geometry));
 
-        if (clip.WholeCells && !keepEdgePixels)
-        {
-            return RasterWholeCellTrimSql.Trim(rasterExpr, clipGeom);
-        }
-
         // Inverted clip ("keep outside"): mask to the raster envelope minus the clip geometry.
         // ST_Clip keeps only pixels whose centre lies inside the mask, so a pixel that the clip edge
         // cuts through is dropped. When the caller frames the result onto the clip envelope itself
@@ -1458,7 +1453,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 ? $"ST_Expand({clipGeom}, abs(ST_ScaleX({rasterColumnExpr})) + abs(ST_SkewX({rasterColumnExpr})), abs(ST_ScaleY({rasterColumnExpr})) + abs(ST_SkewY({rasterColumnExpr})))"
                 : clipGeom;
 
-        return $"ST_Clip({rasterExpr}, {maskGeom})";
+        return clip.WholeCells && !keepEdgePixels
+            ? RasterWholeCellTrimSql.Trim(rasterExpr, clipGeom)
+            : $"ST_Clip({rasterExpr}, {maskGeom})";
     }
 
     // ----- renderingRule execution for identify ------------------------------

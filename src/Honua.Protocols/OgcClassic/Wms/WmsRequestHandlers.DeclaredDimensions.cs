@@ -52,10 +52,9 @@ internal static partial class WmsRequestHandlers
                || (decimal.TryParse(first, NumberStyles.Float, CultureInfo.InvariantCulture, out var firstNumber)
                    && decimal.TryParse(second, NumberStyles.Float, CultureInfo.InvariantCulture, out var secondNumber)
                    && firstNumber == secondNumber)
-               || (TryParseInstant(first, out var firstInstant) && TryParseInstant(second, out var secondInstant)
-                   && firstInstant == secondInstant);
+               || (ReadInstant(first) is { } firstInstant && firstInstant == ReadInstant(second));
     }
 
-    private static bool TryParseInstant(string value, out DateTimeOffset instant)
-        => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out instant);
+    private static DateTimeOffset? ReadInstant(string value)
+        => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant) ? instant : null;
 }

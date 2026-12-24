@@ -4,12 +4,10 @@
 using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
-using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.Extensions.DependencyInjection;
 using NetTopologySuite.Geometries;
 using Honua.Infrastructure.Rendering;
 
@@ -151,61 +149,6 @@ internal sealed partial class Wcs20Handler
         return new XElement(Wcs10 + "CoverageOfferingBrief", children);
     }
 
-    // Null when the extent has no known position in WGS84: native coordinates must not be labelled as WGS84.
-    private static async Task<XElement?> BuildWcs10LonLatEnvelopeAsync(
-        HttpContext context,
-        WcsCoverage coverage,
-        CancellationToken cancellationToken)
-    {
-        if (!TryResolveExtent(coverage.Raster, out var extent))
-        {
-            return null;
-        }
-
-        var srid = extent.Srid ?? coverage.Raster.Srid ?? coverage.Resource.ReadSrid();
-        if (srid is not > 0)
-        {
-            return null;
-        }
-
-        var envelope = await TransformEnvelopeAsync(
-            context,
-            new Envelope(extent.XMin, extent.XMax, extent.YMin, extent.YMax),
-            (srid.Value, 4326),
-            cancellationToken).ConfigureAwait(false);
-        if (envelope is null)
-        {
-            return null;
-        }
-
-        return new XElement(Wcs10 + "lonLatEnvelope",
-            new XAttribute("srsName", "urn:ogc:def:crs:OGC:1.3:CRS84"),
-            new XElement(Gml10 + "pos", FormatPosition(envelope.MinX, envelope.MinY)),
-            new XElement(Gml10 + "pos", FormatPosition(envelope.MaxX, envelope.MaxY)));
-    }
-
-    private static async Task<Envelope?> TransformEnvelopeAsync(
-        HttpContext context,
-        Envelope envelope,
-        (int From, int To) srids,
-        CancellationToken cancellationToken)
-    {
-        if (srids.From == srids.To)
-        {
-            return envelope;
-        }
-
-        if (context.RequestServices.GetService<ICoordinateTransformService>() is not { } transforms)
-        {
-            return null;
-        }
-
-        var transformed = await transforms.TransformExtentAsync(
-            envelope.MinX, envelope.MinY, envelope.MaxX, envelope.MaxY,
-            srids.From, srids.To, cancellationToken).ConfigureAwait(false);
-        return transformed is { } box ? new Envelope(box.MinX, box.MaxX, box.MinY, box.MaxY) : null;
-    }
-
     private async Task<IResult> HandleWcs10DescribeCoverageAsync(
         HttpContext context,
         Wcs20RouteScope scope,
@@ -276,11 +219,12 @@ internal sealed partial class Wcs20Handler
         foreach (var coverage in coverages)
         {
             var lonLatEnvelope = await BuildWcs10LonLatEnvelopeAsync(context, coverage, cancellationToken).ConfigureAwait(false);
-            if (!TryBuildWcs10CoverageOffering(coverage, lonLatEnvelope, out var offering, out var error))
+            if (!TryBuildWcs10CoverageOffering(coverage, out var offering, out var error))
             {
                 return Wcs10ErrorResults.CreateInternalServerError(error ?? "Coverage metadata is incomplete.");
             }
 
+            offering.Element(Wcs10 + "label")!.AddAfterSelf(lonLatEnvelope);
             offerings.Add(offering);
         }
 
@@ -298,7 +242,6 @@ internal sealed partial class Wcs20Handler
 
     private static bool TryBuildWcs10CoverageOffering(
         WcsCoverage coverage,
-        XElement? lonLatEnvelope,
         out XElement offering,
         out string? error)
     {
@@ -331,11 +274,6 @@ internal sealed partial class Wcs20Handler
             new XElement(Wcs10 + "name", coverageId),
             new XElement(Wcs10 + "label", label),
         };
-
-        if (lonLatEnvelope is not null)
-        {
-            children.Add(lonLatEnvelope);
-        }
 
         children.Add(BuildWcs10DomainSet(coverage, extent, coverageId, srsName));
         children.Add(BuildWcs10RangeSet(coverage, coverageId));
@@ -529,21 +467,14 @@ internal sealed partial class Wcs20Handler
             return envelopeError!;
         }
 
-        // RESX and RESY are measured in the response CRS.
-        var hasResolution = !string.IsNullOrWhiteSpace(GetQueryValue(query, Wcs20Utilities.Parameters10.ResX))
-            || !string.IsNullOrWhiteSpace(GetQueryValue(query, Wcs20Utilities.Parameters10.ResY));
-        var outputEnvelope = hasResolution
-            ? await TransformEnvelopeAsync(context, envelope, (requestSrid, responseSrid), cancellationToken).ConfigureAwait(false)
-            : envelope;
-        if (outputEnvelope is null)
+        var sizeEnvelope = await ResolveWcs10SizeEnvelopeAsync(
+            context, new(envelope, requestSrid, responseSrid), cancellationToken).ConfigureAwait(false);
+        if (sizeEnvelope is null)
         {
-            return Wcs10ErrorResults.CreateBadRequest(
-                Wcs20Utilities.ExceptionCodes10.InvalidParameterValue,
-                "BBOX cannot be expressed in RESPONSE_CRS, so RESX and RESY have no meaning. Use WIDTH and HEIGHT.",
-                Wcs20Utilities.Parameters.BBox);
+            return CreateUnknownResolutionError();
         }
 
-        if (!TryResolveWcs10Size(query, outputEnvelope, coverage.Raster, out var width, out var height, out var sizeError))
+        if (!TryResolveWcs10Size(query, sizeEnvelope, coverage.Raster, out var width, out var height, out var sizeError))
         {
             return sizeError!;
         }

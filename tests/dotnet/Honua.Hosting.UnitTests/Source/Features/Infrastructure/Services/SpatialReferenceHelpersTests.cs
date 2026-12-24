@@ -27,21 +27,28 @@ public sealed class SpatialReferenceHelpersTests
     }
 
     [UnitTheory]
-    [InlineData(6318, AxisOrder.NorthEast, true)]
-    [InlineData(4152, AxisOrder.NorthEast, true)]
-    [InlineData(4322, AxisOrder.NorthEast, true)]
-    [InlineData(4314, AxisOrder.NorthEast, true)]
-    [InlineData(7844, AxisOrder.NorthEast, true)]
-    [InlineData(4269, AxisOrder.NorthEast, true)]
-    [InlineData(10673, AxisOrder.EastNorth, true)]
-    [InlineData(3035, AxisOrder.NorthEast, false)]
-    [InlineData(2036, AxisOrder.NorthEast, false)]
-    [InlineData(5880, AxisOrder.EastNorth, false)]
-    [InlineData(27700, AxisOrder.EastNorth, false)]
-    public void TryParseCrsDefinition_UsesTheAxisOrderOfTheEpsgDefinition(int srid, AxisOrder axisOrder, bool isGeographic)
+    [InlineData(6318, AxisOrder.NorthEast)]
+    [InlineData(4152, AxisOrder.NorthEast)]
+    [InlineData(4322, AxisOrder.NorthEast)]
+    [InlineData(4314, AxisOrder.NorthEast)]
+    [InlineData(7844, AxisOrder.NorthEast)]
+    [InlineData(4269, AxisOrder.NorthEast)]
+    [InlineData(10673, AxisOrder.EastNorth)]
+    public void TryParseCrsDefinition_GeographicCrs_UsesTheAxisOrderOfTheEpsgDefinition(int srid, AxisOrder axisOrder)
+        => ReadEpsg(srid).Should().Be((axisOrder, true));
+
+    [UnitTheory]
+    [InlineData(3035, AxisOrder.NorthEast)]
+    [InlineData(2036, AxisOrder.NorthEast)]
+    [InlineData(5880, AxisOrder.EastNorth)]
+    [InlineData(27700, AxisOrder.EastNorth)]
+    public void TryParseCrsDefinition_ProjectedCrs_UsesTheAxisOrderOfTheEpsgDefinition(int srid, AxisOrder axisOrder)
+        => ReadEpsg(srid).Should().Be((axisOrder, false));
+
+    private static (AxisOrder AxisOrder, bool IsGeographic) ReadEpsg(int srid)
     {
         SpatialReferenceHelpers.TryParseCrsDefinition($"EPSG:{srid}", out var definition).Should().BeTrue();
-        (definition.AxisOrder, definition.IsGeographic).Should().Be((axisOrder, isGeographic));
+        return (definition.AxisOrder, definition.IsGeographic);
     }
 
     [UnitTheory]

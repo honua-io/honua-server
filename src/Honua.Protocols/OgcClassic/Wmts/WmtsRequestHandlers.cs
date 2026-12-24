@@ -1042,7 +1042,7 @@ internal static partial class WmtsRequestHandlers
         };
         var serviceSrid = service.ResolveSrid(layer.Resource);
         var (searchExtent, clickExtentError) = await TryTransformQueryExtentAsync(
-            context, clickExtent, (gridGeometry.Srid, serviceSrid), cancellationToken).ConfigureAwait(false);
+            context, new(clickExtent, gridGeometry.Srid, serviceSrid), cancellationToken).ConfigureAwait(false);
         if (clickExtentError is not null)
         {
             return CreateWmtsExceptionReport(context, "InvalidParameterValue", "TileMatrixSet", clickExtentError);
