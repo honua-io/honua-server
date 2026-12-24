@@ -20,7 +20,7 @@ namespace Honua.Server.Tests.Import;
 
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public sealed class FileImportJobExecutorTenantTests
+public sealed class ImportJobExecutorTenantTests
 {
     [UnitTest]
     public async Task ExecuteAsync_ImportsAsTheTenantThatSubmittedTheJob()
