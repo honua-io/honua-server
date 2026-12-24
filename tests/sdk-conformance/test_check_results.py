@@ -442,9 +442,9 @@ class RepositoryFilesTests(unittest.TestCase):
                 self.assertEqual(sorted([*support["readPaths"], *support.get("notApplicable", {})]), sorted(asked))
 
     def test_only_an_sdk_with_a_geoprocessing_package_runs_the_process_scenarios(self):
-        for sdk, runs in {"dotnet": 3, "python": 3, "js": 0, "mobile": 0}.items():
+        for sdk, runs in {"dotnet": 4, "python": 4, "js": 0, "mobile": 0}.items():
             with self.subTest(sdk=sdk):
-                self.assertEqual(len([case for case in cases_for(self.suite, sdk) if case.scenario["id"] in ("R19", "R20")]), runs)
+                self.assertEqual(len([case for case in cases_for(self.suite, sdk) if case.scenario["id"] in ("R19", "R20", "R21")]), runs)
                 self.assertEqual("ogc-processes" in self.suite.sdks[sdk].get("notApplicable", {}), not runs)
 
     def test_a_reader_that_does_not_load_and_a_filter_that_finds_nothing_fail_apart(self):

@@ -3,7 +3,7 @@
   "sdks": {
     "dotnet": {
       "repository": "honua-io/honua-sdk-dotnet",
-      "requiredCases": {"pr": 192, "nightly": 200, "candidate": 200},
+      "requiredCases": {"pr": 193, "nightly": 201, "candidate": 201},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "read", "live"],
@@ -22,7 +22,7 @@
     },
     "python": {
       "repository": "honua-io/honua-sdk-python",
-      "requiredCases": {"pr": 197, "nightly": 205, "candidate": 205},
+      "requiredCases": {"pr": 198, "nightly": 206, "candidate": 206},
       "readPaths": {
         "geoservices-rest": ["collect", "stream", "table", "data-frame", "read", "live"],
         "ogc-features": ["collect", "stream", "table", "data-frame", "read", "live"],

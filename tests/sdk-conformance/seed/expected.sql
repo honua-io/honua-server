@@ -34,6 +34,20 @@ LANGUAGE sql STABLE AS $$
     WHERE layer_id = target_layer_id
 $$;
 
+-- The id that clients see comes from the published metadata, because the catalog tables hold only the stored one.
+CREATE FUNCTION pg_temp.crossed_layer(target_layer_id integer) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+    SELECT pg_temp.layer_totals(target_layer_id) || jsonb_build_object(
+        'service', 'sdk_conformance_crossed',
+        'id', (publication ->> 'layerIndex')::integer)
+    FROM honua.metadata_v2_current
+    JOIN honua.metadata_v2_snapshots AS snapshot USING (environment, revision)
+    CROSS JOIN LATERAL jsonb_array_elements(snapshot.document -> 'publications') AS publication
+    WHERE snapshot.document #>> '{metadata,id}' = 'ci-compatibility-seed'
+      AND publication ->> 'storageBindingId' = 'storage-layer-' || target_layer_id
+      AND publication ->> 'serviceId' = 'svc-sdk-conformance-crossed-feature'
+$$;
+
 -- The query with its filters on category, place and time, its order and its answer on one layer.
 CREATE FUNCTION pg_temp.combined_query(target_layer_id integer, query jsonb) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
@@ -145,6 +159,8 @@ SELECT jsonb_build_object(
                     'epsg3851', pg_temp.vertices(geometry, 3851, 4)) ORDER BY objectid)
                 FROM honua.features WHERE layer_id = 72009)),
         'points_900', pg_temp.layer_totals(72008),
+        'crossed_first', pg_temp.crossed_layer(72010),
+        'crossed_second', pg_temp.crossed_layer(72011),
         'points_filtered', (
             SELECT jsonb_build_object(
                 'count', count(*) FILTER (WHERE visible),

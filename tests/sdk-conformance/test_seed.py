@@ -35,13 +35,19 @@ def seeded_layers():
     return {name: int(layer_id) for layer_id, name in CATALOG_LAYER.findall(catalog)}
 
 
+def hash_of(ids):
+    return hashlib.sha256(",".join(map(str, ids)).encode()).hexdigest()
+
+
 class SeedDefinitionTests(unittest.TestCase):
     def test_every_layer_a_scenario_names_is_created_by_the_seed(self):
         named = {layer for scenario in SCENARIOS["scenarios"] for layer in scenario["layers"]}
         self.assertEqual(set(), named - seeded_layers().keys())
 
     def test_declared_layers_are_the_seeded_layers(self):
-        self.assertEqual(seeded_layers(), {layer["name"]: layer["id"] for layer in SCENARIOS["layers"]})
+        stored = seeded_layers()
+        crossed = {"crossed_first": stored["crossed_second"], "crossed_second": stored["crossed_first"]}
+        self.assertEqual({**stored, **crossed}, {layer["name"]: layer["id"] for layer in SCENARIOS["layers"]})
 
     def test_metadata_function_is_found_in_the_shared_seed(self):
         self.assertTrue(seed.metadata_function_sql().endswith("$$;"))
@@ -222,7 +228,7 @@ class SeededDatabaseTests(unittest.TestCase):
 
     def test_bulk_rows_write_no_change_log_and_synchronized_rows_do(self):
         self.assertEqual(0, self.fetch("SELECT count(*) FROM honua.feature_changes "
-                                       "WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id IN (72008, 72009)"))
+                                       "WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id BETWEEN 72008 AND 72011"))
         for layer_id, row_count in ((72006, 100), (72007, 2500)):
             self.assertGreaterEqual(
                 self.fetch(f"SELECT count(*) FROM honua.feature_changes WHERE layer_id = {layer_id}"), row_count)
@@ -246,6 +252,22 @@ class SeededDatabaseTests(unittest.TestCase):
             self.assertGreater(len(ids(*conditions)), key["count"])
             self.assertNotEqual(key["matchingIds"], ids(*conditions, selected))
         self.assertGreater(key["count"], len(key["matchingIds"]))
+
+    def test_a_process_that_takes_a_layer_id_for_a_stored_one_reads_another_layer(self):
+        layers = self.answer_key["layers"]
+        for name, other in (("crossed_first", "crossed_second"), ("crossed_second", "crossed_first")):
+            with self.subTest(name):
+                ids = self.fetch(f"SELECT array_agg(objectid ORDER BY objectid) FROM honua.features WHERE layer_id = {layers[name]['id']}")
+                self.assertEqual((layers[other]["count"], layers[other]["idsSha256"]), (len(ids), hash_of(ids)))
+                self.assertNotIn(layers[name]["idsSha256"], (layers[other]["idsSha256"], seed.EMPTY_TEXT_SHA256))
+
+    def test_a_layer_with_another_id_or_service_is_refused(self):
+        for member, value in (("id", 72010), ("service", "sdk_conformance")):
+            with self.subTest(member):
+                broken = copy.deepcopy(self.answer_key)
+                broken["layers"]["crossed_first"][member] = value
+                with self.assertRaisesRegex(seed.SeedError, "differ from the declared layers"):
+                    seed.verify_against_scenarios(broken, SCENARIOS)
 
     def auxiliary_row_counts(self):
         return {table: self.fetch(f"SELECT count(*) FROM honua.{table}") for table in AUXILIARY_TABLES}

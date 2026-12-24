@@ -276,6 +276,13 @@ class LiveEnvironmentTests(unittest.TestCase):
                 buffered_ids(**naming)
             self.assertIn(raised.exception.code, range(400, 500))
 
+    def test_a_process_reads_the_layer_that_a_service_and_an_id_name(self):
+        named, other = (EXPECTED["layers"][name] for name in ("crossed_first", "crossed_second"))
+        for layer, expected in ((named["id"], other), (f"{named['service']}/{named['id']}", named)):
+            with self.subTest(layer):
+                ids = buffered_ids(layerId=layer)
+                self.assertEqual(hashlib.sha256(",".join(map(str, ids)).encode()).hexdigest(), expected["idsSha256"])
+
     def test_only_these_transports_page_with_next_links(self):
         def first_page(path):
             return json.loads(fetch(ENVIRONMENT["proxyUrl"] + path))

@@ -144,8 +144,10 @@ def is_empty(value: Any) -> bool:
 def _layer_problems(answer_key: dict[str, Any], scenarios: dict[str, Any]) -> list[str]:
     problems = []
     declared = {layer["name"]: layer for layer in scenarios["layers"]}
-    created = {layer["name"]: layer["id"] for layer in answer_key["service"]["layers"]}
-    if created != {name: layer["id"] for name, layer in declared.items()}:
+    main_service = answer_key["service"]
+    created = {layer["name"]: (main_service["name"], layer["id"]) for layer in main_service["layers"]}
+    created |= {name: (layer["service"], layer["id"]) for name, layer in answer_key["layers"].items() if "service" in layer}
+    if created != {name: (layer.get("service", scenarios["service"]), layer["id"]) for name, layer in declared.items()}:
         problems.append(f"created layers {created} differ from the declared layers")
     for name, layer in declared.items():
         actual = answer_key["layers"].get(name, {}).get("count")

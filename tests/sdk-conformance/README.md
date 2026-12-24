@@ -6,9 +6,9 @@ Honua API.
 
 | File | Purpose |
 |---|---|
-| `scenarios.v1.json` | The scenarios: reads R01 to R20, UI U01 to U04, writes W01 to W10 |
+| `scenarios.v1.json` | The scenarios: reads R01 to R21, UI U01 to U04, writes W01 to W10 |
 | `scenarios.schema.json` | The shape of that file |
-| `seed.py`, `seed/*.sql` | Creates the service `sdk_conformance` and writes `expected.json` |
+| `seed.py`, `seed/*.sql` | Creates the services `sdk_conformance` and `sdk_conformance_crossed` and writes `expected.json` |
 | `faults/server_edit.sql` | Changes the `replica` layer on the server between a client's pull and push |
 | `assertions.py` | Evaluates one run: the operators and the `anyOf` and `when` rules, as code |
 | `faults/proxy.py`, `faults/exchange.py`, `faults/fault_rules.py`, `faults/content.py` | The fault proxy between a client and the server |
@@ -161,6 +161,12 @@ does, so use a database that holds test data only. Every command refuses a datab
 | `replica` | 72007 | 2,500 | Edits and offline sync, with `globalid` as the stable client id |
 | `points_900` | 72008 | 900 | Few enough rows for one exported file. Categories, times and amounts that rows share |
 | `zones_north_first` | 72009 | 3 | Squares stored in EPSG:3851, whose definition puts northing before easting |
+| `crossed_first` | 72011 | 40 | Stored as 72010, in the service `sdk_conformance_crossed` |
+| `crossed_second` | 72010 | 60 | Stored as 72011, in the service `sdk_conformance_crossed` |
+
+The id is the one a client finds in the service. For the first nine layers the stored layer has the same number. The two layers of
+`sdk_conformance_crossed` have each other's stored id, so a client that sends the id of one as a stored id gets the rows of
+the other. R21 catches that. OData and OGC API Features list the layers of all services together, so this service speaks neither.
 
 All layers except `editable` and `replica` refuse edits. Decimal columns are 64-bit floating point, because layer fields have no decimal
 type; every seeded decimal has at most 11 significant digits and survives that type.

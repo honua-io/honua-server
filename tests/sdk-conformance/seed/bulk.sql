@@ -7,7 +7,7 @@
 
 SET LOCAL honua.snapshot_load = 'on';
 
-DELETE FROM honua.features WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id IN (72008, 72009);
+DELETE FROM honua.features WHERE layer_id BETWEEN 72001 AND 72005 OR layer_id BETWEEN 72008 AND 72011;
 
 INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
 SELECT
@@ -106,5 +106,15 @@ SELECT
     jsonb_build_object('name', 'zone ' || n)
 FROM generate_series(1, 3) AS n
 CROSS JOIN LATERAL (SELECT 2900000 + 1000 * n AS west) AS corner;
+
+-- The two layers share the places and names of their first rows, so only the ids and the counts tell them apart.
+INSERT INTO honua.features (objectid, layer_id, geometry, attributes)
+SELECT
+    layer_id * 10000 + n,
+    layer_id,
+    ST_SetSRID(ST_MakePoint(-157.9 + 0.01 * ((n - 1) % 10), 21.3 + 0.01 * ((n - 1) / 10)), 4326),
+    jsonb_build_object('name', 'crossed ' || n)
+FROM (VALUES (72010, 40), (72011, 60)) AS layer(layer_id, row_count)
+CROSS JOIN LATERAL generate_series(1, row_count) AS n;
 
 SET LOCAL honua.snapshot_load TO DEFAULT;

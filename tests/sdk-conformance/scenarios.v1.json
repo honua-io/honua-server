@@ -1,6 +1,6 @@
 {
   "$schema": "./scenarios.schema.json",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "service": "sdk_conformance",
   "layers": [
     {"id": 72001, "name": "points_50k", "rowCount": 50250},
@@ -11,7 +11,9 @@
     {"id": 72006, "name": "editable", "rowCount": 100},
     {"id": 72007, "name": "replica", "rowCount": 2500},
     {"id": 72008, "name": "points_900", "rowCount": 900},
-    {"id": 72009, "name": "zones_north_first", "rowCount": 3}
+    {"id": 72009, "name": "zones_north_first", "rowCount": 3},
+    {"id": 72011, "name": "crossed_first", "rowCount": 40, "service": "sdk_conformance_crossed"},
+    {"id": 72010, "name": "crossed_second", "rowCount": 60, "service": "sdk_conformance_crossed"}
   ],
   "scenarios": [
     {
@@ -864,6 +866,46 @@
         },
         {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
         {"actual": "acceptedRunCount", "operator": "equals", "expected": {"value": 1}}
+      ]
+    },
+    {
+      "id": "R21",
+      "title": "A process reads the layer that was named",
+      "tier": "pr",
+      "layers": ["crossed_first", "crossed_second"],
+      "appliesTo": {
+        "sdks": ["dotnet", "python", "js", "mobile"],
+        "transports": ["ogc-processes"]
+      },
+      "requires": ["credential"],
+      "steps": [
+        "Open the crossed_first layer of the service layers.crossed_first.service, by its name or by its id in that service, which is layers.crossed_first.id. The stored id of crossed_second is the same number.",
+        "Buffer that layer by 10 metres without dissolving, in the way the geoprocessing package offers for a layer of a service. Collect the object id of every row in the result.",
+        "When the SDK refuses to run the process, report the refusal. Do not look up the stored id outside the SDK."
+      ],
+      "observations": {
+        "refusal": {"type": "string", "description": "How the request ended: typed-error for the SDK's typed error, or none"},
+        "rowCount": {"type": "integer", "description": "Rows in the result, 0 when the request raised"},
+        "idsSha256": {
+          "type": "string",
+          "description": "SHA-256 of the object ids in the result, in the id hash format, which for no rows is the hash of empty text"
+        }
+      },
+      "assertions": [
+        {
+          "anyOf": [
+            [
+              {"actual": "refusal", "operator": "equals", "expected": {"value": "none"}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"key": "layers.crossed_first.count"}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.crossed_first.idsSha256"}}
+            ],
+            [
+              {"actual": "refusal", "operator": "equals", "expected": {"value": "typed-error"}},
+              {"actual": "rowCount", "operator": "equals", "expected": {"value": 0}},
+              {"actual": "idsSha256", "operator": "equals", "expected": {"value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+            ]
+          ]
+        }
       ]
     },
     {

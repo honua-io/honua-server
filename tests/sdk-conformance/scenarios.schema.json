@@ -31,6 +31,11 @@
           "rowCount": {
             "type": "integer",
             "minimum": 1
+          },
+          "service": {
+            "description": "The service of the layer when it is not the one at the top of this document.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [

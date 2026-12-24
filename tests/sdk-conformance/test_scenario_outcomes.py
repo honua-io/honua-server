@@ -24,7 +24,8 @@ ANSWER_KEY = {"layers": {
     "points_50k": {"count": 50250, "idsSha256": "50k", "amountSum": 900, "rank3Count": 7, "enabledCount": 8, "nullConditionCount": 9,
                    "groups": [{}] * 6 + [{"count": 6, "amountSum": 60}]},
     "points_100k": {"count": 100500, "idsSha256": "all", "first1000IdsSha256": "first"},
-    "points_900": {"count": 900}, "points_filtered": {"count": 600}},
+    "points_900": {"count": 900}, "points_filtered": {"count": 600},
+    "crossed_first": {"count": 40, "idsSha256": "first"}, "crossed_second": {"count": 60, "idsSha256": "second"}},
     "queries": {"group3InView": {"idsSha256": "view"},
                 "largeAmounts": {"count": 300, "idsSha256": "large", "matchingIds": [5, 6]}}}
 
@@ -114,6 +115,19 @@ class AlternativeOutcomeTests(unittest.TestCase):
         self.assertTrue(failures(scenario_by_id("R20"), ScenarioRun({"naming": "unknown"}, by_the_language, ANSWER_KEY)))
         guessed = {"controlRowCount": 900, "refusal": "none", "rowCount": 900, "acceptedRunCount": 2}
         self.assertTrue(failures(scenario_by_id("R20"), ScenarioRun({"naming": "none"}, guessed, ANSWER_KEY)))
+
+    def test_a_process_reads_the_named_layer_or_none(self):
+        no_ids = hashlib.sha256(b"").hexdigest()
+        named = {"refusal": "none", "rowCount": 40, "idsSha256": "first"}
+        self.assert_outcomes("R21", OutcomeExpectation({}, named, [
+            ("refusal", "typed-error"), ("refusal", "argument-error"), ("rowCount", 0), ("rowCount", 60), ("idsSha256", "second"),
+            ("idsSha256", no_ids)]))
+        refused = {"refusal": "typed-error", "rowCount": 0, "idsSha256": no_ids}
+        self.assert_outcomes("R21", OutcomeExpectation({}, refused, [
+            ("refusal", "none"), ("refusal", "argument-error"), ("rowCount", 40), ("idsSha256", "first")]))
+        for refusal in ("none", "typed-error"):
+            another_layer = {"refusal": refusal, "rowCount": 60, "idsSha256": "second"}
+            self.assertTrue(failures(scenario_by_id("R21"), ScenarioRun({}, another_layer, ANSWER_KEY)))
 
     def test_a_collection_in_a_user_interface(self):
         collection = as_variant(scenario_by_id("R01"), scenario_by_id("R01")["variants"][0])
