@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Infrastructure.Rendering;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using SkiaSharp;
 
@@ -69,21 +70,34 @@ public class VerifiedCircleTablesTests
     }
 
     [UnitTest]
-    public async Task CircleTableLogging_Start_GivesSharedTablesTheHostLogger()
+    public async Task CircleTableLogging_UntilDisposed_GivesSharedTablesTheHostLogger()
     {
-        var previous = VerifiedCircleTables.Shared.Logger;
         using var factory = LoggerFactory.Create(static _ => { });
         var logger = factory.CreateLogger<VerifiedCircleTables>();
-        try
+        using (var host = new CircleTableLogging(logger))
         {
-            await new CircleTableLogging(logger).StartAsync(CancellationToken.None);
+            await host.StartAsync(CancellationToken.None);
+            await host.StopAsync(CancellationToken.None);
 
             VerifiedCircleTables.Shared.Logger.Should().BeSameAs(logger);
         }
-        finally
+
+        VerifiedCircleTables.Shared.Logger.Should().BeSameAs(NullLogger.Instance);
+    }
+
+    [UnitTest]
+    public async Task CircleTableLogging_DisposedAfterAnotherHostStarts_KeepsTheNewerLogger()
+    {
+        using var factory = LoggerFactory.Create(static _ => { });
+        var newer = factory.CreateLogger<VerifiedCircleTables>();
+        using var newerHost = new CircleTableLogging(newer);
+        using (var olderHost = new CircleTableLogging(new Logger<VerifiedCircleTables>(factory)))
         {
-            VerifiedCircleTables.Shared.Logger = previous;
+            await olderHost.StartAsync(CancellationToken.None);
+            await newerHost.StartAsync(CancellationToken.None);
         }
+
+        VerifiedCircleTables.Shared.Logger.Should().BeSameAs(newer);
     }
 
     private static void AssertLeftToSkia(VerifiedCircleTables tables)
