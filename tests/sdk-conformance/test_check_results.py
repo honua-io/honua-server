@@ -440,6 +440,27 @@ class RepositoryFilesTests(unittest.TestCase):
                 self.assertEqual(len([case for case in cases_for(self.suite, sdk) if case.scenario["id"] in ("R19", "R20")]), runs)
                 self.assertEqual("ogc-processes" in self.suite.sdks[sdk].get("notApplicable", {}), not runs)
 
+    def test_a_reader_that_does_not_load_and_a_filter_that_finds_nothing_fail_apart(self):
+        answer_key = {"layers": {"edge": {"idsSha256": "ids", "bigValuesSha256": "values", "amountsSha256": "amounts",
+                                          "maxInt64RowId": "9", "maxInt64": "99"}}}
+        right = {"idsSha256": "ids", "bigValuesSha256": "values", "amountsSha256": "amounts",
+                 "matchCount": 1, "matchedId": "9", "matchedValue": "99"}
+        no_match = {**{name: value for name, value in right.items() if not name.startswith("matched")}, "matchCount": 0}
+        for sdk in SDKS:
+            exported, *others = [case for case in cases_for(self.suite, sdk) if case.scenario["id"] == "R06"][::-1]
+            self.assertEqual(exported.transport, "geoparquet")
+
+            def wrong(case, observations):
+                problem = problem_with(case, {"status": "passed", "observations": observations}, answer_key)
+                return problem and problem.observations
+
+            with self.subTest(sdk=sdk):
+                self.assertIsNone(wrong(exported, {**right, "readerLoaded": True}))
+                self.assertEqual(wrong(exported, {**right, "readerLoaded": False}), {"readerLoaded"})
+                self.assertEqual(wrong(exported, right), {"readerLoaded"})
+                self.assertEqual(wrong(exported, {**no_match, "readerLoaded": True}), {"matchCount", "matchedId", "matchedValue"})
+                self.assertEqual([wrong(case, right) for case in others], [None] * len(others))
+
     def test_an_offline_download_over_grpc_that_ends_early_fails_even_when_it_reports_success(self):
         answer_key = {"layers": {"replica": {"count": 2500, "idsSha256": "all"}}}
         every_size = next(scenario for scenario in self.scenarios["scenarios"] if scenario["id"] == "R02")["parameters"]["pageSize"]

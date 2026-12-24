@@ -261,7 +261,7 @@
       "steps": [
         "Read every row of the layer.",
         "Select rows whose big_value equals layers.edge.maxInt64.",
-        "For source geoparquet-export, do both on an export of the layer."
+        "For source geoparquet-export, do both on an export of the layer, with the reader loaded the way an application gets it, such as from a production bundle. When it does not load, report that, load it in any way that works and go on."
       ],
       "observations": {
         "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
@@ -278,6 +278,30 @@
         {"actual": "matchCount", "operator": "equals", "expected": {"value": 1}},
         {"actual": "matchedId", "operator": "equals", "expected": {"key": "layers.edge.maxInt64RowId"}},
         {"actual": "matchedValue", "operator": "equals", "expected": {"key": "layers.edge.maxInt64"}}
+      ],
+      "variants": [
+        {
+          "description": "A reader that does not load leaves every other value out, which hides whether the filter works. It is an observation of its own, so each of the two can fail alone.",
+          "when": {"source": "geoparquet-export"},
+          "observations": {
+            "readerLoaded": {"type": "boolean", "description": "True when the reader loaded the way an application gets it"},
+            "idsSha256": {"type": "string", "description": "SHA-256 of the returned ids, in the id hash format"},
+            "bigValuesSha256": {"type": "string", "description": "SHA-256 of the big_value numbers, in the id hash format"},
+            "amountsSha256": {"type": "string", "description": "SHA-256 of the amount numbers in object id order, each as its shortest decimal text, joined with commas"},
+            "matchCount": {"type": "integer", "description": "Rows matched by the equality filter"},
+            "matchedId": {"type": "string", "description": "Object id of the matched row, as decimal text"},
+            "matchedValue": {"type": "string", "description": "big_value of the matched row, as decimal text"}
+          },
+          "assertions": [
+            {"actual": "readerLoaded", "operator": "equals", "expected": {"value": true}},
+            {"actual": "idsSha256", "operator": "equals", "expected": {"key": "layers.edge.idsSha256"}},
+            {"actual": "bigValuesSha256", "operator": "equals", "expected": {"key": "layers.edge.bigValuesSha256"}},
+            {"actual": "amountsSha256", "operator": "equals", "expected": {"key": "layers.edge.amountsSha256"}},
+            {"actual": "matchCount", "operator": "equals", "expected": {"value": 1}},
+            {"actual": "matchedId", "operator": "equals", "expected": {"key": "layers.edge.maxInt64RowId"}},
+            {"actual": "matchedValue", "operator": "equals", "expected": {"key": "layers.edge.maxInt64"}}
+          ]
+        }
       ]
     },
     {
