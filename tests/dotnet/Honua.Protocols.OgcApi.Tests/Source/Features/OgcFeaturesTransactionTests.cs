@@ -263,6 +263,51 @@ public sealed class OgcFeaturesTransactionTests : IClassFixture<OgcFeaturesTrans
         patched.Geometry.Should().NotBeNull();
     }
 
+    [IntegrationTheory]
+    [InlineData("""{"properties":{"name":"b"}}""", "b")]
+    [InlineData("""{"properties":{"name":null}}""", null)]
+    [Operation(Operations.Update)]
+    [Endpoint("PATCH /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task PatchFeature_OneNamedProperty_KeepsEveryDigitOfTheOthers(string patch, string? expectedName)
+    {
+        const string stored = """{"pin":123456789012345678901234,"ratio":0.12345678901234567890,"name":"a"}""";
+        var featureId = await InsertStoredAttributesAsync(stored);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Patch,
+            $"/ogc/features/collections/{TestLayerId}/items/{featureId}")
+        {
+            Content = new StringContent(patch, Encoding.UTF8, "application/merge-patch+json")
+        };
+
+        var response = await _fixture.Client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        (await ReadStoredAttributeAsync(featureId, "pin")).Should().Be("123456789012345678901234");
+        (await ReadStoredAttributeAsync(featureId, "ratio")).Should().Be("0.12345678901234567890");
+        (await ReadStoredAttributeAsync(featureId, "name")).Should().Be(expectedName);
+    }
+
+    private async Task<long> InsertStoredAttributesAsync(string attributes)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO features (layer_id, attributes) VALUES (@layerId, @attributes::jsonb) RETURNING objectid";
+        command.Parameters.AddWithValue("layerId", TestLayerId);
+        command.Parameters.AddWithValue("attributes", attributes);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private async Task<string?> ReadStoredAttributeAsync(long featureId, string name)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT attributes->>@name FROM features WHERE layer_id = @layerId AND objectid = @featureId";
+        command.Parameters.AddWithValue("name", name);
+        command.Parameters.AddWithValue("layerId", TestLayerId);
+        command.Parameters.AddWithValue("featureId", featureId);
+        return await command.ExecuteScalarAsync() as string;
+    }
+
     [IntegrationTest]
     [Operation(Operations.Update)]
     [Endpoint("PATCH /ogc/features/collections/{collectionId}/items/{featureId}")]

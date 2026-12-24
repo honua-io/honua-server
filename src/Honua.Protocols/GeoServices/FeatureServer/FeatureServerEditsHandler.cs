@@ -2200,17 +2200,6 @@ internal sealed partial class FeatureServerEditsHandler(
             }
         }
 
-        var attributes = ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, value) in merged.Attributes)
-        {
-            if (supplied.Contains(name) ||
-                !snapshot.Attributes.TryGetValue(name, out var previous) ||
-                !Equals(previous, value))
-            {
-                attributes[name] = value;
-            }
-        }
-
         var removals = merged.ExplicitAttributeRemovals.IsDefault
             ? ImmutableArray.CreateBuilder<string>()
             : merged.ExplicitAttributeRemovals.ToBuilder();
@@ -2224,9 +2213,8 @@ internal sealed partial class FeatureServerEditsHandler(
             }
         }
 
-        return merged with
+        return PartialUpdatePayload.OnlyChanges(merged, snapshot, supplied) with
         {
-            Attributes = attributes.ToImmutable(),
             ExplicitAttributeRemovals = removals.ToImmutable(),
             PreserveOmittedGeometry = !requestHasGeometry
         };
