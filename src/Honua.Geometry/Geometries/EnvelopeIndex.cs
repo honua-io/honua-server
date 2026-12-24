@@ -77,8 +77,8 @@ public sealed class EnvelopeIndex<T>
     {
         var groups = (items.Length + GroupSize - 1) / GroupSize;
         var stripSize = Math.Max((int)Math.Ceiling(Math.Sqrt(groups)), 1) * GroupSize;
-        Array.Sort(Array.ConvertAll(items, item => envelopeOf(item).MinX + envelopeOf(item).MaxX), items);
-        var bottomUp = Array.ConvertAll(items, item => envelopeOf(item).MinY + envelopeOf(item).MaxY);
+        Array.Sort(SortKeys(items, item => envelopeOf(item).MinX + envelopeOf(item).MaxX), items);
+        var bottomUp = SortKeys(items, item => envelopeOf(item).MinY + envelopeOf(item).MaxY);
         for (var start = 0; start < items.Length; start += stripSize)
         {
             Array.Sort(bottomUp, items, start, Math.Min(stripSize, items.Length - start));
@@ -86,6 +86,10 @@ public sealed class EnvelopeIndex<T>
 
         return items;
     }
+
+    // Items with equal centres keep their order, which often is the order they lie in.
+    private static (double Centre, int Position)[] SortKeys(T[] items, Func<T, double> centreOf)
+        => items.Select((item, position) => (centreOf(item), position)).ToArray();
 
     private static Envelope Union(Envelope[] envelopes)
     {

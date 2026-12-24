@@ -52,6 +52,55 @@ public sealed class RingCoverageTesterTests
         act.Should().Throw<ArgumentException>().WithMessage("*complexity limit*");
     }
 
+    [UnitTest]
+    [Operation(Operations.Simplify)]
+    public void Covers_RingsThatTouchAtManyPoints_IsTrue()
+    {
+        var staircase = Staircase(steps: 10_000);
+
+        new RingCoverageTester(RingCoverageTester.DefaultWorkLimit).Covers(new IndexedShell(staircase), staircase).Should().BeTrue();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Simplify)]
+    public void Covers_RingsThatTouchAtTooManyPoints_IsRefused()
+    {
+        var staircase = Staircase(steps: 25_000);
+
+        var act = () => new RingCoverageTester(RingCoverageTester.DefaultWorkLimit).Covers(new IndexedShell(staircase), staircase);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*complexity limit*");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Simplify)]
+    public void Covers_RingsThatTouchAtManyPointsWithOneHashCode_IsRefused()
+    {
+        var ring = RingWithOneHashCode(vertices: 5_000);
+
+        var act = () => new RingCoverageTester(RingCoverageTester.DefaultWorkLimit).Covers(new IndexedShell(ring), ring);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*complexity limit*");
+    }
+
+    // The hash code of a coordinate is 37 times that of X plus that of Y, up to a constant.
+    private static Polygon RingWithOneHashCode(int vertices)
+    {
+        var points = Enumerable.Range(0, vertices)
+            .Select(i => new Coordinate(DoubleWithHighBits(0x40F00000 + i), DoubleWithHighBits(0x41300000 - (37 * i))))
+            .ToArray();
+        points.Select(point => point.GetHashCode()).Distinct().Should().ContainSingle();
+        return new GeometryFactory().CreatePolygon([.. points, new(0, 0), points[0]]);
+    }
+
+    private static double DoubleWithHighBits(int bits) => BitConverter.Int64BitsToDouble((long)bits << 32);
+
+    private static Polygon Staircase(int steps)
+    {
+        var corners = Enumerable.Range(0, steps).SelectMany(i => new Coordinate[] { new(i, i), new(i, i + 1) });
+        return new GeometryFactory().CreatePolygon([.. corners, new(steps, steps), new(steps, 0), new(0, 0)]);
+    }
+
     private static bool Covers(string shell, string ring)
         => new RingCoverageTester(RingCoverageTester.DefaultWorkLimit).Covers(Prepare(shell), Read(ring));
 

@@ -83,8 +83,10 @@ internal sealed class RingCoverageTester(long workLimit)
 
     private sealed class CrossingDetector(RingCoverageTester tester) : MonotoneChainOverlapAction, IEnvelopeIndexVisitor<MonotoneChain>
     {
+        private const int TouchPointsPerUnit = 64;
+
         private readonly RobustLineIntersector _intersector = new();
-        private readonly Dictionary<Coordinate, int> _touches = [];
+        private readonly Dictionary<int, int> _touchesByHash = [];
 
         public MonotoneChain Current { get; set; } = null!;
 
@@ -116,14 +118,16 @@ internal sealed class RingCoverageTester(long workLimit)
             }
         }
 
-        // The topology comparison orders the segments that meet at a point one by one, so every further
-        // touch at the same point costs more.
+        // The topology comparison goes through the segments that meet at a point, and through the points
+        // that share a hash code, one by one. So each touch costs more than the last with its hash code,
+        // and each new hash code a little more than the last one.
         private void AddTouch(Coordinate point)
         {
             HasTouch = true;
-            var touches = _touches.GetValueOrDefault(point) + 1;
-            tester.Spend(touches);
-            _touches[point.Copy()] = touches;
+            var hash = HashCode.Combine(point.GetHashCode());
+            var touches = _touchesByHash.GetValueOrDefault(hash) + 1;
+            _touchesByHash[hash] = touches;
+            tester.Spend(touches == 1 ? 1 + (_touchesByHash.Count / TouchPointsPerUnit) : touches);
         }
     }
 }

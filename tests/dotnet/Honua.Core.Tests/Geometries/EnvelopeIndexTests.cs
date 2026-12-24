@@ -43,6 +43,18 @@ public sealed class EnvelopeIndexTests
     }
 
     [UnitTest]
+    public void Query_ItemsInOrderWithEqualCentres_ComparesFewGroups()
+    {
+        var items = Enumerable.Range(0, 20_000).Select(i => new Envelope(0, 1_000, i, i + 0.5)).ToArray();
+        var visitor = new Collector(maxGroups: 10);
+
+        new EnvelopeIndex<Envelope>(items, static item => item).Query(items[9_000], visitor);
+
+        visitor.Items.Should().ContainSingle().Which.Should().Be(items[9_000]);
+        visitor.EnterGroup().Should().BeTrue("the query used fewer groups than allowed");
+    }
+
+    [UnitTest]
     public void Query_AfterEachAddedItem_FindsTheItemsThatALinearScanFinds()
     {
         var random = new Random(7);
