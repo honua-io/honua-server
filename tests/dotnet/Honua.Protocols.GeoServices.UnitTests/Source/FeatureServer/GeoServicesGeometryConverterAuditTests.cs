@@ -243,10 +243,10 @@ public sealed class GeoServicesGeometryConverterAuditTests
     [UnitTest]
     public void ConvertPolygon_WithLargeDetailedShellAndManyHoles_KeepsEveryHole()
     {
-        var holes = Enumerable.Range(0, 900).Select(i => WavyRing((i % 30 * 50) - 725, (i / 30 * 50) - 725, 20, vertices: 40).Reverse().ToArray());
+        var holes = Enumerable.Range(0, 900).Select(i => WavyRing(new((i % 30 * 50) - 725, (i / 30 * 50) - 725), 20, vertices: 40).Reverse().ToArray());
 
         var converted = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
-            new GeoServicesGeometry { Rings = [WavyRing(0, 0, 1_500, vertices: 40_000), .. holes] });
+            new GeoServicesGeometry { Rings = [WavyRing(new(0, 0), 1_500, vertices: 40_000), .. holes] });
 
         converted.Should().BeOfType<Polygon>().Which.NumInteriorRings.Should().Be(900);
     }
@@ -255,7 +255,7 @@ public sealed class GeoServicesGeometryConverterAuditTests
     public void ConvertPolygon_WithManyNestedContours_PairsEachHoleWithItsShell()
     {
         var contours = Enumerable.Range(0, 400)
-            .Select(i => WavyRing(0, 0, 1_000 - (2 * i), vertices: 200))
+            .Select(i => WavyRing(new(0, 0), 1_000 - (2 * i), vertices: 200))
             .Select((ring, i) => i % 2 == 0 ? ring : [.. ring.Reverse()]);
 
         var converted = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(new GeoServicesGeometry { Rings = [.. contours] });
@@ -264,11 +264,11 @@ public sealed class GeoServicesGeometryConverterAuditTests
             .Should().HaveCount(200).And.OnlyContain(polygon => polygon.NumInteriorRings == 1);
     }
 
-    private static double[][] WavyRing(double x, double y, double radius, int vertices)
+    private static double[][] WavyRing(Coordinate center, double radius, int vertices)
     {
         var points = Enumerable.Range(0, vertices)
             .Select(i => (Radius: radius * (i % 2 == 0 ? 1 : 0.999), Angle: -2 * Math.PI * i / vertices))
-            .Select(point => new[] { x + (point.Radius * Math.Cos(point.Angle)), y + (point.Radius * Math.Sin(point.Angle)) })
+            .Select(point => new[] { center.X + (point.Radius * Math.Cos(point.Angle)), center.Y + (point.Radius * Math.Sin(point.Angle)) })
             .ToList();
         return [.. points, points[0]];
     }
