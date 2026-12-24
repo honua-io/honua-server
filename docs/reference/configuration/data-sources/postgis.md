@@ -423,7 +423,7 @@ that batch. This reduces competition for CPU. The connection limit and
 acquisition timeout stay the same. Both primary and source-bound connections
 share the queue.
 
-This policy applies to non-streamed first pages, standalone counts and
+This policy applies to buffered and streamed first pages, standalone counts and
 associated counts for simple bounding boxes on a single source layer with
 the default ID order, offset zero and a limit of 1 to 1,000. Additional
 filters and caller-owned transactions are excluded. Next-page probes can

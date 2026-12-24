@@ -48,6 +48,8 @@ public sealed class PublishedLayerScopeContractTests
         typeof(IFeatureCacheManager),
         typeof(IGeoServicesStyleConverter),
         typeof(ILayerStyleCatalog),
+        typeof(IRegisteredLayerStyleLookup),
+        typeof(IRegisteredStylePolicyLookup),
         typeof(ISharedStyleConsumerIndex),
         typeof(IStyleCatalog),
     ];
