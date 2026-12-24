@@ -251,7 +251,7 @@ internal sealed partial class OgcFilterProcessor
                 return FilterProcessingResult.Failure(temporalResult.ErrorMessage!);
             }
 
-            var includeNullGeometry = bboxResult.SpatialFilter == null;
+            var includeNullGeometry = bboxResult.SpatialFilter == null || resource.MayLackGeometry();
 
             return FilterProcessingResult.Success(
                 combinedFilter,
@@ -484,7 +484,7 @@ internal sealed partial class OgcFilterProcessor
 
         if (OgcTemporalFilterParser.TryParse(datetime, resource, out var temporalFilter, out var errorMessage))
         {
-            return TemporalFilterResult.Success(temporalFilter);
+            return TemporalFilterResult.Success(temporalFilter.IncludingUndated());
         }
 
         return TemporalFilterResult.Failure(errorMessage ?? "Invalid datetime parameter.");

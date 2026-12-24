@@ -163,6 +163,9 @@ public readonly record struct TemporalFilter
     public DateTimeOffset? Start { get; init; }
 
     public DateTimeOffset? End { get; init; }
+
+    // Off for every protocol whose time parameter selects dated features only.
+    public bool IncludeUndated { get; init; }
 }
 
 public enum TemporalPropertyType

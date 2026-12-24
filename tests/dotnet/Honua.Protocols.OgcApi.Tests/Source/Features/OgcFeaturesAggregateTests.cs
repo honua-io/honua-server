@@ -66,8 +66,8 @@ public sealed class OgcFeaturesAggregateTests : IClassFixture<WebAppFixture>
 
         Value(filtered, "total").GetInt64().Should().Be(3);
         Value(filtered, "idSum").GetDouble().Should().Be(9);
-        Value(boxed, "total").GetInt64().Should().Be(2);
-        Groups(boxed, "byCategory").Should().Equal(("test", 2L));
+        Value(boxed, "total").GetInt64().Should().Be(3, "the box selects two features by place and the one without geometry");
+        Groups(boxed, "byCategory").Should().Equal(("test", 3L));
     }
 
     [IntegrationTest]

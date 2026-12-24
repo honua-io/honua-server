@@ -1978,7 +1978,7 @@ internal static partial class TilesEndpoints
                 entitlementChecked = true;
             }
 
-            parsedTemporalFilters[layer.StorageLayerId] = temporalFilter;
+            parsedTemporalFilters[layer.StorageLayerId] = temporalFilter.IncludingUndated();
 
             // Record the requested vertical selection for every layer in the request,
             // parallel to the temporal filter. Recorded only — no per-layer elevation

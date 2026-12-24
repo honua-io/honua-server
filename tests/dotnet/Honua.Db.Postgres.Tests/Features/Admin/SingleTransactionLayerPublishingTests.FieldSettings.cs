@@ -33,6 +33,20 @@ public sealed partial class SingleTransactionLayerPublishingTests
         await AssertNameSettingsAsync(layer);
     }
 
+    [IntegrationTheory]
+    [InlineData("SET NOT NULL", false)]
+    [InlineData("DROP NOT NULL", true)]
+    public async Task PublishLayerAsync_GeometryColumn_KeepsWhetherItCanBeEmpty(string constraint, bool nullable)
+    {
+        await fixture.ExecuteAsync($"""ALTER TABLE "{_schema}".parcels ALTER COLUMN geom {constraint}""");
+        var (publisher, graphStore) = CreatePublisher();
+
+        await publisher.PublishLayerAsync(ConnectionString(), ParcelsRequest());
+
+        (await graphStore.GetCurrentAsync()).Graph.Resources.Single().SchemaFields
+            .Should().ContainSingle(field => field.Name == "geom").Which.Nullable.Should().Be(nullable);
+    }
+
     private sealed record ConfiguredParcels(PostgreSqlLayerPublishingService Publisher, PostgresMetadataV2GraphStore GraphStore)
     {
         public required int LayerId { get; init; }
