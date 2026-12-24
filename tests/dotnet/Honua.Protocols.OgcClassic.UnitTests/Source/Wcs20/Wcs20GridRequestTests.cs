@@ -29,6 +29,7 @@ public sealed class Wcs20GridRequestTests
     private const string GeographicTrim =
         "&SUBSET=Long(10,11)&SUBSET=Lat(50,51)&SUBSETTINGCRS=http://www.opengis.net/def/crs/EPSG/0/4326";
 
+    private static readonly XNamespace Gml = "http://www.opengis.net/gml/3.2";
     private static readonly XNamespace Gml10 = "http://www.opengis.net/gml";
     private static readonly XNamespace Wcs10 = "http://www.opengis.net/wcs";
 
@@ -36,6 +37,34 @@ public sealed class Wcs20GridRequestTests
     private readonly FixedTransforms _transforms = new();
     private RasterQuery? _exported;
     private byte[] _exportedData = [1];
+
+    [UnitTheory]
+    [InlineData(3035)]
+    [InlineData(2193)]
+    [InlineData(4269)]
+    [InlineData(6318)]
+    public async Task DescribeCoverage_NorthingFirstCrs_WritesPositionsInTheAxisOrderOfTheCrs(int srid)
+    {
+        var description = await DescribeAsync(srid);
+
+        description.Envelope.Should().Be(("y x", "3000 400", "3200 700"));
+        description.Origin.Should().Be("3195 405");
+        description.OffsetVectors.Should().Equal("0 10", "-10 0");
+        description.GridAxisLabels.Should().Be("x y", "the grid axes stay columns, rows");
+    }
+
+    [UnitTheory]
+    [InlineData(4326)]
+    [InlineData(3857)]
+    [InlineData(32632)]
+    public async Task DescribeCoverage_EastingFirstCrs_WritesEastingFirst(int srid)
+    {
+        var description = await DescribeAsync(srid);
+
+        description.Envelope.Should().Be(("x y", "400 3000", "700 3200"));
+        description.Origin.Should().Be("405 3195");
+        description.OffsetVectors.Should().Equal("10 0", "0 -10");
+    }
 
     [UnitTheory]
     [InlineData("&SCALESIZE=x(15)", 15, 20)]
@@ -134,6 +163,22 @@ public sealed class Wcs20GridRequestTests
         status.Should().Be(StatusCodes.Status200OK, body);
         XDocument.Parse(body).Descendants(Wcs10 + "lonLatEnvelope").Should().ContainSingle()
             .Which.Elements(Gml10 + "pos").Select(pos => pos.Value).Should().Equal("10 50", "12 51");
+    }
+
+    private async Task<((string? Labels, string Lower, string Upper) Envelope, string Origin, string[] OffsetVectors, string GridAxisLabels)>
+        DescribeAsync(int srid)
+    {
+        SetCoverage(srid);
+        var (status, body) = await ExecuteAsync(
+            "?SERVICE=WCS&REQUEST=DescribeCoverage&VERSION=2.0.1&COVERAGEID=coverage_1");
+        status.Should().Be(StatusCodes.Status200OK, body);
+        var document = XDocument.Parse(body);
+        var envelope = document.Descendants(Gml + "Envelope").Single();
+        return (
+            (envelope.Attribute("axisLabels")?.Value, envelope.Element(Gml + "lowerCorner")!.Value, envelope.Element(Gml + "upperCorner")!.Value),
+            document.Descendants(Gml + "pos").Single().Value,
+            [.. document.Descendants(Gml + "offsetVector").Select(vector => vector.Value)],
+            document.Descendants(Gml + "axisLabels").Single().Value);
     }
 
     // 30 columns and 20 rows of 10 units.

@@ -1270,17 +1270,19 @@ internal sealed partial class Wcs20Handler
         }
 
         var coverageId = FormatCoverageId(coverage.PublicationLayerIndex ?? coverage.LayerId);
-        // Coverage coordinates use x/y order, which CRS84 declares (see CreateCrsUri).
+        // Positions follow the axis order of the CRS that srsName declares. The grid axes stay columns, rows.
         var srsName = CreateCrsUri(srid);
+        var northingFirst = IsNorthingFirst(srid);
+        string Position(double x, double y) => northingFirst ? FormatPosition(y, x) : FormatPosition(x, y);
         description = new XElement(Wcs + "CoverageDescription",
             new XAttribute(Gml + "id", coverageId),
             new XElement(Gml + "boundedBy",
                 new XElement(Gml + "Envelope",
                     new XAttribute("srsName", srsName),
                     new XAttribute("srsDimension", "2"),
-                    new XAttribute("axisLabels", "x y"),
-                    new XElement(Gml + "lowerCorner", FormatPosition(extent.XMin, extent.YMin)),
-                    new XElement(Gml + "upperCorner", FormatPosition(extent.XMax, extent.YMax)))),
+                    new XAttribute("axisLabels", northingFirst ? "y x" : "x y"),
+                    new XElement(Gml + "lowerCorner", Position(extent.XMin, extent.YMin)),
+                    new XElement(Gml + "upperCorner", Position(extent.XMax, extent.YMax)))),
             new XElement(Wcs + "CoverageId", coverageId),
             new XElement(Gml + "domainSet",
                 new XElement(Gml + "RectifiedGrid",
@@ -1296,9 +1298,9 @@ internal sealed partial class Wcs20Handler
                         new XElement(Gml + "Point",
                             new XAttribute(Gml + "id", "origin_" + coverageId),
                             new XAttribute("srsName", srsName),
-                            new XElement(Gml + "pos", FormatPosition(origin.X, origin.Y)))),
-                    new XElement(Gml + "offsetVector", new XAttribute("srsName", srsName), FormatPosition(xVector.X, xVector.Y)),
-                    new XElement(Gml + "offsetVector", new XAttribute("srsName", srsName), FormatPosition(yVector.X, yVector.Y)))),
+                            new XElement(Gml + "pos", Position(origin.X, origin.Y)))),
+                    new XElement(Gml + "offsetVector", new XAttribute("srsName", srsName), Position(xVector.X, xVector.Y)),
+                    new XElement(Gml + "offsetVector", new XAttribute("srsName", srsName), Position(yVector.X, yVector.Y)))),
             new XElement(Gmlcov + "rangeType",
                 new XElement(Swe + "DataRecord",
                     Enumerable.Range(1, Math.Max(coverage.Raster.BandCount, 1))
@@ -1309,6 +1311,12 @@ internal sealed partial class Wcs20Handler
 
         return true;
     }
+
+    // EPSG:4326 coverages are published as CRS84, which is longitude first.
+    private static bool IsNorthingFirst(int srid)
+        => srid != 4326
+           && SpatialReferenceHelpers.TryParseCrsDefinition(srid.ToString(CultureInfo.InvariantCulture), out var crs)
+           && crs.AxisOrder == AxisOrder.NorthEast;
 
     private static XElement BuildBandField(RasterInfo raster, int band)
     {
