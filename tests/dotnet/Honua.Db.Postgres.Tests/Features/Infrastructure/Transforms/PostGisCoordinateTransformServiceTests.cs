@@ -331,6 +331,33 @@ public sealed class PostGisCoordinateTransformServiceTests : IAsyncLifetime
         extent.MaxY.Should().BeApproximately(projectedNorth, 1.0);
     }
 
+    [IntegrationTheory]
+    [InlineData(3413, 90)]
+    [InlineData(3031, -90)]
+    public async Task TransformExtentAsync_PolarBoxAroundThePole_ReachesItAndEveryLongitude(int polarSrid, double pole)
+    {
+        var result = await _service!.TransformExtentAsync(-1_000_000, -1_500_000, 2_000_000, 1_000_000, polarSrid, 4326);
+
+        result.Should().NotBeNull();
+        var extent = result!.Value;
+        extent.MinX.Should().Be(-180);
+        extent.MaxX.Should().Be(180);
+        (pole > 0 ? extent.MaxY : extent.MinY).Should().Be(pole);
+        Math.Abs(pole > 0 ? extent.MinY : extent.MaxY).Should().BeInRange(60, 80);
+    }
+
+    [IntegrationTheory]
+    [InlineData(3413, 500_000, -2_500_000, 1_500_000, -1_500_000)]
+    [InlineData(32633, 400_000, 7_000_000, 600_000, 7_200_000)]
+    public async Task TransformExtentAsync_BoxBesideThePole_KeepsItsOwnBounds(int srid, double minX, double minY, double maxX, double maxY)
+    {
+        var result = await _service!.TransformExtentAsync(minX, minY, maxX, maxY, srid, 4326);
+
+        result.Should().NotBeNull();
+        result!.Value.MaxY.Should().BeLessThan(85);
+        (result.Value.MaxX - result.Value.MinX).Should().BeInRange(1, 60);
+    }
+
     [IntegrationTest]
     public async Task TransformExtentAsync_SameSrid_ReturnsIdentity()
     {
