@@ -21,7 +21,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         OgcExposedFieldMapping ExposedFields,
         ImmutableHashSet<string>? ProjectedProperties);
 
-    private sealed class OgcFeatureProjection
+    private readonly record struct OgcFeatureProjection
     {
         public required MetadataV2Object Resource { get; init; }
         public required AxisOrder AxisOrder { get; init; }
@@ -33,9 +33,7 @@ internal sealed partial class OgcFeaturesQueryHandler
     }
 
     private static FeatureQuery WidenOutFieldsForComputed(FeatureQuery query, OgcExposedFieldMapping exposedFields)
-        => exposedFields.ComputedFields.Count > 0 &&
-           query.OutFields is { } outFields &&
-           outFields.Any(exposedFields.IsComputedName)
+        => query.OutFields is { } outFields && exposedFields.IncludesComputedField(outFields)
             ? query with { OutFields = null }
             : query;
 
@@ -218,9 +216,7 @@ internal sealed partial class OgcFeaturesQueryHandler
     private sealed class SingleItemOgcFeatureInput
     {
         public required Feature ResponseFeature { get; init; }
-        public required HttpRequest Request { get; init; }
-        public required string CollectionId { get; init; }
-        public required string OutputFormat { get; init; }
+        public OgcFeatureLinkTemplate? LinkTemplate { get; init; }
         public required MetadataV2Object Resource { get; init; }
         public required AxisOrder AxisOrder { get; init; }
         public required OgcExposedFieldMapping ExposedFields { get; init; }
@@ -239,10 +235,8 @@ internal sealed partial class OgcFeaturesQueryHandler
 
     private GeoJsonFeature BuildSingleItemOgcFeature(SingleItemOgcFeatureInput input)
     {
-        var responseFeatureId = OgcFeatureIdentifierResolver.FormatPublicId(input.ResponseFeature, input.Resource);
-        ImmutableArray<Link>? featureLinks = _ogcFeaturesOptions.IncludeFeatureLinks
-            ? OgcFeaturesUtilities.BuildFeatureLinks(input.Request, input.CollectionId, responseFeatureId, input.OutputFormat)
-            : null;
+        var featureLinks = input.LinkTemplate?.Build(
+            OgcFeatureIdentifierResolver.FormatPublicId(input.ResponseFeature, input.Resource));
         return ToOgcFeature(input.ResponseFeature, new OgcFeatureProjection
         {
             Resource = input.Resource,
@@ -291,7 +285,7 @@ internal sealed partial class OgcFeaturesQueryHandler
 
         var fieldNames = ResolveExposedCsvFieldNames(format.CallerResource, null, format.ExposedFields);
         var csv = OgcResponseFormatter.BuildCsvResponse(
-            [format.Feature], fieldNames, format.Resource.FindPrimaryIdField()?.Name);
+            [format.Feature], fieldNames, format.ExposedFields.ExposedIdentifierName(format.Resource));
         return Results.Text(csv, MediaTypes.Csv);
     }
 
@@ -313,12 +307,9 @@ internal sealed partial class OgcFeaturesQueryHandler
                 continue;
             }
 
-            var exposedName = exposedFields.ExposedNameOf(field);
-            if (projectedProperties is null ||
-                projectedProperties.Contains(field.Name) ||
-                projectedProperties.Contains(exposedName))
+            if (projectedProperties is null || projectedProperties.Contains(field.Name))
             {
-                names.Add(exposedName);
+                names.Add(exposedFields.ExposedNameOf(field));
             }
         }
 

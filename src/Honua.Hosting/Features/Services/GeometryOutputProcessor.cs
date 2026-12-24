@@ -3,6 +3,7 @@
 
 using Honua.Core.Configuration;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Implementation;
 using NetTopologySuite.Simplify;
 
 namespace Honua.Infrastructure.Services;
@@ -11,15 +12,32 @@ namespace Honua.Infrastructure.Services;
 internal static class GeometryOutputProcessor
 {
     private const double EarthRadiusMeters = 6_378_137d;
+    private static readonly CoordinatePrecisionFilter[] PrecisionFilters =
+        Enumerable.Range(0, 16).Select(static digits => new CoordinatePrecisionFilter(digits)).ToArray();
+    private static readonly PlanarPrecisionFilter[] PlanarPrecisionFilters =
+        Enumerable.Range(0, 16).Select(static digits => new PlanarPrecisionFilter(digits)).ToArray();
+
+    internal static int GetPrecision(GeometryLimits limits)
+        => Math.Min(limits.MaxCoordinatePrecision, PrecisionFilters.Length - 1);
+
+    internal static double RoundOrdinate(double value, int precision)
+        => precision < 0 ? value : Math.Round(value, precision, MidpointRounding.AwayFromZero);
 
     public static Geometry? ApplyLimits(Geometry? geometry, GeometryLimits limits)
-        => ApplyLimits(geometry, limits, static shared => (Geometry)shared.Copy());
+        => ApplyLimits(geometry, limits, (static shared => (Geometry)shared.Copy(), PrecisionFilters));
 
     // For a geometry the caller decoded itself and shares with no one: coordinates are rounded in place.
     public static Geometry? ApplyLimitsInPlace(Geometry? owned, GeometryLimits limits)
-        => ApplyLimits(owned, limits, static geometry => geometry);
+        => ApplyLimits(owned, limits, (static geometry => geometry, PrecisionFilters));
 
-    private static Geometry? ApplyLimits(Geometry? geometry, GeometryLimits limits, Func<Geometry, Geometry> writable)
+    // GeoServices REST: geometryPrecision "applies to x- and y-values only (not m- or z-values)".
+    public static Geometry? ApplyGeoServicesLimitsInPlace(Geometry? owned, GeometryLimits limits)
+        => ApplyLimits(owned, limits, (static geometry => geometry, PlanarPrecisionFilters));
+
+    private static Geometry? ApplyLimits(
+        Geometry? geometry,
+        GeometryLimits limits,
+        (Func<Geometry, Geometry> Writable, PlanarPrecisionFilter[] Filters) rounding)
     {
         if (geometry == null || geometry.IsEmpty)
         {
@@ -40,11 +58,11 @@ internal static class GeometryOutputProcessor
             }
         }
 
-        if (limits.MaxCoordinatePrecision >= 0)
+        var precision = GetPrecision(limits);
+        if (precision >= 0)
         {
-            processed = writable(processed);
-            processed.Apply(new CoordinatePrecisionFilter(limits.MaxCoordinatePrecision));
-            processed.GeometryChanged();
+            processed = rounding.Writable(processed);
+            processed.Apply(rounding.Filters[precision]);
         }
 
         return processed;
@@ -155,17 +173,46 @@ internal static class GeometryOutputProcessor
         return meters / effectiveMetersPerDegree;
     }
 
-    private sealed class CoordinatePrecisionFilter(int decimalPlaces) : ICoordinateSequenceFilter
+    private class PlanarPrecisionFilter(int decimalPlaces) : IEntireCoordinateSequenceFilter
     {
-        private readonly int _decimalPlaces = Math.Clamp(decimalPlaces, 0, 15);
-
         public bool Done => false;
         public bool GeometryChanged => true;
 
-        public void Filter(CoordinateSequence sequence, int index)
+        public void Filter(CoordinateSequence sequence)
+        {
+            // Only the default array sequence exposes its live coordinates here.
+            if (sequence.Dimension == 2 && sequence.GetType() == typeof(CoordinateArraySequence))
+            {
+                foreach (var point in sequence.ToCoordinateArray())
+                {
+                    point.X = Round(point.X);
+                    point.Y = Round(point.Y);
+                }
+
+                return;
+            }
+
+            for (var i = 0; i < sequence.Count; i++)
+            {
+                RoundCoordinate(sequence, i);
+            }
+        }
+
+        protected virtual void RoundCoordinate(CoordinateSequence sequence, int index)
         {
             sequence.SetOrdinate(index, Ordinate.X, Round(sequence.GetOrdinate(index, Ordinate.X)));
             sequence.SetOrdinate(index, Ordinate.Y, Round(sequence.GetOrdinate(index, Ordinate.Y)));
+        }
+
+        protected double Round(double value)
+            => RoundOrdinate(value, decimalPlaces);
+    }
+
+    private sealed class CoordinatePrecisionFilter(int decimalPlaces) : PlanarPrecisionFilter(decimalPlaces)
+    {
+        protected override void RoundCoordinate(CoordinateSequence sequence, int index)
+        {
+            base.RoundCoordinate(sequence, index);
 
             var z = sequence.GetOrdinate(index, Ordinate.Z);
             if (!double.IsNaN(z))
@@ -179,9 +226,6 @@ internal static class GeometryOutputProcessor
                 sequence.SetOrdinate(index, Ordinate.M, Round(m));
             }
         }
-
-        private double Round(double value)
-            => Math.Round(value, _decimalPlaces, MidpointRounding.AwayFromZero);
     }
 
     private sealed class CoordinateDimensionFilter(bool includeZ, bool includeM) : ICoordinateSequenceFilter

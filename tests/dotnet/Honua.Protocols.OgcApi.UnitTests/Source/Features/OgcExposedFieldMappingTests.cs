@@ -13,6 +13,19 @@ namespace Honua.Protocols.OgcApi.UnitTests.Source.Features;
 public sealed class OgcExposedFieldMappingTests
 {
     [UnitTest]
+    public void ExposedNameOf_AliasMatchesAnotherPhysicalField_MapsInTheCorrectDirection()
+    {
+        var resource = CreateResource(
+            new MetadataV2Field { Name = "raw", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String });
+        var mapping = OgcExposedFieldMapping.For(resource,
+            new Dictionary<string, string> { ["raw"] = "label", ["label"] = "display" });
+
+        mapping.ResolvePhysicalName("label").Should().Be("raw");
+        mapping.ExposedNameOf("label").Should().Be("display");
+    }
+
+    [UnitTest]
     public void For_PublicationAliasOverridesFieldAliasAndFallsBackToPhysicalName()
     {
         var resource = CreateResource(
@@ -107,6 +120,19 @@ public sealed class OgcExposedFieldMappingTests
     }
 
     [UnitTest]
+    public void IncludesComputedField_UsesPhysicalNamesEvenWhenAnAliasCollides()
+    {
+        var resource = CreateResource(
+            new MetadataV2Field { Name = "raw", Type = MetadataV2FieldType.Double },
+            new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Double, Expression = "$feature.raw * 2" });
+        var mapping = OgcExposedFieldMapping.For(resource,
+            new Dictionary<string, string> { ["raw"] = "total", ["total"] = "amount" });
+
+        mapping.IncludesComputedField(["total"]).Should().BeTrue();
+        mapping.IncludesComputedField(["raw"]).Should().BeFalse();
+    }
+
+    [UnitTest]
     public void ProjectProperties_AllowedSubsetWithComputedField_ComputesFromUnprojectedOperands()
     {
         var resource = CreateResource(
@@ -146,10 +172,23 @@ public sealed class OgcExposedFieldMappingTests
             new MetadataV2Field { Name = "secret_num", Type = MetadataV2FieldType.Double, Hidden = true },
             leaked);
         var mapping = OgcExposedFieldMapping.For(resource);
-        var rawAttributes = new Dictionary<string, object?> { ["secret_num"] = 42.0 };
+        var rawAttributes = new Dictionary<string, object?> { ["secret_num"] = 42.0, ["leaked"] = 84.0 };
 
         mapping.EvaluateComputed(leaked, rawAttributes).Should().BeNull();
-        mapping.ProjectProperties(rawAttributes).Should().NotContainKey("leaked");
+        mapping.ProjectProperties(rawAttributes).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    public void ProjectProperties_ComputedOperand_IgnoresStoredValueEvenWhenOperandIsNotRequested()
+    {
+        var total = new MetadataV2Field { Name = "total", Type = MetadataV2FieldType.Double, Expression = "$feature.qty * 2" };
+        var copy = new MetadataV2Field { Name = "copy", Type = MetadataV2FieldType.Double, Expression = "$feature.total" };
+        var mapping = OgcExposedFieldMapping.For(CreateResource(
+            new MetadataV2Field { Name = "qty", Type = MetadataV2FieldType.Integer }, total, copy));
+        var row = new Dictionary<string, object?> { ["qty"] = 4L, ["TOTAL"] = -1L };
+
+        mapping.EvaluateComputed(copy, row).Should().BeNull();
+        mapping.ProjectProperties(row, new HashSet<string> { "copy" })["copy"].Should().BeNull();
     }
 
     [UnitTest]

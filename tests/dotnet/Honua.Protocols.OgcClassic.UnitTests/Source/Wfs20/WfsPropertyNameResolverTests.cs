@@ -38,6 +38,51 @@ public sealed class WfsPropertyNameResolverTests
     }
 
     [Fact]
+    public void Resolve_UnaliasedProperty_AllocationsStayBoundedOnWidePublicSchemas()
+    {
+        var resource = _resource with
+        {
+            SchemaFields = [.. _resource.SchemaFields, .. Enumerable.Range(0, 128)
+                .Select(i => new MetadataV2Field { Name = $"field_{i}", Type = MetadataV2FieldType.String })]
+        };
+        var narrow = new WfsPropertyNameRequest(_resource, "objectid");
+        var wide = new WfsPropertyNameRequest(resource, "objectid");
+        WfsPropertyNameResolver.Resolve(wide).Should().Be("objectid");
+        MeasureAllocations(narrow);
+        MeasureAllocations(wide);
+
+        var baseline = MeasureAllocations(narrow);
+        MeasureAllocations(wide).Should().BeLessThan(baseline + 4096,
+            "resolving the first public field should not copy or index the entire schema");
+    }
+
+    private static long MeasureAllocations(WfsPropertyNameRequest request)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 16; i++)
+        {
+            WfsPropertyNameResolver.Resolve(request);
+        }
+
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    [Fact]
+    public void Resolve_HiddenPropertyWithoutPublicationAliases_RequiresExplicitOptIn()
+    {
+        var resource = _resource with
+        {
+            SchemaFields = [.. _resource.SchemaFields,
+                new MetadataV2Field { Name = "private:id", Type = MetadataV2FieldType.Integer, Hidden = true }]
+        };
+        var request = new WfsPropertyNameRequest(resource, "honua:private_x003A_id");
+
+        WfsPropertyNameResolver.Resolve(request).Should().BeNull();
+        WfsPropertyNameResolver.Resolve(request with { FieldAliases = new Dictionary<string, string>() }).Should().BeNull();
+        WfsPropertyNameResolver.Resolve(request with { IncludeHiddenFields = true }).Should().Be("private:id");
+    }
+
+    [Fact]
     public void Resolve_UnknownEncodedField_ReturnsNull()
     {
         var resolved = WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(_resource, "missing_x003A_field") { AllowGeometryAlias = true });

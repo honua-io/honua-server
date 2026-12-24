@@ -318,13 +318,7 @@ internal static partial class MapServerEndpoints
     private static async Task<IResult?> TryValidateMapServerServiceAsync(string serviceId, HttpContext context)
     {
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
-        var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        var serviceResult = await ServiceResourceValidationHelpers.ValidateServiceV2Async(
-            resourceValidator,
-            serviceId,
-            ServiceProtocols.MapServer,
-            context,
-            cancellationToken: cancellationToken);
+        var serviceResult = await ValidateMapServerServiceAsync(context, serviceId, cancellationToken).ConfigureAwait(false);
         return serviceResult.IsValid ? null : serviceResult.ErrorResult;
     }
 }

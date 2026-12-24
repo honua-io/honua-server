@@ -11,10 +11,19 @@ internal readonly record struct MemoryPressureSnapshot(
 {
     internal bool HasMemoryLimit => TotalAvailableMemoryBytes > 0;
 
+    private double SharedLoadRatio { get; init; }
+
     internal double LoadRatio =>
         TotalAvailableMemoryBytes > 0
-            ? Math.Clamp((double)MemoryLoadBytes / TotalAvailableMemoryBytes, 0d, 1d)
+            ? Math.Max(SharedLoadRatio, Math.Clamp((double)MemoryLoadBytes / TotalAvailableMemoryBytes, 0d, 1d))
             : 0d;
+
+    internal MemoryPressureSnapshot Combine(MemoryPressureSnapshot other)
+    {
+        // Size the gate by the tightest limit. A larger shared group can run out of memory first.
+        var tightest = TotalAvailableMemoryBytes <= other.TotalAvailableMemoryBytes ? this : other;
+        return tightest with { SharedLoadRatio = Math.Max(LoadRatio, other.LoadRatio) };
+    }
 }
 
 internal interface IMemoryPressureProbe
@@ -28,6 +37,7 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
     private static readonly TimeSpan DefaultSampleInterval = TimeSpan.FromMilliseconds(25);
 
     private readonly string _cgroupRoot;
+    private readonly string[] _unifiedGroups;
     private readonly TimeSpan _sampleInterval;
     private readonly TimeProvider _timeProvider;
     private readonly object _cacheLock = new();
@@ -35,8 +45,14 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
     private MemoryPressureSnapshot _cachedSnapshot;
 
     public GcMemoryPressureProbe()
-        : this("/sys/fs/cgroup", DefaultSampleInterval, TimeProvider.System)
+        : this(("/sys/fs/cgroup", "/proc/self/cgroup"), DefaultSampleInterval)
     {
+    }
+
+    internal GcMemoryPressureProbe((string Root, string MembershipFile) paths, TimeSpan sampleInterval)
+        : this(paths.Root, sampleInterval)
+    {
+        _unifiedGroups = ResolveUnifiedGroups(paths.Root, paths.MembershipFile);
     }
 
     internal GcMemoryPressureProbe(
@@ -45,6 +61,7 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
         TimeProvider? timeProvider = null)
     {
         _cgroupRoot = cgroupRoot ?? throw new ArgumentNullException(nameof(cgroupRoot));
+        _unifiedGroups = [cgroupRoot];
         _sampleInterval = sampleInterval < TimeSpan.Zero ? TimeSpan.Zero : sampleInterval;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
@@ -71,9 +88,83 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
     }
 
     private MemoryPressureSnapshot SampleLive()
-        => ReadCgroupV2(_cgroupRoot)
+        => ReadUnifiedHierarchy()
             ?? ReadCgroupV1(_cgroupRoot)
             ?? SampleProcessFallback();
+
+    private static string[] ResolveUnifiedGroups(string root, string membershipFile)
+    {
+        if (!File.Exists(membershipFile))
+        {
+            return [root];
+        }
+
+        // A container can expose its own group as the mount root. A systemd scope
+        // normally sees a nested path under the same mount.
+        string? path = null;
+        try
+        {
+            foreach (var line in File.ReadLines(membershipFile))
+            {
+                if (!line.StartsWith("0::", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (path is not null)
+                {
+                    return [root];
+                }
+
+                path = line[3..];
+            }
+        }
+        catch (IOException)
+        {
+            return [root];
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return [root];
+        }
+
+        return GetGroupPaths(root, path);
+    }
+
+    private static string[] GetGroupPaths(string root, string? path)
+    {
+        if (path is null or "/" || !path.StartsWith('/') || path.EndsWith(" (deleted)", StringComparison.Ordinal))
+        {
+            return [root];
+        }
+
+        var groups = new List<string> { root };
+        foreach (var name in path[1..].Split('/'))
+        {
+            if (name is "" or "." or ".." || name.Contains(Path.DirectorySeparatorChar) || Path.IsPathRooted(name))
+            {
+                return [root];
+            }
+
+            groups.Add(Path.Join(groups[^1], name));
+        }
+
+        return Directory.Exists(groups[^1]) ? groups.ToArray() : [root];
+    }
+
+    private MemoryPressureSnapshot? ReadUnifiedHierarchy()
+    {
+        MemoryPressureSnapshot? sample = null;
+        foreach (var group in _unifiedGroups)
+        {
+            if (ReadCgroupV2(group) is { } level)
+            {
+                sample = sample?.Combine(level) ?? level;
+            }
+        }
+
+        return sample;
+    }
 
     private static MemoryPressureSnapshot SampleProcessFallback()
     {
@@ -86,10 +177,16 @@ internal sealed class GcMemoryPressureProbe : IMemoryPressureProbe
     private static MemoryPressureSnapshot? ReadCgroupV2(string root)
     {
         var limitBytes = ReadLimitFile(Path.Join(root, "memory.max"));
-        var currentBytes = ReadBytesFile(Path.Join(root, "memory.current"));
-        if (limitBytes is null || currentBytes is null)
+        if (limitBytes is null)
         {
             return null;
+        }
+
+        var currentBytes = ReadBytesFile(Path.Join(root, "memory.current"));
+        if (currentBytes is null)
+        {
+            // An unreadable usage counter must not discard a known limit during startup.
+            return new MemoryPressureSnapshot(SampleProcessFallback().MemoryLoadBytes, limitBytes.Value);
         }
 
         var inactiveFile = ReadStatValue(Path.Join(root, "memory.stat"), "inactive_file");

@@ -42,6 +42,7 @@ internal sealed partial class Wfs20Handler
         public required WfsBuiltQuery BuiltQuery { get; init; }
         public required long LayerMatched { get; init; }
         public required IFeatureReader Reader { get; init; }
+        public ImmutableArray<Feature> FirstPage { get; init; }
         public string? SrsName { get; init; }
         public string? PropertyName { get; init; }
     }
@@ -98,7 +99,8 @@ internal sealed partial class Wfs20Handler
             candidate.SrsName,
             candidate.Reader)
         {
-            IncludeGeometry = ShouldProjectGeometry(candidate.FeatureType.Resource, candidate.PropertyName),
+            IncludeGeometry = ShouldProjectGeometry(candidate.FeatureType, candidate.PropertyName),
+            FirstPage = candidate.FirstPage,
             RequestedOutFields = candidate.BuiltQuery.RequestedOutFields
         });
         budget.RemainingCount -= layerLimit;
@@ -116,14 +118,6 @@ internal sealed partial class Wfs20Handler
         public required string? SrsName { get; init; }
     }
 
-    private sealed class FesParseInput
-    {
-        public required MetadataV2Object Resource { get; init; }
-        public required FesFilterInput Filter { get; init; }
-        public required int DefaultSrid { get; init; }
-        public required System.Xml.Linq.XElement FilterElement { get; init; }
-    }
-
     private async ValueTask<WfsBuiltQuery> BuildFeatureQueryWithProjectionAsync(
         WfsFeatureQueryRequest request,
         CancellationToken cancellationToken)
@@ -133,7 +127,7 @@ internal sealed partial class Wfs20Handler
         var fieldAliases = descriptor.Publication.FieldAliases;
         var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
         var projectedFields = ResolveProjectedFields(resource, request.PropertyName, fieldAliases);
-        var sqlOutFields = projectedFields is { } requested && requested.Any(exposed.IsComputedName)
+        var sqlOutFields = projectedFields is { } requested && exposed.IncludesComputedField(requested)
             ? null
             : projectedFields;
         var (normalizedFilter, normalizedResourceId) = NormalizeFilterInputs(request.Filter, request.ResourceId);
@@ -205,7 +199,8 @@ internal sealed partial class Wfs20Handler
         var cqlFilter = WfsCqlFilterHelper.Current;
         if (!string.IsNullOrWhiteSpace(cqlFilter))
         {
-            return WfsCqlFilterHelper.Translate((_filterExpressionService, _logger), request.Descriptor.Resource, (cqlFilter, normalizedFilter));
+            var fields = new OgcClassicFilterFields(request.Descriptor.Resource, request.Descriptor.Publication.FieldAliases);
+            return WfsCqlFilterHelper.Translate((_filterExpressionService, _logger), fields, (cqlFilter, normalizedFilter));
         }
 
         return await TranslateFesFilterAsync(
@@ -228,39 +223,25 @@ internal sealed partial class Wfs20Handler
             return null;
         }
 
-        var visibleResource = resource with
-        {
-            SchemaFields = resource.SchemaFields.Where(field => !field.Hidden).ToArray()
-        };
+        var fields = new OgcClassicFilterFields(resource, filter.FieldAliases);
+        var visibleResource = fields.Resource;
         var defaultSrid = visibleResource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         var parsedFilter = Fes20Parser.ParseFilterDocument(filter.Xml);
         var filterElement = IsWfs10(filter.WfsVersion)
             ? parsedFilter
             : await ToggleOfficialAxisOrderAsync(parsedFilter, defaultSrid, cancellationToken).ConfigureAwait(false);
-        var expression = ParseAndNormalizeFesExpression(new FesParseInput
-        {
-            Resource = visibleResource,
-            Filter = filter,
-            DefaultSrid = defaultSrid,
-            FilterElement = filterElement
-        });
+        var expression = ParseAndNormalizeFesExpression(filterElement, defaultSrid, fields);
         var translation = _filterExpressionService.Translate(expression, visibleResource);
         return translation.IsSuccess
             ? translation.SqlFilter
             : throw new ArgumentException(translation.ErrorMessage ?? "Invalid filter expression.");
     }
 
-    private static FilterExpression ParseAndNormalizeFesExpression(FesParseInput input)
+    private static FilterExpression ParseAndNormalizeFesExpression(
+        System.Xml.Linq.XElement filterElement, int defaultSrid, OgcClassicFilterFields fields)
     {
-        var expression = Fes20Parser.ParseFilter(input.FilterElement, input.DefaultSrid);
-        expression = FilterExpressionHelpers.NormalizeFilterPropertyReferences(
-            expression,
-            input.Resource,
-            propertyName => WfsPropertyNameResolver.Resolve(new WfsPropertyNameRequest(input.Resource, propertyName)
-            {
-                AllowGeometryAlias = true,
-                FieldAliases = input.Filter.FieldAliases
-            }));
+        var expression = Fes20Parser.ParseFilter(filterElement, defaultSrid);
+        expression = WfsPropertyNameResolver.ResolveFilterProperties(expression, fields, OgcClassicFilterSyntax.Fes);
 
         return FilterExpressionHelpers.IsBooleanFilterExpression(expression)
             ? expression

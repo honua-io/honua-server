@@ -295,6 +295,7 @@ internal static class InfrastructureCompositionRoot
         services.TryAddSingleton<Honua.Infrastructure.Rendering.IMemoryPressureProbe, Honua.Infrastructure.Rendering.GcMemoryPressureProbe>();
         services.TryAddSingleton<Honua.Infrastructure.Rendering.HeavyWorkAdmissionTelemetry>();
         services.TryAddSingleton<Honua.Infrastructure.Rendering.HeavyWorkAdmissionGate>();
+        services.AddHostedService<Honua.Infrastructure.Rendering.CircleTableLogging>();
     }
 
     public static void ConfigureTileOptions(IServiceCollection services, IConfiguration configuration)

@@ -329,6 +329,27 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
     }
 
     [IntegrationTheory]
+    [InlineData("-1,-1,1,1&bboxSR=4326", 3857, 111319.4908)]
+    [InlineData("-111319,-111319,111319,111319&imageSR=4326", 4326, 0.999996)]
+    [InlineData("-1,-1,1,1&bboxSR=%7B%22wkid%22%3A4326%7D&imageSR=%7B%22wkid%22%3A4326%7D", 4326, 1.0)]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapServer_Export_SpatialReferences_DefaultIndependently(
+        string boundsAndReferences, int expectedWkid, double expectedXmax)
+    {
+        using var response = await Fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?bbox={boundsAndReferences}&size=64,64&f=json");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        var export = JsonSerializer.Deserialize(content, MapServerJsonContext.Default.ExportImageResponse);
+        export.Should().NotBeNull();
+        export!.Extent.Should().NotBeNull();
+        export.Extent!.SpatialReference.Wkid.Should().Be(expectedWkid);
+        export.Extent.Xmax.Should().BeApproximately(expectedXmax, expectedWkid == 3857 ? 0.1 : 0.00001);
+    }
+
+    [IntegrationTheory]
     [InlineData("-13600000,4500000,-13500000,4400000", 3857)]
     [InlineData("10,50,20,40", 4326)]
     [Operation(Operations.Export)]
@@ -383,24 +404,47 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [IntegrationTheory]
+    [InlineData("default", "")]
+    [InlineData("dynamic", "")]
+    [InlineData("default", "jpg")]
+    [InlineData("dynamic", "jpeg")]
+    [InlineData("default", "png8")]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
-    public async Task MapServer_Export_WithAllLayersHidden_ReturnsBlankImage(bool useDynamicLayer)
+    public async Task MapServer_Export_WithAllLayersHidden_ReturnsBlankImage(string layerMode, string format)
     {
-        var dynamicLayers = useDynamicLayer
+        var formatOptions = format.Length == 0 ? string.Empty : $"&format={format}&transparent={format == "png8"}";
+        var dynamicLayers = layerMode == "dynamic"
             ? $"&dynamicLayers={Uri.EscapeDataString(BuildSimpleRendererDynamicLayersJson(dynamicLayerId: 7))}"
             : string.Empty;
-        var response = await Fixture.Client.GetAsync(
+        using var response = await Fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export" +
-            "?bbox=-180,-90,180,90&size=64,64&f=image&layers=show:-1" + dynamicLayers);
+            "?bbox=-180,-90,180,90&size=64,48&f=image&layers=show:-1" + dynamicLayers + formatOptions);
 
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(content));
+        using var bitmap = SkiaSharp.SKBitmap.Decode(content);
+        bitmap.Should().NotBeNull();
+        bitmap.Width.Should().Be(64);
+        bitmap.Height.Should().Be(48);
+        if (format is "jpg" or "jpeg")
+        {
+            response.Content.Headers.ContentType?.MediaType.Should().Be("image/jpeg");
+            content.Should().StartWith(new byte[] { 0xff, 0xd8, 0xff });
+            bitmap.GetPixel(0, 0).Should().Be(SkiaSharp.SKColors.White);
+            return;
+        }
+
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        content.Should().NotBeEmpty();
+        if (format == "png8")
+        {
+            content[25].Should().Be(3, "PNG8 uses indexed color in IHDR");
+            bitmap.GetPixel(0, 0).Alpha.Should().Be(0);
+            return;
+        }
+
+        bitmap.GetPixel(0, 0).Should().Be(SkiaSharp.SKColors.White);
     }
 
     [IntegrationTest]
@@ -424,6 +468,10 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         href!.Scheme.Should().BeOneOf(Uri.UriSchemeHttp, Uri.UriSchemeHttps);
         using var image = await Fixture.Client.GetAsync(href);
         image.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var bitmap = SkiaSharp.SKBitmap.Decode(await image.Content.ReadAsByteArrayAsync());
+        bitmap.Should().NotBeNull("the stored image must survive disposal of the render surface");
+        bitmap!.Width.Should().Be(export.Width);
+        bitmap.Height.Should().Be(export.Height);
     }
 
     [IntegrationTest]

@@ -1,15 +1,19 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
+using Honua.Db.Postgres.Features.Authorization;
+using Honua.Db.Postgres.Features.Security;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Styling;
 
-internal sealed class PostgresLayerStyleCatalog : ILayerStyleCatalog
+internal sealed class PostgresLayerStyleCatalog : ILayerStyleCatalog, IRegisteredLayerStyleLookup, IRegisteredStylePolicyLookup
 {
     private const string SelectColumns = """
         layer_id,
@@ -25,19 +29,19 @@ internal sealed class PostgresLayerStyleCatalog : ILayerStyleCatalog
     private readonly string _layersTable;
     private readonly string _stylesTable;
     private readonly string _refsTable;
+    private readonly string _rlsTable;
 
     public PostgresLayerStyleCatalog(IAdoNetDatabaseConnectionProvider connectionProvider, string? schemaName = null)
     {
         _connectionProvider = connectionProvider ?? throw new ArgumentNullException(nameof(connectionProvider));
 
+        _rlsTable = Infrastructure.SchemaSearchPath.QualifyTable("rbac_rls_policies", schemaName);
         _layersTable = Infrastructure.SchemaSearchPath.QualifyTable("layers", schemaName);
         _stylesTable = Infrastructure.SchemaSearchPath.QualifyTable("styles", schemaName);
         _refsTable = Infrastructure.SchemaSearchPath.QualifyTable("layer_style_refs", schemaName);
     }
 
-    public async Task<LayerStyleDefinition?> GetLayerStyleAsync(int layerId, CancellationToken cancellationToken = default)
-    {
-        string sql = $"""
+    private string LayerStyleSql() => $"""
             SELECT layers.layer_id,
                 CASE WHEN primary_style.style_id IS NULL THEN layers.maplibre_style ELSE primary_style.maplibre_style END,
                 CASE WHEN primary_style.style_id IS NULL THEN layers.geoservices_drawing_info ELSE primary_style.drawing_info END,
@@ -60,11 +64,78 @@ internal sealed class PostgresLayerStyleCatalog : ILayerStyleCatalog
             WHERE layers.layer_id = @layerId
             """;
 
+    public async Task<LayerStyleDefinition?> GetLayerStyleAsync(int layerId, CancellationToken cancellationToken = default)
+    {
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(LayerStyleSql(), connection);
         _ = command.Parameters.AddWithValue("@layerId", layerId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadLayerStyleAsync(reader, layerId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<RegisteredLayerStyle?> TryGetRegisteredLayerStyleAsync(
+        LayerRegistration registration,
+        int layerId,
+        CancellationToken cancellationToken)
+        => ReadRegisteredStyleAsync(new StyleLookup(registration, layerId), cancellationToken);
+
+    public Task<RegisteredLayerStyle?> TryGetStyleWithPoliciesAsync(
+        ISecureConnectionRegistry registry,
+        RegisteredStylePolicyQuery query,
+        CancellationToken cancellationToken)
+    {
+        if (query.Masks is not PostgresFieldMaskPolicyStore store || !store.HasSameCatalog(_connectionProvider, _rlsTable))
+        {
+            return Task.FromResult<RegisteredLayerStyle?>(null);
+        }
+
+        var registration = new LayerRegistration(registry, query.Scope.ConnectionId);
+        var lookup = new StyleLookup(registration, query.LayerId, (store, query));
+        return ReadRegisteredStyleAsync(lookup, cancellationToken);
+    }
+
+    private readonly record struct StyleLookup(
+        LayerRegistration Registration, int LayerId,
+        (PostgresFieldMaskPolicyStore Store, RegisteredStylePolicyQuery Query)? Policies = null);
+
+    private async Task<RegisteredLayerStyle?> ReadRegisteredStyleAsync(
+        StyleLookup request, CancellationToken cancellationToken)
+    {
+        var lookup = PostgresRegisteredLayerLookup.TryCreate(_connectionProvider, request.Registration);
+        if (lookup is null)
+        {
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var command = new NpgsqlBatchCommand(LayerStyleSql());
+        _ = command.Parameters.AddWithValue("@layerId", request.LayerId);
+        var masks = request.Policies is { } policies ? policies.Store.CreateLayerLookup(policies.Query.Scope) : null;
+        var result = await lookup.TryReadAsync(new(command, masks),
+            (reader, token) => ReadRegisteredStyleAsync(reader, request, token), cancellationToken).ConfigureAwait(false);
+        return result is { } row ? new RegisteredLayerStyle(row.Value, row.Connection) : null;
+    }
+
+    private static async Task<LayerStyleDefinition?> ReadRegisteredStyleAsync(
+        NpgsqlDataReader reader, StyleLookup request, CancellationToken cancellationToken)
+    {
+        if (request.Policies is { } policies)
+        {
+            var rows = await PostgresFieldMaskPolicyStore.ReadPoliciesAsync(reader, cancellationToken).ConfigureAwait(false);
+            policies.Query.ApplyPolicies(rows);
+            if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("The layer style result is missing from the registered layer batch.");
+            }
+        }
+
+        return await ReadLayerStyleAsync(reader, request.LayerId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<LayerStyleDefinition?> ReadLayerStyleAsync(
+        NpgsqlDataReader reader, int layerId, CancellationToken cancellationToken)
+    {
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return null;

@@ -14,6 +14,22 @@ public sealed class QueryConcurrencyGateQueueTests
 {
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public async Task WaitAsync_ImmediateAdmissionWithoutRuntimeTune_DoesNotReadQueueClock()
+    {
+        var clock = new FrozenClock();
+        using var gate = new QueryConcurrencyGate(new ConnectionLimits { MaxConcurrentQueries = 1 }, clock);
+        var clockRead = false;
+        clock.OnNextTimestamp = () => clockRead = true;
+
+        (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
+
+        clockRead.Should().BeFalse();
+        gate.GetSnapshot().QueueWaitEwmaMs.Should().Be(0);
+        gate.Release();
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task WaitAsync_TimeoutWhileSaturated_DropsWaiterAndRecordsTimeoutBeforeRelease()
     {
         using var gate = new QueryConcurrencyGate(new ConnectionLimits

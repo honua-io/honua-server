@@ -29,7 +29,7 @@ internal sealed class OgcFilterRequest
     public string? Bbox { get; init; }
     public string? Datetime { get; init; }
     public string? Crs { get; init; }
-    public IReadOnlyDictionary<string, string>? FieldAliases { get; init; }
+    public OgcExposedFieldMapping? ExposedFields { get; init; }
 }
 
 internal sealed partial class OgcFilterProcessor
@@ -91,13 +91,8 @@ internal sealed partial class OgcFilterProcessor
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    private sealed class CqlFilterInput
-    {
-        public string? Filter { get; init; }
-        public required HttpRequest Request { get; init; }
-        public required MetadataV2Object Resource { get; init; }
-        public IReadOnlyDictionary<string, string>? FieldAliases { get; init; }
-    }
+    private readonly record struct CqlFilterInput(
+        HttpRequest Request, OgcExposedFieldMapping ExposedFields, string? Filter);
 
     public async Task<FilterProcessingResult> ProcessFiltersAsync(
         OgcFilterRequest filterRequest,
@@ -109,8 +104,7 @@ internal sealed partial class OgcFilterProcessor
         var bbox = filterRequest.Bbox;
         var datetime = filterRequest.Datetime;
         var crs = filterRequest.Crs;
-        var fieldAliases = filterRequest.FieldAliases;
-        var exposed = OgcExposedFieldMapping.For(resource, fieldAliases);
+        var exposed = filterRequest.ExposedFields ?? OgcExposedFieldMapping.For(resource);
         try
         {
             var filterLang = OgcCommonUtilities.GetQueryValue(request, "filter-lang");
@@ -191,9 +185,8 @@ internal sealed partial class OgcFilterProcessor
             string? combinedFilter = null;
 
             var cqlResult = ParseAndRewriteCqlFilter(
-                new CqlFilterInput { Filter = filter, Request = request, Resource = resource, FieldAliases = fieldAliases },
-                filterLangResult.ResolvedLanguage,
-                exposed);
+                new CqlFilterInput(request, exposed, filter),
+                filterLangResult.ResolvedLanguage);
             if (!cqlResult.IsSuccess)
             {
                 return FilterProcessingResult.Failure(cqlResult.ErrorMessage!);
@@ -280,8 +273,7 @@ internal sealed partial class OgcFilterProcessor
 
     private CqlFilterResult ParseAndRewriteCqlFilter(
         CqlFilterInput cqlInput,
-        string resolvedLanguage,
-        OgcExposedFieldMapping exposed)
+        string resolvedLanguage)
     {
         var parsed = string.Equals(resolvedLanguage, FilterLangCql2Json, StringComparison.OrdinalIgnoreCase)
             ? ProcessCql2JsonFilter(cqlInput)
@@ -291,6 +283,7 @@ internal sealed partial class OgcFilterProcessor
             return parsed;
         }
 
+        var exposed = cqlInput.ExposedFields;
         var computedFilterField = exposed.FindComputedFieldInFilter(parsed.FilterExpression);
         if (computedFilterField is not null)
         {
@@ -304,9 +297,6 @@ internal sealed partial class OgcFilterProcessor
     private CqlFilterResult ProcessCql2JsonFilter(CqlFilterInput input)
     {
         var filter = input.Filter;
-        var request = input.Request;
-        var resource = input.Resource;
-        var fieldAliases = input.FieldAliases;
         FilterExpression? jsonFilterExpression = null;
         var jsonParseResult = _filterExpressionService.Parse(FilterLanguage.Cql2Json, filter);
         if (!jsonParseResult.IsSuccess)
@@ -316,12 +306,7 @@ internal sealed partial class OgcFilterProcessor
 
         jsonFilterExpression = jsonParseResult.Expression;
 
-        var queryableResult = TryBuildCombinedFilter(new CqlFilterInput
-        {
-            Request = request,
-            Resource = resource,
-            FieldAliases = fieldAliases
-        });
+        var queryableResult = TryBuildCombinedFilter(input with { Filter = null });
         if (!queryableResult.IsSuccess)
         {
             return CqlFilterResult.Failure(queryableResult.ErrorMessage!);
@@ -394,8 +379,6 @@ internal sealed partial class OgcFilterProcessor
     {
         var filter = input.Filter;
         var request = input.Request;
-        var resource = input.Resource;
-        var fieldAliases = input.FieldAliases;
         var fragments = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(filter))
@@ -420,7 +403,7 @@ internal sealed partial class OgcFilterProcessor
                 continue;
             }
 
-            var field = OgcExposedFieldMapping.For(resource, fieldAliases).FindField(key);
+            var field = input.ExposedFields.FindField(key);
             if (field == null)
             {
                 return CombinedFilterResult.Failure($"Unknown query parameter: {key}");
@@ -442,7 +425,11 @@ internal sealed partial class OgcFilterProcessor
                 return CombinedFilterResult.Failure(formatResult.ErrorMessage!);
             }
 
-            fragments.Add($"{field.Name} = {formatResult.Literal}");
+            // RewriteFilter resolves published names once the complete CQL expression has been parsed.
+            var identifier = input.ExposedFields.HasAliases
+                ? SqlIdentifier.QuoteIdentifier(input.ExposedFields.ExposedNameOf(field))
+                : field.Name;
+            fragments.Add($"{identifier} = {formatResult.Literal}");
         }
 
         var combinedFilter = fragments.Count == 0 ? null : string.Join(" AND ", fragments);
