@@ -87,6 +87,10 @@ public sealed record ImportRequest
 
     public string? TargetSchema { get; init; }
 
+    // The service the caller publishes this table to once it is imported. The import is refused while another
+    // service publishes the table. Null when the caller only loads rows.
+    public string? PublishingServiceName { get; init; }
+
     public int? SourceSrid { get; init; }
 
     // Feature layer to import from a multi-layer source (GeoPackage table name).

@@ -53,6 +53,14 @@ public interface ILayerPublishingService
         CancellationToken cancellationToken = default)
         => Task.FromResult(0L);
 
+    // Throws LayerPublishingException when the table an import is about to write could not be published through
+    // this connection and request, so the caller refuses the import before any row is replaced.
+    Task RequireImportCanBePublishedAsync(
+        string connectionString,
+        LayerPublishRequest request,
+        CancellationToken cancellationToken = default)
+        => Task.CompletedTask;
+
     // The layer already published from this source table, or null. Lets a queued publish refuse
     // a duplicate at admission, as the synchronous path does.
     Task<int?> FindPublishedSourceLayerAsync(

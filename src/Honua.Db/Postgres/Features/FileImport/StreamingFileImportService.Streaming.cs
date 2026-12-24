@@ -354,6 +354,7 @@ internal sealed partial class StreamingFileImportService
                                 LoadMode = loadMode,
                                 FeatureCount = totalImported,
                                 CommitParticipant = request.CommitParticipant,
+                                PublishingServiceName = request.PublishingServiceName,
                                 StorageSrid = request.TargetSrid!.Value,
                                 CoordinateEpoch = coordinateEpoch,
                                 ExpectedIdentity = target.LiveIdentity,

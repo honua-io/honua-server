@@ -10,6 +10,7 @@ using Honua.TestKit.Attributes;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Migration.Services;
 using Moq;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -80,8 +81,10 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
         }
     }
 
-    [IntegrationTest]
-    public async Task ImportLayerAsync_ReplacementTargetsAnotherService_DoesNotRebindTheExistingPublication()
+    [IntegrationTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImportLayerAsync_ReplacementTargetsAnotherService_KeepsTheRowsAndTheExistingPublication(bool planned)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync("ImportReplacementTarget");
         await EnsureCatalogSchemaAsync();
@@ -116,6 +119,12 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
             };
             (await importer.ImportLayerAsync(request)).PublishedLayerId.Should().NotBeNull();
             var before = await store.GetCurrentAsync();
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using (var edit = new NpgsqlCommand($"UPDATE \"{schema}\".existing_parcels SET status = 'edited here'", connection))
+            {
+                (await edit.ExecuteNonQueryAsync()).Should().Be(1);
+            }
+
             var replacement = GeoservicesImportTargetPlanner.Plan(before.Graph, new()
             {
                 ServiceUrl = url,
@@ -127,9 +136,18 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
             {
                 OverwriteExisting = true,
                 ServiceName = replacement.ServiceName,
-                Target = replacement
+                Target = planned ? replacement : null
             });
-            result.DataCommitted.Should().BeTrue(result.ErrorMessage);
+
+            await using (var read = new NpgsqlCommand($"SELECT status FROM \"{schema}\".existing_parcels", connection))
+            {
+                (await read.ExecuteScalarAsync()).Should().Be(
+                    "edited here", "a replacement that another service's publication refuses must not touch the rows");
+            }
+
+            result.Success.Should().BeFalse();
+            result.DataCommitted.Should().BeFalse();
+            result.ErrorMessage.Should().Contain("another service");
             result.PublishedLayerId.Should().BeNull();
             var after = await store.GetCurrentAsync();
             after.Etag.Should().Be(before.Etag);
@@ -141,6 +159,74 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
             await CleanupCatalogAsync(originalName);
             await CleanupCatalogAsync(replacementName);
             await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ImportLayerAsync_LayerMovesToAnotherServiceDuringTheTransfer_KeepsTheRows()
+    {
+        var schema = await fixture.CreateIsolatedSchemaAsync("ImportMovedPublication");
+        await EnsureCatalogSchemaAsync();
+        await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, "honua");
+        var store = new PostgresMetadataV2GraphStore(new FixtureConnectionProvider(fixture), $"Moved-{Guid.NewGuid():N}",
+            FixtureBypassDatabaseSchemaGuard.Instance);
+        var serviceName = $"first_{Guid.NewGuid():N}";
+        var newOwner = $"second_{Guid.NewGuid():N}";
+        try
+        {
+            var request = new GeoservicesImportRequest
+            {
+                ServiceUrl = "https://example.com/arcgis/rest/services/Subtypes/FeatureServer",
+                LayerId = 0,
+                TableName = "moved_parcels",
+                TargetSchema = schema,
+                BatchSize = 10,
+                MaxRetries = 0,
+                ServiceName = serviceName,
+                OverwriteExisting = true
+            };
+            (await CreateService(store, schema, false).ImportLayerAsync(request)).PublishedLayerId.Should().NotBeNull();
+            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using (var edit = new NpgsqlCommand($"UPDATE \"{schema}\".moved_parcels SET status = 'edited here'", connection))
+            {
+                await edit.ExecuteNonQueryAsync();
+            }
+
+            await using var move = new NpgsqlCommand("""
+                INSERT INTO honua.services (service_name) VALUES (@newOwner) ON CONFLICT DO NOTHING;
+                UPDATE honua.service_layers SET service_name = @newOwner WHERE service_name = @serviceName;
+                """, connection);
+            move.Parameters.AddWithValue("newOwner", newOwner);
+            move.Parameters.AddWithValue("serviceName", serviceName);
+            using var source = new BeforeFeaturesHandler(
+                new SubtypeFeatureServerHandler(false, false, false, false, false), () => move.ExecuteNonQueryAsync());
+
+            var result = await CreateService(store, schema, false, handler: source).ImportLayerAsync(request);
+
+            result.Success.Should().BeFalse();
+            result.DataCommitted.Should().BeFalse();
+            result.ErrorCode.Should().Be("import.target_published_elsewhere");
+            await using var read = new NpgsqlCommand($"SELECT status FROM \"{schema}\".moved_parcels", connection);
+            (await read.ExecuteScalarAsync()).Should().Be("edited here");
+        }
+        finally
+        {
+            await CleanupCatalogAsync(serviceName);
+            await CleanupCatalogAsync(newOwner);
+            await fixture.DropSchemaAsync(schema);
+        }
+    }
+
+    private sealed class BeforeFeaturesHandler(HttpMessageHandler source, Func<Task> beforeFeatures) : DelegatingHandler(source)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.Query.Contains("resultOffset=0", StringComparison.Ordinal))
+            {
+                await beforeFeatures();
+            }
+
+            return await base.SendAsync(request, cancellationToken);
         }
     }
 

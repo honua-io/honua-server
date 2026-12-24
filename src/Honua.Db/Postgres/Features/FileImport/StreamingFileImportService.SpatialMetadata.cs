@@ -57,6 +57,11 @@ internal sealed partial class StreamingFileImportService
         {
             throw new ImportTargetExistsException();
         }
+        await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
+            transaction,
+            new(_schemaConfiguration.MetadataSchema, options.Schema, options.Table),
+            options.Request.PublishingServiceName,
+            cancellationToken);
         // A replace drops the live table. Prove ownership before resolving geometry:
         // an unowned table may have no geometry column, and that lookup would report
         // a missing identity instead of IMPORT_TARGET_NOT_OWNED. The swap rechecks

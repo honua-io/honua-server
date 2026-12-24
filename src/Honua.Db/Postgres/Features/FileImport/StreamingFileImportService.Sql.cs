@@ -271,6 +271,7 @@ internal sealed partial class StreamingFileImportService
 
         internal required int FeatureCount { get; init; }
         internal ImportCommitParticipant? CommitParticipant { get; init; }
+        internal string? PublishingServiceName { get; init; }
         internal required int StorageSrid { get; init; }
         internal double? CoordinateEpoch { get; init; }
         internal ImportedDatasetSpatialMetadata.Identity? ExpectedIdentity { get; init; }
@@ -336,6 +337,13 @@ internal sealed partial class StreamingFileImportService
             {
                 (familyViews, replacedTable) = await ReplaceLiveTableAsync(transaction, (promotion, previousType), cancellationToken);
             }
+
+            // The swap holds the table exclusively, so a publish that read the earlier rows has committed by now.
+            await PublishedImportLayers.ThrowIfPublishedByAnotherServiceAsync(
+                transaction,
+                new(_schemaConfiguration.MetadataSchema, schemaName, tableName),
+                promotion.PublishingServiceName,
+                cancellationToken);
 
             if (expectedIdentity is null || previousType is not null)
             {

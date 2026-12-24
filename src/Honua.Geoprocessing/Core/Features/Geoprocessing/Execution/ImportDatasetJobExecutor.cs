@@ -195,6 +195,37 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             return JobExecutionResult.Failed($"{HandledProcessId} destination denied: {destinationDenial}");
         }
 
+        var serviceName = string.IsNullOrWhiteSpace(request.ServiceName) ? "default" : request.ServiceName.Trim();
+        var operationalSchema = string.IsNullOrWhiteSpace(request.TargetSchema)
+            ? ResolveOperationalSchema(services)
+            : request.TargetSchema.Trim();
+        Guid? publishConnectionId = Guid.TryParse(request.ConnectionRef, out var parsedConnectionId) ? parsedConnectionId : null;
+        try
+        {
+            await publishingService.RequireImportCanBePublishedAsync(
+                connectionString,
+                new LayerPublishRequest
+                {
+                    Schema = operationalSchema,
+                    Table = ImportedTableNames.Current(request.TableName),
+                    LayerName = request.LayerName,
+                    ServiceName = serviceName,
+                    ConnectionId = publishConnectionId
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (LayerPublishingException ex)
+        {
+            Log.PublishRefusedBeforeImport(_logger, job.OperationId, ex);
+            return JobExecutionResult.Failed($"{HandledProcessId} was refused before importing: {ex.Message}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Log.PublishRefusedBeforeImport(_logger, job.OperationId, ex);
+            return JobExecutionResult.Failed(
+                $"{HandledProcessId} failed before importing: the target connection could not be checked ({ex.GetType().Name}).");
+        }
+
         // Step 2 + 3 — validate+chunk and import. The size guard runs
         // inside the streaming importer per feature; the executor does not
         // duplicate that logic.
@@ -218,6 +249,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                 SourceSrid = request.SourceSrid,
                 TargetSrid = request.TargetSrid,
                 LoadMode = ImportLoadMode.Replace,
+                PublishingServiceName = serviceName,
                 SourceKind = request.SourceUrl is null ? "file" : "url",
                 SourceUrl = request.SourceUrl
             };
@@ -260,9 +292,7 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             : importResult.PhysicalTableName!;
         var resolvedSchema = importResult.Schema is { Length: > 0 } importedSchema
             ? importedSchema
-            : string.IsNullOrWhiteSpace(request.TargetSchema)
-                ? ResolveOperationalSchema(services)
-                : request.TargetSchema!;
+            : operationalSchema;
         var storedSrid = importResult.StoredSrid ?? request.TargetSrid;
 
         PublishedLayerSummary publishedLayer;
@@ -283,10 +313,8 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
                 Fields = BuildPublishedImportFields(importResult.TypedColumns),
                 Srid = storedSrid,
                 StorageCrsCoordinateEpoch = importResult.StorageCrsCoordinateEpoch,
-                ServiceName = request.ServiceName,
-                ConnectionId = Guid.TryParse(request.ConnectionRef, out var pubConnectionId)
-                    ? pubConnectionId
-                    : null,
+                ServiceName = serviceName,
+                ConnectionId = publishConnectionId,
                 Enabled = true
             };
             var publication = new ImportedPublication
@@ -383,12 +411,10 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         cancellationToken.ThrowIfCancellationRequested();
         await context.ReportProgressAsync(88, "Refreshing extents", cancellationToken).ConfigureAwait(false);
 
-        var serviceName = string.IsNullOrWhiteSpace(request.ServiceName) ? "default" : request.ServiceName!;
         try
         {
             await publishingService
-                .RefreshLayerExtentsAsync(connectionString, serviceName,
-                    Guid.TryParse(request.ConnectionRef, out var refreshConnectionId) ? refreshConnectionId : null, cancellationToken)
+                .RefreshLayerExtentsAsync(connectionString, serviceName, publishConnectionId, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -459,9 +485,9 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
             return null;
         }
 
-        var serviceName = string.IsNullOrWhiteSpace(request.ServiceName) ? "default" : request.ServiceName;
+        // The import has already required a connection to the server's database, which any registered connection may name.
         var layers = await publishing
-            .ListPublishedLayersAsync(connectionString, serviceName, request.ConnectionId, cancellationToken)
+            .ListPublishedLayersAsync(connectionString, request.ServiceName!, cancellationToken)
             .ConfigureAwait(false);
         var existingLayer = layers.FirstOrDefault(layer => layer.StorageLayerId == existingLayerId);
         if (existingLayer is null)
@@ -777,6 +803,10 @@ internal sealed partial class ImportDatasetJobExecutor : IProcessExecutor
         [LoggerMessage(9209, LogLevel.Warning,
             "Import dataset executor refused job {OperationId}: the submitter may not reload the destination layer")]
         public static partial void DestinationDenied(ILogger logger, string operationId);
+
+        [LoggerMessage(9210, LogLevel.Warning,
+            "Import dataset executor refused job {OperationId} before importing: the table could not be published")]
+        public static partial void PublishRefusedBeforeImport(ILogger logger, string operationId, Exception exception);
 
         [LoggerMessage(9208, LogLevel.Error,
             "Import dataset executor job {OperationId}: a layer published from the imported table was not refreshed")]

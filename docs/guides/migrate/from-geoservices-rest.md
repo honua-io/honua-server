@@ -137,6 +137,8 @@ when it finishes, so the evidence is still there when you come back to it.
 - **Dependent database objects are retained.** Replacement is refused when views, materialized views,
   foreign keys, or other external objects depend on the existing target. Remove or migrate those
   dependencies explicitly before retrying; the import does not delete them.
+- **A table stays with the service that publishes it.** A job that publishes into a different service is
+  refused with `import.target_published_elsewhere` and changes neither the rows nor the published layer.
 - **One writer per table.** A second job aimed at a table that another import is writing fails
   immediately and changes nothing. Retry it after the first job finishes.
 - **No silent overwrite.** A job without `overwriteExisting` fails when the table already exists.
