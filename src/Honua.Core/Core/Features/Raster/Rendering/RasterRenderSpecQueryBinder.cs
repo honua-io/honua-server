@@ -208,7 +208,7 @@ public static partial class RasterRenderSpecQueryBinder
                 RasterRenderSpec.CanonicalizeJson(rightDoc.RootElement),
                 StringComparison.Ordinal);
         }
-        catch (JsonException)
+        catch (Exception unreadable) when (unreadable is JsonException or InvalidOperationException)
         {
             return string.Equals(left[0], right[0], StringComparison.Ordinal);
         }

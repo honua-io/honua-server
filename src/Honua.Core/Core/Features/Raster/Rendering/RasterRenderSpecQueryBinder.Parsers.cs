@@ -187,9 +187,12 @@ public static partial class RasterRenderSpecQueryBinder
         try
         {
             using var doc = JsonDocument.Parse(raw[0]);
+
+            // Text that is not valid Unicode parses, and fails only when it is read for the hash.
+            _ = RasterRenderSpec.CanonicalizeJson(doc.RootElement);
             return ParseValue<JsonElement?>.Ok(doc.RootElement.Clone());
         }
-        catch (JsonException)
+        catch (Exception unreadable) when (unreadable is JsonException or InvalidOperationException)
         {
             return ParseValue<JsonElement?>.Fail(RasterRenderErrorCodes.InvalidParameter, "Invalid algorithmParams JSON.");
         }

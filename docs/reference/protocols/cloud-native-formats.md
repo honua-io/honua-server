@@ -127,7 +127,7 @@ An expression that divides by zero, or names a band that is missing at a pixel, 
 In a file whose zero means white, `rescale`, `colormap`, `colormapName` and `expression` work on the stored numbers. JPEG tiles have no opacity, so transparent pixels are black.
 Web Mercator tiles that have to be blended, reprojected or masked are 512 pixels wide when the file's own tiles are, and 256 otherwise.
 
-A request that cannot be drawn answers `400` with one of these codes. An error in an expression also has
+A request that cannot be drawn answers `400` with one of these codes. An expression that cannot be read also has
 `position` (the character offset in `expression`) or `jsonPointer` (the entry in `expressionJson`; empty for the whole expression).
 
 | Code | Meaning |
