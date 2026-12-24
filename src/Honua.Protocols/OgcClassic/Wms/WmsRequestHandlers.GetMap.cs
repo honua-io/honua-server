@@ -290,10 +290,10 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
-            // Per-layer source SRID — see ResolveServiceSrid for the resolution order.
+            // Per-layer source SRID — see MetadataV2SpatialExtensions.ResolveSrid for the resolution order.
             // The feature store stores geometries in this CRS, so the request bbox is
             // reprojected into it before the SpatialFilter is issued.
-            var serviceSrid = ResolveServiceSrid(service, layer.Resource);
+            var serviceSrid = service.ResolveSrid(layer.Resource);
             var queryExtent = requestedExtent;
             if (requestSrid != serviceSrid)
             {

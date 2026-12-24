@@ -64,7 +64,7 @@ process.stdout.write(JSON.stringify(new Function('github', 'vars', 'fromJSON', `
                 self.assertEqual(json.loads(result.stdout), expected)
 
     def test_hosted_shards_keep_the_whole_selection_without_a_split(self):
-        self.assertEqual(self.hosted["needs"], ["changes", "targeted-shards", "build", "shard-runner-split"])
+        self.assertEqual(self.hosted["needs"], ["changes", "targeted-shards", "build", "shard-runner-split", "producer-runner"])
         self.assertTrue(self.hosted["if"].startswith(
             "${{ !cancelled() && needs.changes.result == 'success' && needs.targeted-shards.result == 'success'"
             " && needs.build.result == 'success' && "))

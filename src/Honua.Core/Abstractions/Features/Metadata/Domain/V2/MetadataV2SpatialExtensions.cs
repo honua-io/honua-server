@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Shared.Models;
+
 namespace Honua.Core.Features.Metadata.Domain.V2;
 
 public static class MetadataV2SpatialExtensions
@@ -10,6 +12,12 @@ public static class MetadataV2SpatialExtensions
         ArgumentNullException.ThrowIfNull(resource);
         return resource.Spatial?.SpatialReference?.ResolveSrid();
     }
+
+    // A service that declares no spatial reference uses that of its first resource which has one.
+    public static int ResolveSrid(this MetadataV2Service? service, params IEnumerable<MetadataV2Object> resources)
+        => service?.SpatialReference?.ResolveSrid()
+            ?? resources.Select(ReadSrid).FirstOrDefault(static srid => srid.HasValue)
+            ?? SpatialReference.WGS84.Wkid;
 
     // The SRID of the stored geometry column, which predicates compare against.
     public static int? ReadStorageSrid(this MetadataV2Object resource)

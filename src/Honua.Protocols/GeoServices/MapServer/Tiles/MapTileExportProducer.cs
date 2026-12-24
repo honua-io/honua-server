@@ -155,9 +155,7 @@ internal static class MapTileExportLayerResolver
             resolved.Add((source.StorageLayerId ?? ParseLayerId(selection.LayerId), source));
         }
 
-        serviceSrid = service.SpatialReference?.ResolveSrid()
-            ?? resolved.Select(static layer => layer.Source.Resource.ReadSrid()).FirstOrDefault(static srid => srid.HasValue)
-            ?? Honua.Core.Features.Shared.Models.SpatialReference.WGS84.Wkid;
+        serviceSrid = service.ResolveSrid(resolved.Select(static layer => layer.Source.Resource));
 
         return MapServerPaintOrder.BottomFirst(resolved
             .Select(static layer => CreateRenderLayerDescriptorFromV2(

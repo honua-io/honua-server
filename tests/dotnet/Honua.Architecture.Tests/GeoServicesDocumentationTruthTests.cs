@@ -33,7 +33,7 @@ public sealed class GeoServicesDocumentationTruthTests
         parity.Should().Contain("`trimExtend.extendHow`").And.Contain("`offset.simplifyResult`");
         parity.Should().Contain("Only `/rest/info` advertises the compatibility value `currentVersion: 10.8`");
         judgment.Should().Contain("currentVersion is intentionally omitted");
-        judgment.Should().Contain("trimExtend extendHow, offset simplifyResult");
+        judgment.Should().Contain("trimExtend extendHow applies only its flags 8 and 16; offset simplifyResult");
     }
 
     [ArchitectureTest]

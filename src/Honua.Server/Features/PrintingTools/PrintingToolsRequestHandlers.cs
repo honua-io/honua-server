@@ -244,7 +244,7 @@ internal static partial class PrintingToolsRequestHandlers
             var styleLayers = resolved.StyleLayers;
 
             // Query features for the (potentially scale-adjusted) render extent
-            var serviceSrid = ResolveServiceSrid(resolved.Service, resolved.Resource);
+            var serviceSrid = resolved.Service.ResolveSrid(resolved.Resource);
             var spatialFilter = SpatialFilterHelpers.CreateBboxSpatialFilter(
                 renderExtent.MinX, renderExtent.MinY, renderExtent.MaxX, renderExtent.MaxY, extentSrid);
             var featureQuery = new FeatureQuery
@@ -414,11 +414,6 @@ internal static partial class PrintingToolsRequestHandlers
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Layer publication)
         => snapshot.ResolveResource(publication);
-
-    private static int ResolveServiceSrid(MetadataV2Service service, MetadataV2Object resource)
-        => service.SpatialReference?.ResolveSrid()
-            ?? resource.ReadSrid()
-            ?? 4326;
 
     private readonly record struct ResolvedLayer(
         WebMapOperationalLayer OperationalLayer,

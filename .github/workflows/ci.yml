@@ -619,6 +619,10 @@ jobs:
   # Trunk dispatches and schedules build on an idle honua-heavy runner (8 vCPU)
   # when the build-host heartbeat leaves two heavy runners free for PR Gate;
   # otherwise, and for every read failure, the producer stays hosted.
+  # With vars.HONUA_TRUNK_FULL_RUNNER set, a full trunk run instead sends its build,
+  # server-test shards and AOT build to the runner pool reserved for it, when enough
+  # of that pool is idle. Affected, deferred, routed and candidate runs never do, and a
+  # rerun uses the usual runners, so losing the host does not strand it.
   producer-runner:
     name: CI producer / Runner select
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && (needs.changes.outputs.build_changes == 'true' || needs.changes.outputs.integration_changes == 'true') }}
@@ -629,6 +633,7 @@ jobs:
       id-token: write
     with:
       hosted-runner: ubuntu-latest
+      trunk-full-run: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.deferred_shards && !inputs.inherit_verdict_from && !inputs.candidate_id && (inputs.full_ci || !inputs.selective_base) }}
     secrets:
       wake-role: ${{ secrets.HONUA_PR_GATE_WAKE_ROLE_ARN }}
 
@@ -639,7 +644,7 @@ jobs:
     outputs:
       producer_attempt: ${{ steps.managed-publish.outputs.producer-attempt }}
       managed_sdk_version: ${{ steps.managed-sdk.outputs.dotnet-sdk-version }}
-    runs-on: ${{ fromJSON(needs.producer-runner.outputs.runner || '"ubuntu-latest"') }}
+    runs-on: ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1 && needs.producer-runner.outputs.trunk-full-runner && fromJSON(needs.producer-runner.outputs.trunk-full-runner) || fromJSON(needs.producer-runner.outputs.runner || '"ubuntu-latest"') }}
     timeout-minutes: 60
     env:
       DOTNET_PROCESSOR_COUNT: '4'
@@ -1131,9 +1136,9 @@ jobs:
     # Full runs (the run-name rule) use the configured label or standard hosted
     # runners; their light share runs in server-tests-light. Affected runs keep
     # the heavy pool and its existing fallback.
-    runs-on: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (inputs.full_ci || !inputs.selective_base)) && (vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest') || vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1 && needs.producer-runner.outputs.trunk-full-runner && fromJSON(needs.producer-runner.outputs.trunk-full-runner) || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (inputs.full_ci || !inputs.selective_base)) && (vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest') || vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
     # Explicit producer dependency; only unmaterialized projects compile here.
-    needs: [changes, targeted-shards, build, shard-runner-split]
+    needs: [changes, targeted-shards, build, shard-runner-split, producer-runner]
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
@@ -2834,8 +2839,8 @@ jobs:
     # Native AOT needs a heavy runner even with the low-memory compiler settings, so
     # trusted runs use the honua-heavy pool when vars.HONUA_HEAVY_RUNNER is
     # set; fork code never does.
-    runs-on: ${{ vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
-    needs: [build, changes, core-package-compatibility, postgres-compat]
+    runs-on: ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_attempt == 1 && needs.producer-runner.outputs.trunk-full-runner && fromJSON(needs.producer-runner.outputs.trunk-full-runner) || vars.HONUA_HEAVY_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_HEAVY_RUNNER) || vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
+    needs: [build, changes, core-package-compatibility, postgres-compat, producer-runner]
     # Single-threaded ILC avoids compiler memory exhaustion; the verification
     # publish takes about 55 minutes, as in the AOT image build.
     timeout-minutes: 90
@@ -3573,6 +3578,35 @@ jobs:
           if-no-files-found: error
           # A rerun attempt writes its own receipt; the selector reads the newest.
           overwrite: true
+          retention-days: 90
+
+      # A failure to summarize never changes the gate's verdict.
+      - name: Check out the runner pool summary
+        id: pool-summary-source
+        if: always() && github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.deferred_shards && !inputs.inherit_verdict_from && (inputs.full_ci || !inputs.selective_base))
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Summarize elapsed time and the runner pool of every job
+        if: always() && steps.pool-summary-source.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/summarize-runner-pools.py --output "${RUNNER_TEMP}/runner-pools.json" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Keep the runner pool record
+        if: always() && steps.pool-summary-source.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runner-pools-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runner-pools.json
           retention-days: 90
 
       # A full trunk run dispatched with the Actions token raises no workflow_run event, so it asks the

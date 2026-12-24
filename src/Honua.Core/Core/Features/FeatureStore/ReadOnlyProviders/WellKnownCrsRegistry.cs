@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Shared.Models;
 
@@ -9,20 +8,15 @@ namespace Honua.Core.Features.FeatureStore.ReadOnlyProviders;
 
 public sealed class WellKnownCrsRegistry : ICrsRegistry
 {
-    private const string Crs84Uri = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
-    private const string EpsgUriPrefix = "http://www.opengis.net/def/crs/EPSG/0/";
-    private const string EpsgUrnPrefix = "urn:ogc:def:crs:EPSG::";
-    private const string EpsgPrefix = "EPSG:";
-
     // Same three definitions as PostgresCrsRegistry's built-in fast path, WKT included: a
     // DuckDB/MySQL-backed export has no catalog to fall back to, so a WKT-less definition
     // here means a shapefile with no .prj sidecar at all.
     private static readonly CrsDefinition _crs84Definition =
-        new(Crs84Uri, 4326, AxisOrder.EastNorth, true) { Wkt = WellKnownCrsWkt.Epsg4326 };
+        new(CrsIdentifier.Crs84Uri, 4326, AxisOrder.EastNorth, true) { Wkt = WellKnownCrsWkt.Epsg4326 };
     private static readonly CrsDefinition _epsg4326Definition =
-        new($"{EpsgUriPrefix}4326", 4326, AxisOrder.NorthEast, true) { Wkt = WellKnownCrsWkt.Epsg4326 };
+        new($"{CrsIdentifier.EpsgUriPrefix}4326", 4326, AxisOrder.NorthEast, true) { Wkt = WellKnownCrsWkt.Epsg4326 };
     private static readonly CrsDefinition _epsg3857Definition =
-        new($"{EpsgUriPrefix}3857", 3857, AxisOrder.EastNorth, false) { Wkt = WellKnownCrsWkt.Epsg3857 };
+        new($"{CrsIdentifier.EpsgUriPrefix}3857", 3857, AxisOrder.EastNorth, false) { Wkt = WellKnownCrsWkt.Epsg3857 };
 
     public ValueTask<CrsDefinition?> ResolveAsync(string? crsIdentifier, CancellationToken cancellationToken = default)
     {
@@ -31,15 +25,15 @@ public sealed class WellKnownCrsRegistry : ICrsRegistry
             return ValueTask.FromResult<CrsDefinition?>(_crs84Definition);
         }
 
-        var normalized = Normalize(crsIdentifier);
-        if (string.Equals(normalized, Crs84Uri, StringComparison.OrdinalIgnoreCase))
+        var normalized = CrsIdentifier.NormalizeToUri(crsIdentifier);
+        if (string.Equals(normalized, CrsIdentifier.Crs84Uri, StringComparison.OrdinalIgnoreCase))
         {
             return ValueTask.FromResult<CrsDefinition?>(_crs84Definition);
         }
 
-        return !TryParseSrid(normalized, out var srid)
-            ? ValueTask.FromResult<CrsDefinition?>(null)
-            : ResolveBySridAsync(srid, cancellationToken);
+        return CrsIdentifier.ReadNormalizedCode(normalized) is { } srid
+            ? ResolveBySridAsync(srid, cancellationToken)
+            : ValueTask.FromResult<CrsDefinition?>(null);
     }
 
     public ValueTask<CrsDefinition?> ResolveBySridAsync(int srid, CancellationToken cancellationToken = default)
@@ -68,54 +62,5 @@ public sealed class WellKnownCrsRegistry : ICrsRegistry
             .ThenBy(entry => entry.Code)
             .ToArray();
         return ValueTask.FromResult(new CoordinateSystemSearchResult { Items = items.Take(limit).ToArray(), HasMore = items.Length > limit });
-    }
-
-    private static string Normalize(string crsIdentifier)
-    {
-        var trimmed = CrsIdentifier.Unwrap(crsIdentifier);
-
-        if (CrsIdentifier.IsCrs84(trimmed))
-        {
-            return Crs84Uri;
-        }
-
-        if (trimmed.StartsWith("SRID=", StringComparison.OrdinalIgnoreCase))
-        {
-            trimmed = trimmed["SRID=".Length..];
-        }
-
-        if (CrsIdentifier.TryParseEpsgCode(trimmed, out var srid))
-        {
-            return FormattableString.Invariant($"{EpsgUriPrefix}{srid}");
-        }
-
-        if (trimmed.StartsWith(EpsgUrnPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return EpsgUriPrefix + trimmed[EpsgUrnPrefix.Length..];
-        }
-
-        if (trimmed.StartsWith(EpsgPrefix, StringComparison.OrdinalIgnoreCase) &&
-            !trimmed.StartsWith(EpsgUriPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return EpsgUriPrefix + trimmed[EpsgPrefix.Length..];
-        }
-
-        return trimmed;
-    }
-
-    private static bool TryParseSrid(string normalizedIdentifier, out int srid)
-    {
-        srid = 0;
-
-        if (normalizedIdentifier.StartsWith(EpsgUriPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return int.TryParse(
-                normalizedIdentifier[EpsgUriPrefix.Length..],
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out srid);
-        }
-
-        return int.TryParse(normalizedIdentifier, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid);
     }
 }

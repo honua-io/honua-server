@@ -718,7 +718,7 @@ internal static partial class WmtsRequestHandlers
                 tileTemporalCancellationToken).ConfigureAwait(false);
         }
 
-        var serviceSrid = ResolveServiceSrid(service, layer.Resource);
+        var serviceSrid = service.ResolveSrid(layer.Resource);
 
         // Resolve the optional elevation/vertical selection from the validated `elevation`
         // dimension and record it on the render descriptor. Shape A: recorded only —
@@ -1036,7 +1036,7 @@ internal static partial class WmtsRequestHandlers
             mapY + toleranceY);
 
         var gridSrid = gridGeometry.Srid;
-        var serviceSrid = ResolveServiceSrid(service, layer.Resource);
+        var serviceSrid = service.ResolveSrid(layer.Resource);
         if (serviceSrid != gridSrid)
         {
             var clickExtentTransform = await TryTransformExtentAsync(
@@ -1129,11 +1129,6 @@ internal static partial class WmtsRequestHandlers
             .OrderBy(static l => l.StorageLayerId)
             .ToArray();
     }
-
-    private static int ResolveServiceSrid(MetadataV2Service service, MetadataV2Object resource)
-        => service.SpatialReference?.ResolveSrid()
-            ?? resource.ReadSrid()
-            ?? 4326;
 
     private static async Task<(TemporalFilter? Filter, IResult? Error)> TryResolveWmtsTileTemporalFilterAsync(
         HttpContext context,
