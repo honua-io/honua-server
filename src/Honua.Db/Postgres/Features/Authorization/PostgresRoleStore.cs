@@ -333,7 +333,7 @@ internal sealed class PostgresRoleStore : IRoleStore
 
         if (loweredNames.Length > 0)
         {
-            await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var connection = await _connectionProvider.OpenLookupNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
             await using var command = new NpgsqlCommand(sql, connection);
             command.Parameters.AddWithValue("role_names", NpgsqlDbType.Array | NpgsqlDbType.Text, loweredNames);
 

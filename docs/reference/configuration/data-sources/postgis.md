@@ -354,6 +354,13 @@ It costs planning time on every request and can be much slower when nearby
 points have consecutive IDs. Compare both layouts on representative windows
 before enabling it. All plan changes end with the read batch.
 
+For attribute-filtered point maps in the layer's native CRS, Honua batches a
+transaction-local `effective_io_concurrency=0` when the server is older than
+PostgreSQL 18 and the session value is `1`, the default on those versions. An
+explicit `1` there is overridden too. Other values, and every value on PostgreSQL
+18 or later, are kept. A tablespace-level `effective_io_concurrency` takes
+precedence, so the override has no effect on tables in such a tablespace.
+
 ## Source-backed spatial counts
 
 `Database__DisableJitForSourceSpatialCounts=true` disables PostgreSQL JIT only

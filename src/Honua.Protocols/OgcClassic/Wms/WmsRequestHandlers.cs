@@ -71,6 +71,8 @@ internal static partial class WmsRequestHandlers
         string Identifier,
         MetadataV2GraphSnapshot Snapshot)
     {
+        public PrefetchedStyle? PrefetchedStyle { get; init; }
+
         public OgcClassicFilterFields FilterFields => new(Resource, Publication.FieldAliases);
 
         public async Task<Feature?> ReadFirstFeatureAsync(IFeatureReader reader, FeatureQuery query, CancellationToken cancellationToken)
@@ -140,9 +142,10 @@ internal static partial class WmsRequestHandlers
                 .GetRequiredService<IMetadataV2GraphProvider>().GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
             var wmsLayers = ResolveWmsLayers(snapshot, svcDef, context);
+            var mapParameters = string.Equals(requestType, "GetMap", StringComparison.OrdinalIgnoreCase)
+                ? ReadWmsMapParameters(query) : default;
             var validatedMapLayer = serviceResult.Snapshot is not null && HttpMethods.IsGet(context.Request.Method)
-                && string.Equals(requestType, "GetMap", StringComparison.OrdinalIgnoreCase)
-                && GetQueryValue(query, "LAYERS") is { } requestedLayer && !requestedLayer.Contains(',')
+                && mapParameters.Parameters?.Layers is { } requestedLayer && !requestedLayer.Contains(',')
                 ? requestedLayer.Trim() : null;
 
             var (accessibleLayers, challengeLayers, accessError) = await ResolveAuthorizedWmsLayersAsync(
@@ -199,7 +202,14 @@ internal static partial class WmsRequestHandlers
 
             if (string.Equals(requestType, "GetMap", StringComparison.OrdinalIgnoreCase))
             {
-                return await HandleWmsGetMap(context, svcDef, accessibleLayers, serviceId, logger);
+                var mapRequest = new WmsMapRequest
+                {
+                    ServiceId = serviceId,
+                    Service = svcDef,
+                    AccessibleLayers = accessibleLayers,
+                    Parameters = mapParameters
+                };
+                return await HandleWmsGetMap(context, mapRequest, logger);
             }
 
             if (string.Equals(requestType, "GetFeatureInfo", StringComparison.OrdinalIgnoreCase))
