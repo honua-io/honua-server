@@ -72,7 +72,9 @@ internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorization
 
         if (HasFailureReason(authorizeResult, AdminCredentialManagementAuthorizationHandler.MissingAuthorityCode))
         {
-            return "Creating or changing credentials needs full administrator access, which this sign-in or key does not have.";
+            return AgentPrincipal.IsAgent(context)
+                ? "An agent cannot manage credentials or identities, whatever its permissions; a person with full administrator access must do it."
+                : "Managing credentials and identities needs full administrator access, which this sign-in or key does not have.";
         }
 
         var failed = authorizeResult.AuthorizationFailure?.FailedRequirements;
