@@ -83,7 +83,6 @@ public sealed class RingCoverageTesterTests
         act.Should().Throw<ArgumentException>().WithMessage("*complexity limit*");
     }
 
-    // The hash code of a coordinate is 37 times that of X plus that of Y, up to a constant.
     private static Polygon RingWithOneHashCode(int vertices)
     {
         var points = Enumerable.Range(0, vertices)
