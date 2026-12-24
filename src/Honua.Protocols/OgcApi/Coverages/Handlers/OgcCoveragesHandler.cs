@@ -13,6 +13,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
@@ -1756,7 +1757,7 @@ internal sealed partial class OgcCoveragesHandler
 
     private static RasterClipRegion CreateClipRegion(Geometry geometry, int srid)
     {
-        var writer = new WKBWriter();
+        var writer = new GeometryWkbWriter();
         return new RasterClipRegion
         {
             Geometry = writer.Write(geometry),

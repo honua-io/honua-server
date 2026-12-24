@@ -2,15 +2,15 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using NetTopologySuite.Operation.Union;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Services;
 
 internal static class ImageServerClassDescriptions
 {
-    private static readonly WKBWriter WkbWriter = new();
+    private static readonly GeometryWkbWriter WkbWriter = new();
     private static readonly string[] ClassIdPropertyNames = ["classId", "classValue", "id", "value"];
     private static readonly string[] ClassNamePropertyNames = ["name", "classname", "className"];
 

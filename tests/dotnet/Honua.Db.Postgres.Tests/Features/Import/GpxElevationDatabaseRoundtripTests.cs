@@ -5,6 +5,7 @@ using System.Text;
 using System.Reflection;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Geometries;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit;
 using NetTopologySuite.Features;
@@ -81,8 +82,8 @@ public sealed class GpxElevationDatabaseRoundtripTests(PostgresFixture fixture)
             var selectWriter = typeof(StreamingFileImportService).GetMethod("SelectWkbWriter", BindingFlags.NonPublic | BindingFlags.Static)!;
             // GPX does not implement IImportGeometrySource; pass the same cast the importer uses
             // so a declared Z/M fact is not dropped when the reader starts supplying one.
-            var writer = (WKBWriter)selectWriter.Invoke(
-                null, [source.Geometry, new WKBWriter(), source as IImportGeometrySource])!;
+            var writer = (GeometryWkbWriter)selectWriter.Invoke(
+                null, [source.Geometry, new GeometryWkbWriter(), source as IImportGeometrySource])!;
             var wkb = writer.Write(source.Geometry);
             await using (var insert = new NpgsqlCommand($"SELECT \"{schema}\".insert_import_feature(@schema, @table, @wkb, 4326, 4326, '{{\"name\":\"Profile\"}}'::jsonb)", connection))
             {

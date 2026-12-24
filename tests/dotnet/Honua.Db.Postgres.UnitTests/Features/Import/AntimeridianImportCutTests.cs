@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Reflection;
 using FluentAssertions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Import.Domain;
@@ -24,7 +23,7 @@ public sealed class AntimeridianImportCutTests
         var service = CreateService(new ImportLimits());
         var feature = new Feature(WebMercatorCrossing(), new AttributesTable());
 
-        var result = InvokeCreateWkb(service, feature, targetSrid: 4326);
+        var result = ImportedGeometry.CreateWkb(service, feature, targetSrid: 4326);
 
         result.Skipped.Should().BeFalse();
         feature.Geometry!.SRID.Should().Be(4326);
@@ -40,7 +39,7 @@ public sealed class AntimeridianImportCutTests
         var service = CreateService(new ImportLimits { MaxRings = 1, SkipInvalidGeometry = true });
         var feature = new Feature(WebMercatorCrossing(), new AttributesTable());
 
-        var result = InvokeCreateWkb(service, feature, targetSrid: 4326);
+        var result = ImportedGeometry.CreateWkb(service, feature, targetSrid: 4326);
 
         result.Skipped.Should().BeTrue();
         result.Wkb.Should().BeNull();
@@ -52,7 +51,7 @@ public sealed class AntimeridianImportCutTests
         var service = CreateService(new ImportLimits { MaxRings = 1, SkipInvalidGeometry = true });
         var feature = new Feature(Geographic("POLYGON ((170 -20, 190 -20, 190 -10, 170 -10, 170 -20))"), new AttributesTable());
 
-        var result = InvokeCreateWkb(service, feature, targetSrid: 3857);
+        var result = ImportedGeometry.CreateWkb(service, feature, targetSrid: 3857);
 
         result.Skipped.Should().BeTrue();
         result.Wkb.Should().BeNull();
@@ -64,7 +63,7 @@ public sealed class AntimeridianImportCutTests
         var service = CreateService(new ImportLimits());
         var feature = new PlanarFeature(Geographic("POLYGON ((-170 0, 170 0, 170 86, -170 86, -170 0))"));
 
-        var result = InvokeCreateWkb(service, feature, targetSrid: 3857);
+        var result = ImportedGeometry.CreateWkb(service, feature, targetSrid: 3857);
 
         result.Skipped.Should().BeFalse();
         new WKBReader().Read(result.Wkb!).Area.Should().BeApproximately(340 * 85.05112877980659, 1e-6);
@@ -85,25 +84,6 @@ public sealed class AntimeridianImportCutTests
             new NoopPerformanceMonitor(),
             NullLogger<StreamingFileImportService>.Instance,
             limits: limits);
-
-    private static (byte[]? Wkb, bool Skipped) InvokeCreateWkb(
-        StreamingFileImportService service,
-        IFeature feature,
-        int targetSrid)
-    {
-        var tallyType = typeof(StreamingFileImportService).GetNestedType(
-            "GeometryRepairTally",
-            BindingFlags.NonPublic);
-        var tally = Activator.CreateInstance(tallyType!, nonPublic: true);
-        var method = typeof(StreamingFileImportService).GetMethod(
-            "CreateWkb",
-            BindingFlags.Instance | BindingFlags.NonPublic);
-        var raw = method!.Invoke(service, [feature, new WKBWriter(), tally!, targetSrid]);
-        var type = raw!.GetType();
-        return (
-            (byte[]?)type.GetProperty("Wkb")!.GetValue(raw),
-            (bool)type.GetProperty("Skipped")!.GetValue(raw)!);
-    }
 
     private static Polygon WebMercatorCrossing()
     {

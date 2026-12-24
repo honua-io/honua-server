@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using Honua.Core.Geometries;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.Db.Postgres.Features.Migration;
 
@@ -15,15 +16,15 @@ public sealed class ImportZmRoundTripTests
 {
     private static readonly GeometryFactory Factory = new();
 
-    private static WKBWriter InvokeSelectWkbWriter(Geometry geometry)
+    private static GeometryWkbWriter InvokeSelectWkbWriter(Geometry geometry)
     {
         var method = typeof(StreamingFileImportService).GetMethod(
             "SelectWkbWriter",
             BindingFlags.NonPublic | BindingFlags.Static);
         method.Should().NotBeNull();
 
-        var plain = new WKBWriter();
-        return (WKBWriter)method!.Invoke(null, new object?[] { geometry, plain, null })!;
+        var plain = new GeometryWkbWriter();
+        return (GeometryWkbWriter)method!.Invoke(null, new object?[] { geometry, plain, null })!;
     }
 
     private static (bool HasZ, bool HasM) InvokeDetectZm(Geometry geometry)
