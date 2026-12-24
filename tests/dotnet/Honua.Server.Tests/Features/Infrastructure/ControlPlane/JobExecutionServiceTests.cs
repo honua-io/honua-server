@@ -1396,7 +1396,7 @@ public sealed partial class JobExecutionServiceTests
                 using var registration = executionToken.Register(() => timeoutObserved.TrySetResult());
                 await timeoutObserved.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 await stoppingCts.CancelAsync().ConfigureAwait(false);
-                callInfo.Arg<IJobExecutionContext>().JobTimeLimitReached.Should().BeTrue();
+                Assert.True(callInfo.Arg<IJobExecutionContext>().JobTimeLimitReached);
                 executionToken.ThrowIfCancellationRequested();
                 return JobExecutionResult.Succeeded(); // Unreachable.
             });
