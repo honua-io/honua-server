@@ -9,9 +9,10 @@ import sys
 import tempfile
 import threading
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 CI_DIR = str(Path(__file__).resolve().parent)
 if CI_DIR not in sys.path:
@@ -39,7 +40,6 @@ ODATA_ENTITY = json.dumps({
     "Geometry": {"type": "Point", "coordinates": [-122.4194, 37.7749]},
     **json.loads(single_feature_collection()[1])["features"][0]["properties"],
 }).encode()
-VALID_PARQUET = b"PAR1" + (b"\x00" * 16) + (8).to_bytes(4, "little") + b"PAR1"
 
 
 @dataclass
@@ -53,6 +53,9 @@ class FakeServerState:
     error_body_marker: str | None = None
     callback_error_code: int = 400
     error_in_conditional_body: bool = False
+    mcp_tools_need_key: str | None = None
+    mcp_tool: dict[str, object] = field(default_factory=lambda: {"name": "list_layers", "inputSchema": {"type": "object"}})
+    keyed_paths: list[str] = field(default_factory=list)
 
 
 def _make_handler(state: FakeServerState):
@@ -62,14 +65,21 @@ def _make_handler(state: FakeServerState):
 
         def do_GET(self) -> None:
             if_none_match = self.headers.get("If-None-Match")
+            self._record_key()
             self._reply(_route_get(self.path, state, if_none_match))
 
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length) if length > 0 else b""
             ctype = self.headers.get("Content-Type", "")
-            status, out_ctype, body = _route_post(PostRequest(self.path, ctype, raw), state)
+            self._record_key()
+            request = PostRequest(self.path, ctype, raw, self.headers.get("X-API-Key"))
+            status, out_ctype, body = _route_post(request, state)
             self._reply((status, out_ctype, body, None))
+
+        def _record_key(self) -> None:
+            if self.headers.get("X-API-Key"):
+                state.keyed_paths.append(self.path)
 
         def _reply(self, response: tuple[int, str, bytes, str | None]) -> None:
             status, ctype, body, etag = response
@@ -157,8 +167,6 @@ def _route_get_extended(path: str, state: FakeServerState) -> tuple[int, str, by
 
 
 def _route_featureserver(path: str) -> tuple[int, str, bytes]:
-    if "f=parquet" in path:
-        return 200, "application/vnd.apache.parquet", VALID_PARQUET
     return 200, *feature_query_sample(path)
 
 
@@ -169,13 +177,15 @@ class PostRequest:
     path: str
     content_type: str
     body: bytes
+    api_key: str | None
 
 
 def _route_post(req: PostRequest, state: FakeServerState) -> tuple[int, str, bytes]:
     if req.path == "/mcp":
         if "text/plain" in req.content_type:
             return 415, "application/json", b'{"title":"Unsupported Media Type","status":415}'
-        payload = b'{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"list_layers"}]}}'
+        tools = [] if state.mcp_tools_need_key and req.api_key != state.mcp_tools_need_key else [state.mcp_tool]
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}}).encode()
         if state.mcp_sse_response:
             sse = b"event: message\ndata: " + payload + b"\n\n"
             return 200, "text/event-stream", sse
@@ -270,6 +280,26 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
         mcp_probe = next(p for p in scorecard["probes"] if p["name"] == "mcp_tools_list")
         self.assertTrue(mcp_probe["passed"])
         self.assertIn("1 tools", mcp_probe["detail"])
+
+    def test_mcp_probe_fails_without_tools_or_without_a_complete_descriptor(self) -> None:
+        for state in (
+            FakeServerState(mcp_tools_need_key="key"),
+            FakeServerState(mcp_tool={"name": "list_layers"}),
+            FakeServerState(mcp_tool={"name": "", "inputSchema": {}}),
+        ):
+            with self.subTest(state=state):
+                scorecard = self._run_suite(state)
+                self.assertEqual([p["name"] for p in scorecard["probes"] if not p["passed"]], ["mcp_tools_list"])
+
+    def test_only_the_mcp_probe_signs_in_to_a_container_the_suite_starts(self) -> None:
+        state = FakeServerState(mcp_tools_need_key=self.mod.PARITY_ADMIN_KEY)
+        session = mock.Mock(base_url=self._start_server(state))
+        with mock.patch.object(self.mod, "start_container_stack", return_value=session) as start, \
+                mock.patch.object(self.mod, "stop_container_stack", return_value="Application started"):
+            scorecard = self.mod.run_parity_suite(self.mod.ParityConfig(image="server:candidate"))
+        self.assertIn(f"HONUA_ADMIN_PASSWORD={state.mcp_tools_need_key}", start.call_args.args[2].environment)
+        self.assertEqual([p["name"] for p in scorecard["probes"] if not p["passed"]], [])
+        self.assertEqual(state.keyed_paths, ["/mcp"])
 
     def test_error_body_with_http_200_fails_only_the_affected_probe(self) -> None:
         for marker, probe_name in (

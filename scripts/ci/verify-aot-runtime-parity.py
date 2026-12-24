@@ -10,7 +10,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,6 +39,7 @@ from aot_parity_probes import (
 HTTP_OK = 200
 HTTP_NOT_MODIFIED = 304
 MAX_REPORTED_EXCEPTION_LINES = 20
+PARITY_ADMIN_KEY = "AotParityAdminPassword123!"
 PARITY_ENVIRONMENT = (
     "Oidc__Enabled=true",
     "Oidc__AzureAd__Enabled=true",
@@ -46,7 +47,7 @@ PARITY_ENVIRONMENT = (
     "Oidc__AzureAd__ClientId=00000000-0000-0000-0000-000000000002",
     "Oidc__TokenValidation__ValidIssuers__0=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000001/v2.0",
     "Oidc__TokenValidation__ValidAudiences__0=00000000-0000-0000-0000-000000000002",
-    "HONUA_ADMIN_PASSWORD=AotParityAdminPassword123!",
+    f"HONUA_ADMIN_PASSWORD={PARITY_ADMIN_KEY}",
 )
 
 
@@ -107,6 +108,7 @@ def run_parity_suite(cfg: ParityConfig) -> dict[str, object]:
                 cfg.image, cfg.postgis_image, ContainerOptions(cfg.boot_timeout, PARITY_ENVIRONMENT),
             )
             base_url = session.base_url
+            cfg = replace(cfg, mcp_api_key=cfg.api_key or PARITY_ADMIN_KEY)
         if not base_url:
             raise ValueError("Either --base-url or --image must be provided")
         results, body_errors = _execute_probes(base_url, cfg)
