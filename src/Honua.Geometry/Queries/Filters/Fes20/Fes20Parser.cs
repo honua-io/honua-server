@@ -8,9 +8,11 @@ using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Geometries;
 using NetTopologySuite;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using NetTopologySuite.Operation.Union;
 
 namespace Honua.Core.Queries.Filters.Fes20;
 
@@ -22,6 +24,8 @@ public static class Fes20Parser
     private const int DefaultFallbackSrid = 4326;
 
     internal const int MaxReportedNameLength = 64;
+
+    private const long MaxPatchCandidatePairs = 2_000_000;
 
     private const string RootElementReason =
         "Filter root element must be Filter in the FES 2.0 namespace (" + FesNamespace + ").";
@@ -255,7 +259,7 @@ public static class Fes20Parser
     }
 
     private static bool IsCaseInsensitive(XElement element)
-        => string.Equals(element.Attribute("matchCase")?.Value, "false", StringComparison.OrdinalIgnoreCase);
+        => XsdBoolean.IsFalse(element.Attribute("matchCase")?.Value);
 
     // Property-to-property comparisons stay case-sensitive: their field types are not known here,
     // and LOWER() on a non-string column fails in SQL.
@@ -604,6 +608,7 @@ public static class Fes20Parser
             {
                 "Point" => geometryFactory.CreatePoint(ParseSingleCoordinate(element, axisOrder)),
                 "LineString" or "Curve" => geometryFactory.CreateLineString(ParseCoordinateSequence(element, axisOrder, ref totalVertices)),
+                "Surface" when SurfacePatches(element).Length > 1 => ParseMultiPolygonGeometry(element, geometryFactory, axisOrder, ref totalVertices),
                 "Polygon" or "Surface" => ParsePolygonGeometry(element, geometryFactory, axisOrder, ref totalVertices),
                 "MultiPoint" => ParseMultiPointGeometry(element, geometryFactory, axisOrder, ref totalVertices),
                 "MultiLineString" or "MultiCurve" => ParseMultiLineStringGeometry(element, geometryFactory, axisOrder, ref totalVertices),
@@ -611,7 +616,7 @@ public static class Fes20Parser
                 _ => throw Fes20ParseException.Reportable($"GML geometry parsing is not yet implemented for {DescribeElementName(element.Name)}")
             };
         }
-        catch (ArgumentException ex)
+        catch (Exception ex) when (ex is ArgumentException or TopologyException)
         {
             var elementName = DescribeElementName(element.Name);
             throw new Fes20ParseException(
@@ -673,18 +678,22 @@ public static class Fes20Parser
         return geometryFactory.CreateMultiLineString(lineList.ToArray());
     }
 
-    private static MultiPolygon ParseMultiPolygonGeometry(
+    private static Geometry ParseMultiPolygonGeometry(
         XElement element,
         GeometryFactory geometryFactory,
         AxisOrder axisOrder,
         ref int totalVertices)
     {
         var polygonList = new List<Polygon>();
-        foreach (var candidate in element.Descendants())
+        var hasAdjoiningPatches = false;
+        foreach (var candidate in element.DescendantsAndSelf().Where(static candidate =>
+            candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName is "Polygon" or "Surface"))
         {
-            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName is "Polygon" or "Surface")
+            var patches = SurfacePatches(candidate);
+            hasAdjoiningPatches |= patches.Length > 1;
+            foreach (var polygon in patches.DefaultIfEmpty(candidate))
             {
-                polygonList.Add(ParsePolygonGeometry(candidate, geometryFactory, axisOrder, ref totalVertices));
+                polygonList.Add(ParsePolygonGeometry(polygon, geometryFactory, axisOrder, ref totalVertices));
             }
         }
 
@@ -693,7 +702,26 @@ public static class Fes20Parser
             throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} must contain at least one polygon member.");
         }
 
-        return geometryFactory.CreateMultiPolygon(polygonList.ToArray());
+        return hasAdjoiningPatches
+            ? MergePatches(polygonList, geometryFactory)
+            : geometryFactory.CreateMultiPolygon(polygonList.ToArray());
+    }
+
+    private static XElement[] SurfacePatches(XElement surface)
+        => surface.Elements()
+            .Where(static child => child.Name.NamespaceName == GmlNamespace && child.Name.LocalName == "patches")
+            .Elements()
+            .ToArray();
+
+    // Patches share their borders, which a multipolygon may not, so they are merged into one area.
+    private static Geometry MergePatches(List<Polygon> patches, GeometryFactory geometryFactory)
+    {
+        if (OverlayCandidatePairs.Count(patches, MaxPatchCandidatePairs) > MaxPatchCandidatePairs)
+        {
+            throw Fes20ParseException.Reportable("Surface patches cross each other in more places than a filter supports.");
+        }
+
+        return UnaryUnionOp.Union(patches, geometryFactory);
     }
 
     private static FilterExpression ParseTemporalOperand(XElement element)
@@ -827,18 +855,17 @@ public static class Fes20Parser
 
     private static Coordinate[] ParseCoordinateSequence(XElement element, AxisOrder axisOrder, ref int totalVertices)
     {
-        var posList = element.Descendants()
-            .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
-                                         candidate.Name.LocalName == "posList");
-        if (posList is not null && !string.IsNullOrWhiteSpace(posList.Value))
-        {
-            return ParsePosList(posList, axisOrder, ref totalVertices);
-        }
-
         var positions = new List<Coordinate>();
-        foreach (var candidate in element.Descendants())
+        foreach (var candidate in element.Descendants().Where(static candidate => candidate.Name.NamespaceName == GmlNamespace))
         {
-            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName == "pos")
+            if (candidate.Name.LocalName == "posList" && !string.IsNullOrWhiteSpace(candidate.Value))
+            {
+                // Each segment of a curve repeats the position where the one before it ends.
+                var segment = ParsePosList(candidate, axisOrder, ref totalVertices);
+                var continuesCurve = positions.Count > 0 && positions[^1].Equals2D(segment[0]);
+                positions.AddRange(continuesCurve ? segment[1..] : segment);
+            }
+            else if (candidate.Name.LocalName == "pos")
             {
                 AddAndEnsureCoordinateBudget(1, ref totalVertices);
                 positions.Add(ParseCoordinate(candidate, axisOrder));

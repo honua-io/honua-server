@@ -896,15 +896,70 @@ public sealed class Fes20ParserTests
         act.Should().Throw<Fes20ParseException>();
     }
 
+    [UnitTheory]
+    [InlineData("""
+        <gml:Curve srsName="EPSG:3857"><gml:segments>
+          <gml:LineStringSegment><gml:posList>0 0 1 0</gml:posList></gml:LineStringSegment>
+          <gml:LineStringSegment><gml:posList>1 0 1 1</gml:posList></gml:LineStringSegment>
+        </gml:segments></gml:Curve>
+        """, "LINESTRING(0 0,1 0,1 1)")]
+    [InlineData("""
+        <gml:MultiCurve srsName="EPSG:3857"><gml:curveMember><gml:Curve><gml:segments>
+          <gml:LineStringSegment><gml:posList>0 0 1 0</gml:posList></gml:LineStringSegment>
+          <gml:LineStringSegment><gml:pos>1 0</gml:pos><gml:pos>1 1</gml:pos></gml:LineStringSegment>
+        </gml:segments></gml:Curve></gml:curveMember></gml:MultiCurve>
+        """, "MULTILINESTRING((0 0,1 0,1 1))")]
+    [InlineData("""
+        <gml:Surface srsName="EPSG:3857"><gml:patches>
+          <gml:PolygonPatch><gml:exterior><gml:LinearRing><gml:posList>0 0 1 0 1 1 0 1 0 0</gml:posList></gml:LinearRing></gml:exterior></gml:PolygonPatch>
+          <gml:PolygonPatch><gml:exterior><gml:LinearRing><gml:posList>1 0 2 0 2 1 1 1 1 0</gml:posList></gml:LinearRing></gml:exterior></gml:PolygonPatch>
+        </gml:patches></gml:Surface>
+        """, "POLYGON((0 0,2 0,2 1,0 1,0 0))")]
+    [InlineData("""
+        <gml:MultiSurface srsName="EPSG:3857">
+          <gml:surfaceMember><gml:Surface><gml:patches>
+            <gml:PolygonPatch><gml:exterior><gml:LinearRing><gml:posList>0 0 1 0 1 1 0 1 0 0</gml:posList></gml:LinearRing></gml:exterior></gml:PolygonPatch>
+            <gml:PolygonPatch><gml:exterior><gml:LinearRing><gml:posList>1 0 2 0 2 1 1 1 1 0</gml:posList></gml:LinearRing></gml:exterior></gml:PolygonPatch>
+          </gml:patches></gml:Surface></gml:surfaceMember>
+          <gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList>5 0 6 0 6 1 5 1 5 0</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember>
+        </gml:MultiSurface>
+        """, "MULTIPOLYGON(((0 0,2 0,2 1,0 1,0 0)),((5 0,6 0,6 1,5 1,5 0)))")]
+    public void ParseFilter_GeometryOfSeveralSegmentsOrPatches_KeepsAllOfThem(string gml, string expected)
+    {
+        ParseOperand(gml).EqualsTopologically(new WKTReader().Read(expected)).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void ParseFilter_PatchesCrossingTooOften_ThrowsParseException()
+    {
+        static string Comb(bool upright)
+        {
+            var teeth = Enumerable.Range(0, 1_000).SelectMany(i => new[] { (i, 0d), (i + 0.25, 1_000d), (i + 0.5, 0d) });
+            var ring = teeth.Append((1_000d, -1d)).Append((0d, -1d)).Append((0d, 0d));
+            return string.Join(' ', ring.Select(point => upright ? $"{point.Item1} {point.Item2}" : $"{point.Item2} {point.Item1}"));
+        }
+
+        static string Patch(string posList)
+            => $"<gml:PolygonPatch><gml:exterior><gml:LinearRing><gml:posList>{posList}</gml:posList></gml:LinearRing></gml:exterior></gml:PolygonPatch>";
+
+        var act = () => ParseOperand(
+            $"<gml:Surface srsName=\"EPSG:3857\"><gml:patches>{Patch(Comb(upright: true))}{Patch(Comb(upright: false))}</gml:patches></gml:Surface>");
+
+        act.Should().Throw<Fes20ParseException>().WithMessage("*patches*");
+    }
+
     private static LineString ParseLine(string gmlLineString)
+        => ParseOperand(gmlLineString).Should().BeOfType<LineString>().Subject;
+
+    private static Geometry ParseOperand(string gml)
         => ParseGeometry($"""
             <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
               <fes:Intersects>
                 <fes:ValueReference>geom</fes:ValueReference>
-                {gmlLineString}
+                {gml}
               </fes:Intersects>
             </fes:Filter>
-            """).Should().BeOfType<LineString>().Subject;
+            """);
 
     private static Geometry ParseGeometry(string filterXml)
     {

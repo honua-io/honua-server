@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Xml.Linq;
+using Honua.Core.Queries.Filters.Fes20;
 
 namespace Honua.Server.Features.Styling.Sld;
 
@@ -241,7 +242,7 @@ internal static class SldFilterParser
         var wildAttr = element.Attribute("wildCard")?.Value ?? "%";
         var singleAttr = element.Attribute("singleChar")?.Value ?? "_";
         var escapeAttr = element.Attribute("escapeChar")?.Value ?? element.Attribute("escape")?.Value ?? "\\";
-        var matchCase = string.Equals(element.Attribute("matchCase")?.Value, "false", StringComparison.OrdinalIgnoreCase)
+        var matchCase = XsdBoolean.IsFalse(element.Attribute("matchCase")?.Value)
             ? SldMatchCase.Insensitive
             : SldMatchCase.Sensitive;
 
