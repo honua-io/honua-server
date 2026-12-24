@@ -18,7 +18,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Geoprocessing;
 
-internal sealed record JobInputPlan(AnalysisPlan Plan, IReadOnlyList<JobInputLayer> NamedLayers);
+internal sealed record JobInputPlan(AnalysisPlan Plan, IReadOnlyList<JobInputLayer> NamedLayers)
+{
+    public IReadOnlyList<JobInputLayer> NamedRasters { get; init; } = [];
+}
 
 internal record JobInputSubmission(IProcessCatalog Catalog, ClaimsPrincipal Principal);
 
@@ -27,7 +30,7 @@ internal sealed record AuthorizedJobInputSubmission(IProcessCatalog Catalog, Cla
 
 // Decides which published layer each job input is read through. An input names one as "service/layer number"; a bare number is
 // the storage layer number, which every layer of a dataset shares. Execution knows only what is recorded here.
-internal sealed class JobInputLayerBinder(
+internal sealed partial class JobInputLayerBinder(
     ILayerAccessAuthorizer layerAccessAuthorizer,
     IHttpContextAccessor httpContextAccessor,
     IServiceScopeFactory? serviceScopeFactory)
@@ -50,30 +53,97 @@ internal sealed class JobInputLayerBinder(
         var reader = snapshot is null ? null : new LayerReader(snapshot, principal);
         var numbered = NumberedInputs(plan, catalog);
         var named = new Dictionary<int, JobInputLayer>();
+        var namedRasters = new Dictionary<int, JobInputLayer>();
         var steps = new List<AnalysisPlanStep>(plan.Steps.Count);
         foreach (var step in plan.Steps)
         {
             var inputs = new Dictionary<string, string>(step.Inputs, StringComparer.Ordinal);
-            foreach (var (key, name) in NamedInputs(step, catalog))
+            foreach (var (key, name, isRaster) in NamedInputs(step, catalog))
             {
-                var layer = (reader is null ? null : await FindReadableLayerAsync(reader, name, cancellationToken).ConfigureAwait(false))
+                var layer = (reader is null ? null : await FindReadableLayerAsync(reader, (name, isRaster), cancellationToken).ConfigureAwait(false))
                     ?? throw LayerNotReadable(principal, name, step.StepId);
-                if ((named.TryGetValue(layer.StorageLayerId, out var other) && other != layer)
-                    || (numbered.Contains(layer.StorageLayerId) && LayersDiffer(snapshot!, layer.StorageLayerId)))
+                var sameKind = isRaster ? namedRasters : named;
+                if (sameKind.TryGetValue(layer.StorageLayerId, out var other) && other != layer)
                 {
-                    throw new GeoprocessingValidationException(
-                        $"'{name}' and another input are layers of the same dataset. A job reads a dataset through one layer.");
+                    throw InputsCollide(snapshot!, $"'{name}'", (layer.LayerId, snapshot!.Index.PublicationsById[other.LayerId].ResourceId));
                 }
 
-                named[layer.StorageLayerId] = layer;
+                if (!isRaster && numbered.Contains(layer.StorageLayerId)
+                    && (LayersDiffer(snapshot!, layer.StorageLayerId) || !NumberMeansDatasetOf(snapshot!, layer)))
+                {
+                    throw InputsCollide(
+                        snapshot!, $"'{name}'", (layer.LayerId, DatasetOf(snapshot!, layer.StorageLayerId, isRaster: false)?.Metadata.Id));
+                }
+
+                sameKind[layer.StorageLayerId] = layer;
                 inputs[key] = layer.StorageLayerId.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (reader is not null)
+            {
+                await EnsureNumbersBelongToNamedServicesAsync(reader, step, catalog, cancellationToken).ConfigureAwait(false);
             }
 
             steps.Add(step with { Inputs = inputs });
         }
 
-        return new JobInputPlan(plan with { Steps = steps }, [.. named.Values]);
+        return new JobInputPlan(plan with { Steps = steps }, [.. named.Values]) { NamedRasters = [.. namedRasters.Values] };
     }
+
+    // A step that names one input by service means its other inputs to come from there too. A bare number that leads anywhere
+    // else is refused in one way, whether that layer is missing, hidden or in another service.
+    private async Task EnsureNumbersBelongToNamedServicesAsync(
+        LayerReader reader,
+        AnalysisPlanStep step,
+        IProcessCatalog catalog,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = reader.Snapshot;
+        var services = NamedInputs(step, catalog).Select(static input => ParseName(input.Name)!.Service).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (services.Length == 0)
+        {
+            return;
+        }
+
+        var layers = snapshot.Graph.Services
+            .Where(service => services.Any(name => AnswersTo(snapshot.Graph, service, name)))
+            .SelectMany(service => snapshot.Index.PublicationsByService[service.Metadata.Id])
+            .Where(layer => snapshot.IsRoutable(layer) && snapshot.ResolveResource(layer) is not null)
+            .ToArray();
+        foreach (var reference in PlanLayerReferences.Derive(new AnalysisPlan { PlanId = step.StepId, IntentId = step.StepId, Steps = [step] }, catalog)
+            .Where(static reference => reference.Access == ProcessLayerAccess.Read))
+        {
+            var datasetId = DatasetOf(snapshot, reference.LayerId, reference.IsRaster)?.Metadata.Id;
+            var byStorageNumber = layers.Where(layer => layer.ResourceId == datasetId && snapshot.ResolveStorageLayerId(layer) == reference.LayerId);
+            var byLayerNumber = layers.Where(layer => layer.LayerIndex == reference.LayerId
+                && layer.ResourceId != datasetId && IsRasterLayer(snapshot, layer) == reference.IsRaster);
+            if ((await ReadableAsync(reader, byStorageNumber, cancellationToken).ConfigureAwait(false)).Length == 0
+                || (await ReadableAsync(reader, byLayerNumber, cancellationToken).ConfigureAwait(false)).Length > 0)
+            {
+                throw new GeoprocessingValidationException(
+                    $"'{reference.ParameterName}' of step '{step.StepId}' is the number {reference.LayerId.ToString(CultureInfo.InvariantCulture)}, "
+                    + "which does not mean one layer of the service this step names. Name the layer as 'service/layer number'.");
+            }
+        }
+    }
+
+    private static MetadataV2Object? DatasetOf(MetadataV2GraphSnapshot snapshot, int storageLayerId, bool isRaster)
+        => isRaster ? snapshot.ResolveRasterDataset(storageLayerId) : snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId);
+
+    private static bool IsRasterLayer(MetadataV2GraphSnapshot snapshot, MetadataV2Layer layer)
+        => snapshot.ResolveResource(layer)?.Type == MetadataV2ObjectType.RasterDataset;
+
+    private static bool NumberMeansDatasetOf(MetadataV2GraphSnapshot snapshot, JobInputLayer layer)
+        => snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(layer.StorageLayerId)?.Metadata.Id
+            == snapshot.Index.PublicationsById[layer.LayerId].ResourceId;
+
+    private static GeoprocessingValidationException InputsCollide(
+        MetadataV2GraphSnapshot snapshot,
+        string name,
+        (string LayerId, string? OtherDatasetId) input)
+        => new(snapshot.Index.PublicationsById[input.LayerId].ResourceId == input.OtherDatasetId
+            ? $"{name} and another input are layers of the same dataset. A job reads a dataset through one layer."
+            : $"{name} and another input are layers of different datasets with the same storage layer number. Read them in separate jobs.");
 
     // A request is identified by the layers it named, and a stored proposal keeps the names, so both use the plan as it was written.
     public static AnalysisPlan WithRequestedNames(AnalysisPlan plan, AnalysisPlan requested, IProcessCatalog catalog)
@@ -84,7 +154,7 @@ internal sealed class JobInputLayerBinder(
                 Steps = [.. plan.Steps.Zip(requested.Steps, (step, requestedStep) =>
                 {
                     var inputs = new Dictionary<string, string>(step.Inputs, StringComparer.Ordinal);
-                    foreach (var (key, name) in NamedInputs(requestedStep, catalog))
+                    foreach (var (key, name, _) in NamedInputs(requestedStep, catalog))
                     {
                         inputs[key] = name;
                     }
@@ -92,102 +162,6 @@ internal sealed class JobInputLayerBinder(
                     return step with { Inputs = inputs };
                 })]
             };
-
-    public async Task<JobSecurityContext> RecordGrantedLayersAsync(
-        JobInputPlan input,
-        AuthorizedJobInputSubmission submission,
-        CancellationToken cancellationToken)
-    {
-        var layers = await ResolveGrantedLayersAsync(input, submission, cancellationToken).ConfigureAwait(false);
-        if (submission.Security.InputLayers is { } approved && input.NamedLayers.Except(approved).Any())
-        {
-            throw ApprovedLayerReplaced();
-        }
-
-        return layers.Count > 0 || submission.Security.InputLayers is not null
-            ? submission.Security with { InputLayers = layers }
-            : submission.Security;
-    }
-
-    // The layers the submitter was admitted through. They are kept even while a dataset has only one, because another layer
-    // can take its place before the job runs or its result is published.
-    public async Task<IReadOnlyList<JobInputLayer>> ResolveGrantedLayersAsync(
-        JobInputPlan input,
-        AuthorizedJobInputSubmission submission,
-        CancellationToken cancellationToken)
-    {
-        var named = input.NamedLayers.Select(static layer => layer.StorageLayerId).ToHashSet();
-        var numbered = NumberedInputs(input.Plan, submission.Catalog);
-        var enrichedFrom = EnrichmentDatasetsRead(input.Plan).ToHashSet();
-        var namedAndEnrichedFrom = enrichedFrom.Where(named.Contains).ToArray();
-        var submitter = new JobSecurityScopeState(submission.Security);
-        var unnamed = numbered.Union(enrichedFrom).Except(named)
-            .Where(storageLayerId => !submitter.SubmitterIsAdministrator || submitter.InputLayerFor(storageLayerId) is not null)
-            .ToArray();
-        if (unnamed.Length == 0 && namedAndEnrichedFrom.Length == 0)
-        {
-            return input.NamedLayers;
-        }
-
-        var snapshot = await ReadCatalogAsync(cancellationToken).ConfigureAwait(false);
-        if (namedAndEnrichedFrom.Any(storageLayerId => snapshot is null || LayersDiffer(snapshot, storageLayerId)))
-        {
-            throw new GeoprocessingValidationException(
-                "The enrichment dataset and a named input are layers of the same dataset. A job reads a dataset through one layer.");
-        }
-
-        return snapshot is null
-            ? input.NamedLayers
-            :
-            [
-                .. input.NamedLayers,
-                .. await ResolveUnnamedAsync(
-                    new LayerReader(snapshot, submission.Principal),
-                    new UnnamedInputs(unnamed, numbered, submitter),
-                    cancellationToken).ConfigureAwait(false),
-            ];
-    }
-
-    private async Task<List<JobInputLayer>> ResolveUnnamedAsync(
-        LayerReader reader,
-        UnnamedInputs inputs,
-        CancellationToken cancellationToken)
-    {
-        var layers = new List<JobInputLayer>();
-        foreach (var storageLayerId in inputs.StorageLayerIds)
-        {
-            if (reader.Snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId) is { } resource
-                && await ReadableViewsAsync(reader, resource, cancellationToken).ConfigureAwait(false) is { Count: > 0 } readable)
-            {
-                var layerId = inputs.Submitter.InputLayerFor(storageLayerId) is { } approvedId
-                    ? RequireStillReadable(readable, approvedId)
-                    : ChooseLayer(reader.Snapshot, resource, (readable, inputs.Numbered.Contains(storageLayerId))).Metadata.Id;
-                layers.Add(new JobInputLayer(storageLayerId, layerId));
-            }
-            else if (inputs.Submitter.InputLayerFor(storageLayerId) is not null)
-            {
-                throw ApprovedLayerReplaced();
-            }
-        }
-
-        return layers;
-    }
-
-    private static string RequireStillReadable(List<MetadataV2Layer[]> readable, string approvedId)
-        => readable.Exists(view => Array.Exists(view, layer => string.Equals(layer.Metadata.Id, approvedId, StringComparison.Ordinal)))
-            ? approvedId
-            : throw ApprovedLayerReplaced();
-
-    private static MetadataV2Layer ChooseLayer(
-        MetadataV2GraphSnapshot snapshot,
-        MetadataV2Object resource,
-        (List<MetadataV2Layer[]> Readable, bool IsNumbered) input)
-        => input switch
-        {
-            ([var sameRows], _) => Array.Find(sameRows, static layer => layer.IsPrimary) ?? sameRows[0],
-            (_, true) => throw LayerNotNamed(resource),
-            _ => PrimaryAmong(snapshot, resource, input.Readable),
-        };
 
     // The layers the caller may read, grouped by the rows they show.
     private async Task<List<MetadataV2Layer[]>> ReadableViewsAsync(
@@ -263,12 +237,13 @@ internal sealed class JobInputLayerBinder(
         => ServiceProtocols.IsPreferredPublicationType(ServiceProtocols.FeatureServer, layer.PublicationType);
 
     // Services of different protocols can share one name, so a name can match several entries of the same layer. A feature
-    // layer wins over an image or map with the same number.
+    // layer wins over an image or map with the same number, unless the input is a raster.
     private async Task<JobInputLayer?> FindReadableLayerAsync(
         LayerReader reader,
-        string name,
+        (string Name, bool IsRaster) input,
         CancellationToken cancellationToken)
     {
+        var (name, isRaster) = input;
         if (ParseName(name) is not { } layerName)
         {
             return null;
@@ -281,8 +256,10 @@ internal sealed class JobInputLayerBinder(
             .Where(layer => layer.LayerIndex == layerName.LayerNumber && snapshot.IsRoutable(layer))
             .Where(layer => snapshot.Index.ResourcesById.ContainsKey(layer.ResourceId))
             .ToArray();
-        var views = layers
-            .Where(layer => IsFeatureLayer(layer) || !layers.Any(IsFeatureLayer))
+        var candidates = isRaster
+            ? layers.Where(layer => IsRasterLayer(snapshot, layer) || !layers.Any(other => IsRasterLayer(snapshot, other)))
+            : layers.Where(layer => !IsRasterLayer(snapshot, layer) && (IsFeatureLayer(layer) || !layers.Any(IsFeatureLayer)));
+        var views = candidates
             .GroupBy(layer => LayerReadSecurityTarget.ViewOf(snapshot, snapshot.Index.ResourcesById[layer.ResourceId], layer));
         JobInputLayer? found = null;
         foreach (var view in views)
@@ -340,9 +317,9 @@ internal sealed class JobInputLayerBinder(
             ? await provider.GetCurrentAsync(cancellationToken).ConfigureAwait(false)
             : null;
 
-    private static HashSet<int> NumberedInputs(AnalysisPlan plan, IProcessCatalog catalog)
+    private static HashSet<int> NumberedInputs(AnalysisPlan plan, IProcessCatalog catalog, bool isRaster = false)
         => PlanLayerReferences.Derive(plan, catalog)
-            .Where(static reference => reference.Access == ProcessLayerAccess.Read)
+            .Where(reference => reference.Access == ProcessLayerAccess.Read && reference.IsRaster == isRaster)
             .Select(static reference => reference.LayerId)
             .ToHashSet();
 
@@ -353,14 +330,15 @@ internal sealed class JobInputLayerBinder(
             .Where(static pin => int.TryParse(pin, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
             .Select(static pin => int.Parse(pin!, CultureInfo.InvariantCulture));
 
-    private static IEnumerable<(string Key, string Name)> NamedInputs(AnalysisPlanStep step, IProcessCatalog catalog)
+    private static IEnumerable<(string Key, string Name, bool IsRaster)> NamedInputs(AnalysisPlanStep step, IProcessCatalog catalog)
         => step.Kind != AnalysisPlanStepKind.Geoprocess || string.IsNullOrWhiteSpace(step.ProcessId)
             ? []
-            : from parameter in catalog.GetProcess(step.ProcessId)?.Parameters ?? []
+            : from definition in new[] { catalog.GetProcess(step.ProcessId) }.OfType<ProcessDefinition>()
+              from parameter in definition.Parameters
               where parameter.ValueType == ProcessParameterValueType.LayerId && parameter.LayerAccess == ProcessLayerAccess.Read
               from input in step.Inputs
               where string.Equals(input.Key, parameter.Name, StringComparison.OrdinalIgnoreCase) && IsLayerName(input.Value)
-              select (input.Key, input.Value);
+              select (input.Key, input.Value, PlanLayerReferences.NamesRaster(definition, parameter));
 
     private static LayerName? ParseName(string? value)
     {
@@ -386,7 +364,7 @@ internal sealed class JobInputLayerBinder(
             AuthorizationDenialReason.InsufficientGrant);
     }
 
-    private sealed record UnnamedInputs(int[] StorageLayerIds, HashSet<int> Numbered, JobSecurityScopeState Submitter);
+    private sealed record UnnamedInputs(int[] StorageLayerIds, HashSet<int> Numbered, JobSecurityScopeState Submitter, bool IsRaster);
 
     private sealed record LayerReader(MetadataV2GraphSnapshot Snapshot, ClaimsPrincipal Principal);
 

@@ -306,6 +306,14 @@ public static class MetadataV2GraphSnapshotExtensions
             .DistinctBy(static resource => resource.Metadata.Id);
     }
 
+    // A raster can also be registered on a dataset of another type, so the number falls back to that dataset.
+    public static MetadataV2Object? ResolveRasterDataset(this MetadataV2GraphSnapshot snapshot, int storageLayerId)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return snapshot.Index.RastersByStorageLayerId.GetValueOrDefault(storageLayerId)
+            ?? snapshot.Index.ResourcesByStorageLayerId.GetValueOrDefault(storageLayerId);
+    }
+
     public static MetadataV2StorageResourceResolution ResolveStorageResource(
         this MetadataV2GraphSnapshot snapshot,
         int storageLayerId,

@@ -250,8 +250,9 @@ internal sealed partial class PostgresFeatureLayerCopyService(
         if (layerId is int id)
         {
             var current = await metadata.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var resourceIds = current.Graph.StorageBindings.Where(b => b.StorageLayerId == id)
-                .Select(b => b.ResourceId).ToHashSet(StringComparer.Ordinal);
+            var resourceIds = current.ResourcesForStorageLayer(id)
+                .Where(static resource => resource.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table)
+                .Select(static resource => resource.Metadata.Id).ToHashSet(StringComparer.Ordinal);
             await metadata.SaveAsync(current.Graph with
             {
                 Resources = current.Graph.Resources.Where(r => !resourceIds.Contains(r.Metadata.Id)).ToArray(),
@@ -348,25 +349,8 @@ internal sealed partial class PostgresFeatureLayerCopyService(
     };
 
     private static MetadataV2Object ResolveFeatureResource(MetadataV2GraphSnapshot snapshot, int storageLayerId)
-    {
-        if (snapshot.Index.ResourcesByStorageLayerId.TryGetValue(storageLayerId, out var indexed)
-            && indexed.Type == MetadataV2ObjectType.FeatureDataset)
-        {
-            return indexed;
-        }
-
-        foreach (var binding in snapshot.Graph.StorageBindings)
-        {
-            if (binding.StorageLayerId == storageLayerId
-                && snapshot.Index.ResourcesById.TryGetValue(binding.ResourceId, out var candidate)
-                && candidate.Type == MetadataV2ObjectType.FeatureDataset)
-            {
-                return candidate;
-            }
-        }
-
-        return indexed ?? throw new InvalidOperationException("Source layer does not exist.");
-    }
+        => LayerDefinitionFilterScope.ResolveJobInputDataset(snapshot, storageLayerId)
+            ?? throw new InvalidOperationException("Source layer does not exist.");
 
     private static string ResolvePrimaryKeyFieldName(MetadataV2Field[] fields)
     {

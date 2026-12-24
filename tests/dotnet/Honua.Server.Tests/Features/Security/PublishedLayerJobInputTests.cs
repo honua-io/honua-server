@@ -11,6 +11,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.GeometryService.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -232,7 +233,7 @@ public sealed partial class PublishedLayerJobInputTests(PublishedLayerScopeMatri
         ],
     };
 
-    private GeoprocessingJobService CreateJobService()
+    private GeoprocessingJobService CreateJobService(IGeoprocessingRasterSourceResolver? rasters = null)
     {
         var authorization = Substitute.For<IOperatorAuthorizationEvaluator>();
         authorization
@@ -254,7 +255,8 @@ public sealed partial class PublishedLayerJobInputTests(PublishedLayerScopeMatri
             Substitute.For<IJobQueue>(),
             layerAccessAuthorizer: fixture.App.GetService<ILayerAccessAuthorizer>(),
             serviceScopeFactory: fixture.App.GetService<IServiceScopeFactory>(),
-            workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native));
+            workerPresence: new StubJobWorkerPresence(RuntimeProfiles.Native),
+            rasterSourceResolver: rasters);
     }
 
     private async Task<string[]> RunAsync(ExecutionJobRecord job)
@@ -267,24 +269,35 @@ public sealed partial class PublishedLayerJobInputTests(PublishedLayerScopeMatri
         return
         [
             .. features.RootElement.GetProperty("features").EnumerateArray()
-                .Select(static feature => feature.GetProperty("properties").TryGetProperty("name", out var name) ? name.GetString() ?? "" : ""),
+                .Select(static feature => feature.GetProperty("properties").TryGetProperty("name", out var name) ? name.ToString() : ""),
         ];
     }
 
     private async Task<JobExecutionResult> ExecuteAsync(ExecutionJobRecord job, List<string> artifacts)
     {
+        await using var geometry = fixture.App.GetService<IServiceScopeFactory>().CreateAsyncScope();
         await using var services = new ServiceCollection()
+            .AddSingleton(fixture.App.GetService<IMetadataV2GraphProvider>())
+            .AddSingleton(_ => geometry.ServiceProvider.GetRequiredService<IGeometryOperationService>())
             .AddSingleton<IDagFeatureSource>(new HonuaLayerDagSource(
                 fixture.App.GetService<IStreamingFeatureStore>(), fixture.App.GetService<IMetadataV2GraphProvider>()))
             .BuildServiceProvider();
-        var executor = new LayerFeatureProjectExecutor(
-            services.GetRequiredService<IServiceScopeFactory>(), Options(), NullLogger<LayerFeatureProjectExecutor>.Instance);
+        var executor = CreateExecutor(job, services.GetRequiredService<IServiceScopeFactory>());
         var context = Substitute.For<IJobExecutionContext>();
         context.When(target => target.PublishArtifactAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()))
             .Do(call => artifacts.Add(call.ArgAt<string>(0)));
         using var scope = JobSecurityScope.Begin(job.Audit.SubmitterSecurityContext);
         return await executor.ExecuteAsync(job with { Status = ExecutionJobStatus.Running }, context, CancellationToken.None);
     }
+
+    private static LayerSourcedFeatureExecutor CreateExecutor(ExecutionJobRecord job, IServiceScopeFactory scopes)
+        => GeoprocessingDispatchHelper.ResolveProcessId(job.Spec.Parameters) switch
+        {
+            "analytics.buffer-aggregate" => new LayerBufferAggregateExecutor(scopes, Options(), NullLogger<LayerBufferAggregateExecutor>.Instance),
+            "generalization.dissolve" => new LayerDissolveExecutor(scopes, Options(), NullLogger<LayerDissolveExecutor>.Instance),
+            "analytics.spatial-join" => new LayerSpatialJoinExecutor(scopes, Options(), NullLogger<LayerSpatialJoinExecutor>.Instance),
+            _ => new LayerFeatureProjectExecutor(scopes, Options(), NullLogger<LayerFeatureProjectExecutor>.Instance),
+        };
 
     private static IOptionsMonitor<GeoprocessingExecutorOptions> Options()
     {

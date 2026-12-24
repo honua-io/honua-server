@@ -211,9 +211,11 @@ public sealed class EdrStorageCollectionTests
     {
         var rasterStore = CreateRasterStore(SharedStorageId);
         var builder = new TestMetadataV2GraphBuilder()
-            .AddService("svc", "coverages", protocols: [ServiceProtocols.OgcApiCoverages]);
-        AddPrivateRasterPublication(builder, "priv", SharedStorageId);
-        AddPublicRasterPublication(builder, "pub", SharedStorageId);
+            .AddService("svc", "coverages", protocols: [ServiceProtocols.OgcApiCoverages])
+            .AddService("public-svc", "public-coverages", protocols: [ServiceProtocols.OgcApiCoverages], accessPolicy: Anonymous());
+        AddPrivateRasterPublication(builder, "dem", SharedStorageId);
+        builder.AddPublication(
+            "pub-public", "public-svc", "dem", storageBindingId: "dem-binding", publicationType: MetadataV2LayerType.OgcCollection);
         var (services, handler) = CreateHarness(builder, rasterStore);
 
         var context = Context(services, "/edr/collections/42", "");

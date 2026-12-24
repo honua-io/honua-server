@@ -45,7 +45,8 @@ public sealed class PlanLayerReferencesTests
             "import.dataset",
             "rasterLayerId",
             42,
-            ProcessLayerAccess.Insert));
+            ProcessLayerAccess.Insert,
+            IsRaster: true));
     }
 
     private static AnalysisPlan ImportPlan(string fileName, string rasterLayerId) => new()

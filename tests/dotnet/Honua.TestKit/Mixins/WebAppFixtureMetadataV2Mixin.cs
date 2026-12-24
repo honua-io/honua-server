@@ -113,7 +113,7 @@ internal static class WebAppFixtureMetadataV2Mixin
             }
         }
 
-        // ImageServer publications for the canonical raster test layer (TestServiceId/TestLayerId).
+        // Raster publications for the canonical raster test layer (TestServiceId/TestLayerId).
         // ImageServer handler tests resolve their layer index against this snapshot.
         builder
             .AddResource("res-image-test", "test-layer", MetadataV2ObjectType.RasterDataset)
@@ -125,7 +125,14 @@ internal static class WebAppFixtureMetadataV2Mixin
             .AddService(
                 "svc-image-test",
                 TestServiceId,
-                protocols: [MetadataV2ServiceProtocols.ImageServer, MetadataV2ServiceProtocols.Wcs])
+                protocols:
+                [
+                    MetadataV2ServiceProtocols.ImageServer,
+                    MetadataV2ServiceProtocols.Wcs,
+                    MetadataV2ServiceProtocols.Elevation,
+                    MetadataV2ServiceProtocols.Terrain,
+                ],
+                accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddPublication(
                 id: "pub-image-test",
                 serviceId: "svc-image-test",
@@ -203,6 +210,13 @@ internal static class WebAppFixtureMetadataV2Mixin
                 },
             };
         }
+
+        // A layer and its image layer have the same title.
+        var image = Array.FindIndex(resources, static resource => resource.Metadata.Id == "res-image-test");
+        resources[image] = resources[image] with
+        {
+            Metadata = resources[image].Metadata with { Title = GetSeededLayerName(TestLayerId) },
+        };
 
         for (var i = 0; i < resources.Length; i++)
         {

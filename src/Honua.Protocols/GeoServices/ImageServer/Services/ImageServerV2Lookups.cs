@@ -108,7 +108,8 @@ internal static class ImageServerV2Lookups
             .Select(publication => (
                 Publication: publication,
                 Service: snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ? service : null))
-            .OrderByDescending(static candidate =>
+            .OrderByDescending(candidate => snapshot.ResolveResource(candidate.Publication)?.Type == MetadataV2ObjectType.RasterDataset)
+            .ThenByDescending(static candidate =>
                 candidate.Service is not null
                 && ServiceProtocols.IsProtocolEnabled(candidate.Service, ServiceProtocols.ImageServer))
             .ThenByDescending(static candidate => candidate.Publication.IsPrimary)

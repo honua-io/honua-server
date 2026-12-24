@@ -516,6 +516,8 @@ internal static partial class LayerValidationHelpers
                 TenantScopeHelpers.IsPublicationVisible(context, p, matchedResource, matchedService);
         }
 
+        bool IsCandidate(MetadataV2Layer p) => IsReadBy(snapshot, p, requiredProtocol) && IsTenantVisible(p);
+
         var (numericPublication, numericAmbiguity) = await TryResolveNumericCollectionAsync(
             context,
             (snapshot, collectionId, requiredProtocol, IsTenantVisible, resolvedOperation),
@@ -535,7 +537,7 @@ internal static partial class LayerValidationHelpers
                     AdvertisedCollectionId(snapshot, publication, snapshot.ResolveResource(publication)),
                     collectionId,
                     StringComparison.OrdinalIgnoreCase),
-                IsTenantVisible,
+                IsCandidate,
                 publication => string.IsNullOrWhiteSpace(requiredProtocol) ||
                     (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var serviceForProtocol) &&
                      MetadataV2ServiceProtocols.IsProtocolEnabled(serviceForProtocol, publication, requiredProtocol)),
@@ -556,7 +558,7 @@ internal static partial class LayerValidationHelpers
         {
             var protocolMatches = snapshot.Graph.Publications.Where(p =>
                 MatchesCollectionId(p) &&
-                IsTenantVisible(p) &&
+                IsCandidate(p) &&
                 snapshot.Index.ServicesById.TryGetValue(p.ServiceId, out var s) &&
                 MetadataV2ServiceProtocols.IsProtocolEnabled(s, p, requiredProtocol));
             publication = protocolMatches
@@ -568,9 +570,9 @@ internal static partial class LayerValidationHelpers
                 .ThenByDescending(p => p.IsPrimary)
                 .FirstOrDefault();
         }
-        publication ??= snapshot.Graph.Publications.FirstOrDefault(p => MatchesCollectionId(p) && IsTenantVisible(p));
+        publication ??= snapshot.Graph.Publications.FirstOrDefault(p => MatchesCollectionId(p) && IsCandidate(p));
 
-        if (publication is null || !snapshot.IsRoutable(publication))
+        if (publication is null || !snapshot.IsRoutable(publication) || !IsReadBy(snapshot, publication, requiredProtocol))
         {
             return new MetadataV2ValidationResult(
                 false,
@@ -657,7 +659,7 @@ internal static partial class LayerValidationHelpers
             request.Access.CancellationToken.ThrowIfCancellationRequested();
             var id = snapshot.ResolveStorageLayerId(publication);
             if (!id.HasValue || (request.StorageLayerId.HasValue && id.Value != request.StorageLayerId.Value)
-                || (request.ResourceId is not null && publication.ResourceId != request.ResourceId))
+                || publication.ResourceId != (request.ResourceId ?? NumberedDatasetId(snapshot, id.Value, request.RequiredProtocol)))
             {
                 continue;
             }
