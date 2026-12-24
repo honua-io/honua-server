@@ -819,7 +819,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         => BuildGeometryExpression(query, FiniteGeometrySql.IsFinite);
 
     private string BuildGeometryExpression(FeatureQuery query, Func<string, string> isFinite)
-        => TryBuildGeometryGuardParts(query, isFinite) is { } parts
+        => TryBuildGeometryGuardParts(query, new(isFinite)) is { } parts
             ? FiniteGeometrySql.NullUnless(parts.Condition, parts.Expression)
             : "NULL";
 
