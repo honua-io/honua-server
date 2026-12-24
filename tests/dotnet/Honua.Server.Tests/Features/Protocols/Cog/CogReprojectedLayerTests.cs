@@ -282,7 +282,7 @@ public sealed class CogReprojectedLayerTests : IDisposable
         });
         matching.Should().BeGreaterThanOrEqualTo(mask.Length * 99 / 100);
 
-        static byte Scale(ushort value) => (byte)Math.Round(value / 257.0);
+        static byte Scale(ushort value) => (byte)(value / 257);
     }
 
     // protects=requests that cannot be drawn are explained with a parameter error; fails_when=they look like a missing tile or
