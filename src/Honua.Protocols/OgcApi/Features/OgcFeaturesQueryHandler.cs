@@ -175,18 +175,8 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     unifiedQueryValidation.ErrorMessage ?? "Invalid query parameters.");
             }
 
-            var unifiedQuery = _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource);
-            if (cursor.HasValue && resource.FindPrimaryIdField() is { } cursorIdField)
-            {
-                unifiedQuery = unifiedQuery with
-                {
-                    OrderBy = ImmutableArray.Create(new OrderByClause(
-                        cursorIdField.Name,
-                        ascending: true,
-                        cursorIdField.Type))
-                };
-            }
-
+            var unifiedQuery = OrderForCursor(
+                _queryProcessor.OptimizeQuery(queryAdapterResult.Query.Value, resource), cursor, resource);
             var query = _queryProcessor.ToFeatureQuery(unifiedQuery, resource);
             var featureReader = registeredQuery is null
                 ? await ResolveReaderAsync(snapshot, service, resource, publication, layerId,
@@ -411,11 +401,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
             else
             {
                 featureResult = await featureReader.QueryAsync(layerId, query, cancellationToken);
-                if (featureResult is { TotalCount: 0, HasMoreResults: false, Items.IsEmpty: true } &&
-                    featureReader is ICountedFeatureStreamReader counted && counted.ReturnsExactEmptyPageTotal(query))
-                {
-                    hasExactTotal = true;
-                }
+                hasExactTotal = IsExactEmptyPage(featureReader, query, featureResult.Value);
             }
 
             var encodedItems = pagedEncodedResult?.Items ?? encodedResult?.Items;

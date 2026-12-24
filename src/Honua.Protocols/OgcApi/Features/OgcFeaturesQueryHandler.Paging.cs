@@ -3,8 +3,10 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Query;
 using Honua.Infrastructure.Helpers;
 using Honua.Protocols.Ogc.Common;
 
@@ -62,6 +64,15 @@ internal sealed partial class OgcFeaturesQueryHandler
     private static bool CanUseKeysetCursor(MetadataV2Object resource, string? sortby)
         => string.IsNullOrWhiteSpace(sortby)
             && resource.FindPrimaryIdField() is { Type: MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger };
+
+    private static UnifiedQuery OrderForCursor(UnifiedQuery query, long? cursor, MetadataV2Object resource)
+        => cursor.HasValue && resource.FindPrimaryIdField() is { } idField
+            ? query with { OrderBy = [new OrderByClause(idField.Name, ascending: true, idField.Type)] }
+            : query;
+
+    private static bool IsExactEmptyPage(IFeatureReader reader, FeatureQuery query, QueryResult<Feature> page)
+        => page is { TotalCount: 0, HasMoreResults: false, Items.IsEmpty: true } &&
+            reader is ICountedFeatureStreamReader counted && counted.ReturnsExactEmptyPageTotal(query);
 
     private static CursorParseResult ParseCursorParameter(IQueryCollection query)
     {
