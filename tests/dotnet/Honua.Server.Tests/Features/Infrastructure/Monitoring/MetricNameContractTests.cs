@@ -45,7 +45,7 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
         @"\bby\s*\((?<labels>[^)]*)\)", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex YamlExpression = new(
-        @"^\s*expr:\s*(?<expr>.*)$",
+        @"^(?<indent> *)expr:[ \t]*(?<expr>.*(?:\r?\n(?:\k<indent> +\S.*|[ \t]*(?=\r?\n)))*)",
         RegexOptions.CultureInvariant | RegexOptions.Compiled | RegexOptions.Multiline);
 
     private readonly WebApplicationFactory<Program> _factory;
@@ -227,6 +227,9 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
             .ToList();
 
         labels.Should().NotBeEmpty();
+        CommittedPromqlExpressions().Should().Contain(
+            committed => committed.Path == "alerts.yml" && committed.Expression.Contains("raster_execution_queue_age"),
+            "an expression that spans several lines is checked too");
         labels.Where(label => !RasterExecutionTelemetry.IsAllowedMetricDimension(label)).Should().BeEmpty();
     }
 

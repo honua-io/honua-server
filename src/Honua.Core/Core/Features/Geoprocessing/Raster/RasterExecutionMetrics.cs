@@ -80,6 +80,7 @@ public static class RasterExecutionMetrics
             Failures.Add(0, RasterExecutionTelemetry.CreateFailureMetricTags(placement, failureClass));
         }
     }
+
     public static void Record(RasterExecutionTelemetrySummary summary)
     {
         ArgumentNullException.ThrowIfNull(summary);

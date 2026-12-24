@@ -165,6 +165,19 @@ public sealed partial class GdalRasterExecutionSummaryTests
     }
 
     [UnitTest]
+    public async Task ToolFailureFollowedByAWorkingTool_DoesNotExplainALaterFailure()
+    {
+        var summary = await RunAsync(GdalJobFactory.Job(ProcessId), async (_, _, cancellationToken) =>
+        {
+            await RunShellAsync(_scratch, "kill -9 $$", cancellationToken);
+            await RunShellAsync(_scratch, "true", cancellationToken);
+            return JobExecutionResult.Failed("result is too large");
+        });
+
+        summary.FailureClass.Should().Be(RasterTelemetryFailureClass.Other);
+    }
+
+    [UnitTest]
     public async Task MalformedStoredSource_KeepsTheExecutorsOwnResult()
     {
         var job = JobWithStagedSource(sourceLength: 16);
@@ -178,6 +191,7 @@ public sealed partial class GdalRasterExecutionSummaryTests
             job with { Spec = job.Spec with { Parameters = parameters } }, _context, CancellationToken.None);
 
         result.Status.Should().Be(ExecutionJobStatus.Failed);
+        _context.RasterExecutions.Should().ContainSingle().Which.Outcome.Should().Be(RasterTelemetryOutcome.Refused);
     }
 
     [UnitTest]

@@ -104,12 +104,7 @@ internal sealed class RasterExecutionRecorder
     public void ForgetToolFailure() => Update(() => ToolFailure = null);
 
     public void ObserveToolResult(GdalCommandResult result)
-    {
-        if (!result.Succeeded)
-        {
-            Update(() => ToolFailure = RasterFailureClassifier.ClassifyTool(result));
-        }
-    }
+        => Update(() => ToolFailure = result.Succeeded ? null : RasterFailureClassifier.ClassifyTool(result));
 
     public RasterExecutionTelemetrySummary Complete(RasterExecutionOutcome outcome)
     {

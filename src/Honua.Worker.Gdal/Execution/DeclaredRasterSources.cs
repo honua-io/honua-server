@@ -46,7 +46,7 @@ internal sealed class DeclaredRasterSources
         var declaredGrids = _sources.Select(DeclaredGridOf).OfType<GdalRasterDimensionGuard.RasterDimensions>().ToList();
         var declared = declaredGrids.Count == _sources.Count ? RasterInputTotals.Of(declaredGrids) : null;
         var totals = declared ?? RasterInputTotals.Of(openedInputs);
-        var stagedBytes = _sources.OfType<StagedArtifactRasterSourceDescriptor>().Select(source => source.Content.SizeBytes);
+        var stagedBytes = _sources.OfType<StagedArtifactRasterSourceDescriptor>().Select(source => source.Content?.SizeBytes ?? 0);
         return new RasterExecutionEstimateSummary
         {
             SourceCount = _sources.Count > 0 ? _sources.Count : openedInputs.Count,
