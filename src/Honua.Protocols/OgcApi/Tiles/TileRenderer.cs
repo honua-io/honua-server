@@ -14,6 +14,7 @@ namespace Honua.Protocols.Ogc.Api.Tiles;
 internal sealed class TileRenderer : IDisposable
 {
     internal const int TileSize = 256;
+    internal static readonly SKSizeI DefaultSize = new(TileSize, TileSize);
 
     // Features drawn near a tile edge (a point symbol, a stroke) spill over the seam, so the
     // query reaches this many pixels past the tile on every side.
@@ -30,7 +31,10 @@ internal sealed class TileRenderer : IDisposable
         public int? TargetSrid { get; init; }
     }
 
-    internal readonly record struct TileCanvas(TileBounds Bounds, RenderZoom Zoom);
+    internal readonly record struct TileCanvas(TileBounds Bounds, RenderZoom Zoom)
+    {
+        public SKSizeI Size { get; init; } = DefaultSize;
+    }
 
     private readonly TileCanvas _tile;
     private readonly SKSurface _surface;
@@ -39,7 +43,7 @@ internal sealed class TileRenderer : IDisposable
     {
         _tile = tile;
         _surface = SKSurface.Create(
-            new SKImageInfo(TileSize, TileSize, SKColorType.Rgba8888, SKAlphaType.Premul));
+            new SKImageInfo(tile.Size.Width, tile.Size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
         _surface.Canvas.Clear(SKColors.Transparent);
     }
 
@@ -49,7 +53,7 @@ internal sealed class TileRenderer : IDisposable
 
     internal static async Task<TileCanvas> CreateCanvasAsync(
         HttpContext context,
-        (TileBounds Bounds, int Srid) tile,
+        (TileBounds Bounds, int Srid, SKSizeI Size) tile,
         CancellationToken cancellationToken)
     {
         var bounds = tile.Bounds;
@@ -57,18 +61,18 @@ internal sealed class TileRenderer : IDisposable
             context,
             new SkiaMapRenderer.RenderExtent(bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax),
             tile.Srid,
-            TileSize,
-            TileSize,
+            tile.Size.Width,
+            tile.Size.Height,
             cancellationToken).ConfigureAwait(false);
-        return new TileCanvas(bounds, zoom);
+        return new TileCanvas(bounds, zoom) { Size = tile.Size };
     }
 
     // A geographic buffer stays inside the valid range: a latitude past 90 degrees makes the
     // database transform into another storage CRS fail.
-    internal static TileBounds BufferForQuery(TileBounds bounds, int srid)
+    internal static TileBounds BufferForQuery(TileBounds bounds, int srid, SKSizeI size)
     {
-        var marginX = (bounds.XMax - bounds.XMin) * QueryBufferPixels / TileSize;
-        var marginY = (bounds.YMax - bounds.YMin) * QueryBufferPixels / TileSize;
+        var marginX = (bounds.XMax - bounds.XMin) * QueryBufferPixels / size.Width;
+        var marginY = (bounds.YMax - bounds.YMin) * QueryBufferPixels / size.Height;
         var buffered = new TileBounds(
             bounds.XMin - marginX,
             bounds.YMin - marginY,
@@ -94,8 +98,8 @@ internal sealed class TileRenderer : IDisposable
             return;
         }
 
-        var scaleX = TileSize / extentWidth;
-        var scaleY = TileSize / extentHeight;
+        var scaleX = _tile.Size.Width / extentWidth;
+        var scaleY = _tile.Size.Height / extentHeight;
         RasterMapRenderingPipeline.RenderLayerToCanvas(
             _surface.Canvas,
             layer.Features,
