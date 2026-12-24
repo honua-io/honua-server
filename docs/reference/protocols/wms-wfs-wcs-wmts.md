@@ -131,6 +131,22 @@ Axis-order quirk: WMS 1.3.0 `BBOX` follows the CRS-defined axis order (lat,lon f
 
 > Open `https://server.example.com/ogc/services/roads/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=roads:centerlines&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=800&HEIGHT=600&FORMAT=image/png` in a browser.
 
+WMS limits:
+
+- `GetMap` accepts 50 layers and 4096 x 4096 pixels unless the server is configured
+  otherwise. WMS 1.3.0 capabilities state the values in `LayerLimit`, `MaxWidth`
+  and `MaxHeight`.
+- `FEATURE_COUNT` defaults to 1. In WMS 1.3.0 it applies to each queried layer, and
+  a value that is not positive counts as 1. In WMS 1.1.1 it applies to the whole
+  response.
+- One `GetFeatureInfo` response holds at most 1,000 features. In WMS 1.3.0 the queried
+  layers share that ceiling evenly, so no layer can use up the share of the next one.
+- `GetFeatureInfo` looks within 3 pixels of the clicked pixel and returns the nearest
+  features first.
+
+The catalog endpoint `/ogc/wms` lists layers without a `Name`, because it does not draw
+maps. The first keyword of each layer is its name on the WMS endpoint of its service.
+
 ### GetFeatureInfo JSON
 
 `INFO_FORMAT=application/json` returns a GeoJSON `FeatureCollection`. Each result
@@ -412,9 +428,12 @@ Rules to know:
 - An entry without a `name` (WMS) or without an `identifier` and `values` (WMTS)
   is ignored. Malformed metadata never fails a request.
 - A WMS layer that declares a `time` dimension owns it. The server does not add
-  a time dimension computed from the data for that layer, and it does not filter
-  that layer by the `TIME` parameter. Other layers in the same request are still
-  filtered.
+  a time dimension computed from the data for that layer. Other layers in the
+  same request are still filtered by `TIME`.
+- A declared WMS dimension describes the one state that the layer shows, which is
+  its `default`. A request for any other value is refused with
+  `InvalidDimensionValue`. A request that omits the dimension gets the default,
+  and the response has a `Warning: 99` header that names the value.
 - WMS 1.1.1 advertises a dimension named `elevation` with the units
   `EPSG:5703`. WMS 1.3.0 advertises the `units` you declare.
 - A WMTS layer with declared dimensions advertises those instead of a time
