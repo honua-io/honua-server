@@ -134,7 +134,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var pass = new MaintenancePass(connection, transaction, now, policy.OneMinuteRetention);
+        var pass = new MaintenancePass(transaction, now, policy.OneMinuteRetention);
 
         await DownsampleLatencyAsync(pass, FiveMinuteRollup, cancellationToken).ConfigureAwait(false);
         await DownsampleLatencyAsync(pass, HourlyRollup, cancellationToken).ConfigureAwait(false);
@@ -281,7 +281,8 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
             WHERE {StoredRowPrecedesSourcePruning}
             """;
 
-        await ExecuteDownsampleAsync(sql, pass, target, cancellationToken).ConfigureAwait(false);
+        await using var command = CreateDownsampleCommand(sql, pass, target);
+        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task DownsampleVitalsAsync(MaintenancePass pass, CoarseTier target, CancellationToken cancellationToken)
@@ -359,18 +360,19 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
             WHERE {StoredRowPrecedesSourcePruning}
             """;
 
-        await ExecuteDownsampleAsync(sql, pass, target, cancellationToken).ConfigureAwait(false);
+        await using var command = CreateDownsampleCommand(sql, pass, target);
+        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task ExecuteDownsampleAsync(string sql, MaintenancePass pass, CoarseTier target, CancellationToken cancellationToken)
+    private static NpgsqlCommand CreateDownsampleCommand(string sql, MaintenancePass pass, CoarseTier target)
     {
-        await using var command = new NpgsqlCommand(sql, pass.Connection, pass.Transaction);
+        var command = new NpgsqlCommand(sql, pass.Transaction.Connection, pass.Transaction);
         command.Parameters.AddWithValue("target_tier", NpgsqlDbType.Smallint, target.Tier);
         command.Parameters.AddWithValue("source_tier", NpgsqlDbType.Smallint, TierOneMinute);
         command.Parameters.AddWithValue("bucket_seconds", NpgsqlDbType.Integer, target.BucketSeconds);
         command.Parameters.AddWithValue("updated_at", NpgsqlDbType.TimestampTz, pass.Now);
         command.Parameters.AddWithValue("one_minute_retention_seconds", NpgsqlDbType.Double, pass.OneMinuteRetention.TotalSeconds);
-        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return command;
     }
 
     private static async Task<int> PruneAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string table, short tier, DateTimeOffset cutoff, CancellationToken cancellationToken)
@@ -509,6 +511,5 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
 
     private readonly record struct CoarseTier(short Tier, int BucketSeconds);
 
-    private readonly record struct MaintenancePass(
-        NpgsqlConnection Connection, NpgsqlTransaction Transaction, DateTimeOffset Now, TimeSpan OneMinuteRetention);
+    private readonly record struct MaintenancePass(NpgsqlTransaction Transaction, DateTimeOffset Now, TimeSpan OneMinuteRetention);
 }
