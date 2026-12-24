@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 import yaml
@@ -176,6 +178,21 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual("cyclonedx-json@1.5", sbom_step["with"]["format"])
         raw = (ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8")
         self.assertNotIn("--platform linux/amd64", raw)
+
+    def test_sbom_monitor_reports_an_image_it_could_not_pull_as_not_scanned(self) -> None:
+        wf = yaml.safe_load((ROOT / ".github/workflows/sbom-cve-monitor.yml").read_text(encoding="utf-8"))
+        steps = {step["name"]: step for step in wf["jobs"]["scan-shipped-sbom"]["steps"]}
+        convert = steps["Convert findings and dispatch advisories when configured"]
+        self.assertEqual("steps.resolve.outputs.target_available == 'true'", convert.get("if"))
+        report = steps["Report an image that was not scanned"]
+        self.assertEqual("steps.resolve.outputs.target_available == 'false'", report["if"])
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary.md"
+            env = {"PATH": os.environ["PATH"], "GITHUB_STEP_SUMMARY": str(summary),
+                   "IMAGE_REF": "registry.example/server:gone", "TARGET_PLATFORM": "linux/arm64"}
+            subprocess.run(["bash", "-e", "-c", report["run"]], env=env, check=True)
+            self.assertIn("Nothing was scanned: `registry.example/server:gone` (linux/arm64) could not be pulled.",
+                          summary.read_text(encoding="utf-8"))
 
     def test_release_workflows_default_to_arm64_inventory_registration(self) -> None:
         assets = yaml.safe_load((ROOT / ".github/workflows/release-security-assets.yml").read_text(encoding="utf-8"))

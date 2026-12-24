@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -157,6 +158,36 @@ class ScriptsPythonTestRatchetTests(unittest.TestCase):
             self.assertNotIn("scripts/ci/pkg/test_in_pkg.py", dead)
             self.assertIn("scripts/ci/sub/test_no_init.py", dead)
 
+    def _ci_surface_answer(self, path: str) -> str:
+        result = subprocess.run(
+            ["bash", str(ROOT / "scripts/ci/pr-touches-ci-surface.sh"), "--paths"],
+            input=path + "\n",
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        return result.stdout.splitlines()[0]
+
+    def test_pr_touches_ci_surface_covers_the_sources_that_router_fixtures_read(self) -> None:
+        maps_runner = (ROOT / "scripts/conformance/ogc/run-ogc-maps-conformance-tests.sh").read_text(encoding="utf-8")
+        maps_classes = re.findall(r"FullyQualifiedName~(\w+)", maps_runner)
+        maps_sources = [
+            str(path.relative_to(ROOT))
+            for name in maps_classes
+            for path in (ROOT / "tests/dotnet").glob(f"Honua.Protocols.OgcApi.*/**/{name}.cs")
+        ]
+        self.assertEqual(len(maps_sources), len(maps_classes))
+        for path in (
+            *maps_sources,
+            "tests/dotnet/Honua.TestKit/DatumGridPostgresFixture.cs",
+            "tests/dotnet/Honua.TestKit/GeoServerFixture.cs",
+            "src/Honua.Core/Core/Features/Assets/WorkTaskContracts.cs",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                self.assertEqual(self._ci_surface_answer(path), "ci_surface=true")
+        self.assertEqual(self._ci_surface_answer("tests/dotnet/Honua.TestKit/MapServerFixture.cs"), "ci_surface=false")
+
     def test_pr_touches_ci_surface_covers_all_ratchet_inputs(self) -> None:
         paths = "\n".join(
             [
@@ -168,15 +199,7 @@ class ScriptsPythonTestRatchetTests(unittest.TestCase):
             ]
         ) + "\n"
         for line in paths.splitlines():
-            res = subprocess.run(
-                ["bash", str(ROOT / "scripts/ci/pr-touches-ci-surface.sh"), "--paths"],
-                input=line + "\n",
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            self.assertEqual(res.returncode, 0, f"{line}: {res.stdout}{res.stderr}")
-            self.assertIn("ci_surface=true", res.stdout)
+            self.assertEqual(self._ci_surface_answer(line), "ci_surface=true", line)
 
 
 class NormalizationNodeFailClosedTests(unittest.TestCase):

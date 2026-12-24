@@ -28,6 +28,7 @@
     <ProjectReference Include="../Honua.TestKit.Abstractions/Honua.TestKit.Abstractions.csproj" />
     <ProjectReference Include="../Honua.TestKit.Core/Honua.TestKit.Core.csproj" />
     <ProjectReference Include="../../../src/Honua.Hosting/Honua.Hosting.csproj" />
+    <Compile Include="../Shared/TelemetrySupport/ActivityCapture.cs" Link="Shared/ActivityCapture.cs" />
     <Compile Include="../Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs" Link="Shared/ImageServerZarrTestFixture.cs" />
     <Compile Include="../Shared/ProtocolUnits/GeoServices/GeoServicesErrorAssertions.cs" Link="Shared/GeoServicesErrorAssertions.cs" />
     <Compile Include="../Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs" Link="Shared/PbfQueryFormatterTests.Shared.cs" />

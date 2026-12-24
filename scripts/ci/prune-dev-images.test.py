@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,6 +24,15 @@ SPEC.loader.exec_module(MODULE)
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc)
+FAKE_GH_RUN_LIST = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+from urllib.parse import parse_qs, urlsplit
+_, url, _, expression = sys.argv[1:]
+query = {name: values[0] for name, values in parse_qs(urlsplit(url).query).items()}
+size, page = int(query["per_page"]), int(query.get("page", 1))
+runs = json.load(open(os.environ["RUNS"]))[(page - 1) * size:page * size]
+sys.exit(subprocess.run(["jq", "-r", expression], input=json.dumps({"workflow_runs": runs}), text=True).returncode)
+"""
 
 
 def version(version_id: int, days_old: float, *tag_names: str) -> dict:
@@ -115,6 +127,33 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('startswith("CI affected ")', find["run"])
         self.assertIn('startswith("CI affected deferred ") | not', find["run"])
         self.assertIn("status=success", find["run"])
+
+    def _resolve_polled_sha(self, runs):
+        find = next(step for step in self.jobs["resolve"]["steps"] if step.get("id") == "sha")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "runs.json").write_text(json.dumps(runs))
+            gh = root / "gh"
+            gh.write_text(FAKE_GH_RUN_LIST)
+            gh.chmod(0o755)
+            env = {"PATH": f"{root}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "honua-io/honua-server",
+                   "RUNS": str(root / "runs.json"), "GITHUB_OUTPUT": str(root / "output"),
+                   "EVENT_SHA": "", "DISPATCHED_SHA": ""}
+            result = subprocess.run(["bash", "-e", "-c", find["run"]], env=env, capture_output=True, text=True)
+            return result, (root / "output").read_text() if (root / "output").exists() else ""
+
+    def test_the_poll_finds_a_green_affected_run_behind_pages_of_other_runs(self):
+        def green(title, sha):
+            return {"display_title": title, "head_sha": sha * 40, "head_repository": {"full_name": "honua-io/honua-server"}}
+
+        others = [green("CI affected deferred a..b", "d")] * 230 + [green("CI full ", "f")]
+        for ahead in ([], others):
+            with self.subTest(ahead=len(ahead)):
+                result, output = self._resolve_polled_sha([*ahead, green("CI affected a..b", "a"), green("CI affected a..b", "b")])
+                self.assertEqual((result.returncode, output), (0, f"sha={'a' * 40}\n"), result.stdout + result.stderr)
+        result, output = self._resolve_polled_sha(others)
+        self.assertEqual((result.returncode, output), (1, ""))
+        self.assertIn("no green affected trunk run to build", result.stdout)
 
     def test_green_affected_trunk_runs_hand_their_sha_over_by_dispatch(self):
         dispatch_input = self.workflow["on"]["workflow_dispatch"]["inputs"]["sha"]

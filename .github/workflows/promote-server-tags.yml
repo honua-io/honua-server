@@ -112,17 +112,32 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify build provenance attestations and multi-arch index
+      - name: Verify the signer, image kind and multi-arch index
         env:
           GH_TOKEN: ${{ github.token }}
           SERVER_AOT_DIGEST: ${{ inputs.server_aot_digest }}
           SERVER_JIT_DIGEST: ${{ inputs.server_jit_digest }}
         run: |
           set -euo pipefail
+          # The nightly build publishes other images to the same package, so the signer alone does not name the kind.
+          verify_server_image() {
+            local ref="$1" compilation="$2" signers="$3" kinds
+            gh attestation verify "oci://${ref}" \
+              --repo honua-io/honua-server \
+              --cert-identity-regex "^https://github\\.com/honua-io/honua-server/\\.github/workflows/(${signers})\$" \
+              --predicate-type https://slsa.dev/provenance/v1
+            kinds="$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}' | jq -c '
+              [if has("config") then . else .[] end | .config.Labels // {}
+                | [."honua.runtime.profile", ."honua.runtime.compilation", ."honua.store.profile"]] | unique')"
+            if [[ "$kinds" != "[[\"web\",\"${compilation}\",\"postgis\"]]" ]]; then
+              echo "::error::${ref} is not the ${compilation} PostGIS server image on every platform; its labels say ${kinds:-nothing}"
+              exit 1
+            fi
+          }
+          nightly_build='nightly-container-build\.yml@refs/(heads/trunk|tags/nightly-candidate-[0-9a-f]{7})'
+          release_bundle='release-bundle\.yml@refs/heads/trunk'
           aot_ref="${IMAGE}@${SERVER_AOT_DIGEST}"
-          gh attestation verify "oci://${aot_ref}" \
-            --repo honua-io/honua-server \
-            --predicate-type https://slsa.dev/provenance/v1
+          verify_server_image "$aot_ref" native-aot "$nightly_build"
           media_type="$(docker buildx imagetools inspect --raw "$aot_ref" | jq -r '.mediaType // empty')"
           case "$media_type" in
             application/vnd.oci.image.index.v1+json|application/vnd.docker.distribution.manifest.list.v2+json)
@@ -133,10 +148,7 @@ jobs:
               ;;
           esac
           if [[ -n "$SERVER_JIT_DIGEST" ]]; then
-            jit_ref="${IMAGE}@${SERVER_JIT_DIGEST}"
-            gh attestation verify "oci://${jit_ref}" \
-              --repo honua-io/honua-server \
-              --predicate-type https://slsa.dev/provenance/v1
+            verify_server_image "${IMAGE}@${SERVER_JIT_DIGEST}" jit "${nightly_build}|${release_bundle}"
           fi
 
       - name: Promote GHCR tags (preserving multi-arch OCI index)
