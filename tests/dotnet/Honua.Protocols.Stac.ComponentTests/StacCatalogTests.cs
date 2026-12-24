@@ -238,7 +238,7 @@ public sealed class StacCatalogTests : IClassFixture<StacComponentFixture>
         search.GetProperty("get").GetProperty("parameters").EnumerateArray()
             .Select(reference => parameters.GetProperty(reference.GetProperty("$ref").GetString()!.Split('/')[^1]).GetProperty("name").GetString())
             .Should().BeEquivalentTo(
-                "limit", "bbox", "datetime", "intersects", "ids", "collections", "fields", "sortby", "filter", "filter-lang", "filter-crs");
+                "limit", "offset", "bbox", "datetime", "intersects", "ids", "collections", "fields", "sortby", "filter", "filter-lang", "filter-crs");
         parameters.GetProperty("limit").GetProperty("schema").GetProperty("minimum").GetInt32().Should().Be(1);
         search.GetProperty("post").GetProperty("requestBody").GetProperty("required").GetBoolean().Should().BeTrue();
         root.GetProperty("components").GetProperty("schemas").GetProperty("searchBody").GetProperty("properties")
