@@ -44,6 +44,8 @@ internal sealed record CogStandaloneTileOutcome
 
     public CogTileFailure? Failure { get; init; }
 
+    public RasterRenderError? RenderError { get; init; }
+
     public bool ReadFailed { get; init; }
 }
 
@@ -322,6 +324,8 @@ internal sealed partial class CogTileResolver
         public bool AsyncRequested { get; init; }
 
         public RasterRenderSpec? RenderSpec { get; init; }
+
+        public bool HasRenderParameters => RenderSpec is { IsDefault: false };
 
         // Set for callers that draw the tile into a larger image instead of handing it out.
         public bool IsForComposition { get; init; }

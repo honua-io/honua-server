@@ -172,6 +172,11 @@ internal sealed class ErrorResponseFormatterOptions
 
     public string? MachineCode { get; init; }
 
+    // Where in the refused parameter value the problem is.
+    public int? Position { get; init; }
+
+    public string? JsonPointer { get; init; }
+
     public int? GeoServicesBodyCode { get; init; }
 
     // GeoServices errors stay HTTP 200 except a rejection the client reads from the transport status alone, and a token challenge stays on 200.

@@ -1,11 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Runtime.InteropServices;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Raster.Rendering;
 using Honua.Core.Features.Tiles;
+using Honua.Infrastructure.Rendering;
 using Microsoft.Extensions.Logging;
 using SkiaSharp;
 
@@ -13,7 +13,7 @@ namespace Honua.Server.Features.Protocols.Cog;
 
 internal static class CogTileDecoder
 {
-    private const int DefaultLossyEncodeQuality = 85;
+    private const string RawSamples = "application/octet-stream";
 
     public static RasterResult? DecodeAndFormat(CogTileDecodeContext context, byte[] tileData, ILogger logger)
     {
@@ -24,13 +24,13 @@ internal static class CogTileDecoder
             return null;
         }
 
-        if (TryPrepareTileSamples(context, assembled) is not { } prepared)
+        if (context.RenderSpec is { IsDefault: false } spec)
         {
-            return null;
+            return RenderStoredTile(context, spec, assembled);
         }
 
-        var (decompressedData, contentType, metadata) = prepared;
-        (decompressedData, contentType) = EncodeRequestedFormat((decompressedData, contentType), outputFormat, context with { Metadata = metadata });
+        var metadata = context.Metadata;
+        var (decompressedData, contentType) = EncodeRequestedFormat(DecodeStoredSamples(context, assembled), outputFormat, context);
         if (!CanServeRequestedFormat(outputFormat, contentType))
         {
             var requestedFormat = FormatName(outputFormat);
@@ -49,37 +49,35 @@ internal static class CogTileDecoder
         };
     }
 
-    private static (byte[] Data, string ContentType, CogMetadata Metadata)? TryPrepareTileSamples(
-        CogTileDecodeContext context,
-        byte[] assembled)
+    private static (byte[] Data, string ContentType) DecodeStoredSamples(CogTileDecodeContext context, byte[] assembled)
     {
         var metadata = context.Metadata;
         var predictor = context.Overview.Predictor > 0 ? context.Overview.Predictor : metadata.Predictor;
         var layout = new TilePixelLayout(metadata.TileWidth, metadata.BandCount, metadata.BitsPerSample, predictor, metadata.IsLittleEndian);
-        var (decompressedData, contentType) = TileDecompressor.Decompress(assembled, metadata.Compression, layout);
-        if (context.RenderSpec is { IsDefault: false } && contentType != "application/octet-stream")
+        var (samples, contentType) = TileDecompressor.Decompress(assembled, metadata.Compression, layout);
+        return context.Quadrant is { } quadrant
+            ? (CogTileOverzoom.Upsample(samples, metadata, quadrant), contentType)
+            : (samples, contentType);
+    }
+
+    private static RasterResult? RenderStoredTile(CogTileDecodeContext context, RasterRenderSpec spec, byte[] assembled)
+    {
+        var (samples, contentType) = DecodeStoredSamples(context, assembled);
+        var metadata = context.Metadata;
+        if (contentType != RawSamples)
         {
-            if (TryDecodeJpegForRender(decompressedData, contentType, metadata) is not { } decoded)
+            if (TryDecodeJpegForRender(samples, contentType, metadata) is not { } jpeg)
             {
                 return null;
             }
 
-            (decompressedData, metadata) = decoded;
-            contentType = "application/octet-stream";
+            (samples, metadata) = jpeg;
         }
 
-        if (context.Quadrant is { } quadrant)
-        {
-            decompressedData = CogTileOverzoom.Upsample(decompressedData, metadata, quadrant);
-        }
-
-        if (context.RenderSpec is not { IsDefault: false } renderSpec)
-        {
-            return (decompressedData, contentType, metadata);
-        }
-
-        var rendered = CogTileRenderProcessor.Apply(metadata, decompressedData, renderSpec);
-        return rendered is null ? null : (rendered.Samples, contentType, rendered.Metadata);
+        return CogRenderedTileEncoder.ToBlock(samples, metadata, spec) is { } block
+            && CogRenderedTileEncoder.Encode(block, spec, context.OutputFormat ?? MapOutputFormat(context.Format)) is { } encoded
+            ? new RasterResult { Data = encoded.Data, ContentType = encoded.ContentType, Width = block.Width, Height = block.Height, Srid = metadata.Srid }
+            : null;
     }
 
     internal static CogTileOutputFormat MapOutputFormat(RasterFormat format) => format switch
@@ -172,7 +170,7 @@ internal static class CogTileDecoder
         CogTileDecodeContext context)
     {
         var (data, contentType) = tile;
-        if (contentType != "application/octet-stream")
+        if (contentType != RawSamples)
         {
             return (data, contentType);
         }
@@ -185,9 +183,10 @@ internal static class CogTileDecoder
 
         if (outputFormat is CogTileOutputFormat.Jpeg or CogTileOutputFormat.WebP)
         {
-            var encoded = EncodeDisplayImageWithSkia(data, context.Metadata, outputFormat);
-            var targetMime = outputFormat == CogTileOutputFormat.WebP ? "image/webp" : "image/jpeg";
-            return encoded is not null ? (encoded, targetMime) : (data, contentType);
+            return CogTileEncoder.DecodeToRgba8888(data, context.Metadata) is { } rgba
+                && RasterTileImageEncoder.Encode(rgba, (context.Metadata.TileWidth, context.Metadata.TileHeight), outputFormat) is { } encoded
+                ? encoded
+                : (data, contentType);
         }
 
         if (outputFormat is CogTileOutputFormat.Tiff or CogTileOutputFormat.Cog)
@@ -207,40 +206,13 @@ internal static class CogTileDecoder
         return (data, contentType);
     }
 
-    private static byte[]? EncodeDisplayImageWithSkia(
-        byte[] samples,
-        CogMetadata metadata,
-        CogTileOutputFormat outputFormat)
-    {
-        var rgba = CogTileEncoder.DecodeToRgba8888(samples, metadata);
-        if (rgba is null)
-        {
-            return null;
-        }
-
-        return EncodeRgbaWithSkia(rgba, (metadata.TileWidth, metadata.TileHeight), outputFormat);
-    }
-
-    internal static byte[]? EncodeRgbaWithSkia(byte[] rgba, (int Width, int Height) size, CogTileOutputFormat outputFormat)
-    {
-        var info = new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
-        using var bitmap = new SKBitmap(info);
-        Marshal.Copy(rgba, 0, bitmap.GetPixels(), rgba.Length);
-        var skFormat = outputFormat == CogTileOutputFormat.WebP
-            ? SKEncodedImageFormat.Webp
-            : SKEncodedImageFormat.Jpeg;
-        using var image = SKImage.FromBitmap(bitmap);
-        using var encoded = image.Encode(skFormat, DefaultLossyEncodeQuality);
-        return encoded?.ToArray();
-    }
-
     private static bool CanServeRequestedFormat(CogTileOutputFormat requestedFormat, string contentType) => requestedFormat switch
     {
         CogTileOutputFormat.Png => contentType == "image/png",
         CogTileOutputFormat.Jpeg => contentType == "image/jpeg",
         CogTileOutputFormat.WebP => contentType == "image/webp",
         CogTileOutputFormat.Tiff or CogTileOutputFormat.Cog => contentType == "image/tiff",
-        CogTileOutputFormat.Raw => contentType == "application/octet-stream",
+        CogTileOutputFormat.Raw => contentType == RawSamples,
         _ => false,
     };
 

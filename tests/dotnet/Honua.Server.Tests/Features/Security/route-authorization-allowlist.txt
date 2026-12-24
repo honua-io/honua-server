@@ -46,6 +46,8 @@ anonymous GET /api/v{version:apiVersion}/open-data/datasets/{id}/schema.org
 anonymous GET /api/v{version:apiVersion}/open-data/stac
 anonymous GET /api/v{version:apiVersion}/open-data/stac/collections/{collectionId}
 anonymous GET /api/v{version:apiVersion}/open-data/stac/collections/{collectionId}/items/{itemId}
+anonymous GET /api/v{version:apiVersion}/raster/colormaps
+anonymous GET /api/v{version:apiVersion}/raster/colormaps/{colormapId}
 anonymous GET /api/v{version:apiVersion}/routing/
 anonymous GET /api/v{version:apiVersion}/streaming/features
 anonymous GET /api/v{version:apiVersion}/streaming/features/capabilities

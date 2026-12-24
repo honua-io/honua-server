@@ -7,22 +7,20 @@ using Honua.Core.Features.Raster.Domain;
 
 namespace Honua.Core.Features.Raster.Rendering;
 
-public sealed record RasterRenderSpecBindError(string Code, string Message, int? Position = null);
-
 public sealed record RasterRenderSpecBindResult
 {
     public bool IsSuccess => Error is null;
 
     public RasterRenderSpec? Spec { get; init; }
 
-    public RasterRenderSpecBindError? Error { get; init; }
+    public RasterRenderError? Error { get; init; }
 
     public static RasterRenderSpecBindResult Success(RasterRenderSpec spec) => new() { Spec = spec };
 
-    public static RasterRenderSpecBindResult Fail(string code, string message, int? position = null)
-        => new() { Error = new RasterRenderSpecBindError(code, message, position) };
+    public static RasterRenderSpecBindResult Fail(string code, string message)
+        => new() { Error = new RasterRenderError(code, message) };
 
-    public static RasterRenderSpecBindResult FromError(RasterRenderSpecBindError error)
+    public static RasterRenderSpecBindResult FromError(RasterRenderError error)
         => new() { Error = error };
 }
 
@@ -37,7 +35,7 @@ public static partial class RasterRenderSpecQueryBinder
 
         if (FindUnsupportedParameter(lookup) is { } unsupported)
         {
-            return RasterRenderSpecBindResult.Fail("unsupported_parameter", $"Parameter '{unsupported}' is not supported.");
+            return RasterRenderSpecBindResult.Fail(RasterRenderErrorCodes.UnsupportedParameter, $"Parameter '{unsupported}' is not supported.");
         }
 
         var rawResult = ReadRawInputs(lookup);
@@ -68,6 +66,7 @@ public static partial class RasterRenderSpecQueryBinder
         {
             Bands = bands.Value,
             Expression = GetSingle(lookup, "expression"),
+            ExpressionJson = GetSingle(lookup, "expressionJson"),
             Rescale = GetList(lookup, "rescale"),
             ColormapName = colormapName.Value,
             Colormap = GetSingle(lookup, "colormap"),
@@ -83,7 +82,7 @@ public static partial class RasterRenderSpecQueryBinder
     private static RasterRenderSpecBindResult BuildSpec(RawInputs raw)
     {
         var bands = ParseBands(raw.Bands);
-        var expression = ParseExpression(raw.Expression);
+        var expression = ParseExpression(raw);
         var rescale = ParseRescale(raw.Rescale);
         var colormap = ParseColormap(raw.Colormap);
         var noData = ParseNoData(raw.NoData);
@@ -121,12 +120,19 @@ public static partial class RasterRenderSpecQueryBinder
             : null;
         if (parts.Bands is not null && parts.Expression is not null)
         {
-            return RasterRenderSpecBindResult.Fail("conflicting_parameter", "Parameters 'bands' and 'expression' are mutually exclusive.");
+            return RasterRenderSpecBindResult.Fail(RasterRenderErrorCodes.ConflictingParameter, "Parameters 'bands' and 'expression' are mutually exclusive.");
+        }
+
+        if (colormapName is not null && !RasterColormapCatalog.Contains(colormapName))
+        {
+            return RasterRenderSpecBindResult.Fail(
+                RasterRenderErrorCodes.InvalidParameter,
+                $"Unknown colormap '{colormapName}'. GET /api/v1/raster/colormaps lists the available ids.");
         }
 
         if (colormapName is not null && (parts.Colormap.Points is not null || parts.Colormap.Intervals is not null))
         {
-            return RasterRenderSpecBindResult.Fail("conflicting_parameter", "Parameters 'colormapName' and 'colormap' are mutually exclusive.");
+            return RasterRenderSpecBindResult.Fail(RasterRenderErrorCodes.ConflictingParameter, "Parameters 'colormapName' and 'colormap' are mutually exclusive.");
         }
 
         return RasterRenderSpecBindResult.Success(new RasterRenderSpec
@@ -150,7 +156,7 @@ public static partial class RasterRenderSpecQueryBinder
     private static string? FindUnsupportedParameter(Dictionary<string, IReadOnlyList<string>> lookup)
         => UnsupportedParameters.FirstOrDefault(lookup.ContainsKey);
 
-    private static RasterRenderSpecBindResult FailErr(RasterRenderSpecBindError error)
+    private static RasterRenderSpecBindResult FailErr(RasterRenderError error)
         => RasterRenderSpecBindResult.FromError(error);
 
     private static string? GetSingle(Dictionary<string, IReadOnlyList<string>> lookup, string key)
@@ -179,7 +185,7 @@ public static partial class RasterRenderSpecQueryBinder
         return areEqual(canonical, alias)
             ? ParseValue<IReadOnlyList<string>>.Ok(canonical)
             : ParseValue<IReadOnlyList<string>>.Fail(
-                "conflicting_parameter",
+                RasterRenderErrorCodes.ConflictingParameter,
                 $"Conflicting values supplied for '{pair.Canonical}' and '{pair.Alias}'.");
     }
 
@@ -222,7 +228,7 @@ public static partial class RasterRenderSpecQueryBinder
         if (tokens.Length is 0 or > RasterRenderSpec.MaxBands)
         {
             return ParseValue<IReadOnlyList<int>?>.Fail(
-                "invalid_parameter",
+                RasterRenderErrorCodes.InvalidParameter,
                 $"Parameter 'bands' must specify between 1 and {RasterRenderSpec.MaxBands} band indices.");
         }
 
@@ -231,7 +237,7 @@ public static partial class RasterRenderSpecQueryBinder
         {
             if (!int.TryParse(tokens[i], NumberStyles.None, CultureInfo.InvariantCulture, out var index) || index < 1)
             {
-                return ParseValue<IReadOnlyList<int>?>.Fail("invalid_parameter", $"Invalid band index '{tokens[i]}'.");
+                return ParseValue<IReadOnlyList<int>?>.Fail(RasterRenderErrorCodes.InvalidParameter, $"Invalid band index '{tokens[i]}'.");
             }
 
             parsed[i] = index;
@@ -240,31 +246,34 @@ public static partial class RasterRenderSpecQueryBinder
         return ParseValue<IReadOnlyList<int>?>.Ok(parsed);
     }
 
-    private static ParseValue<RasterExpression?> ParseExpression(string? raw)
+    private static ParseValue<RasterExpression?> ParseExpression(RawInputs raw)
     {
-        if (raw is null)
-        {
-            return ParseValue<RasterExpression?>.Ok(null);
-        }
-
         try
         {
-            return ParseValue<RasterExpression?>.Ok(RasterExpressionParser.Parse(raw));
+            var infix = raw.Expression is null ? null : RasterExpression.Parse(raw.Expression);
+            var json = raw.ExpressionJson is null ? null : RasterExpression.ParseJson(raw.ExpressionJson);
+            return infix is null || json is null || infix.ToCanonicalJson() == json.ToCanonicalJson()
+                ? ParseValue<RasterExpression?>.Ok(infix ?? json)
+                : ParseValue<RasterExpression?>.Fail(
+                    RasterRenderErrorCodes.ConflictingParameter,
+                    "Conflicting values supplied for 'expression' and 'expressionJson'.");
         }
         catch (RasterExpressionException ex)
         {
-            return ParseValue<RasterExpression?>.Fail(ex.Code, ex.Message, ex.Position);
+            return new ParseValue<RasterExpression?>(
+                null,
+                new RasterRenderError(ex.Code, ex.Message) { Position = ex.Position, JsonPointer = ex.JsonPointer });
         }
     }
 
-    private readonly record struct ParseValue<T>(T Value, RasterRenderSpecBindError? Error)
+    private readonly record struct ParseValue<T>(T Value, RasterRenderError? Error)
     {
         public bool IsSuccess => Error is null;
 
         public static ParseValue<T> Ok(T value) => new(value, null);
 
-        public static ParseValue<T> Fail(string code, string message, int? position = null)
-            => new(default!, new RasterRenderSpecBindError(code, message, position));
+        public static ParseValue<T> Fail(string code, string message)
+            => new(default!, new RasterRenderError(code, message));
     }
 
     private readonly record struct ParsedColormap(RasterColormap? Points, IReadOnlyList<RasterColormapInterval>? Intervals);
@@ -286,6 +295,7 @@ public static partial class RasterRenderSpecQueryBinder
     {
         public required IReadOnlyList<string> Bands { get; init; }
         public string? Expression { get; init; }
+        public string? ExpressionJson { get; init; }
         public required IReadOnlyList<string> Rescale { get; init; }
         public required IReadOnlyList<string> ColormapName { get; init; }
         public string? Colormap { get; init; }
@@ -296,7 +306,7 @@ public static partial class RasterRenderSpecQueryBinder
         public required IReadOnlyList<string> AlgorithmParams { get; init; }
         public string? Format { get; init; }
 
-        public bool HasAny => Bands.Count > 0 || Expression is not null || Rescale.Count > 0 ||
+        public bool HasAny => Bands.Count > 0 || Expression is not null || ExpressionJson is not null || Rescale.Count > 0 ||
                               ColormapName.Count > 0 || Colormap is not null || NoData is not null ||
                               Resampling is not null || ReturnMask.Count > 0 || Algorithm is not null ||
                               AlgorithmParams.Count > 0 || Format is not null;

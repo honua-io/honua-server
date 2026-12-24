@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Buffers.Binary;
 using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
@@ -169,7 +168,7 @@ internal sealed partial class CogWarpedTileReader
                 for (var b = 0; b < bandCount; b++)
                 {
                     var offset = (((y * metadata.TileWidth) + x) * metadata.BandCount + b) * bytesPerSample;
-                    target.Assembled.Bands[b][targetIndex] = ReadSample(decoded, offset, metadata);
+                    target.Assembled.Bands[b][targetIndex] = CogSampleReader.Read(decoded, offset, metadata);
                 }
             }
         }
@@ -199,7 +198,7 @@ internal sealed partial class CogWarpedTileReader
             Height = sampleGrid.OutputHeight,
             Bands = resampledBands,
             Mask = mask,
-            SourceSampleType = MapSampleType(prepared.Metadata),
+            SourceSampleType = CogSampleReader.SampleType(prepared.Metadata),
             BandNames = selectedBands.Select(static i => (string?)$"b{i + 1}").ToArray(),
             NoData = noData,
         };
@@ -261,7 +260,7 @@ internal sealed partial class CogWarpedTileReader
         for (var i = 0; i < count; i++)
         {
             if (HasInvalidSelectedSample(assembled.Bands, selectedBands, i)
-                || IsAllBandsNoData(assembled.Bands, i, noData))
+                || IsNoDataPixel((assembled.Bands, selectedBands), i, noData))
             {
                 continue;
             }
@@ -285,23 +284,8 @@ internal sealed partial class CogWarpedTileReader
         return false;
     }
 
-    private static bool IsAllBandsNoData(List<double[]> bands, int index, double? noData)
-    {
-        if (noData is not { } code)
-        {
-            return false;
-        }
-
-        for (var b = 0; b < bands.Count; b++)
-        {
-            if (!CogNoData.Matches(bands[b][index], code))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    private static bool IsNoDataPixel((List<double[]> Bands, int[] Selected) source, int index, double? noData)
+        => noData is { } code && Array.TrueForAll(source.Selected, band => CogNoData.Matches(source.Bands[band][index], code));
 
     private static void ApplyNoDataFallback(double[] values, byte[] mask, double? noData)
     {
@@ -318,42 +302,4 @@ internal sealed partial class CogWarpedTileReader
             }
         }
     }
-
-    private static double ReadSample(byte[] buffer, int offset, CogMetadata metadata)
-    {
-        var size = Math.Max(1, metadata.BitsPerSample / 8);
-        if (offset < 0 || offset + size > buffer.Length)
-        {
-            return double.NaN;
-        }
-
-        var span = buffer.AsSpan(offset, size);
-        return (metadata.PixelType, metadata.BitsPerSample) switch
-        {
-            ("int8", _) => (sbyte)span[0],
-            (_, 8) => span[0],
-            ("int16", _) => metadata.IsLittleEndian ? BinaryPrimitives.ReadInt16LittleEndian(span) : BinaryPrimitives.ReadInt16BigEndian(span),
-            (_, 16) => metadata.IsLittleEndian ? BinaryPrimitives.ReadUInt16LittleEndian(span) : BinaryPrimitives.ReadUInt16BigEndian(span),
-            ("int32", _) => metadata.IsLittleEndian ? BinaryPrimitives.ReadInt32LittleEndian(span) : BinaryPrimitives.ReadInt32BigEndian(span),
-            ("uint32", _) => metadata.IsLittleEndian ? BinaryPrimitives.ReadUInt32LittleEndian(span) : BinaryPrimitives.ReadUInt32BigEndian(span),
-            (_, 32) => metadata.IsLittleEndian ? BinaryPrimitives.ReadSingleLittleEndian(span) : BinaryPrimitives.ReadSingleBigEndian(span),
-            (_, 64) => metadata.IsLittleEndian ? BinaryPrimitives.ReadDoubleLittleEndian(span) : BinaryPrimitives.ReadDoubleBigEndian(span),
-            _ => double.NaN,
-        };
-    }
-
-    private static RasterSampleType MapSampleType(CogMetadata metadata) => (metadata.PixelType, metadata.BitsPerSample) switch
-    {
-        ("int8", _) => RasterSampleType.Signed8,
-        ("int16", _) => RasterSampleType.Signed16,
-        ("uint16", _) => RasterSampleType.Unsigned16,
-        ("int32", _) => RasterSampleType.Signed32,
-        ("uint32", _) => RasterSampleType.Unsigned32,
-        ("float32", _) => RasterSampleType.Floating32,
-        ("float64", _) => RasterSampleType.Floating64,
-        (_, 16) => RasterSampleType.Unsigned16,
-        (_, 32) => RasterSampleType.Floating32,
-        (_, 64) => RasterSampleType.Floating64,
-        _ => RasterSampleType.Unsigned8,
-    };
 }

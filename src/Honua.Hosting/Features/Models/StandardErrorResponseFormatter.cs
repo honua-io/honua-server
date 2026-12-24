@@ -327,23 +327,23 @@ internal static class StandardErrorResponseFormatter
         StandardErrorResponse errorResponse,
         ErrorResponseFormatterOptions options)
     {
-        var detail = BuildDetailWithExtras(errorResponse, options);
-        return string.IsNullOrWhiteSpace(options.MachineCode)
-            ? ProblemDetailsHelpers.CreateProblem(
-                context,
-                type,
-                errorResponse.StatusCode,
-                errorResponse.Title,
-                detail)
-            : ProblemDetailsHelpers.CreateProblem(
-                context,
-                type,
-                errorResponse.StatusCode,
-                errorResponse.Title,
-                detail,
-                options.MachineCode!,
-                options.Retryable,
-                options.RetryAfterSeconds);
+        var problem = ProblemDetailsHelpers.CreateProblemDetails(
+            type,
+            errorResponse.StatusCode,
+            errorResponse.Title,
+            BuildDetailWithExtras(errorResponse, options),
+            ProblemDetailsHelpers.BuildInstance(context),
+            context);
+        return ProblemDetailsHelpers.ToResult(string.IsNullOrWhiteSpace(options.MachineCode)
+            ? problem
+            : problem with
+            {
+                Code = options.MachineCode,
+                Position = options.Position,
+                JsonPointer = options.JsonPointer,
+                Retryable = options.Retryable,
+                RetryAfterSeconds = options.RetryAfterSeconds,
+            });
     }
 
     private static string[]? BuildGeoServicesDetails(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)

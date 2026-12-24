@@ -37,6 +37,10 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/datacubes/{layerId}/tiles/{tileMatrixSetId}/{z}/{x}/{y}/plan"),
         new("GET", "/api/v1/datacubes/{layerId}/plan"),
 
+        // Raster colormap catalogue
+        new("GET", "/api/v1/raster/colormaps"),
+        new("GET", "/api/v1/raster/colormaps/{colormapId}"),
+
         // STAC (SpatioTemporal Asset Catalog)
         new("GET", "/stac"),
         new("GET", "/stac/conformance"),
