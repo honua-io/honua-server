@@ -129,7 +129,7 @@ internal static partial class OperatorAuthorizationLog
     [LoggerMessage(
         EventId = 4718,
         Level = LogLevel.Debug,
-        Message = "Operator authorization granted: scoped admin read bypass for principal {PrincipalId} on {ResourceType}.{Operation}")]
-    public static partial void ScopedAdminReadBypassed(
+        Message = "Operator authorization granted: API key grants of principal {PrincipalId} on {ResourceType}.{Operation}")]
+    public static partial void GrantedByApiKey(
         ILogger logger, string? principalId, OperatorResourceType resourceType, OperatorOperation operation);
 }

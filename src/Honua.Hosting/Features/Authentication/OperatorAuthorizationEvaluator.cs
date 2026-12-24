@@ -48,7 +48,7 @@ internal sealed class OperatorAuthorizationEvaluator(
 
         if (IsAllowedByApiKeyGrants(principal, roleNames, request))
         {
-            OperatorAuthorizationLog.ScopedAdminReadBypassed(logger, userId, request.ResourceType, request.Operation);
+            OperatorAuthorizationLog.GrantedByApiKey(logger, userId, request.ResourceType, request.Operation);
             return AccessDecision.Allowed();
         }
 
