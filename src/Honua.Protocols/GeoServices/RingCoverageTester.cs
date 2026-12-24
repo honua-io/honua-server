@@ -4,7 +4,7 @@
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index;
-using NetTopologySuite.Noding;
+using NetTopologySuite.Index.Chain;
 
 namespace Honua.Protocols.GeoServices;
 
@@ -38,10 +38,14 @@ internal sealed class RingCoverageTester(long workLimit)
 
         Spend(ring.NumPoints);
         var crossings = new CrossingDetector(this);
-        shell.Segments.Process(SegmentStringUtil.ExtractSegmentStrings(ring), crossings);
-        if (crossings.IsDone)
+        foreach (var chain in MonotoneChainBuilder.GetChains(ring.Shell.Coordinates))
         {
-            return false;
+            crossings.Current = chain;
+            shell.Chains.Query(chain.Envelope, crossings);
+            if (crossings.HasCrossing)
+            {
+                return false;
+            }
         }
 
         return !crossings.HasTouch || CoversTouchingRing(shell.Polygon, ring);
@@ -80,24 +84,31 @@ internal sealed class RingCoverageTester(long workLimit)
         }
     }
 
-    private sealed class CrossingDetector(RingCoverageTester tester) : ISegmentIntersector
+    private sealed class CrossingDetector(RingCoverageTester tester) : MonotoneChainOverlapAction, IItemVisitor<MonotoneChain>
     {
         private readonly RobustLineIntersector _intersector = new();
 
+        public MonotoneChain Current { get; set; } = null!;
+
         public bool HasTouch { get; private set; }
 
-        // A proper crossing settles the test, so the search stops there.
-        public bool IsDone { get; private set; }
+        public bool HasCrossing { get; private set; }
 
-        public void ProcessIntersections(ISegmentString e0, int segIndex0, ISegmentString e1, int segIndex1)
+        // One crossing settles the test, so the chains after it are skipped.
+        public void VisitItem(MonotoneChain item)
         {
             tester.Spend(1);
-            _intersector.ComputeIntersection(
-                e0.Coordinates[segIndex0],
-                e0.Coordinates[segIndex0 + 1],
-                e1.Coordinates[segIndex1],
-                e1.Coordinates[segIndex1 + 1]);
-            IsDone |= _intersector.IsProper;
+            if (!HasCrossing)
+            {
+                Current.ComputeOverlaps(item, this);
+            }
+        }
+
+        public override void Overlap(LineSegment seg1, LineSegment seg2)
+        {
+            tester.Spend(1);
+            _intersector.ComputeIntersection(seg1.P0, seg1.P1, seg2.P0, seg2.P1);
+            HasCrossing |= _intersector.IsProper;
             HasTouch |= _intersector.HasIntersection;
         }
     }

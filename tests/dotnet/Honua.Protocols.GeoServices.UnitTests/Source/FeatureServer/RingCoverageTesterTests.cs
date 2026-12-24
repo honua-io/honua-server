@@ -17,16 +17,17 @@ public sealed class RingCoverageTesterTests
     private const string Notched = "POLYGON((0 0,0 10,10 10,10 6,4 5,10 4,10 0,0 0))";
 
     [UnitTheory]
-    [InlineData(Square, "POLYGON((2 2,2 4,4 4,4 2,2 2))", true)]
-    [InlineData(Square, "POLYGON((0 0,0 4,4 4,4 0,0 0))", true)]
-    [InlineData(Square, "POLYGON((20 2,20 4,22 4,22 2,20 2))", false)]
-    [InlineData(Square, "POLYGON((5 5,5 15,15 15,15 5,5 5))", false)]
-    [InlineData(Notched, "POLYGON((10 4,10 3,2 3,2 8,10 8,10 6,10 4))", false)]
+    [InlineData(Square, "POLYGON((2 2,2 4,4 4,4 2,2 2))")]
+    [InlineData(Square, "POLYGON((0 0,0 4,4 4,4 0,0 0))")]
     [Operation(Operations.Simplify)]
-    public void Covers_TellsWhetherTheWholeRingIsInside(string shell, string ring, bool expected)
-    {
-        new RingCoverageTester(RingCoverageTester.DefaultWorkLimit).Covers(Prepare(shell), Read(ring)).Should().Be(expected);
-    }
+    public void Covers_RingInside_IsTrue(string shell, string ring) => Covers(shell, ring).Should().BeTrue();
+
+    [UnitTheory]
+    [InlineData(Square, "POLYGON((20 2,20 4,22 4,22 2,20 2))")]
+    [InlineData(Square, "POLYGON((5 5,5 15,15 15,15 5,5 5))")]
+    [InlineData(Notched, "POLYGON((10 4,10 3,2 3,2 8,10 8,10 6,10 4))")]
+    [Operation(Operations.Simplify)]
+    public void Covers_RingThatLeavesTheShell_IsFalse(string shell, string ring) => Covers(shell, ring).Should().BeFalse();
 
     [UnitTest]
     [Operation(Operations.Simplify)]
@@ -41,6 +42,9 @@ public sealed class RingCoverageTesterTests
 
         act.Should().Throw<ArgumentException>().WithMessage("*complexity limit*");
     }
+
+    private static bool Covers(string shell, string ring)
+        => new RingCoverageTester(RingCoverageTester.DefaultWorkLimit).Covers(Prepare(shell), Read(ring));
 
     private static IndexedShell Prepare(string wkt) => new(Read(wkt));
 

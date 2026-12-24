@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Utilities;
 using NetTopologySuite.Index;
@@ -28,9 +29,16 @@ public static class OverlayCandidatePairs
     {
         ArgumentNullException.ThrowIfNull(inputs);
 
-        return CountLines(
-            inputs.SelectMany(LinearComponentExtracter.GetLines).Select(static line => line.Coordinates),
-            limit);
+        return CountLines(LinesOf(inputs), limit);
+    }
+
+    // Returns the segments that cross away from their ends, or a number past the limit once the limit
+    // is passed. The caller bounds the work with Count first.
+    public static long CountCrossings(IReadOnlyList<Geometry> inputs, long limit)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+
+        return CountWith(new CrossingCounter(limit), LinesOf(inputs));
     }
 
     // The same count over lines given as coordinates, such as the curves a buffer is about to node.
@@ -38,6 +46,14 @@ public static class OverlayCandidatePairs
     {
         ArgumentNullException.ThrowIfNull(lines);
 
+        return CountWith(new PairCounter(limit), lines);
+    }
+
+    private static IEnumerable<Coordinate[]> LinesOf(IReadOnlyList<Geometry> inputs)
+        => inputs.SelectMany(LinearComponentExtracter.GetLines).Select(static line => line.Coordinates);
+
+    private static long CountWith(Counter counter, IEnumerable<Coordinate[]> lines)
+    {
         var chains = BuildChains(lines);
         var index = new HPRtree<MonotoneChain>();
         foreach (var chain in chains)
@@ -46,7 +62,6 @@ public static class OverlayCandidatePairs
         }
 
         index.Build();
-        var counter = new Counter(limit);
         foreach (var chain in chains)
         {
             if (counter.Spent)
@@ -58,7 +73,7 @@ public static class OverlayCandidatePairs
             index.Query(chain.Envelope, counter);
         }
 
-        return counter.Pairs;
+        return counter.Total;
     }
 
     private static List<MonotoneChain> BuildChains(IEnumerable<Coordinate[]> lines)
@@ -79,13 +94,13 @@ public static class OverlayCandidatePairs
         return chains;
     }
 
-    private sealed class Counter(long limit) : MonotoneChainOverlapAction, IItemVisitor<MonotoneChain>
+    private abstract class Counter(long limit) : MonotoneChainOverlapAction, IItemVisitor<MonotoneChain>
     {
         public MonotoneChain Current { get; set; } = null!;
 
-        public long Pairs { get; private set; }
+        public long Total { get; protected set; }
 
-        public bool Spent => Pairs > limit;
+        public bool Spent => Total > limit;
 
         // The index has no way to stop a query part-way; once the limit is passed the rest of
         // the query is skipped here, which costs at most one visit per chain.
@@ -103,11 +118,34 @@ public static class OverlayCandidatePairs
                 return;
             }
 
-            Pairs++;
+            CountChainPair();
             Current.ComputeOverlaps(item, this);
         }
 
+        protected virtual void CountChainPair()
+        {
+        }
+    }
+
+    private sealed class PairCounter(long limit) : Counter(limit)
+    {
         // The base action reads each candidate pair of segments and passes them here.
-        public override void Overlap(LineSegment seg1, LineSegment seg2) => Pairs++;
+        public override void Overlap(LineSegment seg1, LineSegment seg2) => Total++;
+
+        protected override void CountChainPair() => Total++;
+    }
+
+    private sealed class CrossingCounter(long limit) : Counter(limit)
+    {
+        private readonly RobustLineIntersector _intersector = new();
+
+        public override void Overlap(LineSegment seg1, LineSegment seg2)
+        {
+            _intersector.ComputeIntersection(seg1.P0, seg1.P1, seg2.P0, seg2.P1);
+            if (_intersector.IsProper)
+            {
+                Total++;
+            }
+        }
     }
 }

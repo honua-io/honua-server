@@ -210,18 +210,19 @@ public sealed class GeoServicesGeometryConverterAuditTests
             .Should().HaveCount(2).And.OnlyContain(polygon => polygon.NumInteriorRings == 0);
     }
 
-    [UnitTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ConvertPolygon_WithRingsThatKeepLeavingEachOther_ThrowsArgumentException(bool halfAreHoles)
-    {
-        var rings = Enumerable.Range(0, 800).Select(RingWithLateSpike).ToArray();
-        foreach (var ring in rings.Skip(halfAreHoles ? 400 : rings.Length))
-        {
-            Array.Reverse(ring);
-        }
+    [UnitTest]
+    public void ConvertPolygon_WithRingsThatKeepLeavingEachOther_ThrowsArgumentException()
+        => AssertRefused(Enumerable.Range(0, 800).Select(RingWithLateSpike));
 
-        var act = () => GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(new GeoServicesGeometry { Rings = rings });
+    [UnitTest]
+    public void ConvertPolygon_WithHolesThatKeepLeavingTheirShells_ThrowsArgumentException()
+        => AssertRefused(Enumerable.Range(0, 800).Select(RingWithLateSpike).Select((ring, i) => i < 400 ? ring : [.. ring.Reverse()]));
+
+    private static void AssertRefused(IEnumerable<double[][]> rings)
+    {
+        var geometry = new GeoServicesGeometry { Rings = [.. rings] };
+
+        var act = () => GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(geometry);
 
         act.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
     }
