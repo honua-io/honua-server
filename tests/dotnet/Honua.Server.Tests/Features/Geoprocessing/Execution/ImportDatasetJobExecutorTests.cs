@@ -28,7 +28,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
 [Collection("Database")]
 [Protocol(TestProtocols.OgcApiProcesses)]
-public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
+public sealed partial class ImportDatasetJobExecutorTests : IAsyncLifetime
 {
     private readonly WebAppFixture _fixture;
     private readonly string _operationalSchema = $"import_job_{Guid.NewGuid():N}";
@@ -485,12 +485,17 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         return (string[])(await command.ExecuteScalarAsync())!;
     }
 
-    private async Task<JobExecutionResult> RunAsAsync(string role, ExecutionJobRecord job, IJobExecutionContext context)
+    private Task<JobExecutionResult> RunAsAsync(string role, ExecutionJobRecord job, IJobExecutionContext context)
+        => RunAsAsync(SubmitterOf(role, tenantId: null), job, context);
+
+    private static JobSecurityContext SubmitterOf(string role, string? tenantId) => new(
+        PrincipalId: $"import-{role}",
+        TenantId: tenantId,
+        Claims: [new JobSecurityClaim(ClaimTypes.Role, role)]);
+
+    private async Task<JobExecutionResult> RunAsAsync(JobSecurityContext submitter, ExecutionJobRecord job, IJobExecutionContext context)
     {
-        using var scope = JobSecurityScope.Begin(new JobSecurityContext(
-            PrincipalId: $"import-{role}",
-            TenantId: null,
-            Claims: [new JobSecurityClaim(ClaimTypes.Role, role)]));
+        using var scope = JobSecurityScope.Begin(submitter);
         return await _fixture.Services.GetRequiredService<ImportDatasetJobExecutor>()
             .ExecuteAsync(job, context, CancellationToken.None);
     }

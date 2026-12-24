@@ -668,7 +668,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
             else if (TryReadObjectIdWindow(pathAndQuery, out var objectId))
             {
                 OnObjectIdWindow?.Invoke(objectId);
-                payload = FeaturePage([objectId]);
+                payload = FeaturePage(FeaturesReturned == 0 ? [] : [objectId]);
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {

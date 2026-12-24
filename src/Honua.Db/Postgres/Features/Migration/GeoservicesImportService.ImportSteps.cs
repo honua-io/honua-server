@@ -80,6 +80,8 @@ internal sealed partial class GeoservicesImportService
                 return committed;
             }
 
+            _layerPublicationService.RequirePublisher(request);
+
             // Phase 1: Discover layer metadata
             ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Discovering, request,
                 "Discovering layer metadata", 0, null);
@@ -134,7 +136,7 @@ internal sealed partial class GeoservicesImportService
 
             // A replacement must never trade a complete prior target for a weaker one. It loads
             // into a staging table and swaps it in just before commit, so the live target stays readable
-            // and unlocked for the whole transfer. The staging table is created inside the import
+            // for the whole transfer and is locked only while the new rows are checked. The staging table is created inside the import
             // transaction: a failure, a refused replacement, a cancellation or a crashed worker all remove
             // it with the rollback, and the prior target is never touched.
             var replacingExistingTarget = request.OverwriteExisting && targetExists;
@@ -150,6 +152,9 @@ internal sealed partial class GeoservicesImportService
                 await ImportTableOwnership.AssertExistingOwnedAsync(connection, targetSchema, request.TableName, cancellationToken);
                 await FenceTargetWritesAsync(connection, targetSchema, request.TableName, cancellationToken);
             }
+
+            var intendedLayer = new GeoservicesLayerPublicationService.IntendedLayer(request, targetSchema, layerInfo);
+            await _layerPublicationService.RequireLayerCanBePublishedAsync(_connectionProvider.GetConnectionString(), intendedLayer, cancellationToken);
 
             // Phase 2: Create table
             stage = ImportFailureStage.CreatingTable;
@@ -377,6 +382,7 @@ internal sealed partial class GeoservicesImportService
             if (replacingExistingTarget)
             {
                 await ReplaceTargetAsync(transaction, (loadTable, intendedPublication), cancellationToken);
+                await _layerPublicationService.RequireReplacedRowsCanBePublishedAsync(transaction, intendedLayer, cancellationToken);
             }
 
             // Phase 4: Create spatial index
@@ -671,7 +677,8 @@ internal sealed partial class GeoservicesImportService
             {
                 ErrorCode = stage != ImportFailureStage.AfterCommit && ImportTargetDependencies.IsFailure(ex) ? ImportTargetDependencies.Code
                     : ex is ImportTableOwnershipException ? ImportTableOwnershipException.Code
-                    : ex is ImportTargetPublishedElsewhereException ? ImportValidationErrorCodes.TargetPublishedElsewhere : null,
+                    : ex is ImportTargetPublishedElsewhereException ? ImportValidationErrorCodes.TargetPublishedElsewhere
+                    : AbortCodeOf(ex),
                 DataCommitted = stage == ImportFailureStage.AfterCommit,
                 FeatureCount = featuresProcessed,
                 FailedFeatures = failedFeatures,

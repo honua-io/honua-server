@@ -190,6 +190,11 @@ internal sealed partial class PostgresHonuaLayerSink(
             {
                 await ImportTableOwnership.AssertExistingOwnedAsync(
                     transaction.Connection!, request.Schema, request.Table, cancellationToken).ConfigureAwait(false);
+                if (load.Rows.Count == 0)
+                {
+                    throw new HonuaLayerSinkRejectedException(
+                        "The input holds no features that can be loaded, so the table's existing rows were kept.");
+                }
             }
 
             return existing;

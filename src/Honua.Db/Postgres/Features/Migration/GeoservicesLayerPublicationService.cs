@@ -81,43 +81,6 @@ internal sealed partial class GeoservicesLayerPublicationService
             return null;
         }
 
-        var columnMap = GeoservicesImportColumns.Map(layerInfo);
-        var editorTracking = GeoservicesImportColumns.ResolveEditorTracking(layerInfo, columnMap).Tracking;
-        LayerPublishRequest BuildPublishRequest() => new()
-        {
-            Schema = targetSchema,
-            Table = request.TableName,
-            LayerName = string.IsNullOrWhiteSpace(layerInfo.Name) ? request.TableName : layerInfo.Name,
-            Description = layerInfo.Description,
-            GeometryColumn = string.IsNullOrEmpty(layerInfo.GeometryType) ? null : "geom",
-            GeometryType = string.IsNullOrWhiteSpace(layerInfo.GeometryType)
-                ? null
-                : GeoservicesImportService.MapEsriGeometryType(
-                    layerInfo.GeometryType,
-                    hasZ: false,
-                    hasM: false),
-            HasZ = layerInfo.HasZ,
-            HasM = layerInfo.HasM,
-            Srid = GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, layerInfo),
-            PrimaryKey = FieldNames.ObjectId,
-            GlobalIdField = ResolveImportedGlobalIdField(layerInfo, columnMap),
-            EditorTracking = editorTracking,
-            SupportsAttachments = supportsAttachments,
-            Fields = [],
-            ServiceName = request.ServiceName,
-            PreferredServiceLayerIndex = layerInfo.Id >= 0 ? layerInfo.Id : null,
-            PublicName = request.Target?.PublicName,
-            FolderId = request.Target is { } target ? new(target.FolderId) : default,
-            Namespace = request.Target?.Namespace,
-            ImportTarget = request.Target,
-            Enabled = true,
-            FieldDomains = GeoservicesImportColumns.BuildFieldDomainMap(layerInfo),
-            // Physical column names, including reserved-name disambiguation, so publish
-            // matches the introspected table.
-            Subtypes = GeoservicesImportColumns.RemapSubtypes(layerInfo.Subtypes, columnMap),
-            AttributeRules = GeoservicesImportColumns.RemapAttributeRules(layerInfo.AttributeRules, columnMap)
-        };
-
         try
         {
             GeoservicesImportService.ReportProgress(
@@ -131,7 +94,7 @@ internal sealed partial class GeoservicesLayerPublicationService
                 featuresProcessed,
                 layerInfo.Name);
 
-            var publishRequest = BuildPublishRequest();
+            var publishRequest = BuildPublishRequest(new(request, targetSchema, layerInfo) { SupportsAttachments = supportsAttachments });
             var published = await _layerPublishingService.PublishLayerAsync(
                     connectionString,
                     publishRequest,
@@ -162,7 +125,7 @@ internal sealed partial class GeoservicesLayerPublicationService
             ex.ErrorKind == LayerPublishingErrorKind.Conflict &&
             ex.LayerId is not null)
         {
-            var publishRequest = BuildPublishRequest();
+            var publishRequest = BuildPublishRequest(new(request, targetSchema, layerInfo) { SupportsAttachments = supportsAttachments });
             PublishedLayerSummary? rewritten = null;
             try
             {
@@ -251,6 +214,46 @@ internal sealed partial class GeoservicesLayerPublicationService
             warnings.Add("AutoPublish was requested, but publishing did not complete.");
             return null;
         }
+    }
+
+    private static LayerPublishRequest BuildPublishRequest(IntendedLayer layer)
+    {
+        var (request, _, layerInfo) = layer;
+        var columnMap = GeoservicesImportColumns.Map(layerInfo);
+        return new()
+        {
+            Schema = layer.Schema,
+            Table = request.TableName,
+            LayerName = string.IsNullOrWhiteSpace(layerInfo.Name) ? request.TableName : layerInfo.Name,
+            Description = layerInfo.Description,
+            GeometryColumn = string.IsNullOrEmpty(layerInfo.GeometryType) ? null : "geom",
+            GeometryType = string.IsNullOrWhiteSpace(layerInfo.GeometryType)
+                ? null
+                : GeoservicesImportService.MapEsriGeometryType(
+                    layerInfo.GeometryType,
+                    hasZ: false,
+                    hasM: false),
+            HasZ = layerInfo.HasZ,
+            HasM = layerInfo.HasM,
+            Srid = GeoservicesImportService.ResolveTargetSrid(request.TargetSrid, layerInfo),
+            PrimaryKey = FieldNames.ObjectId,
+            GlobalIdField = ResolveImportedGlobalIdField(layerInfo, columnMap),
+            EditorTracking = GeoservicesImportColumns.ResolveEditorTracking(layerInfo, columnMap).Tracking,
+            SupportsAttachments = layer.SupportsAttachments,
+            Fields = [],
+            ServiceName = request.ServiceName,
+            PreferredServiceLayerIndex = layerInfo.Id >= 0 ? layerInfo.Id : null,
+            PublicName = request.Target?.PublicName,
+            FolderId = request.Target is { } target ? new(target.FolderId) : default,
+            Namespace = request.Target?.Namespace,
+            ImportTarget = request.Target,
+            Enabled = true,
+            FieldDomains = GeoservicesImportColumns.BuildFieldDomainMap(layerInfo),
+            // Physical column names, including reserved-name disambiguation, so publish
+            // matches the introspected table.
+            Subtypes = GeoservicesImportColumns.RemapSubtypes(layerInfo.Subtypes, columnMap),
+            AttributeRules = GeoservicesImportColumns.RemapAttributeRules(layerInfo.AttributeRules, columnMap)
+        };
     }
 
     private sealed record ReplacedTable(string ConnectionString, string Schema, string Table);

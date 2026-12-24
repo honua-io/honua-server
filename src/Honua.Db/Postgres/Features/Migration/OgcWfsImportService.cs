@@ -212,6 +212,13 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                         cancellationToken)
                     .ConfigureAwait(false);
 
+                if (!await RefreshReplacedLayersAsync(request, outcome).ConfigureAwait(false))
+                {
+                    targetFailure ??= ImportFailureCodes.PublishedLayerNotRefreshedMessage;
+                    targetFailureCode ??= ImportFailureCodes.PublishedLayerNotRefreshed;
+                    outcome = outcome with { Warnings = [.. outcome.Warnings, ImportFailureCodes.PublishedLayerNotRefreshedMessage] };
+                }
+
                 perFeatureType.Add(target.Warning is null ? outcome : outcome with { Warnings = [target.Warning, .. outcome.Warnings] });
                 featuresCopied += outcome.FeaturesCopied;
                 featuresFailed += outcome.FeaturesFailed;
@@ -234,21 +241,12 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                 // failure is recorded as manual-review so the rest of the selected resources continue
                 // importing instead of aborting the whole run.
                 Log.FeatureTypeImportFailed(_logger, resource.Name, ex);
-                if (ex is ImportTableOwnershipException)
+                if (TargetFailureCodeOf(ex) is { } failureCode)
                 {
-                    targetFailure = ex.Message;
-                    targetFailureCode = ImportTableOwnershipException.Code;
+                    targetFailure ??= ToSafeFailureReason(ex);
+                    targetFailureCode ??= failureCode;
                 }
-                else if (ex is WfsTargetTableTakenException)
-                {
-                    targetFailure = ex.Message;
-                    targetFailureCode = WfsTargetTableTakenException.Code;
-                }
-                else if (ImportTargetDependencies.IsFailure(ex))
-                {
-                    targetFailure = ImportTargetDependencies.Message;
-                    targetFailureCode = ImportTargetDependencies.Code;
-                }
+
                 perFeatureType.Add(new OgcWfsImportedFeatureType
                 {
                     SourceName = resource.Name,
@@ -450,9 +448,9 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
             }
 
             if (classification == MigrationFidelityAutomationStatuses.Automated && DescribeIncompleteRead(reportedTotal, startIndex) is { } incompleteRead &&
-                await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false))
+                (reportedTotal is not null || await TableExistsAsync(connection, targetSchema, tableName, cancellationToken).ConfigureAwait(false)))
             {
-                perTypeWarnings.Add($"{incompleteRead}, so the existing table was kept.");
+                perTypeWarnings.Add($"{incompleteRead}, so nothing was imported and any existing table was kept.");
                 classification = MigrationFidelityAutomationStatuses.ManualReview;
             }
 
@@ -471,6 +469,8 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
                     StagingTable = loadTableName,
                     TargetTable = tableName,
                     Source = target.Source,
+                    MetadataSchema = _schemaConfiguration.MetadataSchema,
+                    Srid = srid,
                     ExistingTarget = request.OverwriteExisting ? ExistingTarget.Replace : ExistingTarget.Keep
                 };
                 await PromoteStagingTableAsync(connection, promotion, cancellationToken).ConfigureAwait(false);
@@ -797,8 +797,17 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         var schema = SqlIdentifier.QuoteIdentifier(promotion.Schema);
         var target = SqlIdentifier.QuoteIdentifier(promotion.TargetTable);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        // A publish of this table finishes first, or waits until the import has committed. Every import takes this
+        // lock before the table's own.
+        await ImportedDatasetSpatialMetadata.LockTargetAsync(
+            transaction, (promotion.Schema, promotion.TargetTable), cancellationToken).ConfigureAwait(false);
         var targetExists = await ImportTableOwnership.AssertOwnedAsync(connection, promotion.Schema, promotion.TargetTable, cancellationToken).ConfigureAwait(false);
         await ImportTableOwnership.AssertExistingOwnedAsync(connection, promotion.Schema, promotion.StagingTable, cancellationToken).ConfigureAwait(false);
+        if (targetExists && promotion.ExistingTarget == ExistingTarget.Replace)
+        {
+            await RequirePublishedLayersKeepTheirContractAsync(transaction, promotion, cancellationToken).ConfigureAwait(false);
+        }
+
         var familyScope = new GeometryFamilyViews.TableScope
         {
             Connection = connection,
@@ -1084,10 +1093,18 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         };
     }
 
+    private static string? TargetFailureCodeOf(Exception ex) => ex switch
+    {
+        ImportTableOwnershipException => ImportTableOwnershipException.Code,
+        WfsTargetTableTakenException => WfsTargetTableTakenException.Code,
+        WfsPublishedContractException => WfsPublishedContractException.Code,
+        _ => ImportTargetDependencies.IsFailure(ex) ? ImportTargetDependencies.Code : null
+    };
+
     private static string ToSafeFailureReason(Exception ex)
         => ex switch
         {
-            ImportTableOwnershipException or WfsTargetTableTakenException => ex.Message,
+            ImportTableOwnershipException or WfsTargetTableTakenException or WfsPublishedContractException => ex.Message,
             PostgresException { SqlState: PostgresErrorCodes.DependentObjectsStillExist } => ImportTargetDependencies.Message,
             HttpRequestException => "WFS endpoint could not be reached or returned an unsupported response.",
             TaskCanceledException => "WFS request timed out.",
@@ -1178,6 +1195,10 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
         public required ImportSourceScope Source { get; init; }
 
+        public required string MetadataSchema { get; init; }
+
+        public required int Srid { get; init; }
+
         public required ExistingTarget ExistingTarget { get; init; }
     }
 
@@ -1186,6 +1207,9 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         [LoggerMessage(7900, LogLevel.Information,
             "Starting WFS import from {SafeUrl} (job {JobId}, dryRun {DryRun})")]
         public static partial void ImportStarting(ILogger logger, string safeUrl, string jobId, bool dryRun);
+
+        [LoggerMessage(7911, LogLevel.Error, "The layers published from replaced WFS table {TableName} were not refreshed")]
+        public static partial void PublishedLayersNotRefreshed(ILogger logger, string tableName, Exception exception);
 
         [LoggerMessage(7901, LogLevel.Information,
             "WFS import complete for {SafeUrl}: imported {Imported}, skipped {Skipped}, features {Copied}/{Failed} in {ElapsedSeconds:F1}s")]

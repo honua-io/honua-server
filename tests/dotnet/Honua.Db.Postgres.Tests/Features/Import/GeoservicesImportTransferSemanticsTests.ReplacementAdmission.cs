@@ -25,6 +25,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
             result.Success.Should().BeFalse();
             result.DataCommitted.Should().BeFalse();
             result.ErrorMessage.Should().Contain("was kept");
+            result.ErrorCode.Should().Be("import.source_incomplete");
         }
         finally
         {
@@ -45,6 +46,27 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
 
             (await ReadCodesAsync(schemaName)).Should().Equal("AAA", "BBB");
             result.ErrorMessage.Should().Contain("was kept");
+            result.ErrorCode.Should().Be("import.source_incomplete");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [Fact]
+    public async Task ImportLayerAsync_ObjectIdWindowReturnsNothing_KeepsThePriorTargetAndNamesTheIncompleteRead()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ImportTransferWindow");
+        try
+        {
+            await SeedPriorTargetAsync(schemaName);
+            var handler = new TransferFeatureServerHandler(["CCC", "DDD"]) { SupportsPagination = false, FeaturesReturned = 0 };
+
+            var result = await CreateService(handler, targetSchema: schemaName).ImportLayerAsync(BuildRequest(schemaName) with { BatchSize = 1 });
+
+            (await ReadCodesAsync(schemaName)).Should().Equal("AAA", "BBB");
+            result.ErrorCode.Should().Be("import.source_incomplete");
         }
         finally
         {
