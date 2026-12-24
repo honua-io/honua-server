@@ -220,7 +220,7 @@ class Exam:
     def _where_gaps_change(self) -> str:
         """An SDK repository reads the list at the commit it pins and cannot edit it."""
         return (f"This is the gap list of suite {self.suite.scenarios['version']}. Pin the newest suite first, and change "
-                "gaps.v1.json in honua-server only if the gap is still there")
+                "gaps.v1.json in honua-server only if that suite still lists the gap")
 
 
 def read(path: Path, schema_name: str | None = None) -> Any:
