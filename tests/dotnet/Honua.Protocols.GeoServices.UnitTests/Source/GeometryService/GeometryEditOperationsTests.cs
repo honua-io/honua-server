@@ -239,17 +239,15 @@ public sealed class GeometryEditOperationsTests
         extended.EqualsExact(Line((-5, 0), (0, 0), (2, 0), (6, 0))).Should().BeTrue();
     }
 
-    [UnitTheory]
-    [InlineData(4, -2, 4, 2, 4.5, 0)]
-    [InlineData(3, 5, 9, 5, 0, 1)]
+    [UnitTest]
     [Operation(Operations.TrimExtend)]
-    public void TrimExtend_NeitherTrimmedNorExtended_ReturnsAnEmptyPolyline(
-        double fromX, double fromY, double toX, double toY, double startX, double startY)
-    {
-        var line = Line((startX, startY), (startX, startY + 1));
+    public void TrimExtend_TrimLineOutOfReach_ReturnsAnEmptyPolyline()
+        => GeometryServiceHandler.TrimOrExtend(Line((0, 1), (0, 2)), Line((3, 5), (9, 5))).IsEmpty.Should().BeTrue();
 
-        GeometryServiceHandler.TrimOrExtend(line, Line((fromX, fromY), (toX, toY))).IsEmpty.Should().BeTrue();
-    }
+    [UnitTest]
+    [Operation(Operations.TrimExtend)]
+    public void TrimExtend_PolylineTouchingTheRemovedSide_ReturnsAnEmptyPolyline()
+        => GeometryServiceHandler.TrimOrExtend(Line((4, 0), (8, 0)), Line((4, -2), (4, 2))).IsEmpty.Should().BeTrue();
 
     [UnitTest]
     [Operation(Operations.TrimExtend)]

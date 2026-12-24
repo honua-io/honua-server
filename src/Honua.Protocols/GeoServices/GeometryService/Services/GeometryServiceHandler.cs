@@ -593,15 +593,11 @@ internal sealed partial class GeometryServiceHandler(
         }
 
         var srInput = await ResolveRequiredSrAsync(request, "sr", ct);
-        if (srInput.Error is not null)
-        {
-            return srInput.Error;
-        }
-
         var (calculationType, calculationError) = ResolveMeasurementCalculationType(request.Values);
-        if (calculationError is not null)
+        var inputError = srInput.Error ?? (calculationError is null ? null : CreateError(request.Context, 400, calculationError));
+        if (inputError is not null)
         {
-            return CreateError(request.Context, 400, calculationError);
+            return inputError;
         }
 
         var parameters = new DistanceParameters
