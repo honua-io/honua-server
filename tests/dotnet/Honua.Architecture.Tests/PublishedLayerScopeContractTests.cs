@@ -56,6 +56,8 @@ public sealed class PublishedLayerScopeContractTests
     [
         $"{nameof(IChangeTracker)}.{nameof(IChangeTracker.GetLayerGenerationAsync)}",
         $"{nameof(IChangeTracker)}.{nameof(IChangeTracker.HasLayerChangedSinceAsync)}",
+        $"{nameof(ICountedFeatureStreamReader)}.{nameof(ICountedFeatureStreamReader.CanResolveEmptyPageFromCount)}",
+        $"{nameof(ICountedFeatureStreamReader)}.{nameof(ICountedFeatureStreamReader.ReturnsExactEmptyPageTotal)}",
         $"{nameof(IQueryProcessor)}.{nameof(IQueryProcessor.BuildCacheKey)}",
         $"{nameof(IQueryProcessor)}.{nameof(IQueryProcessor.OptimizeQuery)}",
         $"{nameof(IQueryProcessor)}.{nameof(IQueryProcessor.ShouldUseStreaming)}",
