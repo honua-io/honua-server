@@ -48,12 +48,17 @@ public sealed partial class JobExecutionServiceTests
             .ReturnsForAnyArgs(true);
         using var stale = new JobExecutionContext(
             running.OperationId, "worker-stale", jobStore, null, JobHeartbeatPolicy.Default, null, NullLogger.Instance);
+        using var earlierAttempt = new JobExecutionContext(
+            running.OperationId, "worker-new", jobStore, null, JobHeartbeatPolicy.Default, null, NullLogger.Instance,
+            running.AttemptCount + 1);
         using var owner = new JobExecutionContext(
             running.OperationId, "worker-new", jobStore, null, JobHeartbeatPolicy.Default, null, NullLogger.Instance);
 
         await stale.RecordRasterExecutionAsync(RasterExecution());
+        await earlierAttempt.RecordRasterExecutionAsync(RasterExecution());
         Assert.Empty(stored);
         Assert.True(stale.LeaseLost);
+        Assert.True(earlierAttempt.LeaseLost);
 
         await owner.RecordRasterExecutionAsync(RasterExecution());
         Assert.Equal("ok", RasterExecutionTelemetryJson.Deserialize(Assert.Single(stored).RasterExecutionJson!).ReasonCode);

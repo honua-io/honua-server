@@ -88,6 +88,9 @@ public interface IJobExecutionContext
         CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 
+    // Tells a job that ran out of time apart from one that was cancelled or whose host stops.
+    bool JobTimeLimitReached => false;
+
     // Stores the measurements of the attempt on the durable job; a context without one keeps nothing.
     Task RecordRasterExecutionAsync(
         RasterExecutionTelemetrySummary summary,

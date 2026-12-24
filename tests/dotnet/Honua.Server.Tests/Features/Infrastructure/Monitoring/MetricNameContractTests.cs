@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Honua.ServiceDefaults;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -39,6 +40,9 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
 
     private static readonly Regex HonuaSeriesReference = new(
         @"\b(?:honua|raster)_[a-z0-9_]+", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex Grouping = new(
+        @"\bby\s*\((?<labels>[^)]*)\)", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex YamlExpression = new(
         @"^\s*expr:\s*(?<expr>.*)$",
@@ -208,6 +212,22 @@ public sealed class MetricNameContractTests : IClassFixture<TestWebApplicationFa
             + "expression over it silently returns an empty vector.{0}Drift:{0}  {1}",
             Environment.NewLine,
             string.Join(Environment.NewLine + "  ", drifted));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void CommittedRasterExpressions_GroupOnlyByLabelsTheInstrumentsSet()
+    {
+        var labels = CommittedPromqlExpressions()
+            .Where(committed => committed.Expression.Contains("raster_", StringComparison.Ordinal))
+            .SelectMany(committed => Grouping.Matches(committed.Expression))
+            .SelectMany(grouping => grouping.Groups["labels"].Value.Split(',', StringSplitOptions.TrimEntries))
+            .Distinct()
+            .Except(["le", "instance"])
+            .ToList();
+
+        labels.Should().NotBeEmpty();
+        labels.Where(label => !RasterExecutionTelemetry.IsAllowedMetricDimension(label)).Should().BeEmpty();
     }
 
     [UnitTest]

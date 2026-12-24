@@ -50,9 +50,14 @@ internal static class RasterQueueAge
             ? RasterExecutionPlacement.Batch
             : RasterExecutionPlacement.Local;
 
-    // A Batch attempt is counted when it is submitted, so its first wait already has one attempt.
+    // A later wait starts at the transition that queued the job again, which may set no retry time.
     private static DateTimeOffset ReadySince(ExecutionJobRecord job)
-        => job.NextRetryAt ?? (job.AttemptCount <= 1 ? job.CreatedAt : job.UpdatedAt);
+        => job.NextRetryAt ?? (IsFirstWait(job) ? job.CreatedAt : job.UpdatedAt);
+
+    // A Batch attempt is counted when it is submitted, so its first wait already has one attempt.
+    private static bool IsFirstWait(ExecutionJobRecord job)
+        => job.ManualRetryGeneration == 0
+            && job.AttemptCount <= (PlacementOf(job) == RasterExecutionPlacement.Batch ? 1 : 0);
 
     private static IEnumerable<Measurement<double>> Observe()
         => _latest.Select(age => new Measurement<double>(

@@ -131,6 +131,10 @@ public sealed class GdalRasterExecutionSummaryTests : IDisposable
 
     [UnitTheory]
     [InlineData("echo 'ERROR 1: write failed: No space left on device' >&2; exit 1", RasterTelemetryFailureClass.ScratchCapacity, "scratch-exhausted")]
+    [InlineData("echo 'ERROR 1: Free disk space available is 4096 bytes, whereas 1073741824 are at least necessary.' >&2; exit 1", RasterTelemetryFailureClass.ScratchCapacity, "scratch-exhausted")]
+    [InlineData("echo 'ERROR 11: HTTP response code: 503' >&2; exit 1", RasterTelemetryFailureClass.ArtifactStorage, "remote-read-failed")]
+    [InlineData("echo 'ERROR 15: InvalidCredentials: No valid credentials found' >&2; exit 1", RasterTelemetryFailureClass.ArtifactStorage, "remote-read-failed")]
+    [InlineData("echo 'ERROR 1: CURL error: Could not resolve host' >&2; exit 1", RasterTelemetryFailureClass.ArtifactStorage, "remote-read-failed")]
     [InlineData("echo 'ERROR 2: Out of memory allocating 9 bytes' >&2; exit 1", RasterTelemetryFailureClass.MemoryCapacity, "memory-exhausted")]
     [InlineData("kill -9 $$", RasterTelemetryFailureClass.MemoryCapacity, "tool-killed")]
     [InlineData("echo 'ERROR 6: unsupported' >&2; exit 1", RasterTelemetryFailureClass.Algorithm, "tool-failed")]
@@ -165,6 +169,46 @@ public sealed class GdalRasterExecutionSummaryTests : IDisposable
         summary.Outcome.Should().Be(RasterTelemetryOutcome.TimedOut);
         summary.FailureClass.Should().Be(RasterTelemetryFailureClass.TimeLimit);
         summary.ReasonCode.Should().Be("tool-time-limit");
+    }
+
+    [UnitTheory]
+    [InlineData(true, RasterTelemetryOutcome.TimedOut, "job-time-limit")]
+    [InlineData(false, RasterTelemetryOutcome.Cancelled, "interrupted")]
+    public async Task InterruptedJob_IsATimeLimitFailureOnlyWhenItsTimeRanOut(
+        bool timeLimitReached, RasterTelemetryOutcome expectedOutcome, string expectedReason)
+    {
+        using var interruption = new CancellationTokenSource();
+        var job = GdalJobFactory.Job(ProcessId);
+        _context = new RecordingJobExecutionContext(job.OperationId);
+        var dispatcher = CreateDispatcher(async (_, _, cancellationToken) =>
+        {
+            _context.JobTimeLimitReached = timeLimitReached;
+            await interruption.CancelAsync();
+            cancellationToken.ThrowIfCancellationRequested();
+            return JobExecutionResult.Succeeded();
+        }, _store);
+
+        var act = () => dispatcher.ExecuteAsync(job, _context, interruption.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        var summary = _context.RasterExecutions.Should().ContainSingle().Subject;
+        summary.Outcome.Should().Be(expectedOutcome);
+        summary.ReasonCode.Should().Be(expectedReason);
+        summary.FailureClass.Should().Be(timeLimitReached ? RasterTelemetryFailureClass.TimeLimit : null);
+    }
+
+    [UnitTest]
+    public async Task ZonalJob_ReportsNoOutputGridOfASingleZone()
+    {
+        var summary = await RunAsync(GdalJobFactory.Job(ProcessId), (_, _, _) =>
+        {
+            RasterExecutionRecorder.Current!.ObserveZones(3);
+            RasterExecutionRecorder.Current!.ObservePlannedOutput(100);
+            return Task.FromResult(JobExecutionResult.Succeeded());
+        });
+
+        summary.Estimate.ZoneCount.Should().Be(3);
+        summary.Estimate.OutputCells.Should().BeNull();
     }
 
     [UnitTest]

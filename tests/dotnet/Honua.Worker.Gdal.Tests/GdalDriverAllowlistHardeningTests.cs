@@ -207,8 +207,10 @@ public sealed class GdalDriverAllowlistHardeningTests : IDisposable
         var statsJob = GdalJobFactory.Job(
             GdalRasterStatisticsJobExecutor.StatisticsProcessId,
             ("source", GdalCli.RasterBase64("stats")));
+        var recorder = RasterExecutionRecorder.Begin(statsJob);
         var statsResult = await statsExecutor.ExecuteAsync(statsJob, new RecordingJobExecutionContext(statsJob.OperationId), default);
 
+        recorder.Complete(RasterFailureClassifier.Cancelled()).Actual.InputCells.Should().Be(4);
         statsResult.Status.Should().Be(ExecutionJobStatus.Succeeded, statsResult.ErrorMessage);
         statsRunner.Invocations.Single(i => i.Tool == "python3").Arguments
             .Should().Contain("--allowed-drivers=GTiff,PNG,JPEG");

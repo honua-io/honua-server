@@ -46,6 +46,8 @@ internal sealed class MeasuredJobExecutionContext(IJobExecutionContext inner) : 
     public Task ThrowIfExecutionLeaseLostAsync(CancellationToken cancellationToken = default)
         => inner.ThrowIfExecutionLeaseLostAsync(cancellationToken);
 
+    public bool JobTimeLimitReached => inner.JobTimeLimitReached;
+
     public Task RecordRasterExecutionAsync(
         RasterExecutionTelemetrySummary summary, CancellationToken cancellationToken = default)
         => inner.RecordRasterExecutionAsync(summary, cancellationToken);

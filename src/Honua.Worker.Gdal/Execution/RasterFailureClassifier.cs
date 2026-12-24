@@ -14,7 +14,13 @@ internal static class RasterFailureClassifier
     private const int KilledExitCode = 137;
     private const int NoSpaceLeftErrno = 28;
 
-    private static readonly string[] ScratchFullMessages = ["No space left on device", "Disk quota exceeded"];
+    private static readonly string[] ScratchFullMessages =
+        ["No space left on device", "Disk quota exceeded", "Free disk space available is"];
+
+    // GDAL opens referenced rasters itself, so a store that refuses or fails shows only in its text.
+    private static readonly string[] RemoteReadMessages =
+        ["HTTP response code", "HTTP error code", "CURL error", "Could not resolve host", "InvalidCredentials", "AccessDenied"];
+
     private static readonly string[] OutOfMemoryMessages = ["out of memory", "Cannot allocate memory", "bad_alloc", "MemoryError"];
 
     public static RasterExecutionOutcome ClassifyTool(GdalCommandResult result)
@@ -27,6 +33,11 @@ internal static class RasterFailureClassifier
         if (Mentions(result.StandardError, OutOfMemoryMessages))
         {
             return RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.MemoryCapacity, "memory-exhausted");
+        }
+
+        if (Mentions(result.StandardError, RemoteReadMessages))
+        {
+            return RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.ArtifactStorage, "remote-read-failed");
         }
 
         // The worker's own kills surface as a cancellation, so this one came from the kernel or container.
@@ -74,8 +85,12 @@ internal static class RasterFailureClassifier
             _ => RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.Other, "unhandled-exception"),
         };
 
+    public static RasterExecutionOutcome JobTimeLimit()
+        => RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.TimeLimit, "job-time-limit");
+
+    // An operator, a stopping worker or an ended licence: the worker sees only that it must stop.
     public static RasterExecutionOutcome Cancelled()
-        => new(RasterTelemetryAdmissionClass.Accepted, RasterTelemetryOutcome.Cancelled, "cancelled");
+        => new(RasterTelemetryAdmissionClass.Accepted, RasterTelemetryOutcome.Cancelled, "interrupted");
 
     private static RasterExecutionOutcome ArtifactStoreFailure()
         => RasterExecutionOutcome.Failed(RasterTelemetryFailureClass.ArtifactStorage, "artifact-store-failed");

@@ -75,6 +75,35 @@ public sealed class RasterQueueAgeTests
         RasterQueueAge.OldestWaitSeconds([job], Now).Should().Equal(Ages(local: 0, batch: 240));
     }
 
+    [UnitTheory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [Operation(Operations.TestInfrastructure)]
+    public void RequeuedLocalJob_DoesNotCountItsEarlierRunAsWaiting(int manualRetries)
+    {
+        var job = Waiting(BatchComputeTargetKind.LocalProcess, minutes: 60) with
+        {
+            AttemptCount = 1,
+            ManualRetryGeneration = manualRetries,
+            UpdatedAt = Now.AddMinutes(-1),
+        };
+
+        RasterQueueAge.OldestWaitSeconds([job], Now).Should().Equal(Ages(local: 60, batch: 0));
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void ManuallyRetriedJobThatNeverStarted_WaitsSinceTheRetry()
+    {
+        var job = Waiting(BatchComputeTargetKind.LocalProcess, minutes: 60) with
+        {
+            ManualRetryGeneration = 1,
+            UpdatedAt = Now.AddMinutes(-1),
+        };
+
+        RasterQueueAge.OldestWaitSeconds([job], Now).Should().Equal(Ages(local: 60, batch: 0));
+    }
+
     private static Dictionary<RasterExecutionPlacement, double> Ages(double local, double batch) => new()
     {
         [RasterExecutionPlacement.Local] = local,

@@ -113,8 +113,8 @@
       "options": { "legend": { "displayMode": "list", "placement": "bottom" } },
       "targets": [
         {
-          "expr": "sum(rate(raster_artifact_io_bytes_total[5m])) by (placement, operation)",
-          "legendFormat": "{{placement}} {{operation}}",
+          "expr": "sum(rate(raster_artifact_io_bytes_total[5m])) by (placement, io_operation)",
+          "legendFormat": "{{placement}} {{io_operation}}",
           "refId": "A"
         }
       ],

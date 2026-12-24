@@ -128,6 +128,11 @@ internal sealed partial class GdalDispatchJobExecutor : IJobExecutor
             outcome = RasterFailureClassifier.ClassifyException(ex, recorder);
             throw;
         }
+        catch (OperationCanceledException) when (context.JobTimeLimitReached)
+        {
+            outcome = RasterFailureClassifier.JobTimeLimit();
+            throw;
+        }
         finally
         {
             if (hydratedWorkspace is not null)

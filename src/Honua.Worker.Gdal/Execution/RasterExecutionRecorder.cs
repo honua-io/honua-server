@@ -122,7 +122,7 @@ internal sealed class RasterExecutionRecorder
                 FailureClass = outcome.FailureClass,
                 Estimate = _declaredSources.Estimate(_openedInputs.Values) with
                 {
-                    OutputCells = _plannedOutputCells,
+                    OutputCells = _zoneCount is null ? _plannedOutputCells : null,
                     ZoneCount = _zoneCount,
                 },
                 Actual = BuildActual(),

@@ -57,6 +57,8 @@ internal sealed class GdalStagedOutputContext : IJobExecutionContext
     public Task ThrowIfExecutionLeaseLostAsync(CancellationToken cancellationToken = default)
         => _inner.ThrowIfExecutionLeaseLostAsync(cancellationToken);
 
+    public bool JobTimeLimitReached => _inner.JobTimeLimitReached;
+
     public Task RecordRasterExecutionAsync(
         RasterExecutionTelemetrySummary summary, CancellationToken cancellationToken = default)
         => _inner.RecordRasterExecutionAsync(summary, cancellationToken);

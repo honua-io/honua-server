@@ -634,7 +634,10 @@ internal sealed partial class JobExecutionService : BackgroundService
         // fences artifact publication: a stale attempt cannot publish after requeue.
         using var context = new JobExecutionContext(
             operationId, workerId, jobStore, logStore, job.HeartbeatPolicy ?? JobHeartbeatPolicy.Default, jobCts, logger,
-            running.AttemptCount, licenseCancellation);
+            running.AttemptCount, licenseCancellation)
+        {
+            TimeLimit = timeoutCts.Token,
+        };
 
         // Linked to host shutdown only. The executor can still be running after
         // its token is cancelled, and a missing beat makes the reconciler treat
@@ -1655,6 +1658,10 @@ internal sealed partial class JobExecutionContext(
     private int _leaseLost;
 
     public string OperationId => operationId;
+
+    public CancellationToken TimeLimit { get; init; }
+
+    public bool JobTimeLimitReached => TimeLimit.IsCancellationRequested;
 
     internal bool LeaseLost => Volatile.Read(ref _leaseLost) != 0;
 

@@ -11,6 +11,8 @@ internal sealed class RecordingJobExecutionContext(string operationId) : IJobExe
 {
     public string OperationId { get; } = operationId;
 
+    public bool JobTimeLimitReached { get; set; }
+
     public List<(double? Percent, string? Phase)> Progress { get; } = [];
 
     public List<ExecutionLogEntry> Logs { get; } = [];
