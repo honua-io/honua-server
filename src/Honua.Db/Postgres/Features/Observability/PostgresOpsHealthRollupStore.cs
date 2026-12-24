@@ -22,6 +22,16 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
     private const int FiveMinuteSeconds = 300;
     private const int HourSeconds = 3600;
 
+    private static readonly CoarseTier FiveMinuteRollup = new(TierFiveMinute, FiveMinuteSeconds);
+    private static readonly CoarseTier HourlyRollup = new(TierHourly, HourSeconds);
+
+    // 1-minute rows are pruned by whole hours, so a coarse row written by the pass that pruned its hour, or later, is final:
+    // 1-minute rows that appear for that hour afterwards cover only part of it.
+    private static readonly string StoredRowPrecedesSourcePruning = $"""
+        extract(epoch FROM stored.bucket_start)
+            >= floor((extract(epoch FROM stored.updated_at) - @one_minute_retention_seconds) / {HourSeconds}) * {HourSeconds}
+        """;
+
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly string _latencyTable;
     private readonly string _vitalsTable;
@@ -124,17 +134,20 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await WaitForOtherMaintenanceAsync(transaction, cancellationToken).ConfigureAwait(false);
+        var pass = new MaintenancePass(transaction, now, policy.OneMinuteRetention);
 
-        await DownsampleLatencyAsync(connection, transaction, TierFiveMinute, FiveMinuteSeconds, now, cancellationToken).ConfigureAwait(false);
-        await DownsampleLatencyAsync(connection, transaction, TierHourly, HourSeconds, now, cancellationToken).ConfigureAwait(false);
-        await DownsampleVitalsAsync(connection, transaction, TierFiveMinute, FiveMinuteSeconds, now, cancellationToken).ConfigureAwait(false);
-        await DownsampleVitalsAsync(connection, transaction, TierHourly, HourSeconds, now, cancellationToken).ConfigureAwait(false);
+        await DownsampleLatencyAsync(pass, FiveMinuteRollup, cancellationToken).ConfigureAwait(false);
+        await DownsampleLatencyAsync(pass, HourlyRollup, cancellationToken).ConfigureAwait(false);
+        await DownsampleVitalsAsync(pass, FiveMinuteRollup, cancellationToken).ConfigureAwait(false);
+        await DownsampleVitalsAsync(pass, HourlyRollup, cancellationToken).ConfigureAwait(false);
 
+        var oneMinuteCutoff = TruncateToHour(now - policy.OneMinuteRetention);
         var pruned = 0;
-        pruned += await PruneAsync(connection, transaction, _latencyTable, TierOneMinute, now - policy.OneMinuteRetention, cancellationToken).ConfigureAwait(false);
+        pruned += await PruneAsync(connection, transaction, _latencyTable, TierOneMinute, oneMinuteCutoff, cancellationToken).ConfigureAwait(false);
         pruned += await PruneAsync(connection, transaction, _latencyTable, TierFiveMinute, now - policy.FiveMinuteRetention, cancellationToken).ConfigureAwait(false);
         pruned += await PruneAsync(connection, transaction, _latencyTable, TierHourly, now - policy.HourlyRetention, cancellationToken).ConfigureAwait(false);
-        pruned += await PruneAsync(connection, transaction, _vitalsTable, TierOneMinute, now - policy.OneMinuteRetention, cancellationToken).ConfigureAwait(false);
+        pruned += await PruneAsync(connection, transaction, _vitalsTable, TierOneMinute, oneMinuteCutoff, cancellationToken).ConfigureAwait(false);
         pruned += await PruneAsync(connection, transaction, _vitalsTable, TierFiveMinute, now - policy.FiveMinuteRetention, cancellationToken).ConfigureAwait(false);
         pruned += await PruneAsync(connection, transaction, _vitalsTable, TierHourly, now - policy.HourlyRetention, cancellationToken).ConfigureAwait(false);
 
@@ -238,10 +251,10 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
     // Downsamples the 1-minute latency tier into a coarser tier using an epoch-floor bucket (UTC-stable,
     // independent of the session TimeZone). Percentiles use a request-count-weighted mean; counts store the
     // peak (max) rolling-window observation within the coarse bucket. Idempotent via upsert.
-    private async Task DownsampleLatencyAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, short targetTier, int bucketSeconds, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task DownsampleLatencyAsync(MaintenancePass pass, CoarseTier target, CancellationToken cancellationToken)
     {
         var sql = $"""
-            INSERT INTO {_latencyTable}
+            INSERT INTO {_latencyTable} AS stored
                 (replica_id, tier, bucket_start, protocol, request_count, error_count, p50_ms, p95_ms, p99_ms, max_ms, updated_at)
             SELECT
                 replica_id,
@@ -266,17 +279,14 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
                 p99_ms = EXCLUDED.p99_ms,
                 max_ms = EXCLUDED.max_ms,
                 updated_at = EXCLUDED.updated_at
+            WHERE {StoredRowPrecedesSourcePruning}
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("target_tier", NpgsqlDbType.Smallint, targetTier);
-        command.Parameters.AddWithValue("source_tier", NpgsqlDbType.Smallint, TierOneMinute);
-        command.Parameters.AddWithValue("bucket_seconds", NpgsqlDbType.Integer, bucketSeconds);
-        command.Parameters.AddWithValue("updated_at", NpgsqlDbType.TimestampTz, now);
+        await using var command = CreateDownsampleCommand(sql, pass, target);
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task DownsampleVitalsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, short targetTier, int bucketSeconds, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task DownsampleVitalsAsync(MaintenancePass pass, CoarseTier target, CancellationToken cancellationToken)
     {
         // The GP queue breakdown map is downsampled with a per-key MAX (peak depth per status|backend key
         // within the coarse bucket), consistent with the peak-counts semantics used for the scalar columns.
@@ -299,7 +309,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
                 ) per_key
                 GROUP BY replica_id, bucket
             )
-            INSERT INTO {_vitalsTable}
+            INSERT INTO {_vitalsTable} AS stored
                 (replica_id, tier, bucket_start, overall_status, gp_queue_total, gp_queue_breakdown, alert_pending, alert_dead_lettered,
                  db_pool_utilization, db_active_connections, cache_hit_ratio, error_rate, updated_at)
             SELECT
@@ -348,14 +358,31 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
                 cache_hit_ratio = EXCLUDED.cache_hit_ratio,
                 error_rate = EXCLUDED.error_rate,
                 updated_at = EXCLUDED.updated_at
+            WHERE {StoredRowPrecedesSourcePruning}
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("target_tier", NpgsqlDbType.Smallint, targetTier);
-        command.Parameters.AddWithValue("source_tier", NpgsqlDbType.Smallint, TierOneMinute);
-        command.Parameters.AddWithValue("bucket_seconds", NpgsqlDbType.Integer, bucketSeconds);
-        command.Parameters.AddWithValue("updated_at", NpgsqlDbType.TimestampTz, now);
+        await using var command = CreateDownsampleCommand(sql, pass, target);
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Replicas run maintenance independently. Taking turns stops a pass that read the 1-minute rows earlier from
+    // overwriting coarse rows that a later pass built from more of them.
+    private async Task WaitForOtherMaintenanceAsync(NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended(@lock_key, 0))", transaction.Connection, transaction);
+        command.Parameters.AddWithValue("lock_key", NpgsqlDbType.Text, $"honua.ops_health_rollup_maintenance:{_latencyTable}");
+        _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static NpgsqlCommand CreateDownsampleCommand(string sql, MaintenancePass pass, CoarseTier target)
+    {
+        var command = new NpgsqlCommand(sql, pass.Transaction.Connection, pass.Transaction);
+        command.Parameters.AddWithValue("target_tier", NpgsqlDbType.Smallint, target.Tier);
+        command.Parameters.AddWithValue("source_tier", NpgsqlDbType.Smallint, TierOneMinute);
+        command.Parameters.AddWithValue("bucket_seconds", NpgsqlDbType.Integer, target.BucketSeconds);
+        command.Parameters.AddWithValue("updated_at", NpgsqlDbType.TimestampTz, pass.Now);
+        command.Parameters.AddWithValue("one_minute_retention_seconds", NpgsqlDbType.Double, pass.OneMinuteRetention.TotalSeconds);
+        return command;
     }
 
     private static async Task<int> PruneAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string table, short tier, DateTimeOffset cutoff, CancellationToken cancellationToken)
@@ -478,6 +505,12 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
         return new DateTimeOffset(utc.Year, utc.Month, utc.Day, utc.Hour, utc.Minute, 0, TimeSpan.Zero);
     }
 
+    private static DateTimeOffset TruncateToHour(DateTimeOffset value)
+    {
+        var minute = TruncateToMinute(value);
+        return minute.AddMinutes(-minute.Minute);
+    }
+
     private static short ToTier(OpsHealthRollupTier tier) => tier switch
     {
         OpsHealthRollupTier.OneMinute => TierOneMinute,
@@ -485,4 +518,8 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
         OpsHealthRollupTier.Hourly => TierHourly,
         _ => TierOneMinute,
     };
+
+    private readonly record struct CoarseTier(short Tier, int BucketSeconds);
+
+    private readonly record struct MaintenancePass(NpgsqlTransaction Transaction, DateTimeOffset Now, TimeSpan OneMinuteRetention);
 }
