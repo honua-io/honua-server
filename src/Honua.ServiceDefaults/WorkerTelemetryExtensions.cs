@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -57,19 +58,19 @@ public static partial class Extensions
 
         if (tracingOptions.Enabled)
         {
-            telemetry.WithTracing(tracing => ConfigureWorkerTracing(tracing, tracingOptions));
+            AddWorkerTracing(telemetry, tracingOptions);
         }
 
         return builder;
     }
 
     // Adaptive sampling measures request load, which a worker does not have.
-    private static void ConfigureWorkerTracing(TracerProviderBuilder tracing, TracingOptions options)
-        => tracing
+    private static void AddWorkerTracing(OpenTelemetryBuilder telemetry, TracingOptions options)
+        => telemetry.WithTracing(tracing => tracing
             .SetSampler(CreateRatioSampler(options))
             .AddSource(_activitySourceNames)
             .AddProcessor(new SpanSanitizingProcessor(options))
-            .AddOtlpExporter();
+            .AddOtlpExporter());
 
     // The exporter appends the per-signal path of OTLP over HTTP only to an endpoint it reads from
     // configuration itself; an endpoint set on its options is used unchanged for every signal.
