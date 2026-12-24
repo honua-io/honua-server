@@ -14,6 +14,10 @@
         "flatgeobuf": ["flatgeobuf-file"],
         "feature-stream": [],
         "ogc-processes": []
+      },
+      "missingRunners": {
+        "R16": "The runner has no code for the scenario",
+        "W10": "The runner has no code for the scenario. The feature stream client speaks WebSocket only, which the fault proxy does not carry"
       }
     },
     "python": {
