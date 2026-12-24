@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
@@ -63,6 +64,8 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         ArgumentException.ThrowIfNullOrWhiteSpace(request.RunId);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.SourceKind);
 
+        // The comparison counts every imported row, including those the published layer's own filter hides.
+        using var wholeResource = LayerDefinitionFilterScope.PushWholeResource();
         var options = NormalizeOptions(request.Options);
         var startedAt = _timeProvider.GetUtcNow();
         var stopwatch = Stopwatch.StartNew();
@@ -104,6 +107,7 @@ public sealed partial class LayerReconciliationService : ILayerReconciliationSer
         };
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<MigrationReconciliationLayerReport> ReconcileLayerAsync(
         LayerReconciliationLayerInput layer,
         LayerReconciliationOptions options,

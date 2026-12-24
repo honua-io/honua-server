@@ -11,6 +11,9 @@ internal static class ImageServerMensurationMath
     internal const double MeanEarthRadiusMeters = 6371008.8;
     internal const double AuthalicEarthRadiusMeters = 6371007.1809;
 
+    // A ring whose area is this small beside its extent is a line.
+    private const double CollinearAreaRatio = 1e-12;
+
     internal enum MeasureSpace
     {
         Geodesic,
@@ -340,26 +343,30 @@ internal static class ImageServerMensurationMath
             UnwrapLongitudesInPlace(xs);
         }
 
+        // Whole coordinates far from zero lose a small ring's digits, so measure from its first vertex.
+        var (originX, originY) = (xs[0], ys[0]);
         var signedArea = 0d;
         var cx = 0d;
         var cy = 0d;
         for (var i = 0; i < count; i++)
         {
             var j = (i + 1) % count;
-            var cross = (xs[i] * ys[j]) - (xs[j] * ys[i]);
+            var (fromX, fromY) = (xs[i] - originX, ys[i] - originY);
+            var (toX, toY) = (xs[j] - originX, ys[j] - originY);
+            var cross = (fromX * toY) - (toX * fromY);
             signedArea += cross;
-            cx += (xs[i] + xs[j]) * cross;
-            cy += (ys[i] + ys[j]) * cross;
+            cx += (fromX + toX) * cross;
+            cy += (fromY + toY) * cross;
         }
 
         signedArea /= 2d;
-        if (Math.Abs(signedArea) < 1e-12)
+        if (Math.Abs(signedArea) <= CollinearAreaRatio * SquaredExtent(xs, ys))
         {
             return CoordinateMean(xs, ys, unwrapLongitudes);
         }
 
-        var centroidX = cx / (6d * signedArea);
-        var centroidY = cy / (6d * signedArea);
+        var centroidX = originX + (cx / (6d * signedArea));
+        var centroidY = originY + (cy / (6d * signedArea));
         if (unwrapLongitudes)
         {
             centroidX = Wgs84Vincenty.WrapLongitude(centroidX);
@@ -367,6 +374,9 @@ internal static class ImageServerMensurationMath
 
         return (centroidX, centroidY);
     }
+
+    private static double SquaredExtent(double[] xs, double[] ys)
+        => Math.Pow(Math.Max(xs.Max() - xs.Min(), ys.Max() - ys.Min()), 2);
 
     private static (double X, double Y) CoordinateMean(double[] xs, double[] ys, bool wrapLongitude)
     {

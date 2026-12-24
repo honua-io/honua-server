@@ -12,6 +12,9 @@ public sealed record SceneJobReservation
     public required SceneSourceKind SourceKind { get; init; }
 
     public required long SourceBytes { get; init; }
+
+    // The staged upload the job reads, when it has one. Nothing else about the upload is stored with the job.
+    public string? SourceReference { get; init; }
 }
 
 public sealed record SceneOutputReservation(Guid JobId, long Bytes, int Objects)

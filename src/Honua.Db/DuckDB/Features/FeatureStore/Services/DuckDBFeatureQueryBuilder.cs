@@ -375,7 +375,6 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
                 return marker;
             },
             FormatStatistic = FormatStatisticExpression,
-            FormatOperator = FormatHavingOperator,
         });
         paramIndex = nextParamIndex;
     }
@@ -1199,19 +1198,6 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             StatisticType.Stddev => $"STDDEV({fieldExpr})",
             StatisticType.Var => $"VAR_SAMP({fieldExpr})",
             _ => throw new NotSupportedException($"Unsupported statistic type: {statisticType}")
-        };
-
-    private static string FormatHavingOperator(HavingComparisonOperator op)
-        => op switch
-        {
-            HavingComparisonOperator.Equal => "=",
-            HavingComparisonOperator.NotEqual => "<>",
-            HavingComparisonOperator.GreaterThan => ">",
-            HavingComparisonOperator.GreaterThanOrEqual => ">=",
-            HavingComparisonOperator.LessThan => "<",
-            HavingComparisonOperator.LessThanOrEqual => "<=",
-            _ => throw new NotSupportedException(
-                $"Having operator '{op}' is not supported by the DuckDB provider.")
         };
 
     private static void GuardUnsupportedQueryFeatures(FeatureQuery query)

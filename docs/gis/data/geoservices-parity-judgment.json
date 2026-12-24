@@ -2014,7 +2014,7 @@
           "geoServicesPaths": [
             "/GeometryServer/offset"
           ],
-          "notes": "Supports offsetUnit, offsetHow (rounded/bevelled/mitered), bevelRatio."
+          "notes": "Supports offsetUnit, offsetHow (rounded/bevelled/mitered). bevelRatio is accepted but not used."
         },
         {
           "name": "Auto Complete",
@@ -2108,7 +2108,7 @@
         "clip uses the envelope of the supplied clip geometry, not the full clip shape.",
         "findTransformations returns an empty transformation list because Honua applies CRS transformations through its PROJ-backed projection pipeline rather than exposing the discrete Esri geographic-transformation catalog; project still performs the correct datum transform and honors a client-supplied datumTransformation WKID/composite via the shared WKID -> PROJ pipeline catalog.",
         "toGeoCoordinateString / fromGeoCoordinateString support MGRS and USNG; the remaining Esri conversion types (UTM, GARS, GEOREF, DD, DDM, DMS) return a clear 400.",
-        "trimExtend extendHow, offset simplifyResult, and project transformation/transformForward are accepted but not applied.",
+        "trimExtend extendHow applies only its flags 8 and 16; offset simplifyResult and bevelRatio, and project transformation/transformForward are accepted but not applied.",
         "relation rejects line-coincidence relations, and empty geometry arrays return 400 instead of operation-specific empty results."
       ]
     },

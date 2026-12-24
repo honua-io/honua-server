@@ -118,7 +118,7 @@ internal sealed class ImageServerProjectHandler
                 return StandardErrorHelpers.CreateBadRequest(context, datumError ?? "Invalid datumTransformation.");
             }
 
-            var maxCurveVertices = GeoServicesGeometryConverter.ResolveConfiguredCurveVertexBudget(context.RequestServices);
+            var budget = new GeometryConversionBudget(GeoServicesGeometryConverter.ResolveConfiguredCurveVertexBudget(context.RequestServices));
             var projectedGeometries = new List<JsonElement>(request.GeometryJsonStrings.Count);
             foreach (var geometryJson in request.GeometryJsonStrings)
             {
@@ -155,7 +155,7 @@ internal sealed class ImageServerProjectHandler
                     sourceSrid,
                     targetSrid,
                     datumSelection,
-                    maxCurveVertices,
+                    budget,
                     cancellationToken).ConfigureAwait(false));
             }
 
@@ -353,7 +353,7 @@ internal sealed class ImageServerProjectHandler
         int inSrid,
         int outSrid,
         DatumTransformationSelection? selection,
-        int maxCurveVertices,
+        GeometryConversionBudget budget,
         CancellationToken cancellationToken)
     {
         var geometry = JsonSerializer.Deserialize(
@@ -361,7 +361,8 @@ internal sealed class ImageServerProjectHandler
             FeatureServerJsonContext.Default.GeoServicesGeometry)
             ?? throw new ArgumentException("Invalid GeoServices JSON geometry format.");
 
-        var wkb = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry, inSrid, maxCurveVertices);
+        var wkb = GeoServicesGeometryConverter.WriteWkb(
+            GeoServicesGeometryConverter.ConvertWithinBudget(geometry, inSrid, budget));
         var projected = await _operationService.ProjectAsync(
             wkb,
             inSrid,

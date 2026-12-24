@@ -15,18 +15,23 @@ public interface IFeatureWriter
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This feature writer does not support cross-layer transactions.");
 
+    [RequiresPublishedLayerScope]
     Task<Feature> CreateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default);
 
+    [RequiresPublishedLayerScope]
     Task<Feature> UpdateAsync(int layerId, Feature feature, CancellationToken cancellationToken = default);
 
+    [RequiresPublishedLayerScope]
     Task<bool> DeleteAsync(int layerId, long featureId, CancellationToken cancellationToken = default);
 
+    [RequiresPublishedLayerScope]
     Task<FeatureEditResult> ApplyEditsAsync(int layerId, FeatureEditBatch editBatch, CancellationToken cancellationToken = default);
 
     // Resolves the storage-layer id from the resource's primary storage binding through the graph
     // provider, then dispatches to the int-keyed overload. A default-interface method, so implementations
     // need no change. Throws InvalidOperationException when the resource has no resolvable
     // storage-layer id (for example a document-only resource).
+    [RequiresPublishedLayerScope]
     async Task<FeatureEditResult> ApplyEditsAsync(
         IMetadataV2GraphProvider graphProvider,
         MetadataV2Object resource,
@@ -42,6 +47,7 @@ public interface IFeatureWriter
         return await ApplyEditsAsync(storageLayerId, editBatch, cancellationToken).ConfigureAwait(false);
     }
 
+    [RequiresPublishedLayerScope]
     Task<FeatureEditApplication> ApplyEditsAsync(
         int layerId,
         FeatureEditBatch editBatch,
@@ -68,6 +74,7 @@ public interface IFeatureWriterTransaction : IAsyncDisposable
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException("This writer transaction does not support durable receipts.");
 
+    [RequiresPublishedLayerScope]
     Task<FeatureEditResult> ApplyEditsAsync(
         int layerId,
         FeatureEditBatch editBatch,

@@ -121,7 +121,7 @@ internal static partial class MapServerEndpoints
                 .Where(layer => access.IsAccessible(layer.Resource))
                 .ToArray());
             var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
-            var serviceSrid = ResolveTileServiceSrid(service, publishedLayers);
+            var serviceSrid = service.ResolveSrid(publishedLayers.Select(static layer => layer.Resource));
             var storage = CloudTileCache.CanStoreTilesOf(snapshot, renderResources.Select(static layer => layer.StorageLayerId))
                 ? context.RequestServices.GetService<ICloudFileStorage>()
                 : null;
@@ -307,13 +307,6 @@ internal static partial class MapServerEndpoints
             stableOrderFieldType: primaryIdField?.Type) with
         { Resource = layer.Resource, Source = layer.Source };
     }
-
-    private static int ResolveTileServiceSrid(
-        MetadataV2Service service,
-        IReadOnlyList<TileLayerDescriptor> layers)
-        => service.SpatialReference?.ResolveSrid()
-            ?? layers.Select(static layer => layer.Resource.ReadSrid()).FirstOrDefault(static srid => srid.HasValue)
-            ?? 4326;
 
     private static bool IsTileLayerVisibleByDefault(MetadataV2Object resource)
         => resource.Display?.DefaultVisibility ?? true;

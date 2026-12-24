@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore;
@@ -157,6 +158,7 @@ public sealed record ScopedChangeFeedResponse
 
 public interface IScopedChangeAccessEvaluator
 {
+    [RequiresPublishedLayerScope]
     ValueTask<bool> CanReadLayerAsync(int layerId, CancellationToken cancellationToken);
 
     bool CanReadFeature(Feature feature);
@@ -164,6 +166,7 @@ public interface IScopedChangeAccessEvaluator
 
 public interface IScopedChangeFeatureSource
 {
+    [RequiresPublishedLayerScope]
     ValueTask<Feature?> GetCurrentFeatureAsync(int layerId, long objectId, CancellationToken cancellationToken);
 
     bool IsWithinBounds(Feature feature, ScopedChangeFeedBounds bounds);

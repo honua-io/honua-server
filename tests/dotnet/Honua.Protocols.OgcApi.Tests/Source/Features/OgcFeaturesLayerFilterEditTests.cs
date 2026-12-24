@@ -69,6 +69,22 @@ public sealed class OgcFeaturesLayerFilterEditTests : IAsyncLifetime
         (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(1);
     }
 
+    [IntegrationTheory]
+    [MemberData(nameof(Edits))]
+    [Operation(Operations.Update, Operations.Delete)]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("PATCH /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("DELETE /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task Edit_ByANumberThatLeadsToNoOneLayer_IsRefusedAsABadRequest(string method, string contentType)
+    {
+        _fixture.HideRowsThroughASiblingLayerWithoutAPrimary();
+
+        var status = await SendAsync(method, contentType);
+
+        status.Should().Be(HttpStatusCode.BadRequest);
+        (await _fixture.CountStoredFeaturesByNameAsync(WebAppFixture.TestLayerId, StoredName)).Should().Be(1);
+    }
+
     private async Task<HttpStatusCode> SendAsync(string method, string contentType)
     {
         using var request = new HttpRequestMessage(

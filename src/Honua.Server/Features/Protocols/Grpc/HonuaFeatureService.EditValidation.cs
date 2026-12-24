@@ -6,6 +6,7 @@ using System.Globalization;
 using Grpc.Core;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Geometry.Abstractions;
@@ -72,6 +73,7 @@ internal sealed partial class HonuaFeatureService
             (http.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow());
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<PreparedGrpcEdit> PrepareGrpcTargetsAsync(PreparedGrpcEdit edit, EditorTrackingStamp stamp)
     {
         var call = edit.Call;
@@ -118,6 +120,7 @@ internal sealed partial class HonuaFeatureService
     }
 
     // Rows rejected by validation are never written, so the owner check sees only the rows that are.
+    [RequiresPublishedLayerScope]
     private async Task<FeatureEditBatch> ApplyOwnerPolicyAsync(PreparedGrpcEdit edit, FeatureEditBatch batch)
     {
         var call = edit.Call;

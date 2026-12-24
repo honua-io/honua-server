@@ -6,6 +6,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
 // Object ids in query order, read one row at a time so an unbounded returnIdsOnly never holds the full id set.
+[RequiresPublishedLayerScope]
 public interface IObjectIdStreamingReader
 {
     IAsyncEnumerable<long> StreamObjectIdsAsync(

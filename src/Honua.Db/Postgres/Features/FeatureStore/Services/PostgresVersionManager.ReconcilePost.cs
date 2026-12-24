@@ -165,42 +165,6 @@ internal sealed partial class PostgresVersionManager
         }
     }
 
-    public async Task<IReadOnlyList<VersionReconcileConflict>> GetPendingConflictsAsync(
-        Guid versionId,
-        CancellationToken cancellationToken = default)
-    {
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand("""
-            SELECT layer_id, objectid, conflict_type,
-                   base_attributes::text, default_attributes::text, version_attributes::text,
-                   base_geometry_wkt, default_geometry_wkt, version_geometry_wkt, field_diffs::text
-            FROM honua.version_conflicts
-            WHERE version_id = @version AND status = 0
-            ORDER BY layer_id, objectid
-            """, connection);
-        command.Parameters.AddWithValue("version", versionId);
-
-        var results = new List<VersionReconcileConflict>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            var fieldDiffsJson = reader.IsDBNull(9) ? null : reader.GetString(9);
-            results.Add(new VersionReconcileConflict(
-                reader.GetInt32(0),
-                reader.GetInt64(1),
-                (ReplicaConflictType)reader.GetInt16(2),
-                BaseAttributesJson: reader.IsDBNull(3) ? null : reader.GetString(3),
-                DefaultAttributesJson: reader.IsDBNull(4) ? null : reader.GetString(4),
-                VersionAttributesJson: reader.IsDBNull(5) ? null : reader.GetString(5),
-                BaseGeometryWkt: reader.IsDBNull(6) ? null : reader.GetString(6),
-                DefaultGeometryWkt: reader.IsDBNull(7) ? null : reader.GetString(7),
-                VersionGeometryWkt: reader.IsDBNull(8) ? null : reader.GetString(8),
-                FieldDiffs: DeserializeFieldDiffs(fieldDiffsJson)));
-        }
-
-        return results;
-    }
-
     public Task<VersionConflictResolutionResult> ResolveConflictsAsync(
         Guid versionId,
         IReadOnlyList<VersionConflictResolution> resolutions,
@@ -216,6 +180,7 @@ internal sealed partial class PostgresVersionManager
             cancellationToken);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<VersionConflictResolutionResult> ResolveConflictsUnderLockAsync(
         Guid versionId,
         IReadOnlyList<VersionConflictResolution> resolutions,
@@ -224,6 +189,7 @@ internal sealed partial class PostgresVersionManager
         // Not rewritten as .Where(...).Count(): each resolution requires a sequential
         // awaited DB call, which plain synchronous LINQ cannot express.
         var resolved = 0;
+        await EnsureConflictsWritableAsync(versionId, resolutions, cancellationToken).ConfigureAwait(false);
         foreach (var resolution in resolutions)
         {
             resolved += await ApplyManualResolutionAsync(versionId, resolution, cancellationToken).ConfigureAwait(false) ? 1 : 0;

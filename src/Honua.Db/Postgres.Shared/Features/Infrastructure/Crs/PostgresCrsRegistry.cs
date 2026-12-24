@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
-using System.Globalization;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
@@ -19,29 +18,23 @@ internal sealed class PostgresCrsRegistryCache
 
 internal sealed partial class PostgresCrsRegistry : ICrsRegistry
 {
-    private const string Crs84Uri = "http://www.opengis.net/def/crs/OGC/1.3/CRS84";
-    private const string EpsgUriPrefix = "http://www.opengis.net/def/crs/EPSG/0/";
-    private const string EpsgUrnPrefix = "urn:ogc:def:crs:EPSG::";
-    private const string EpsgPrefix = "EPSG:";
-    private const string SridPrefix = "SRID=";
-
     // The built-in definitions answer 4326/3857 without touching spatial_ref_sys, so they must
     // carry the same WKT the catalog would have returned; without it every WKT consumer
     // (shapefile .prj, GeoPackage gpkg_spatial_ref_sys) got null for the two commonest SRIDs.
     private static readonly CrsDefinition _crs84Definition =
-        new(Crs84Uri, 4326, AxisOrder.EastNorth, true)
+        new(CrsIdentifier.Crs84Uri, 4326, AxisOrder.EastNorth, true)
         {
             Wkt = WellKnownCrsWkt.Epsg4326,
             LinearUnitFactor = CrsLinearUnitFactor.Resolve(null, WellKnownCrsWkt.Epsg4326, isGeographic: true)
         };
     private static readonly CrsDefinition _epsg4326Definition =
-        new($"{EpsgUriPrefix}4326", 4326, AxisOrder.NorthEast, true)
+        new($"{CrsIdentifier.EpsgUriPrefix}4326", 4326, AxisOrder.NorthEast, true)
         {
             Wkt = WellKnownCrsWkt.Epsg4326,
             LinearUnitFactor = CrsLinearUnitFactor.Resolve(null, WellKnownCrsWkt.Epsg4326, isGeographic: true)
         };
     private static readonly CrsDefinition _epsg3857Definition =
-        new($"{EpsgUriPrefix}3857", 3857, AxisOrder.EastNorth, false)
+        new($"{CrsIdentifier.EpsgUriPrefix}3857", 3857, AxisOrder.EastNorth, false)
         {
             Wkt = WellKnownCrsWkt.Epsg3857,
             LinearUnitFactor = CrsLinearUnitFactor.Resolve(null, WellKnownCrsWkt.Epsg3857, isGeographic: false)
@@ -74,7 +67,7 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
         }
 
         var now = DateTimeOffset.UtcNow;
-        var normalized = NormalizeIdentifier(crsIdentifier);
+        var normalized = CrsIdentifier.NormalizeToUri(crsIdentifier);
         if (_identifierCache.TryGetValue(normalized, out var cached))
         {
             if (!IsCacheExpired(cached, now))
@@ -85,7 +78,7 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
             _identifierCache.TryRemove(normalized, out _);
         }
 
-        if (string.Equals(normalized, Crs84Uri, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(normalized, CrsIdentifier.Crs84Uri, StringComparison.OrdinalIgnoreCase))
         {
             var entry = new CrsCacheEntry(_crs84Definition, now);
             _identifierCache.TryAdd(normalized, entry);
@@ -93,7 +86,7 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
             return _crs84Definition;
         }
 
-        if (!TryParseEpsg(normalized, out var srid))
+        if (CrsIdentifier.ReadNormalizedCode(normalized) is not { } srid)
         {
             return null;
         }
@@ -119,7 +112,7 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
         if (_sridCache.TryGetValue(srid, out var cached))
         {
             if (!IsCacheExpired(cached, now) &&
-                !string.Equals(cached.Definition.Uri, Crs84Uri, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(cached.Definition.Uri, CrsIdentifier.Crs84Uri, StringComparison.OrdinalIgnoreCase))
             {
                 return cached.Definition;
             }
@@ -255,7 +248,7 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
 
             var isGeographic = DetermineIsGeographic(srid, wkt);
             var axisOrder = DetermineAxisOrder(wkt, isGeographic, epsgCode);
-            var uri = FormattableString.Invariant($"{EpsgUriPrefix}{srid}");
+            var uri = FormattableString.Invariant($"{CrsIdentifier.EpsgUriPrefix}{srid}");
             return new CrsDefinition(uri, srid, axisOrder, isGeographic)
             {
                 Wkt = srtext,
@@ -267,57 +260,6 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
             Log.ResolveFailed(_logger, srid, ex);
             return null;
         }
-    }
-
-    internal static string NormalizeIdentifier(string crsIdentifier)
-    {
-        var trimmed = CrsIdentifier.Unwrap(crsIdentifier);
-
-        if (CrsIdentifier.IsCrs84(trimmed))
-        {
-            return Crs84Uri;
-        }
-
-        if (trimmed.StartsWith(SridPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            trimmed = trimmed[SridPrefix.Length..];
-        }
-
-        if (CrsIdentifier.TryParseEpsgCode(trimmed, out var parsedSrid))
-        {
-            return FormattableString.Invariant($"{EpsgUriPrefix}{parsedSrid}");
-        }
-
-        if (trimmed.StartsWith(EpsgUriPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return trimmed;
-        }
-
-        if (trimmed.StartsWith(EpsgUrnPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            trimmed = trimmed[EpsgUrnPrefix.Length..];
-        }
-        else if (trimmed.StartsWith(EpsgPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            trimmed = trimmed[EpsgPrefix.Length..];
-        }
-
-        return int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var srid)
-            ? FormattableString.Invariant($"{EpsgUriPrefix}{srid}")
-            : trimmed;
-    }
-
-    private static bool TryParseEpsg(string normalizedIdentifier, out int srid)
-    {
-        srid = 0;
-
-        if (normalizedIdentifier.StartsWith(EpsgUriPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            var code = normalizedIdentifier[EpsgUriPrefix.Length..];
-            return int.TryParse(code, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid);
-        }
-
-        return int.TryParse(normalizedIdentifier, NumberStyles.Integer, CultureInfo.InvariantCulture, out srid);
     }
 
     private static bool DetermineIsGeographic(int srid, string? wkt)

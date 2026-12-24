@@ -28,6 +28,7 @@ internal static class OgcQueryablesUtilities
             or MetadataV2FieldType.Uuid;
     }
 
+    [RequiresPublishedLayerScope]
     public static async Task<TemporalExtent?> BuildTemporalExtentAsync(
         MetadataV2Object resource,
         int layerIndex,

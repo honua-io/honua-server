@@ -5,6 +5,8 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using Honua.Core.Configuration;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -94,6 +96,7 @@ internal sealed partial class TileOperationExecutionCore
         CancellationToken cancellationToken)
     {
         var context = await OpenExportAsync(inputs.Request, inputs.GraphProvider, inputs.Services, cancellationToken).ConfigureAwait(false);
+        using var layerScope = LayerDefinitionFilterScope.Push(context.Source.Published.Publication);
         var tileSource = inputs.TileSources[inputs.Request.LayerId!.Value];
         if (tileSource.StorageLayerId != context.Source.StorageLayerId || context.ReadScope != (await ImmutableArchiveReadPolicy
                 .CaptureBuildScopeAsync(inputs.Services, tileSource.Resource, cancellationToken).ConfigureAwait(false)).ReadScope)
@@ -131,6 +134,7 @@ internal sealed partial class TileOperationExecutionCore
         public required IServiceProvider Services { get; init; }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<TileOperationProgress> CaptureAndActivateExportAsync(
         ExportPublishContext context,
         ExportRunInputs runInputs,
@@ -212,6 +216,7 @@ internal sealed partial class TileOperationExecutionCore
             new ExportSourceCheck { Store = store, Ownership = ownership, PointerETag = pointerETag, UnpublishedETag = unpublishedETag },
             cancellationToken).ConfigureAwait(false);
 
+        using var layerScope = LayerDefinitionFilterScope.Push(source.Published.Publication);
         return new ExportPublishContext
         {
             Run = NewExportRun(request.ExportId!),
@@ -512,6 +517,7 @@ internal sealed partial class TileOperationExecutionCore
             PrivateStore = context.Store,
             Resource = context.Source.Resource,
             Service = context.Source.Published.Service,
+            Layer = context.Source.Published.Publication,
             StorageLayerId = context.Source.StorageLayerId,
             LayerIndex = context.Source.Published.Publication.LayerIndex ?? context.Source.StorageLayerId,
             MetadataRevision = context.Source.MetadataRevision

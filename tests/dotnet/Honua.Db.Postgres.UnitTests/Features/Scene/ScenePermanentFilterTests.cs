@@ -64,7 +64,7 @@ public sealed class ScenePermanentFilterTests
         };
         var layer = new SceneSourceLayer(resource, 1)
         {
-            PublishedLayerFilters = [new MetadataV2PermanentFilter { Expression = "active" }]
+            PublishedLayer = PublishedWith("active")
         };
 
         var combined = source.ResolveCombinedPermanentFilter(layer);
@@ -89,7 +89,7 @@ public sealed class ScenePermanentFilterTests
         };
         var layer = new SceneSourceLayer(resource, 1)
         {
-            PublishedLayerFilters = [new MetadataV2PermanentFilter { Expression = $"classification = '{marker}'" }]
+            PublishedLayer = PublishedWith($"classification = '{marker}'")
         };
 
         var error = Assert.Throws<InvalidOperationException>(() => source.ResolveCombinedPermanentFilter(layer));
@@ -97,6 +97,14 @@ public sealed class ScenePermanentFilterTests
         Assert.DoesNotContain(marker, error.ToString(), StringComparison.Ordinal);
         Assert.Null(error.InnerException);
     }
+
+    private static MetadataV2Layer PublishedWith(string filter) => new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "roads-layer" },
+        ServiceId = "roads-service",
+        ResourceId = "roads",
+        PermanentFilter = new MetadataV2PermanentFilter { Expression = filter }
+    };
 
     private sealed class StubFilterService : IFilterExpressionService
     {

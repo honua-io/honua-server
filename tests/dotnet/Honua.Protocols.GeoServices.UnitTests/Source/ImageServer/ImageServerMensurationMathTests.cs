@@ -220,6 +220,24 @@ public sealed class ImageServerMensurationMathTests
         cy.Should().BeApproximately(1.3571429, 1e-4);
     }
 
+    [UnitTheory]
+    [InlineData(1e-4)]
+    [InlineData(1e-7)]
+    public void SignedAreaCentroid_SmallRingFarFromZero_KeepsItsDigits(double size)
+    {
+        const double X = -122.42;
+        const double Y = 37.775;
+        var ring = new (double X, double Y)[]
+        {
+            (X, Y), (X + (3 * size), Y), (X, Y + (3 * size)), (X, Y)
+        };
+
+        var (cx, cy) = ImageServerMensurationMath.SignedAreaCentroid(ring, unwrapLongitudes: true);
+
+        cx.Should().BeApproximately(X + size, size * 1e-3);
+        cy.Should().BeApproximately(Y + size, size * 1e-3);
+    }
+
     [UnitTest]
     public void GeodesicPolygonAreaSquareMeters_PolygonWithInteriorHole_SubtractsHoleArea()
     {

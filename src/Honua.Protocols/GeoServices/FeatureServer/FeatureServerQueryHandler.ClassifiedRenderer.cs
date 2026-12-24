@@ -4,7 +4,9 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -66,6 +68,7 @@ internal sealed partial class FeatureServerQueryHandler
         }
 
         var queryLayer = layerContext!;
+        using var layerScope = LayerDefinitionFilterScope.Push(queryLayer.Publication);
 
         var (filter, whereError) = TranslateRendererWhere(where, queryLayer.Resource, context);
         if (whereError != null)
@@ -102,6 +105,7 @@ internal sealed partial class FeatureServerQueryHandler
             [$"Unsupported classificationDef.type '{classificationType}'. Supported: classBreaksDef, uniqueValueDef."]);
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IResult> BuildClassBreaksRendererAsync(
         FilteredLayer layer,
         JsonElement classificationDef,
@@ -228,6 +232,7 @@ internal sealed partial class FeatureServerQueryHandler
         return Results.Json(renderer, FeatureServerJsonContext.Default.DictionaryStringObject, contentType: "application/json");
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<IResult> BuildUniqueValueRendererAsync(
         FilteredLayer layer,
         JsonElement classificationDef,
@@ -318,6 +323,7 @@ internal sealed partial class FeatureServerQueryHandler
         return Results.Json(renderer, FeatureServerJsonContext.Default.DictionaryStringObject, contentType: "application/json");
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<(double MinValue, double[] Breaks)> ComputeClassBreaksAsync(
         FilteredLayer layer,
         string classificationField,
@@ -421,6 +427,7 @@ internal sealed partial class FeatureServerQueryHandler
         }
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<double[]> MaterializeOrderedValuesAsync(
         FilteredLayer layer,
         string classificationField,
@@ -461,6 +468,7 @@ internal sealed partial class FeatureServerQueryHandler
         return [.. values];
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<ImmutableArray<ImmutableArray<string?>>> ComputeDistinctValuesAsync(
         FilteredLayer layer,
         List<string> fields,

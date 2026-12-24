@@ -400,40 +400,6 @@ internal static class GeometryServiceRequestParser
     private static bool IsValidEmbeddedName(string? name)
         => string.IsNullOrWhiteSpace(name) || SpatialReferenceHelpers.TryParseSrid(name).HasValue;
 
-    public static (int Srid, string? Error) ParseSpatialReference(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return (0, null);
-        }
-
-        // Try plain integer first
-        if (int.TryParse(raw, CultureInfo.InvariantCulture, out var srid))
-        {
-            return srid > 0 ? (srid, null) : (0, "Spatial reference WKID must be a positive integer.");
-        }
-
-        // Try JSON object {"wkid":N} or {"wkid":N,"latestWkid":M}
-        try
-        {
-            using var doc = JsonDocument.Parse(raw);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                doc.RootElement.TryGetProperty("wkid", out var wkidElement) &&
-                wkidElement.ValueKind == JsonValueKind.Number &&
-                wkidElement.TryGetInt32(out var wkid) &&
-                wkid > 0)
-            {
-                return (wkid, null);
-            }
-
-            return (0, "Spatial reference object must contain a positive 'wkid' property.");
-        }
-        catch (JsonException)
-        {
-            return (0, $"Invalid spatial reference value: '{raw}'.");
-        }
-    }
-
     public static double GetUnitMultiplier(string? unit)
     {
         if (string.IsNullOrEmpty(unit))

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.AnalysisContent.Abstractions;
 using Honua.Core.Features.AnalysisContent.Domain;
 using Honua.Core.Features.Validation.Contracts;
@@ -641,6 +642,13 @@ internal static partial class AnalysisContentEndpoints
                     StatusCodes.Status409Conflict,
                     ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
                     preconditionEx.Message);
+                return true;
+            case PublishedLayerNotNamedException layerNotNamed:
+                problem = ProblemDetailsHelpers.CreateAdminProblem(
+                    context,
+                    StatusCodes.Status400BadRequest,
+                    ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
+                    layerNotNamed.Message);
                 return true;
             case GeoprocessingValidationException validationEx:
                 problem = ProblemDetailsHelpers.CreateAdminProblem(

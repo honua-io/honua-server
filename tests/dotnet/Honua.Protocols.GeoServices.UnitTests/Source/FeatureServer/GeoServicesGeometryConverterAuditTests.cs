@@ -1,7 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
+using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.Geometries;
@@ -180,21 +182,124 @@ public sealed class GeoServicesGeometryConverterAuditTests
     }
 
     [UnitTest]
-    public void ShellContainmentBudget_AllowsExactLimitAndRejectsOneOver()
+    public void ConvertPolygon_WithOverlappingSameOrientationShells_KeepsBothShells()
     {
-        var collectorBudget = new ShellContainmentBudget(2);
-        collectorBudget.TryConsume().Should().BeTrue();
-        collectorBudget.TryConsume().Should().BeTrue();
-        collectorBudget.ThrowIfExceeded();
-        collectorBudget.TryConsume().Should().BeFalse();
-        var throwExceeded = () => collectorBudget.ThrowIfExceeded();
-        throwExceeded.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
+        var geometry = new GeoServicesGeometry { Rings = [ClockwiseSquare(0, 0, 10, 10), ClockwiseSquare(5, 5, 15, 15)] };
 
-        var directBudget = new ShellContainmentBudget(2);
-        directBudget.ConsumeOrThrow();
-        directBudget.ConsumeOrThrow();
-        var throwConsume = () => directBudget.ConsumeOrThrow();
-        throwConsume.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
+        var converted = new WKBReader().Read(GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(geometry));
+
+        converted.Should().BeOfType<MultiPolygon>().Which.Geometries.Cast<Polygon>()
+            .Should().HaveCount(2).And.OnlyContain(polygon => polygon.NumInteriorRings == 0);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithRingsThatKeepLeavingEachOther_ThrowsArgumentException()
+        => AssertRefused(Enumerable.Range(0, 800).Select(RingWithLateSpike));
+
+    [UnitTest]
+    public void ConvertPolygon_WithHolesThatKeepLeavingTheirShells_ThrowsArgumentException()
+        => AssertRefused(Enumerable.Range(0, 800).Select(RingWithLateSpike).Select((ring, i) => i < 400 ? ring : [.. ring.Reverse()]));
+
+    private static void AssertRefused(IEnumerable<double[][]> rings)
+    {
+        var geometry = new GeoServicesGeometry { Rings = [.. rings] };
+
+        var act = () => GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(geometry);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
+    }
+
+    [UnitTest]
+    public void ConvertGeoServicesJsonToWkb_GeometriesOfOneRequest_ShareTheRingWork()
+    {
+        var rings = Enumerable.Range(0, 40).Select(RingWithLateSpike).ToArray();
+        var json = JsonSerializer.Serialize(new { rings });
+        var converter = new GeometryConverter();
+
+        converter.ConvertGeoServicesJsonToWkb(json).Should().NotBeEmpty();
+        var act = () => Enumerable.Range(0, 50).Select(_ => converter.ConvertGeoServicesJsonToWkb(json)).ToArray();
+
+        act.Should().Throw<ArgumentException>().WithMessage("*shell containment*");
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithLargeDetailedShellAndManyHoles_KeepsEveryHole()
+    {
+        var holes = Enumerable.Range(0, 900).Select(i => WavyRing(new((i % 30 * 50) - 725, (i / 30 * 50) - 725), 20, vertices: 40).Reverse().ToArray());
+
+        var converted = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+            new GeoServicesGeometry { Rings = [WavyRing(new(0, 0), 1_500, vertices: 40_000), .. holes] });
+
+        converted.Should().BeOfType<Polygon>().Which.NumInteriorRings.Should().Be(900);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithManyHolesTouchingADetailedShell_KeepsEveryHole()
+    {
+        var teeth = Enumerable.Range(0, 1_000).SelectMany(i => new double[][] { [i, 10], [i + 0.5, 9] });
+        double[][] shell = [[0, 0], .. teeth, [1_000, 10], [1_000, 0], [0, 0]];
+        var holes = Enumerable.Range(0, 1_000)
+            .Select(i => new double[][] { [i + 0.5, 9], [i + 0.3, 8], [i + 0.7, 8], [i + 0.5, 9] });
+
+        var converted = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(new GeoServicesGeometry { Rings = [shell, .. holes] });
+
+        converted.Should().BeOfType<Polygon>().Which.NumInteriorRings.Should().Be(1_000);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithManyHolesAtOneVertexOfADetailedShell_ThrowsArgumentException()
+    {
+        var petals = Enumerable.Range(1, 4_000).SelectMany(i => new double[][] { [i, 10_000], [i + 0.5, 10_000], [0, 0] });
+        double[][] shell = [[0, 0], .. petals];
+        var holes = Enumerable.Range(1, 4).Select(i => new double[][] { [0, 0], [i, 9_000], [i + 0.4, 9_000], [0, 0] }.Reverse().ToArray());
+
+        AssertRefused([shell, .. holes]);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithManyHolesOutsideTheShells_KeepsEveryRing()
+    {
+        var outside = Enumerable.Range(0, 5_000).Select(i => CounterClockwiseSquare(i * 2, -10, (i * 2) + 1, -9));
+        var inside = Enumerable.Range(0, 5_000).Select(i => CounterClockwiseSquare(1, (i * 2) + 1, 9_999, (i * 2) + 2));
+
+        var converted = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+            new GeoServicesGeometry { Rings = [ClockwiseSquare(0, 0, 10_001, 10_001), .. outside, .. inside] });
+
+        var polygons = converted.Should().BeOfType<MultiPolygon>().Which.Geometries.Cast<Polygon>().ToArray();
+        polygons.Should().HaveCount(5_001);
+        polygons.Sum(polygon => polygon.NumInteriorRings).Should().Be(5_000);
+    }
+
+    [UnitTest]
+    public void ConvertPolygon_WithManyNestedContours_PairsEachHoleWithItsShell()
+    {
+        var contours = Enumerable.Range(0, 400)
+            .Select(i => WavyRing(new(0, 0), 1_000 - (2 * i), vertices: 200))
+            .Select((ring, i) => i % 2 == 0 ? ring : [.. ring.Reverse()]);
+
+        var converted = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(new GeoServicesGeometry { Rings = [.. contours] });
+
+        converted.Should().BeOfType<MultiPolygon>().Which.Geometries.Cast<Polygon>()
+            .Should().HaveCount(200).And.OnlyContain(polygon => polygon.NumInteriorRings == 1);
+    }
+
+    private static double[][] WavyRing(Coordinate center, double radius, int vertices)
+    {
+        var points = Enumerable.Range(0, vertices)
+            .Select(i => (Radius: radius * (i % 2 == 0 ? 1 : 0.999), Angle: -2 * Math.PI * i / vertices))
+            .Select(point => new[] { center.X + (point.Radius * Math.Cos(point.Angle)), center.Y + (point.Radius * Math.Sin(point.Angle)) })
+            .ToList();
+        return [.. points, points[0]];
+    }
+
+    // Smaller rings start inside every larger one and leave it only through the spike at their end.
+    private static double[][] RingWithLateSpike(int index)
+    {
+        const int vertices = 200;
+        var circle = Enumerable.Range(1, vertices)
+            .Select(i => (Radius: (20_000d - (5 * index)) * (i % 2 == 0 ? 1 : 0.9), Angle: -2 * Math.PI * i / (vertices + 2)))
+            .Select(point => new[] { point.Radius * Math.Cos(point.Angle), point.Radius * Math.Sin(point.Angle) });
+        return [[10, 0], .. circle, [19_000 - index, 12_000 + (3 * index)], [15_000, 100], [10, 0]];
     }
 
     private static double[][] ClockwisePolygon(double minX, double minY)

@@ -70,6 +70,8 @@ public sealed class SceneJobStatusResponse
 
     public string? SceneId { get; set; }
 
+    public string? SourceReference { get; set; }
+
     public string StatusUrl { get; set; } = string.Empty;
 
     public string? TilesetUrl { get; set; }

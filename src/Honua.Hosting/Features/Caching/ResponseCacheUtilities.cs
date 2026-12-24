@@ -107,8 +107,8 @@ internal static class ResponseCacheUtilities
     internal static string BuildOgcCollectionPattern(string collectionId)
         => $"{OgcPrefix}{NormalizeKeyPart(collectionId)}:*";
 
-    internal static string BuildODataLayerKey(int layerId, HttpRequest request)
-        => BuildKey($"{ODataPrefix}{layerId}:", request);
+    internal static string BuildODataLayerKey(int layerId, string? publicationId, HttpRequest request)
+        => BuildKey($"{ODataPrefix}{layerId}:{publicationId}:", request);
 
     internal static string BuildODataLayerPattern(int layerId)
         => $"{ODataPrefix}{layerId}:*";

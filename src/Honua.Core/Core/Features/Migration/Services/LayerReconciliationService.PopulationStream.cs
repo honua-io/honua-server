@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Migration.Domain;
 
@@ -52,6 +53,7 @@ public sealed partial class LayerReconciliationService
         public SourceGeometryCensus Census { get; } = census;
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<ComparisonProbeResult> ReadComparisonProbeAsync(
         ComparisonProbeRequest request,
         CancellationToken cancellationToken)
@@ -93,6 +95,7 @@ public sealed partial class LayerReconciliationService
             Census = request.Layer.SourceGeometry!
         };
 
+    [RequiresPublishedLayerScope]
     private async Task ReadStreamedComparisonAsync(
         ComparisonProbeResult result,
         PopulationScanRequest request,
@@ -109,6 +112,7 @@ public sealed partial class LayerReconciliationService
         result.PopulationSummary = streamed.Summary;
     }
 
+    [RequiresPublishedLayerScope]
     private async Task<(PopulationComparisonSummary? Summary, bool PopulationUnread)> StreamComparisonPopulationAsync(
         PopulationScanRequest request,
         CancellationToken cancellationToken)

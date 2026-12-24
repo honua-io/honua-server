@@ -239,6 +239,7 @@ public sealed class MvtTileCacheTests
         using var services = CreateServices(storage);
         var filteredLayer = new MetadataV2Layer
         {
+            ResourceId = "res-1",
             PermanentFilter = new MetadataV2PermanentFilter
             {
                 Expression = "status = 'open'",
