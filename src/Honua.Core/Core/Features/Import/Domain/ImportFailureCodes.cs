@@ -18,6 +18,10 @@ public static class ImportFailureCodes
 
     public const string PublishedLayerNotRefreshed = "import.published_layer_not_refreshed";
 
+    public const string PublishedLayerNotRefreshedMessage =
+        "The rows were imported, but a layer published from this table could not be refreshed "
+        + "and still serves the previous data. Refresh the layer to retry.";
+
     public static ImportResult WithPublishedLayerNotRefreshed(ImportResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
@@ -25,8 +29,7 @@ public static class ImportFailureCodes
         {
             Success = false,
             ErrorCode = PublishedLayerNotRefreshed,
-            ErrorMessage = "The rows were imported, but a layer published from this table could not be refreshed "
-                + "and still serves the previous data. Refresh the layer to retry.",
+            ErrorMessage = PublishedLayerNotRefreshedMessage,
         };
     }
 

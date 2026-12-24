@@ -99,6 +99,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private async Task ApplyPublishedFieldDriftAsync(
         NpgsqlTransaction transaction, PublishedFieldDrift drift, CancellationToken cancellationToken)
     {
+        var settings = await ReadFieldSettingsAsync(transaction, [drift.LayerId], cancellationToken).ConfigureAwait(false);
         await using (var removal = new NpgsqlCommand(
             $"DELETE FROM {LayerFieldsTable} WHERE layer_id = @layerId AND field_name = ANY(@removed)",
             transaction.Connection,
@@ -116,7 +117,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var change = drift.Removed.Count == 0 && drift.Retyped.Count == 0
             ? null
-            : new LayerFieldsChange(drift.Refresh, new HashSet<int> { drift.LayerId }, (layerId, fields) => WithoutDriftedFields(fields, drift, layerId));
+            : new LayerFieldsChange(drift.Refresh, new HashSet<int> { drift.LayerId }, (layerId, fields) => WithoutDriftedFields(fields, drift, layerId))
+            {
+                Settings = settings,
+            };
         await CommitLayerFieldsChangeAsync(transaction, change, cancellationToken).ConfigureAwait(false);
     }
 

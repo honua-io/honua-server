@@ -137,6 +137,10 @@ public static class ImportValidationErrorCodes
 
     public const string TargetPublishedElsewhere = "import.target_published_elsewhere";
 
+    public const string PublicationRefused = "import.publication_refused";
+
+    public const string SourceIncomplete = "import.source_incomplete";
+
     public const string GeometryMissing = "import.geometry_missing";
 
     public const string GeometryUnknownType = "import.geometry_unknown_type";
