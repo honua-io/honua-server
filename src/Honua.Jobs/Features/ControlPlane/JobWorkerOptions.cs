@@ -40,7 +40,8 @@ internal sealed record JobExecutionCallbacks(
 internal sealed record JobExecutionCoordination(
     ExecutionJobCancellationTokens CancellationTokens,
     PollWakeSignal<IJobQueue>? Wake = null,
-    IOptions<JobWorkerOptions>? WorkerOptions = null);
+    IOptions<JobWorkerOptions>? WorkerOptions = null,
+    ITaskDeploymentProbe? DeploymentProbe = null);
 
 internal sealed record JobExecutionRuntime(
     JobExecutionCoordination Coordination,

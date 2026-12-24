@@ -23,6 +23,7 @@ internal sealed partial class JobExecutionService
             runtime.Coordination.Wake)
     {
         MaxConcurrentJobs = runtime.Coordination.WorkerOptions?.Value.MaxConcurrentJobs ?? 1;
+        DeploymentProbe = runtime.Coordination.DeploymentProbe;
     }
 
     // Every loop claims and runs one job at a time. With room for more than one, the last loop takes

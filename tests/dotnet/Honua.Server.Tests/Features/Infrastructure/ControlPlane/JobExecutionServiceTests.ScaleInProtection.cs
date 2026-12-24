@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text.Json;
 using Honua.ControlPlane;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,57 +13,144 @@ public sealed partial class JobExecutionServiceTests
 {
     private static readonly Uri ProtectionEndpoint = new("http://169.254.170.2/api/task-protection/v1/state");
 
+    private static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    private const string Clear = "{\"ProtectionEnabled\":false}";
+
     [UnitTest]
     public async Task ScaleInProtection_OverlappingJobs_ProtectsUntilTheLastJobEndsThenClears()
     {
-        using var agent = new RecordingAgent();
-        using var protection = new EcsTaskScaleInProtection(NullLogger<EcsTaskScaleInProtection>.Instance, agent)
-        {
-            StateEndpoint = ProtectionEndpoint
-        };
+        using var lab = new ProtectionLab();
 
-        var first = await protection.HoldAsync(TimeSpan.FromHours(1));
-        var second = await protection.HoldAsync(TimeSpan.FromMinutes(10));
+        var first = await lab.Protection.HoldAsync(TimeSpan.FromHours(1));
+        var second = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(10));
         await first.DisposeAsync();
-        var whileSecondRuns = agent.Bodies.Count;
+        var whileSecondRuns = lab.Agent.Bodies.Count;
         await second.DisposeAsync();
         await second.DisposeAsync();
 
         Assert.Equal(1, whileSecondRuns);
-        Assert.Equal(["{\"ProtectionEnabled\":true,\"ExpiresInMinutes\":65}", "{\"ProtectionEnabled\":false}"], agent.Bodies);
-        Assert.All(agent.Requests, request => Assert.Equal((HttpMethod.Put, ProtectionEndpoint), request));
+        Assert.Equal([Protect(65), Clear], lab.Agent.Bodies);
+        Assert.All(lab.Agent.Requests, request => Assert.Equal((HttpMethod.Put, ProtectionEndpoint), request));
+    }
+
+    [UnitTest]
+    public async Task ScaleInProtection_DayLongJobOnTheCurrentDeployment_StaysProtectedByRenewal()
+    {
+        using var lab = new ProtectionLab { State = TaskDeploymentState.Current };
+        await using var hold = await lab.Protection.HoldAsync(TimeSpan.FromHours(24));
+
+        for (var minute = 1; minute <= 600; minute++)
+        {
+            Assert.True(lab.Agent.ProtectedUntil > lab.Clock.Now + TimeSpan.FromMinutes(100));
+            await lab.AdvanceOneMinuteAsync();
+        }
+
+        Assert.InRange(lab.Agent.Bodies.Count, 2, 62);
+    }
+
+    [UnitTest]
+    public async Task ScaleInProtection_DayLongJobOnASupersededDeployment_EndsWithinTwoHours()
+    {
+        using var lab = new ProtectionLab { State = TaskDeploymentState.Current };
+        await using var hold = await lab.Protection.HoldAsync(TimeSpan.FromHours(24));
+        for (var minute = 0; minute < 300; minute++)
+        {
+            await lab.AdvanceOneMinuteAsync();
+        }
+
+        lab.State = TaskDeploymentState.Superseded;
+        var supersededAt = lab.Clock.Now;
+        for (var minute = 0; minute < 300; minute++)
+        {
+            await lab.AdvanceOneMinuteAsync();
+        }
+
+        Assert.InRange(lab.Agent.ProtectedUntil - supersededAt, TimeSpan.FromMinutes(100), TimeSpan.FromHours(2));
+    }
+
+    [UnitTest]
+    public async Task ScaleInProtection_UnreadableDeploymentWithOverlappingJobs_EndsTwoHoursAfterTheFirst()
+    {
+        using var lab = new ProtectionLab { Failure = new InvalidOperationException("denied") };
+        var hold = await lab.Protection.HoldAsync(TimeSpan.FromHours(24));
+        for (var job = 0; job < 10; job++)
+        {
+            for (var minute = 0; minute < 30; minute++)
+            {
+                await lab.AdvanceOneMinuteAsync();
+            }
+
+            var next = await lab.Protection.HoldAsync(TimeSpan.FromHours(24));
+            await hold.DisposeAsync();
+            hold = next;
+        }
+
+        Assert.InRange(lab.Agent.ProtectedUntil, Start + TimeSpan.FromMinutes(100), Start + TimeSpan.FromHours(2));
+    }
+
+    [UnitTest]
+    public async Task ScaleInProtection_FailedClear_IsRetriedUntilTheAgentAccepts()
+    {
+        using var lab = new ProtectionLab();
+        var hold = await lab.Protection.HoldAsync(TimeSpan.FromHours(1));
+        lab.Agent.Status = HttpStatusCode.GatewayTimeout;
+        await hold.DisposeAsync();
+
+        var retryAfterFailure = await lab.AdvanceOneMinuteAsync();
+        lab.Agent.Status = HttpStatusCode.OK;
+        var retryAfterSuccess = await lab.AdvanceOneMinuteAsync();
+
+        Assert.True(retryAfterFailure);
+        Assert.False(retryAfterSuccess);
+        Assert.Equal([Protect(65), Clear, Clear, Clear], lab.Agent.Bodies);
+        Assert.Equal(DateTimeOffset.MinValue, lab.Agent.ProtectedUntil);
+    }
+
+    [UnitTest]
+    public async Task ScaleInProtection_ClearThatNeverSucceeds_StopsWhenTheProtectionExpires()
+    {
+        using var lab = new ProtectionLab();
+        var hold = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(5));
+        lab.Agent.Declines = true;
+        await hold.DisposeAsync();
+
+        var attempts = 1;
+        while (await lab.AdvanceOneMinuteAsync())
+        {
+            attempts++;
+        }
+
+        Assert.Equal(10, attempts);
     }
 
     [UnitTest]
     public async Task ScaleInProtection_AgentRefuses_TheJobStillRuns()
     {
-        using var agent = new RecordingAgent { Status = HttpStatusCode.BadRequest };
-        using var protection = new EcsTaskScaleInProtection(NullLogger<EcsTaskScaleInProtection>.Instance, agent)
-        {
-            StateEndpoint = ProtectionEndpoint
-        };
+        using var lab = new ProtectionLab();
+        lab.Agent.Status = HttpStatusCode.BadRequest;
 
-        var hold = await protection.HoldAsync(TimeSpan.FromMinutes(30));
+        var hold = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(30));
         await hold.DisposeAsync();
 
-        Assert.Equal(2, agent.Bodies.Count);
+        Assert.Equal(2, lab.Agent.Bodies.Count);
+        Assert.False(await lab.AdvanceOneMinuteAsync());
     }
 
-    [UnitTest]
-    public async Task ScaleInProtection_RefusedEnable_IsAskedAgainByTheNextJob()
+    [UnitTheory]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    [InlineData(HttpStatusCode.OK, true)]
+    public async Task ScaleInProtection_RefusedEnable_IsAskedAgainByTheNextJob(HttpStatusCode status, bool declines)
     {
-        using var agent = new RecordingAgent { Status = HttpStatusCode.BadRequest };
-        using var protection = new EcsTaskScaleInProtection(NullLogger<EcsTaskScaleInProtection>.Instance, agent)
-        {
-            StateEndpoint = ProtectionEndpoint
-        };
+        using var lab = new ProtectionLab();
+        lab.Agent.Status = status;
+        lab.Agent.Declines = declines;
 
-        var first = await protection.HoldAsync(TimeSpan.FromMinutes(30));
-        var second = await protection.HoldAsync(TimeSpan.FromMinutes(10));
+        var first = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(30));
+        var second = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(10));
         await first.DisposeAsync();
         await second.DisposeAsync();
 
-        Assert.Equal(2, agent.Bodies.Count(body => body.Contains("\"ProtectionEnabled\":true", StringComparison.Ordinal)));
+        Assert.Equal(2, lab.Agent.Bodies.Count(body => body.Contains("\"ProtectionEnabled\":true", StringComparison.Ordinal)));
     }
 
     [UnitTest]
@@ -77,8 +165,9 @@ public sealed partial class JobExecutionServiceTests
     [UnitTest]
     public async Task ScaleInProtection_OutsideEcs_CallsNothing()
     {
-        using var agent = new RecordingAgent();
-        using var protection = new EcsTaskScaleInProtection(NullLogger<EcsTaskScaleInProtection>.Instance, agent);
+        using var agent = new ProtectionAgent(new ProtectionClock());
+        using var watch = new TaskDeploymentWatch(NullLogger.Instance);
+        using var protection = new EcsTaskScaleInProtection(NullLogger.Instance, watch, agent);
 
         var hold = await protection.HoldAsync(TimeSpan.FromMinutes(30));
         await hold.DisposeAsync();
@@ -86,9 +175,61 @@ public sealed partial class JobExecutionServiceTests
         Assert.Empty(agent.Bodies);
     }
 
-    private sealed class RecordingAgent : HttpMessageHandler
+    private static string Protect(int minutes) => $"{{\"ProtectionEnabled\":true,\"ExpiresInMinutes\":{minutes}}}";
+
+    private sealed class ProtectionClock : TimeProvider
     {
-        public HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
+        public DateTimeOffset Now { get; set; } = Start;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class ProtectionLab : ITaskDeploymentProbe, IDisposable
+    {
+        private readonly TaskDeploymentWatch _watch;
+
+        public ProtectionLab()
+        {
+            Agent = new ProtectionAgent(Clock);
+            _watch = new TaskDeploymentWatch(NullLogger.Instance, Clock) { Probe = this };
+            Protection = new EcsTaskScaleInProtection(NullLogger.Instance, _watch, Agent) { StateEndpoint = ProtectionEndpoint };
+        }
+
+        public ProtectionClock Clock { get; } = new();
+
+        public ProtectionAgent Agent { get; }
+
+        public EcsTaskScaleInProtection Protection { get; }
+
+        public TaskDeploymentState State { get; set; }
+
+        public Exception? Failure { get; init; }
+
+        public async Task<bool> AdvanceOneMinuteAsync()
+        {
+            Clock.Now += TimeSpan.FromMinutes(1);
+            return await Protection.MaintainAsync();
+        }
+
+        public Task<TaskDeploymentState> ReadAsync(CancellationToken cancellationToken)
+            => Failure is null ? Task.FromResult(State) : Task.FromException<TaskDeploymentState>(Failure);
+
+        public void Dispose()
+        {
+            Protection.Dispose();
+            _watch.Dispose();
+            Agent.Dispose();
+        }
+    }
+
+    // Answers as the ECS agent does: a request ECS declines is a 200 with a "failure" object.
+    private sealed class ProtectionAgent(ProtectionClock clock) : HttpMessageHandler
+    {
+        public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+
+        public bool Declines { get; set; }
+
+        public DateTimeOffset ProtectedUntil { get; private set; }
 
         public List<string> Bodies { get; } = [];
 
@@ -97,8 +238,25 @@ public sealed partial class JobExecutionServiceTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add((request.Method, request.RequestUri));
-            Bodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
-            return new HttpResponseMessage(Status);
+            var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            Bodies.Add(body);
+            if (Status != HttpStatusCode.OK)
+            {
+                return Answer("""{"error":{"Code":"RequestCanceled","Message":"Timed out"}}""");
+            }
+
+            if (Declines)
+            {
+                return Answer("""{"failure":{"Detail":null,"Reason":"DEPLOYMENT_BLOCKED"}}""");
+            }
+
+            using var asked = JsonDocument.Parse(body);
+            ProtectedUntil = asked.RootElement.GetProperty("ProtectionEnabled").GetBoolean()
+                ? clock.Now.AddMinutes(asked.RootElement.GetProperty("ExpiresInMinutes").GetInt32())
+                : DateTimeOffset.MinValue;
+            return Answer("""{"protection":{"ProtectionEnabled":true}}""");
         }
+
+        private HttpResponseMessage Answer(string json) => new(Status) { Content = new StringContent(json) };
     }
 }
