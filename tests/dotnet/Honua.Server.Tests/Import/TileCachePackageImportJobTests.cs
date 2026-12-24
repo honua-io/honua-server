@@ -9,6 +9,7 @@ using FluentAssertions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Migration.Abstractions;
+using Honua.Core.Features.TileCachePackage.Domain;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -137,19 +138,17 @@ public sealed class TileCachePackageImportJobTests : IAsyncLifetime
 
     private sealed class GatedTileCacheSink(IOgcTileCacheSink inner, Task importMayFinish) : IOgcTileCacheSink
     {
-        public async Task<string> EnsureTileCacheAsync(OgcTileCacheDescriptor descriptor, CancellationToken cancellationToken = default)
-        {
-            await importMayFinish.WaitAsync(cancellationToken);
-            return await inner.EnsureTileCacheAsync(descriptor, cancellationToken);
-        }
+        public Task<string> EnsureTileCacheAsync(OgcTileCacheDescriptor descriptor, CancellationToken cancellationToken = default)
+            => inner.EnsureTileCacheAsync(descriptor, cancellationToken);
 
         public Task<OgcTileCacheWriteStatus> WriteTileAsync(OgcTileCacheRecord record, CancellationToken cancellationToken = default)
             => inner.WriteTileAsync(record, cancellationToken);
 
-        public Task<OgcTileCacheWriteStatus> ReplaceTileAsync(OgcTileCacheRecord record, CancellationToken cancellationToken = default)
-            => inner.ReplaceTileAsync(record, cancellationToken);
-
-        public Task DeleteTilesExceptAsync(string tileCacheId, IReadOnlyList<OgcTileCoordinate> retained, CancellationToken cancellationToken = default)
-            => inner.DeleteTilesExceptAsync(tileCacheId, retained, cancellationToken);
+        public async Task<OgcTileCacheReplacement> ReplaceCacheAsync(
+            OgcTileCacheDescriptor descriptor, IAsyncEnumerable<TileCachePackageTile> tiles, CancellationToken cancellationToken = default)
+        {
+            await importMayFinish.WaitAsync(cancellationToken);
+            return await inner.ReplaceCacheAsync(descriptor, tiles, cancellationToken);
+        }
     }
 }

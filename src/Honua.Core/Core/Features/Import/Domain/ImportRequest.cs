@@ -43,6 +43,9 @@ public sealed class ImportCommitScope
     public required string PhysicalTable { get; init; }
 
     public required int FeatureCount { get; init; }
+
+    // The import swaps out the rows of a table that already existed.
+    public bool ReplacesExistingTable { get; init; }
 }
 
 public delegate ValueTask ImportCommitParticipant(ImportCommitScope scope, CancellationToken cancellationToken);
@@ -86,6 +89,10 @@ public sealed record ImportRequest
     public required string TableName { get; init; }
 
     public string? TargetSchema { get; init; }
+
+    // The service the caller publishes this table to once it is imported. The import is refused while another
+    // service publishes the table. Null when the caller only loads rows.
+    public string? PublishingServiceName { get; init; }
 
     public int? SourceSrid { get; init; }
 

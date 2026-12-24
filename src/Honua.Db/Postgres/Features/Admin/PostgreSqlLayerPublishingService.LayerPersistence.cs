@@ -263,7 +263,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     {
         var aboveThreshold = (long)_asyncPublishRowThreshold + 1;
         var counted = await RunBoundedSourceScanAsync(
-                connection,
+                new SourceScanScope(connection),
                 transaction => CountRowsUpToAsync(
                     new BoundedRowCount(transaction, sourceTable, aboveThreshold), cancellationToken),
                 cancellationToken)

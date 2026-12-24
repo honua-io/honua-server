@@ -10,6 +10,7 @@ using Honua.TestKit.Attributes;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Migration.Services;
 using Moq;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -76,70 +77,6 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
         finally
         {
             foreach (var name in targets.Select(target => target.ServiceName).Distinct()) await CleanupCatalogAsync(name);
-            await fixture.DropSchemaAsync(schema);
-        }
-    }
-
-    [IntegrationTest]
-    public async Task ImportLayerAsync_ReplacementTargetsAnotherService_DoesNotRebindTheExistingPublication()
-    {
-        var schema = await fixture.CreateIsolatedSchemaAsync("ImportReplacementTarget");
-        await EnsureCatalogSchemaAsync();
-        await CoreMigrationTestFixture.ApplyMetadataV2Async(fixture, "honua");
-        var store = new PostgresMetadataV2GraphStore(new FixtureConnectionProvider(fixture), $"Replacement-{Guid.NewGuid():N}",
-            FixtureBypassDatabaseSchemaGuard.Instance);
-        var originalName = $"original_{Guid.NewGuid():N}";
-        var replacementName = $"replacement_{Guid.NewGuid():N}";
-        const string url = "https://example.com/arcgis/rest/services/Survey/Parcels/FeatureServer";
-        try
-        {
-            var initial = await store.GetCurrentAsync();
-            var target = GeoservicesImportTargetPlanner.Plan(initial.Graph, new()
-            {
-                ServiceUrl = url,
-                ServiceName = originalName,
-                PublicName = "Parcels"
-            }, null);
-            var importer = CreateService(store, schema, false,
-                handler: new SubtypeFeatureServerHandler(false, false, false, false, false,
-                    "/arcgis/rest/services/Survey/Parcels/FeatureServer"));
-            var request = new GeoservicesImportRequest
-            {
-                ServiceUrl = url,
-                LayerId = 0,
-                TableName = "existing_parcels",
-                TargetSchema = schema,
-                BatchSize = 10,
-                MaxRetries = 0,
-                ServiceName = target.ServiceName,
-                Target = target
-            };
-            (await importer.ImportLayerAsync(request)).PublishedLayerId.Should().NotBeNull();
-            var before = await store.GetCurrentAsync();
-            var replacement = GeoservicesImportTargetPlanner.Plan(before.Graph, new()
-            {
-                ServiceUrl = url,
-                ServiceName = replacementName,
-                PublicName = "Different",
-                FolderId = new(target.FolderId)
-            }, null);
-            var result = await importer.ImportLayerAsync(request with
-            {
-                OverwriteExisting = true,
-                ServiceName = replacement.ServiceName,
-                Target = replacement
-            });
-            result.DataCommitted.Should().BeTrue(result.ErrorMessage);
-            result.PublishedLayerId.Should().BeNull();
-            var after = await store.GetCurrentAsync();
-            after.Etag.Should().Be(before.Etag);
-            after.Graph.Services.Should().NotContain(service => service.Metadata.Name == replacementName);
-            after.Graph.Services.Single(service => service.Metadata.Name == originalName).FolderId.Should().Be(target.FolderId);
-        }
-        finally
-        {
-            await CleanupCatalogAsync(originalName);
-            await CleanupCatalogAsync(replacementName);
             await fixture.DropSchemaAsync(schema);
         }
     }

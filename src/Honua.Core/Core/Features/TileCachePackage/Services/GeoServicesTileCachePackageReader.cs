@@ -423,7 +423,7 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
     {
         if (bundle.Length < CompactV2HeaderSize + CompactV2IndexSize)
         {
-            yield break;
+            throw new InvalidDataException("A Compact Cache V2 bundle ends before its tile index.");
         }
 
         var entries = new List<CompactV2IndexEntry>(64);
@@ -446,9 +446,9 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
                 continue;
             }
 
-            if (offset < 0 || offset + size > bundle.Length)
+            if (offset + size > bundle.Length)
             {
-                continue;
+                throw new InvalidDataException("A Compact Cache V2 bundle ends inside a tile.");
             }
 
             entries.Add(new CompactV2IndexEntry(i, offset, size));

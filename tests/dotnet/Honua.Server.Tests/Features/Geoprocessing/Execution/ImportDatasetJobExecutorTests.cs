@@ -10,6 +10,7 @@ using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Geoprocessing.Execution;
@@ -236,10 +237,7 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-svc-a"));
         first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
         var layerId = await ReadPublishedLayerIdAsync();
-        await File.WriteAllTextAsync(_stagedFilePath, """
-            {"type":"FeatureCollection","features":[
-            {"type":"Feature","geometry":{"type":"Point","coordinates":[10,20]},"properties":{"id":9,"name":"Delta"}}]}
-            """);
+        await StageReplacementSourceAsync();
 
         var parameters = BuildBaseParameters();
         parameters[$"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.serviceName"] = $"other_{Guid.NewGuid():N}";
@@ -265,6 +263,226 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         result.Status.Should().Be(ExecutionJobStatus.Failed);
         result.ErrorMessage.Should().Contain("destination denied");
         (await ReadPublishedLayerIdAsync()).Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_TablePublishedByAnotherService_KeepsTheRowsAlreadyInTheTable()
+    {
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-kept-first"));
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+        var rowsBefore = await ReadImportedNamesAsync();
+        rowsBefore.Should().HaveCount(3);
+        await StageReplacementSourceAsync();
+
+        var otherService = BuildBaseParameters();
+        otherService[InputKey("serviceName")] = $"other_{Guid.NewGuid():N}";
+        var publishedElsewhere = await RunAsAsync("admin", BuildJobRecord(otherService), new RecordingJobExecutionContext("import-kept-service"));
+
+        publishedElsewhere.Status.Should().Be(ExecutionJobStatus.Failed);
+        (await ReadImportedNamesAsync()).Should().Equal(
+            rowsBefore, "an import refused because another service publishes the table must not replace its rows");
+        publishedElsewhere.ErrorMessage.Should().Contain("does not belong to the requested service");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_ConnectionToAnotherDatabase_KeepsTheRowsAlreadyInTheTable()
+    {
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-database-first"));
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+        var rowsBefore = await ReadImportedNamesAsync();
+        await StageReplacementSourceAsync();
+
+        await CreateSecureConnectionAsync(new NpgsqlConnectionStringBuilder(_fixture.Postgres.ConnectionString) { Database = "postgres" }.ConnectionString);
+        var otherDatabase = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-kept-connection"));
+
+        otherDatabase.Status.Should().Be(ExecutionJobStatus.Failed);
+        otherDatabase.ErrorMessage.Should().Contain("server's own database");
+        (await ReadImportedNamesAsync()).Should().Equal(
+            rowsBefore, "an import that names another database's connection must not replace this server's table");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_AfterARefusedServiceChange_TheOwningServiceStillReplacesTheRows()
+    {
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-owner-first"));
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+        await StageReplacementSourceAsync();
+        var otherService = BuildBaseParameters();
+        otherService[InputKey("serviceName")] = $"other_{Guid.NewGuid():N}";
+        (await RunAsAsync("admin", BuildJobRecord(otherService), new RecordingJobExecutionContext("import-owner-refused")))
+            .Status.Should().Be(ExecutionJobStatus.Failed);
+
+        var rerun = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-owner-rerun"));
+
+        rerun.Status.Should().Be(ExecutionJobStatus.Succeeded, rerun.ErrorMessage);
+        (await ReadImportedNamesAsync()).Should().Equal("Delta");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_RerunThroughAnotherConnectionToTheServerDatabase_RefreshesTheSameLayer()
+    {
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-connection-first"));
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+        var layerId = await ReadPublishedLayerIdAsync();
+        await StageReplacementSourceAsync();
+        await CreateSecureConnectionAsync(_fixture.Postgres.ConnectionString);
+
+        var rerun = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-connection-rerun"));
+
+        rerun.Status.Should().Be(ExecutionJobStatus.Succeeded, rerun.ErrorMessage);
+        (await ReadPublishedLayerIdAsync()).Should().Be(layerId);
+        (await ReadImportedNamesAsync()).Should().Equal("Delta");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_ReplacementRowsOfSeveralGeometryTypes_KeepsTheRowsAlreadyInTheTable()
+    {
+        await StageMixedGeometrySourceAsync("Earlier point", "Earlier line");
+        (await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-mixed-first")))
+            .Status.Should().Be(ExecutionJobStatus.Failed, "one layer cannot serve several geometry types");
+        (await ReadImportedNamesAsync()).Should().Equal(["Earlier point", "Earlier line"], "a first import keeps its table to publish by type");
+        await StageMixedGeometrySourceAsync("Later point", "Later line");
+
+        var second = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-mixed-second"));
+
+        second.Status.Should().Be(ExecutionJobStatus.Failed);
+        (await ReadImportedNamesAsync()).Should().Equal("Earlier point", "Earlier line");
+        second.ErrorMessage.Should().Contain("existing rows were kept");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_ReplacementRowsOutsideTheServiceCoordinateSystem_KeepsTheRowsAlreadyInTheTable()
+    {
+        await using (var connection = await _fixture.Postgres.GetConnectionAsync())
+        await using (var service = new NpgsqlCommand("INSERT INTO honua.services (service_name, srid) VALUES (@service, 2193)", connection))
+        {
+            service.Parameters.AddWithValue("service", _serviceName);
+            await service.ExecuteNonQueryAsync();
+        }
+
+        (await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-area-first")))
+            .Status.Should().Be(ExecutionJobStatus.Failed, "the rows lie outside the area the service's coordinate system covers");
+        var rowsBefore = await ReadImportedNamesAsync();
+        rowsBefore.Should().HaveCount(3);
+        await StageReplacementSourceAsync();
+
+        var second = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-area-second"));
+
+        second.Status.Should().Be(ExecutionJobStatus.Failed);
+        (await ReadImportedNamesAsync()).Should().Equal(rowsBefore);
+        second.ErrorMessage.Should().Contain("existing rows were kept");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_GeometryColumnTheImportDoesNotCreate_IsRefusedBeforeImporting()
+    {
+        var parameters = BuildBaseParameters();
+        parameters[InputKey("geometryColumn")] = "shape";
+
+        var result = await RunAsAsync("admin", BuildJobRecord(parameters), new RecordingJobExecutionContext("import-geometry-column"));
+
+        result.Status.Should().Be(ExecutionJobStatus.Failed);
+        result.ErrorMessage.Should().Contain("geometryColumn must be 'geometry'");
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = new NpgsqlCommand("SELECT to_regclass(@table) IS NULL", connection);
+        command.Parameters.AddWithValue(
+            "table", $"{QuoteIdentifier(_operationalSchema)}.{QuoteIdentifier(ImportedTableNames.Current(_tableName))}");
+        (await command.ExecuteScalarAsync()).Should().Be(true);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_ReplacementRowsThePublishedLayerCannotServe_KeepsTheRowsAlreadyInTheTable()
+    {
+        await StagePolygonAsync("Earlier", "[[0,0],[1,0],[1,1],[0,0]]");
+        var first = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-antipodal-first"));
+        first.Status.Should().Be(ExecutionJobStatus.Succeeded, first.ErrorMessage);
+
+        await AssertPoleToPoleReplacementIsRefusedAsync();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_ReplacementRowsNoLayerCouldServe_KeepsTheRowsAlreadyInTheTable()
+    {
+        await StagePolygonAsync("Earlier", PoleToPoleRing);
+        (await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-antipodal-first")))
+            .Status.Should().Be(ExecutionJobStatus.Failed);
+
+        await AssertPoleToPoleReplacementIsRefusedAsync();
+    }
+
+    private async Task AssertPoleToPoleReplacementIsRefusedAsync()
+    {
+        await StagePolygonAsync("Later", PoleToPoleRing);
+
+        var replacement = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-antipodal-second"));
+
+        replacement.Status.Should().Be(ExecutionJobStatus.Failed);
+        (await ReadImportedNamesAsync()).Should().Equal("Earlier");
+        replacement.ErrorMessage.Should().Contain("180 degrees apart");
+    }
+
+    private const string PoleToPoleRing = "[[-180,-90],[180,-90],[180,90],[-180,90],[-180,-90]]";
+
+    private Task StagePolygonAsync(string name, string ring) => File.WriteAllTextAsync(_stagedFilePath, $$$"""
+        {"type":"FeatureCollection","features":[
+        {"type":"Feature","geometry":{"type":"Polygon","coordinates":[{{{ring}}}]},"properties":{"name":"{{{name}}}"}}]}
+        """);
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /ogc/processes/{processId}/execution")]
+    public async Task ExecuteAsync_ReplacingATableNoLayerReads_PublishesTheNewRows()
+    {
+        await StageMixedGeometrySourceAsync("Earlier point", "Earlier line");
+        (await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-unpublished-first")))
+            .Status.Should().Be(ExecutionJobStatus.Failed, "one layer cannot serve several geometry types");
+        await StageReplacementSourceAsync();
+
+        var second = await RunAsAsync("admin", BuildJobRecord(), new RecordingJobExecutionContext("import-unpublished-second"));
+
+        second.Status.Should().Be(ExecutionJobStatus.Succeeded, second.ErrorMessage);
+        (await ReadImportedNamesAsync()).Should().Equal("Delta");
+        (await ReadPublishedLayerIdAsync()).Should().BeGreaterThanOrEqualTo(0);
+    }
+
+    private Task StageMixedGeometrySourceAsync(string pointName, string lineName) => File.WriteAllTextAsync(_stagedFilePath, $$$"""
+        {"type":"FeatureCollection","features":[
+        {"type":"Feature","geometry":{"type":"Point","coordinates":[10,20]},"properties":{"name":"{{{pointName}}}"}},
+        {"type":"Feature","geometry":{"type":"LineString","coordinates":[[10,20],[11,21]]},"properties":{"name":"{{{lineName}}}"}}]}
+        """);
+
+    private static string InputKey(string input) => $"{ExecutionJobParameterKeys.GeoprocessingStepInputPrefix}0.{input}";
+
+    private Task StageReplacementSourceAsync() => File.WriteAllTextAsync(_stagedFilePath, """
+        {"type":"FeatureCollection","features":[
+        {"type":"Feature","geometry":{"type":"Point","coordinates":[10,20]},"properties":{"id":9,"name":"Delta"}}]}
+        """);
+
+    private async Task<string[]> ReadImportedNamesAsync()
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            $"SELECT COALESCE(array_agg(properties ->> 'name' ORDER BY id), ARRAY[]::text[]) FROM {QuoteIdentifier(_operationalSchema)}.{QuoteIdentifier(ImportedTableNames.Current(_tableName))}",
+            connection);
+        return (string[])(await command.ExecuteScalarAsync())!;
     }
 
     private async Task<JobExecutionResult> RunAsAsync(string role, ExecutionJobRecord job, IJobExecutionContext context)

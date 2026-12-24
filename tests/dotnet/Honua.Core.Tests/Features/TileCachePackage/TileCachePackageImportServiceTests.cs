@@ -91,49 +91,25 @@ public sealed class TileCachePackageImportServiceTests
     {
         public Dictionary<(int Z, int X, int Y), byte[]> Tiles { get; } = [];
 
-        public Task<string> EnsureTileCacheAsync(
+        public Task<string> EnsureTileCacheAsync(OgcTileCacheDescriptor descriptor, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("A package import replaces the whole cache.");
+
+        public Task<OgcTileCacheWriteStatus> WriteTileAsync(OgcTileCacheRecord record, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("A package import replaces the whole cache.");
+
+        public async Task<OgcTileCacheReplacement> ReplaceCacheAsync(
             OgcTileCacheDescriptor descriptor,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult("tilecache:basemap");
-
-        public Task<OgcTileCacheWriteStatus> WriteTileAsync(
-            OgcTileCacheRecord record,
+            IAsyncEnumerable<TileCachePackageTile> tiles,
             CancellationToken cancellationToken = default)
         {
-            var key = (record.Z, record.X, record.Y);
-            if (Tiles.ContainsKey(key))
+            var replacement = await tiles.ToListAsync(cancellationToken);
+            Tiles.Clear();
+            foreach (var tile in replacement)
             {
-                return Task.FromResult(OgcTileCacheWriteStatus.AlreadyPresent);
+                Tiles[(tile.Z, tile.X, tile.Y)] = tile.Content;
             }
 
-            Tiles[key] = record.Content;
-            return Task.FromResult(OgcTileCacheWriteStatus.Inserted);
-        }
-
-        public Task<OgcTileCacheWriteStatus> ReplaceTileAsync(
-            OgcTileCacheRecord record,
-            CancellationToken cancellationToken = default)
-        {
-            var key = (record.Z, record.X, record.Y);
-            var replaced = Tiles.ContainsKey(key);
-            Tiles[key] = record.Content.ToArray();
-            return Task.FromResult(replaced
-                ? OgcTileCacheWriteStatus.Replaced
-                : OgcTileCacheWriteStatus.Inserted);
-        }
-
-        public Task DeleteTilesExceptAsync(
-            string tileCacheId,
-            IReadOnlyList<OgcTileCoordinate> retained,
-            CancellationToken cancellationToken = default)
-        {
-            var keep = retained.Select(static coordinate => (coordinate.Z, coordinate.X, coordinate.Y)).ToHashSet();
-            foreach (var key in Tiles.Keys.Where(key => !keep.Contains(key)).ToArray())
-            {
-                Tiles.Remove(key);
-            }
-
-            return Task.CompletedTask;
+            return new OgcTileCacheReplacement("tilecache:basemap", replacement.Count);
         }
     }
 }

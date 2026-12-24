@@ -141,8 +141,10 @@ internal sealed partial class GeoservicesImportService
             var loadTable = replacingExistingTarget
                 ? BuildStagingTableName(request.TableName, jobId)
                 : request.TableName;
+            var intendedPublication = IntendedPublicationOf(request, targetSchema);
             if (replacingExistingTarget)
             {
+                await AdmitReplacementAsync(transaction, intendedPublication, cancellationToken);
                 // Readers keep the prior rows during the transfer; writers wait for the swap rather than
                 // committing edits the swap would silently discard.
                 await ImportTableOwnership.AssertExistingOwnedAsync(connection, targetSchema, request.TableName, cancellationToken);
@@ -360,6 +362,11 @@ internal sealed partial class GeoservicesImportService
                 sourceCountBeforeTransfer,
                 cancellationToken);
 
+            if (replacingExistingTarget)
+            {
+                RequireCompleteRead(sourceSnapshot, featuresProcessed, request.TableName);
+            }
+
             await AdvanceObjectIdSequenceAsync(transaction, (targetSchema, loadTable), cancellationToken);
             if (generatedObjectIds > 0)
             {
@@ -369,7 +376,7 @@ internal sealed partial class GeoservicesImportService
 
             if (replacingExistingTarget)
             {
-                await SwapStagingIntoTargetAsync(connection, targetSchema, loadTable, request.TableName, cancellationToken);
+                await ReplaceTargetAsync(transaction, (loadTable, intendedPublication), cancellationToken);
             }
 
             // Phase 4: Create spatial index
@@ -663,7 +670,8 @@ internal sealed partial class GeoservicesImportService
                 stopwatch.Elapsed) with
             {
                 ErrorCode = stage != ImportFailureStage.AfterCommit && ImportTargetDependencies.IsFailure(ex) ? ImportTargetDependencies.Code
-                    : ex is ImportTableOwnershipException ? ImportTableOwnershipException.Code : null,
+                    : ex is ImportTableOwnershipException ? ImportTableOwnershipException.Code
+                    : ex is ImportTargetPublishedElsewhereException ? ImportValidationErrorCodes.TargetPublishedElsewhere : null,
                 DataCommitted = stage == ImportFailureStage.AfterCommit,
                 FeatureCount = featuresProcessed,
                 FailedFeatures = failedFeatures,
@@ -725,9 +733,9 @@ internal sealed partial class GeoservicesImportService
             return ImportTargetDependencies.Message;
         }
 
-        if (exception is ImportTableOwnershipException ownership)
+        if (exception is ImportTableOwnershipException or ImportTargetPublishedElsewhereException)
         {
-            return ownership.Message;
+            return exception.Message;
         }
 
         if (exception is GeoServicesAuthenticationException auth)
