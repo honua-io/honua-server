@@ -102,6 +102,59 @@ public sealed class GateQueuePlaceTests
         gate.AvailableSlots.Should().Be(1);
     }
 
+    [UnitTest]
+    public async Task WaitAsync_ManyKeptPlaces_StillAdmitsAnArrivalWithinTheShare()
+    {
+        using var gate = SingleSlotGate();
+        var places = Enumerable.Range(0, QueryConcurrencyGate.MaxReturnersPerArrival + 1)
+            .Select(_ => new GateQueuePlace(gate)).ToArray();
+        foreach (var place in places)
+        {
+            await TakeStepAsync(gate, place);
+            place.Keep();
+        }
+
+        (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
+        var arrival = gate.WaitAsync(CancellationToken.None);
+        var followUps = Array.ConvertAll(places, place => place.WaitAsync(CancellationToken.None));
+        foreach (var admitted in followUps[..QueryConcurrencyGate.MaxReturnersPerArrival])
+        {
+            gate.Release();
+            (await admitted).Should().BeTrue();
+        }
+
+        arrival.IsCompleted.Should().BeFalse();
+        gate.Release();
+        (await arrival).Should().BeTrue();
+        followUps[^1].IsCompleted.Should().BeFalse("the arrival takes its share of the slots");
+        gate.Release();
+        (await followUps[^1]).Should().BeTrue();
+        gate.Release();
+        gate.AvailableSlots.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task WaitAsync_ParallelStepsOnOnePlace_MoveOnlyOneAhead()
+    {
+        using var gate = SingleSlotGate();
+        var place = new GateQueuePlace(gate);
+        (await place.WaitAsync(CancellationToken.None)).Should().BeTrue();
+        place.Keep();
+        var arrival = gate.WaitAsync(CancellationToken.None);
+        var first = place.WaitAsync(CancellationToken.None);
+        var second = place.WaitAsync(CancellationToken.None);
+
+        gate.Release();
+        (await first).Should().BeTrue();
+        gate.Release();
+
+        (await arrival).Should().BeTrue();
+        second.IsCompleted.Should().BeFalse();
+        gate.Release();
+        (await second).Should().BeTrue();
+        gate.Release();
+    }
+
     private static QueryConcurrencyGate SingleSlotGate()
         => new(new ConnectionLimits { MaxConcurrentQueries = 1 });
 

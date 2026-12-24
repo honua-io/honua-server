@@ -21,9 +21,13 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     // once incremented, would keep the finding latched forever.
     private static readonly TimeSpan AcquisitionTimeoutWindow = TimeSpan.FromSeconds(60);
 
+    // While new arrivals wait, every third slot at the latest goes to one of them.
+    internal const int MaxReturnersPerArrival = 2;
+
     private readonly object _sync = new();
     private readonly LinkedList<QueuedWaiter> _arrivals = new();
     private readonly LinkedList<QueuedWaiter> _returners = new();
+    private int _returnersSinceArrival;
     private readonly Queue<long> _acquisitionTimeouts = new();
     private readonly long _acquisitionTimeoutWindowTicks;
     private readonly TimeProvider _timeProvider;
@@ -420,7 +424,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
 
     private void DrainWaitersLocked()
     {
-        while (_inFlight < _targetLimit && (_returners.First ?? _arrivals.First) is { } node)
+        while (_inFlight < _targetLimit && NextWaiterLocked() is { } node)
         {
             var waiter = node.Value;
             node.List!.Remove(node);
@@ -429,6 +433,20 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
             _inFlight++;
             waiter.Completion.SetResult(true);
         }
+    }
+
+    // Requests that make many lookups must not hold back callers that need a single slot.
+    private LinkedListNode<QueuedWaiter>? NextWaiterLocked()
+    {
+        if (_returners.First is { } returner &&
+            (_arrivals.First is null || _returnersSinceArrival < MaxReturnersPerArrival))
+        {
+            _returnersSinceArrival = _arrivals.First is null ? 0 : _returnersSinceArrival + 1;
+            return returner;
+        }
+
+        _returnersSinceArrival = 0;
+        return _arrivals.First;
     }
 
     private void RecordQueueWaitLocked(double waitMs)
