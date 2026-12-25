@@ -509,16 +509,9 @@ internal sealed partial class FeatureServerQueryHandler(
             // and indent the serialized JSON payload below.
             var prettyJson = string.Equals(requestedFormat?.Trim(), "pjson", StringComparison.OrdinalIgnoreCase);
 
-            // returnCountOnly/returnIdsOnly/returnExtentOnly produce scalar/structural results,
-            // not a GeoJSON FeatureCollection. The format validator allow-lists geojson for the
-            // query operation, but these secondary modes cannot honor it — return a clean 400
-            // rather than silently downgrading to a GSR JSON 200.
-            if (string.Equals(format, "geojson", StringComparison.OrdinalIgnoreCase) &&
-                (validatedParams.ReturnCountOnly || validatedParams.ReturnIdsOnly || validatedParams.ReturnExtentOnly))
+            if (ValidateSecondaryModeFormat(context, format, validatedParams) is { } unsupportedModeFormat)
             {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    "Invalid query parameters",
-                    ["f=geojson is not supported for returnCountOnly, returnIdsOnly, or returnExtentOnly queries."]);
+                return unsupportedModeFormat;
             }
 
             // PBF and GeoParquet return a live stream, so they are not stored as a cached byte payload.
@@ -1392,6 +1385,37 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         return true;
+    }
+
+    internal static IResult? ValidateSecondaryModeFormat(
+        HttpContext context,
+        string format,
+        QueryParameters validatedParams)
+    {
+        // returnCountOnly/returnIdsOnly/returnExtentOnly produce scalar/structural results,
+        // not a GeoJSON FeatureCollection. The format validator allow-lists geojson for the
+        // query operation, but these secondary modes cannot honor it — return a clean 400
+        // rather than silently downgrading to a GSR JSON 200.
+        if (string.Equals(format, "geojson", StringComparison.OrdinalIgnoreCase) &&
+            (validatedParams.ReturnCountOnly || validatedParams.ReturnIdsOnly || validatedParams.ReturnExtentOnly))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid query parameters",
+                ["f=geojson is not supported for returnCountOnly, returnIdsOnly, or returnExtentOnly queries."]);
+        }
+
+        // outStatistics produces non-spatial aggregate rows; neither GeoParquet nor GeoArrow
+        // encodes them. Refuse the combination with 400 rather than answering in JSON.
+        if ((string.Equals(format, "parquet", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(format, "arrow", StringComparison.OrdinalIgnoreCase)) &&
+            !string.IsNullOrWhiteSpace(validatedParams.OutStatistics))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid query parameters",
+                [$"f={format.ToLowerInvariant()} is not supported for outStatistics queries."]);
+        }
+
+        return null;
     }
 
     internal static bool ShouldBypassQueryResponseCache(QueryParameters parameters)
