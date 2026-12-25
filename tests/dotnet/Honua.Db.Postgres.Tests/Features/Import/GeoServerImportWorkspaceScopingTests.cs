@@ -549,6 +549,9 @@ public sealed class GeoServerImportWorkspaceScopingTests
             MigrationRelationshipApplyRequest[] requests,
             CancellationToken cancellationToken = default)
             => Task.FromResult(Array.Empty<MigrationRelationshipApplyOutcome>());
+
+        public Task<MigrationTableColumn[]?> ReadTableColumnsAsync(string connectionString, MigrationTableName table, CancellationToken cancellationToken = default)
+            => Task.FromResult<MigrationTableColumn[]?>(null);
     }
 
     private sealed class RecordingLogger : ILogger<GeoServerImportService>

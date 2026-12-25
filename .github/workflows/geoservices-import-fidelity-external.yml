@@ -70,6 +70,7 @@ jobs:
 
       - name: Collect scorecard artifact
         id: collect
+        shell: bash
         run: |
           mkdir -p artifacts/parity
           latest_scorecard="$(ls -1t /tmp/honua-import-fidelity-scorecards/geoservices-import-fidelity-scorecard-*.json 2>/dev/null | head -n 1 || true)"

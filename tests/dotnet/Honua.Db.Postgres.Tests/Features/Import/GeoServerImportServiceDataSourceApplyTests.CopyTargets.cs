@@ -102,6 +102,11 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
         var layer = JsonNode.Parse(responses[roadsLayerPath])?.AsObject()
             ?? throw new InvalidDataException("Roads layer fixture response must be a JSON object.");
         layer["layer"]![propertyName] = value;
+        if (propertyName == "name")
+        {
+            responses[$"/geoserver/rest/workspaces/ops/datastores/pg/featuretypes/{value}.json"] = $$"""{ "featureType": { "name": "{{value}}", "attributes": { "attribute": { "name": "geom" } } } }""";
+        }
+
         responses[roadsLayerPath] = layer.ToJsonString();
         return fixture with { Responses = responses };
     }

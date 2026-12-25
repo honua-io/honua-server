@@ -152,14 +152,16 @@ distinct paths are replaced by `/*`. When CloudFront answers that too many inval
 progress, the request is retried after 2, 5 and 10 seconds and then reported as failed.
 
 A deployment that replaces tasks does not pass through the control plane, so the release change is
-detected at startup: `honua.cdn_release_record` holds the release last announced to the CDN.
+detected at startup: `honua.cdn_release_record` holds the release last announced to the CDN. It is
+written only when the CDN accepts the purge, so the next task repeats a refused one.
 
 ### 5. Rollouts
 
 A serving task has no cheap way to know that a rollout is in progress, so lifetimes are not
 shortened during one. The first task of a new release invalidates `/*` when it starts, and the task
 that flips the record back on a rollback does the same. Until the old tasks are gone a response of
-either release can be cached again, for at most its lifetime.
+either release can be cached again, for at most its lifetime. On ECS, with the operations event queue
+on, a second purge runs when the service's deployment has settled and removes those responses.
 
 ## Consequences
 

@@ -16,6 +16,15 @@ internal sealed partial class JobExecutionService
 
     internal string? DeploymentRevision { get; set; } = HonuaDeploymentIdentity.Revision;
 
+    internal ITaskDeploymentProbe? DeploymentProbe
+    {
+        set => _deployment.Probe = value;
+    }
+
+    // The replacement deployment's tasks take the queue; a job claimed here would only hold back the update.
+    private async Task<bool> IsSupersededAsync(CancellationToken cancellationToken)
+        => await _deployment.ReadAsync(cancellationToken).ConfigureAwait(false) is TaskDeploymentState.Superseded;
+
     private Task HandBackDrainedJobAsync(ExecutionJobRecord running, string workerId)
         => DeploymentRevision is null
             ? TerminateJobAsync(new(running.OperationId, workerId, ExecutionJobStatus.Failed, DrainDeadlineFailureMessage),
