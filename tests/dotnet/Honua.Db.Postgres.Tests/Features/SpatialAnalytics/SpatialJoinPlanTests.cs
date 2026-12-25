@@ -88,13 +88,7 @@ public sealed class SpatialJoinPlanTests(PostgresFixture fixture) : IAsyncLifeti
     {
         const int pointTargetLayer = 20;
         const int polygonJoinLayer = 21;
-        await fixture.ExecuteAsync($$"""
-            INSERT INTO {{_schema}}.features (layer_id, geometry)
-            VALUES
-                ({{pointTargetLayer}}, ST_SetSRID(ST_MakePoint(5, 5), {{Wgs84}})),
-                ({{polygonJoinLayer}}, ST_SetSRID(ST_MakeEnvelope(0, 0, 10, 10), {{Wgs84}}));
-            ANALYZE {{_schema}}.features;
-            """);
+        await SeedPointInPolygonAsync(pointTargetLayer, polygonJoinLayer);
 
         var join = new SpatialJoinQuery
         {
@@ -106,6 +100,28 @@ public sealed class SpatialJoinPlanTests(PostgresFixture fixture) : IAsyncLifeti
         };
 
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        var actual = await ReadSpatialJoinCountsAsync(connection, pointTargetLayer, join);
+        await using var sqlCheck = connection.CreateCommand();
+        sqlCheck.CommandText = $"""
+            SELECT (SELECT count(*) FROM {_schema}.features j WHERE j.layer_id = {polygonJoinLayer} AND {sqlPredicate}) AS matches
+            FROM {_schema}.features t WHERE t.layer_id = {pointTargetLayer} ORDER BY t.objectid
+            """;
+        var expected = await ReadCountsAsync(sqlCheck, "matches");
+        actual.Should().Equal(expected);
+        actual.Should().Equal(expectedCount);
+    }
+
+    private Task SeedPointInPolygonAsync(int pointTargetLayer, int polygonJoinLayer) => fixture.ExecuteAsync($$"""
+        INSERT INTO {{_schema}}.features (layer_id, geometry)
+        VALUES
+            ({{pointTargetLayer}}, ST_SetSRID(ST_MakePoint(5, 5), {{Wgs84}})),
+            ({{polygonJoinLayer}}, ST_SetSRID(ST_MakeEnvelope(0, 0, 10, 10), {{Wgs84}}));
+        ANALYZE {{_schema}}.features;
+        """);
+
+    private async Task<long[]> ReadSpatialJoinCountsAsync(
+        NpgsqlConnection connection, int pointTargetLayer, SpatialJoinQuery join)
+    {
         var query = CreateQueryBuilder(_schema)
             .BuildSpatialJoinQuery(pointTargetLayer, new FeatureQuery { SpatialReferenceSrid = Wgs84 }, join);
         await using var command = connection.CreateCommand();
@@ -116,15 +132,7 @@ public sealed class SpatialJoinPlanTests(PostgresFixture fixture) : IAsyncLifeti
             command.Parameters.AddWithValue(parameter);
         }
 
-        var actual = await ReadCountsAsync(command, "matchCount");
-        await using var sqlCheck = connection.CreateCommand();
-        sqlCheck.CommandText = $"""
-            SELECT (SELECT count(*) FROM {_schema}.features j WHERE j.layer_id = {polygonJoinLayer} AND {sqlPredicate}) AS matches
-            FROM {_schema}.features t WHERE t.layer_id = {pointTargetLayer} ORDER BY t.objectid
-            """;
-        var expected = await ReadCountsAsync(sqlCheck, "matches");
-        actual.Should().Equal(expected);
-        actual.Should().Equal(expectedCount);
+        return await ReadCountsAsync(command, "matchCount");
     }
 
     private static SpatialJoinQuery WithinDistance() => Join() with
