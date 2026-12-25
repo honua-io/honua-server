@@ -203,6 +203,81 @@ public sealed partial class ProposalContentViewTests
         watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
     }
 
+    [UnitTheory]
+    [InlineData("max_secret_tokens")]
+    [InlineData("input_api_tokens")]
+    [InlineData("output_access_tokens")]
+    [InlineData("total_refresh_tokens")]
+    [InlineData("minAuthTokens")]
+    public void Of_CredentialTokenCountLikeName_ReplacesItsValue(string name)
+        => Property(ViewOf(new Dictionary<string, string> { [name] = "green river stone" }), name).Should().Be("[REDACTED]");
+
+    [UnitTheory]
+    [InlineData("maxTokens")]
+    [InlineData("min_tokens")]
+    [InlineData("total-tokens")]
+    [InlineData("inputTokens")]
+    [InlineData("output_tokens")]
+    public void Of_TokenCountName_IsShownAsItWasWritten(string name)
+        => JsonSerializer.Deserialize<JsonElement>(ViewOf(new Dictionary<string, int> { [name] = 256 }).ExecutionPayload!)
+            .GetProperty(name).GetInt32().Should().Be(256);
+
+    [UnitTest]
+    public void Of_RepeatedOpaqueValue_IsReplacedInPlanLinesAndSummaryOf()
+    {
+        var token = OpaqueText(48);
+        var proposal = ReviewedProposal.With(JsonSerializer.Serialize(new { setting = token }));
+        proposal = proposal with
+        {
+            Plan = proposal.Plan with
+            {
+                Summary = $"Set to {token}",
+                Diff = [$"param.note: Set to {token}", $$"""param.store: {"note":"Set to {{token}}"}"""],
+                DryRun = [$"param.note: Set to {token}"],
+            },
+        };
+
+        var view = ProposalContentView.Of(proposal);
+
+        view.Summary.Should().Be("Set to [REDACTED]");
+        ProposalContentView.SummaryOf(proposal).Should().Be("Set to [REDACTED]");
+        view.Diff.Should().Equal("param.note: Set to [REDACTED]", """param.store: {"note":"Set to [REDACTED]"}""");
+        view.DryRun.Should().Equal("param.note: Set to [REDACTED]");
+        view.ReplacedValues.Should().Be(1);
+    }
+
+    [UnitTest]
+    public void Of_DryRunNonSettingLineNotShown_NamesDryRunField()
+    {
+        var view = ViewOfPlan(new OperationProposalPlan { DryRun = ["token=first second"] });
+
+        view.Refusal.Should().Contain("\"dryRun\"").And.NotContain("\"diff\"");
+    }
+
+    [UnitTest]
+    public void Of_TargetFieldMatching_IsCaseInsensitive()
+    {
+        var target = OpaqueText(45);
+        var view = ProposalContentView.Of(ReviewedProposal.With(JsonSerializer.Serialize(new { KEY = target })) with { OperationId = "admin.import.upload-object" });
+
+        Property(view, "KEY").Should().Be(target);
+        view.ReplacedValues.Should().Be(0);
+    }
+
+    [UnitTest]
+    public void IsMarker_OmittedRedactionMarker_ReturnsTrue()
+        => CredentialText.IsMarker("[REDACTED: omitted]").Should().BeTrue();
+
+    [UnitTest]
+    public void Of_PngWithNonZeroLengthIend_IsNotShownInFull()
+    {
+        var png = Convert.FromBase64String(Png);
+        byte[] badIend = [.. png[..^12], 0, 0, 0, 4, (byte)'I', (byte)'E', (byte)'N', (byte)'D', 0xAE, 0x42, 0x60, 0x82, 1, 2, 3, 4];
+
+        ViewOf(new { contentType = "image/png", imageData = Convert.ToBase64String(badIend) })
+            .Refusal.Should().StartWith("This proposal cannot be approved: ");
+    }
+
     private static ProposalContentView ViewOfPlan(OperationProposalPlan plan)
         => ProposalContentView.Of(ReviewedProposal.With("{}") with { Plan = plan });
 }

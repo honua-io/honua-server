@@ -68,16 +68,16 @@ internal sealed partial class ReviewContentWriter
     public string ShowPlainText(string text, string field)
     {
         _field = field;
-        return ShowText(_opaqueValues.Aggregate(text, static (shown, value) => shown.Replace(value, CredentialText.Marker, StringComparison.Ordinal)), Field.Setting);
+        return ShowText(ReplaceOpaque(text), Field.Setting);
     }
 
     // A line such as 'param.size: 2' names a setting and its value.
-    public string ShowLine(string line)
+    public string ShowLine(string line, string field = "diff")
     {
         var setting = SettingLine().Match(line);
         if (!setting.Success)
         {
-            return ShowPlainText(line, "diff");
+            return ShowPlainText(line, field);
         }
 
         _field = setting.Groups["name"].Value;
@@ -180,7 +180,7 @@ internal sealed partial class ReviewContentWriter
             return Field.Credential;
         }
 
-        return name == TargetField || TargetName().IsMatch(name) ? Field.Target : Field.Setting;
+        return string.Equals(name, TargetField, StringComparison.OrdinalIgnoreCase) || TargetName().IsMatch(name) ? Field.Target : Field.Setting;
     }
 
     private void WriteText(Utf8JsonWriter writer, string text, string shown)
@@ -227,6 +227,15 @@ internal sealed partial class ReviewContentWriter
         if (text.AsSpan().TrimStart() is ['{' or '[', ..] && TryShowNested(text, field) is { } shown)
         {
             return shown;
+        }
+
+        if (_readsPlan && _opaqueValues.Count > 0)
+        {
+            text = ReplaceOpaque(text);
+            if (CredentialText.IsMarker(text))
+            {
+                return text;
+            }
         }
 
         if (field == Field.Credential)
@@ -294,6 +303,9 @@ internal sealed partial class ReviewContentWriter
         ReplacedValues += IsNew(value) ? 1 : 0;
         return CredentialText.Marker;
     }
+
+    private string ReplaceOpaque(string text)
+        => _opaqueValues.Aggregate(text, static (shown, value) => shown.Replace(value, CredentialText.Marker, StringComparison.Ordinal));
 
     private bool IsNew(string value) => _hiddenValues.Add(value) || !_readsPlan;
 

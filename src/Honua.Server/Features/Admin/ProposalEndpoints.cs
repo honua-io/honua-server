@@ -293,7 +293,7 @@ internal static class ProposalEndpoints
                 ["code"] = code,
                 ["proposalId"] = resolved.ProposalId,
                 ["proposalStatus"] = resolved.Status.ToString(),
-                ["blockingReasons"] = resolved.Plan.BlockingReasons,
+                ["blockingReasons"] = ProposalContentView.Of(resolved).BlockingReasons,
             });
     }
 

@@ -47,17 +47,7 @@ internal sealed record ProposalContentView
         return Views.GetValue(proposal, static key => Read(key));
     }
 
-    public static string SummaryOf(OperationProposal proposal)
-    {
-        try
-        {
-            return ShowSummary(proposal, new ReviewContentWriter());
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return string.Empty;
-        }
-    }
+    public static string SummaryOf(OperationProposal proposal) => Of(proposal).Summary;
 
     private static ProposalContentView Read(OperationProposal proposal)
     {
@@ -87,7 +77,7 @@ internal sealed record ProposalContentView
         writer.ReadPlan();
         var summary = ShowSummary(proposal, writer);
         string[] diff = [.. plan.Diff.Select(line => ShowDiffLine(proposal, line, writer))];
-        string[] dryRun = [.. plan.DryRun.Select(line => ReviewText.Escape(writer.ShowLine(line)))];
+        string[] dryRun = [.. plan.DryRun.Select(line => ReviewText.Escape(writer.ShowLine(line, "dryRun")))];
         string[] warnings = [.. plan.Warnings.Select(warning => ReviewText.Escape(writer.ShowPlainText(warning, "warnings")))];
         string[] reasons = [.. plan.BlockingReasons.Select(reason => ReviewText.Escape(writer.ShowPlainText(reason, "blockingReasons")))];
         var refusal = hasPayload && payload is null ? UnreadableChange : writer.Refusal;
@@ -115,7 +105,7 @@ internal sealed record ProposalContentView
     private static string ShowDiffLine(OperationProposal proposal, string line, ReviewContentWriter writer)
         => proposal.OperationId == McpApprovedToolCall.OperationId && line.StartsWith(ArgumentsLine, StringComparison.Ordinal)
             ? $"{ArgumentsLine}shown in executionPayload"
-            : ReviewText.Escape(writer.ShowLine(line));
+            : ReviewText.Escape(writer.ShowLine(line, "diff"));
 
     private static IEnumerable<string> CountWarnings(ReviewContentWriter writer)
     {

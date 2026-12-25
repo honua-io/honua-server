@@ -198,7 +198,7 @@ internal static partial class CredentialText
     private static partial Regex AddressValueEnd();
 
     [GeneratedRegex(
-        @"\A(?!(?-i:([Mm]ax|[Mm]in|[Tt]otal|[Ii]nput|[Oo]utput)(?=[A-Z_-]))[\w-]*tokens\z).*" + Names
+        @"\A(?!(?-i:([Mm]ax|[Mm]in|[Tt]otal|[Ii]nput|[Oo]utput)(?=[A-Z_-]))[_-]?tokens\z).*" + Names
             + @"s?([_-]?(value|hash|header|pem|text|plain|base64))?([_-]?v?\d+)?\z|\Asas\z",
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant, MatchTimeout)]
     private static partial Regex CredentialName();
