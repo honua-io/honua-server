@@ -54,6 +54,20 @@ public sealed partial class GeoServerImportServiceApplyPlanTests
     }
 
     [Fact]
+    public async Task ImportConfigurationAsync_LayerIsPublishedByAnotherService_ReportsTheLayerForReview()
+    {
+        var fixture = LoadFixture("CatalogApplySlice");
+        var publisher = new RecordingLayerPublishingService();
+        await ImportOpsAsync(fixture, publisher);
+        publisher.Access[100] = publisher.Access[100] with { IsPublishedOnlyByOtherServices = true };
+
+        var laterRun = await ImportOpsAsync(fixture, publisher);
+
+        AssertHeldForReview(laterRun, "already published by another service");
+        publisher.AttachRequests.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ImportConfigurationAsync_WithoutAutoPublishOverAnEnabledLayer_LeavesItEnabledAndReportsIt()
     {
         var fixture = LoadFixture("CatalogApplySlice");

@@ -258,6 +258,8 @@ public sealed record PublishedLayerAccess
     public required bool Enabled { get; init; }
 
     public AccessPolicy? AccessPolicy { get; init; }
+
+    public bool IsPublishedOnlyByOtherServices { get; init; }
 }
 
 public sealed record PublishedLayerReference(int LayerId, string ServiceName);

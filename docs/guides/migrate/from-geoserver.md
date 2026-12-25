@@ -69,7 +69,7 @@ Review the classifications (`applied`, `already-applied`, `manual-review`, and `
 
 Before apply, use your approved data-transfer process to load any required tables from external PostGIS databases into Honua’s PostGIS database. During apply, Honua can copy eligible tables already present in its database into the `honua_data` schema before publishing. Each GeoServer layer gets its own copy, so two layers over one table become two Layers. When a table is published without a copy, only its first layer is created and the others are manual-review items. Missing source tables remain manual-review items.
 
-When GeoServer does not return its access rules, the scan is partial and layers are held as manual-review items; give the import an account that can read the rules and run it again. A layer that already exists keeps its access policy and enabled state: when either differs from what the import would set, the layer is a manual-review item that names the difference. When a copied table cannot be published, a copy made by that run is removed, and a copy from an earlier run is kept.
+When GeoServer does not return its access rules, the scan is partial and layers are held as manual-review items; give the import an account that can read the rules and run it again. A layer that already exists keeps its access policy and enabled state: when either differs from what the import would set, the layer is a manual-review item that names the difference. A layer that is already published by another service is held for review. When a copied table cannot be published, a copy made by that run is removed, and a copy from an earlier run is kept.
 
 ## 3. Apply the reviewed plan
 

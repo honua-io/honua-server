@@ -113,6 +113,11 @@ internal sealed partial class GeoServerImportService
             return "its access policy and enabled state could not be read.";
         }
 
+        if (access.IsPublishedOnlyByOtherServices)
+        {
+            return "it is already published by another service.";
+        }
+
         if (!HasSameAccess(publishRequest.AccessPolicy, access.AccessPolicy))
         {
             return "its access policy differs from the access rules of the source.";

@@ -26,7 +26,8 @@ public sealed partial class SingleTransactionLayerPublishingTests
 
         published.Should().BeEquivalentTo(new PublishedLayerAccess { Enabled = true, AccessPolicy = policy });
         disabled.Should().BeEquivalentTo(new PublishedLayerAccess { Enabled = false, AccessPolicy = policy });
-        notLinked.Should().BeEquivalentTo(new PublishedLayerAccess { Enabled = true, AccessPolicy = policy });
+        notLinked.Should().BeEquivalentTo(
+            new PublishedLayerAccess { Enabled = true, AccessPolicy = policy, IsPublishedOnlyByOtherServices = true });
         missing.Should().BeNull();
     }
 }

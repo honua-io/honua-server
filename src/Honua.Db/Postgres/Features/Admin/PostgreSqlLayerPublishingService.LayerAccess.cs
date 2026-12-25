@@ -34,11 +34,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var enabledByLayerId = IndexServicePublicationEnabledByStorageLayer(
             graph, NormalizeServiceName(layer.ServiceName), storageScope);
-        var enabledInService = !enabledByLayerId.TryGetValue(layer.LayerId, out var enabled) || enabled;
+        var publishedByService = enabledByLayerId.TryGetValue(layer.LayerId, out var enabledInService);
         return new PublishedLayerAccess
         {
-            Enabled = enabledInService && binding.IsServed() && resource.IsServed(),
-            AccessPolicy = resource.AccessPolicy
+            Enabled = (!publishedByService || enabledInService) && binding.IsServed() && resource.IsServed(),
+            AccessPolicy = resource.AccessPolicy,
+            IsPublishedOnlyByOtherServices = !publishedByService && graph.Publications.Any(publication =>
+                publication.ServiceId is not null && string.Equals(publication.ResourceId, binding.ResourceId, StringComparison.Ordinal))
         };
     }
 
