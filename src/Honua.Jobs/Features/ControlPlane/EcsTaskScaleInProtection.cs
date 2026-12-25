@@ -85,21 +85,21 @@ internal sealed partial class EcsTaskScaleInProtection(
     }
 
     // Extends the lease of a running job, or repeats a clear that failed. True while there is more to do.
-    internal async Task<bool> MaintainAsync()
+    private async Task<bool> MaintainAsync()
     {
         await _gate.WaitAsync(_stopping.Token).ConfigureAwait(false);
         try
         {
-            if (_activeHolds == 0)
-            {
-                await ClearAsync().ConfigureAwait(false);
-            }
-            else if (_clock.GetUtcNow() >= _renewAt)
+            if (_activeHolds > 0 && _clock.GetUtcNow() >= _renewAt)
             {
                 await ExtendAsync().ConfigureAwait(false);
             }
+            else if (_activeHolds == 0 && MayBeProtected)
+            {
+                await ClearAsync().ConfigureAwait(false);
+            }
 
-            _maintaining = _activeHolds > 0 || _possiblyProtectedUntil > _clock.GetUtcNow();
+            _maintaining = _activeHolds > 0 || MayBeProtected;
             return _maintaining;
         }
         finally
@@ -107,6 +107,8 @@ internal sealed partial class EcsTaskScaleInProtection(
             _gate.Release();
         }
     }
+
+    private bool MayBeProtected => _possiblyProtectedUntil > _clock.GetUtcNow();
 
     private void StartMaintenance()
     {
@@ -203,7 +205,7 @@ internal sealed partial class EcsTaskScaleInProtection(
                 return AgentAnswer.Accepted;
             }
 
-            LogRefusal(expiryMinutes is not null, (int)response.StatusCode, RefusalReason(answer));
+            LogRefusal(expiryMinutes, (int)response.StatusCode, RefusalReason(answer));
             return (int)response.StatusCode >= 500 ? AgentAnswer.Lost : AgentAnswer.Refused;
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
@@ -240,8 +242,9 @@ internal sealed partial class EcsTaskScaleInProtection(
                 ? value.GetString()
                 : null;
 
-    private void LogRefusal(bool enable, int statusCode, string reason)
+    private void LogRefusal(int? expiryMinutes, int statusCode, string reason)
     {
+        var enable = expiryMinutes is not null;
         if (reason.StartsWith("AccessDenied", StringComparison.Ordinal))
         {
             ProtectionDenied(logger, enable, reason);

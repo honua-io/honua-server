@@ -3,12 +3,11 @@
 
 using System.Net;
 using System.Text.Json;
-using System.Threading.Channels;
 using Honua.ControlPlane;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Honua.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 
@@ -16,7 +15,6 @@ public sealed partial class JobExecutionServiceTests
 {
     private static readonly Uri ProtectionEndpoint = new("http://169.254.170.2/api/task-protection/v1/state");
 
-    private static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private const string Clear = "{\"ProtectionEnabled\":false}";
 
     [UnitTest]
@@ -44,7 +42,7 @@ public sealed partial class JobExecutionServiceTests
 
         for (var minute = 1; minute <= 600; minute++)
         {
-            Assert.True(lab.Agent.ProtectedUntil > lab.Clock.Now + TimeSpan.FromMinutes(100));
+            Assert.True(lab.Agent.ProtectedUntil > lab.Clock.GetUtcNow() + TimeSpan.FromMinutes(100));
             await lab.AdvanceOneMinuteAsync();
         }
 
@@ -59,12 +57,11 @@ public sealed partial class JobExecutionServiceTests
 
         for (var minute = 0; minute < 10; minute++)
         {
-            await lab.Clock.FireNextTimerAsync();
+            await lab.AdvanceOneMinuteAsync();
         }
 
-        await lab.Clock.WaitForTimerAsync();
         Assert.Equal([Protect(120), Protect(120)], lab.Agent.Bodies);
-        Assert.Equal(Start + TimeSpan.FromMinutes(130), lab.Agent.ProtectedUntil);
+        Assert.Equal(lab.Start + TimeSpan.FromMinutes(130), lab.Agent.ProtectedUntil);
     }
 
     [UnitTest]
@@ -78,7 +75,7 @@ public sealed partial class JobExecutionServiceTests
         }
 
         lab.State = TaskDeploymentState.Superseded;
-        var supersededAt = lab.Clock.Now;
+        var supersededAt = lab.Clock.GetUtcNow();
         for (var minute = 0; minute < 300; minute++)
         {
             await lab.AdvanceOneMinuteAsync();
@@ -104,7 +101,7 @@ public sealed partial class JobExecutionServiceTests
             hold = next;
         }
 
-        Assert.InRange(lab.Agent.ProtectedUntil, Start + TimeSpan.FromMinutes(100), Start + TimeSpan.FromHours(2));
+        Assert.InRange(lab.Agent.ProtectedUntil, lab.Start + TimeSpan.FromMinutes(100), lab.Start + TimeSpan.FromHours(2));
     }
 
     [UnitTest]
@@ -115,12 +112,11 @@ public sealed partial class JobExecutionServiceTests
         lab.Agent.Status = HttpStatusCode.GatewayTimeout;
         await hold.DisposeAsync();
 
-        var retryAfterFailure = await lab.AdvanceOneMinuteAsync();
+        await lab.AdvanceOneMinuteAsync();
         lab.Agent.Status = HttpStatusCode.OK;
-        var retryAfterSuccess = await lab.AdvanceOneMinuteAsync();
+        await lab.AdvanceOneMinuteAsync();
+        await lab.AdvanceOneMinuteAsync();
 
-        Assert.True(retryAfterFailure);
-        Assert.False(retryAfterSuccess);
         Assert.Equal([Protect(65), Clear, Clear, Clear], lab.Agent.Bodies);
         Assert.Equal(DateTimeOffset.MinValue, lab.Agent.ProtectedUntil);
     }
@@ -133,13 +129,12 @@ public sealed partial class JobExecutionServiceTests
         lab.Agent.Declines = true;
         await hold.DisposeAsync();
 
-        var attempts = 1;
-        while (await lab.AdvanceOneMinuteAsync())
+        for (var minute = 0; minute < 30; minute++)
         {
-            attempts++;
+            await lab.AdvanceOneMinuteAsync();
         }
 
-        Assert.Equal(10, attempts);
+        Assert.Equal(10, lab.Agent.Bodies.Count(body => body == Clear));
     }
 
     [UnitTest]
@@ -151,8 +146,9 @@ public sealed partial class JobExecutionServiceTests
         var hold = await lab.Protection.HoldAsync(TimeSpan.FromMinutes(30));
         await hold.DisposeAsync();
 
+        await lab.AdvanceOneMinuteAsync();
+
         Assert.Equal(2, lab.Agent.Bodies.Count);
-        Assert.False(await lab.AdvanceOneMinuteAsync());
     }
 
     [UnitTest]
@@ -219,7 +215,7 @@ public sealed partial class JobExecutionServiceTests
     [UnitTest]
     public async Task ScaleInProtection_OutsideEcs_CallsNothing()
     {
-        using var agent = new ProtectionAgent(new ProtectionClock());
+        using var agent = new ProtectionAgent(new TransitionClock());
         using var watch = new TaskDeploymentWatch(NullLogger.Instance);
         using var protection = new EcsTaskScaleInProtection(NullLogger.Instance, watch, agent);
 
@@ -231,44 +227,21 @@ public sealed partial class JobExecutionServiceTests
 
     private static string Protect(int minutes) => $"{{\"ProtectionEnabled\":true,\"ExpiresInMinutes\":{minutes}}}";
 
-    private sealed class ProtectionClock : TimeProvider
-    {
-        private readonly Channel<(Action Fire, TimeSpan DueTime)> _timers = Channel.CreateUnbounded<(Action, TimeSpan)>();
-
-        public DateTimeOffset Now { get; set; } = Start;
-
-        public override DateTimeOffset GetUtcNow() => Now;
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            _timers.Writer.TryWrite((() => callback(state), dueTime));
-            return Substitute.For<ITimer>();
-        }
-
-        public async Task FireNextTimerAsync()
-        {
-            await WaitForTimerAsync();
-            Assert.True(_timers.Reader.TryRead(out var timer));
-            Now += timer.DueTime;
-            timer.Fire();
-        }
-
-        public async Task WaitForTimerAsync()
-            => Assert.True(await _timers.Reader.WaitToReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)));
-    }
-
     private sealed class ProtectionLab : ITaskDeploymentProbe, IDisposable
     {
         private readonly TaskDeploymentWatch _watch;
 
         public ProtectionLab()
         {
+            Start = Clock.GetUtcNow();
             Agent = new ProtectionAgent(Clock);
             _watch = new TaskDeploymentWatch(NullLogger.Instance, Clock) { Probe = this };
             Protection = new EcsTaskScaleInProtection(Log, _watch, Agent) { StateEndpoint = ProtectionEndpoint };
         }
 
-        public ProtectionClock Clock { get; } = new();
+        public TransitionClock Clock { get; } = new();
+
+        public DateTimeOffset Start { get; }
 
         public RecordingLogger<EcsTaskScaleInProtection> Log { get; } = new();
 
@@ -280,11 +253,8 @@ public sealed partial class JobExecutionServiceTests
 
         public Exception? Failure { get; init; }
 
-        public async Task<bool> AdvanceOneMinuteAsync()
-        {
-            Clock.Now += TimeSpan.FromMinutes(1);
-            return await Protection.MaintainAsync();
-        }
+        // Off the test's synchronization context the maintenance loop's continuation runs inside Advance.
+        public Task AdvanceOneMinuteAsync() => Task.Run(() => Clock.Advance(TimeSpan.FromMinutes(1)));
 
         public Task<TaskDeploymentState> ReadAsync(CancellationToken cancellationToken)
             => Failure is null ? Task.FromResult(State) : Task.FromException<TaskDeploymentState>(Failure);
@@ -298,7 +268,7 @@ public sealed partial class JobExecutionServiceTests
     }
 
     // Answers as the ECS agent does: a request ECS declines is a 200 with a "failure" object.
-    private sealed class ProtectionAgent(ProtectionClock clock) : HttpMessageHandler
+    private sealed class ProtectionAgent(TransitionClock clock) : HttpMessageHandler
     {
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
 
@@ -329,7 +299,7 @@ public sealed partial class JobExecutionServiceTests
 
             using var asked = JsonDocument.Parse(body);
             ProtectedUntil = asked.RootElement.GetProperty("ProtectionEnabled").GetBoolean()
-                ? clock.Now.AddMinutes(asked.RootElement.GetProperty("ExpiresInMinutes").GetInt32())
+                ? clock.GetUtcNow().AddMinutes(asked.RootElement.GetProperty("ExpiresInMinutes").GetInt32())
                 : DateTimeOffset.MinValue;
             return Answer("""{"protection":{"ProtectionEnabled":true}}""");
         }
