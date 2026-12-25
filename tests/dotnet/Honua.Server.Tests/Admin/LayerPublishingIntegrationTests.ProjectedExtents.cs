@@ -9,6 +9,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Middleware;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -163,12 +164,7 @@ public sealed partial class LayerPublishingIntegrationTests
                 $"/rest/services/{_serviceName}/FeatureServer?f=json",
                 26904, (613302.2939, 2355222.5932, 623802.3397, 2363280.2266), "fullExtent");
 
-            var copied = await _fixture.GetService<IFeatureLayerCopyService>().CopyAsync(
-                published.StorageLayerId, "UTM Honolulu copy", new FeatureQuery(),
-                Guid.NewGuid().ToString("N"), 1_000_000, CancellationToken.None);
-            var snapshot = await _fixture.GetService<IMetadataV2GraphProvider>().GetCurrentAsync();
-            var copiedResource = snapshot.Index.ResourcesByStorageLayerId[copied.LayerId];
-            var copiedIndex = snapshot.Graph.Publications.First(p => p.ResourceId == copiedResource.Metadata.Id && snapshot.IsRoutable(p)).LayerIndex;
+            var copiedIndex = await CopyLayerInFixtureSchemaAsync(published.StorageLayerId, "UTM Honolulu copy");
 
             await AssertFeatureServerExtentAsync(
                 $"/rest/services/{_serviceName}/FeatureServer/{copiedIndex}?f=json",
@@ -180,6 +176,30 @@ public sealed partial class LayerPublishingIntegrationTests
         finally
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table};");
+        }
+    }
+
+    private async Task<int> CopyLayerInFixtureSchemaAsync(int sourceLayerId, string targetLayerName)
+    {
+        var previousSchema = SchemaContext.AmbientCurrentSchema;
+        var schemaContext = new SchemaContext();
+        try
+        {
+            // PublishLayerAsync ran over HTTP with X-Honua-Test-Schema, so align the
+            // ambient schema before invoking in-process services against the same graph.
+            schemaContext.CurrentSchema = _fixture.CurrentSchema;
+            var copied = await _fixture.GetService<IFeatureLayerCopyService>().CopyAsync(
+                sourceLayerId, targetLayerName, new FeatureQuery(),
+                Guid.NewGuid().ToString("N"), 1_000_000, CancellationToken.None);
+            var snapshot = await _fixture.GetService<IMetadataV2GraphProvider>().GetCurrentAsync();
+            var copiedResource = snapshot.Index.ResourcesByStorageLayerId[copied.LayerId];
+            return snapshot.Graph.Publications
+                .First(p => p.ResourceId == copiedResource.Metadata.Id && snapshot.IsRoutable(p))
+                .LayerIndex ?? throw new InvalidOperationException("Copied layer publication has no layer index.");
+        }
+        finally
+        {
+            schemaContext.CurrentSchema = previousSchema;
         }
     }
 
