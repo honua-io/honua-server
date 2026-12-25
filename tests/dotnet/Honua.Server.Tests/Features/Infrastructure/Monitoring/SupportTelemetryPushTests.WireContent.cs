@@ -60,7 +60,7 @@ public sealed partial class SupportTelemetryPushTests
         var context = CreateRequest(LayerPath, LayerRouteTemplate, RequestCorrelationId);
 
         var body = await PushRecordedErrorAsync(buffer =>
-            buffer.Record(context, statusCode, title, LayerName, includeClientErrors: true));
+            buffer.RecordOgcException(context, new StandardErrorResponse(statusCode, title, LayerName)));
 
         AssertHoldsNoPlantedValue(body);
         ReadOnlyError(body).GetProperty("errorType").GetString().Should().Be(expected);

@@ -33,22 +33,12 @@ internal sealed class RecentErrorBuffer
         }
     }
 
-    public void Record(
-        HttpContext context,
-        int statusCode,
-        string title,
-        string detail,
-        bool includeClientErrors = false)
+    // The title of an OGC exception is its exception code. Client errors are recorded too.
+    public void RecordOgcException(HttpContext context, StandardErrorResponse exception)
     {
-        var minimumStatusCode = includeClientErrors
-            ? StatusCodes.Status400BadRequest
-            : StatusCodes.Status500InternalServerError;
-        if (statusCode >= minimumStatusCode)
+        if (exception.StatusCode >= StatusCodes.Status400BadRequest)
         {
-            Append(
-                context,
-                new StandardErrorResponse(statusCode, title, detail),
-                RecentErrorClassification.ErrorTypeOf(title, statusCode));
+            Append(context, exception, RecentErrorClassification.ErrorTypeOf(exception.Title, exception.StatusCode));
         }
     }
 

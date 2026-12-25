@@ -1289,12 +1289,9 @@ internal static partial class WmtsRequestHandlers
     {
         if (context is not null)
         {
-            context.RequestServices.GetService<RecentErrorBuffer>()?.Record(
+            context.RequestServices.GetService<RecentErrorBuffer>()?.RecordOgcException(
                 context,
-                statusCode,
-                code,
-                message,
-                includeClientErrors: true);
+                new StandardErrorResponse(statusCode, code, message));
         }
 
         var xml = BuildWmtsExceptionReport(code, locator, message);

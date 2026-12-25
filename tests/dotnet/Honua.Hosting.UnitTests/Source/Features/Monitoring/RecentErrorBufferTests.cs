@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
@@ -23,7 +24,7 @@ public sealed class RecentErrorBufferTests
         var context = new DefaultHttpContext { TraceIdentifier = "trace-p0-2" };
         context.Request.Path = requestPath;
 
-        buffer.Record(context, StatusCodes.Status500InternalServerError, "Internal Server Error", "Failure");
+        buffer.Record(context, StandardErrorResponse.InternalServerError("Failure"));
 
         var entry = buffer.Snapshot().Should().ContainSingle().Subject;
         entry.Path.Should().Be(expectedStoredPath);

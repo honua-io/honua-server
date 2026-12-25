@@ -1307,12 +1307,9 @@ internal static partial class WmsRequestHandlers
     {
         if (context is not null)
         {
-            context.RequestServices.GetService<RecentErrorBuffer>()?.Record(
+            context.RequestServices.GetService<RecentErrorBuffer>()?.RecordOgcException(
                 context,
-                statusCode,
-                code,
-                message,
-                includeClientErrors: true);
+                new StandardErrorResponse(statusCode, code, message));
         }
 
         var exceptionsValue = context is null ? null : GetQueryValue(context.Request.Query, "EXCEPTIONS");

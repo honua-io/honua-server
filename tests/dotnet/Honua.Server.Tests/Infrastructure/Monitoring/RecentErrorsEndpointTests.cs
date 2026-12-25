@@ -73,12 +73,9 @@ public sealed class RecentErrorsEndpointTests
         var buffer = scope.ServiceProvider.GetRequiredService<RecentErrorBuffer>();
 
         var context = CreateContext("/rest/services/test/MapServer/WMS", "trace-client-error");
-        buffer.Record(
+        buffer.RecordOgcException(
             context,
-            StatusCodes.Status400BadRequest,
-            "Bad Request",
-            "WMS invalid BBOX",
-            includeClientErrors: true);
+            new StandardErrorResponse(StatusCodes.Status400BadRequest, "Bad Request", "WMS invalid BBOX"));
 
         using var client = factory.CreateClient();
         var response = await client.GetAsync("/api/v1/admin/observability/errors");
