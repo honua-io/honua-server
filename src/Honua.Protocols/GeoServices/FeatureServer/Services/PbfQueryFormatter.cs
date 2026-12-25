@@ -12,7 +12,6 @@ using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
 using Microsoft.Extensions.Options;
-using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -360,9 +359,12 @@ internal sealed partial class PbfQueryFormatter
         var runtimeFields = QueryFormatter.DetectRuntimeFields(result.Items, declaredAttributeFields, objectIdFieldName);
         var queryFields = QueryFormatter.BuildQueryFields(resource, outFields, objectIdFieldName, runtimeFields);
         var encoding = new FeatureEncoding(queryFields, BuildFieldSpecs(queryFields, objectIdFieldName), objectIdFieldName,
-            returnGeometry, effectiveZ, effectiveM, geometryLimits, ComputeScale(srid, quantizationTransform),
-            quantizationTransform, srid);
-        if (hasGeometry && returnGeometry)
+            returnGeometry, effectiveZ, effectiveM, geometryLimits,
+            quantizationTransform ?? DefaultTransform(srid), srid)
+        {
+            ReturnCentroid = options.ReturnCentroid
+        };
+        if (hasGeometry && (returnGeometry || options.ReturnCentroid))
         {
             WriteTransform(ref writer, encoding);
         }
@@ -417,22 +419,15 @@ internal sealed partial class PbfQueryFormatter
     private static void WriteFeature(
         ref ProtobufWriter writer,
         Feature feature,
-        PbfFieldSpec[] fieldSpecs,
-        bool returnGeometry,
-        bool returnZ,
-        bool returnM,
-        GeometryLimits geometryLimits,
-        double scale,
-        QuantizationTransform? quantizationTransform,
-        int srid = 0)
+        FeatureEncoding encoding)
     {
         // field 1: attributes (repeated Value messages)
-        WriteAttributes(ref writer, feature, fieldSpecs);
+        WriteAttributes(ref writer, feature, encoding.FieldSpecs);
 
         // field 2: geometry
-        if (returnGeometry && feature.Geometry != null)
+        if (encoding.ReturnGeometry && feature.Geometry != null)
         {
-            WriteGeometry(ref writer, feature.Geometry, returnZ, returnM, geometryLimits, scale, quantizationTransform, srid);
+            WriteGeometry(ref writer, feature.Geometry, encoding);
         }
     }
 
@@ -548,40 +543,31 @@ internal sealed partial class PbfQueryFormatter
         }
     }
 
-    private readonly record struct XyPointScale(GeometryLimits Limits, double Scale, QuantizationTransform? Quantization);
-
     // PostGIS ST_AsBinary on little-endian hosts returns a 21-byte XY point.
     // Other representations and explicit simplification retain the general geometry path.
     // Point is the default PBF geometry type, and its missing optional Z/M ordinates encode as zero.
-    private static (long X, long Y)? QuantizeFastXyPoint(byte[] wkb, XyPointScale scale)
+    private static (long X, long Y)? QuantizeFastXyPoint(byte[] wkb, FeatureEncoding encoding)
     {
         if (wkb.Length != 21 || wkb[0] != 1 || BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1)) != 1
-            || scale.Limits.MaxVerticesPerGeometry <= 0
-            || !GeoServicesGeometryConverter.TryReadFastPointGeometry(wkb, scale.Limits, false, false, out var point))
+            || encoding.Limits.MaxVerticesPerGeometry <= 0
+            || !GeoServicesGeometryConverter.TryReadFastPointGeometry(wkb, encoding.Limits, false, false, out var point))
         {
             return null;
         }
 
-        return (
-            scale.Quantization?.QuantizeX(point.X) ?? (long)Math.Round(point.X * scale.Scale),
-            scale.Quantization?.QuantizeY(point.Y) ?? (long)Math.Round(point.Y * scale.Scale));
+        return (encoding.Transform.QuantizeX(point.X), encoding.Transform.QuantizeY(point.Y));
     }
 
     private static void WriteGeometry(
         ref ProtobufWriter writer,
         byte[] wkb,
-        bool returnZ,
-        bool returnM,
-        GeometryLimits geometryLimits,
-        double scale,
-        QuantizationTransform? quantizationTransform,
-        int srid = 0)
+        FeatureEncoding encoding)
     {
-        if (QuantizeFastXyPoint(wkb, new XyPointScale(geometryLimits, scale, quantizationTransform)) is { } xy)
+        if (QuantizeFastXyPoint(wkb, encoding) is { } xy)
         {
             Span<long> coordinates = stackalloc long[4] { xy.X, xy.Y, 0, 0 };
             var geometryStart = writer.BeginMessage(2);
-            writer.WritePackedSInt64(3, coordinates[..(2 + (returnZ ? 1 : 0) + (returnM ? 1 : 0))]);
+            writer.WritePackedSInt64(3, coordinates[..(2 + (encoding.ReturnZ ? 1 : 0) + (encoding.ReturnM ? 1 : 0))]);
             writer.EndMessage(geometryStart);
             return;
         }
@@ -599,14 +585,14 @@ internal sealed partial class PbfQueryFormatter
         if (geometry == null || geometry.IsEmpty)
             return;
 
-        if (geometry.SRID <= 0 && srid > 0)
+        if (geometry.SRID <= 0 && encoding.Srid > 0)
         {
-            geometry.SRID = srid;
+            geometry.SRID = encoding.Srid;
         }
 
-        if (geometryLimits != null)
+        if (encoding.Limits != null)
         {
-            geometry = GeometryOutputProcessor.ApplyGeoServicesLimitsInPlace(geometry, geometryLimits);
+            geometry = GeometryOutputProcessor.ApplyGeoServicesLimitsInPlace(geometry, encoding.Limits);
             if (geometry == null || geometry.IsEmpty)
             {
                 return;
@@ -624,8 +610,12 @@ internal sealed partial class PbfQueryFormatter
         // field 1: geometryType
         geoMsg.WriteEnum(1, MapNtsGeometryType(geometry));
 
-        // Encode coordinates as delta-encoded sint64 values
-        var (lengths, coords) = EncodeGeometryCoordinates(geometry, scale, returnZ, returnM, quantizationTransform);
+        var ordinates = Ordinates.XY
+            | (encoding.ReturnZ ? Ordinates.Z : Ordinates.None)
+            | (encoding.ReturnM ? Ordinates.M : Ordinates.None);
+        var encoder = new PbfCoordinateEncoder(encoding.Transform, ordinates);
+        encoder.Encode(geometry);
+        var (lengths, coords) = (encoder.Lengths, encoder.Coordinates);
 
         // field 2: lengths (packed uint32)
         if (lengths.Count > 0)
@@ -641,219 +631,6 @@ internal sealed partial class PbfQueryFormatter
 
         writer.WriteMessage(2, ref geoMsg);
         geoMsg.Dispose();
-    }
-
-    private static (List<uint> lengths, List<long> coords) EncodeGeometryCoordinates(
-        Geometry geometry,
-        double scale,
-        bool returnZ,
-        bool returnM,
-        QuantizationTransform? quantizationTransform)
-    {
-        var stride = 2 + (returnZ ? 1 : 0) + (returnM ? 1 : 0);
-        var lengths = new List<uint>();
-        var coords = new List<long>(geometry.NumPoints * stride);
-        // The XY scale follows the client transform or the output CRS. the GSR PBF schema
-        // carries independent Z/M scales, which keep the six-decimal ordinate precision.
-        var ordinateScale = DefaultQuantizationScale;
-        long prevX = 0, prevY = 0, prevZ = 0, prevM = 0;
-
-        switch (geometry)
-        {
-            case Point pt:
-                AppendCoordinate(coords, pt.Coordinate, scale, ordinateScale, ref prevX, ref prevY, ref prevZ, ref prevM, returnZ, returnM, quantizationTransform);
-                break;
-
-            case MultiPoint mp:
-                lengths.Add((uint)mp.NumGeometries);
-                for (int i = 0; i < mp.NumGeometries; i++)
-                {
-                    AppendCoordinate(coords, mp.GetGeometryN(i).Coordinate, scale, ordinateScale, ref prevX, ref prevY, ref prevZ, ref prevM, returnZ, returnM, quantizationTransform);
-                }
-                break;
-
-            case LineString ls:
-                AppendCoordinateSequence(coords, ls.CoordinateSequence, scale, ordinateScale, ref prevX, ref prevY, ref prevZ, ref prevM, returnZ, returnM, quantizationTransform: quantizationTransform);
-                lengths.Add((uint)ls.NumPoints);
-                break;
-
-            case MultiLineString mls:
-                for (int i = 0; i < mls.NumGeometries; i++)
-                {
-                    var line = (LineString)mls.GetGeometryN(i);
-                    lengths.Add((uint)line.NumPoints);
-                    // Each path restarts delta encoding from an absolute first vertex.
-                    prevX = 0;
-                    prevY = 0;
-                    prevZ = 0;
-                    prevM = 0;
-                    AppendCoordinateSequence(coords, line.CoordinateSequence, scale, ordinateScale, ref prevX, ref prevY, ref prevZ, ref prevM, returnZ, returnM, quantizationTransform: quantizationTransform);
-                }
-                break;
-
-            case Polygon poly:
-                EncodePolygon(poly, coords, lengths, scale, ordinateScale, ref prevX, ref prevY, ref prevZ, ref prevM, returnZ, returnM, quantizationTransform);
-                break;
-
-            case MultiPolygon mpoly:
-                for (int i = 0; i < mpoly.NumGeometries; i++)
-                {
-                    EncodePolygon((Polygon)mpoly.GetGeometryN(i), coords, lengths, scale, ordinateScale, ref prevX, ref prevY, ref prevZ, ref prevM, returnZ, returnM, quantizationTransform);
-                }
-                break;
-        }
-
-        return (lengths, coords);
-    }
-
-    private static void EncodePolygon(
-        Polygon polygon,
-        List<long> coords,
-        List<uint> lengths,
-        double scale,
-        double ordinateScale,
-        ref long prevX,
-        ref long prevY,
-        ref long prevZ,
-        ref long prevM,
-        bool returnZ,
-        bool returnM,
-        QuantizationTransform? quantizationTransform)
-    {
-        // GSR ring convention (mirrors GeoServicesGeometryConverter.BuildRingCoordinates
-        // on the f=json path): exterior rings clockwise, holes counter-clockwise in map
-        // space. Decoders classify rings purely by winding, so stored CCW exteriors (the
-        // common PostGIS orientation) would otherwise render as holes or be dropped.
-
-        // Exterior ring
-        var exterior = polygon.ExteriorRing;
-        lengths.Add((uint)exterior.NumPoints);
-        prevX = 0;
-        prevY = 0;
-        prevZ = 0;
-        prevM = 0;
-        AppendCoordinateSequence(
-            coords, exterior.CoordinateSequence, scale, ordinateScale, ref prevX, ref prevY, ref prevZ, ref prevM, returnZ, returnM,
-            quantizationTransform: quantizationTransform,
-            reverse: ShouldReverseRing(exterior, clockwise: true));
-
-        // Interior rings (holes)
-        for (int i = 0; i < polygon.NumInteriorRings; i++)
-        {
-            var ring = polygon.GetInteriorRingN(i);
-            lengths.Add((uint)ring.NumPoints);
-            prevX = 0;
-            prevY = 0;
-            prevZ = 0;
-            prevM = 0;
-            AppendCoordinateSequence(
-                coords, ring.CoordinateSequence, scale, ordinateScale, ref prevX, ref prevY, ref prevZ, ref prevM, returnZ, returnM,
-                quantizationTransform: quantizationTransform,
-                reverse: ShouldReverseRing(ring, clockwise: false));
-        }
-    }
-
-    // GSR exterior rings are clockwise in map space and holes are the opposite, so a ring is reversed when its orientation disagrees.
-    private static bool ShouldReverseRing(LineString ring, bool clockwise)
-    {
-        if (ring.NumPoints < 4)
-        {
-            return false;
-        }
-
-        var isCcw = Orientation.IsCCW(ring.CoordinateSequence);
-        return clockwise == isCcw;
-    }
-
-    private static void AppendCoordinate(
-        List<long> coords,
-        Coordinate coord,
-        double scale,
-        double ordinateScale,
-        ref long prevX,
-        ref long prevY,
-        ref long prevZ,
-        ref long prevM,
-        bool returnZ,
-        bool returnM,
-        QuantizationTransform? quantizationTransform)
-    {
-        long x = quantizationTransform?.QuantizeX(coord.X) ?? (long)Math.Round(coord.X * scale);
-        long y = quantizationTransform?.QuantizeY(coord.Y) ?? (long)Math.Round(coord.Y * scale);
-        coords.Add(x - prevX);
-        coords.Add(y - prevY);
-        prevX = x;
-        prevY = y;
-
-        // When the Z/M flags are set every vertex must carry the ordinate, otherwise
-        // the decoder's stride no longer matches hasZ/hasM and the stream garbles.
-        if (returnZ)
-        {
-            var z = double.IsNaN(coord.Z) ? 0d : coord.Z;
-            var qz = (long)Math.Round(z * ordinateScale);
-            coords.Add(qz - prevZ);
-            prevZ = qz;
-        }
-
-        if (returnM)
-        {
-            var m = double.IsNaN(coord.M) ? 0d : coord.M;
-            var qm = (long)Math.Round(m * ordinateScale);
-            coords.Add(qm - prevM);
-            prevM = qm;
-        }
-    }
-
-    private static void AppendCoordinateSequence(
-        List<long> coords,
-        CoordinateSequence sequence,
-        double scale,
-        double ordinateScale,
-        ref long prevX,
-        ref long prevY,
-        ref long prevZ,
-        ref long prevM,
-        bool returnZ,
-        bool returnM,
-        QuantizationTransform? quantizationTransform = null,
-        bool reverse = false)
-    {
-        for (int index = 0; index < sequence.Count; index++)
-        {
-            var i = reverse ? sequence.Count - 1 - index : index;
-            long x = quantizationTransform?.QuantizeX(sequence.GetX(i)) ?? (long)Math.Round(sequence.GetX(i) * scale);
-            long y = quantizationTransform?.QuantizeY(sequence.GetY(i)) ?? (long)Math.Round(sequence.GetY(i) * scale);
-            coords.Add(x - prevX);
-            coords.Add(y - prevY);
-            prevX = x;
-            prevY = y;
-
-            if (returnZ)
-            {
-                var z = sequence.HasZ ? sequence.GetZ(i) : double.NaN;
-                if (double.IsNaN(z))
-                {
-                    z = 0d;
-                }
-
-                var qz = (long)Math.Round(z * ordinateScale);
-                coords.Add(qz - prevZ);
-                prevZ = qz;
-            }
-
-            if (returnM)
-            {
-                var m = sequence.HasM ? sequence.GetOrdinate(i, Ordinate.M) : double.NaN;
-                if (double.IsNaN(m))
-                {
-                    m = 0d;
-                }
-
-                var qm = (long)Math.Round(m * ordinateScale);
-                coords.Add(qm - prevM);
-                prevM = qm;
-            }
-        }
     }
 
     private static (bool HasZ, bool HasM) DetectZmOrdinates(ImmutableArray<Feature> features)
@@ -893,19 +670,11 @@ internal sealed partial class PbfQueryFormatter
     {
         var hasZ = encoding.ReturnZ;
         var hasM = encoding.ReturnM;
-        var quantizationTransform = encoding.Transform;
-        var scaleX = quantizationTransform?.ScaleX ?? 1.0 / encoding.Scale;
-        var scaleY = quantizationTransform?.ScaleY ?? 1.0 / encoding.Scale;
-        var translateX = quantizationTransform?.TranslateX ?? 0.0;
-        var translateY = quantizationTransform?.TranslateY ?? 0.0;
+        var quantization = encoding.Transform;
         var transform = new ProtobufWriter(64);
 
         // field 1: quantizeOriginPosition (0 = upperLeft, 1 = lowerLeft).
-        // With no client transform, coordinates are encoded as y = round(Y * scale) and
-        // translate 0. GSR decodes upperLeft as translateY - q * scale, which mirrors
-        // that positive Y. Declare lowerLeft so the same encoding decodes unchanged.
-        if (quantizationTransform is null
-            || string.Equals(quantizationTransform.OriginPosition, QuantizationTransform.LowerLeft, StringComparison.Ordinal))
+        if (string.Equals(quantization.OriginPosition, QuantizationTransform.LowerLeft, StringComparison.Ordinal))
         {
             transform.WriteEnum(1, 1);
         }
@@ -913,10 +682,10 @@ internal sealed partial class PbfQueryFormatter
         // field 2: scale (Scale: xScale=1, yScale=2, mScale=3, zScale=4).
         // Z/M ordinates retain the independent six-decimal default precision when a
         // client supplies an XY quantization transform.
-        var ordinateScale = 1.0 / DefaultQuantizationScale;
+        var ordinateScale = 1.0 / PbfCoordinateEncoder.ZmScale;
         var scaleMsg = new ProtobufWriter(48);
-        scaleMsg.WriteDouble(1, scaleX);   // xScale
-        scaleMsg.WriteDouble(2, scaleY);   // yScale
+        scaleMsg.WriteDouble(1, quantization.ScaleX);   // xScale
+        scaleMsg.WriteDouble(2, quantization.ScaleY);   // yScale
         if (hasM)
         {
             scaleMsg.WriteDouble(3, ordinateScale);   // mScale
@@ -932,8 +701,8 @@ internal sealed partial class PbfQueryFormatter
         // zTranslate=4), all zero. Forced writes keep the Translate message non-empty
         // so it is present on the wire for decoders that dereference it directly.
         var translateMsg = new ProtobufWriter(48);
-        translateMsg.WriteDoubleAlways(1, translateX);        // xTranslate
-        translateMsg.WriteDoubleAlways(2, translateY);        // yTranslate
+        translateMsg.WriteDoubleAlways(1, quantization.TranslateX);        // xTranslate
+        translateMsg.WriteDoubleAlways(2, quantization.TranslateY);        // yTranslate
         if (hasM)
         {
             translateMsg.WriteDoubleAlways(3, 0.0);    // mTranslate
@@ -949,12 +718,15 @@ internal sealed partial class PbfQueryFormatter
         transform.Dispose();
     }
 
-    private static double ComputeScale(int srid, QuantizationTransform? quantizationTransform)
-        => quantizationTransform is not null
-            ? 1.0 / quantizationTransform.ScaleX
-            : GeographicSridClassifier.IsGeographicOrUnlistedGeographicRangeSrid(srid)
-                ? DefaultGeographicQuantizationScale
-                : DefaultQuantizationScale;
+    // upperLeft is the published default origin, and published decoders read y as yTranslate - q * yScale whatever
+    // origin a response names.
+    private static QuantizationTransform DefaultTransform(int srid)
+    {
+        var cellSize = 1.0 / (GeographicSridClassifier.IsGeographicOrUnlistedGeographicRangeSrid(srid)
+            ? DefaultGeographicQuantizationScale
+            : DefaultQuantizationScale);
+        return new QuantizationTransform(QuantizationTransform.UpperLeft, cellSize, cellSize, TranslateX: 0, TranslateY: 0);
+    }
 
     // ── Enum mapping ──────────────────────────────────────────
 
