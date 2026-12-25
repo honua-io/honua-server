@@ -259,6 +259,9 @@ internal sealed partial class PostgresObservationStore
 
         public int MaxEntities { get; } = maxEntities;
 
+        // The HistoricalLocation that this request added for each Thing it moved.
+        public Dictionary<long, long> MovesByThing { get; } = [];
+
         public int Consumed => MaxEntities - _remaining;
 
         public void Charge()
@@ -460,12 +463,11 @@ internal sealed partial class PostgresObservationStore
     private async Task<long> ResolveEntityAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, string set, JsonNode? value, int depth, DeepInsertBudget budget, CancellationToken ct)
     {
         if (value is not JsonObject body) throw new SensorThingsValidationException($"{set} must be an entity object or an @iot.id reference.");
-        if (body.Count == 1 && body["@iot.id"] is { } key)
+        var scope = new EntitySetScope { Tables = tables, Connection = connection, Transaction = transaction, Set = set };
+        if (await FindLinkedEntityAsync(scope, body, ct).ConfigureAwait(false) is { } linked)
         {
-            var id = RequirePositiveEntityId(key);
-            if (!await ExistsAsync(connection, transaction, tables.EntityTable(set), id, ct).ConfigureAwait(false))
-                throw new SensorThingsValidationException($"Referenced {set}({id}) does not exist.");
-            return id;
+            if (!IsEntityIdReferenceNode(body)) budget.Charge();
+            return linked;
         }
         return await InsertEntityAsync(tables, connection, transaction, set, body, depth + 1, budget, ct).ConfigureAwait(false);
     }
@@ -726,12 +728,12 @@ internal sealed partial class PostgresObservationStore
         if (!valid) throw new SensorThingsValidationException("Observation result does not match the Datastream observationType.");
     }
 
-    private static async Task RecordHistoryAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, long thing, CancellationToken ct)
+    private static async Task<long?> RecordHistoryAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, long thing, CancellationToken ct)
     {
         await using (var locations = new NpgsqlCommand($"SELECT EXISTS(SELECT 1 FROM {tables.AssociationTable("sta_thing_location")} WHERE thing_id=@thing)", connection, transaction))
         {
             locations.Parameters.AddWithValue("thing", thing);
-            if (await ExecuteCatalogScalarAsync(locations, ct).ConfigureAwait(false) is not true) return;
+            if (await ExecuteCatalogScalarAsync(locations, ct).ConfigureAwait(false) is not true) return null;
         }
         await using var command = new NpgsqlCommand($"INSERT INTO {tables.EntityTable("HistoricalLocations")} (thing_id,time) VALUES (@thing,clock_timestamp()) RETURNING id", connection, transaction);
         command.Parameters.AddWithValue("thing", thing);
@@ -739,6 +741,7 @@ internal sealed partial class PostgresObservationStore
         await using var links = new NpgsqlCommand($"INSERT INTO {tables.AssociationTable("sta_historical_location_location")} (historical_location_id,location_id) SELECT @history,location_id FROM {tables.AssociationTable("sta_thing_location")} WHERE thing_id=@thing", connection, transaction);
         links.Parameters.AddWithValue("history", id); links.Parameters.AddWithValue("thing", thing);
         await ExecuteCatalogNonQueryAsync(links, ct).ConfigureAwait(false);
+        return id;
     }
 
     private static async Task LockThingAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, long thing, CancellationToken ct)
