@@ -29,16 +29,19 @@ public sealed class MetadataPrevalidationBodyTests
         await using var services = new ServiceCollection()
             .AddLogging(logging => logging.AddProvider(logs))
             .BuildServiceProvider();
-        var body = Substitute.For<Stream>();
-        body.CanRead.Returns(true);
-        body.ReadAsync(default(Memory<byte>), default).ReturnsForAnyArgs(ValueTask.FromException<int>(failure));
         var context = new DefaultHttpContext { RequestServices = services };
-        context.Request.Body = body;
+        context.Request.Body = new UnreadableBody(failure);
 
         var answer = await MetadataPrevalidationEndpoints.HandlePrevalidate(
             Substitute.For<IMetadataCompatibilityPrevalidationService>(), context);
 
         Assert.Equal(expectedStatus, Assert.IsAssignableFrom<IStatusCodeHttpResult>(answer).StatusCode);
         Assert.DoesNotContain(logs.Events, static entry => entry.Exception is not null);
+    }
+
+    private sealed class UnreadableBody(IOException failure) : MemoryStream
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => ValueTask.FromException<int>(failure);
     }
 }
