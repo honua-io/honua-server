@@ -67,7 +67,18 @@ honua-migrate plan verify geoserver-plan.json
 
 Review the classifications (`applied`, `already-applied`, `manual-review`, and `unsupported`), mappings, style diagnostics, overwrite policy, target SRID, auto-publish choice, batch size, and default workspace. Existing output files are rejected unless you intentionally pass `--force`.
 
-Before apply, use your approved data-transfer process to load any required tables from external PostGIS databases into Honua’s PostGIS database. During apply, Honua can copy eligible tables already present in its database into the `honua_data` schema before publishing. Each GeoServer layer gets its own copy, so two layers over one table become two Layers. When a table is published without a copy, only its first layer is created and the others are manual-review items. Missing source tables remain manual-review items.
+Before the plan, use your approved data-transfer process to load any required tables from external PostGIS databases into Honua’s PostGIS database. During apply, Honua can copy eligible tables already present in its database into the `honua_data` schema before publishing. Each GeoServer layer gets its own copy, so two layers over one table become two Layers. When a table is published without a copy, only its first layer is created and the others are manual-review items. Missing source tables remain manual-review items.
+
+Honua finds each layer's table by schema and name in its own database; it does not connect to the source database. It leaves a layer for manual review, without copying or publishing anything, when that table may not hold what the layer serves. The dry run reports these layers too, so load the tables before you plan:
+
+- Layers whose datastores have different connection addresses use the same schema and table name. If both addresses reach one database, give the datastores the same address.
+- The layer is not a plain table in GeoServer, or GeoServer did not return its feature type. The review entry says which.
+- The table's columns differ from the attributes the layer lists. The primary key may be extra, and a single geometry column may have another name.
+- An earlier import copied the table, and the copy's columns differ from the table's.
+
+A repeated import does not refresh rows that an earlier import copied. To import a reloaded table, unpublish the layer and drop its `honua_data` copy first; the step's message names the copy.
+
+To bring a held layer over, create a table or view in Honua's database that holds exactly what the layer serves, and publish it.
 
 ## 3. Apply the reviewed plan
 
@@ -157,7 +168,7 @@ With 0.10.1, reconcile by hand as described above.
 - **A secret reference is rejected** — local Honua authentication requires `env:VARIABLE_NAME`; the GeoServer reference must be a whole `provider:identifier` value that the Honua operator has permitted under `Security__RequestSecretReferences__*`, with a destination binding for the GeoServer origin.
 - **The dry run does not complete** — inspect the existing job with `status` or bounded `resume`; do not start another plan until its outcome is understood.
 - **Apply refuses the plan** — the plan must contain completed dry-run evidence and an intact canonical digest.
-- **Apply reports `manual-review` for a layer** — copy the backing table into target PostGIS, then create and review a new dry-run plan.
+- **Apply reports `manual-review` for a layer** — read the step's message. If the table is missing, copy it into target PostGIS, then create and review a new dry-run plan. For the other reasons, see [step 2](#2-complete-a-dry-run-plan).
 - **A style is lossy** — review the diagnostics and the [SLD migration reference](../style/import-sld-styles.md) before accepting the converted style.
 
 More help: [deployment troubleshooting](../deploy/troubleshooting.md).
