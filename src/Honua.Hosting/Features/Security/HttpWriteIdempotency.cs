@@ -54,12 +54,14 @@ internal static partial class HttpWriteIdempotency
             return;
         }
 
-        var scope = new WriteIdempotencyScope(
-            write,
-            string.Concat(write.ScopePrefix, ":", caller!.Fingerprint(), ":", values[0]!.Trim()),
-            await write.ComputeFingerprintAsync(cancellationToken).ConfigureAwait(false),
-            new IdempotencyPayloadStore(context.RequestServices.GetRequiredService<IIdempotencyReservationStore>()),
-            context.RequestServices.GetRequiredService<ILogger<HttpWriteIdempotencyLog>>());
+        var scope = new WriteIdempotencyScope
+        {
+            Write = write,
+            Key = string.Concat(write.ScopePrefix, ":", caller!.Fingerprint(), ":", values[0]!.Trim()),
+            Fingerprint = await write.ComputeFingerprintAsync(cancellationToken).ConfigureAwait(false),
+            Store = new IdempotencyPayloadStore(context.RequestServices.GetRequiredService<IIdempotencyReservationStore>()),
+            Logger = context.RequestServices.GetRequiredService<ILogger<HttpWriteIdempotencyLog>>(),
+        };
         await RunReservedAsync(context, scope, cancellationToken).ConfigureAwait(false);
     }
 
@@ -135,7 +137,7 @@ internal static partial class HttpWriteIdempotency
             throw;
         }
 
-        await RecordOrReleaseAsync(context, scope, reservation, body).ConfigureAwait(false);
+        await RecordOrReleaseAsync(context, scope, new CapturedWrite(reservation, body)).ConfigureAwait(false);
         await context.Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
     }
 
@@ -156,12 +158,11 @@ internal static partial class HttpWriteIdempotency
     private static async Task RecordOrReleaseAsync(
         HttpContext context,
         WriteIdempotencyScope scope,
-        IdempotencyReservation reservation,
-        byte[] body)
+        CapturedWrite captured)
     {
         if (context.Response.StatusCode is < 200 or > 299)
         {
-            await scope.Store.ReleaseAsync(reservation, scope.LogUnavailable).ConfigureAwait(false);
+            await scope.Store.ReleaseAsync(captured.Reservation, scope.LogUnavailable).ConfigureAwait(false);
             return;
         }
 
@@ -172,11 +173,11 @@ internal static partial class HttpWriteIdempotency
             StatusCode = context.Response.StatusCode,
             ContentType = context.Response.ContentType,
             Headers = headers,
-            Body = body,
+            Body = captured.Body,
         };
         var payload = JsonSerializer.SerializeToUtf8Bytes(receipt, HttpWriteIdempotencyJsonContext.Default.HttpWriteIdempotencyReceipt);
         await scope.Store
-            .SetIfAbsentOrOwnedAsync(new IdempotencyReceiptWrite(reservation, payload), scope.LogUnavailable, CancellationToken.None)
+            .SetIfAbsentOrOwnedAsync(new IdempotencyReceiptWrite(captured.Reservation, payload), scope.LogUnavailable, CancellationToken.None)
             .ConfigureAwait(false);
     }
 
@@ -256,25 +257,36 @@ internal static partial class HttpWriteIdempotency
         return window > IdempotencyPayloadStore.ReservationWindow ? window : IdempotencyPayloadStore.ReservationWindow;
     }
 
-    internal static string BuildUploadMetadata(int layerId, long featureId, IFormFile file, string? keywords)
+    internal static string BuildUploadMetadata(AttachmentUploadMetadata upload)
         => string.Create(
             CultureInfo.InvariantCulture,
-            $"{layerId}\n{featureId}\n{file.FileName}\n{file.ContentType}\n{keywords ?? string.Empty}");
+            $"{upload.LayerId}\n{upload.FeatureId}\n{upload.File.FileName}\n{upload.File.ContentType}\n{upload.Keywords ?? string.Empty}");
 
     [LoggerMessage(EventId = 3399, Level = LogLevel.Warning, Message = "HTTP write idempotency store unavailable for {Scope}; the request runs without deduplication.")]
     private static partial void StoreUnavailable(ILogger logger, string scope, Exception exception);
 
     internal sealed class HttpWriteIdempotencyLog;
 
-    private sealed record WriteIdempotencyScope(
-        HttpIdempotentWrite Write,
-        string Key,
-        string Fingerprint,
-        IdempotencyPayloadStore Store,
-        ILogger Logger)
+    private sealed record CapturedWrite(IdempotencyReservation Reservation, byte[] Body);
+
+    private sealed class WriteIdempotencyScope
     {
+        public required HttpIdempotentWrite Write { get; init; }
+        public required string Key { get; init; }
+        public required string Fingerprint { get; init; }
+        public required IdempotencyPayloadStore Store { get; init; }
+        public required ILogger Logger { get; init; }
+
         public void LogUnavailable(Exception exception) => StoreUnavailable(Logger, Write.ScopePrefix, exception);
     }
+}
+
+internal sealed class AttachmentUploadMetadata
+{
+    public required int LayerId { get; init; }
+    public required long FeatureId { get; init; }
+    public required IFormFile File { get; init; }
+    public string? Keywords { get; init; }
 }
 
 internal sealed record HttpIdempotentWrite(

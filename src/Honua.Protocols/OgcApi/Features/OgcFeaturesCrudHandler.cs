@@ -118,8 +118,18 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var inputCrs = buildResult.InputCrs!.Value;
             var feature = buildResult.Feature
                 ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
-            var commitContext = new CreateFeatureCommitContext(
-                collectionId, context, handler, layerValidation, layerId, resource, inputCrs, feature, activity);
+            var commitContext = new CreateFeatureCommitContext
+            {
+                CollectionId = collectionId,
+                Context = context,
+                Handler = handler,
+                LayerValidation = layerValidation,
+                LayerId = layerId,
+                Resource = resource,
+                InputCrs = inputCrs,
+                Feature = feature,
+                Activity = activity,
+            };
 
             if (Honua.Infrastructure.Security.HttpWriteIdempotency.HasHeader(context))
             {

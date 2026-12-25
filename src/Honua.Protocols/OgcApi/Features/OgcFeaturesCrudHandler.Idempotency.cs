@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Edit;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -21,16 +22,18 @@ namespace Honua.Protocols.Ogc.Api.Features;
 
 internal sealed partial class OgcFeaturesCrudHandler
 {
-    private sealed record CreateFeatureCommitContext(
-        string CollectionId,
-        HttpContext Context,
-        OgcFeaturesCrudHandler Handler,
-        LayerValidationHelpers.MetadataV2ValidationResult LayerValidation,
-        int LayerId,
-        MetadataV2Object Resource,
-        CrsDefinition InputCrs,
-        Feature Feature,
-        Activity? Activity);
+    private sealed class CreateFeatureCommitContext
+    {
+        public required string CollectionId { get; init; }
+        public required HttpContext Context { get; init; }
+        public required OgcFeaturesCrudHandler Handler { get; init; }
+        public required LayerValidationHelpers.MetadataV2ValidationResult LayerValidation { get; init; }
+        public required int LayerId { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required CrsDefinition InputCrs { get; init; }
+        public required Feature Feature { get; init; }
+        public Activity? Activity { get; init; }
+    }
 
     private async Task ExecuteCreateWithIdempotencyAsync(
         CreateFeatureCommitContext commit,
@@ -83,6 +86,15 @@ internal sealed partial class OgcFeaturesCrudHandler
 
         var objectId = createResult.ObjectId.Value;
         await _mutationEventService.InvalidatePublishedLayerAsync(publication, commit.LayerId).ConfigureAwait(false);
+        return await ReadAndPublishCreatedFeatureAsync(commit, objectId, cancellationToken).ConfigureAwait(false);
+    }
+
+    [RequiresPublishedLayerScope]
+    private async Task<IResult> ReadAndPublishCreatedFeatureAsync(
+        CreateFeatureCommitContext commit,
+        long objectId,
+        CancellationToken cancellationToken)
+    {
         var created = await CommittedEditReadback.ReadOrFallbackAsync(
             () => commit.Handler._featureReader.GetAsync(commit.LayerId, objectId, cancellationToken), null).ConfigureAwait(false);
         await commit.Handler.TryPublishFeatureChangeAsync(

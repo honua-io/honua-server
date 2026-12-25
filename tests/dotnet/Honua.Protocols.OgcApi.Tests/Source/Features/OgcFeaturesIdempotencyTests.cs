@@ -36,8 +36,8 @@ public sealed class OgcFeaturesIdempotencyTests : IClassFixture<OgcFeaturesAutho
         var key = $"ogc-idem-{Guid.NewGuid():N}";
         var path = $"/ogc/features/collections/{WebAppFixture.TestLayerId}/items";
 
-        using var first = await PostItemAsync(client, path, name, key);
-        using var replay = await PostItemAsync(client, path, name, key);
+        using var first = await PostItemAsync(client, new ItemPostRequest { Path = path, Name = name, Key = key });
+        using var replay = await PostItemAsync(client, new ItemPostRequest { Path = path, Name = name, Key = key });
 
         first.StatusCode.Should().Be(HttpStatusCode.Created);
         replay.StatusCode.Should().Be(HttpStatusCode.Created);
@@ -46,7 +46,7 @@ public sealed class OgcFeaturesIdempotencyTests : IClassFixture<OgcFeaturesAutho
         (await replay.Content.ReadAsStringAsync()).Should().Be(await first.Content.ReadAsStringAsync());
         (await CountItemsNamedAsync(client, path, name)).Should().Be(1);
 
-        using var conflict = await PostItemAsync(client, path, name + "-other", key);
+        using var conflict = await PostItemAsync(client, new ItemPostRequest { Path = path, Name = name + "-other", Key = key });
         conflict.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await CountItemsNamedAsync(client, path, name + "-other")).Should().Be(0);
     }
@@ -59,25 +59,32 @@ public sealed class OgcFeaturesIdempotencyTests : IClassFixture<OgcFeaturesAutho
         using var client = _fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminApiKey));
         var path = $"/ogc/features/collections/{WebAppFixture.TestLayerId}/items";
 
-        using var response = await PostItemAsync(client, path, $"Blank-{Guid.NewGuid():N}", "   ");
+        using var response = await PostItemAsync(client, new ItemPostRequest { Path = path, Name = $"Blank-{Guid.NewGuid():N}", Key = "   " });
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
-    private static Task<HttpResponseMessage> PostItemAsync(HttpClient client, string path, string name, string key)
+    private sealed class ItemPostRequest
+    {
+        public required string Path { get; init; }
+        public required string Name { get; init; }
+        public required string Key { get; init; }
+    }
+
+    private static Task<HttpResponseMessage> PostItemAsync(HttpClient client, ItemPostRequest spec)
     {
         var feature = new GeoJsonFeature
         {
             Type = "Feature",
             Geometry = new SimpleGeoJsonGeometry { Type = "Point", CoordinatesJson = "[-122.4194, 37.7749]" },
-            Properties = new Dictionary<string, object?> { ["name"] = name }
+            Properties = new Dictionary<string, object?> { ["name"] = spec.Name }
         };
         var json = JsonSerializer.Serialize(feature, OgcJsonContext.Default.GeoJsonFeature);
-        var request = new HttpRequestMessage(HttpMethod.Post, path)
+        var request = new HttpRequestMessage(HttpMethod.Post, spec.Path)
         {
             Content = new StringContent(json, Encoding.UTF8, MediaTypes.GeoJson)
         };
-        request.Headers.TryAddWithoutValidation("Idempotency-Key", key);
+        request.Headers.TryAddWithoutValidation("Idempotency-Key", spec.Key);
         return client.SendAsync(request);
     }
 

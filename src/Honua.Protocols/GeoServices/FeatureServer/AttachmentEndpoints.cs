@@ -423,9 +423,19 @@ internal static partial class AttachmentEndpoints
         var logger = context.RequestServices.GetRequiredService<ILogger<AttachmentOperations>>();
 
         var result = await ExecuteAddAttachmentAsync(
-            new AddAttachmentCall(
-                context, layerId, featureId, file, keywords,
-                attachmentStore, limitsOptions.Value.Attachments, securityOptions.Value, logger, feature.Value.Id),
+            new AddAttachmentCall
+            {
+                Context = context,
+                LayerId = layerId,
+                FeatureId = featureId,
+                File = file,
+                Keywords = keywords,
+                AttachmentStore = attachmentStore,
+                Limits = limitsOptions.Value.Attachments,
+                SecurityOptions = securityOptions.Value,
+                Logger = logger,
+                StorageFeatureId = feature.Value.Id,
+            },
             context.RequestAborted).ConfigureAwait(false);
 
         if (result is not null)
@@ -433,46 +443,6 @@ internal static partial class AttachmentEndpoints
             await result.ExecuteAsync(context);
         }
     }
-
-    private static async Task<IResult?> ExecuteAddAttachmentAsync(
-        AddAttachmentCall call,
-        CancellationToken cancellationToken)
-    {
-        if (!HttpWriteIdempotency.HasHeader(call.Context))
-        {
-            return await AttachmentHandler.AddAttachmentAsync(
-                call.Context, call.LayerId, call.FeatureId, call.File, call.Keywords,
-                call.AttachmentStore, call.Limits, call.SecurityOptions, call.Logger,
-                cancellationToken, call.StorageFeatureId).ConfigureAwait(false);
-        }
-
-        var metadata = HttpWriteIdempotency.BuildUploadMetadata(call.LayerId, call.FeatureId, call.File, call.Keywords);
-        var write = new HttpIdempotentWrite(
-            $"gsr:attachments:add:{call.LayerId.ToString(CultureInfo.InvariantCulture)}:{call.FeatureId.ToString(CultureInfo.InvariantCulture)}",
-            ct => HttpWriteIdempotency.HashUploadAsync(metadata, call.File, ct),
-            async ct =>
-            {
-                var result = await AttachmentHandler.AddAttachmentAsync(
-                    call.Context, call.LayerId, call.FeatureId, call.File, call.Keywords,
-                    call.AttachmentStore, call.Limits, call.SecurityOptions, call.Logger,
-                    ct, call.StorageFeatureId).ConfigureAwait(false);
-                await result.ExecuteAsync(call.Context).ConfigureAwait(false);
-            });
-        await HttpWriteIdempotency.RunAsync(call.Context, write, cancellationToken).ConfigureAwait(false);
-        return null;
-    }
-
-    private sealed record AddAttachmentCall(
-        HttpContext Context,
-        int LayerId,
-        long FeatureId,
-        IFormFile File,
-        string? Keywords,
-        IAttachmentStore AttachmentStore,
-        AttachmentLimits Limits,
-        FileUploadSecurityOptions SecurityOptions,
-        ILogger<AttachmentOperations> Logger,
-        long? StorageFeatureId);
 
     private static async Task HandleUpdateAttachment(HttpContext context)
     {
