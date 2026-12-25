@@ -270,6 +270,72 @@ public sealed class InMemoryFilterEvaluatorTests
         act.Should().Throw<UnevaluableLikePatternException>();
     }
 
+    [UnitTheory]
+    [InlineData(-1, "{\"population\":-1}", true)]
+    [InlineData(-1, "{\"population\":2}", false)]
+    [InlineData(-1.5, "{\"population\":-1.5}", true)]
+    public void Evaluate_AndValidate_NegatedNumericLiteral_MatchesOnlyTargetValue(
+        double expected, string propertiesJson, bool shouldMatch)
+    {
+        FilterExpression literal = expected % 1 == 0
+            ? new Literal((long)-expected, LiteralType.Number)
+            : new Literal(-expected, LiteralType.Number);
+        var expression = new BinaryExpression(
+            new PropertyReference("population"),
+            BinaryOperator.Equal,
+            new UnaryExpression(UnaryOperator.Negate, literal));
+
+        InMemoryFilterEvaluator.TryValidateStreamingExpression(expression, out var error).Should().BeTrue(error);
+        InMemoryFilterEvaluator.Evaluate(expression, CreateProperties(propertiesJson)).Should().Be(shouldMatch);
+    }
+
+    [UnitTest]
+    public void Evaluate_AndValidate_DoubleNegationAndInListWithNegative_MatchCorrectly()
+    {
+        var negOne = new UnaryExpression(UnaryOperator.Negate, new Literal(1L, LiteralType.Number));
+        var doubleNeg = new UnaryExpression(UnaryOperator.Negate, negOne);
+        var inExpr = new BinaryExpression(
+            new PropertyReference("population"),
+            BinaryOperator.In,
+            new ValueList([negOne, new Literal(3L, LiteralType.Number)]));
+        var eqDoubleNeg = new BinaryExpression(new PropertyReference("population"), BinaryOperator.Equal, doubleNeg);
+
+        InMemoryFilterEvaluator.TryValidateStreamingExpression(inExpr, out var inError).Should().BeTrue(inError);
+        InMemoryFilterEvaluator.TryValidateStreamingExpression(eqDoubleNeg, out var dnError).Should().BeTrue(dnError);
+        InMemoryFilterEvaluator.Evaluate(inExpr, CreateProperties("""{"population":-1}""")).Should().BeTrue();
+        InMemoryFilterEvaluator.Evaluate(inExpr, CreateProperties("""{"population":2}""")).Should().BeFalse();
+        InMemoryFilterEvaluator.Evaluate(eqDoubleNeg, CreateProperties("""{"population":1}""")).Should().BeTrue();
+        InMemoryFilterEvaluator.Evaluate(eqDoubleNeg, CreateProperties("""{"population":-1}""")).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void Evaluate_AndValidate_NegatedLongMinValue_DoesNotOverflow()
+    {
+        var expression = new BinaryExpression(
+            new PropertyReference("population"),
+            BinaryOperator.GreaterThan,
+            new UnaryExpression(UnaryOperator.Negate, new Literal(long.MinValue, LiteralType.Number)));
+
+        InMemoryFilterEvaluator.TryValidateStreamingExpression(expression, out var error).Should().BeTrue(error);
+        InMemoryFilterEvaluator.Evaluate(expression, CreateProperties("""{"population":1}""")).Should().BeFalse();
+    }
+
+    [UnitTest]
+    public void TryValidateStreamingExpression_NegatedPropertyOrText_IsRejected()
+    {
+        var negProperty = new BinaryExpression(
+            new PropertyReference("population"),
+            BinaryOperator.Equal,
+            new UnaryExpression(UnaryOperator.Negate, new PropertyReference("other")));
+        var negText = new BinaryExpression(
+            new PropertyReference("population"),
+            BinaryOperator.Equal,
+            new UnaryExpression(UnaryOperator.Negate, new Literal("abc", LiteralType.Text)));
+
+        InMemoryFilterEvaluator.TryValidateStreamingExpression(negProperty, out _).Should().BeFalse();
+        InMemoryFilterEvaluator.TryValidateStreamingExpression(negText, out _).Should().BeFalse();
+    }
+
     private static Dictionary<string, JsonElement> CreateProperties(string json)
     {
         using var document = JsonDocument.Parse(json);

@@ -205,9 +205,46 @@ public static class InMemoryFilterEvaluator
         {
             PropertyReference prop => ResolveProperty(prop.PropertyName, props),
             Literal lit => ResolveLiteral(lit),
+            UnaryExpression { Operator: UnaryOperator.Negate } unary
+                when TryResolveNegatedNumericLiteral(unary, out var value) => value,
             _ => null
         };
     }
+
+    private static bool TryResolveNegatedNumericLiteral(UnaryExpression unary, out object? value)
+    {
+        var negate = false;
+        FilterExpression current = unary;
+        while (current is UnaryExpression { Operator: UnaryOperator.Negate } nested)
+        {
+            negate = !negate;
+            current = nested.Operand;
+        }
+
+        if (current is not Literal { Type: LiteralType.Number, Value: not null } literal)
+        {
+            value = null;
+            return false;
+        }
+
+        var resolved = ResolveLiteral(literal);
+        if (!negate)
+        {
+            value = resolved;
+            return true;
+        }
+
+        value = NegateNumeric(resolved);
+        return value is not null;
+    }
+
+    private static object? NegateNumeric(object? value) => value switch
+    {
+        long l => l == long.MinValue ? -(decimal)l : -l,
+        decimal m => -m,
+        double d => -d,
+        _ => null
+    };
 
     private static object? ResolveProperty(string name, IReadOnlyDictionary<string, JsonElement> props)
     {
@@ -499,6 +536,10 @@ public static class InMemoryFilterEvaluator
         {
             case PropertyReference:
             case Literal:
+                error = null;
+                return true;
+            case UnaryExpression { Operator: UnaryOperator.Negate } unary
+                when TryResolveNegatedNumericLiteral(unary, out _):
                 error = null;
                 return true;
             case FunctionCall:

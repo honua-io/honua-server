@@ -250,6 +250,25 @@ public sealed class StacProviderNeutralRoutingTests : IAsyncLifetime
         _capturedQueries.Should().OnlyContain(query => query.SqlFilter == null);
     }
 
+    [IntegrationTheory]
+    [InlineData(1, FilterMatchId)]
+    [InlineData(-1, FilterNonMatchId)]
+    [Operation(Operations.StacSearch)]
+    [Endpoint("GET /stac/search")]
+    public async Task SearchGet_WithIdsAndAFilterOnANumber_ReturnsTheItemThatHoldsIt(int number, string expectedId)
+    {
+        var filter = Uri.EscapeDataString($"properties.population = {number}");
+
+        var response = await _fixture.Client.GetAsync(
+            $"/stac/search?collections={WebAppFixture.TestLayerId}&ids={FilterMatchId},{FilterNonMatchId}&filter-lang=cql2-text&filter={filter}");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        System.Text.Json.JsonElement.Parse(content).GetProperty("features").EnumerateArray()
+            .Select(feature => feature.GetProperty("id").GetString())
+            .Should().Equal(expectedId);
+    }
+
     [IntegrationTest]
     [Operation(Operations.StacSearch)]
     [Endpoint("GET /stac/search")]
@@ -635,8 +654,8 @@ public sealed class StacProviderNeutralRoutingTests : IAsyncLifetime
         if (where.Contains(FilterMatchId, StringComparison.Ordinal))
         {
             return Result(
-                FeatureWithIds(601, stacId: FilterMatchId, name: "keep"),
-                FeatureWithIds(602, stacId: FilterNonMatchId, name: "drop"));
+                WithPopulation(FeatureWithIds(601, stacId: FilterMatchId, name: "keep"), 1),
+                WithPopulation(FeatureWithIds(602, stacId: FilterNonMatchId, name: "drop"), -1));
         }
 
         if (where.Contains(FilterProjectionId, StringComparison.Ordinal))
@@ -665,6 +684,9 @@ public sealed class StacProviderNeutralRoutingTests : IAsyncLifetime
 
     private static QueryResult<Feature> Result(params Feature[] features)
         => QueryResult<Feature>.Create(features.Length, [.. features]);
+
+    private static Feature WithPopulation(Feature feature, int population)
+        => Feature.Create(feature.Id, geometry: null, feature.Attributes.Add("population", population));
 
     private static Feature FeatureWithIds(
         long objectId,
