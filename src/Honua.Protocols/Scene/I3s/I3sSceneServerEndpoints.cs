@@ -825,8 +825,6 @@ internal static partial class I3sSceneServerEndpoints
             horizontal = record?.Extent;
         }
 
-        var verticalRange = TryReadTilesetVerticalRange(scene);
-
         if (horizontal is null)
         {
             // No persisted horizontal extent: a vertical range alone is not a
@@ -834,45 +832,8 @@ internal static partial class I3sSceneServerEndpoints
             return null;
         }
 
-        if (verticalRange is not { } range)
-        {
-            return horizontal;
-        }
-
-        return horizontal with { ZMin = range.MinHeight, ZMax = range.MaxHeight };
-    }
-
-    private static (double MinHeight, double MaxHeight)? TryReadTilesetVerticalRange(SceneDataset scene)
-    {
-        if (!SceneAssetResolver.TryResolve(scene, scene.TilesetFileName, out var resolved, out _))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var stream = resolved.File.OpenRead();
-            var document = JsonSerializer.Deserialize(
-                stream,
-                TilesetJsonContext.Default.TilesetDocument);
-
-            var region = document?.Root.BoundingVolume.Region;
-            if (region is not { Length: >= 6 }
-                || !double.IsFinite(region[4])
-                || !double.IsFinite(region[5])
-                || region[4] > region[5])
-            {
-                return null;
-            }
-
-            return (region[4], region[5]);
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            // A missing/locked/corrupt tileset is not fatal to descriptor
-            // serving: fall back to a horizontal-only fullExtent rather than
-            // failing the request.
-            return null;
-        }
+        return await TilesetVerticalRange.TryReadAsync(scene, cancellationToken).ConfigureAwait(false) is { } range
+            ? horizontal with { ZMin = range.MinHeight, ZMax = range.MaxHeight }
+            : horizontal;
     }
 }

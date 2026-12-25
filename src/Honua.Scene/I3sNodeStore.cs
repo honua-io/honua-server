@@ -44,8 +44,8 @@ public static class I3sNodeStore
 
         try
         {
-            using var stream = resolved.File.OpenRead();
-            var parsed = JsonSerializer.Deserialize(stream, TilesetJsonContext.Default.TilesetDocument);
+            var json = new SceneJsonBudget(CancellationToken.None).Admit(SceneJsonBudget.ReadFile(resolved.File.FullName));
+            var parsed = JsonSerializer.Deserialize(json.Span, TilesetJsonContext.Default.TilesetDocument);
             if (parsed is null)
             {
                 return false;
@@ -54,7 +54,7 @@ public static class I3sNodeStore
             document = parsed;
             return true;
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
         {
             return false;
         }

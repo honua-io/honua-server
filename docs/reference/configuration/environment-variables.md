@@ -393,10 +393,11 @@ A refused request gets `429` with `Retry-After` and an error body that names the
 
 ### Fixed request limits
 
-Two request limits are fixed. A request over either one returns a 400 error that names the limit.
+These limits are fixed. Unless a limit says otherwise, a request over it returns a 400 error that names the limit.
 
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
+- **Scene tilesets:** at most 2,000,000 JSON names, values and brackets in the tilesets of one scene, and 32 MiB for the tileset file that gives a scene its height range. A scene over a limit is still served as 3D Tiles. It has no I3S layer or no height range; if it has no I3S layer, the layer description gives the reason.
 
 ## Admission and pooling
 
