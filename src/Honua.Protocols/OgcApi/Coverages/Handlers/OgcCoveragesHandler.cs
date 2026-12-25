@@ -980,7 +980,7 @@ internal sealed partial class OgcCoveragesHandler
 
         if (context.Request.Query.ContainsKey("subset") && context.Request.Query.ContainsKey("bbox"))
         {
-            return "Use only one of subset or bbox for spatial subsetting.";
+            return "Do not combine bbox and subset in the same request. Use bbox (with optional bbox-crs) for a bounding box, or subset for per-axis spatial trimming in storage-CRS coordinates.";
         }
 
         if (context.Request.Query.ContainsKey("scale-size") && context.Request.Query.ContainsKey("scaleSize"))
