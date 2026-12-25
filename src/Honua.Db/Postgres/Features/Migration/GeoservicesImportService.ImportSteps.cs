@@ -109,6 +109,11 @@ internal sealed partial class GeoservicesImportService
                     $"Source field '{column.Field.Name}' was imported as column '{column.ColumnName}' because '{column.SanitizedName}' is reserved or already used."));
             }
 
+            if (request.AutoPublish && DescribeBatchRules(layerInfo) is { } batchRules)
+            {
+                warnings.Add(batchRules);
+            }
+
             var totalFeatures = layerInfo.FeatureCount;
             var batchSize = request.BatchSize ?? layerInfo.MaxRecordCount ?? 1000;
             var sourceSrid = NormalizeGeoServicesWkid(layerInfo.SpatialReferenceWkid)

@@ -38,7 +38,7 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
             var importer = CreateService(graphStore, schemaName, false, handler: handler, attachmentStore: store);
             var result = await importer.ImportLayerAsync(new GeoservicesImportRequest
             {
-                ServiceUrl = "https://example.com/arcgis/rest/services/Editing/FeatureServer",
+                ServiceUrl = "https://example.com/server/rest/services/Editing/FeatureServer",
                 LayerId = 0,
                 TableName = "editing_identity",
                 TargetSchema = schemaName,
@@ -53,6 +53,8 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
 
             result.PublishedLayerId.Should().NotBeNull();
             result.FeatureCount.Should().Be(1);
+            result.Warnings.Should().ContainSingle(warning => warning.Contains("batch flag", StringComparison.Ordinal))
+                .Which.Should().Contain("'Nightly check'").And.NotContain("'Edit check'");
             var snapshot = await graphStore.GetCurrentAsync();
             var resource = snapshot.Graph.Resources.Single(r => r.Metadata.Name == "Editing Layer");
             resource.Editing.Should().NotBeNull();
@@ -79,6 +81,11 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
 
     private sealed class EditingFeatureServerHandler(bool declaresGlobalIdField) : HttpMessageHandler
     {
+        private const string EditRule = """{"name":"Edit check","type":"esriARTConstraint","scriptExpression":"true"}""";
+
+        private static readonly string BatchRule = EditRule.Replace(
+            "\"Edit check\"", "\"Nightly check\",\"batch\":true", StringComparison.Ordinal);
+
         public int AttachmentQueries { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -103,10 +110,10 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
             }
             else
             {
-                payload = """
+                payload = $$"""
                     {"id":0,"name":"Editing Layer","type":"Feature Layer","geometryType":"esriGeometryPoint",
                     "hasAttachments":true,"globalIdField":"Stable-ID","capabilities":"Query,Create,Update,Delete,Editing",
-                    "maxRecordCount":10,"fields":[{"name":"OBJECTID","type":"esriFieldTypeOID","nullable":false},
+                    "maxRecordCount":10,"attributeRules":[{{BatchRule}},{{EditRule}}],"fields":[{"name":"OBJECTID","type":"esriFieldTypeOID","nullable":false},
                     {"name":"Stable-ID","type":"esriFieldTypeGlobalID","nullable":false}]}
                     """;
                 if (!declaresGlobalIdField)

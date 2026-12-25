@@ -272,4 +272,12 @@ internal sealed partial class GeoservicesImportService
         MigrationFidelityClassificationRecord[] FidelityClassifications,
         string[] Warnings,
         string[] MissingArtifacts);
+
+    private static string? DescribeBatchRules(GeoservicesLayerInfo layerInfo)
+    {
+        var names = (layerInfo.AttributeRules ?? []).Where(static rule => rule.Batch).Select(static rule => $"'{rule.Name}'").ToArray();
+        return names.Length == 0
+            ? null
+            : $"Attribute rules with the batch flag were stored but are not applied: {string.Join(", ", names)}. They do not run on each edit, and Honua has no batch run for them yet.";
+    }
 }
