@@ -216,6 +216,7 @@ echo "$1" >> "$(cat "$(dirname "$0")/tools")/runs"
             with self.subTest(fetch=fetch.__name__):
                 runner = self.stage(fetch=fetch)
                 self.assertEqual((runner.passed, runner.failures, runner.not_run), (False, ['Clean code'], []))
+        self.assertIn('its linters cannot be installed', self.output[-1])
         self.assertFalse(any('passed' in line for line in self.output), self.output)
 
     def test_action_without_a_local_counterpart_fails(self):

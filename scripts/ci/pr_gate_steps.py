@@ -31,6 +31,8 @@ class MergeView:
     """
 
     def __init__(self, root, base, directory):
+        if any(line.startswith('S ') for line in git(root, 'ls-files', '-t').splitlines()):
+            raise ValueError('this worktree is a sparse checkout, whose missing files would count as deleted')
         self.root = root
         repository = directory / 'merge-view'
         head = git(root, 'rev-parse', 'HEAD')

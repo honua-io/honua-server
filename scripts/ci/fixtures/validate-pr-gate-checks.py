@@ -299,6 +299,13 @@ class MergeViewTests(RepositoryFixture, unittest.TestCase):
     def view(self):
         return steps.MergeView(self.root, self.base, self.scratch)
 
+    def test_sparse_checkout_is_refused(self):
+        self.write('src/source.cs', 'base')
+        self.commit()
+        self.git('sparse-checkout', 'set', 'docs')
+        with self.assertRaisesRegex(ValueError, 'sparse checkout'):
+            self.view()
+
     def test_view_has_the_parents_of_a_pull_request_merge(self):
         self.write('source.cs', 'committed')
         self.commit()
