@@ -384,7 +384,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         System.Collections.Immutable.ImmutableArray<StatisticDefinition> statistics,
         System.Collections.Immutable.ImmutableArray<string>? groupByFields,
-        IReadOnlyList<string> groupByColumns)
+        List<string> groupByColumns)
     {
         if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
         {
