@@ -243,30 +243,7 @@ public sealed class MetadataReleaseControlEndpointsTests : IAsyncLifetime
             metadataService,
             NSubstitute.Substitute.For<IMetadataReleaseOperationReconciler>(),
             [store]);
-
-        var plan = new MetadataReleaseExecutionPlan
-        {
-            PackageId = "pkg-coord-linked",
-            TargetEnvironment = "dev",
-            ResourceSemanticId = "public.parcels",
-            NewFieldName = "zone_code",
-            Script = new MetadataReleaseScript
-            {
-                ScriptId = "add-zone-code",
-                Reversible = true,
-                ForwardOperations =
-                [
-                    new MetadataReleaseScriptOperation
-                    {
-                        Kind = MetadataReleaseScriptOperationKind.AddColumn,
-                        ResourceSemanticId = "public.parcels",
-                        FieldName = "zone_code",
-                        FieldType = "text",
-                        Nullable = true,
-                    }
-                ]
-            }
-        };
+        var plan = CreateLinkedMetadataReleasePlan();
         var context = new CoordinatedReleaseContext
         {
             PackageId = plan.PackageId,
@@ -293,6 +270,30 @@ public sealed class MetadataReleaseControlEndpointsTests : IAsyncLifetime
         var created = await store.GetAsync(result.ChildOperationId!);
         created!.MetadataRelease!.DeployOperationId.Should().Be("deploy-container-42");
     }
+
+    private static MetadataReleaseExecutionPlan CreateLinkedMetadataReleasePlan() => new()
+    {
+        PackageId = "pkg-coord-linked",
+        TargetEnvironment = "dev",
+        ResourceSemanticId = "public.parcels",
+        NewFieldName = "zone_code",
+        Script = new MetadataReleaseScript
+        {
+            ScriptId = "add-zone-code",
+            Reversible = true,
+            ForwardOperations =
+            [
+                new MetadataReleaseScriptOperation
+                {
+                    Kind = MetadataReleaseScriptOperationKind.AddColumn,
+                    ResourceSemanticId = "public.parcels",
+                    FieldName = "zone_code",
+                    FieldType = "text",
+                    Nullable = true,
+                }
+            ]
+        }
+    };
 
     private static MetadataReleaseExecutionPlan CreateInvalidFieldPlan(string packageId, string scriptId) =>
         new()

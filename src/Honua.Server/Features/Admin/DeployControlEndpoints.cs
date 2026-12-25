@@ -650,10 +650,15 @@ internal static partial class DeployControlEndpoints
             var idempotencyKey = WorkflowRollbackOperations.ScopeIdempotencyKey(
                 context.Request.Headers["Idempotency-Key"].FirstOrDefault(),
                 operationId);
-            var rollbackRequest = DeployControlRollbackResponses.BuildRollbackRequest(
-                new(operationId, request?.Reason, isDestructive, requiresExplicitApproval));
-            var invocation = new DeployControlRollbackResponses.RollbackInvocation(
-                operationInvoker, deployWorkflowService, rollbackRequest, BuildRollbackPolicyContext(context, requestedBy, idempotencyKey));
+            var approvalMode = isDestructive ? DeployControlRollbackResponses.RollbackApprovalMode.Destructive
+                : requiresExplicitApproval ? DeployControlRollbackResponses.RollbackApprovalMode.ExplicitApproval
+                : DeployControlRollbackResponses.RollbackApprovalMode.Standard;
+            var rollbackRequest = DeployControlRollbackResponses.BuildRollbackRequest(new() { OperationId = operationId, Reason = request?.Reason, ApprovalMode = approvalMode });
+            var invocation = new DeployControlRollbackResponses.RollbackInvocation
+            {
+                Invoker = operationInvoker, DeployWorkflowService = deployWorkflowService,
+                Request = rollbackRequest, PolicyContext = BuildRollbackPolicyContext(context, requestedBy, idempotencyKey),
+            };
             var (invoked, retryProblem) = await DeployControlRollbackResponses.InvokeRollbackAsync(
                 invocation, context.RequestAborted).ConfigureAwait(false);
             if (retryProblem is not null) return retryProblem;

@@ -214,9 +214,12 @@ internal sealed class CoordinatedMetadataStepExecutor(
         try
         {
             metadata = await metadataControlService.CreateForDeployAsync(
-                    context.MetadataPlan,
-                    operation,
-                    context.ContainerOperationId,
+                    new MetadataReleaseControlService.DeployMetadataReleaseRequest
+                    {
+                        Plan = context.MetadataPlan,
+                        Parent = operation,
+                        DeployOperationId = context.ContainerOperationId,
+                    },
                     cancellationToken)
                 .ConfigureAwait(false);
         }

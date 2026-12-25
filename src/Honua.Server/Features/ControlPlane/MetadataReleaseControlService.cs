@@ -31,21 +31,26 @@ internal sealed partial class MetadataReleaseControlService(
     [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z", RegexOptions.CultureInvariant)]
     private static partial Regex FieldIdentifierPattern();
 
+    public sealed class DeployMetadataReleaseRequest
+    {
+        public required MetadataReleaseExecutionPlan Plan { get; init; }
+        public required WorkflowOperationRecord Parent { get; init; }
+        public string? DeployOperationId { get; init; }
+    }
+
     public async Task<WorkflowOperationRecord> CreateForDeployAsync(
-        MetadataReleaseExecutionPlan plan,
-        WorkflowOperationRecord parent,
-        string? deployOperationId,
+        DeployMetadataReleaseRequest request,
         CancellationToken cancellationToken = default)
     {
         var created = await CreateAsync(
-                plan,
-                parent.Audit.RequestedBy,
-                $"Coordinated release {parent.OperationId} DB schema + metadata activation.",
-                idempotencyKey: $"{parent.OperationId}-metadata",
-                correlationId: parent.Audit.CorrelationId,
+                request.Plan,
+                request.Parent.Audit.RequestedBy,
+                $"Coordinated release {request.Parent.OperationId} DB schema + metadata activation.",
+                idempotencyKey: $"{request.Parent.OperationId}-metadata",
+                correlationId: request.Parent.Audit.CorrelationId,
                 cancellationToken: cancellationToken)
             .ConfigureAwait(false);
-        return await LinkDeployOperationAsync(created, deployOperationId, cancellationToken).ConfigureAwait(false);
+        return await LinkDeployOperationAsync(created, request.DeployOperationId, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<WorkflowOperationRecord> LinkDeployOperationAsync(

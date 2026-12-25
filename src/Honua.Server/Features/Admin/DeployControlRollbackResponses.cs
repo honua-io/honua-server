@@ -65,29 +65,44 @@ internal static class DeployControlRollbackResponses
             });
     }
 
-    public sealed record RollbackInvocation(
-        IOperationInvoker Invoker,
-        DeployWorkflowService DeployWorkflowService,
-        OperationRequest Request,
-        OperationPolicyContext PolicyContext);
-
-    public sealed record RollbackRequestSpec(
-        string OperationId,
-        string? Reason,
-        bool IsDestructive,
-        bool RequiresExplicitApproval);
-
-    public static OperationRequest BuildRollbackRequest(RollbackRequestSpec spec) => new()
+    public enum RollbackApprovalMode
     {
-        OperationId = WorkflowRollbackOperations.Deploy,
-        Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+        Standard,
+        ExplicitApproval,
+        Destructive,
+    }
+
+    public sealed class RollbackInvocation
+    {
+        public required IOperationInvoker Invoker { get; init; }
+        public required DeployWorkflowService DeployWorkflowService { get; init; }
+        public required OperationRequest Request { get; init; }
+        public required OperationPolicyContext PolicyContext { get; init; }
+    }
+
+    public sealed class RollbackRequestSpec
+    {
+        public required string OperationId { get; init; }
+        public string? Reason { get; init; }
+        public required RollbackApprovalMode ApprovalMode { get; init; }
+    }
+
+    public static OperationRequest BuildRollbackRequest(RollbackRequestSpec spec)
+    {
+        var isDestructive = spec.ApprovalMode == RollbackApprovalMode.Destructive;
+        var requiresApproval = spec.ApprovalMode != RollbackApprovalMode.Standard;
+        return new()
         {
-            [WorkflowRollbackOperations.TargetOperationId] = spec.OperationId,
-            [WorkflowRollbackOperations.Reason] = spec.Reason,
-            [WorkflowRollbackOperations.ApprovedDataAffecting] = spec.IsDestructive.ToString(),
-            [WorkflowRollbackOperations.ApprovedRequiresApproval] = (spec.IsDestructive || spec.RequiresExplicitApproval).ToString(),
-        },
-    };
+            OperationId = WorkflowRollbackOperations.Deploy,
+            Parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                [WorkflowRollbackOperations.TargetOperationId] = spec.OperationId,
+                [WorkflowRollbackOperations.Reason] = spec.Reason,
+                [WorkflowRollbackOperations.ApprovedDataAffecting] = isDestructive.ToString(),
+                [WorkflowRollbackOperations.ApprovedRequiresApproval] = requiresApproval.ToString(),
+            },
+        };
+    }
 
     public static async Task<(OperationHandle? Handle, IResult? Problem)> InvokeRollbackAsync(
         RollbackInvocation invocation,
