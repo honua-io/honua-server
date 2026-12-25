@@ -99,6 +99,23 @@ public sealed class GrpcExceptionInterceptorTests
     }
 
     [UnitTest]
+    public async Task UnaryServerHandler_MapsResourceConflictException_ToAbortedWithEditConflictCode()
+    {
+        var interceptor = new GrpcExceptionInterceptor(new ListLogger<GrpcExceptionInterceptor>());
+        using var context = new TestServerCallContext();
+
+        var act = async () => await interceptor.UnaryServerHandler<string, string>(
+            "request",
+            context,
+            (_, _) => throw new ResourceConflictException("conflict"));
+
+        var exception = await act.Should().ThrowAsync<RpcException>();
+        exception.Which.StatusCode.Should().Be(StatusCode.Aborted);
+        exception.Which.Trailers.Single(entry => entry.Key == BackpressureMetadata.ErrorCodeKey).Value
+            .Should().Be(HonuaFeatureService.EditConflictErrorCode);
+    }
+
+    [UnitTest]
     public async Task UnaryServerHandler_MapsValidationException_ToInvalidArgument()
     {
         var interceptor = new GrpcExceptionInterceptor(new ListLogger<GrpcExceptionInterceptor>());

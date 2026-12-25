@@ -127,6 +127,13 @@ internal sealed class GrpcExceptionInterceptor(ILogger<GrpcExceptionInterceptor>
                 BuildBackpressureTrailers(context, machineCode, retryAfterSeconds));
         }
 
+        if (grpcStatusCode == StatusCode.Aborted)
+        {
+            return new RpcException(
+                new Status(grpcStatusCode, mapping.Detail),
+                new Metadata { { BackpressureMetadata.ErrorCodeKey, HonuaFeatureService.EditConflictErrorCode } });
+        }
+
         return new RpcException(new Status(grpcStatusCode, mapping.Detail));
     }
 
