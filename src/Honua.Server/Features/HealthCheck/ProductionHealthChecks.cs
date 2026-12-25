@@ -112,6 +112,11 @@ internal static class ProductionHealthChecks
             HealthStatus.Unhealthy,
             AuditTags);
 
+        healthChecksBuilder.AddCheck<Honua.Server.Features.Infrastructure.AuditLog.Export.AuditExportHealthCheck>(
+            "audit-export",
+            HealthStatus.Degraded,
+            AuditTags);
+
         healthChecksBuilder.AddCheck<LicenseHealthCheck>(
             "licensing",
             HealthStatus.Degraded,
