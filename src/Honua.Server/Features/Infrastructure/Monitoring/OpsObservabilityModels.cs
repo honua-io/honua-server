@@ -231,6 +231,13 @@ public sealed class OpsPlatformReleaseView
 
 public sealed class OpsDatabaseView
 {
+    // These figures describe this one server process, not the whole cluster.
+    [JsonPropertyName("replicaId")]
+    public string? ReplicaId { get; init; }
+
+    [JsonPropertyName("clusterReplicaCount")]
+    public int? ClusterReplicaCount { get; init; }
+
     [JsonPropertyName("connectionPoolUtilization")]
     public double? ConnectionPoolUtilization { get; init; }
 

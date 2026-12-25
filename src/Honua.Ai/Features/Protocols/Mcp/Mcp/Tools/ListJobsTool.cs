@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Geoprocessing;
+using Honua.Geoprocessing.Diagnostics;
 using Honua.Ai.Protocols.Mcp.Models;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
@@ -62,6 +63,8 @@ internal sealed class ListJobsTool : IMcpTool
                   "jobId": { "type": "string" },
                   "status": { "type": "string" },
                   "phase": { "type": ["string", "null"] },
+                  "errorMessage": { "type": "string", "description": "Why the job failed or was cancelled; honua_diagnose_job gives the details." },
+                  "correlationId": { "type": "string" },
                   "priority": { "type": "string" },
                   "createdAt": { "type": "string" },
                   "updatedAt": { "type": "string" }
@@ -133,6 +136,10 @@ internal sealed class ListJobsTool : IMcpTool
                 JobId = job.OperationId,
                 Status = job.Status.ToString(),
                 Phase = job.CurrentPhase,
+                ErrorMessage = string.IsNullOrWhiteSpace(job.ErrorMessage)
+                    ? null
+                    : GpDiagnosticRedactor.RedactProse(job.ErrorMessage, GpDiagnosticRedactor.ListedMessageLength),
+                CorrelationId = job.Audit.CorrelationId,
                 Priority = job.Priority.ToString(),
                 CreatedAt = job.CreatedAt.ToString("O", CultureInfo.InvariantCulture),
                 UpdatedAt = job.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)
@@ -229,6 +236,12 @@ internal sealed class McpJobSummary
 
     [JsonPropertyName("phase")]
     public string? Phase { get; set; }
+
+    [JsonPropertyName("errorMessage")]
+    public string? ErrorMessage { get; set; }
+
+    [JsonPropertyName("correlationId")]
+    public string? CorrelationId { get; set; }
 
     [JsonPropertyName("priority")]
     public string Priority { get; set; } = string.Empty;

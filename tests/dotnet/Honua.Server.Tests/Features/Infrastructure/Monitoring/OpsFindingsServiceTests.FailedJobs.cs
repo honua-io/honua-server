@@ -156,19 +156,7 @@ public sealed partial class OpsFindingsServiceTests
         healthCheckService.CheckHealthAsync(Arg.Any<Func<HealthCheckRegistration, bool>?>(), Arg.Any<CancellationToken>())
             .Returns(new HealthReport(new Dictionary<string, HealthReportEntry>(), HealthStatus.Healthy, TimeSpan.FromMilliseconds(5)));
 
-        var snapshot = await RunWithMetricsCollectorAsync(collector =>
-        {
-            var snapshotService = new OpsHealthSnapshotService(
-                healthCheckService,
-                new FakeDeployPreflightProbe(BuildDeploySnapshot()),
-                new StaticOptionsMonitor<ControlPlaneOptions>(new()),
-                new FakeAlertDispatchHealth(),
-                collector,
-                Options.Create(new OpsHealthRollupOptions()),
-                TimeProvider.System,
-                jobStore: jobStore);
-            return snapshotService.GetAsync();
-        });
+        var snapshot = await ReadHealthSnapshotAsync(jobStore, healthCheckService);
 
         Assert.Equal(1, snapshot.Geoprocessing.FailedLast24h);
         Assert.Equal(1, snapshot.Geoprocessing.FailedByKindLast24h[nameof(ExecutionJobKind.FileImport)]);
@@ -179,6 +167,7 @@ public sealed partial class OpsFindingsServiceTests
     {
         var tracker = Substitute.For<IActiveDbConnectionTracker>();
         using var pool = new ConnectionPoolMetrics(tracker);
+        pool.UpdatePoolSize(100);
         var cache = Substitute.For<ICacheMetricsSnapshotProvider>();
         cache.GetCacheMetricsSnapshot().Returns(new CacheMetricsSnapshot());
         var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();
