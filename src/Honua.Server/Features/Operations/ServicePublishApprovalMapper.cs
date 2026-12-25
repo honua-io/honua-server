@@ -48,7 +48,8 @@ internal sealed class ServicePublishApprovalRequestMapper : IOperationApprovalRe
             {
                 Summary = $"Publish table {ApprovalSummaryText.Quote($"{payload.Schema}.{payload.Table}")} "
                     + $"as layer {ApprovalSummaryText.Quote(payload.LayerName)} "
-                    + $"in service {ApprovalSummaryText.Quote(payload.ServiceName ?? "default")}.",
+                    + $"in service {ApprovalSummaryText.Quote(payload.ServiceName ?? "default")}."
+                    + (payload.VerifiedPublishResultAttribution is null ? string.Empty : " Reading the layer requires sign-in."),
                 RiskLevel = ProposalRiskLevel.Medium,
                 ExecutionPayload = serialized,
             },

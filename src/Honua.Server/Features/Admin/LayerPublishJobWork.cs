@@ -90,6 +90,7 @@ internal static partial class LayerPublishJobWork
                 payload.Request, payload.ConnectionId, payload.TenantId);
             publishRequest.ConnectionEndpointFingerprint = payload.ConnectionEndpointFingerprint;
             publishRequest.ExpectedPublicationScope = payload.ExpectedPublicationScope;
+            publishRequest.AccessPolicy = payload.AccessPolicy;
             if (payload.ConnectionEndpointFingerprint is not null)
             {
                 var source = payload.CommittedSinkPublication
