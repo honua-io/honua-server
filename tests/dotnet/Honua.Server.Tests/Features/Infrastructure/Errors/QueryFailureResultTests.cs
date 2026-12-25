@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Net.Sockets;
 using FluentAssertions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -11,6 +12,7 @@ using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Errors;
 
@@ -61,6 +63,19 @@ public sealed class QueryFailureResultTests
             context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
             ReadBody(context).Should().Contain("data connection").And.Contain("reactivate").And.NotContain("warehouse");
         }
+    }
+
+    [UnitTest]
+    public async Task DatabaseOutage_IsServiceUnavailable_WithoutDatabaseDetail()
+    {
+        var context = CreateContext("/ogc/features/collections/c1/items");
+        var outage = new NpgsqlException("Failed to connect to 10.0.0.5:5432", new SocketException((int)SocketError.ConnectionRefused));
+
+        await StandardErrorHelpers.CreateQueryFailure(context, outage, "failed").ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        ReadBody(context).Should().Contain("The service is temporarily unavailable. Please try again later.")
+            .And.NotContainAny("10.0.0.5", ":5432", "Npgsql");
     }
 
     [UnitTheory]
