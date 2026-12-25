@@ -96,13 +96,18 @@ internal sealed class WfsTargetTables(Uri serviceUri, string schema, IReadOnlyDi
             ?? FindRenamedType(FormerServiceUri, featureType, recorded);
     }
 
-    // The prefix of a type name is an alias that a service can change. A recorded type counts as renamed only when the
-    // service does not publish it and no other recorded type has the same local name.
+    // The prefix of a type name is an alias that a service can change. A recorded type counts as renamed only when it is
+    // the one recorded type, and the requested type the one published type, with that local name.
     private ImportSourceScope? FindRenamedType(Uri address, string featureType, IReadOnlyList<ImportSourceScope> recorded)
     {
+        var localName = LocalNameOf(featureType);
+        if (namesByFeatureType.Keys.Count(published => LocalNameOf(published) == localName) != 1)
+        {
+            return null;
+        }
+
         var candidates = recorded
-            .Where(scope => LocalNameOf(scope.Collection) == LocalNameOf(featureType)
-                && !namesByFeatureType.ContainsKey(scope.Collection)
+            .Where(scope => LocalNameOf(scope.Collection) == localName
                 && WasFilledFrom(scope, address, scope.Collection))
             .Take(2)
             .ToArray();

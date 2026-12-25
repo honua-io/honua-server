@@ -159,14 +159,16 @@ public sealed partial class OgcWfsImportServiceTests
         (await ReadCityRowsAsync(schema.Name, TableOf(first, "old:roads"))).Should().ContainSingle().Which.Name.Should().Be("second");
     }
 
-    [Fact]
-    public async Task ImportFeaturesAsync_EarlierTypeIsStillPublished_DoesNotTakeItsTable()
+    [Theory]
+    [InlineData("old:roads")]
+    [InlineData("state:roads")]
+    public async Task ImportFeaturesAsync_SeveralPublishedTypesShareTheName_DoesNotTakeTheEarlierTable(string otherType)
     {
         await using var schema = await CreateTemporarySchemaAsync("wfs_both");
         var overwrite = RequestInto(schema.Name) with { OverwriteExisting = true };
         var first = await ImportAsync(WithFeatureTypes("old:roads"), NamedPoint("first"), overwrite);
 
-        var second = await ImportAsync(WithFeatureTypes("old:roads", "new:roads"), NamedPoint("second"),
+        var second = await ImportAsync(WithFeatureTypes(otherType, "new:roads"), NamedPoint("second"),
             overwrite with { MovedFromServiceUrl = DefaultServiceUrl, FeatureTypeNames = ["new:roads"] });
 
         TableOf(second, "new:roads").Should().NotBe(TableOf(first, "old:roads"));
