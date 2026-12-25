@@ -28,27 +28,17 @@ public sealed partial class LayerPublishingIntegrationTests
         await CreateSimplePointTableAsync(tableC);
         try
         {
-            var created = await PostPublishLayerAsync(NewServiceRequest(tableA, serviceName, requireNewService: true));
+            var created = await PostPublishLayerAsync(RequireNewServiceRequest(tableA, serviceName));
             created.StatusCode.Should().Be(HttpStatusCode.Created, created.Payload);
             (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(1);
 
-            var duplicate = await PostPublishLayerAsync(NewServiceRequest(tableB, serviceName, requireNewService: true));
-            duplicate.StatusCode.Should().Be(HttpStatusCode.Conflict, duplicate.Payload);
-            duplicate.Payload.Should().Contain("A service with this name already exists.");
-            (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(1);
-
-            var caseDuplicate = await PostPublishLayerAsync(
-                NewServiceRequest(tableB, serviceName.ToUpperInvariant(), requireNewService: true));
-            caseDuplicate.StatusCode.Should().Be(HttpStatusCode.Conflict, caseDuplicate.Payload);
-            (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(1);
+            await AssertRequireNewServiceRejectedAsync(tableB, serviceName, tableA, tableB, tableC);
+            await AssertRequireNewServiceRejectedAsync(tableB, serviceName.ToUpperInvariant(), tableA, tableB, tableC);
 
             var internalId = GetServiceIdByName(serviceName);
-            var idCollision = await PostPublishLayerAsync(NewServiceRequest(tableC, internalId, requireNewService: true));
-            idCollision.StatusCode.Should().Be(HttpStatusCode.Conflict, idCollision.Payload);
-            idCollision.Payload.Should().Contain("A service with this name already exists.");
-            (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(1);
+            await AssertRequireNewServiceRejectedAsync(tableC, internalId, tableA, tableB, tableC);
 
-            var added = await PostPublishLayerAsync(NewServiceRequest(tableB, serviceName, requireNewService: false));
+            var added = await PostPublishLayerAsync(AddToServiceRequest(tableB, serviceName));
             added.StatusCode.Should().Be(HttpStatusCode.Created, added.Payload);
             (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(2);
         }
@@ -61,6 +51,14 @@ public sealed partial class LayerPublishingIntegrationTests
                 DROP TABLE IF EXISTS public.{tableC};
                 """);
         }
+    }
+
+    private async Task AssertRequireNewServiceRejectedAsync(string table, string serviceName, params string[] trackedTables)
+    {
+        var response = await PostPublishLayerAsync(RequireNewServiceRequest(table, serviceName));
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict, response.Payload);
+        response.Payload.Should().Contain("A service with this name already exists.");
+        (await GetLayerRowCountForTablesAsync(trackedTables)).Should().Be(1);
     }
 
     private string GetServiceIdByName(string serviceName)
@@ -117,7 +115,7 @@ public sealed partial class LayerPublishingIntegrationTests
             INSERT INTO public.{table} (id, geom) VALUES (1, ST_SetSRID(ST_Point(1, 2), 4326));
             """);
 
-    private static PublishLayerRequest NewServiceRequest(string table, string serviceName, bool requireNewService)
+    private static PublishLayerRequest RequireNewServiceRequest(string table, string serviceName)
         => new()
         {
             Schema = "public",
@@ -126,7 +124,21 @@ public sealed partial class LayerPublishingIntegrationTests
             GeometryColumn = "geom",
             PrimaryKey = "id",
             ServiceName = serviceName,
-            RequireNewService = requireNewService,
+            RequireNewService = true,
+            StorageMode = "managed",
+            Capabilities = ["Query"]
+        };
+
+    private static PublishLayerRequest AddToServiceRequest(string table, string serviceName)
+        => new()
+        {
+            Schema = "public",
+            Table = table,
+            LayerName = $"Layer {table}",
+            GeometryColumn = "geom",
+            PrimaryKey = "id",
+            ServiceName = serviceName,
+            RequireNewService = false,
             StorageMode = "managed",
             Capabilities = ["Query"]
         };
