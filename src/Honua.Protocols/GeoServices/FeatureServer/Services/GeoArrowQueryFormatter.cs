@@ -74,8 +74,16 @@ internal sealed class GeoArrowQueryFormatter
             }
         }
 
-        var schema = BuildSchema(
-            selectedFields, objectIdFieldName, includeGeometry, resource, srid, returnZ, runtimeFields, geometryTypes);
+        var schema = BuildSchema(new ArrowSchemaRequest
+        {
+            SelectedFields = selectedFields,
+            ObjectIdFieldName = objectIdFieldName,
+            IncludeGeometry = includeGeometry,
+            Resource = resource,
+            Srid = srid,
+            RuntimeFields = runtimeFields,
+            GeometryTypes = geometryTypes,
+        });
         var recordBatch = BuildRecordBatch(
             features,
             selectedFields,
@@ -99,26 +107,30 @@ internal sealed class GeoArrowQueryFormatter
         return (stream.ToArray(), "application/vnd.apache.arrow.stream");
     }
 
-    private static Apache.Arrow.Schema BuildSchema(
-        List<MetadataV2Field> selectedFields,
-        string objectIdFieldName,
-        bool includeGeometry,
-        MetadataV2Object resource,
-        int srid,
-        bool returnZ,
-        List<(string name, IArrowType type)> runtimeFields,
-        IReadOnlyCollection<string> geometryTypes)
+    private sealed class ArrowSchemaRequest
     {
-        var fields = new List<Apache.Arrow.Field>(selectedFields.Count + (includeGeometry ? 1 : 0));
+        public required List<MetadataV2Field> SelectedFields { get; init; }
+        public required string ObjectIdFieldName { get; init; }
+        public required bool IncludeGeometry { get; init; }
+        public required MetadataV2Object Resource { get; init; }
+        public required int Srid { get; init; }
+        public required List<(string name, IArrowType type)> RuntimeFields { get; init; }
+        public required IReadOnlyCollection<string> GeometryTypes { get; init; }
+    }
 
-        foreach (var field in selectedFields)
+    private static Apache.Arrow.Schema BuildSchema(ArrowSchemaRequest request)
+    {
+        var fields = new List<Apache.Arrow.Field>(request.SelectedFields.Count + (request.IncludeGeometry ? 1 : 0));
+
+        foreach (var field in request.SelectedFields)
         {
-            var isObjectIdField = field.Name.Equals(objectIdFieldName, StringComparison.OrdinalIgnoreCase);
-            fields.Add(CreateArrowField(field, isObjectIdField));
+            fields.Add(field.Name.Equals(request.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase)
+                ? CreateObjectIdArrowField(field)
+                : CreateArrowField(field));
         }
 
         var occupiedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in fields.Select(field => field.Name).Concat(runtimeFields.Select(field => field.name)))
+        foreach (var name in fields.Select(field => field.Name).Concat(request.RuntimeFields.Select(field => field.name)))
         {
             if (!occupiedNames.Add(name))
             {
@@ -127,7 +139,7 @@ internal sealed class GeoArrowQueryFormatter
         }
         var geometryColumnName = GeoParquetFeatureWriter.AllocateGeneratedColumnName(GeometryColumnName, occupiedNames);
 
-        if (includeGeometry)
+        if (request.IncludeGeometry)
         {
             var fieldMetadata = new Dictionary<string, string>
             {
@@ -136,7 +148,7 @@ internal sealed class GeoArrowQueryFormatter
 
             // GeoArrow 0.2: when no supported extension metadata key applies,
             // ARROW:extension:metadata must be omitted entirely (never an empty object).
-            var extensionMetadata = BuildExtensionMetadata(srid);
+            var extensionMetadata = BuildExtensionMetadata(request.Srid);
             if (extensionMetadata is not null)
             {
                 fieldMetadata[ArrowExtensionMetadataKey] = extensionMetadata;
@@ -150,34 +162,40 @@ internal sealed class GeoArrowQueryFormatter
             fields.Add(geometryField);
         }
 
-        foreach (var (name, type) in runtimeFields)
+        foreach (var (name, type) in request.RuntimeFields)
         {
             fields.Add(new Apache.Arrow.Field(name, type, nullable: true));
         }
 
-        var schemaMetadata = BuildSchemaMetadata(resource, includeGeometry, srid, geometryTypes, geometryColumnName);
+        var schemaMetadata = BuildSchemaMetadata(
+            request.Resource, request.IncludeGeometry, request.Srid, request.GeometryTypes, geometryColumnName);
         return new Apache.Arrow.Schema(fields, schemaMetadata);
     }
 
-    private static Apache.Arrow.Field CreateArrowField(MetadataV2Field field, bool isObjectIdField)
+    private static Apache.Arrow.Field CreateObjectIdArrowField(MetadataV2Field field)
     {
         // Feature.Id is 64-bit, so widen integer object ID columns to Int64 (matching GeoParquet)
         // rather than dropping out-of-range IDs to null.
-        IArrowType arrowType = isObjectIdField && field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
-            ? Int64Type.Default
-            : field.Type switch
-            {
-                MetadataV2FieldType.BigInteger => Int64Type.Default,
-                MetadataV2FieldType.Integer => Int32Type.Default,
-                MetadataV2FieldType.Float => FloatType.Default,
-                MetadataV2FieldType.Double or MetadataV2FieldType.Decimal => DoubleType.Default,
-                MetadataV2FieldType.Boolean => BooleanType.Default,
-                MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => new TimestampType(TimeUnit.Microsecond, "UTC"),
-                MetadataV2FieldType.Date => Date32Type.Default,
-                MetadataV2FieldType.Time => new Time64Type(TimeUnit.Microsecond),
-                MetadataV2FieldType.Binary => BinaryType.Default,
-                _ => StringType.Default
-            };
+        return field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
+            ? new Apache.Arrow.Field(field.Name, Int64Type.Default, field.Nullable)
+            : CreateArrowField(field);
+    }
+
+    private static Apache.Arrow.Field CreateArrowField(MetadataV2Field field)
+    {
+        IArrowType arrowType = field.Type switch
+        {
+            MetadataV2FieldType.BigInteger => Int64Type.Default,
+            MetadataV2FieldType.Integer => Int32Type.Default,
+            MetadataV2FieldType.Float => FloatType.Default,
+            MetadataV2FieldType.Double or MetadataV2FieldType.Decimal => DoubleType.Default,
+            MetadataV2FieldType.Boolean => BooleanType.Default,
+            MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset => new TimestampType(TimeUnit.Microsecond, "UTC"),
+            MetadataV2FieldType.Date => Date32Type.Default,
+            MetadataV2FieldType.Time => new Time64Type(TimeUnit.Microsecond),
+            MetadataV2FieldType.Binary => BinaryType.Default,
+            _ => StringType.Default
+        };
 
         return new Apache.Arrow.Field(field.Name, arrowType, field.Nullable);
     }
