@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -13,6 +14,7 @@ import unittest
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 CI_DIR = str(Path(__file__).resolve().parent)
 if CI_DIR not in sys.path:
@@ -45,6 +47,8 @@ class FakeSoakState:
     answer_delay_seconds: float = 0.0
     error_body_marker: str | None = None
     truncated_marker: str | None = None
+    required_api_keys: tuple[str, ...] = ()
+    seen_api_keys: set[str] | None = None
 
 
 def _served_answer(path: str) -> tuple[str, bytes]:
@@ -63,6 +67,16 @@ def _served_answer(path: str) -> tuple[str, bytes]:
     return "application/json", b'{"collections":[{"id":"1000"}]}'
 
 
+def _accepts_api_key(state: FakeSoakState, presented: str | None) -> bool:
+    if not state.required_api_keys:
+        return True
+    if presented not in state.required_api_keys:
+        return False
+    if state.seen_api_keys is not None:
+        state.seen_api_keys.add(presented)
+    return True
+
+
 def _make_handler(state: FakeSoakState):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -70,6 +84,9 @@ def _make_handler(state: FakeSoakState):
 
         def do_GET(self) -> None:
             time.sleep(state.answer_delay_seconds)
+            if not _accepts_api_key(state, self.headers.get("X-API-Key")):
+                self._reply(503, "application/json", b'{"error":"caller_shed"}')
+                return
             if state.return_500 and "f=json" in self.path:
                 self._reply(500, "application/json", b'{"error":"boom"}')
                 return
@@ -285,6 +302,41 @@ class RunAotSoakTests(unittest.TestCase):
         self.assertEqual(self.mod.parse_mem_usage_mb("0.5GiB / 2GiB"), 512.0)
         self.assertEqual(self.mod.parse_mem_usage_mb("512KiB / 512MiB"), 0.5)
         self.assertIsNone(self.mod.parse_mem_usage_mb("invalid"))
+
+    def test_api_keys_from_env_rotate_across_workers_without_leaking_to_scorecard(self) -> None:
+        secrets = ("soak-test-key-one", "soak-test-key-two")
+        seen: set[str] = set()
+        base_url = self._start_server(FakeSoakState(required_api_keys=secrets, seen_api_keys=seen))
+        with tempfile.TemporaryDirectory() as tmp:
+            scorecard_path = Path(tmp) / "soak-auth.json"
+            with mock.patch.dict(os.environ, {"TEST_SOAK_KEYS": ",".join(secrets)}):
+                code = self.mod.main([
+                    "--base-url", base_url,
+                    "--duration", "0.25",
+                    "--concurrency", "4",
+                    "--api-keys-env", "TEST_SOAK_KEYS",
+                    "--scorecard", str(scorecard_path),
+                ])
+            raw_scorecard = scorecard_path.read_text(encoding="utf-8")
+            self.assertEqual(code, 0)
+            self.assertEqual(seen, set(secrets))
+            for secret in secrets:
+                self.assertNotIn(secret, raw_scorecard)
+            self.assertEqual(json.loads(raw_scorecard)["summary"]["error_count"], 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scorecard_path = Path(tmp) / "soak-anon.json"
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("TEST_SOAK_KEYS", None)
+                code = self.mod.main([
+                    "--base-url", base_url,
+                    "--duration", "0.25",
+                    "--concurrency", "4",
+                    "--api-keys-env", "TEST_SOAK_KEYS",
+                    "--scorecard", str(scorecard_path),
+                ])
+            self.assertEqual(code, 1)
+            self.assertGreater(json.loads(scorecard_path.read_text(encoding="utf-8"))["summary"]["error_count"], 0)
 
 
 if __name__ == "__main__":
