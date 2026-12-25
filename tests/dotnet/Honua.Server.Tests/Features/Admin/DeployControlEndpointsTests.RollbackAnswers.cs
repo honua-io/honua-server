@@ -116,8 +116,8 @@ public sealed partial class DeployControlEndpointsTests
     private WebAppFixture CreateRollbackInvokerFixture(IOperationInvoker invoker)
         => new WebAppFixture().ConfigureServices(services =>
         {
-            services.RemoveAll<Honua.Core.Features.Infrastructure.Migrations.IDatabaseMigrationRunner>();
-            services.AddSingleton<Honua.Core.Features.Infrastructure.Migrations.IDatabaseMigrationRunner>(_migrationRunner);
+            services.RemoveAll<Honua.Core.Features.Infrastructure.Abstractions.IDatabaseMigrationRunner>();
+            services.AddSingleton<Honua.Core.Features.Infrastructure.Abstractions.IDatabaseMigrationRunner>(_migrationRunner);
             services.RemoveAll<IDeployTargetRegistry>();
             services.RemoveAll<IWorkflowOperationStore>();
             services.RemoveAll<IWorkflowOperationReconciler>();
