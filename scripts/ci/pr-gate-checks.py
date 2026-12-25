@@ -6,6 +6,7 @@ says which steps run, in which order, and which steps stay in the PR Gate.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 import importlib.util
 import json
 import os
@@ -220,7 +221,6 @@ class StepRunner:
         self.workspace = workspace
         self.logs = definition.root / 'artifacts/test-results/pr-gate-checks' / workspace.name
         self.logs.mkdir(parents=True)
-        (definition.root / 'artifacts/test-results').mkdir(parents=True, exist_ok=True)
         self.context = {'github.event_name': 'pull_request', 'runner.temp': str(workspace)}
         self.failures = []
         self.processes = set()
@@ -295,7 +295,8 @@ class StepRunner:
             self.cancelled = True
             running = list(self.processes)
         for process in running:
-            os.killpg(process.pid, signal.SIGTERM)
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGTERM)
         for process in running:
             process.wait()
 

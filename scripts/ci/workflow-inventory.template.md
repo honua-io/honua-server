@@ -779,9 +779,9 @@ changes run the same PR Gate checks, whose own selection skips the .NET build fo
 a docs-only change, and then the existing governance checks;
 unknown or invalid routing still fails closed. A full-build fallback retains
 these Stage 0 CPU limits and disables build analyzers; its validation scope is
-unchanged. Stage 0 uses
-`HONUA_STAGE0_MAX_CPU_COUNT` (default 5, range 1–16) and reports restore, build,
-and test durations separately. After the one build, the no-build test commands
+unchanged. Stage 0 restores and builds with the PR Gate's own CPU limit; its test
+commands use `HONUA_STAGE0_MAX_CPU_COUNT` (default 5, range 1–16). Every check
+reports its duration. After the one build, the no-build test commands
 (affected unit projects and every selected shard, including integration shards
 under `--integration`) run concurrently, `HONUA_STAGE0_TEST_PARALLELISM` at a
 time (default 3, at most the Stage 0 CPU count, checked before the build). Every
