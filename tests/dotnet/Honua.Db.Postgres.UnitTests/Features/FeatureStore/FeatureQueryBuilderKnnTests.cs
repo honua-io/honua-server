@@ -96,7 +96,7 @@ public sealed class FeatureQueryBuilderKnnTests
         var result = new FeatureQueryBuilder(stringBuilderPool, new GeometryProcessor()).BuildSelectQuery(layerId: 1, query);
 
         result.Sql.Should().Contain("FETCH FIRST ($3::bigint + $4) ROWS WITH TIES");
-        result.Sql.Should().Contain("ST_Transform(geometry, 4326)::geography").Or.Contain("(ST_Transform(geometry, 4326))::geography");
+        result.Sql.Should().Contain("(ST_Transform(geometry, 4326))::geography");
     }
 
     [Fact]
@@ -106,7 +106,12 @@ public sealed class FeatureQueryBuilderKnnTests
         var query = new FeatureQuery
         {
             SpatialReferenceSrid = 4326,
-            SpatialFilter = new SpatialFilter(new byte[] { 1, 2, 3 }, SpatialRelationship.NearestNeighbor, srid: 4326)
+            SpatialFilter = new SpatialFilter
+            {
+                Geometry = [1, 2, 3],
+                SpatialRelationship = SpatialRelationship.NearestNeighbor,
+                Srid = 4326
+            }
         };
 
         var result = new FeatureQueryBuilder(stringBuilderPool, new GeometryProcessor()).BuildSelectQuery(layerId: 1, query);
