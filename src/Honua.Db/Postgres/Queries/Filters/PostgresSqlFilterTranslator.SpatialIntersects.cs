@@ -118,7 +118,7 @@ internal partial class PostgresSqlFilterTranslator
         NtsGeometry geometry;
         try
         {
-            geometry = new WKBReader().Read(wkb);
+            geometry = FilterParserGeometryGuard.ParseWkbGeometry(wkb, "Spatial filter geometry");
             if (geometry is not (Polygon or MultiPolygon) || geometry.IsEmpty || !geometry.IsValid)
             {
                 return false;
