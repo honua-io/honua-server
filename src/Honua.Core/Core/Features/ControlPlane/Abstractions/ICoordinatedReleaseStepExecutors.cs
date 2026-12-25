@@ -33,6 +33,9 @@ public sealed record CoordinatedStepResult
 
     // The rollout was withdrawn before it reached the provider, so the prior revision was never replaced.
     public bool WithdrawnBeforeSubmission { get; init; }
+
+    // The child had already ended without a rollback, so it did not record the request.
+    public bool RollbackRefused { get; init; }
 }
 
 public interface ICoordinatedContainerStepExecutor

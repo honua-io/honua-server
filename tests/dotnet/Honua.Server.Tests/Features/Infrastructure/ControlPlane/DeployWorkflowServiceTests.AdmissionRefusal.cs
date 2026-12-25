@@ -171,7 +171,7 @@ public sealed partial class DeployWorkflowServiceTests
 
         refused.Outcome.Should().Be(DeployWorkflowService.DeployPromotionOutcome.PreconditionFailed);
         (await store.GetAsync(operation.OperationId))!.Status.Should().Be(WorkflowOperationStatus.Reconciling);
-        var rollback = await service.RequestRollbackAsync(operation.OperationId, "alice", "alarm recovery");
+        var rollback = await service.RequestRollbackAsync(new RollbackRequest(operation.OperationId, "alice", "alarm recovery"));
         rollback!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         await backend.Received(1).RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
     }
@@ -218,7 +218,7 @@ public sealed partial class DeployWorkflowServiceTests
         retained.ErrorMessage.Should().Be("Deployment alarms are not OK.");
         await ((ICheckpointedDeployBackend)backend).DidNotReceive()
             .PrepareCheckpointAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
-        var rollback = await CreateService(store, backend).RequestRollbackAsync(operation.OperationId, "alice", "recover");
+        var rollback = await CreateService(store, backend).RequestRollbackAsync(new RollbackRequest(operation.OperationId, "alice", "recover"));
         rollback!.Status.Should().Be(WorkflowOperationStatus.RollbackRequested);
         await backend.Received(1).RollbackAsync(Arg.Any<WorkflowOperationRecord>(), Arg.Any<CancellationToken>());
     }

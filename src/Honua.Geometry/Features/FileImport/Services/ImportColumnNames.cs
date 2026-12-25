@@ -14,6 +14,7 @@ namespace Honua.Core.Features.FileImport.Services;
 // characters, and a numbered suffix when that name is taken. Upsert key columns keep their source spelling.
 internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames = null)
 {
+    internal const int MaxColumns = 10_000;
     private const int MaxColumnNameLength = 63;
     private const int MaxTrackedNames = 1_000;
     private const int MaxReportedNames = 20;
@@ -78,41 +79,37 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
     {
         var attributes = feature.Attributes;
         var names = attributes.GetNames();
+        if (names.Length > MaxColumns)
+        {
+            throw new InvalidDataException(string.Create(
+                CultureInfo.InvariantCulture,
+                $"A feature has {names.Length:N0} attributes, more than the import limit of {MaxColumns:N0}."));
+        }
+
         if (Array.TrueForAll(names, IsColumnName))
         {
             return;
         }
 
         var values = attributes.GetValues();
-        var present = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        var candidates = new CandidateNames(this, names);
         var targets = new string[names.Length];
+        var targetCounts = new Dictionary<string, int>(names.Length, StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < names.Length; index++)
         {
-            targets[index] = PublishedName(names[index], present) ?? names[index];
+            targets[index] = PublishedName(names[index], candidates) ?? names[index];
+            targetCounts[targets[index]] = targetCounts.GetValueOrDefault(targets[index]) + 1;
         }
 
         var renamed = new AttributesTable();
         for (var index = 0; index < names.Length; index++)
         {
             var target = targets[index];
-            var kept = !renamed.Exists(target) && !HasOtherTarget(targets, index, target);
+            var kept = !renamed.Exists(target) && targetCounts[target] == 1;
             renamed.Add(kept ? target : names[index], values[index]);
         }
 
         feature.Attributes = renamed;
-    }
-
-    private static bool HasOtherTarget(string[] targets, int index, string target)
-    {
-        for (var other = 0; other < targets.Length; other++)
-        {
-            if (other != index && string.Equals(targets[other], target, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private bool IsColumnName(string name)
@@ -133,7 +130,7 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
 
     // The name a source key is stored under, or null when it keeps its spelling. A key whose derived name another
     // key of the same feature already uses keeps its spelling, so no value is overwritten.
-    private string? PublishedName(string name, HashSet<string> present)
+    private string? PublishedName(string name, CandidateNames candidates)
     {
         if (_published.TryGetValue(name, out var known))
         {
@@ -145,14 +142,7 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
             return null;
         }
 
-        var stem = Stem(name);
-        var candidate = stem;
-        for (var suffix = 2; _taken.Contains(candidate) || present.Contains(candidate); suffix++)
-        {
-            var tail = string.Create(CultureInfo.InvariantCulture, $"_{suffix}");
-            candidate = string.Concat(stem.AsSpan(0, Math.Min(stem.Length, MaxColumnNameLength - tail.Length)), tail);
-        }
-
+        var candidate = candidates.NextFree(Stem(name));
         Remember(name, candidate);
         if (_renamed.Count < MaxTrackedNames)
         {
@@ -160,6 +150,41 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
         }
 
         return candidate;
+    }
+
+    // Finds free names for the keys of one feature. The names tried for a stem stay in use until the feature is
+    // renamed, so each search continues where the last one for that stem ended.
+    private sealed class CandidateNames(ImportColumnNames owner, string[] sourceNames)
+    {
+        private const int FirstSuffix = 2;
+
+        private readonly HashSet<string> _present = new(sourceNames, StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, int> _nextSuffixes = new(StringComparer.Ordinal);
+
+        public string NextFree(string stem)
+        {
+            if (IsFree(stem))
+            {
+                return stem;
+            }
+
+            var suffix = _nextSuffixes.GetValueOrDefault(stem, FirstSuffix);
+            while (!IsFree(WithSuffix(stem, suffix)))
+            {
+                suffix++;
+            }
+
+            _nextSuffixes[stem] = suffix;
+            return WithSuffix(stem, suffix);
+        }
+
+        private bool IsFree(string candidate) => !owner._taken.Contains(candidate) && !_present.Contains(candidate);
+
+        private static string WithSuffix(string stem, int suffix)
+        {
+            var tail = string.Create(CultureInfo.InvariantCulture, $"_{suffix}");
+            return string.Concat(stem.AsSpan(0, Math.Min(stem.Length, MaxColumnNameLength - tail.Length)), tail);
+        }
     }
 
     private void Remember(string name, string? published)

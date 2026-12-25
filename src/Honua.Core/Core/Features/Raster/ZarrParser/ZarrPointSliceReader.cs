@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 
@@ -376,6 +377,7 @@ public sealed class ZarrPointSliceReader : IZarrPointSliceReader
             if (IsXDimension(metadata, name))
             {
                 foundX = true;
+                x = WrapLongitude(metadata, x);
                 if (x < extent.XMin || x > extent.XMax)
                 {
                     status = ZarrPointSliceReadStatus.OutsideCoverage;
@@ -412,6 +414,19 @@ public sealed class ZarrPointSliceReader : IZarrPointSliceReader
         }
 
         return true;
+    }
+
+    // A global grid may store longitudes from 0 to 360, and a request may use either range.
+    private static double WrapLongitude(ZarrStoreMetadata metadata, double x)
+    {
+        var extent = metadata.Extent;
+        if ((x >= extent.XMin && x <= extent.XMax) || !EpsgAxisOrderCatalog.IsGeographic(metadata.Srid))
+        {
+            return x;
+        }
+
+        var wrapped = x < extent.XMin ? x + 360 : x - 360;
+        return wrapped >= extent.XMin && wrapped <= extent.XMax ? wrapped : x;
     }
 
     private static bool IsSpatial(ZarrStoreMetadata metadata, string name)

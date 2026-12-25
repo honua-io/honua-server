@@ -12,6 +12,8 @@ namespace Honua.Server.Features.Infrastructure.AuditLog;
 // A failed verification pass is logged and swallowed so it cannot crash the host, and the previous signal is kept.
 internal sealed partial class AuditChainVerificationBackgroundService : BackgroundService, IAuditChainIntegritySignal
 {
+    private static readonly TimeSpan FirstRetryDelay = TimeSpan.FromMinutes(1);
+
     private static long _chainBrokenGauge;
 
     static AuditChainVerificationBackgroundService()
@@ -40,6 +42,8 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
     public bool HasVerified => Interlocked.Read(ref _lastVerifiedAtTicks) != 0;
 
     public DateTimeOffset? LastVerifiedAt
@@ -57,25 +61,25 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        ReportAnchorConfiguration();
+        UseAnchorPublisher(static publisher => publisher.ReportConfiguration());
         if (!_options.Enabled)
         {
             LogDisabled(_logger);
             return;
         }
 
+        if (!CanVerify())
+        {
+            return;
+        }
+
         LogStarted(_logger, _options.Interval);
+        UseAnchorPublisher(static publisher => publisher.ExpectHead());
 
         try
         {
-            await Task.Delay(_options.InitialDelay, stoppingToken).ConfigureAwait(false);
-
-            using var timer = new PeriodicTimer(_options.Interval);
-            do
-            {
-                await VerifyOnceAsync(stoppingToken).ConfigureAwait(false);
-            }
-            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+            await Task.Delay(_options.InitialDelay, Clock, stoppingToken).ConfigureAwait(false);
+            await VerifyOnScheduleAsync(stoppingToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -83,10 +87,46 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
         }
     }
 
-    private void ReportAnchorConfiguration()
+    // An outage at startup is retried soon, then less and less often because every pass reads the whole chain.
+    internal async Task VerifyOnScheduleAsync(CancellationToken stoppingToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_options.Interval, TimeSpan.Zero);
+        var retryDelay = FirstRetryDelay;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            await VerifyOnceAsync(stoppingToken).ConfigureAwait(false);
+            var delay = _options.Interval;
+            if (retryDelay < delay && AwaitsFirstResult())
+            {
+                delay = retryDelay;
+                retryDelay *= 2;
+            }
+
+            await Task.Delay(delay, Clock, stoppingToken).ConfigureAwait(false);
+        }
+    }
+
+    private bool AwaitsFirstResult()
+    {
+        var awaitsHead = false;
+        UseAnchorPublisher(publisher => awaitsHead = publisher.AwaitsHead);
+        return !HasVerified || (awaitsHead && !IsChainBroken);
+    }
+
+    // Only a host with a Postgres audit log has a verifier. Constructing one can fail, so that is left to the pass.
+    private bool CanVerify()
     {
         using var scope = _scopeFactory.CreateScope();
-        scope.ServiceProvider.GetService<AuditChainAnchorPublisher>()?.ReportConfiguration();
+        return scope.ServiceProvider.GetRequiredService<IServiceProviderIsService>().IsService(typeof(IAuditLogIntegrityVerifier));
+    }
+
+    private void UseAnchorPublisher(Action<AuditChainAnchorPublisher> use)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        if (scope.ServiceProvider.GetService<AuditChainAnchorPublisher>() is { } publisher)
+        {
+            use(publisher);
+        }
     }
 
     internal async Task VerifyOnceAsync(CancellationToken stoppingToken)
@@ -115,7 +155,7 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
         }
         // Intentionally generic: this is a long-running background verification loop. A
         // single failed pass (e.g. a transient database error) must not crash the host;
-        // retain the prior good/broken signal and retry on the next interval.
+        // retain the prior good/broken signal and retry on the next pass.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             LogVerificationFailed(_logger, ex);
@@ -169,6 +209,6 @@ internal sealed partial class AuditChainVerificationBackgroundService : Backgrou
         Message = "Audit hash-chain integrity FAILED: first broken link at audit_id {FirstBrokenAuditId} after {RowsChecked} row(s). Reason: {FailureReason}. The append-only audit trail may have been tampered with.")]
     private static partial void LogChainBroken(ILogger logger, long firstBrokenAuditId, long rowsChecked, string failureReason);
 
-    [LoggerMessage(EventId = 7334, Level = LogLevel.Warning, Message = "Scheduled audit hash-chain verification pass failed; retaining the previous result and retrying on the next interval.")]
+    [LoggerMessage(EventId = 7334, Level = LogLevel.Warning, Message = "Scheduled audit hash-chain verification pass failed; retaining the previous result; the next pass verifies it again.")]
     private static partial void LogVerificationFailed(ILogger logger, Exception exception);
 }

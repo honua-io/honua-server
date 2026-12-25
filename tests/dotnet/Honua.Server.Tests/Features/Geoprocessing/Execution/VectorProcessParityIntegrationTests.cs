@@ -51,21 +51,19 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task CommittedPostgisSink_ResultPackagePublishesAndQueriesAuthoredRows()
     {
-        // This case runs its own job host; stop the shared one so only one host works the job tables.
-        await parityHost.ReleaseAsync();
-        await database.DataSource.ClearJobSubstrateAsync();
         using var identityProvider = AdminAuthEndpointsTests.CreateStubFactory();
         var keyRing = Directory.CreateTempSubdirectory("honua-vector-parity-");
-        // Use the issued managed key as the proposer, including after the host restart.
-        var fixture = HumanApprovalHttpClient.Configure(BuildWorkflowFixture(), identityProvider)
+        // Use the issued managed key as the proposer, including after the host restart. A host reads every
+        // stored configuration document at start, and this key ring cannot open those of other hosts.
+        var fixture = HumanApprovalHttpClient.Configure(BuildWorkflowFixture().UsePrivateDatabase(), identityProvider)
             .ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false"))
             .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IDataProtectionProvider>(
                 _ => DataProtectionProvider.Create(keyRing, builder => builder.SetApplicationName(nameof(VectorProcessParityIntegrationTests))))));
-        var table = $"gp_result_{Guid.NewGuid():N}";
-        var service = $"gp_result_{Guid.NewGuid():N}";
-        Guid connectionId = Guid.Empty;
         try
         {
+            var table = $"gp_result_{Guid.NewGuid():N}";
+            var service = $"gp_result_{Guid.NewGuid():N}";
+            var connectionId = Guid.NewGuid();
             await fixture.InitializeAsync();
             await McpPublicationFixtureSetup.InstallPromotionStoresAsync(fixture);
 
@@ -79,7 +77,6 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
             await using (var scope = fixture.Services.CreateAsyncScope())
             {
                 var encryption = scope.ServiceProvider.GetRequiredService<IConnectionEncryptionService>();
-                connectionId = Guid.NewGuid();
                 var registered = DataConnection.CreateWithEncryptedCredentials(
                     name: service,
                     host: builder.Host!,
@@ -315,48 +312,11 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
         {
             try
             {
-                if (fixture.CurrentSchema is not null)
-                {
-                    await fixture.Postgres.RunUnderSchemaMutationLockAsync(async () =>
-                    {
-                        await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema);
-                        await using var command = connection.CreateCommand();
-                        command.CommandText = """
-                            DELETE FROM features WHERE layer_id IN
-                                (SELECT layer_id FROM honua.service_layers WHERE service_name = @serviceName);
-                            DELETE FROM honua.layers WHERE layer_id IN
-                                (SELECT layer_id FROM honua.service_layers WHERE service_name = @serviceName);
-                            DELETE FROM honua.services WHERE service_name = @serviceName;
-                            """;
-                        command.Parameters.AddWithValue("serviceName", service);
-                        await command.ExecuteNonQueryAsync();
-                    });
-                    await fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{table} CASCADE");
-                }
+                await fixture.DisposeAsync();
             }
             finally
             {
-                try
-                {
-                    if (connectionId != Guid.Empty)
-                    {
-                        await using var scope = fixture.Services.CreateAsyncScope();
-                        await scope.ServiceProvider.GetRequiredService<ISecureConnectionRegistry>()
-                            .DeleteConnectionAsync(connectionId);
-                    }
-                }
-                finally
-                {
-                    try
-                    {
-                        await fixture.DisposeAsync();
-                        await database.DataSource.ClearJobSubstrateAsync();
-                    }
-                    finally
-                    {
-                        keyRing.Delete(recursive: true);
-                    }
-                }
+                keyRing.Delete(recursive: true);
             }
         }
 
@@ -990,8 +950,7 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
 
     // One production-substrate host for the process cases. Each case submits its own job and
     // asserts on that job only. The job tables are cleared when the host starts and after it
-    // stops, as each case did around its own host before; a case that needs another host
-    // releases this one first, so two hosts never run job workers on the same tables.
+    // stops; a case that needs another host gives it a private database.
     public sealed class ParityHost : IAsyncLifetime
     {
         private WebAppFixture? _application;
@@ -1023,7 +982,7 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
             return application;
         }
 
-        public async Task ReleaseAsync()
+        public async Task DisposeAsync()
         {
             var application = _application;
             _application = null;
@@ -1041,7 +1000,5 @@ public sealed class VectorProcessParityIntegrationTests(DatabaseFixtureAdapter d
                 await _dataSource!.ClearJobSubstrateAsync();
             }
         }
-
-        public Task DisposeAsync() => ReleaseAsync();
     }
 }

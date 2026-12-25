@@ -145,28 +145,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.SourceSchema);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.SourceTable);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.TargetSchema);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.TargetTable);
-
-        // Defense in depth: never interpolate identifiers that did not pass the
-        // safe-identifier guard. Callers should already have validated, but
-        // double-check here so the writer never composes hostile SQL.
-        if (!IsSafeIdentifier(request.SourceSchema) ||
-            !IsSafeIdentifier(request.SourceTable) ||
-            !IsSafeIdentifier(request.TargetSchema) ||
-            !IsSafeIdentifier(request.TargetTable))
-        {
-            throw new ArgumentException("Identifiers must be ASCII letter/digit/underscore only.", nameof(request));
-        }
-
-        // Neither side of a feature copy may be the metadata schema or a system schema.
-        if (ImportTargetSchemaPolicy.IsReserved(request.SourceSchema, _metadataSchemas) ||
-            ImportTargetSchemaPolicy.IsReserved(request.TargetSchema, _metadataSchemas))
-        {
-            throw new ArgumentException(ImportTargetSchemaPolicy.ReservedSchemaMessage, nameof(request));
-        }
+        ThrowIfUnsafeCopy(request);
 
         await using var connection = CreateConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -219,47 +198,12 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
             targetExists = (await targetCheck.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) is not null;
         }
 
-        var targetIdent = $"\"{request.TargetSchema}\".\"{request.TargetTable}\"";
-        var sourceIdent = $"\"{request.SourceSchema}\".\"{request.SourceTable}\"";
-
         if (targetExists)
         {
             return await ReportExistingTargetAsync(connection, request, cancellationToken).ConfigureAwait(false);
         }
 
-        // First apply: create the target table with the same columns as the source
-        // (including geometry typmod / SRID) then copy all rows. Wrap the
-        // structure + data steps in a transaction so a failure mid-copy leaves
-        // no half-populated table behind.
-        await using (var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
-        {
-            await using (var createCmd = new NpgsqlCommand(
-                $"CREATE TABLE {targetIdent} (LIKE {sourceIdent} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING IDENTITY INCLUDING INDEXES INCLUDING COMMENTS);"
-                    + ImportTableOwnership.MarkSql(request.TargetSchema, request.TargetTable),
-                connection,
-                transaction))
-            {
-                await createCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            var target = new FeatureCopyTarget(connection, transaction, targetIdent);
-            await ReplaceSourceSequenceDefaultsAsync(target, cancellationToken).ConfigureAwait(false);
-
-            await using (var copyCmd = new NpgsqlCommand(
-                $"INSERT INTO {targetIdent} OVERRIDING SYSTEM VALUE SELECT * FROM {sourceIdent};",
-                connection,
-                transaction))
-            {
-                await copyCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            await AdvanceIdentitySequencesPastCopiedRowsAsync(target, cancellationToken).ConfigureAwait(false);
-            await RecordCopySourceAsync(target, request, cancellationToken).ConfigureAwait(false);
-
-            await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        var rowCount = await CountRowsAsync(connection, targetIdent, cancellationToken).ConfigureAwait(false);
+        var rowCount = await CopyIntoNewTableAsync(connection, request, cancellationToken).ConfigureAwait(false);
         Log.FeatureCopyCompleted(_logger, request.SourceSchema, request.SourceTable, request.TargetSchema, request.TargetTable, rowCount);
         return new MigrationFeatureCopyOutcome
         {
@@ -1093,18 +1037,6 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         => requests.First(candidate =>
             candidate.OriginLayerId == decision.OriginLayerId
             && string.Equals(candidate.SourceRelationshipId, decision.SourceRelationshipId, StringComparison.Ordinal));
-
-    private static async Task<long> CountRowsAsync(NpgsqlConnection connection, string identifier, CancellationToken cancellationToken)
-    {
-        await using var countCmd = new NpgsqlCommand($"SELECT COUNT(*) FROM {identifier};", connection);
-        var raw = await countCmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return raw switch
-        {
-            long l => l,
-            int i => i,
-            _ => Convert.ToInt64(raw, System.Globalization.CultureInfo.InvariantCulture)
-        };
-    }
 
     private static bool IsSafeIdentifier(string identifier)
     {

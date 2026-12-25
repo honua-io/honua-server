@@ -45,6 +45,8 @@ internal static class ReleaseReconciliationTransientErrors
             AggregateException aggregate => aggregate.InnerExceptions.Any(IsTransient),
             // The provider's own verdict separates an outage from a permanent error such as a missing column.
             DbException database => database.IsTransient,
+            FileNotFoundException or DirectoryNotFoundException or DriveNotFoundException or PathTooLongException => false,
+            // The Compose executor client reports a lost or silent connection as a plain IOException.
             OperationCanceledException or TimeoutException or SocketException or HttpRequestException
                 or IOException or DeployProviderTransientException => true,
             _ => exception.InnerException is { } inner && IsTransient(inner)

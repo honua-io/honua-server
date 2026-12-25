@@ -106,7 +106,7 @@ internal static class ProductionHealthChecks
         // Scheduled audit hash-chain verification: surfaces a broken/tampered append-only
         // audit chain through the roll-up / ops-health snapshot as a paged signal, rather than only
         // catching it on a manual /verify. Reads the cached signal; never replays the chain on a
-        // probe. Healthy before the first pass and while the chain is intact.
+        // probe. Degraded when the chain head is not kept outside the database as configured.
         healthChecksBuilder.AddCheck<Honua.Server.Features.Infrastructure.AuditLog.AuditChainIntegrityHealthCheck>(
             "audit-chain-integrity",
             HealthStatus.Unhealthy,

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
@@ -683,13 +684,21 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         var postExport = JsonSerializer.Deserialize(postContent, MapServerJsonContext.Default.ExportTilesResponse);
         postExport.Should().NotBeNull();
         postExport!.JobStatus.Should().Be("esriJobSucceeded");
-        if (!string.IsNullOrWhiteSpace(postExport.ArchiveFileId))
+        postExport.TileCount.Should().Be(1);
+        var storage = Fixture.GetService<ICloudFileStorage>();
+        var postedArchive = await storage.DownloadBytesAsync(postExport.ArchiveFileId!);
+        await storage.DeleteAsync(postExport.ArchiveFileId!);
+        using (var archive = new ZipArchive(new MemoryStream(postedArchive!), ZipArchiveMode.Read))
         {
-            await Fixture.GetService<ICloudFileStorage>().DeleteAsync(postExport.ArchiveFileId!);
+            // A PNG states its width and height as big-endian numbers at bytes 16 and 20.
+            await using var postedTile = archive.GetEntry("0/0/0.png")!.Open();
+            var header = new byte[24];
+            await postedTile.ReadExactlyAsync(header);
+            BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(16)).Should().Be(256);
+            BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(20)).Should().Be(256);
         }
 
         var fileId = export.ArchiveFileId!;
-        var storage = Fixture.GetService<ICloudFileStorage>();
         try
         {
             var bytes = await storage.DownloadBytesAsync(fileId);
@@ -832,7 +841,8 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
 
         var document = XDocument.Parse(content);
         XNamespace kml = "http://www.opengis.net/kml/2.2";
-        document.Descendants(kml + "Placemark").Should().NotBeEmpty();
+        document.Descendants(kml + "Placemark").Select(placemark => placemark.Element(kml + "name")?.Value).Should().BeEquivalentTo(
+            "KML Point Feature", "KML Line Feature", "KML Polygon Feature", "KML Projected Point Feature");
     }
 
     [IntegrationTest]

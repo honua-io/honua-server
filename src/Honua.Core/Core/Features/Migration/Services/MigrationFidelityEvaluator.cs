@@ -42,6 +42,8 @@ public sealed record MigrationFidelityEvaluationInput
 
     public MigrationFidelityTruncatedMetadataInput[] TruncatedMetadata { get; init; } = [];
 
+    public MigrationFidelityUnsupportedMetadataInput[] UnsupportedMetadata { get; init; } = [];
+
     public MigrationFidelityEditorTrackingInput? EditorTracking { get; init; }
 }
 
@@ -54,6 +56,15 @@ public sealed record MigrationFidelityTruncatedMetadataInput
     public string? Name { get; init; }
 
     public int Cap { get; init; }
+}
+
+public sealed record MigrationFidelityUnsupportedMetadataInput
+{
+    public required string Kind { get; init; }
+
+    public required string Subject { get; init; }
+
+    public required string Detail { get; init; }
 }
 
 public sealed record MigrationFidelityEditorTrackingInput
@@ -117,6 +128,7 @@ public static class MigrationFidelityEvaluator
         CollectDataReconciliation(input, subject, differences);
         CollectSourceGeometryRewrites(input, subject, differences);
         CollectTruncatedMetadata(input, differences);
+        CollectUnsupportedMetadata(input, differences);
         CollectEditorTracking(input, subject, differences);
         CollectCatalogReconciliation(input, subject, differences);
 
@@ -527,6 +539,21 @@ public static class MigrationFidelityEvaluator
             });
         }
     }
+
+    private static void CollectUnsupportedMetadata(
+        MigrationFidelityEvaluationInput input,
+        List<MigrationFidelityDifference> differences)
+        => differences.AddRange(input.UnsupportedMetadata.Select(static unsupported => new MigrationFidelityDifference
+        {
+            Code = MigrationFidelityDifferenceCodes.MetadataUnsupported,
+            Severity = MigrationFidelityDifferenceSeverities.Blocking,
+            Subject = unsupported.Subject,
+            Expected = $"source {unsupported.Kind} persisted in full",
+            Actual = $"omitted ({unsupported.Detail})",
+            Summary =
+                $"Source {unsupported.Kind} on {Quote(unsupported.Subject)} were not persisted onto the published layer: "
+                + $"{unsupported.Detail}."
+        }));
 
     private static void CollectEditorTracking(
         MigrationFidelityEvaluationInput input,

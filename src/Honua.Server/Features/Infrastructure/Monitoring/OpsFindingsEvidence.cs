@@ -93,7 +93,6 @@ internal static class OpsFindingEvidenceMap
             [OpsFindingsService.RuleCatalogActivationRolledBack] = CatalogRollbackSources,
             [OpsFindingsService.RuleCacheHitRatioLow] = CacheObservabilitySources,
             [OpsFindingsService.RuleCacheInvalidationLag] = CacheObservabilitySources,
-            [OpsFindingsService.RuleCacheInProcessTtlExceedsCdn] = CacheObservabilitySources,
             [OpsFindingsService.RuleCachePurgeStorm] = CacheObservabilitySources,
             [OpsFindingsService.RuleCachePurgeFailed] = CacheObservabilitySources,
             [OpsFindingsService.RuleCacheVariantExplosion] = CacheObservabilitySources,

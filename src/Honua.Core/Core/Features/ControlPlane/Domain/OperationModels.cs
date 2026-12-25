@@ -507,6 +507,13 @@ public sealed record PreMigrationRestoreContext
 
     public string? RestoredHostHash { get; init; }
 
+    // The host the serving connection named before the restore changed it; null until the change is about to happen.
+    public string? OriginalHost { get; init; }
+
+    public string? FailureCode { get; init; }
+
+    public string? FailedStep { get; init; }
+
     public string? RestoredInstanceId { get; init; }
 
     public string? RestoredResourceId { get; init; }

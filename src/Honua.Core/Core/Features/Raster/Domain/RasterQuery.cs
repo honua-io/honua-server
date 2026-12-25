@@ -63,6 +63,10 @@ public readonly record struct RasterClipRegion
     public int? Srid { get; init; }
 
     public bool Inverted { get; init; }
+
+    // Selects every source cell that the bounding box of the region touches. A clip by cell centres fills the
+    // cells at its edge with a value that a band without NoData cannot tell from data.
+    public bool WholeCells { get; init; }
 }
 
 public enum ResamplingAlgorithm

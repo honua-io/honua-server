@@ -54,7 +54,7 @@ internal sealed partial class PostgresObservationStore
             ? await ReadExpandedCountsAsync(ctx, cancellationToken).ConfigureAwait(false)
             : new Dictionary<long, long>();
         var grouped = await ReadExpandedRowsAsync(ctx, cancellationToken).ConfigureAwait(false);
-        return BuildExpandedPages(distinctParents, grouped, counts);
+        return BuildExpandedPages(ctx, grouped, counts);
     }
 
     private static async Task<Dictionary<long, long>> ReadExpandedCountsAsync(
@@ -126,14 +126,15 @@ internal sealed partial class PostgresObservationStore
         var command = new NpgsqlCommand(
             $"""
             SELECT p.parent_id, expanded.entity_json
-            FROM unnest(@parents) AS p(parent_id)
+            FROM unnest(@parents) WITH ORDINALITY AS p(parent_id, ordinal)
             CROSS JOIN LATERAL (
                 SELECT ({projection})::text AS entity_json
                 FROM {ctx.Tables.EntityTable(ctx.EntitySet)} d
                 WHERE {ctx.RelationSql}{ctx.ExtraWhere}
                 ORDER BY {orderSql}
                 OFFSET @skip LIMIT @top
-            ) expanded{outerLimitSql}
+            ) expanded
+            ORDER BY p.ordinal{outerLimitSql}
             """,
             ctx.Connection);
         AddFilterParameters(command, ctx.Query.Parameters);
@@ -149,14 +150,21 @@ internal sealed partial class PostgresObservationStore
     }
 
     private static Dictionary<long, SensorThingsEntityPage> BuildExpandedPages(
-        long[] distinctParents,
+        ExpandedBatchContext ctx,
         Dictionary<long, List<JsonElement>> grouped,
         Dictionary<long, long> counts)
     {
-        var pages = new Dictionary<long, SensorThingsEntityPage>(distinctParents.Length);
-        foreach (var parentId in distinctParents)
+        var parents = ctx.DistinctParents;
+        var reachedLimit = grouped.Values.Sum(static rows => (long)rows.Count) >= ResolveOuterRowLimit(ctx.Query.MaxTotalEntities, parents.Length);
+        var lastRead = reachedLimit ? Array.FindLastIndex(parents, id => grouped[id].Count > 0) : parents.Length - 1;
+        var pages = new Dictionary<long, SensorThingsEntityPage>(parents.Length);
+        for (var index = 0; index < parents.Length; index++)
         {
-            pages[parentId] = new SensorThingsEntityPage(grouped[parentId], counts.GetValueOrDefault(parentId));
+            var isCounted = counts.TryGetValue(parents[index], out var count);
+            pages[parents[index]] = new SensorThingsEntityPage(grouped[parents[index]], count)
+            {
+                IsRead = index <= lastRead || (isCounted && count <= ctx.Query.Skip)
+            };
         }
 
         return pages;

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Infrastructure.Crs;
@@ -59,6 +60,30 @@ public sealed class PostgresCrsRegistryTests : IAsyncLifetime
         crsDefinition.Srid.Should().Be(GeocentricTestSrid);
         crsDefinition.IsGeographic.Should().BeFalse();
         crsDefinition.AxisOrder.Should().Be(AxisOrder.EastNorth);
+    }
+
+    [Fact]
+    public async Task DetermineAxisOrder_ForEveryInstalledEpsgCrs_MatchesTheEpsgCatalog()
+    {
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT srid, srtext FROM public.spatial_ref_sys WHERE auth_name = 'EPSG' AND srid = auth_srid AND srid < 900000";
+        var differences = new List<string>();
+        var compared = 0;
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var (srid, wkt) = (reader.GetInt32(0), reader.GetString(1));
+            var registered = PostgresCrsRegistry.DetermineAxisOrder(wkt, wkt.StartsWith("GEOGCS", StringComparison.Ordinal), srid);
+            compared++;
+            if (registered != EpsgAxisOrderCatalog.ResolveAxisOrder(srid))
+            {
+                differences.Add($"{srid}: {registered}");
+            }
+        }
+
+        compared.Should().BeGreaterThan(5000);
+        differences.Should().BeEmpty();
     }
 
     private async Task InsertTestCrsAsync()

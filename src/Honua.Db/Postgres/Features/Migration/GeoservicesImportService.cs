@@ -10,6 +10,7 @@ using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.FileImport;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -86,6 +87,7 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         CancellationToken cancellationToken)
     {
         await using var cmd = connection.CreateCommand();
+        cmd.CommandTimeout = ImportStatementBudget.CommandTimeoutSeconds;
         // Derived like PostgreSQL's own implicit names. A plain "<table>_geom_idx" is truncated to 63
         // bytes, which for a 63-byte table name is the table's own name, so IF NOT EXISTS silently
         // skipped the index.
@@ -167,20 +169,35 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
                 + $"ALTER TABLE {schema}.{SqlIdentifier.QuoteIdentifier(stagingTable)} RENAME TO {target};",
             cancellationToken);
 
-        // The rename keeps the staging-derived primary-key and sequence names. Give them the names a
-        // first import of the target creates, unless another relation already holds that name.
+        await RenameDerivedRelationsAsync((connection, schemaName), (stagingTable, tableName), cancellationToken);
+    }
+
+    // The table rename keeps the staging-derived index, primary-key and sequence names. Give them the names a
+    // first import of the target creates, unless another relation already holds that name.
+    private static async Task RenameDerivedRelationsAsync(
+        (NpgsqlConnection Connection, string Schema) scope, (string Staging, string Target) tables, CancellationToken cancellationToken)
+    {
+        var schema = SqlIdentifier.QuoteIdentifier(scope.Schema);
+        var target = SqlIdentifier.QuoteIdentifier(tables.Target);
         await RenameDerivedRelationAsync(
-            connection,
-            schemaName,
-            PostgresDerivedRelationNames.Build(stagingTable, null, "pkey"),
-            PostgresDerivedRelationNames.Build(tableName, null, "pkey"),
+            scope.Connection,
+            scope.Schema,
+            PostgresDerivedRelationNames.Build(tables.Staging, null, "pkey"),
+            PostgresDerivedRelationNames.Build(tables.Target, null, "pkey"),
             (current, renamed) => $"ALTER TABLE {schema}.{target} RENAME CONSTRAINT {current} TO {renamed}",
             cancellationToken);
         await RenameDerivedRelationAsync(
-            connection,
-            schemaName,
-            PostgresDerivedRelationNames.Build(stagingTable, FieldNames.ObjectId, "seq"),
-            PostgresDerivedRelationNames.Build(tableName, FieldNames.ObjectId, "seq"),
+            scope.Connection,
+            scope.Schema,
+            PostgresDerivedRelationNames.Build(tables.Staging, "geom", "idx"),
+            PostgresDerivedRelationNames.Build(tables.Target, "geom", "idx"),
+            (current, renamed) => $"ALTER INDEX {schema}.{current} RENAME TO {renamed}",
+            cancellationToken);
+        await RenameDerivedRelationAsync(
+            scope.Connection,
+            scope.Schema,
+            PostgresDerivedRelationNames.Build(tables.Staging, FieldNames.ObjectId, "seq"),
+            PostgresDerivedRelationNames.Build(tables.Target, FieldNames.ObjectId, "seq"),
             (current, renamed) => $"ALTER SEQUENCE {schema}.{current} RENAME TO {renamed}",
             cancellationToken);
     }
@@ -211,6 +228,7 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
         CancellationToken cancellationToken)
     {
         await using var cmd = connection.CreateCommand();
+        cmd.CommandTimeout = ImportStatementBudget.CommandTimeoutSeconds;
         cmd.CommandText = $"ANALYZE {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)}";
         await cmd.ExecuteNonQueryAsync(cancellationToken);
     }

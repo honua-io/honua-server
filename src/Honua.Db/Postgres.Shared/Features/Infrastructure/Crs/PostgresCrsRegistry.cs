@@ -367,7 +367,9 @@ internal sealed partial class PostgresCrsRegistry : ICrsRegistry
 
         var first = directions[0];
         var second = directions[1];
-        if (IsEastWest(first) && IsNorthSouth(second))
+        // PostGIS stores a southing and westing pair (EPSG:2065, 5513, 8352) in the declared order, unlike a northing and easting pair.
+        var isSouthingWesting = first.Equals("south", StringComparison.OrdinalIgnoreCase) && second.Equals("west", StringComparison.OrdinalIgnoreCase);
+        if ((IsEastWest(first) && IsNorthSouth(second)) || isSouthingWesting)
         {
             axisOrder = AxisOrder.EastNorth;
             return true;

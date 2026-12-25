@@ -21,7 +21,10 @@ namespace Honua.Core.Features.FileImport.Services;
 
 internal static class GpxFormatReader
 {
-    internal readonly record struct GpxReaderLimits(long MaxCharactersInDocument, int MaxXmlDepth);
+    internal readonly record struct GpxReaderLimits(long MaxCharactersInDocument, int MaxXmlDepth)
+    {
+        public ImportLimits Import { get; init; } = ImportLimits.Default;
+    }
 
     internal static readonly GpxReaderLimits DefaultLimits = new(
         BoundedXmlCoordinateTextReader.MaxDocumentCharacters,
@@ -31,6 +34,12 @@ internal static class GpxFormatReader
         Stream stream,
         CancellationToken cancellationToken)
         => ReadStreamingAsync(stream, DefaultLimits, cancellationToken);
+
+    internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
+        Stream stream,
+        ImportLimits limits,
+        CancellationToken cancellationToken)
+        => ReadStreamingAsync(stream, DefaultLimits with { Import = limits }, cancellationToken);
 
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
@@ -58,7 +67,8 @@ internal static class GpxFormatReader
 
             if (reader.NodeType == XmlNodeType.Element)
             {
-                var feature = await ReadFeatureAsync(reader, geometryFactory, cancellationToken);
+                var source = new GpxFeatureSource(reader, geometryFactory, new XmlFeatureBudget(limits.Import, "GPX"));
+                var feature = await ReadFeatureAsync(source, cancellationToken);
                 if (feature != null)
                 {
                     yield return UnreadableSourceFeature.AtIndex(feature, featureIndex++);
@@ -67,18 +77,19 @@ internal static class GpxFormatReader
         }
     }
 
+    private readonly record struct GpxFeatureSource(XmlReader Reader, GeometryFactory Factory, XmlFeatureBudget Budget);
+
     private static async Task<IFeature?> ReadFeatureAsync(
-        XmlReader reader,
-        GeometryFactory factory,
+        GpxFeatureSource source,
         CancellationToken cancellationToken)
     {
         try
         {
-            return reader.LocalName switch
+            return source.Reader.LocalName switch
             {
-                "wpt" => await ParseWaypointAsync(reader, factory, cancellationToken),
-                "trk" => await ParseTrackAsync(reader, factory, cancellationToken),
-                "rte" => await ParseRouteAsync(reader, factory, cancellationToken),
+                "wpt" => await ParseWaypointAsync(source, cancellationToken),
+                "trk" => await ParseTrackAsync(source, cancellationToken),
+                "rte" => await ParseRouteAsync(source, cancellationToken),
                 _ => null
             };
         }
@@ -89,10 +100,10 @@ internal static class GpxFormatReader
     }
 
     private static async Task<IFeature?> ParseWaypointAsync(
-        XmlReader reader,
-        GeometryFactory factory,
+        GpxFeatureSource source,
         CancellationToken cancellationToken)
     {
+        var reader = source.Reader;
         if (ReadLatLon(reader) is not { } position)
         {
             return UnreadableSourceFeature.Unplaced("the waypoint's lat or lon attribute is missing or not a number");
@@ -105,21 +116,23 @@ internal static class GpxFormatReader
         using (var subtree = reader.ReadSubtree())
         {
             await subtree.ReadAsync();
-            var contentReader = new WaypointContentReader(subtree, gpxNamespace, attributes);
+            var contentReader = new WaypointContentReader(subtree, attributes, source.Budget) { GpxNamespace = gpxNamespace };
             elevation = await contentReader.ReadElevationAsync(cancellationToken);
         }
 
         Coordinate coordinate = elevation.HasValue
             ? new CoordinateZ(position.Longitude, position.Latitude, elevation.Value)
             : new Coordinate(position.Longitude, position.Latitude);
-        return new Feature(factory.CreatePoint(coordinate), attributes);
+        return new Feature(source.Factory.CreatePoint(coordinate), attributes);
     }
 
     private sealed class WaypointContentReader(
         XmlReader reader,
-        string gpxNamespace,
-        AttributesTable attributes)
+        AttributesTable attributes,
+        XmlFeatureBudget budget)
     {
+        public required string GpxNamespace { get; init; }
+
         private string? _pendingName;
         private StringBuilder? _pendingText;
         private bool _pendingIsDirectElevation;
@@ -153,7 +166,7 @@ internal static class GpxFormatReader
         {
             FlushPending();
             var isDirectElevation = reader.Depth == 1
-                && reader.NamespaceURI == gpxNamespace
+                && reader.NamespaceURI == GpxNamespace
                 && reader.LocalName == "ele";
 
             if (reader.IsEmptyElement)
@@ -165,12 +178,14 @@ internal static class GpxFormatReader
 
                 if (!IsContainerElement(reader.LocalName) && !attributes.Exists(reader.LocalName))
                 {
+                    budget.AddAttribute(reader.LocalName);
                     attributes.Add(reader.LocalName, string.Empty);
                 }
 
                 return;
             }
 
+            budget.AddAttribute(reader.LocalName);
             _pendingName = reader.LocalName;
             _pendingIsDirectElevation = isDirectElevation;
         }
@@ -181,6 +196,7 @@ internal static class GpxFormatReader
             {
                 _pendingText ??= new StringBuilder();
                 _pendingText.Append(reader.Value);
+                budget.AddText(reader.Value.Length);
             }
         }
 
@@ -231,23 +247,21 @@ internal static class GpxFormatReader
         string.Equals(localName, "extensions", StringComparison.OrdinalIgnoreCase);
 
     private static Task<IFeature?> ParseTrackAsync(
-        XmlReader reader,
-        GeometryFactory factory,
+        GpxFeatureSource source,
         CancellationToken cancellationToken) =>
-        ParseLineFeatureAsync(reader, factory, "trkpt", cancellationToken);
+        ParseLineFeatureAsync(source, "trkpt", cancellationToken);
 
     private static Task<IFeature?> ParseRouteAsync(
-        XmlReader reader,
-        GeometryFactory factory,
+        GpxFeatureSource source,
         CancellationToken cancellationToken) =>
-        ParseLineFeatureAsync(reader, factory, "rtept", cancellationToken);
+        ParseLineFeatureAsync(source, "rtept", cancellationToken);
 
     private static async Task<IFeature?> ParseLineFeatureAsync(
-        XmlReader reader,
-        GeometryFactory factory,
+        GpxFeatureSource source,
         string pointElement,
         CancellationToken cancellationToken)
     {
+        var (reader, factory, budget) = source;
         var attributes = new AttributesTable();
         var coordinates = new List<Coordinate>();
         var parts = new List<NetTopologySuite.Geometries.Geometry>();
@@ -282,6 +296,7 @@ internal static class GpxFormatReader
                             break;
                         }
 
+                        budget.AddVertices(1);
                         coordinates.Add(await ReadPointCoordinateAsync(subtree, position.Longitude, position.Latitude, cancellationToken));
                     }
                     else if (string.Equals(subtree.LocalName, "name", StringComparison.Ordinal) &&
@@ -298,6 +313,7 @@ internal static class GpxFormatReader
                     {
                         pendingText ??= new StringBuilder();
                         pendingText.Append(subtree.Value);
+                        budget.AddText(subtree.Value.Length);
                     }
 
                     break;

@@ -123,6 +123,14 @@ internal sealed partial class Wcs20Handler
             execution.Query,
             cancellationToken).ConfigureAwait(false);
 
+        if (result.Data.Length == 0 && execution.Query.ClipRegion is not null)
+        {
+            return Wcs20ErrorResults.CreateNotFound(
+                Wcs20Utilities.ExceptionCodes.InvalidSubsetting,
+                "The requested spatial subset selects no cell of the coverage.",
+                Wcs20Utilities.Parameters.Subset);
+        }
+
         execution.Telemetry
             .WithTag("honua.result.bytes", result.Data.Length)
             .WithTag("honua.result.content_type", result.ContentType);

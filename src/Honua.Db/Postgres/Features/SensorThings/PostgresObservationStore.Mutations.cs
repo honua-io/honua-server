@@ -21,6 +21,14 @@ internal sealed partial class PostgresObservationStore
         public required DeepInsertBudget Budget { get; init; }
     }
 
+    private readonly record struct EntitySetScope
+    {
+        public required SensingTables Tables { get; init; }
+        public required NpgsqlConnection Connection { get; init; }
+        public required NpgsqlTransaction Transaction { get; init; }
+        public required string Set { get; init; }
+    }
+
     private readonly record struct AssociationScope
     {
         public required NpgsqlConnection Connection { get; init; }
@@ -163,6 +171,26 @@ internal sealed partial class PostgresObservationStore
     private static bool IsEntityIdReferenceNode(JsonNode? node)
         => node is JsonObject obj && obj.Count == 1 && obj["@iot.id"] is not null;
 
+    // Clients link a fetched entity by sending it back whole. An unknown id with other members is only the
+    // computed property of a deep insert, which OGC 18-088 10.2.1.2 tells the service to ignore.
+    private static async Task<long?> FindLinkedEntityAsync(EntitySetScope scope, JsonNode? item, CancellationToken ct)
+    {
+        if (item is not JsonObject body || body["@iot.id"] is not { } key) return null;
+        var id = RequirePositiveEntityId(key);
+        if (await ExistsAsync(scope.Connection, scope.Transaction, scope.Tables.EntityTable(scope.Set), id, ct).ConfigureAwait(false)) return id;
+        return IsEntityIdReferenceNode(body)
+            ? throw new SensorThingsValidationException($"Referenced {scope.Set}({id}) does not exist.")
+            : null;
+    }
+
+    private static EntitySetScope TargetScope(CollectionMutationContext ctx, CollectionBinding binding) => new()
+    {
+        Tables = ctx.Tables,
+        Connection = ctx.Connection,
+        Transaction = ctx.Transaction,
+        Set = binding.Relation.Value.Target
+    };
+
     private async Task AddAssociationLinksAsync(
         CollectionMutationContext ctx,
         CollectionBinding binding,
@@ -183,8 +211,9 @@ internal sealed partial class PostgresObservationStore
                 ctx.Budget.Charge();
             }
 
+            var existed = await FindLinkedEntityAsync(TargetScope(ctx, binding), item, ct).ConfigureAwait(false) is not null;
             var related = await ResolveEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, binding.Relation.Value.Target, item, ctx.Depth, ctx.Budget, ct).ConfigureAwait(false);
-            changed |= await LinkAssociatedEntityAsync(ctx, (scope, related, history), ct).ConfigureAwait(false);
+            changed |= await LinkAssociatedEntityAsync(ctx, (scope, related, history, existed), ct).ConfigureAwait(false);
         }
 
         if (!history && ctx.Set == "Things")
@@ -199,7 +228,7 @@ internal sealed partial class PostgresObservationStore
 
     private async Task<bool> LinkAssociatedEntityAsync(
         CollectionMutationContext ctx,
-        (AssociationScope Scope, long RelatedId, bool IsHistory) link,
+        (AssociationScope Scope, long RelatedId, bool IsHistory, bool RelatedExisted) link,
         CancellationToken ct)
     {
         if (!link.IsHistory && ctx.Set == "Locations")
@@ -210,7 +239,11 @@ internal sealed partial class PostgresObservationStore
         var added = await InsertAssociationLinkAsync(link.Scope, link.RelatedId, ct).ConfigureAwait(false);
         if (ctx.Set != "Locations") return added;
 
-        if (!link.IsHistory)
+        if (!link.IsHistory && added && link.RelatedExisted)
+        {
+            await MoveThingAsync(ctx, link.RelatedId, ct).ConfigureAwait(false);
+        }
+        else if (!link.IsHistory)
         {
             await ValidateCurrentLocationEncodingsAsync(ctx.Tables, ctx.Connection, ctx.Transaction, link.RelatedId, ct).ConfigureAwait(false);
             if (added)
@@ -226,6 +259,32 @@ internal sealed partial class PostgresObservationStore
         return added;
     }
 
+    // Locations that one request gives a Thing are representations of one place, so they stay together and need
+    // distinct encodings (OGC 18-088 8.2.1, Table 4).
+    private static async Task MoveThingAsync(CollectionMutationContext location, long thing, CancellationToken ct)
+    {
+        var isSamePlace = location.Budget.MovesByThing.TryGetValue(thing, out var move);
+        if (!isSamePlace) await UnlinkEarlierLocationsAsync(location, thing, ct).ConfigureAwait(false);
+        await ValidateCurrentLocationEncodingsAsync(location.Tables, location.Connection, location.Transaction, thing, ct).ConfigureAwait(false);
+        if (isSamePlace)
+        {
+            await InsertAssociationLinkAsync(BuildAssociationScope(location, "HistoricalLocations"), move, ct).ConfigureAwait(false);
+        }
+        else if (await RecordHistoryAsync(location.Tables, location.Connection, location.Transaction, thing, ct).ConfigureAwait(false) is { } recorded)
+        {
+            location.Budget.MovesByThing.Add(thing, recorded);
+        }
+    }
+
+    // OGC 18-088 8.2.2: a Thing's Location is its last known one. The earlier ones stay in its history.
+    private static async Task UnlinkEarlierLocationsAsync(CollectionMutationContext location, long thing, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand($"DELETE FROM {location.Tables.AssociationTable("sta_thing_location")} WHERE thing_id=@thing AND location_id<>@location", location.Connection, location.Transaction);
+        command.Parameters.AddWithValue("thing", thing);
+        command.Parameters.AddWithValue("location", location.Id);
+        await ExecuteCatalogNonQueryAsync(command, ct).ConfigureAwait(false);
+    }
+
     private async Task ApplyInverseCollectionAsync(
         CollectionMutationContext ctx,
         CollectionBinding binding,
@@ -235,10 +294,10 @@ internal sealed partial class PostgresObservationStore
         foreach (var item in binding.Array)
         {
             if (item is not JsonObject child) throw new SensorThingsValidationException("Related entities must be objects.");
-            if (child.Count == 1 && child["@iot.id"] is not null)
+            if (await FindLinkedEntityAsync(TargetScope(ctx, binding), child, ct).ConfigureAwait(false) is { } linked)
             {
                 ctx.Budget.Charge();
-                await ReparentRelatedEntityAsync(ctx, (binding.Relation.Value.Target, inverse, child), ct).ConfigureAwait(false);
+                await ReparentRelatedEntityAsync(ctx, (binding.Relation.Value.Target, inverse, linked), ct).ConfigureAwait(false);
             }
             else
             {
@@ -260,17 +319,16 @@ internal sealed partial class PostgresObservationStore
         _ => throw new SensorThingsValidationException("Unknown collection relationship.")
     };
 
-    private async Task ReparentRelatedEntityAsync(
+    private static async Task ReparentRelatedEntityAsync(
         CollectionMutationContext ctx,
-        (string Target, string Inverse, JsonObject Child) binding,
+        (string Target, string Inverse, long RelatedId) binding,
         CancellationToken ct)
     {
-        var related = await ResolveEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, binding.Target, binding.Child, ctx.Depth, ctx.Budget, ct).ConfigureAwait(false);
         var column = ForeignKeys(binding.Target).Single(f => f.Navigation == binding.Inverse).Column;
         if (binding.Target == "Observations" && binding.Inverse == "Datastream")
         {
             await using var resultCommand = new NpgsqlCommand($"SELECT result_json::text FROM {ctx.Tables.EntityTable("Observations")} WHERE id=@related FOR UPDATE", ctx.Connection, ctx.Transaction);
-            resultCommand.Parameters.AddWithValue("related", related);
+            resultCommand.Parameters.AddWithValue("related", binding.RelatedId);
             var result = (string?)await ExecuteCatalogScalarAsync(resultCommand, ct).ConfigureAwait(false);
             await ValidateObservationTypeAsync(ctx.Tables, ctx.Connection, ctx.Transaction, new JsonObject { ["result"] = JsonNode.Parse(result ?? "null") }, ctx.Id, ct).ConfigureAwait(false);
         }
@@ -280,7 +338,7 @@ internal sealed partial class PostgresObservationStore
             : string.Empty;
         await using var update = new NpgsqlCommand($"UPDATE {ctx.Tables.EntityTable(binding.Target)} SET {column}=@id{referenceAssignment} WHERE id=@related", ctx.Connection, ctx.Transaction);
         update.Parameters.AddWithValue("id", ctx.Id);
-        update.Parameters.AddWithValue("related", related);
+        update.Parameters.AddWithValue("related", binding.RelatedId);
         await ExecuteCatalogNonQueryAsync(update, ct).ConfigureAwait(false);
     }
 

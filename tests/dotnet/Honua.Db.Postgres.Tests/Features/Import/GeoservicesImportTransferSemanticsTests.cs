@@ -45,7 +45,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
 
                     try
                     {
-                        codesReadMidTransfer = ReadCodesWithLockTimeout(schemaName);
+                        codesReadMidTransfer = ReadCodes(schemaName, lockTimeout: "2s");
                     }
                     catch (PostgresException ex)
                     {
@@ -499,6 +499,10 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
     };
 
     private GeoservicesImportService CreateService(HttpMessageHandler handler, string? applicationName = null, string? targetSchema = null)
+        => CreateService(handler, new FixtureConnectionProvider(fixture, applicationName), targetSchema);
+
+    private static GeoservicesImportService CreateService(
+        HttpMessageHandler handler, IAdoNetDatabaseConnectionProvider connections, string? targetSchema)
     {
         var restClient = new GeoServicesRestClient(
             new HttpClient(handler),
@@ -507,7 +511,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
 
         return new GeoservicesImportService(
             restClient,
-            new FixtureConnectionProvider(fixture, applicationName),
+            connections,
             new Mock<ICrsRegistry>(MockBehavior.Loose).Object,
             new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors),
             NullLogger<GeoservicesImportService>.Instance,
@@ -550,10 +554,10 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
     }
 
     // Synchronous on purpose: it runs inside the mock source's request handler, mid-transfer.
-    private string[] ReadCodesWithLockTimeout(string schemaName)
+    private string[] ReadCodes(string schemaName, string lockTimeout)
     {
         using var connection = fixture.DataSource.OpenConnection();
-        using (var setTimeout = new NpgsqlCommand("SET lock_timeout = '2s'", connection))
+        using (var setTimeout = new NpgsqlCommand($"SET lock_timeout = '{lockTimeout}'", connection))
         {
             setTimeout.ExecuteNonQuery();
         }
