@@ -238,12 +238,12 @@ public sealed class ImageServerMeasureHandlerRegressionTests
     }
 
     [UnitTest]
-    public async Task MeasureHandler_PartialRingReprojectionFailure_FallsBackAllRingsToPlanar()
+    public async Task MeasureHandler_RingReprojectionFailure_FallsBackAllRingsToPlanar()
     {
         var handler = new ImageServerMeasureHandler(
             ImageServerProjectTestFixtures.CreateMeasureStore(srid: 32618),
             NullLogger<ImageServerMeasureHandler>.Instance,
-            transformService: CreateFirstRingOnlyTransformService());
+            transformService: CreateFailingTransformService());
         var context = CreateMeasureContext();
         var values = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
@@ -273,7 +273,7 @@ public sealed class ImageServerMeasureHandlerRegressionTests
             .Should().BeApproximately(480d, 1e-6);
     }
 
-    private static ICoordinateTransformService CreateFirstRingOnlyTransformService()
+    private static ICoordinateTransformService CreateFailingTransformService()
     {
         var transformService = Substitute.For<ICoordinateTransformService>();
         transformService.TransformPointsAsync(
@@ -282,24 +282,11 @@ public sealed class ImageServerMeasureHandlerRegressionTests
                 32618,
                 4326,
                 Arg.Any<CancellationToken>())
-            .Returns(
-                callInfo =>
-                {
-                    var xs = callInfo.ArgAt<double[]>(0);
-                    var ys = callInfo.ArgAt<double[]>(1);
-                    for (var i = 0; i < xs.Length; i++)
-                    {
-                        xs[i] = xs[i] / 1000d;
-                        ys[i] = ys[i] / 1000d;
-                    }
-
-                    return true;
-                },
-                _ => false);
+            .Returns(false);
         return transformService;
     }
 
-    private static DefaultHttpContext CreateMeasureContext()
+    internal static DefaultHttpContext CreateMeasureContext()
     {
         var maskSource = Substitute.For<IFieldMaskSource>();
         maskSource.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())

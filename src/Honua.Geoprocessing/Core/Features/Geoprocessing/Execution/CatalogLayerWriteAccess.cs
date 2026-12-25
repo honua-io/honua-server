@@ -14,12 +14,11 @@ namespace Honua.Geoprocessing.Execution;
 internal static class CatalogLayerWriteAccess
 {
     // Every catalog layer stored in this table. A layer read through a view does not count: a load names its table.
-    internal static IReadOnlyList<int> FindExistingLayerIds(MetadataV2GraphSnapshot snapshot, string schema, string table)
+    internal static IReadOnlyList<BoundLayer> FindExistingLayers(MetadataV2GraphSnapshot snapshot, string schema, string table)
         => BoundLayers(snapshot)
             .Where(layer => layer.StorageType == MetadataV2StorageType.RelationalTable
                 && string.Equals(layer.Schema, schema, StringComparison.Ordinal)
                 && string.Equals(layer.Table, table, StringComparison.Ordinal))
-            .Select(static layer => layer.LayerId)
             .Distinct()
             .ToArray();
 
@@ -55,6 +54,7 @@ internal static class CatalogLayerWriteAccess
             {
                 Schema = string.IsNullOrEmpty(mapping.SchemaName) ? "public" : mapping.SchemaName,
                 Table = mapping.TableName,
+                DatasetId = resource.Metadata.Id,
                 LayerId = layerId,
                 StorageType = binding.StorageType
             };
@@ -68,10 +68,8 @@ internal static class CatalogLayerWriteAccess
         var evaluationContext = new DefaultHttpContext { RequestServices = request.Services, User = request.Principal };
         foreach (var operation in request.Operations)
         {
-            var validation = await LayerValidationHelpers.ValidateLayerLoadAccessV2Async(
-                    evaluationContext, (request.LayerId, operation), cancellationToken)
-                .ConfigureAwait(false);
-            if (!validation.IsValid)
+            var load = new LayerValidationHelpers.DatasetLoad(request.Layer.DatasetId, request.Layer.LayerId, operation);
+            if (!await LayerValidationHelpers.MayLoadDatasetAsync(evaluationContext, load, cancellationToken).ConfigureAwait(false))
             {
                 return operation;
             }
@@ -87,7 +85,7 @@ internal sealed record LayerWriteRequest
 
     public required ClaimsPrincipal Principal { get; init; }
 
-    public required int LayerId { get; init; }
+    public required BoundLayer Layer { get; init; }
 
     public required IReadOnlyList<AuthorizationOperation> Operations { get; init; }
 }
@@ -97,6 +95,8 @@ internal sealed record BoundLayer
     public required string Schema { get; init; }
 
     public required string Table { get; init; }
+
+    public required string DatasetId { get; init; }
 
     public required int LayerId { get; init; }
 

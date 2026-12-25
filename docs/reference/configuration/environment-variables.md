@@ -393,12 +393,11 @@ A refused request gets `429` with `Retry-After` and an error body that names the
 
 ### Fixed request limits
 
-These request limits are fixed. A request over one of them returns a 400 error that names the limit.
+These request limits are fixed. Unless a limit says otherwise, a request over it returns a 400 error that names the limit.
 
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
-- **XML requests:** in the XML of an OGC, SOAP or style request, a sign-in response or a GPX file, a name or a namespace may have at most 1,024 characters, and one element at most 1,024 attributes. XML read from another server has the same limits. Some protocols answer with their general error for XML that is not valid.
-- **SAML signatures:** a `PrefixList` may name at most 256 different prefixes. A sign-in response or sign-out request over it is refused.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
+- **ImageServer `measure`:** a geodesic area is measured in at most 500,000 steps of up to 10 km, with at least one for each edge. The number of rings times the vertices of the first ring may be at most 100,000,000.
 
 ### Import limits
 
@@ -423,6 +422,13 @@ These limits apply to every file import. A refused file ends the import with an 
 | Tile package | 100,000 archive entries and 10,000,000 tiles in the imported zoom levels | File refused | |
 
 A GeoParquet file can be uncompressed or use Snappy, GZIP, Brotli, Zstandard or LZ4_RAW compression. LZO compression is refused, and so is the older LZ4 compression when a column is delta-encoded; the error names the compression.
+
+### XML limits
+
+These limits are fixed.
+
+- **XML requests:** in the XML of an OGC, SOAP or style request, a sign-in response or a GPX file, a name or a namespace may have at most 1,024 characters, and one element at most 1,024 attributes. XML read from another server has the same limits. Some protocols answer with their general error for XML that is not valid.
+- **SAML signatures:** a `PrefixList` may name at most 256 different prefixes. A sign-in response or sign-out request over it is refused.
 
 ## Admission and pooling
 

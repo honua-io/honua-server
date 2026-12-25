@@ -148,7 +148,7 @@ public sealed class ImageServerMensurationMathTests
         {
             (0, 0), (1, 0), (1, 1), (0, 1), (0, 0)
         };
-        var area = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(ring);
+        var area = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(ring, new MensurationBudget(CancellationToken.None));
         const double expected = 1.2309072079294865e10;
         area.Should().BeApproximately(expected, expected * 0.005);
     }
@@ -162,13 +162,13 @@ public sealed class ImageServerMensurationMathTests
         {
             (179, 0), (-179, 0), (-179, 1), (179, 1), (179, 0)
         };
-        var area = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(ring);
+        var area = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(ring, new MensurationBudget(CancellationToken.None));
 
         var reference = new (double Lon, double Lat)[]
         {
             (0, 0), (2, 0), (2, 1), (0, 1), (0, 0)
         };
-        var referenceArea = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(reference);
+        var referenceArea = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(reference, new MensurationBudget(CancellationToken.None));
 
         area.Should().BeApproximately(referenceArea, referenceArea * 0.01);
     }
@@ -250,9 +250,9 @@ public sealed class ImageServerMensurationMathTests
             (0.25d, 0.25d), (0.25d, 0.75d), (0.75d, 0.75d), (0.75d, 0.25d), (0.25d, 0.25d)
         };
 
-        var outerArea = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(outer);
-        var holeArea = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(hole);
-        var polygonArea = ImageServerMensurationMath.GeodesicPolygonAreaSquareMeters([outer, hole]);
+        var outerArea = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(outer, new MensurationBudget(CancellationToken.None));
+        var holeArea = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(hole, new MensurationBudget(CancellationToken.None));
+        var polygonArea = ImageServerMensurationMath.GeodesicPolygonAreaSquareMeters([outer, hole], new MensurationBudget(CancellationToken.None));
 
         polygonArea.Should().BeApproximately(outerArea - holeArea, outerArea * 1e-6);
     }
@@ -274,7 +274,7 @@ public sealed class ImageServerMensurationMathTests
 
         ring[vertices] = ring[0];
 
-        var measuredArea = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(ring);
+        var measuredArea = ImageServerMensurationMath.GeodesicRingAreaSquareMeters(ring, new MensurationBudget(CancellationToken.None));
         var R = ImageServerMensurationMath.AuthalicEarthRadiusMeters;
         var rhoLaea = 2d * R * Math.Sin(radiusMeters / (2d * R));
         var expectedLaeaCapArea = Math.PI * rhoLaea * rhoLaea;
