@@ -66,6 +66,8 @@ internal static class GeometryValueParser
 
     internal static WKBReader CreateWkbReader() => new() { HandleSRID = true };
 
+    internal static WKTReader CreateWktReader() => new();
+
     private static bool TryStripSridPrefix(string value, out int? srid, out string wktBody)
     {
         srid = null;

@@ -125,7 +125,7 @@ internal static partial class CsvFormatReader
             return null;
         }
 
-        var wktReader = new WKTReader();
+        var wktReader = GeometryValueParser.CreateWktReader();
         var wkbReader = GeometryValueParser.CreateWkbReader();
         for (var i = 1; i < sampleRecords.Count; i++)
         {
@@ -161,10 +161,8 @@ internal static partial class CsvFormatReader
 
         string[]? headers = null;
         CsvColumnMapping mapping = default;
-        var geometryFactory = new GeometryFactory(new PrecisionModel(), options?.CoordinateColumnSrid ?? WorldGeodeticSrid);
+        var geometryReader = new CsvGeometryReader(new GeometryFactory(new PrecisionModel(), options?.CoordinateColumnSrid ?? WorldGeodeticSrid));
         var geocodedPointFactory = new GeometryFactory(new PrecisionModel(), WorldGeodeticSrid);
-        var wktReader = new WKTReader();
-        var wkbReader = GeometryValueParser.CreateWkbReader();
         var sampleReader = await CsvRecordSampler.ReadSampleLinesAsync(lineReader, cancellationToken);
         var declaredDelimiter = CsvRecordSampler.TakeDeclaredDelimiter(sampleReader);
         var delimiter = delimiterOverride ?? declaredDelimiter ?? await CsvRecordSampler.DetectDelimiterAsync(sampleReader, cancellationToken);
@@ -196,7 +194,7 @@ internal static partial class CsvFormatReader
             }
 
             dataRowNumber++;
-            var row = new CsvDataRow(headers, fields, mapping);
+            var row = new CsvDataRow(headers, fields, mapping) { QuotedFields = quotedFields };
             if (row.HasExtraValues)
             {
                 diagnostics?.RecordExtraFields();
@@ -204,10 +202,10 @@ internal static partial class CsvFormatReader
 
             if (GeometryVertexLimitReason(row, options) is { } reason)
             {
-                return new RejectedSourceRow(ReadAttributes(row, quotedFields), ImportRowCategories.GeometryTooLarge, reason);
+                return new RejectedSourceRow(ReadAttributes(row), ImportRowCategories.GeometryTooLarge, reason);
             }
 
-            var feature = BuildFeature(row, quotedFields, geometryFactory, wktReader, wkbReader, diagnostics);
+            var feature = BuildFeature(row, geometryReader, diagnostics);
             return feature is null ? null : RejectUnplaceableRow(feature, row, options);
         }
 
@@ -281,18 +279,11 @@ internal static partial class CsvFormatReader
             || (mapping.LongitudeIndex.HasValue && mapping.LatitudeIndex.HasValue)
             || (mapping.AddressIndex.HasValue && options?.AddressGeocoder is not null);
 
-    private static Feature? BuildFeature(
-        CsvDataRow row,
-        HashSet<int> quotedFields,
-        GeometryFactory geometryFactory,
-        WKTReader wktReader,
-        WKBReader wkbReader,
-        CsvGeometryDiagnostics? diagnostics)
+    private static Feature? BuildFeature(CsvDataRow row, CsvGeometryReader geometryReader, CsvGeometryDiagnostics? diagnostics)
     {
         var (headers, fields, mapping) = row;
-        var attributes = ReadAttributes(row, quotedFields);
-        var geometry = ParseGeometry(
-            fields, mapping, geometryFactory, wktReader, wkbReader, out var unparseableGeometryValue);
+        var attributes = ReadAttributes(row);
+        var (geometry, unparseableGeometryValue) = geometryReader.Read(row);
 
         // A geometry column was mapped and carried a value, but none of the supported
         // encodings (WKT/EWKT/WKB hex) could parse it. Rather than silently dropping the
@@ -325,7 +316,7 @@ internal static partial class CsvFormatReader
         return new Feature(geometry, attributes);
     }
 
-    private static AttributesTable ReadAttributes(CsvDataRow row, HashSet<int> quotedFields)
+    private static AttributesTable ReadAttributes(CsvDataRow row)
     {
         var (headers, fields, mapping) = row;
         var attributes = new AttributesTable();
@@ -337,7 +328,7 @@ internal static partial class CsvFormatReader
             }
 
             var value = GetField(fields, i);
-            if (value.Length == 0 && !quotedFields.Contains(i))
+            if (value.Length == 0 && !row.QuotedFields.Contains(i))
             {
                 continue;
             }
@@ -353,52 +344,6 @@ internal static partial class CsvFormatReader
             ? GeometryValueParser.VertexLimitReason(
                 GetField(row.Fields, wktIndex), options?.MaxGeometryVertices ?? ImportLimits.Default.MaxVertices)
             : null;
-
-    private static NtsGeometry? ParseGeometry(
-        IReadOnlyList<string> fields,
-        CsvColumnMapping mapping,
-        GeometryFactory geometryFactory,
-        WKTReader wktReader,
-        WKBReader wkbReader,
-        out string? unparseableGeometryValue)
-    {
-        unparseableGeometryValue = null;
-
-        if (mapping.WktIndex.HasValue)
-        {
-            var wktValue = GetField(fields, mapping.WktIndex.Value);
-            if (!string.IsNullOrWhiteSpace(wktValue))
-            {
-                // Handles plain WKT, EWKT (SRID=<n>; prefix — the standard PostGIS export
-                // form) and WKB/EWKB hex.
-                var geometry = GeometryValueParser.TryParse(wktValue, wktReader, wkbReader);
-                if (geometry != null)
-                {
-                    return geometry;
-                }
-
-                // Remember the raw value so the caller can preserve it and warn; fall through
-                // to the lon/lat encoding in case the file also carries coordinate columns.
-                unparseableGeometryValue = wktValue.Trim();
-            }
-        }
-
-        if (mapping.LongitudeIndex.HasValue && mapping.LatitudeIndex.HasValue)
-        {
-            var longitudeValue = GetField(fields, mapping.LongitudeIndex.Value);
-            var latitudeValue = GetField(fields, mapping.LatitudeIndex.Value);
-
-            if (ParseCoordinate(longitudeValue, mapping) is { } longitude &&
-                ParseCoordinate(latitudeValue, mapping) is { } latitude)
-            {
-                // A parseable coordinate pair supersedes an unparseable WKT column.
-                unparseableGeometryValue = null;
-                return geometryFactory.CreatePoint(new Coordinate(longitude, latitude));
-            }
-        }
-
-        return null;
-    }
 
     // Explicit longitude/latitude or address columns replace the automatic geometry columns, WKT included.
     internal static bool MapsGeometryColumns([NotNullWhen(true)] CsvImportOptions? options)
