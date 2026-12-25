@@ -267,16 +267,7 @@ internal sealed partial class GeoServerImportService
 
         try
         {
-            await MigrationRunCatalog.RecordCompletedAsync(
-                    GeoServerImportProgress.MigrationRunIdFor(jobId),
-                    MigrationRunStatus.Failed,
-                    DateTimeOffset.UtcNow,
-                    evidencePackRef: null,
-                    evidencePackFingerprint: null,
-                    evidencePackBody: null,
-                    statusNote: "The import stopped before it completed.",
-                    CancellationToken.None)
-                .ConfigureAwait(false);
+            await MigrationRunCatalog.EndImportRunAsync(jobId, MigrationRunStatus.Failed).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

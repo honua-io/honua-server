@@ -76,7 +76,6 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
         {
             await run.Progress.SetFinalProgressAsync(run.Terminal(GeoServerImportStatus.Failed, "license expired",
                 "Failed: license expired; partial import is incomplete"), CancellationToken.None).ConfigureAwait(false);
-            await EndMigrationRunAsync(run, MigrationRunStatus.Failed, "The license expired before the import completed.").ConfigureAwait(false);
             return Failed("license expired");
         }
         catch (Exception ex) when (run.Token.IsCancellationRequested && ex is not OutOfMemoryException)
@@ -102,30 +101,7 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
         {
             await run.Progress.SetFinalProgressAsync(run.Terminal(GeoServerImportStatus.Cancelled, null,
                 "Import cancelled"), CancellationToken.None).ConfigureAwait(false);
-            await EndMigrationRunAsync(run, MigrationRunStatus.Cancelled, "The import was cancelled.").ConfigureAwait(false);
             Log.JobCancelled(_logger, run.JobId, run.Stopwatch.Elapsed.TotalSeconds);
-        }
-    }
-
-    // Has no effect on a run that never started or already ended.
-    private async Task EndMigrationRunAsync(ImportRun run, MigrationRunStatus status, string note)
-    {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        if (scope.ServiceProvider.GetService<IMigrationRunCatalog>() is not { } runs)
-        {
-            return;
-        }
-
-        try
-        {
-            await runs.RecordCompletedAsync(
-                GeoServerImportProgress.MigrationRunIdFor(run.JobId), status, DateTimeOffset.UtcNow,
-                evidencePackRef: null, evidencePackFingerprint: null, evidencePackBody: null,
-                statusNote: note, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Log.MigrationRunNotEnded(_logger, run.JobId, ex);
         }
     }
 
@@ -338,8 +314,5 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
 
         [LoggerMessage(7974, LogLevel.Warning, "GeoServer import job {JobId} rejected due to unsafe GeoServer URL {GeoServerUrl}")]
         public static partial void JobRejectedUnsafeServiceUrl(ILogger logger, string jobId, string geoServerUrl);
-
-        [LoggerMessage(79741, LogLevel.Warning, "The outcome of GeoServer import job {JobId} could not be recorded on its migration run")]
-        public static partial void MigrationRunNotEnded(ILogger logger, string jobId, Exception exception);
     }
 }

@@ -473,6 +473,8 @@ internal static partial class GeoServerImportEndpoints
                 return;
             }
 
+            await context.RequestServices.GetRequiredService<ImportRunTerminalCallback>()
+                .EndRunAsync(jobId, MigrationRunStatus.Cancelled).ConfigureAwait(false);
             Log.ImportJobCancelled(GetLogger(context), jobId);
 
             var response = new GeoServerImportCancelResponse

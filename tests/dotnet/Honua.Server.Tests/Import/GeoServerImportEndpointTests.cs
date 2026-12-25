@@ -44,7 +44,7 @@ namespace Honua.Server.Tests.Import;
 [Collection(WebAppFixtureJobSubstrateExtensions.JobSubstrateCollection)]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Import)]
-public class GeoServerImportEndpointTests : IAsyncLifetime
+public partial class GeoServerImportEndpointTests : IAsyncLifetime
 {
     private readonly DatabaseFixtureAdapter _database;
     private readonly TestGeoServerImportService _importService = new(TimeSpan.FromMilliseconds(250));
