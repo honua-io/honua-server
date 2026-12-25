@@ -18,7 +18,7 @@
     "docs/gis/data/compatibility-matrix.v1.json"
   ],
   "evidenceFreshness": {
-    "anchor": "2026-12-24T15:08:11Z",
+    "anchor": "2026-12-24T20:32:14Z",
     "maxAgeDays": 14,
     "basis": "asOf of docs/gis/data/compatibility-matrix.v1.json: the newest client-lane run it was built from, so the drift gate stays byte-stable."
   },
@@ -30,7 +30,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 439,
-      "provingTestCount": 2422,
+      "provingTestCount": 2424,
       "maturity": {
         "implemented": 437,
         "experimental": 2
@@ -777,7 +777,7 @@
       "edition": "Pro",
       "status": "experimental",
       "entryCount": 23,
-      "provingTestCount": 123,
+      "provingTestCount": 132,
       "maturity": {
         "experimental": 23
       },
@@ -859,7 +859,7 @@
       "edition": "Pro",
       "status": "preview",
       "entryCount": 20,
-      "provingTestCount": 271,
+      "provingTestCount": 299,
       "maturity": {
         "preview": 20
       },
@@ -1827,7 +1827,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 48,
-      "provingTestCount": 198,
+      "provingTestCount": 200,
       "maturity": {
         "implemented": 48
       },
@@ -1898,7 +1898,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 47,
-      "provingTestCount": 620,
+      "provingTestCount": 632,
       "maturity": {
         "implemented": 45,
         "preview": 2
@@ -2100,9 +2100,9 @@
           "clientLane": "cli",
           "protocol": "odata",
           "freshness": {
-            "state": "unknown",
-            "ageDays": null,
-            "runDate": null
+            "state": "fresh",
+            "ageDays": 0,
+            "runDate": "2026-12-24T20:32:14Z"
           }
         },
         {
@@ -2178,7 +2178,7 @@
       "edition": "Community",
       "status": null,
       "entryCount": 20,
-      "provingTestCount": 597,
+      "provingTestCount": 599,
       "maturity": {
         "implemented": 20
       },
@@ -2442,7 +2442,7 @@
           "protocol": "mvt",
           "freshness": {
             "state": "fresh",
-            "ageDays": -1,
+            "ageDays": 0,
             "runDate": "2026-12-24T15:08:11.022Z"
           }
         }
