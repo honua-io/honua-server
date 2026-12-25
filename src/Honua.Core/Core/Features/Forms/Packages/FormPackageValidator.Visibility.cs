@@ -31,10 +31,16 @@ public sealed partial class FormPackageValidator
             .Select(static section => section.SectionId!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        public void RecordAttachmentRelevance(FormFieldDefinition field, string? repeatRowId, bool isRelevant)
+        public void MarkAttachmentRelevant(FormFieldDefinition field, string? repeatRowId)
         {
             var key = (field.FieldId!, repeatRowId);
-            _relevantAttachments[key] = isRelevant || _relevantAttachments.GetValueOrDefault(key);
+            _relevantAttachments[key] = true;
+        }
+
+        public void MarkAttachmentHidden(FormFieldDefinition field, string? repeatRowId)
+        {
+            var key = (field.FieldId!, repeatRowId);
+            _relevantAttachments.TryAdd(key, false);
         }
 
         public bool IsVisible(FormFieldDefinition field, string? repeatRowId = null)

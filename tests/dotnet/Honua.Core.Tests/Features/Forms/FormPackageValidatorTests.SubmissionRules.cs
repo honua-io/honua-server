@@ -14,13 +14,14 @@ public sealed partial class FormPackageValidatorTests
     private const string AssetPattern = """{"pattern":"^[A-Z0-9]{2,6}-[A-Z0-9]{2,8}$"}""";
 
     [UnitTheory]
-    [InlineData("regex", AssetPattern, "\"x\"", "\"AB12-CD34\"")]
-    [InlineData("pattern", AssetPattern, "\"x\"", "\"AB12-CD34\"")]
-    [InlineData("minLength", """{"value":3}""", "\"ab\"", "\"abc\"")]
-    [InlineData("maxLength", """{"value":3}""", "\"abcd\"", "\"abc\"")]
+    [InlineData("regex", "\"x\"", "\"AB12-CD34\"")]
+    [InlineData("pattern", "\"x\"", "\"AB12-CD34\"")]
+    [InlineData("minLength", "\"ab\"", "\"abc\"")]
+    [InlineData("maxLength", "\"abcd\"", "\"abc\"")]
     public async Task ValidateSubmission_TextRule_RefusesAViolationAndAcceptsAMatch(
-        string type, string parameters, string violating, string passing)
+        string type, string violating, string passing)
     {
+        var parameters = type is "regex" or "pattern" ? AssetPattern : """{"value":3}""";
         var package = CreateRulePackage("text", "name", Rule(type, parameters));
 
         var refused = await ValidateAnswersAsync(package, new() { ["answer"] = Json(violating) });
@@ -33,13 +34,14 @@ public sealed partial class FormPackageValidatorTests
     }
 
     [UnitTheory]
-    [InlineData("min", """{"value":5}""", "4", "5")]
-    [InlineData("max", """{"value":5}""", "6", "5")]
-    [InlineData("min", """{"value":"5"}""", "4", "5")]
+    [InlineData("""min|{"value":5}""", "4", "5")]
+    [InlineData("""max|{"value":5}""", "6", "5")]
+    [InlineData("""min|{"value":"5"}""", "4", "5")]
     public async Task ValidateSubmission_NumberRule_RefusesAViolationAndAcceptsTheBound(
-        string type, string parameters, string violating, string passing)
+        string ruleSpec, string violating, string passing)
     {
-        var package = CreateRulePackage("integer", "count", Rule(type, parameters));
+        var parts = ruleSpec.Split('|');
+        var package = CreateRulePackage("integer", "count", Rule(parts[0], parts[1]));
 
         var refused = await ValidateAnswersAsync(package, new() { ["answer"] = Json(violating) });
         var accepted = await ValidateAnswersAsync(package, new() { ["answer"] = Json(passing) });
@@ -89,7 +91,7 @@ public sealed partial class FormPackageValidatorTests
     [UnitTest]
     public async Task ValidateSubmission_RequiredFieldWithEmptyText_StillMeetsItsRules()
     {
-        var package = WithFields(CreatePackage(), [RuleField("text", "name", required: true, Rule("minLength", """{"value":1}"""))]);
+        var package = WithFields(CreatePackage(), [RequiredRuleField("text", "name", [Rule("minLength", """{"value":1}""")])]);
 
         var result = await ValidateAnswersAsync(package, new() { ["answer"] = Json("\"\"") });
 
@@ -97,36 +99,46 @@ public sealed partial class FormPackageValidatorTests
     }
 
     [UnitTheory]
-    [InlineData("""{"condition":"good"}""", true)]
-    [InlineData("""{"condition":"good","answer":""}""", true)]
-    [InlineData("""{"condition":"good","answer":"x"}""", false)]
-    [InlineData("""{"answer":"x"}""", false)]
-    [InlineData("""{"condition":"critical","answer":"x"}""", false)]
-    public async Task ValidateSubmission_RuleOnAConditionalField_ChecksEveryAnswerThatWouldBeWritten(string answers, bool accepted)
+    [InlineData("""{"condition":"good"}""", "accepted")]
+    [InlineData("""{"condition":"good","answer":""}""", "accepted")]
+    [InlineData("""{"condition":"good","answer":"x"}""", "rejected")]
+    [InlineData("""{"answer":"x"}""", "rejected")]
+    [InlineData("""{"condition":"critical","answer":"x"}""", "rejected")]
+    public async Task ValidateSubmission_RuleOnAConditionalField_ChecksEveryAnswerThatWouldBeWritten(string answers, string outcome)
     {
         var package = WithFields(CreatePackage(),
         [
             CreateTextField("condition", "category"),
-            RuleField("text", "name", required: true, visibility: VisibleWhenCritical(), Rule("regex", AssetPattern))
+            new FormFieldDefinition
+            {
+                FieldId = "answer",
+                Label = "Answer",
+                Type = "text",
+                TargetField = "name",
+                Required = true,
+                SectionId = "main",
+                Visibility = VisibleWhenCritical(),
+                Validation = [Rule("regex", AssetPattern)]
+            }
         ]);
 
         var result = await ValidateAnswersAsync(
             package, JsonSerializer.Deserialize(answers, FormPackageJsonContext.Default.DictionaryStringJsonElement)!);
 
-        result.IsValid.Should().Be(accepted);
+        result.IsValid.Should().Be(outcome == "accepted");
     }
 
     [UnitTheory]
-    [InlineData("min", "2026-01-05", true)]
-    [InlineData("min", "2026-01-01", true)]
-    [InlineData("min", "2020-01-05", false)]
-    [InlineData("min", "01/05/2020", false)]
-    [InlineData("min", "2020-01-05 10:00:00", false)]
-    [InlineData("min", "someday", false)]
-    [InlineData("max", "2026-01-01T15:00:00Z", true)]
-    [InlineData("max", "2026-01-05", false)]
-    [InlineData("max", "2020-01-05 10:00:00", true)]
-    public async Task ValidateSubmission_DateRule_ReadsDatesAsTheWriterDoes(string type, string answer, bool accepted)
+    [InlineData("min", "2026-01-05", "accepted")]
+    [InlineData("min", "2026-01-01", "accepted")]
+    [InlineData("min", "2020-01-05", "rejected")]
+    [InlineData("min", "01/05/2020", "rejected")]
+    [InlineData("min", "2020-01-05 10:00:00", "rejected")]
+    [InlineData("min", "someday", "rejected")]
+    [InlineData("max", "2026-01-01T15:00:00Z", "accepted")]
+    [InlineData("max", "2026-01-05", "rejected")]
+    [InlineData("max", "2020-01-05 10:00:00", "accepted")]
+    public async Task ValidateSubmission_DateRule_ReadsDatesAsTheWriterDoes(string type, string answer, string outcome)
     {
         var resource = CreateResource(MetadataV2SpatialReference.Wgs84);
         var target = resource with
@@ -138,25 +150,25 @@ public sealed partial class FormPackageValidatorTests
         var result = await CreateValidator(targetResource: target).ValidateSubmissionAsync(Publish(package),
             CreateSubmissionRequest(FormSubmissionOperations.Create, values: new() { ["answer"] = JsonSerializer.SerializeToElement(answer) }));
 
-        result.IsValid.Should().Be(accepted);
+        result.IsValid.Should().Be(outcome == "accepted");
     }
 
     [UnitTheory]
-    [InlineData("""{"answer":{"constraintEnforcement":"soft"}}""", true)]
-    [InlineData("""{"answer":{"constraintEnforcement":"hard"}}""", false)]
-    [InlineData("""{"other":{"constraintEnforcement":"soft"}}""", false)]
-    [InlineData("""{"answer":"soft"}""", false)]
-    [InlineData("[]", false)]
-    [InlineData("not json", false)]
-    public async Task ValidateSubmission_SoftEnforcement_WarnsWithoutBlocking(string fieldSettings, bool accepted)
+    [InlineData("""{"answer":{"constraintEnforcement":"soft"}}""", "warning")]
+    [InlineData("""{"answer":{"constraintEnforcement":"hard"}}""", "error")]
+    [InlineData("""{"other":{"constraintEnforcement":"soft"}}""", "error")]
+    [InlineData("""{"answer":"soft"}""", "error")]
+    [InlineData("[]", "error")]
+    [InlineData("not json", "error")]
+    public async Task ValidateSubmission_SoftEnforcement_WarnsWithoutBlocking(string fieldSettings, string severity)
     {
-        var package = WithFields(CreatePackage(), [RuleField("text", "name", required: false, Rule("regex", AssetPattern))],
+        var package = WithFields(CreatePackage(), [OptionalRuleField("text", "name", [Rule("regex", AssetPattern)])],
             new() { ["honua.formBuilder.fieldUi"] = fieldSettings });
 
         var result = await ValidateAnswersAsync(package, new() { ["answer"] = Json("\"x\"") });
 
-        result.IsValid.Should().Be(accepted);
-        result.Issues.Should().ContainSingle().Which.Severity.Should().Be(accepted ? "warning" : "error");
+        result.IsValid.Should().Be(severity == "warning");
+        result.Issues.Should().ContainSingle().Which.Severity.Should().Be(severity);
     }
 
     [UnitTest]
@@ -223,23 +235,31 @@ public sealed partial class FormPackageValidatorTests
         => new() { Type = type, Parameters = Json(parameters) };
 
     private static FormPackageDocument CreateRulePackage(string type, string targetField, params FormValidationRule[] rules)
-        => WithFields(CreatePackage(), [RuleField(type, targetField, required: false, rules)]);
+        => WithFields(CreatePackage(), [OptionalRuleField(type, targetField, rules)]);
 
-    private static FormFieldDefinition RuleField(
-        string type, string targetField, bool required, params FormValidationRule[] rules)
-        => RuleField(type, targetField, required, visibility: null, rules);
-
-    private static FormFieldDefinition RuleField(
-        string type, string targetField, bool required, FormConditionalRule? visibility, params FormValidationRule[] rules)
+    private static FormFieldDefinition OptionalRuleField(
+        string type, string targetField, FormValidationRule[] rules)
         => new()
         {
             FieldId = "answer",
             Label = "Answer",
             Type = type,
             TargetField = targetField,
-            Required = required,
+            Required = false,
             SectionId = "main",
-            Visibility = visibility,
+            Validation = rules
+        };
+
+    private static FormFieldDefinition RequiredRuleField(
+        string type, string targetField, FormValidationRule[] rules)
+        => new()
+        {
+            FieldId = "answer",
+            Label = "Answer",
+            Type = type,
+            TargetField = targetField,
+            Required = true,
+            SectionId = "main",
             Validation = rules
         };
 }

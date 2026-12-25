@@ -218,15 +218,13 @@ public sealed partial class FormPackageValidator
             EvaluateXlsCondition(FormXlsFormExpressions.Compile(field.RelevanceExpression, scope.Allowed), scope, field);
         if (IsXlsLocation(field) || IsAttachmentField(field))
         {
-            var supplied = HasXlsVirtualAnswer(field, scope);
-            scope.Answers?.RecordAttachmentRelevance(field, scope.RepeatRowId, visible);
-            if (values.ContainsKey(id) || (!visible && supplied))
+            if (visible)
             {
-                AddError(issues, "xlsFormUnexpectedAnswer", "Send visible location and media answers in their dedicated submission properties.", id);
+                ValidateVisibleXlsVirtualAnswer(field, scope);
             }
-            else if (scope.RequireVirtualAnswers && visible && field.Required && !supplied)
+            else
             {
-                AddError(issues, "requiredFieldMissing", $"Required field '{id}' is missing.", id);
+                ValidateHiddenXlsVirtualAnswer(field, scope);
             }
             return;
         }
@@ -239,6 +237,32 @@ public sealed partial class FormPackageValidator
 
         ApplyXlsCalculation(field, scope);
         CompleteXlsAnswer(field, scope);
+    }
+
+    private static void ValidateVisibleXlsVirtualAnswer(FormFieldDefinition field, XlsAnswerScope scope)
+    {
+        var id = field.FieldId!;
+        var supplied = HasXlsVirtualAnswer(field, scope);
+        scope.Answers?.MarkAttachmentRelevant(field, scope.RepeatRowId);
+        if (scope.Values.ContainsKey(id))
+        {
+            AddError(scope.Issues, "xlsFormUnexpectedAnswer", "Send visible location and media answers in their dedicated submission properties.", id);
+        }
+        else if (scope.RequireVirtualAnswers && field.Required && !supplied)
+        {
+            AddError(scope.Issues, "requiredFieldMissing", $"Required field '{id}' is missing.", id);
+        }
+    }
+
+    private static void ValidateHiddenXlsVirtualAnswer(FormFieldDefinition field, XlsAnswerScope scope)
+    {
+        var id = field.FieldId!;
+        var supplied = HasXlsVirtualAnswer(field, scope);
+        scope.Answers?.MarkAttachmentHidden(field, scope.RepeatRowId);
+        if (scope.Values.ContainsKey(id) || supplied)
+        {
+            AddError(scope.Issues, "xlsFormUnexpectedAnswer", "Send visible location and media answers in their dedicated submission properties.", id);
+        }
     }
 
     private static void RemoveHiddenXlsAnswer(FormFieldDefinition field, XlsAnswerScope scope)

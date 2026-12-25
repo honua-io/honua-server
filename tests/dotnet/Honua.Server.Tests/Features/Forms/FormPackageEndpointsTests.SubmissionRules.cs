@@ -17,8 +17,8 @@ public sealed partial class FormPackageEndpointsTests
     public async Task SubmitForm_RequiredFieldHiddenByItsVisibilityRule_IsAcceptedAndStillDemandedWhenVisible()
     {
         var published = await PublishPackageAsync(CreateFieldPackage("Conditional details",
-            TextField("condition", "category"),
-            TextField("details", "name", required: true, visibility: new FormConditionalRule
+            OptionalTextField("condition", "category"),
+            RequiredTextField("details", "name", new FormConditionalRule
             {
                 DependsOnFieldId = "condition",
                 Operator = "equals",
@@ -36,14 +36,20 @@ public sealed partial class FormPackageEndpointsTests
     [IntegrationTheory]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/forms/{formId}/submissions")]
-    [InlineData("text", "name", "regex", """{"pattern":"^[A-Z0-9]{2,6}-[A-Z0-9]{2,8}$"}""", "\"x\"", "\"AB12-CD34\"")]
-    [InlineData("text", "name", "minLength", """{"value":3}""", "\"ab\"", "\"abc\"")]
-    [InlineData("text", "name", "maxLength", """{"value":3}""", "\"abcd\"", "\"abc\"")]
-    [InlineData("integer", "population", "min", """{"value":5}""", "4", "5")]
-    [InlineData("integer", "population", "max", """{"value":5}""", "6", "5")]
+    [InlineData("regex", "\"x\"", "\"AB12-CD34\"")]
+    [InlineData("minLength", "\"ab\"", "\"abc\"")]
+    [InlineData("maxLength", "\"abcd\"", "\"abc\"")]
+    [InlineData("min", "4", "5")]
+    [InlineData("max", "6", "5")]
     public async Task SubmitForm_WithBlockingRule_RefusesAViolationAndAcceptsAMatch(
-        string fieldType, string targetField, string ruleType, string parameters, string violating, string passing)
+        string ruleType, string violating, string passing)
     {
+        var (fieldType, targetField, parameters) = ruleType switch
+        {
+            "regex" => ("text", "name", """{"pattern":"^[A-Z0-9]{2,6}-[A-Z0-9]{2,8}$"}"""),
+            "minLength" or "maxLength" => ("text", "name", """{"value":3}"""),
+            _ => ("integer", "population", """{"value":5}""")
+        };
         var published = await PublishPackageAsync(CreateFieldPackage("Blocking rule", new FormFieldDefinition
         {
             FieldId = "answer",
@@ -81,15 +87,26 @@ public sealed partial class FormPackageEndpointsTests
             SubmitPolicy = new FormSubmitPolicy { AllowAttachments = false }
         };
 
-    private static FormFieldDefinition TextField(
-        string fieldId, string targetField, bool required = false, FormConditionalRule? visibility = null)
+    private static FormFieldDefinition OptionalTextField(string fieldId, string targetField)
         => new()
         {
             FieldId = fieldId,
             Label = fieldId,
             Type = "text",
             TargetField = targetField,
-            Required = required,
+            Required = false,
+            SectionId = "main"
+        };
+
+    private static FormFieldDefinition RequiredTextField(
+        string fieldId, string targetField, FormConditionalRule? visibility = null)
+        => new()
+        {
+            FieldId = fieldId,
+            Label = fieldId,
+            Type = "text",
+            TargetField = targetField,
+            Required = true,
             SectionId = "main",
             Visibility = visibility
         };
