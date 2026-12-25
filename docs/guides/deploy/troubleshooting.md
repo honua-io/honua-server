@@ -121,7 +121,8 @@ variable changes require restart; file and secret contents are re-read every min
 | "Connection refused" with `Host=localhost` in Docker | Container resolves localhost to itself | Use the compose service name, e.g. `Host=postgres` |
 | Auth failures in Postgres logs | Wrong user/password/database | Verify each part of `ConnectionStrings__DefaultConnection` |
 | Function `st_intersects` does not exist | PostGIS extension missing | `CREATE EXTENSION IF NOT EXISTS postgis;` |
-| Timeouts, "connection pool exhausted" logs | Pool saturation | Raise `Limits__Connections__MaxConnectionPoolSize`/`MaxConcurrentQueries` in steps, or add replicas with smaller pools; see [Scale and tune performance](scaling-and-performance.md) |
+| Log line "The database accepted the connection but did not answer in time" | One slow query, a lock another session holds, or a database that hangs | Find the request by the line's correlation ID. If other requests succeed, check that layer's indexes and locks; if all fail, check the database |
+| Log line "No database connection became free in this server's pool", or "connection pool exhausted" | Pool saturation | Raise `Limits__Connections__MaxConnectionPoolSize`/`MaxConcurrentQueries` in steps, or add replicas with smaller pools; see [Scale and tune performance](scaling-and-performance.md) |
 | "too many clients already" from Postgres | `pool_size × replicas` exceeds `max_connections` | Lower per-replica pool size or raise database `max_connections` |
 
 Connectivity check: `psql -h db.example.com -U honua -d honua -c "SELECT 1;"` and pool state via `GET /monitoring/metrics/connection-pool` (admin).

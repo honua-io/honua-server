@@ -422,11 +422,12 @@ public class GlobalExceptionMiddlewareTests : IDisposable
     }
 
     [UnitTheory]
-    [InlineData("/throw-npgsql-refused")]
-    [InlineData("/throw-npgsql-pool-exhausted")]
-    [InlineData("/throw-postgres-53300")]
-    [InlineData("/throw-postgres-57p01")]
-    public async Task GlobalExceptionMiddleware_DatabaseConnectivityFailure_ReturnsRetryable503AndLogsWarning(string path)
+    [InlineData("/throw-npgsql-refused", 5021)]
+    [InlineData("/throw-npgsql-pool-exhausted", 5032)]
+    [InlineData("/throw-npgsql-no-answer", 5033)]
+    [InlineData("/throw-postgres-53300", 5021)]
+    [InlineData("/throw-postgres-57p01", 5021)]
+    public async Task GlobalExceptionMiddleware_DatabaseConnectivityFailure_ReturnsRetryable503AndLogsWarning(string path, int eventId)
     {
         _logger.LogEntries.Clear();
 
@@ -449,7 +450,7 @@ public class GlobalExceptionMiddlewareTests : IDisposable
         problemDetails.GetProperty("code").GetString().Should().Be("service_unavailable");
         problemDetails.GetProperty("retryAfterSeconds").GetInt32().Should().Be(5);
 
-        _logger.LogEntries.Should().ContainSingle(entry => entry.EventId.Id == 5021 && entry.LogLevel == LogLevel.Warning);
+        _logger.LogEntries.Should().ContainSingle(entry => entry.EventId.Id == eventId && entry.LogLevel == LogLevel.Warning);
         _logger.LogEntries.Should().NotContain(entry => entry.EventId.Id == 5005);
     }
 
@@ -585,6 +586,7 @@ public class GlobalExceptionMiddlewareTests : IDisposable
         _ when path.Contains("throw-progress-unavailable") => new DistributedProgressStateUnavailableException("Shared progress store unreachable"),
         _ when path.Contains("throw-npgsql-refused") => new NpgsqlException("Failed to connect to 127.0.0.1:5432", new SocketException((int)SocketError.ConnectionRefused)),
         _ when path.Contains("throw-npgsql-pool-exhausted") => new NpgsqlException("The connection pool has been exhausted.", new TimeoutException("Pool timeout")),
+        _ when path.Contains("throw-npgsql-no-answer") => new NpgsqlException("Exception while reading from stream", new TimeoutException("Timeout during reading attempt")),
         _ when path.Contains("throw-postgres-53300") => BuildPostgresException("53300", "Host=db.internal;Password=secret; too_many_connections"),
         _ when path.Contains("throw-postgres-57p01") => BuildPostgresException("57P01", "terminating connection due to administrator command"),
         _ when path.Contains("throw-postgres-42601") => BuildPostgresException("42601", "syntax error at or near SELECT"),
