@@ -198,7 +198,7 @@ Read-only catalog discovery over published services and layers (record ids `laye
 | GET | `/ogc/records/collections`, `.../collections/{collectionId}` | Single `honua-catalog` collection. |
 | GET | `/ogc/records/collections/{collectionId}/items`, `.../items/{recordId}` | GeoJSON records. |
 
-`/items` parameters: `limit` (cap 1000), `offset`, `ids`, `type` (`service`/`dataset`), `externalIds`, `q`, `bbox`, `datetime`. Record create/update/delete, harvesting, facets, and CQL filtering are not implemented.
+`/items` parameters: `limit` (cap 1000), `offset`, `ids`, `type` (`service`/`dataset`), `externalIds`, `q`, `bbox`, `datetime`, and `custom.{name}` for each custom field the environment declares. `custom.{name}` takes a comma-separated list of values; put a value that contains a comma in double quotes, as in `custom.theme="Roads, paved",Rivers`. Record create/update/delete, harvesting, and CQL filtering are not implemented.
 
 A single record (`.../items/{recordId}`) is also served in standard metadata encodings, written from the record's resolved descriptive metadata. Ask for one with `f=` or the matching `Accept` type. The GeoJSON record links each encoding as `alternate`.
 
