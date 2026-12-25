@@ -194,8 +194,9 @@ Contract details:
   reserved for the whole window until the response is recorded. If the outcome is not known,
   for example because the server stopped in between, a retry keeps receiving `409`; query the
   layer to see whether the edit was applied before you send it with a new key. An edit that
-  failed before its commit frees the key. If the key cannot be reserved, the edit is refused
-  with `503` and nothing is written.
+  failed before its commit frees the key of that layer; a service-level request can keep its
+  own key reserved for a short time, and a retry receives `409` until then. If the key cannot
+  be reserved, the edit is refused with `503` and nothing is written.
 - A service-level `applyEdits` with `rollbackOnFailure=false` commits each layer separately.
   A retry returns the recorded response, including the layers that failed. If the server
   stopped before it recorded that response, a retry returns the result of each layer that
