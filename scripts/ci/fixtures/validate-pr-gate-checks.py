@@ -3,6 +3,7 @@
 import copy
 import importlib.util
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -361,7 +362,7 @@ class VendorTermsTests(RepositoryTestCase):
         self.write('source.cs', 'an avoidable word')
         self.commit()
         runner = self.stage()
-        self.assertEqual((runner.failures, runner.ran), ([gate.VENDOR_TERMS], []))
+        self.assertEqual((runner.failures, runner.ran, self.runs), ([gate.VENDOR_TERMS], [], 1))
 
     def test_clean_commit_passes_and_is_not_checked_again(self):
         self.write('artifacts/.gitignore', '*')
@@ -386,13 +387,32 @@ class VendorTermsTests(RepositoryTestCase):
         self.assertEqual(runner.ran, list(gate.UNCONDITIONAL))
         self.assertFalse(any('passed' in line for line in self.output), self.output)
 
-    def test_lint_waits_for_the_lock_and_then_runs(self):
+    def test_different_tool_and_rule_revisions_are_named_as_not_run(self):
+        workflow = (self.root / gate.VENDOR_TERMS_WORKFLOW).read_text()
+        self.write(gate.VENDOR_TERMS_WORKFLOW, re.sub('tools_ref: .*', 'tools_ref: ' + 40 * '0', workflow))
+        runner = self.stage()
+        self.assertEqual((runner.not_run, runner.failures, self.runs), ([gate.VENDOR_TERMS], [], 0))
+
+    def hold_lock(self):
         holder = subprocess.Popen(
             [sys.executable, '-c', 'import fcntl, sys; lock = open(sys.argv[1], "w"); fcntl.flock(lock, 2); '
              'print("held", flush=True); sys.stdin.read()', str(self.lock)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.addCleanup(holder.stdout.close)
         self.assertEqual(holder.stdout.readline(), 'held\n')
+        return holder
+
+    def test_lint_runs_once_without_the_lock_after_the_longest_wait(self):
+        holder = self.hold_lock()
+        self.addCleanup(holder.communicate)
+        with patch.object(gate, 'LINT_LOCK_SECONDS', 0.2):
+            self.assertEqual((self.stage().failures, self.runs), ([], 1))
+            self.assertIn('Vendor terms: running without the lock after 0.2 s', self.output)
+            self.write('source.cs', 'an avoidable word')
+            self.assertEqual((self.stage().failures, self.runs), ([gate.VENDOR_TERMS], 2))
+
+    def test_lint_waits_for_the_lock_and_then_runs(self):
+        holder = self.hold_lock()
         run = threading.Thread(target=self.stage)
         run.start()
         waiting = f'{gate.VENDOR_TERMS}: waiting for another check on this machine'

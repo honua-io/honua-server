@@ -36,6 +36,7 @@ MATRIX_SOURCE = 'matrix'
 VENDOR_TERMS = 'Vendor terms'
 VENDOR_TERMS_WORKFLOW = '.github/workflows/vendor-terms.yml'
 LINT_LOCK = Path('/tmp/honua-laptop-lint.lock')
+LINT_LOCK_SECONDS = 180
 FETCH_SECONDS = 120
 LOCAL_ACTION = './.github/actions/'
 EXPRESSION = re.compile(r'\$\{\{\s*(.*?)\s*\}\}')
@@ -345,7 +346,7 @@ class StepRunner:
 
 @contextmanager
 def one_at_a_time(path):
-    """Allows one check at a time on a shared machine; `flock` commands on the same file wait for it too."""
+    """Allows one check at a time on a shared machine, up to a limit; `flock` on the same file waits for it too."""
     try:
         if fcntl is None:
             raise OSError('file locks are not supported here')
@@ -355,11 +356,20 @@ def one_at_a_time(path):
         yield
         return
     with lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print(f'{VENDOR_TERMS}: waiting for another check on this machine', flush=True)
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        started = time.monotonic()
+        waiting = False
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not waiting:
+                    print(f'{VENDOR_TERMS}: waiting for another check on this machine', flush=True)
+                waiting = True
+            if time.monotonic() - started >= LINT_LOCK_SECONDS:
+                print(f'{VENDOR_TERMS}: running without the lock after {LINT_LOCK_SECONDS} s', flush=True)
+                break
+            time.sleep(min(1, LINT_LOCK_SECONDS))
         yield
 
 
@@ -370,7 +380,9 @@ class VendorTerms:
         self.runner = runner
         self.root = runner.definition.root
         self.tools = runner.workspace / 'release-tools'
-        uses = read_yaml(self.root / VENDOR_TERMS_WORKFLOW)['jobs']['vendor-terms']['uses']
+        job = read_yaml(self.root / VENDOR_TERMS_WORKFLOW)['jobs']['vendor-terms']
+        uses = job['uses']
+        self.rules = job['with']['tools_ref']
         self.source = re.fullmatch(r'([\w.-]+/[\w.-]+)/(\.github/workflows/[\w.-]+)@([0-9a-f]{40})', uses)
         if not self.source:
             raise ValueError(f'{VENDOR_TERMS_WORKFLOW} does not pin a commit: {uses}')
@@ -407,6 +419,9 @@ class VendorTerms:
 
     def run(self):
         """False when the lint found a new term; a lint that cannot run is named and left to GitHub."""
+        if self.rules != self.source[3]:
+            self.runner.leave_out(VENDOR_TERMS, 'uses and tools_ref name different commits')
+            return True
         subject = self.subject()
         if not self.passed_before(subject):
             try:
