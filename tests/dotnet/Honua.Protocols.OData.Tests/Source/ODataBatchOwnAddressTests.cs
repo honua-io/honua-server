@@ -4,6 +4,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -81,21 +82,40 @@ public sealed class ODataBatchOwnAddressTests(ODataProHost host, ITestOutputHelp
     [IntegrationTest]
     [Operation(Operations.ODataBatch)]
     [Endpoint("POST /odata/$batch")]
+    public async Task JsonBatch_PartWithoutAUrlInAGroup_IsRefusedAndTheOthersRun()
+    {
+        const string batch = """
+            {"requests":[{"id":"1","atomicityGroup":"group","method":"POST","url":null,"body":{"LayerId":0}},{"id":"2","method":"GET","url":"/odata/Features(0,1)"}]}
+            """;
+        using var content = new StringContent(batch, Encoding.UTF8, "application/json");
+
+        using var response = await _client.PostAsync("/odata/$batch", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var reply = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        reply.RootElement.GetProperty("responses").EnumerateArray().Select(static part => part.GetProperty("status").GetInt32())
+            .Should().Equal(400, 200);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ODataBatch)]
+    [Endpoint("POST /odata/$batch")]
     public async Task ExecuteBatch_WithTheDotNetClientDefaults_ReturnsTheLayers()
     {
         using var recorder = new RecordingHandler(_client);
         using var recorded = new HttpClient(recorder) { BaseAddress = _client.BaseAddress };
         var context = ODataTestClient.CreateContext(recorded);
 
-        var act = async () =>
+        List<ODataLayer> layers = [];
+        var outcome = await Record.ExceptionAsync(async () =>
         {
             var batch = await context.ExecuteBatchAsync(context.CreateQuery<ODataLayer>("Layers"));
-            return batch.Cast<QueryOperationResponse<ODataLayer>>().Single().ToList();
-        };
-        var outcome = await Record.ExceptionAsync(act);
+            layers = [.. batch.Cast<QueryOperationResponse<ODataLayer>>().Single()];
+        });
         output.WriteLine("Read batch request lines: " + string.Join(" | ", recorder.RequestLines));
 
         outcome.Should().BeNull("the client sent " + string.Join(" | ", recorder.RequestLines));
+        layers.Should().NotBeEmpty();
     }
 
     [IntegrationTheory]
