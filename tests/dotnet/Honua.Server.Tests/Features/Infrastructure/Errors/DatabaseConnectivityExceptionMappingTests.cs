@@ -164,6 +164,17 @@ public sealed class DatabaseConnectivityExceptionMappingTests
         permanent.Data.Retryable.Should().BeNull();
     }
 
+    [UnitTheory]
+    [InlineData("The connection pool has been exhausted, either raise 'Max Pool Size'", "The operation has timed out.", "connection pool exhausted")]
+    [InlineData("Exception while reading from stream", "Timeout during reading attempt", "no answer in time")]
+    [InlineData("Failed to connect to 10.0.0.5:5432", "Timeout during connection attempt", "timeout")]
+    public void DescribeFailureClass_DriverTimeouts_AreToldApart(string message, string cause, string expected)
+    {
+        var failure = new InvalidOperationException("wrapped", new NpgsqlException(message, new TimeoutException(cause)));
+
+        StartupDatabaseResilience.DescribeFailureClass(failure).Should().Be(expected);
+    }
+
     private static PostgresException BuildPostgresException(string sqlState, string message)
         => new(messageText: message, severity: "ERROR", invariantSeverity: "ERROR", sqlState: sqlState);
 }

@@ -149,15 +149,29 @@ internal sealed class GlobalExceptionMiddleware(
     {
         if (ExceptionMapper.IsTransientDatabaseFailure(ex))
         {
-            GlobalExceptionLog.DatabaseUnavailable(
-                _logger,
-                context.Request.Path.Value ?? string.Empty,
-                context.TraceIdentifier,
-                StartupDatabaseResilience.DescribeFailureClass(ex));
+            LogDatabaseFailure(context, ex);
             return;
         }
 
         InfrastructureLog.UnhandledException(_logger, context.Request.Path, context.TraceIdentifier, ex.Message, ex);
+    }
+
+    private void LogDatabaseFailure(HttpContext context, Exception ex)
+    {
+        var requestPath = context.Request.Path.Value ?? string.Empty;
+        if (StartupDatabaseResilience.IsConnectionPoolExhausted(ex))
+        {
+            GlobalExceptionLog.ConnectionPoolExhausted(_logger, requestPath, context.TraceIdentifier, ex);
+        }
+        else if (StartupDatabaseResilience.IsDatabaseAnswerTimeout(ex))
+        {
+            GlobalExceptionLog.DatabaseAnswerTimedOut(_logger, requestPath, context.TraceIdentifier, ex);
+        }
+        else
+        {
+            GlobalExceptionLog.DatabaseUnavailable(
+                _logger, requestPath, context.TraceIdentifier, StartupDatabaseResilience.DescribeFailureClass(ex), ex);
+        }
     }
 
     private static ErrorResponseFormatterOptions CreateServiceUnavailableOptions(
@@ -208,7 +222,28 @@ internal static partial class GlobalExceptionLog
         ILogger logger,
         string requestPath,
         string correlationId,
-        string failureClass);
+        string failureClass,
+        Exception exception);
+
+    [LoggerMessage(
+        EventId = 5032,
+        Level = LogLevel.Warning,
+        Message = "No database connection became free in this server's pool for {RequestPath} [CorrelationId: {CorrelationId}]")]
+    public static partial void ConnectionPoolExhausted(
+        ILogger logger,
+        string requestPath,
+        string correlationId,
+        Exception exception);
+
+    [LoggerMessage(
+        EventId = 5033,
+        Level = LogLevel.Warning,
+        Message = "The database accepted the connection but did not answer in time for {RequestPath} [CorrelationId: {CorrelationId}]")]
+    public static partial void DatabaseAnswerTimedOut(
+        ILogger logger,
+        string requestPath,
+        string correlationId,
+        Exception exception);
 }
 
 internal static class GlobalExceptionMiddlewareExtensions
