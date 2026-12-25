@@ -7,6 +7,7 @@ using Honua.Infrastructure.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
+using NetTopologySuite.Geometries.Utilities;
 using NetTopologySuite.IO;
 using NetTopologySuite.Operation.Buffer;
 
@@ -38,6 +39,12 @@ internal sealed class GeometryServiceOverlayBudget
     internal const long MaxVerticesPerRequest = 100_000;
     internal const long MaxAddedVertices = 100_000;
     internal const long MaxAddedVerticesPerRequest = 400_000;
+
+    // An overlay compares the areas with each other, and looks for the area around each hole of its
+    // result among all areas, one by one. Finding the area of a hole takes as long as this many
+    // comparisons of two areas.
+    internal const long MaxAreaComparisons = 450_000_000;
+    private const int ComparisonsPerHole = 15;
 
     private static readonly long _defaultPerOperation = new GeometryLimits().MaxOverlayCandidatePairs;
 
@@ -91,7 +98,9 @@ internal sealed class GeometryServiceOverlayBudget
         _cancellationToken.ThrowIfCancellationRequested();
         TakeVertices(inputs.Sum(static input => (long)input.NumPoints));
         TakePairs(OverlayCandidatePairs.Count(inputs, PerOperation));
-        TakeAddedVertices(OverlayCandidatePairs.CountAddedVertices(inputs, MaxAddedVertices));
+        var added = OverlayCandidatePairs.CountAddedVertices(inputs, MaxAddedVertices);
+        TakeAddedVertices(added);
+        EnsureAreaComparisons(inputs, added);
     }
 
     public void CheckBuffer(byte[] inputWkb, double distance)
@@ -171,6 +180,19 @@ internal sealed class GeometryServiceOverlayBudget
         {
             throw new GeometryServiceLimitException(
                 $"The geometries of this request cross each other at more than {MaxAddedVerticesPerRequest} vertices in total. Send simpler or fewer geometries.");
+        }
+    }
+
+    private static void EnsureAreaComparisons(Geometry[] inputs, long addedVertices)
+    {
+        // A crossing adds a vertex to both of its segments and can close at most one hole.
+        const int verticesPerCrossing = 2;
+        var areas = inputs.SelectMany(PolygonExtracter.GetPolygons).Cast<Polygon>().ToArray();
+        var holes = areas.Sum(static area => (long)area.NumInteriorRings) + (addedVertices / verticesPerCrossing);
+        if (areas.Length * (areas.Length + (holes * ComparisonsPerHole)) > MaxAreaComparisons)
+        {
+            throw new GeometryServiceLimitException(
+                $"Joining the geometries takes more than {MaxAreaComparisons} comparisons of their areas and holes. Send fewer areas per class.");
         }
     }
 }

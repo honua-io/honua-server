@@ -123,6 +123,28 @@ public sealed class ImageServerTrainingAreaLimitTests
 
     [UnitTest]
     [Operation(Operations.Query)]
+    public async Task ComputeAsync_AreasThatLeaveManyHolesBesideManyAreas_AnswersBadRequestNamingTheLimit()
+    {
+        var beside = SeparateAreas(19_500).Select(static area => new Envelope(area.MinX + 1_000, area.MaxX + 1_000, area.MinY, area.MaxY));
+
+        (await RefusalAsync([Class([.. Strips(CrossingStripsWithinTheLimit), .. beside])]))
+            .Should().Contain("more than 450000000 comparisons of their areas and holes");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public void CheckInProcess_AsManySeparateAreasAsTheVerticesAllow_IsAccepted()
+    {
+        const int verticesOfOneArea = 5;
+        var areas = SeparateAreas((int)GeometryServiceOverlayBudget.MaxVerticesPerRequest / verticesOfOneArea);
+        var check = () => new GeometryServiceOverlayBudget(2_000_000)
+            .CheckInProcess([.. areas.Select(static area => new GeometryFactory().ToGeometry(area))]);
+
+        check.Should().NotThrow();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
     public async Task ComputeAsync_TooManyClasses_AreRefusedBeforeTheirAreasAreRead()
         => (await RefusalAsync([.. Enumerable.Repeat("""{"geometry":{}}""", new ImageServerClassStatisticsOptions().MaxClasses + 1)]))
             .Should().Contain("exceeding the limit of 64");
