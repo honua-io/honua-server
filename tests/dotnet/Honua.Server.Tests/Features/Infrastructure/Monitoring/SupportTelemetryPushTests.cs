@@ -228,6 +228,9 @@ public sealed partial class SupportTelemetryPushTests
         ServerArtifactMetadata.ResolveArtifactDigest(envOnly).Should().Be("sha256:env-digest");
     }
 
+    private static readonly string ArtifactDigest = "sha256:" + new string('1', 64);
+    private static readonly string PlatformLockDigest = "sha256:" + new string('a', 64);
+
     private static ServiceProvider BuildFullTelemetryProvider(
         RecordingHandler handler,
         string endpointUrl = "https://support.honua.io",
@@ -240,8 +243,8 @@ public sealed partial class SupportTelemetryPushTests
                 ["SupportTelemetry:EndpointUrl"] = endpointUrl,
                 ["SupportTelemetry:ApiKey"] = "key-tenant-alpha",
                 ["SupportTelemetry:InstanceUrl"] = "https://gis.alpha.example.com",
-                ["HONUA_ARTIFACT_DIGEST"] = "sha256:1111222233334444",
-                ["HONUA_PLATFORM_LOCK_DIGEST"] = "sha256:aaaabbbbccccdddd",
+                ["HONUA_ARTIFACT_DIGEST"] = ArtifactDigest,
+                ["HONUA_PLATFORM_LOCK_DIGEST"] = PlatformLockDigest,
             })
             .Build();
 
@@ -314,8 +317,8 @@ public sealed partial class SupportTelemetryPushTests
         var health = root.GetProperty("health");
         health.GetProperty("readiness").GetString().Should().Be("healthy");
         health.GetProperty("liveness").GetString().Should().Be("healthy");
-        health.GetProperty("artifactDigest").GetString().Should().Be("sha256:1111222233334444");
-        health.GetProperty("platformLockDigest").GetString().Should().Be("sha256:aaaabbbbccccdddd");
+        health.GetProperty("artifactDigest").GetString().Should().Be(ArtifactDigest);
+        health.GetProperty("platformLockDigest").GetString().Should().Be(PlatformLockDigest);
 
         var metrics = root.GetProperty("metrics");
         metrics.GetProperty("httpP95DurationMs").GetDouble().Should().Be(420.5);
