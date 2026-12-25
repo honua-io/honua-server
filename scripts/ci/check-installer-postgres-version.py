@@ -77,20 +77,10 @@ def parse_prepare_digest(prepare_path: Path, image: str) -> str:
     return match.group(1)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--fixture",
-        type=Path,
-        default=FIXTURE,
-        help="Path to PostgresFixture.cs",
-    )
-    parser.add_argument(
-        "--ci-workflow",
-        type=Path,
-        default=CI_WORKFLOW,
-        help="Path to .github/workflows/ci.yml",
-    )
+    parser.add_argument("--fixture", type=Path, default=FIXTURE, help="Path to PostgresFixture.cs")
+    parser.add_argument("--ci-workflow", type=Path, default=CI_WORKFLOW, help="Path to .github/workflows/ci.yml")
     parser.add_argument(
         "--prepare-script",
         type=Path,
@@ -105,45 +95,39 @@ def main(argv: list[str] | None = None) -> int:
         else None,
         help="Path to CloudFormation installer deploy.yaml (or set HONUA_INSTALLER_TEMPLATE)",
     )
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
 
+
+def _check_versions(args: argparse.Namespace) -> tuple[list[str], str]:
     errors: list[str] = []
     image, major, digest = parse_default_image(args.fixture)
     baseline_image, baseline_major = parse_ci_baseline(args.ci_workflow)
-
     if image != baseline_image:
-        errors.append(
-            f"PostgresFixture.DefaultImage ({image}) != CI POSTGRES_BASELINE ({baseline_image})"
-        )
+        errors.append(f"PostgresFixture.DefaultImage ({image}) != CI POSTGRES_BASELINE ({baseline_image})")
     if major != baseline_major:
-        errors.append(
-            f"PostgresFixture major ({major}) != CI POSTGRES_BASELINE major ({baseline_major})"
-        )
-
+        errors.append(f"PostgresFixture major ({major}) != CI POSTGRES_BASELINE major ({baseline_major})")
     prepare_digest = parse_prepare_digest(args.prepare_script, image)
     if digest != prepare_digest:
-        errors.append(
-            f"PostgresFixture.DefaultImageDigest ({digest}) != prepare-testcontainer-images.sh ({prepare_digest})"
-        )
-
+        errors.append(f"PostgresFixture.DefaultImageDigest ({digest}) != prepare-testcontainer-images.sh ({prepare_digest})")
+    summary = f"PASS: default test image {image} (major {major}) matches CI baseline and digest"
     if args.installer_template is not None:
         installer_version, installer_major = parse_installer_major(args.installer_template)
         if major != installer_major:
             errors.append(
                 f"PostgresFixture.DefaultImage ({image}, major {major}) != "
-                f"installer EngineVersion ({installer_version}, major {installer_major}) "
-                f"in {args.installer_template}"
+                f"installer EngineVersion ({installer_version}, major {installer_major}) in {args.installer_template}"
             )
+        summary += f" and installer EngineVersion {installer_version}"
+    return errors, summary
 
+
+def main(argv: list[str] | None = None) -> int:
+    errors, summary = _check_versions(_parse_args(argv))
     if errors:
         for error in errors:
             print(f"ERROR: {error}", file=sys.stderr)
         return 1
-
-    msg = f"PASS: default test image {image} (major {major}) matches CI baseline and digest"
-    if args.installer_template is not None:
-        msg += f" and installer EngineVersion {installer_version}"
-    print(msg)
+    print(summary)
     return 0
 
 
