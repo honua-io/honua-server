@@ -581,8 +581,8 @@ public sealed class ControlPlaneOptionsValidatorTests
 
         var result = new ControlPlaneOptionsValidator().Validate(null, options);
 
-        result.Failed.Should().BeTrue();
-        result.Failures.Should().Contain(message =>
+        Assert.True(result.Failed);
+        Assert.Contains(result.Failures!, message =>
             message.Contains("ControlPlane:ExecutionWorkloads:0:ContractVersion", StringComparison.Ordinal)
             && message.Contains("geoprocessing-local", StringComparison.Ordinal));
     }
@@ -597,7 +597,7 @@ public sealed class ControlPlaneOptionsValidatorTests
 
         var result = new ControlPlaneOptionsValidator().Validate(null, options);
 
-        result.Succeeded.Should().BeTrue();
+        Assert.True(result.Succeeded);
     }
 
     private static ControlPlaneOptions BindWorkloads(Dictionary<string, string?> environmentOverrides)
