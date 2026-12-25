@@ -177,7 +177,14 @@ internal static class OgcCommonUtilities
                 return true;
             }
 
-            error = TypedResults.BadRequest($"Unsupported format '{formatParameter}'");
+            var supportedFormats = formatParameterMap
+                .Where(pair => supportedMediaTypes.Any(mediaType =>
+                    string.Equals(mediaType, pair.Value, StringComparison.OrdinalIgnoreCase)))
+                .Select(static pair => pair.Key)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Order(StringComparer.OrdinalIgnoreCase);
+            error = TypedResults.BadRequest(
+                $"Unsupported format '{formatParameter}'. Supported formats: {string.Join(", ", supportedFormats)}.");
             return false;
         }
 
