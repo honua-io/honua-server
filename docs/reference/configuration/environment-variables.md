@@ -393,10 +393,11 @@ A refused request gets `429` with `Retry-After` and an error body that names the
 
 ### Fixed request limits
 
-Two request limits are fixed. A request over either one returns a 400 error that names the limit.
+These request limits are fixed. Unless a limit says otherwise, a request over it returns a 400 error that names the limit.
 
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
+- **ImageServer `measure`:** a geodesic area is measured in at most 500,000 steps of up to 10 km, with at least one for each edge. The number of rings times the vertices of the first ring may be at most 100,000,000.
 
 ## Admission and pooling
 
