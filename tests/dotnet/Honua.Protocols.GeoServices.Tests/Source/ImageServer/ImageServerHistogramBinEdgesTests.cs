@@ -35,6 +35,7 @@ public sealed class ImageServerHistogramBinEdgesTests
     [Endpoint("GET /rest/services/{id}/ImageServer/histograms")]
     [Endpoint("GET /rest/services/{id}/ImageServer/{rasterId}/info/histograms")]
     [Endpoint("POST /rest/services/{id}/ImageServer/computeStatisticsHistograms")]
+    [Endpoint("GET /rest/services/{id}/ImageServer/computeHistograms")]
     public async Task ConstantHistograms_SoapAndRest_PreserveSqlCentersCountsAndNoData(bool mosaic, int noDataPixels)
     {
         var fixture = new WebAppFixture();
@@ -66,6 +67,12 @@ public sealed class ImageServerHistogramBinEdgesTests
                     new KeyValuePair<string, string>("geometry", footprint)
                 ]))
                 using (var response = await fixture.Client.PostAsync(root + "/computeStatisticsHistograms", form))
+                {
+                    AssertRestHistograms(await ReadJsonAsync(response), oracle);
+                }
+
+                using (var response = await fixture.Client.GetAsync(
+                    $"{root}/computeHistograms?f=json&geometryType=esriGeometryEnvelope&geometry={Uri.EscapeDataString(footprint)}"))
                 {
                     AssertRestHistograms(await ReadJsonAsync(response), oracle);
                 }

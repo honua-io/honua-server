@@ -103,7 +103,7 @@ public sealed class OgcClassicConformance8725Tests
     }
 
     [UnitTest]
-    public void Wcs_TryParseSubsetEnvelope_AllowsEqualBoundTrimsAndRejects1DSlices()
+    public void Wcs_TryParseSubsetEnvelope_AllowsEqualBoundTrimsAndSlices()
     {
         var raster = CreateTestRaster();
         var crs = new CrsDefinition("CRS:84", 4326, AxisOrder.EastNorth, true);
@@ -116,8 +116,13 @@ public sealed class OgcClassicConformance8725Tests
         envelope.MaxY.Should().BeApproximately(37.8, 1e-9);
 
         var slice = new StringValues(["Long(-122.4)"]);
-        Wcs20Handler.TryParseSubsetEnvelope(slice, raster, crs, out _, out var sliceError).Should().BeFalse();
-        sliceError.ExceptionCode.Should().Be(Wcs20Utilities.ExceptionCodes.InvalidSubsetting);
+        Wcs20Handler.TryParseSubsetEnvelope(slice, raster, crs, out var sliced, out _).Should().BeTrue();
+        (sliced.MinX, sliced.MaxX).Should().Be((-122.4, -122.4));
+
+        var webMercator = new CrsDefinition("EPSG:3857", 3857, AxisOrder.EastNorth, false);
+        Wcs20Handler.TryParseSubsetEnvelope(new StringValues(["x(-13600000)", "y(4500000,4600000)"]), raster, webMercator, out _, out var error)
+            .Should().BeFalse();
+        error.ExceptionCode.Should().Be(Wcs20Utilities.ExceptionCodes.InvalidSubsetting);
     }
 
     [UnitTest]

@@ -34,7 +34,8 @@ internal sealed partial class GeoservicesImportService
             tasks.Add(BuildGeoServicesSpatialReferenceAsync("resource", spatialReference, cancellationToken));
         }
 
-        if (resourceElement.TryGetProperty("sourceSpatialReference", out var sourceSpatialReference))
+        if (resourceElement.TryGetProperty("sourceSpatialReference", out var sourceSpatialReference) &&
+            sourceSpatialReference.ValueKind == JsonValueKind.Object)
         {
             tasks.Add(BuildGeoServicesSpatialReferenceAsync("source", sourceSpatialReference, cancellationToken));
         }
@@ -257,6 +258,7 @@ internal sealed partial class GeoservicesImportService
         dependencies = [];
 
         if (!resourceElement.TryGetProperty("drawingInfo", out var drawingInfo) ||
+            drawingInfo.ValueKind != JsonValueKind.Object ||
             !drawingInfo.TryGetProperty("renderer", out var renderer) ||
             renderer.ValueKind != JsonValueKind.Object)
         {

@@ -161,6 +161,14 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
+    public async Task AllowAnonymousReadsAsync(string serviceName)
+    {
+        using var admin = Fixture.CreateAdminClient();
+        using var policy = new StringContent("""{"allowAnonymous":true}""", Encoding.UTF8, "application/json");
+        using var response = await admin.PutAsync($"/api/v1/admin/services/{serviceName}/access-policy", policy);
+        response.EnsureSuccessStatusCode();
+    }
+
     public async Task<string> ReadLayerAnonymouslyAsync(PublishedLayer layer)
     {
         using var anonymous = Fixture.CreateClient();

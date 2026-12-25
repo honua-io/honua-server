@@ -134,6 +134,33 @@ public sealed class PostgresMigrationRunCatalogTests(PostgresFixture fixture)
         again.StatusNote.Should().Be("operator request");
     }
 
+    [IntegrationTheory]
+    [InlineData(MigrationRunStatus.Failed)]
+    [InlineData(MigrationRunStatus.Cancelled)]
+    public async Task RecordStartedAsync_AfterAnUnsuccessfulRun_ReopensItSoTheRetryCanComplete(MigrationRunStatus ended)
+    {
+        await ClearMigrationRunsAsync();
+        var catalog = CreateCatalog();
+        var runId = $"run-retry-{Guid.NewGuid():N}";
+        await catalog.RecordStartedAsync(NewRecord(runId, MigrationRunStatus.Running));
+        await CompleteAsync(catalog, runId, ended);
+
+        var reopened = await catalog.RecordStartedAsync(NewRecord(runId, MigrationRunStatus.Running));
+        var completed = await CompleteAsync(catalog, runId, MigrationRunStatus.Succeeded);
+        var startedAgain = await catalog.RecordStartedAsync(NewRecord(runId, MigrationRunStatus.Running));
+
+        reopened.Status.Should().Be(MigrationRunStatus.Running);
+        reopened.CompletedAt.Should().BeNull();
+        completed!.Status.Should().Be(MigrationRunStatus.Succeeded);
+        startedAgain.Status.Should().Be(MigrationRunStatus.Succeeded, "a run that succeeded is not reopened");
+    }
+
+    private static Task<MigrationRunRecord?> CompleteAsync(
+        PostgresMigrationRunCatalog catalog, string runId, MigrationRunStatus status)
+        => catalog.RecordCompletedAsync(
+            runId, status, DateTimeOffset.UtcNow,
+            evidencePackRef: null, evidencePackFingerprint: null, evidencePackBody: null, statusNote: null);
+
     [IntegrationTest]
     public async Task ListAsync_PagesMostRecentFirst_AndFiltersByStatusAndSourceKind()
     {

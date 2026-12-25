@@ -154,6 +154,8 @@ internal abstract class BaseGeocodeProvider : IGeocodeProvider
                Capabilities.SupportedSpatialReferences.Contains(wkid);
     }
 
+    protected const string UnclassifiedAddressType = "Locality";
+
     protected virtual int ValidateMaxResults(int maxResults)
     {
         return Math.Clamp(maxResults, 1, Capabilities.MaxResultsPerRequest);

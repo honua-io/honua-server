@@ -131,6 +131,22 @@ Axis-order quirk: WMS 1.3.0 `BBOX` follows the CRS-defined axis order (lat,lon f
 
 > Open `https://server.example.com/ogc/services/roads/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=roads:centerlines&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=800&HEIGHT=600&FORMAT=image/png` in a browser.
 
+WMS limits:
+
+- `GetMap` accepts at most 4096 x 4096 pixels, and 50 layers unless the server is
+  configured otherwise. WMS 1.3.0 capabilities state the values in `LayerLimit`, `MaxWidth`
+  and `MaxHeight`.
+- `FEATURE_COUNT` defaults to 1. In WMS 1.3.0 it applies to each queried layer, and
+  a value that is not positive counts as 1. In WMS 1.1.1 it applies to the whole
+  response.
+- One `GetFeatureInfo` response holds at most 1,000 features. In WMS 1.3.0 the queried
+  layers share that ceiling evenly, so no layer can use up the share of the next one.
+- `GetFeatureInfo` looks within 3 pixels of the clicked pixel and returns the nearest
+  features first.
+
+The catalog endpoint `/ogc/wms` lists layers without a `Name`, because it does not draw
+maps. The first keyword of each layer is its name on the WMS endpoint of its service.
+
 ### GetFeatureInfo JSON
 
 `INFO_FORMAT=application/json` returns a GeoJSON `FeatureCollection`. Each result
@@ -270,6 +286,7 @@ Use the advertised coverage name and the 1.0.0 parameter `COVERAGE`, rather
 than the 2.0.1 parameter `COVERAGEID`. WCS 1.0.0 bounding boxes use x,y order
 (longitude,latitude for EPSG:4326). Omitted `BBOX` uses the native extent;
 an explicit `BBOX` is required when `CRS` differs from the native CRS.
+`RESX` and `RESY` are measured in the units of `RESPONSE_CRS`.
 The 1.0.0 response describes nearest-neighbor interpolation and returns
 legacy `ServiceExceptionReport` XML for errors.
 
@@ -279,13 +296,19 @@ legacy `ServiceExceptionReport` XML for errors.
 | --- | --- |
 | `GetCapabilities` | `ACCEPTVERSIONS` (must include `2.0.1` when supplied), `SECTIONS`. |
 | `DescribeCoverage` | `COVERAGEID` — one or more bare integer layer ids (`COVERAGEID=0,1`). |
-| `GetCoverage` | `COVERAGEID` (exactly one), `FORMAT` (default `image/tiff`; also GeoTIFF/PNG/JPEG aliases), `SUBSET=axis(low,high)` trims, `BBOX` (convenience alias, not combinable with `SUBSET`), `SUBSETTINGCRS`/`BBOXCRS`, `OUTPUTCRS`, `RANGESUBSET` (band selection), scaling (`SCALESIZE`/`SCALEFACTOR`/`SCALEAXES`/`SCALEEXTENT`), `INTERPOLATION` (nearest/linear/cubic resampling), and temporal subsetting (`SUBSET=phenomenonTime(...)`, plus `DATETIME`/`TIME` aliases). `SUBSET` also accepts any other named axis (e.g. a vertical/elevation axis), validated against the coverage's registered dimension axes. |
+| `GetCoverage` | `COVERAGEID` (exactly one), `FORMAT` (default `image/tiff`; also GeoTIFF/PNG/JPEG aliases), `SUBSET=axis(low,high)` trims and `SUBSET=axis(value)` slices, `BBOX` (convenience alias, not combinable with `SUBSET`), `SUBSETTINGCRS`/`BBOXCRS`, `OUTPUTCRS`, `RANGESUBSET` (band selection), scaling (`SCALESIZE`/`SCALEFACTOR`/`SCALEAXES`/`SCALEEXTENT`), `INTERPOLATION` (nearest/linear/cubic resampling), and temporal subsetting (`SUBSET=phenomenonTime(...)`, plus `DATETIME`/`TIME` aliases). `SUBSET` also accepts any other named axis (e.g. a vertical/elevation axis), validated against the coverage's registered dimension axes. |
 
 Temporal subsetting selects the coverage only when its acquisition instant falls inside the requested window; a non-intersecting window yields an `InvalidSubsetting` exception. Unsupported `GetCoverage` parameters (`SIZE`/`WIDTH`/`HEIGHT`/`RESOLUTION`, `MEDIATYPE`, XML POST) return a 501 OWS `ExceptionReport` rather than being silently ignored; an unsupported `INTERPOLATION` method returns an `InterpolationMethodNotSupported` exception. The additive read parameters are CITE-neutral (no new conformance class is advertised). Errors use OWS 2.0 `ExceptionReport` XML with stable exception codes.
 
-`GetCapabilities` advertises the transformable output/subsetting CRS values in the `wcs:ServiceMetadata` `wcs:Extension` slot (`crs:crsSupported` per value), covering each visible coverage's native CRS plus the default WGS84 and WebMercator identifiers, filtered to what the CRS registry can resolve. Longitude/latitude is advertised as CRS84 (`http://www.opengis.net/def/crs/OGC/1.3/CRS84`), not `EPSG:4326`: spatial subsets and bounding boxes are always read in longitude/latitude order, which is the axis order CRS84 declares and the reverse of EPSG:4326's, and `DescribeCoverage` declares its geographic envelopes and grid origins with the same CRS84 identifier. WebMercator is advertised as `EPSG:3857`. Because `wcs:Extension` is an `xs:any` slot in `wcsAll.xsd`, this is purely additive and keeps the document valid for the WCS core ETS — the WCS CRS-extension conformance class (OGC 11-053r1) is deliberately **not** declared in `ows:Profile` or OperationsMetadata; only the advertisement values are emitted. `GetCoverage` validates a client-supplied `OUTPUTCRS`/`SUBSETTINGCRS`/`BBOXCRS` against that same bounded set of SRIDs — every spelling that resolves to a supported SRID is accepted, so `EPSG:4326` and its URN/URI forms still work even though CRS84 is the advertised identifier: a malformed identifier returns `InvalidParameterValue`, and a well-formed but non-transformable value returns `OutputCrs-NotSupported` or `SubsettingCrs-NotSupported` (both HTTP 400) instead of failing downstream in the reprojection path. The coverage native CRS is always accepted.
+`GetCapabilities` advertises the transformable output/subsetting CRS values in the `wcs:ServiceMetadata` `wcs:Extension` slot (`crs:crsSupported` per value), covering each visible coverage's native CRS plus the default WGS84 and WebMercator identifiers, filtered to what the CRS registry can resolve. Longitude/latitude is advertised as CRS84 (`http://www.opengis.net/def/crs/OGC/1.3/CRS84`), not `EPSG:4326`: spatial subsets and bounding boxes are always read in longitude/latitude order, which is the axis order CRS84 declares and the reverse of EPSG:4326's, and `DescribeCoverage` declares the envelopes and grid origins of EPSG:4326 coverages with the same CRS84 identifier. For every other native CRS, `DescribeCoverage` writes the envelope, grid origin and offset vectors in the axis order that EPSG defines, so EPSG:3035 and EPSG:4269 start with the northing or latitude, and the envelope's `axisLabels` say which axis comes first. `BBOX` follows the same order. `SUBSET` names its axis, so its order does not matter. WebMercator is advertised as `EPSG:3857`. Because `wcs:Extension` is an `xs:any` slot in `wcsAll.xsd`, this is purely additive and keeps the document valid for the WCS core ETS — the WCS CRS-extension conformance class (OGC 11-053r1) is deliberately **not** declared in `ows:Profile` or OperationsMetadata; only the advertisement values are emitted. `GetCoverage` validates a client-supplied `OUTPUTCRS`/`SUBSETTINGCRS`/`BBOXCRS` against that same bounded set of SRIDs — every spelling that resolves to a supported SRID is accepted, so `EPSG:4326` and its URN/URI forms still work even though CRS84 is the advertised identifier: a malformed identifier returns `InvalidParameterValue`, and a well-formed but non-transformable value returns `OutputCrs-NotSupported` or `SubsettingCrs-NotSupported` (both HTTP 400) instead of failing downstream in the reprojection path. The coverage native CRS is always accepted.
 
 A spatial trim limit may be `*` (for example `SUBSET=Long(*,-122.4)`), which extends that side to the coverage edge; like a single-axis trim, it requires the subsetting CRS to be the coverage native CRS.
+
+A spatial slice such as `SUBSET=E(500010)` returns the one row or column of cells at that position, because the output formats have no one-dimensional grid. It also requires the native CRS.
+
+Without `OUTPUTCRS`, a request that gives `SUBSETTINGCRS` or `BBOXCRS` is answered in that CRS. A spatial trim that selects no cell of the coverage returns `InvalidSubsetting`.
+
+A trim returns every cell it touches, with the value and the NoData state of the coverage. A trim that is also reprojected has empty corners. They hold the NoData value of the band, or 0 when the band has none.
 
 `SUBSET` axis labels resolve in three tiers: the spatial axes (`x`/`E`/`Long`/`Lon` and `y`/`N`/`Lat`) trim the grid; `phenomenonTime` slices against the coverage acquisition time; and any further named axis is treated as an additional dimension subset. When the layer has a readable registered multidimensional (Zarr) store, a single coordinate selection on a declared additional axis is served through the shared bounded slice reader as a native-CRS, nearest-neighbor grayscale PNG. Undeclared and duplicate axes return `InvalidAxisLabel`. The temporal aliases `time`, `date`, and `ansi` refer to the same axis for duplicate detection. Malformed subset expressions and out-of-range additional-dimension coordinates can return `InvalidSubsetting` before duplicate detection. Multi-coordinate trims, TIFF/JPEG output, reprojection, and advanced interpolation are rejected explicitly rather than falling back to the dimension-collapsed primary raster.
 
@@ -296,7 +319,7 @@ Two intentional divergences apply to the Zarr slice path (they are covered by de
 
 All WCS 2.0.1 coverage exports are limited to 4096 pixels per axis and 16,777,216 pixels overall, including native grids, spatial windows, and every scaling operator. Oversized requests return `InvalidParameterValue` before the raster or slice provider reads the output. The locator names the supplied scaling operator (`SCALESIZE`, `SCALEFACTOR`, `SCALEAXES`, or `SCALEEXTENT`), or `COVERAGEID` when no scaling operator was supplied. Select a smaller native-CRS spatial window or down-scale the coverage to stay within the limits.
 
-Scaling operators name only the `x` and `y` grid axes (with their `E`/`Long`/`Lon` and `N`/`Lat` aliases); any other axis returns `ScaleAxisUndefined`, locator the scaling operator.
+Scaling operators name only the `x` and `y` grid axes (with their `E`/`Long`/`Lon` and `N`/`Lat` aliases); any other axis returns `ScaleAxisUndefined`, locator the scaling operator. `SCALESIZE` with one axis keeps the size of the other. `SCALEEXTENT` intervals use `x(low:high)`; `x(low,high)` is accepted as well.
 
 > Open `https://server.example.com/rest/services/0/ImageServer/WCS?SERVICE=WCS&VERSION=2.0.1&REQUEST=GetCoverage&COVERAGEID=0&FORMAT=image/tiff&SUBSET=Long(-122.4,-122.3)&SUBSET=Lat(37.7,37.8)` in a browser.
 
@@ -412,9 +435,18 @@ Rules to know:
 - An entry without a `name` (WMS) or without an `identifier` and `values` (WMTS)
   is ignored. Malformed metadata never fails a request.
 - A WMS layer that declares a `time` dimension owns it. The server does not add
-  a time dimension computed from the data for that layer, and it does not filter
-  that layer by the `TIME` parameter. Other layers in the same request are still
-  filtered.
+  a time dimension computed from the data for that layer. Other layers in the
+  same request are still filtered by `TIME`.
+- A declared WMS dimension describes the one state that the layer shows, which is
+  its `default`. A request that omits the dimension gets the default, and the
+  response has a `Warning: 99 Default value used` header that names the value.
+- With `"nearestValue": true`, a request for any other number or time also gets the
+  default, with a `Warning: 99 Nearest value used` header. A list or a range needs
+  `"multipleValues": true` as well. `current` needs a declared `"current": "1"`.
+- Any other value is refused with `InvalidDimensionValue`.
+- Give each WMS dimension a `default`. Without one, a request that omits the
+  dimension is refused with `MissingDimensionValue`, and the only value accepted is
+  the whole `extent`.
 - WMS 1.1.1 advertises a dimension named `elevation` with the units
   `EPSG:5703`. WMS 1.3.0 advertises the `units` you declare.
 - A WMTS layer with declared dimensions advertises those instead of a time

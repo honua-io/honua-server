@@ -281,6 +281,31 @@ public sealed class Fes20ParserTests
             .Which.Right.Should().BeOfType<GeometryLiteral>().Which.Srid.Should().Be(25831);
     }
 
+    [UnitTheory]
+    [InlineData("srsName=\"urn:ogc:def:crs:EPSG::3851\"", 4326)]
+    [InlineData("srsName=\"EPSG:4152\"", 3857)]
+    [InlineData("", 3851)]
+    public void ParseFilter_EnvelopeInNorthingFirstCrs_ReadsTheNorthingFirst(string srsName, int defaultSrid)
+    {
+        var filterXml = $"""
+            <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
+              <fes:BBOX>
+                <fes:ValueReference>geom</fes:ValueReference>
+                <fes:Envelope {srsName}>
+                  <fes:lowerCorner>41 71</fes:lowerCorner>
+                  <fes:upperCorner>42 72</fes:upperCorner>
+                </fes:Envelope>
+              </fes:BBOX>
+            </fes:Filter>
+            """;
+
+        var literal = Fes20Parser.ParseFilter(filterXml, defaultSrid).Should().BeOfType<SpatialPredicate>()
+            .Which.Right.Should().BeOfType<GeometryLiteral>().Subject;
+
+        new NetTopologySuite.IO.WKBReader().Read(literal.Wkb).EnvelopeInternal
+            .Should().Be(new NetTopologySuite.Geometries.Envelope(71, 72, 41, 42));
+    }
+
     [UnitTest]
     public void ParseFilter_EnvelopeWithUnparseableSrsName_ThrowsParseException()
     {

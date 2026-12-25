@@ -38,6 +38,32 @@ public sealed class AuditChainVerificationTests
     }
 
     [UnitTest]
+    public async Task Verifier_ThatCannotBeConstructedAtFirst_LeavesTheServerRunningAndVerifiesOnTheNextPass()
+    {
+        var constructions = 0;
+        using var provider = new ServiceCollection()
+            .AddScoped<IAuditLogIntegrityVerifier>(_ => Interlocked.Increment(ref constructions) == 1
+                ? throw new InvalidOperationException("The database connection is not configured")
+                : new FakeVerifier(new AuditIntegrityReport { Verified = true, RowsChecked = 1, UnhashedRows = 0 }))
+            .BuildServiceProvider();
+        using var service = new AuditChainVerificationBackgroundService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            Options.Create(new AuditChainVerificationOptions { InitialDelay = TimeSpan.Zero, Interval = TimeSpan.FromMilliseconds(50) }),
+            NullLogger<AuditChainVerificationBackgroundService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+        while (!service.HasVerified && !service.ExecuteTask!.IsCompleted && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(20);
+        }
+
+        service.ExecuteTask!.IsFaulted.Should().BeFalse();
+        service.HasVerified.Should().BeTrue();
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    [UnitTest]
     public async Task Verifier_WhenChainIntact_PublishesHealthySignal()
     {
         var okReport = new AuditIntegrityReport
@@ -71,7 +97,7 @@ public sealed class AuditChainVerificationTests
             LastVerifiedAt = DateTimeOffset.UtcNow,
             LastReport = brokenReport,
         };
-        var sut = new AuditChainIntegrityHealthCheck(signal);
+        var sut = new AuditChainIntegrityHealthCheck(signal, NoPublication());
 
         var result = await sut.CheckHealthAsync(new HealthCheckContext());
 
@@ -88,7 +114,7 @@ public sealed class AuditChainVerificationTests
             LastVerifiedAt = DateTimeOffset.UtcNow,
             LastReport = new AuditIntegrityReport { Verified = true, RowsChecked = 10, UnhashedRows = 0 },
         };
-        var sut = new AuditChainIntegrityHealthCheck(signal);
+        var sut = new AuditChainIntegrityHealthCheck(signal, NoPublication());
 
         var result = await sut.CheckHealthAsync(new HealthCheckContext());
 
@@ -98,7 +124,7 @@ public sealed class AuditChainVerificationTests
     [UnitTest]
     public async Task HealthCheck_BeforeFirstVerification_ReportsHealthy()
     {
-        var sut = new AuditChainIntegrityHealthCheck(new FakeSignal { HasVerified = false });
+        var sut = new AuditChainIntegrityHealthCheck(new FakeSignal { HasVerified = false }, NoPublication());
 
         var result = await sut.CheckHealthAsync(new HealthCheckContext());
 
@@ -172,7 +198,7 @@ public sealed class AuditChainVerificationTests
         {
             HasVerified = true,
             LastReport = new AuditIntegrityReport { Verified = true, RowsChecked = 1, UnhashedRows = 0 },
-        });
+        }, NoPublication());
 
         var result = await sut.CheckHealthAsync(new HealthCheckContext());
 
@@ -243,7 +269,7 @@ public sealed class AuditChainVerificationTests
         var provider = new ServiceCollection()
             .AddScoped(_ => verifier)
             .AddSingleton(new AuditChainAnchorPublisher(
-                anchors, new AuditChainKeySnapshot(Convert.ToBase64String(key)), NullLogger<AuditChainAnchorPublisher>.Instance))
+                new(anchors, new AuditChainKeySnapshot(Convert.ToBase64String(key))), NoPublication(), NullLogger<AuditChainAnchorPublisher>.Instance))
             .BuildServiceProvider();
 
         return new AuditChainVerificationBackgroundService(
@@ -251,6 +277,9 @@ public sealed class AuditChainVerificationTests
             Options.Create(new AuditChainVerificationOptions()),
             NullLogger<AuditChainVerificationBackgroundService>.Instance);
     }
+
+    private static AuditChainHeadPublication NoPublication()
+        => new(Options.Create(new AuditChainVerificationOptions()), TimeProvider.System);
 
     private static AuditChainVerificationBackgroundService CreateService(IAuditLogIntegrityVerifier verifier)
     {

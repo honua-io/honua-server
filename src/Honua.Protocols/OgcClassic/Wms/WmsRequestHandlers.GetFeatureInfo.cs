@@ -291,7 +291,12 @@ internal static partial class WmsRequestHandlers
         if (!string.IsNullOrWhiteSpace(featureCountRaw) &&
             (!int.TryParse(featureCountRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out featureCount) || featureCount <= 0))
         {
-            return CreateWmsServiceException(context, "InvalidParameterValue", "FEATURE_COUNT must be a positive integer.");
+            if (isWms111)
+            {
+                return CreateWmsServiceException(context, "InvalidParameterValue", "FEATURE_COUNT must be a positive integer.");
+            }
+
+            featureCount = DefaultFeatureInfoCount;
         }
 
         // Use the wrap-aware effective width so a dateline-crossing geographic BBOX (minX > maxX,
@@ -304,15 +309,11 @@ internal static partial class WmsRequestHandlers
         var mapX = ComputeGetFeatureInfoMapX(requestedExtent, pixelX, imageWidth);
         var mapY = requestedExtent.MaxY - (((pixelY + 0.5) / imageHeight) * mapHeight);
 
-        var toleranceX = Math.Max((mapWidth / imageWidth) * DefaultFeatureInfoTolerancePixels, 0.000001);
-        var toleranceY = Math.Max((mapHeight / imageHeight) * DefaultFeatureInfoTolerancePixels, 0.000001);
-        var clickExtent = new SkiaMapRenderer.RenderExtent(
-            mapX - toleranceX,
-            mapY - toleranceY,
-            mapX + toleranceX,
-            mapY + toleranceY);
+        var click = new WmsClick((mapX, mapY), (mapWidth / imageWidth, mapHeight / imageHeight));
 
-        var remaining = Math.Min(featureCount, 1000);
+        // FEATURE_COUNT counts features per layer in WMS 1.3.0 and per response in 1.1.1.
+        var remaining = isWms111 ? Math.Min(featureCount, WmsMaxFeatureInfoFeatures) : WmsMaxFeatureInfoFeatures;
+        var unansweredLayers = queryLayers.Length;
         var scale = new WmsRequestScale(context, await DeriveRenderZoomAsync(
             context, requestedExtent, requestSrid, imageWidth, imageHeight, cancellationToken).ConfigureAwait(false));
 
@@ -328,6 +329,11 @@ internal static partial class WmsRequestHandlers
                 break;
             }
 
+            var layerLimit = isWms111
+                ? remaining
+                : Math.Min(featureCount, Math.Max(1, remaining / unansweredLayers));
+            unansweredLayers--;
+
             if (!await IsWmsLayerDrawnAtScaleAsync(scale, layer, cancellationToken).ConfigureAwait(false))
             {
                 continue;
@@ -336,28 +342,8 @@ internal static partial class WmsRequestHandlers
             var serviceSrid = service.ResolveSrid(layer.Resource);
             var hiddenFields = layer.Resource.HiddenSchemaFieldNames();
 
-            var layerClickExtent = clickExtent;
-            if (requestSrid != serviceSrid)
-            {
-                var clickExtentTransform = await TryTransformExtentAsync(
-                    context,
-                    clickExtent,
-                    requestSrid,
-                    serviceSrid,
-                    cancellationToken);
-                if (!clickExtentTransform.IsSuccess)
-                {
-                    return CreateWmsServiceException(context, "InvalidCRS", clickExtentTransform.Error ?? "Invalid spatial reference.");
-                }
-
-                layerClickExtent = clickExtentTransform.Extent;
-            }
-
-            var spatialFilter = CreateBboxSpatialFilter(layerClickExtent, serviceSrid);
-
             var featureQuery = new FeatureQuery
             {
-                SpatialFilter = spatialFilter,
                 SqlFilter = filtersByPublicationId != null && filtersByPublicationId.TryGetValue(layer.Publication.Metadata.Id, out var sqlFilter)
                     ? sqlFilter
                     : null,
@@ -366,8 +352,7 @@ internal static partial class WmsRequestHandlers
                     ? temporalFilter
                     : null,
                 SpatialReferenceSrid = serviceSrid,
-                OutputSrid = requestSrid,
-                Limit = remaining
+                OutputSrid = requestSrid
             };
 
             // IFeatureReader.QueryAsync is keyed by the int storage layer handle. V2
@@ -381,20 +366,26 @@ internal static partial class WmsRequestHandlers
                 featureReader,
                 cancellationToken).ConfigureAwait(false);
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
-            var queryResult = await layerReader.QueryAsync(layer.StorageLayerId, featureQuery, cancellationToken);
-            if (queryResult.Items.Length == 0)
+            var (nearest, clickExtentError) = await QueryNearestFeaturesAsync(
+                context,
+                new WmsFeatureInfoTarget
+                {
+                    Reader = layerReader,
+                    StorageLayerId = layer.StorageLayerId,
+                    Query = featureQuery,
+                    Limit = layerLimit,
+                    Click = click,
+                    RequestSrid = requestSrid,
+                },
+                cancellationToken).ConfigureAwait(false);
+            if (clickExtentError is not null)
             {
-                continue;
+                return CreateWmsServiceException(context, "InvalidCRS", clickExtentError);
             }
 
-            foreach (var item in queryResult.Items)
+            remaining -= nearest.Count;
+            foreach (var item in nearest)
             {
-                if (remaining <= 0)
-                {
-                    break;
-                }
-
-                remaining--;
                 var layerName = GetWmsLayerDisplayName(layer);
                 var attributes = BuildVisibleFeatureInfoAttributes(item, hiddenFields);
 

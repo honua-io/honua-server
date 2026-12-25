@@ -139,28 +139,25 @@ internal sealed class CoordinatedContainerStepExecutor(
         string childOperationId,
         CancellationToken cancellationToken = default)
     {
-        var deploy = await deployService.RequestRollbackAsync(
-                childOperationId,
-                requestedBy: null,
-                reason: "Coordinated rollback unwinding the container rollout.",
-                cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        var request = new RollbackRequest(childOperationId, RequestedBy: null, "Coordinated rollback unwinding the container rollout.");
+        var attempt = await deployService.AttemptRollbackAsync(request, cancellationToken).ConfigureAwait(false);
+        if (attempt.Outcome == RollbackRequestOutcome.LostRace)
+        {
+            // A timeout is transient, so the coordinated release repeats the request on its own retry limit.
+            throw new TimeoutException($"Timed out requesting rollback on container rollout '{childOperationId}' while it kept changing state.");
+        }
 
-        return deploy is null
-            ? new CoordinatedStepResult
-            {
-                Outcome = CoordinatedStepOutcome.Failed,
-                ChildOperationId = childOperationId,
-                Detail = "Container rollout rollback request could not be read back."
-            }
-            : new CoordinatedStepResult
-            {
-                Outcome = MapOutcome(deploy),
-                ChildOperationId = childOperationId,
-                Detail = deploy.CurrentPhase,
-                ObservedRevision = deploy.ObservedState,
-                ExpectedRevision = deploy.Deploy?.CurrentRevision
-            };
+        return new CoordinatedStepResult
+        {
+            Outcome = attempt.Operation is { } deploy ? MapOutcome(deploy) : CoordinatedStepOutcome.Failed,
+            ChildOperationId = childOperationId,
+            Detail = attempt.Operation is null
+                ? "Container rollout rollback request could not be read back."
+                : attempt.Operation.CurrentPhase,
+            ObservedRevision = attempt.Operation?.ObservedState,
+            ExpectedRevision = attempt.Operation?.Deploy?.CurrentRevision,
+            RollbackRefused = attempt.Outcome == RollbackRequestOutcome.Refused
+        };
     }
 
     private static CoordinatedStepOutcome MapOutcome(WorkflowOperationRecord deploy) => deploy.Status switch

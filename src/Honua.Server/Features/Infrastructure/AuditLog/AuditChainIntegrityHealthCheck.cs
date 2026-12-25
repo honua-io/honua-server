@@ -11,16 +11,19 @@ namespace Honua.Server.Features.Infrastructure.AuditLog;
 internal sealed class AuditChainIntegrityHealthCheck : IHealthCheck
 {
     private readonly IAuditChainIntegritySignal _signal;
+    private readonly AuditChainHeadPublication _publication;
 
-    public AuditChainIntegrityHealthCheck(IAuditChainIntegritySignal signal)
-        => _signal = signal ?? throw new ArgumentNullException(nameof(signal));
+    public AuditChainIntegrityHealthCheck(IAuditChainIntegritySignal signal, AuditChainHeadPublication publication)
+    {
+        _signal = signal ?? throw new ArgumentNullException(nameof(signal));
+        _publication = publication ?? throw new ArgumentNullException(nameof(publication));
+    }
 
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         if (!_signal.HasVerified)
         {
-            return Task.FromResult(HealthCheckResult.Healthy(
-                "Audit hash-chain has not yet been verified this run."));
+            return Task.FromResult(Describe("Audit hash-chain has not yet been verified this run."));
         }
 
         var data = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -51,8 +54,15 @@ internal sealed class AuditChainIntegrityHealthCheck : IHealthCheck
                 data: data));
         }
 
-        return Task.FromResult(HealthCheckResult.Healthy(DescribeVerified(report), data));
+        return Task.FromResult(Describe(DescribeVerified(report), data));
     }
+
+    private HealthCheckResult Describe(string verification, IReadOnlyDictionary<string, object>? data = null)
+        => _publication.DescribeProblem() is { } problem
+            ? HealthCheckResult.Degraded(
+                $"{verification} {problem} Check that the server can read and write the audit chain folder in its file storage; see the server log.",
+                data: data)
+            : HealthCheckResult.Healthy(verification, data);
 
     private static string DescribeVerified(AuditIntegrityReport? report) => report?.AnchorStatus switch
     {

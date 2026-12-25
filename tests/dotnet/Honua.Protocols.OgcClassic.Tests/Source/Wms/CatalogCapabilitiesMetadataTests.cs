@@ -256,8 +256,28 @@ public sealed class CatalogCapabilitiesMetadataTests : IAsyncLifetime
         document.Descendants().Where(element => element.Name.LocalName == "Keywords").Should().BeEmpty();
         document.Root!.Name.LocalName.Should().BeOneOf("Capabilities", "WMS_Capabilities", "WFS_Capabilities");
         document.Descendants().Where(element => element.Name.LocalName is "Fees" or "AccessConstraints")
-            .Should().OnlyContain(element => element.Value == string.Empty);
+            .Select(element => element.Value)
+            .Should().Equal(path.Contains("SERVICE=WMS&", StringComparison.Ordinal) ? [] : [string.Empty, string.Empty]);
         text.Should().NotContain("1 Honua Way").And.NotContain("Honua Support").And.NotContain("support@honua.local");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/services/{serviceId}/wms")]
+    [InterfaceOperation(TestProtocols.Wms13, "GetCapabilities")]
+    [InterfaceOperation(TestProtocols.Wms111, "GetCapabilities")]
+    public async Task WmsCapabilities_RequestLimits_AreDeclaredInTheOnlyVersionThatHasThem()
+    {
+        (await ReadServiceLimitsAsync("1.3.0")).Should().Equal("LayerLimit=50", "MaxWidth=4096", "MaxHeight=4096");
+        (await ReadServiceLimitsAsync("1.1.1")).Should().BeEmpty();
+
+        async Task<string[]> ReadServiceLimitsAsync(string version)
+        {
+            var text = await _fixture.Client.GetStringAsync($"/ogc/services/test/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION={version}");
+            var service = XDocument.Parse(text).Root!.Elements().Single(static element => element.Name.LocalName == "Service");
+            return [.. service.Elements()
+                .Where(static element => element.Name.LocalName is "LayerLimit" or "MaxWidth" or "MaxHeight")
+                .Select(static element => $"{element.Name.LocalName}={element.Value}")];
+        }
     }
 
     private void SeedMetadata()

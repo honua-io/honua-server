@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Shared.Models;
@@ -995,26 +996,11 @@ public static class Fes20Parser
         var srsName = element.Attribute("srsName")?.Value;
         if (string.IsNullOrWhiteSpace(srsName))
         {
-            var defaultAxisOrder = SpatialReference.Create(defaultSrid).IsGeographic
-                ? AxisOrder.NorthEast
-                : AxisOrder.EastNorth;
-            return (defaultSrid, defaultAxisOrder);
+            return (defaultSrid, EpsgAxisOrderCatalog.ResolveAxisOrder(defaultSrid));
         }
 
         var srid = ParseSrid(srsName);
-        return (srid, ResolveAxisOrder(srsName, srid));
-    }
-
-    private static AxisOrder ResolveAxisOrder(string srsName, int srid)
-    {
-        if (IsCrs84SrsName(srsName))
-        {
-            return AxisOrder.EastNorth;
-        }
-
-        return SpatialReference.Create(srid).IsGeographic
-            ? AxisOrder.NorthEast
-            : AxisOrder.EastNorth;
+        return (srid, IsCrs84SrsName(srsName) ? AxisOrder.EastNorth : EpsgAxisOrderCatalog.ResolveAxisOrder(srid));
     }
 
     private static bool IsCrs84SrsName(string srsName)
@@ -1275,7 +1261,7 @@ public static class Fes20Parser
         }
 
         // CRS84 (bare token or OGC URI/URN form) is WGS 84 in lon,lat axis order. The axis order
-        // is applied separately in ResolveAxisOrder; here it resolves to EPSG:4326.
+        // is applied separately in ResolveGeometryCrs; here it resolves to EPSG:4326.
         if (IsCrs84SrsName(srsName))
         {
             srid = 4326;

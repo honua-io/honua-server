@@ -346,6 +346,12 @@ internal sealed partial class CoordinatedReleaseReconciler(
 
             var rollback = await containerStep.RollbackAsync(context.ContainerOperationId!, cancellationToken)
                 .ConfigureAwait(false);
+            if (rollback.RollbackRefused)
+            {
+                return RequireManualIntervention(operation,
+                    rollback.Detail ?? "The container child did not accept the rollback request.");
+            }
+
             if (rollback.Outcome == CoordinatedStepOutcome.Failed)
             {
                 return WithStepRollbackRequested(operation, CoordinatedReleaseStep.ContainerRollout,

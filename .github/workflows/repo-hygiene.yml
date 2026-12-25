@@ -196,7 +196,7 @@ jobs:
           python3 scripts/ci/check-competitor-terms.test.py
           python3 scripts/ci/check-competitor-terms.py
   shared-hygiene:
-    uses: honua-io/.github/.github/workflows/repo-hygiene.yml@6e11b43c973d7fbbd0345282ec4fb3fd474019e4 # three-ticket bundle rule, publisher branches exempt
+    uses: honua-io/.github/.github/workflows/repo-hygiene.yml@46be644a25ffc119d61ed1e0e865e0cb1b293306 # one closing issue per pull request
   repo-hygiene:
     name: repo-hygiene / Repository hygiene
     # A superseded run cancels as a whole. A single job that reaches its timeout also reports

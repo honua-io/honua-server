@@ -46,12 +46,12 @@ public sealed class CatalogWmsWmtsCapabilitiesTests
     {
         await WithFixtureAsync(async fixture =>
         {
-            var anonymousNames = await FetchWmsLayerNamesAsync(fixture.Client, "/ogc/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0");
+            var anonymousNames = await FetchCatalogWmsLayersAsync(fixture.Client, "/ogc/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0");
             anonymousNames.Should().Contain([AlphaLayerName, BetaLayerName]);
             anonymousNames.Should().NotContain(SecretLayerName);
 
             using var authorizedClient = CreateAuthorizedClient(fixture, RestrictedRole);
-            var authorizedNames = await FetchWmsLayerNamesAsync(authorizedClient, "/ogc/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0");
+            var authorizedNames = await FetchCatalogWmsLayersAsync(authorizedClient, "/ogc/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0");
             authorizedNames.Should().Contain([AlphaLayerName, BetaLayerName, SecretLayerName]);
 
             var perServiceNames = await FetchWmsLayerNamesAsync(fixture.Client, "/ogc/services/alpha_svc/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0");
@@ -197,6 +197,18 @@ public sealed class CatalogWmsWmtsCapabilitiesTests
     }
 
     private static async Task<string[]> FetchWmsLayerNamesAsync(HttpClient client, string path)
+        => [.. (await FetchWmsLayersAsync(client, path)).SelectMany(static layer => ChildValues(layer, "Name"))];
+
+    // The catalog offers no GetMap, so its layers have no Name that a client could request.
+    private static async Task<string[]> FetchCatalogWmsLayersAsync(HttpClient client, string path)
+    {
+        var layers = await FetchWmsLayersAsync(client, path);
+        layers.SelectMany(static layer => ChildValues(layer, "Name")).Should().BeEmpty();
+        return [.. layers.Elements().Where(static element => element.Name.LocalName == "KeywordList")
+            .Select(static keywords => ChildValues(keywords, "Keyword").First())];
+    }
+
+    private static async Task<XElement[]> FetchWmsLayersAsync(HttpClient client, string path)
     {
         using var response = await client.GetAsync(path);
         var body = await response.Content.ReadAsStringAsync();
@@ -206,13 +218,11 @@ public sealed class CatalogWmsWmtsCapabilitiesTests
             response.Headers.CacheControl?.NoStore.Should().BeTrue();
         }
 
-        return XDocument.Parse(body).Descendants()
-            .Where(e => e.Name.LocalName == "Layer")
-            .Select(e => e.Elements().FirstOrDefault(child => child.Name.LocalName == "Name")?.Value)
-            .Where(static name => !string.IsNullOrWhiteSpace(name))
-            .Select(static name => name!)
-            .ToArray();
+        return [.. XDocument.Parse(body).Descendants().Where(static element => element.Name.LocalName == "Layer")];
     }
+
+    private static IEnumerable<string> ChildValues(XElement parent, string name)
+        => parent.Elements().Where(child => child.Name.LocalName == name).Select(static child => child.Value);
 
     private static async Task<(XDocument Document, string[] Identifiers)> FetchWmtsIdentifiersAsync(HttpClient client, string path)
     {

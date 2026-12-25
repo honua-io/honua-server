@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Shared.Services;
@@ -115,9 +116,7 @@ internal sealed partial class Wfs20Handler
         var canonical = new XElement(filter);
         foreach (var geometry in GmlOrdinateAxes.TopLevelGeometries(canonical))
         {
-            var axisOrder = SpatialReference.Create(defaultSrid).IsGeographic
-                ? AxisOrder.NorthEast
-                : AxisOrder.EastNorth;
+            var axisOrder = EpsgAxisOrderCatalog.ResolveAxisOrder(defaultSrid);
             var srsName = geometry.Attribute("srsName")?.Value;
             if (!string.IsNullOrWhiteSpace(srsName))
             {
@@ -126,7 +125,7 @@ internal sealed partial class Wfs20Handler
                     throw new ArgumentException($"Unsupported or unrecognized srsName '{srsName}'.");
                 }
 
-                axisOrder = ResolveConventionalAxisOrder(crs);
+                axisOrder = crs.AxisOrder;
             }
 
             if (axisOrder == AxisOrder.NorthEast)

@@ -47,7 +47,7 @@ internal sealed partial class DeployWorkflowService
 
     private async Task EnsureCellReleasableAsync(WorkflowOperationRecord restore, CancellationToken cancellationToken)
     {
-        if (restore.Kind != WorkflowOperationKind.PreMigrationRestore || restore.Status != WorkflowOperationStatus.Failed)
+        if (restore.Kind != WorkflowOperationKind.PreMigrationRestore || !RestoreDeployAdmission.EndedUnsuccessfully(restore))
         {
             throw new ResourceConflictException("Only a failed restore can be released.");
         }
