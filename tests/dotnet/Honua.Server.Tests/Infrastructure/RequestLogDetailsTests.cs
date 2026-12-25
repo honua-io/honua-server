@@ -15,6 +15,7 @@ public sealed class RequestLogDetailsTests
     [InlineData("?where=owner%3D%27Smith%27&$top=5&time:lte=2026", "where,$top,time:lte")]
     [InlineData("?f=json&c2VjcmV0dmFsdWU", "f")]
     [InlineData("?f=json&c2VjcmV0dmFsdWU=", "f")]
+    [InlineData("?f=json&c2VjcmV0dmFsdWUxMg==", "f")]
     [InlineData("?f=json&owner%0Aname=1&a%20b=2&7up=3", "f")]
     [InlineData("?f=json&aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1", "f")]
     [InlineData("", "")]

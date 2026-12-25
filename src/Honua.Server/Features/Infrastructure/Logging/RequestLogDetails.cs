@@ -16,12 +16,15 @@ internal static class RequestLogDetails
     internal static string CallerId(HttpContext context)
         => LogValueRedactor.SanitizeForLog(AuditContextResolver.ResolveActor(context, out _));
 
-    // A parameter without a value is left out: "?abc" can be a bare credential instead of a name.
+    // A parameter without a value is left out: "?abc" or "?abc==" can be a bare credential instead of a name.
     internal static string QueryParameterNames(IQueryCollection query)
         => string.Join(',', query
-            .Where(static parameter => !StringValues.IsNullOrEmpty(parameter.Value) && IsParameterName(parameter.Key))
+            .Where(static parameter => HasValue(parameter.Value) && IsParameterName(parameter.Key))
             .Select(static parameter => parameter.Key)
             .Take(MaxParameters));
+
+    private static bool HasValue(StringValues values)
+        => values.Any(static value => !string.IsNullOrEmpty(value?.Trim('=')));
 
     private static bool IsParameterName(string text)
         => text.Length is > 0 and <= MaxParameterNameLength

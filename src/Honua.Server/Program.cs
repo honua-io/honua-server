@@ -1368,7 +1368,7 @@ app.UseSerilogRequestLogging(options =>
         // Query-string values are intentionally excluded from every diagnostic property
         // below. For the generateToken endpoint in particular, "password" and "token"
         // values in the URL must never reach log sinks. The RequestPath property above
-        // carries only the path component, and QueryParameters only names.
+        // carries only the path component, and QueryParameters only parameter names.
         diagnosticContext.Set("RequestHost", httpContext.Request.Host.Value);
         diagnosticContext.Set("UserAgent", LogValueRedactor.SanitizeForLog(httpContext.Request.Headers.UserAgent.ToString(), 256));
         diagnosticContext.Set("Protocol", httpContext.Request.Protocol);
