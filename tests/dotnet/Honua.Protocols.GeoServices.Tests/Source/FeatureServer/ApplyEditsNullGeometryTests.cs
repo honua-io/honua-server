@@ -69,7 +69,7 @@ public sealed class ApplyEditsNullGeometryTests : IAsyncLifetime
     {
         var objectId = await AddPointFeatureAsync("initial");
 
-        var payload = $$"""{"updates":[{"attributes":{"objectid":{{objectId}},"name":"kept"}}]}""";
+        var payload = $$$"""{"updates":[{"attributes":{"objectid":{{{objectId}}},"name":"kept"}}]}""";
         var response = await PostApplyEditsAsync(payload);
 
         response!.UpdateResults.Should().ContainSingle();
@@ -103,7 +103,7 @@ public sealed class ApplyEditsNullGeometryTests : IAsyncLifetime
 
     private async Task<long> AddPointFeatureAsync(string name)
     {
-        var payload = $$"""{"adds":[{"attributes":{"name":"{{name}}"},"geometry":{"x":-122.4194,"y":37.7749}}]}""";
+        var payload = $$$"""{"adds":[{"attributes":{"name":"{{{name}}}"},"geometry":{"x":-122.4194,"y":37.7749}}]}""";
         var response = await PostApplyEditsAsync(payload);
         response!.AddResults.Should().ContainSingle();
         response.AddResults![0].Success.Should().BeTrue();
