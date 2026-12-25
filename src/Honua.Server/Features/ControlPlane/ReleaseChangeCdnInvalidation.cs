@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Infrastructure.SharedCaching;
 using Honua.ServiceDefaults;
 using Npgsql;
@@ -10,7 +11,8 @@ namespace Honua.ControlPlane;
 
 // A new task definition replaces tasks without any server-side promote, so the release change is detected where it is certain:
 // a task that starts on a release other than the one last recorded tells the CDN once. The record is one row changed by
-// compare-and-set, so the tasks of one deployment produce one invalidation between them.
+// compare-and-set and kept only when the CDN accepts the invalidation: the tasks of one deployment produce one accepted
+// invalidation between them, and a refused one is tried again by the next task.
 internal sealed partial class ReleaseChangeCdnInvalidation(
     IServiceProvider services,
     CdnInvalidationService invalidation,
@@ -27,18 +29,22 @@ internal sealed partial class ReleaseChangeCdnInvalidation(
 
         try
         {
-            if (await new PostgresCdnReleaseRecord(dataSource).TryRecordChangeAsync(release, stoppingToken).ConfigureAwait(false))
-            {
-                var result = await invalidation.InvalidateNowAsync(CdnPaths.Everything, stoppingToken, CdnPurgeCause.Release(release))
-                    .ConfigureAwait(false);
-                var outcome = result.Outcome.ToString();
-                Log.ReleaseChanged(logger, release, outcome, result.Detail ?? string.Empty);
-            }
+            await new PostgresCdnReleaseRecord(dataSource)
+                .TryRecordChangeAsync(release, token => AnnounceAsync(release, token), stoppingToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is NpgsqlException or TimeoutException)
         {
             Log.ReleaseRecordUnavailable(logger, exception);
         }
+    }
+
+    private async Task<bool> AnnounceAsync(string release, CancellationToken cancellationToken)
+    {
+        var result = await invalidation.InvalidateNowAsync(CdnPaths.Everything, cancellationToken, CdnPurgeCause.Release(release))
+            .ConfigureAwait(false);
+        var outcome = result.Outcome.ToString();
+        Log.ReleaseChanged(logger, release, outcome, result.Detail ?? string.Empty);
+        return !result.Failed;
     }
 
     private static partial class Log
@@ -68,11 +74,23 @@ internal sealed class PostgresCdnReleaseRecord(NpgsqlDataSource dataSource)
         RETURNING release_id
         """;
 
-    internal async Task<bool> TryRecordChangeAsync(string release, CancellationToken cancellationToken)
+    // The uncommitted row holds back the other tasks of the deployment until this one's announcement is answered.
+    internal async Task<bool> TryRecordChangeAsync(
+        string release,
+        Func<CancellationToken, Task<bool>> announce,
+        CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(TryRecordChangeSql, connection);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(TryRecordChangeSql, connection, transaction);
         command.Parameters.AddWithValue("release", release);
-        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null
+            || !await announce(cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return true;
     }
 }

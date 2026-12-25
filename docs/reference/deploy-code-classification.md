@@ -79,6 +79,8 @@ registered in `src/Honua.Server/Startup/BatchAndDeployBackendsRegistration.cs` (
 | `src/Honua.Cloud/Aws/Features/ControlPlane/AwsSdkEcsClient.ReleaseImage.cs` | `BatchAndDeployBackendsRegistration.cs`, `AwsEcsAlbDeployBackend.cs` | `AwsEcsAlbRealCertificationTests.cs`, `AwsEcsAlbRollbackFailureRealCertificationTests.cs`, `AwsEcsAlbDeployBackendLiveTests.cs`, `ReleaseImageConvergenceTests.cs` | Keep with `AwsEcsAlbDeployBackend` |
 | `src/Honua.Cloud/Aws/Features/ControlPlane/EcsTaskDefinitionImage.cs` | `AwsEcsAlbDeployBackend.Image.cs` | `ReleaseImageConvergenceTests.cs` | Keep with `AwsEcsAlbDeployBackend` |
 | `src/Honua.Cloud/Aws/Features/ControlPlane/EcsTaskDefinitionRevision.cs` | `AwsEcsAlbDeployBackend.Resume.cs`, `.RevisionScope.cs`, `.StableService.cs` | `AwsEcsAlbDeployBackendTests.RevisionScope.cs` | Keep with `AwsEcsAlbDeployBackend` |
+| `src/Honua.Cloud/Aws/Features/ControlPlane/EcsServingTask.cs` | `EcsTaskDeploymentProbe.cs`, `QualificationEcsDeployment.cs`, `DeploymentSettledCdnConsumer.Events.cs` | `EcsTaskDeploymentProbeTests.cs`, `DeploymentSettledCdnConsumerTests.cs` | **Keep** (the server's own ECS task and service) |
+| `src/Honua.Cloud/Aws/Features/ControlPlane/EcsTaskDeploymentProbe.cs` | `BatchAndDeployBackendsRegistration.cs`, `GdalWorkerServiceCollectionExtensions.cs` | `EcsTaskDeploymentProbeTests.cs` | **Keep** (tells a replaced task to stop claiming jobs) |
 | `src/Honua.Cloud/Aws/Features/ControlPlane/QualificationEcsDeployment.cs` | `src/Honua.Server/Features/HealthCheck/QualificationFaultMiddleware.cs` | No dedicated unit test (reads `ECS_CONTAINER_METADATA_URI_V4` for qualification wedge marker) | **Keep** (qualification harness helper on ECS) |
 
 ### CloudFormation Launch Stack (AWS runtime support)
