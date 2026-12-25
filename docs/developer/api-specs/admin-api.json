@@ -43960,7 +43960,8 @@
           "errorRate": {
             "type": "number",
             "format": "double",
-            "description": "Live HTTP server error rate (0.0 to 1.0)."
+            "nullable": true,
+            "description": "HTTP server error rate (0.0 to 1.0). Null when too few requests were served to measure it; 0 means that none failed."
           }
         }
       },
@@ -44160,7 +44161,8 @@
           "errorRate": {
             "type": "number",
             "format": "double",
-            "description": "Live HTTP server error rate (0.0 to 1.0)."
+            "nullable": true,
+            "description": "HTTP server error rate (0.0 to 1.0). Null when too few requests were served to measure it; 0 means that none failed."
           }
         }
       },

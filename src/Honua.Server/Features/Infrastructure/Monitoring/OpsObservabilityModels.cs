@@ -253,7 +253,8 @@ public sealed class OpsDatabaseView
     public required long CacheLookups { get; init; }
 
     [JsonPropertyName("errorRate")]
-    public required double ErrorRate { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? ErrorRate { get; init; }
 }
 
 public sealed class OpsHealthHistoryResponse
@@ -355,7 +356,8 @@ public sealed class OpsHealthHistoryVitalsPoint
     public required double CacheHitRatio { get; init; }
 
     [JsonPropertyName("errorRate")]
-    public required double ErrorRate { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? ErrorRate { get; init; }
 }
 
 public sealed class OpsFindingsListResponse

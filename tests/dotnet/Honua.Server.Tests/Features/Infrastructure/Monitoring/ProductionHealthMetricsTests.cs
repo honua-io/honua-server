@@ -5,6 +5,7 @@ using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.HealthCheck;
+using Honua.ServiceDefaults;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -13,8 +14,11 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 
-public sealed class ProductionHealthMetricsTests
+[Collection("HonuaTelemetry")]
+public sealed class ProductionHealthMetricsTests : IDisposable
 {
+    public void Dispose() => ResetServingWindow();
+
     [Fact]
     public void IsHealthy_IgnoresHistoricalDatabaseTimeoutsAndFailures()
     {
@@ -111,14 +115,16 @@ public sealed class ProductionHealthMetricsTests
     }
 
     [UnitTheory]
-    [InlineData(10, 1, 0.0)]
-    [InlineData(19, 19, 0.0)]
+    [InlineData(10, 1, null)]
+    [InlineData(19, 19, null)]
     [InlineData(20, 2, 0.1)]
-    [InlineData(0, 0, 0.0)]
-    public void WindowedErrorRate_JudgesOnlyAfterTheMinimumSample(long requests, long errors, double expected)
+    [InlineData(20, 0, 0.0)]
+    [InlineData(0, 0, null)]
+    public void WindowedErrorRate_JudgesOnlyAfterTheMinimumSample(long requests, long errors, double? expected)
     {
-        ProductionMetricsCollector.WindowedErrorRate(requests, errors, new OpsFindingsOptions().ServingLatencyMinSampleCount)
-            .Should().BeApproximately(expected, 0.000001);
+        double? rate = ProductionMetricsCollector.WindowedErrorRate(requests, errors, new OpsFindingsOptions().ServingLatencyMinSampleCount);
+
+        rate.Should().Be(expected);
     }
 
     [UnitTheory]
@@ -132,6 +138,57 @@ public sealed class ProductionHealthMetricsTests
         const long Mb = 1024 * 1024;
 
         ProductionMetricsCollector.ClassifyMemoryPressure(usedMb * Mb, limitMb * Mb).Should().Be(expected);
+    }
+
+    [UnitTest]
+    public async Task CheckHealthAsync_TooFewServedRequests_IsHealthyAndSaysSo()
+    {
+        ServeFailedRequests(new OpsFindingsOptions().ServingLatencyMinSampleCount - 1);
+
+        var result = await CheckProductionMetricsAsync();
+
+        result.Status.Should().Be(HealthStatus.Healthy);
+        result.Description.Should().Contain("to judge the error rate");
+        result.Data["errorRateSampleStatus"].Should().Be("not enough requests measured yet");
+        result.Data.Should().NotContainKey("errorRate");
+    }
+
+    [UnitTest]
+    public async Task CheckHealthAsync_EnoughFailedRequests_IsDegradedWithTheRate()
+    {
+        ServeFailedRequests(new OpsFindingsOptions().ServingLatencyMinSampleCount);
+
+        var result = await CheckProductionMetricsAsync();
+
+        result.Status.Should().Be(HealthStatus.Degraded);
+        result.Data["errorRateSampleStatus"].Should().Be("available");
+        result.Data["errorRate"].Should().Be(1.0);
+    }
+
+    private static void ResetServingWindow() => HonuaTelemetry.ConfigureServingLatency(TimeSpan.FromMinutes(5), 4096);
+
+    private static void ServeFailedRequests(long count)
+    {
+        ResetServingWindow();
+        for (var request = 0; request < count; request++)
+        {
+            HonuaTelemetry.RecordServingLatencySample("ogc-api", statusCode: 500, durationMs: 12);
+        }
+    }
+
+    private static async Task<HealthCheckResult> CheckProductionMetricsAsync()
+    {
+        var tracker = Substitute.For<IActiveDbConnectionTracker>();
+        using var pool = new ConnectionPoolMetrics(tracker);
+        var cache = Substitute.For<ICacheMetricsSnapshotProvider>();
+        cache.GetCacheMetricsSnapshot().Returns(new CacheMetricsSnapshot());
+        var requests = Substitute.For<IHttpRequestMetricsSnapshotProvider>();
+        requests.GetHttpRequestMetricsSnapshot().Returns(new HttpRequestMetricsSnapshot());
+        using var services = new ServiceCollection().BuildServiceProvider();
+        using var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
+            NullLogger<ProductionMetricsCollector>.Instance, services);
+        return await new ProductionMetricsHealthCheck(collector, NullLogger<ProductionMetricsHealthCheck>.Instance)
+            .CheckHealthAsync(new HealthCheckContext());
     }
 
     private static ProductionHealthMetrics CreateHealthyMetrics()

@@ -22,7 +22,7 @@ You'll wire up health probes, Prometheus metrics, OpenTelemetry export, and the 
 | `GET /api/v1/metrics/{health,performance,database,cache,memory,streaming}` | admin | JSON metric snapshots |
 | `GET /monitoring/health/production` | admin | Combined health from live request/cache/connection telemetry |
 | `GET /monitoring/health/comprehensive` | admin | Sanitized ASP.NET health-check report |
-| `GET /monitoring/metrics/{connection-pool,cache,resources,upload-queue,database-resilience}` | admin | Focused operational diagnostics |
+| `GET /monitoring/metrics/{connection-pool,cache,resources,upload-queue,database-resilience}` | admin | Focused operational diagnostics. Here, in `/monitoring/health/production` and in ops-health, `errorRate` is `null` while the server served fewer requests in its serving window (default 5 minutes) than `Observability__OpsFindings__ServingLatencyMinSampleCount` (default 20). Health probes and requests during the warm-up (`Observability__OpsFindings__ServingLatencyWarmUpMinutes`, default 10) do not count. An `errorRate` of 0 means that requests were measured and none failed. |
 | `GET /monitoring/alerts` | admin | Current alert conditions from production thresholds |
 | `GET /api/v1/admin/observability/{errors,telemetry,events,migrations}` | admin | Error history, tracing status, Operate events, migration state |
 | `GET /api/v1/operate/status` | ops-reader or admin | **Server-authoritative aggregated status** — one server-computed verdict, per-domain rollups, and an explicitly sourced SLO posture |
