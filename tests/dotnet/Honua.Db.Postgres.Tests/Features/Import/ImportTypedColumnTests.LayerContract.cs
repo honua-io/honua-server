@@ -54,9 +54,10 @@ public sealed partial class ImportTypedColumnTests
         {
             ReplacementAdmission = async (scope, _) =>
             {
+                var transaction = (NpgsqlTransaction)scope.Transaction;
                 await using var type = new NpgsqlCommand(
                     "SELECT type FROM geometry_columns WHERE f_table_schema = @schema AND f_table_name = @table",
-                    (NpgsqlConnection)scope.Transaction.Connection!, (NpgsqlTransaction)scope.Transaction);
+                    transaction.Connection, transaction);
                 type.Parameters.AddWithValue("schema", dataset.Schema);
                 type.Parameters.AddWithValue("table", scope.StagingTable!);
                 admittedType = await type.ExecuteScalarAsync(CancellationToken.None);

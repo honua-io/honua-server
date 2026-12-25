@@ -111,7 +111,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
             var publisher = new Mock<ILayerPublishingService>();
             publisher.Setup(service => service.RequireImportedTableCanBePublishedAsync(
                     It.IsAny<ImportCommitScope>(), It.IsAny<LayerPublishRequest>(), It.IsAny<CancellationToken>()))
-                .Callback(() => readDuringTheCheck = ReadCodesWithLockTimeout(schemaName))
+                .Callback(() => readDuringTheCheck = ReadCodes(schemaName, lockTimeout: "2s"))
                 .Returns(Task.CompletedTask);
             var publication = new GeoservicesLayerPublicationService(
                 NullLogger<GeoservicesLayerPublicationService>.Instance, publisher.Object);
