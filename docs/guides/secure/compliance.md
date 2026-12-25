@@ -92,7 +92,7 @@ AuditLog__ChainVerification__AnchorFolder=audit-chain  # default
 AuditLog__ChainVerification__Interval=06:00:00         # default
 ```
 
-The `audit-chain-integrity` health check becomes `Degraded` when no published head has been confirmed about 15 minutes after the first check was due, or when two attempts in a row to read or update it fail. Check that the server can read and write the anchor folder. A log that was changed is reported as `Unhealthy` instead.
+The `audit-chain-integrity` health check becomes `Degraded` when no published head has been confirmed about 15 minutes after the first check was due, or when two attempts in a row to read or update it fail. Until the first head is confirmed, a check that could not finish is repeated after 1 minute, then after 2, 4 and so on up to the interval. Check that the server can read and write the anchor folder. A log that was changed is reported as `Unhealthy` instead.
 
 The published head covers the rows up to the last check that passed. Rows written since then are covered only after the next check passes and publishes a new head, so a shorter interval narrows that window. The server never replaces the head with one from earlier in the chain and never deletes objects in the anchor folder, but it writes `head.json` with its own storage credentials and publishes a new one when the file is missing, so the head is only as durable as that storage: keep the anchor folder on storage with versioning or object lock, and compare it with a copy kept in an account the server cannot write. Local file storage is not used as an anchor.
 

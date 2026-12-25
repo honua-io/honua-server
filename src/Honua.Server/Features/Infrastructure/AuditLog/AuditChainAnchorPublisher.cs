@@ -18,6 +18,8 @@ internal sealed partial class AuditChainAnchorPublisher(
     private readonly IAuditChainAnchorStore? _store =
         AuditChainKeyMaterial.IsConfigured(target.Keys.Key) ? target.Store : null;
 
+    public bool AwaitsHead => publication.AwaitsHead;
+
     public void ReportConfiguration()
     {
         if (_store is null)
@@ -116,7 +118,7 @@ internal sealed partial class AuditChainAnchorPublisher(
         }
     }
 
-    [LoggerMessage(EventId = 7335, Level = LogLevel.Warning, Message = "Publishing the verified audit chain head failed; retrying on the next interval.")]
+    [LoggerMessage(EventId = 7335, Level = LogLevel.Warning, Message = "Publishing the verified audit chain head failed; the next pass publishes it again.")]
     private static partial void LogPublishFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 7336, Level = LogLevel.Warning, Message = "No external audit chain anchor is configured, so verification covers only the rows in the database. Configure AuditLog:ChainVerification:Key and S3 or Azure Blob file storage, and leave AuditLog:ChainVerification:AnchorEnabled on.")]

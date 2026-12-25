@@ -20,6 +20,17 @@ internal sealed class AuditChainHeadPublication(IOptions<AuditChainVerificationO
     private bool _headIsOutside;
     private int _failuresInARow;
 
+    public bool AwaitsHead
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _firstHeadDueAt is not null && !_headIsOutside;
+            }
+        }
+    }
+
     public void Expect()
     {
         lock (_gate)
