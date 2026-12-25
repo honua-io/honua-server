@@ -76,7 +76,10 @@ public sealed partial class RowLevelSecurityEndpointsTests
         {
             Metadata = new MetadataV2ObjectMetadata { Id = ownBinding.ResourceId, Name = table },
             StorageBindingIds = [ownBinding.Metadata.Id],
+            PrimaryStorageBindingId = ownBinding.Metadata.Id,
             AccessPolicy = new AccessPolicy { AllowAnonymous = true },
+            Temporal = null,
+            Relationships = [],
             SchemaFields =
             [
                 new MetadataV2Field { Name = "id", Type = MetadataV2FieldType.Integer, Nullable = false, SemanticRoles = ["id.primary"] },
