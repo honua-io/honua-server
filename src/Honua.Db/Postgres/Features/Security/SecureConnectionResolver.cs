@@ -3,6 +3,8 @@
 
 using System.Security.Claims;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Authorization;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.MultiTenancy;
@@ -84,6 +86,8 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
     private readonly ITenantContext? _tenantContext;
 
     internal TenantIsolationOptions? TenantIsolationOptions { get; init; }
+
+    internal IImportedDataConnection? ImportedDataConnection { get; init; }
 
     public SecureConnectionResolver(
         ISecureConnectionRegistry registry,
@@ -292,6 +296,16 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
 
     private async Task<string> ReadConnectionStringAsync(DataConnection connection, CancellationToken cancellationToken)
     {
+        if (connection.ConnectionId == ManagedDataConnection.Id && string.IsNullOrWhiteSpace(connection.SecretRef))
+        {
+            var current = await TryResolveManagedImportConnectionStringAsync(connection, cancellationToken)
+                .ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(current))
+            {
+                return current;
+            }
+        }
+
         string connectionString;
         if (connection.ConnectionStringEncrypted != null)
         {
@@ -324,6 +338,47 @@ internal sealed class SecureConnectionResolver : ISecureConnectionResolver, IRes
         }
 
         return connectionString;
+    }
+
+    private async Task<string?> TryResolveManagedImportConnectionStringAsync(
+        DataConnection connection,
+        CancellationToken cancellationToken)
+    {
+        if (ImportedDataConnection is null)
+        {
+            return null;
+        }
+
+        string? current;
+        try
+        {
+            current = await ImportedDataConnection.ResolveConnectionStringAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            // Fall back to the stored encrypted copy if live server resolution is unavailable.
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(current))
+        {
+            return null;
+        }
+
+        try
+        {
+            var builder = new NpgsqlConnectionStringBuilder(current);
+            var sameDatabase =
+                string.Equals(builder.Host, connection.Host, StringComparison.OrdinalIgnoreCase)
+                && builder.Port == connection.Port
+                && string.Equals(builder.Database, connection.DatabaseName, StringComparison.Ordinal);
+            return sameDatabase ? current : null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 
     public string ApplyStoredSslMode(DataConnection connection, string connectionString)
