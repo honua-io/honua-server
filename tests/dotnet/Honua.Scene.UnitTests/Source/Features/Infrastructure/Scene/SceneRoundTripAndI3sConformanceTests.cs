@@ -359,11 +359,13 @@ public sealed class SceneRoundTripAndI3sConformanceTests : IDisposable
                 {
                     FileId = "f1", FileName = "tileset.json", StoragePath = "scenes/restarted/tileset.json",
                     ContentType = "application/json", SizeBytes = 1024, UploadedAt = DateTimeOffset.UtcNow,
+                    Provider = CloudStorageProvider.Local,
                 },
                 new CloudFile
                 {
                     FileId = "f2", FileName = "root.b3dm", StoragePath = "scenes/restarted/root.b3dm",
                     ContentType = "application/octet-stream", SizeBytes = 2048, UploadedAt = DateTimeOffset.UtcNow,
+                    Provider = CloudStorageProvider.Local,
                 },
             ]);
         var record = new SceneDatasetRecord
