@@ -3,11 +3,9 @@
 
 using System.Net;
 using FluentAssertions;
-using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Admin;
 
@@ -44,7 +42,7 @@ public sealed partial class LayerPublishingIntegrationTests
             caseDuplicate.StatusCode.Should().Be(HttpStatusCode.Conflict, caseDuplicate.Payload);
             (await GetLayerRowCountForTablesAsync(tableA, tableB, tableC)).Should().Be(1);
 
-            var internalId = await GetServiceIdByNameAsync(serviceName);
+            var internalId = GetServiceIdByName(serviceName);
             var idCollision = await PostPublishLayerAsync(NewServiceRequest(tableC, internalId, requireNewService: true));
             idCollision.StatusCode.Should().Be(HttpStatusCode.Conflict, idCollision.Payload);
             idCollision.Payload.Should().Contain("A service with this name already exists.");
@@ -65,15 +63,10 @@ public sealed partial class LayerPublishingIntegrationTests
         }
     }
 
-    private async Task<string> GetServiceIdByNameAsync(string serviceName)
-    {
-        using var scope = _fixture.Services.CreateScope();
-        var graphStore = scope.ServiceProvider.GetRequiredService<IMetadataV2GraphStore>();
-        var current = await graphStore.GetCurrentAsync();
-        return current.Graph.Services
+    private string GetServiceIdByName(string serviceName)
+        => _fixture.GetCurrentV2GraphSnapshot().Graph.Services
             .Single(service => string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase))
             .Metadata.Id;
-    }
 
     private async Task<int> GetLayerRowCountForTablesAsync(params string[] tables)
     {
