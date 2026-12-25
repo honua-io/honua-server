@@ -264,22 +264,21 @@ public sealed class AgentAnalysisToLayerJourneyTests
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp")]
-    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     [SecurityTest]
-    public async Task PublishResult_ApprovedForAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedAndCopiesNothing()
+    public async Task PublishResult_ByAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedBeforeAnyoneIsAsked()
     {
         await using var host = await AgentJourneyHost.StartAsync();
         using var owner = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
         var jobId = await host.SubmitOgcBufferAsync(owner, HonoluluPointWkb);
         (await new McpJsonRpcClient(owner).WaitForJobAsync(jobId)).Should().Be("Succeeded");
         using var agent = await HumanApprovedOperation.CreateAgentClientAsync(host.Fixture);
-        var proposalId = await ProposePublishAsync(host, new McpJsonRpcClient(agent), jobId);
-        var importsBefore = await host.CountResultImportsAsync();
+        var proposalsBefore = await host.CountProposalsAsync();
 
-        await host.ApproveRefusedAsync(proposalId, jobId);
+        var propose = () => ProposePublishAsync(host, new McpJsonRpcClient(agent), jobId);
 
-        (await host.CountResultImportsAsync()).Should().Be(importsBefore, "the agent's access to the source job is re-established before anything is copied");
+        (await propose.Should().ThrowAsync<Xunit.Sdk.XunitException>()).WithMessage("*No proposal was filed*");
+        (await host.CountProposalsAsync()).Should().Be(proposalsBefore);
     }
 
     [IntegrationTest]
@@ -309,6 +308,34 @@ public sealed class AgentAnalysisToLayerJourneyTests
         using var agent = await HumanApprovedOperation.CreateAgentClientAsync(host.Fixture);
 
         await AssertApprovedIngestRefusedAsync(host, agent);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ProposingCall_ThatCanOnlyFail_IsRefusedBeforeAnyoneIsAsked()
+    {
+        await using var host = await AgentJourneyHost.StartAsync();
+        using var agent = await HumanApprovedOperation.CreateProposerClientAsync(host.Fixture);
+        var mcp = new McpJsonRpcClient(agent);
+        var imported = $"existing{Guid.NewGuid():N}";
+        await host.ApproveCompletedAsync(await ProposeIngestAsync(mcp, imported));
+        var proposalsBefore = await host.CountProposalsAsync();
+
+        var existingTable = () => ProposeIngestAsync(mcp, imported);
+        var brokenGeoJson = () => mcp.CallToolAsync("honua_ingest_dataset", JsonElement.Parse(
+            """{"format":"geojson","data":"{\"type\":\"FeatureCollection\",\"features\":[","datasetName":"brokenjson"}"""));
+        var csvWithoutItsColumns = () => mcp.CallToolAsync("honua_ingest_dataset", JsonElement.Parse(
+            """{"format":"csv","data":"name,x,y\nHonolulu,-157.86,21.31","datasetName":"wrongcolumns","longitudeColumn":"lon","latitudeColumn":"lat"}"""));
+        var mapWithAWrongSlug = () => mcp.CallToolAsync("honua_publish_map", JsonElement.Parse(
+            """{"title":"Parcels","routeSlug":"Not A Slug"}"""));
+
+        await existingTable.Should().ThrowAsync<Xunit.Sdk.XunitException>();
+        await brokenGeoJson.Should().ThrowAsync<Xunit.Sdk.XunitException>();
+        await csvWithoutItsColumns.Should().ThrowAsync<Xunit.Sdk.XunitException>();
+        await mapWithAWrongSlug.Should().ThrowAsync<Xunit.Sdk.XunitException>();
+        (await host.CountProposalsAsync()).Should().Be(proposalsBefore, "nobody is asked to approve a call that can only fail");
     }
 
     private static Dictionary<string, string> ImportPolicy(string decision) => new()

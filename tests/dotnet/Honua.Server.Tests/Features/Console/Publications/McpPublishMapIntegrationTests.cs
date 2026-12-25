@@ -128,23 +128,20 @@ public sealed class McpPublishMapIntegrationTests : IAsyncLifetime
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp")]
     [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
-    public async Task ToolsCall_PublishMap_MissingPublishedServiceDependency_FailsReplayWithActionableReason()
+    public async Task ToolsCall_PublishMap_MissingPublishedServiceDependency_IsRefusedBeforeAnyoneIsAsked()
     {
-        var proposalId = await ProposePublishMapAsync(_agentClient, new
+        var result = await CallPublishMapAsync(_agentClient, new
         {
             title = "Broken Dependency Map",
             routeSlug = $"mcp-broken-dep-{Guid.NewGuid():N}",
             dependencies = new[] { new { kind = "published-service", refId = "nonexistent-service" } },
         });
 
-        using var human = await EmulatedHumanApprovalSession.CreateClientAsync(
-            _fixture.Services,
-            () => _fixture.CreateClient());
-        var approval = await ApproveAsync(human, proposalId);
-
-        approval.GetProperty("status").GetString().Should().Be("Failed");
-        var summary = approval.GetRawText();
-        summary.Should().MatchRegex("(?i)(nonexistent-service|published service)");
+        result.GetProperty("isError").GetBoolean().Should().BeTrue();
+        var refusal = result.GetProperty("structuredContent");
+        refusal.GetProperty("code").GetString().Should().Be("failed_precondition");
+        refusal.GetProperty("message").GetString().Should().Contain("nonexistent-service");
+        refusal.TryGetProperty("proposalId", out _).Should().BeFalse();
     }
 
     private static async Task AssertServesMapDocumentAsync(HttpResponseMessage published)
@@ -158,6 +155,18 @@ public sealed class McpPublishMapIntegrationTests : IAsyncLifetime
 
     private static async Task<string> ProposePublishMapAsync(HttpClient client, object arguments)
     {
+        var result = await CallPublishMapAsync(client, arguments);
+        var body = result.GetRawText();
+        (result.TryGetProperty("isError", out var flag) && flag.ValueKind == JsonValueKind.True).Should().BeFalse(body);
+        var structured = result.GetProperty("structuredContent");
+        structured.GetProperty("status").GetString().Should().Be("AwaitingApproval", body);
+        var proposalId = structured.GetProperty("proposalId").GetString();
+        proposalId.Should().NotBeNullOrWhiteSpace(body);
+        return proposalId!;
+    }
+
+    private static async Task<JsonElement> CallPublishMapAsync(HttpClient client, object arguments)
+    {
         using var response = await client.PostAsJsonAsync("/mcp", new
         {
             jsonrpc = "2.0",
@@ -169,13 +178,7 @@ public sealed class McpPublishMapIntegrationTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         using var document = JsonDocument.Parse(body);
         document.RootElement.TryGetProperty("error", out _).Should().BeFalse(body);
-        var result = document.RootElement.GetProperty("result");
-        (result.TryGetProperty("isError", out var flag) && flag.ValueKind == JsonValueKind.True).Should().BeFalse(body);
-        var structured = result.GetProperty("structuredContent");
-        structured.GetProperty("status").GetString().Should().Be("AwaitingApproval", body);
-        var proposalId = structured.GetProperty("proposalId").GetString();
-        proposalId.Should().NotBeNullOrWhiteSpace(body);
-        return proposalId!;
+        return document.RootElement.GetProperty("result").Clone();
     }
 
     private static async Task<JsonElement> ApproveAsync(HttpClient human, string proposalId)
