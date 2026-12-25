@@ -551,6 +551,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: write
+      id-token: write
     steps:
       - name: Refuse a candidate that is not this run's commit
         # Provenance binds to github.sha; a build of any other sha is unpinnable.
@@ -577,7 +579,7 @@ jobs:
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
           mkdir -p "${RUNNER_TEMP}/nightly-tooling"
-          git archive "${GITHUB_SHA}" scripts/ci/verify-serving-image-boundary.py scripts/ci/promote-verified-image.py scripts/ci/immutable-container-tags.py \
+          git archive "${GITHUB_SHA}" scripts/ci/verify-serving-image-boundary.py scripts/ci/promote-verified-image.py scripts/ci/immutable-container-tags.py scripts/ci/nuget-lock-to-cyclonedx.py \
             | tar -x -C "${RUNNER_TEMP}/nightly-tooling"
 
       - name: Set up Docker Buildx
@@ -688,6 +690,58 @@ jobs:
             --candidate "$CANDIDATE" \
             --staging-tag "boundary-candidate-nightly-aot-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}" \
             --authfile "$HOME/.docker/config.json"
+
+      - name: Resolve nightly AOT child image digest
+        id: child
+        shell: bash
+        env:
+          CANDIDATE: ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}@${{ steps.build.outputs.digest }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          child_digest="$(skopeo inspect --authfile "$HOME/.docker/config.json" --raw "docker://${CANDIDATE}" | jq -er --arg arch "${TARGET_ARCH}" '
+            if .manifests then
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch and (.annotations["vnd.docker.reference.type"] // "") == "") | .digest]
+              | unique
+              | if length == 1 then .[0] else error("expected exactly one linux/" + $arch + " child manifest") end
+            else
+              error("expected an OCI image index for " + $arch)
+            end
+          ')"
+          if [[ ! "$child_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::resolved child digest is invalid: ${child_digest}"
+            exit 1
+          fi
+          echo "digest=${child_digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate nightly AOT NuGet CycloneDX SBOM
+        shell: bash
+        env:
+          CHILD_DIGEST: ${{ steps.child.outputs.digest }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          IMAGE_NAME: ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}
+        run: |
+          set -euo pipefail
+          case "${TARGET_ARCH}" in
+            amd64) rid="linux-x64" ;;
+            arm64) rid="linux-arm64" ;;
+            *) echo "::error::unsupported architecture: ${TARGET_ARCH}"; exit 1 ;;
+          esac
+          lock_file="eng/nuget-locks/honua-server.aot-postgis.${rid}.lock.json"
+          python3 "${RUNNER_TEMP}/nightly-tooling/scripts/ci/nuget-lock-to-cyclonedx.py" \
+            --lock-file "${lock_file}" \
+            --image-name "${IMAGE_NAME}" \
+            --image-digest "${CHILD_DIGEST}" \
+            --lock-label "${lock_file}" \
+            --output "${RUNNER_TEMP}/server-aot-nuget-${TARGET_ARCH}.cdx.json"
+
+      - name: Attest nightly AOT NuGet CycloneDX SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}
+          subject-digest: ${{ steps.child.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/server-aot-nuget-${{ matrix.arch }}.cdx.json
+          push-to-registry: true
 
   build-lambda-aot:
     if: ${{ !inputs.ecs_only }}
