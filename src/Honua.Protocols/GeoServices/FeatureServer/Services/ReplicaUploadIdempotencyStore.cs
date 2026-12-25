@@ -41,6 +41,9 @@ internal sealed class ReplicaUploadRecord
     [JsonPropertyName("addResults")]
     public ServiceLayerEditResult[]? AddResults { get; set; }
 
+    [JsonPropertyName("editResults")]
+    public ServiceLayerEditResult[]? EditResults { get; set; }
+
     [JsonPropertyName("conflicts")]
     public SynchronizeReplicaConflict[]? Conflicts { get; set; }
 

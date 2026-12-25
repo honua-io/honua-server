@@ -15,6 +15,7 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
     private readonly FeatureServerEditsHandler _editsHandler;
     private readonly EditLimits _editLimits;
     private readonly List<ServiceLayerEditResult> _addResults = [];
+    private readonly List<ServiceLayerEditResult> _layerEditResults = [];
     private bool _trackingLayer;
 
     public FeatureServerReplicaEditApplier(FeatureServerEditsHandler editsHandler, EditLimits editLimits)
@@ -24,6 +25,8 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
     }
 
     public IReadOnlyList<ServiceLayerEditResult> AddResults => _addResults;
+
+    public IReadOnlyList<ServiceLayerEditResult> LayerEditResults => _layerEditResults;
 
     public bool LastApplyDispatched { get; private set; }
 
@@ -88,6 +91,14 @@ internal sealed class FeatureServerReplicaEditApplier : IReplicaEditApplier
         {
             _addResults.Add(new ServiceLayerEditResult { Id = publicLayerId, AddResults = addResults });
         }
+
+        _layerEditResults.Add(new ServiceLayerEditResult
+        {
+            Id = publicLayerId,
+            AddResults = response.AddResults,
+            UpdateResults = response.UpdateResults,
+            DeleteResults = response.DeleteResults,
+        });
 
         var appliedAdds = CountSuccessful(response.AddResults);
         var appliedUpdates = CountSuccessful(response.UpdateResults);
