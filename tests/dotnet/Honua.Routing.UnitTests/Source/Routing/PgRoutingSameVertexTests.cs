@@ -181,7 +181,7 @@ public sealed class PgRoutingSameVertexTests
 
         await builder.BuildAsync("roads", 1, 1, CancellationToken.None);
 
-        var createEdgesSql = Assert.Single(session.Sql, sql => sql.StartsWith("CREATE TABLE", StringComparison.Ordinal) && sql.Contains("_edges AS", StringComparison.Ordinal));
+        var createEdgesSql = Assert.Single(session.Sql, sql => sql.StartsWith("CREATE TABLE", StringComparison.Ordinal) && sql.Split('\n')[0].Contains("_edges AS", StringComparison.Ordinal));
         Assert.Contains("\"drive_cost\"", createEdgesSql, StringComparison.Ordinal);
         Assert.Contains("\"drive_rev_cost\"", createEdgesSql, StringComparison.Ordinal);
         Assert.Contains("\"walk_cost\"", createEdgesSql, StringComparison.Ordinal);
