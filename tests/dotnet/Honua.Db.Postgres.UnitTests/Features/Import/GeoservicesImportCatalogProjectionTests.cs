@@ -113,7 +113,7 @@ public sealed class GeoservicesImportCatalogProjectionTests
             Type = MetadataV2ObjectType.FeatureDataset,
             SchemaFields =
             [
-                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger },
+                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
                 new MetadataV2Field { Name = "well_depth", Type = MetadataV2FieldType.Double },
                 new MetadataV2Field { Name = "xmin_src", Type = MetadataV2FieldType.String },
                 new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry }
