@@ -43,7 +43,8 @@ internal static partial class WmsRequestHandlers
     // Only a number or an instant has a nearest value. A list or a range has one for each of its values.
     private static bool CanBeRounded(string requested, DeclaredWmsDimension dimension)
     {
-        var values = requested.Split(',', '/');
+        // A range may end with a resolution, which is not a value.
+        string[] values = [.. requested.Split(',').SelectMany(static item => item.Split('/').Take(2))];
         return (values.Length == 1 || dimension.MultipleValues)
                && Array.TrueForAll(values, value => IsNumber(value) || ReadInstant(value) is not null || AsksForAdvertisedCurrent(value, dimension));
     }

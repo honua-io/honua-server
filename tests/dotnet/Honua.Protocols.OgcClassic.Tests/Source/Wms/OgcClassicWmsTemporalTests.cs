@@ -304,6 +304,7 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
     [IntegrationTheory]
     [InlineData("2000-01-01T00:00:10Z", HttpStatusCode.OK)]
     [InlineData("2000-01-01T00:00:00Z,2000-01-01T00:00:30Z", HttpStatusCode.OK)]
+    [InlineData("2000-01-01T00:00:00Z/2000-01-01T00:00:20Z/PT5S", HttpStatusCode.OK)]
     [InlineData("current", HttpStatusCode.BadRequest)]
     [Operation(Operations.Wms)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
