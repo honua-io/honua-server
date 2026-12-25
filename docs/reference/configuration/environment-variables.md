@@ -397,6 +397,7 @@ A request over one of these limits returns a 400 error that names the limit. The
 
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
+- **Form submission lists:** at most 100 `attachments`, 5,000 `values` and 10,000 row IDs and sections in `repeatRowIds`.
 
 These limits follow the named settings:
 
