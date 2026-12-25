@@ -245,6 +245,7 @@ internal static class StandardErrorResponseFormatter
         // WMS 1.3.0 §7.3.3.4: ServiceExceptionReport MUST be returned with HTTP 200 OK.
         return new ErrorEnvelopeResult(
             Results.Content(xmlContent, "application/xml", System.Text.Encoding.UTF8, StatusCodes.Status200OK),
+            errorResponse.StatusCode,
             errorResponse.StatusCode);
     }
 
@@ -315,7 +316,7 @@ internal static class StandardErrorResponseFormatter
             statusCode: options.GeoServicesUseHttpStatus || forbiddenUsesHttpStatus
                 ? errorResponse.StatusCode
                 : StatusCodes.Status200OK);
-        return new ErrorEnvelopeResult(envelope, bodyCode);
+        return new ErrorEnvelopeResult(envelope, errorResponse.StatusCode, bodyCode);
     }
 
     private static IResult FormatGenericError(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)

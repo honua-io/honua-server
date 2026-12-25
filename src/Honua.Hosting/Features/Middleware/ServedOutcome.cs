@@ -9,24 +9,28 @@ namespace Honua.Infrastructure.Middleware;
 // not say how the request ended.
 internal static class ServedOutcome
 {
-    private static readonly object ErrorCodeKey = new();
-    private const int InvalidTokenCode = 498;
-    private const int TokenRequiredCode = 499;
+    private static readonly object ErrorKey = new();
 
     internal static int ResolveStatusCode(HttpContext context)
     {
         var transportStatus = context.Response.StatusCode;
-        if (transportStatus >= StatusCodes.Status400BadRequest || ErrorCode(context) is not { } errorCode)
+        if (transportStatus >= StatusCodes.Status400BadRequest || Error(context) is not { } error)
         {
             return transportStatus;
         }
 
-        return errorCode is InvalidTokenCode or TokenRequiredCode ? StatusCodes.Status401Unauthorized : errorCode;
+        return error.StatusCode;
     }
 
     internal static int? ErrorCode(HttpContext context)
-        => context.Items.TryGetValue(ErrorCodeKey, out var value) && value is int errorCode ? errorCode : null;
+        => Error(context)?.BodyCode;
 
-    internal static void RecordErrorCode(HttpContext context, int errorCode)
-        => context.Items[ErrorCodeKey] = errorCode;
+    // The body code can differ from the status: 499 stands for 401, and a status without a body code of its own is sent as 500.
+    internal static void RecordError(HttpContext context, int statusCode, int bodyCode)
+        => context.Items[ErrorKey] = new ReportedError(statusCode, bodyCode);
+
+    private static ReportedError? Error(HttpContext context)
+        => context.Items.TryGetValue(ErrorKey, out var value) ? value as ReportedError : null;
+
+    private sealed record ReportedError(int StatusCode, int BodyCode);
 }

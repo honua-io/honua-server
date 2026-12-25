@@ -1436,7 +1436,7 @@ internal static partial class WmsRequestHandlers
                 }
 
                 var bytes = SkiaMapRenderer.EncodeSurface(surface, imageFormat);
-                ServedOutcome.RecordErrorCode(httpContext, errorCode);
+                ServedOutcome.RecordError(httpContext, errorCode, errorCode);
                 httpContext.Response.StatusCode = StatusCodes.Status200OK;
                 httpContext.Response.ContentType = contentType;
                 httpContext.Response.ContentLength = bytes.Length;

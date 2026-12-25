@@ -20,6 +20,7 @@ public sealed partial class ServingObservabilityContractTests
     [InlineData("/rest/services/demo/FeatureServer/0/query", "FeatureServer", 500)]
     [InlineData("/rest/services/demo/FeatureServer/0/query", "FeatureServer", 503)]
     [InlineData("/rest/services/demo/FeatureServer/0/query", "FeatureServer", 400)]
+    [InlineData("/rest/services/demo/FeatureServer/0/query", "FeatureServer", 412)]
     public async Task ServedError_CountsInTheServingViewUnderItsProtocol(string path, string protocol, int code)
     {
         await using var app = await StartServingHostAsync(path, code);
