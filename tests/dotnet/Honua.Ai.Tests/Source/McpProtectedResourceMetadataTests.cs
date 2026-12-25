@@ -21,7 +21,7 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 [Collection("Database")]
 [Protocol(TestProtocols.Mcp)]
 [Operation(Operations.GetMetadata)]
-public sealed class McpProtectedResourceMetadataTests
+public sealed partial class McpProtectedResourceMetadataTests
 {
     // The metadata path is spelled as a literal at each request site below rather than
     // routed through a constant. EndpointRegistryDriftTests proves every EndpointRegistry
@@ -103,6 +103,7 @@ public sealed class McpProtectedResourceMetadataTests
             .ConfigureWebHost(builder =>
             {
                 builder.UseSetting("Oidc:AzureAd:Enabled", "true");
+                builder.UseSetting("Oidc:McpAuthorizationProviders:1", "azuread");
                 builder.UseSetting("Oidc:AzureAd:TenantId", TestTenantId);
                 builder.UseSetting("Oidc:AzureAd:ClientId", TestClientId);
                 builder.UseSetting("Oidc:AzureAd:ClientSecret", "azure-secret-value-minimum-length");
@@ -202,6 +203,72 @@ public sealed class McpProtectedResourceMetadataTests
                 "there is no metadata document to point a resource_metadata parameter at");
     }
 
+    [UnitTest]
+    public void TryBuildChallenge_WhenNoProviderIsListedForMcp_EmitsNoChallenge()
+    {
+        var context = CreateHttpContext(oidcEnabled: true, mcpProviders: []);
+
+        McpProtectedResourceMetadataEndpointExtensions.TryBuildChallenge(context, out _)
+            .Should().BeFalse("a sign-in whose tokens carry no honua.mcp scope can call no tool");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /.well-known/oauth-protected-resource/mcp")]
+    [Endpoint("POST /mcp")]
+    public async Task ProviderNotListedForMcp_IsNotAdvertised_AndARefusedApiKeyIsNamed()
+    {
+        var fixture = CreateOidcFixture()
+            .ConfigureWebHost(builder => builder.UseSetting("Oidc:McpAuthorizationProviders:0", string.Empty));
+
+        try
+        {
+            await fixture.InitializeAsync();
+            using var client = fixture.CreateClient();
+
+            var metadata = await client.GetAsync("/.well-known/oauth-protected-resource/mcp");
+            metadata.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            await AssertRefusedApiKeyIsNamedAsync(client);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /mcp")]
+    public async Task RefusedApiKey_WhereOAuthSignInIsOffered_IsStillAnsweredAsAnApiKey()
+    {
+        var fixture = CreateOidcFixture();
+
+        try
+        {
+            await fixture.InitializeAsync();
+            using var client = fixture.CreateClient();
+
+            await AssertRefusedApiKeyIsNamedAsync(client);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static async Task AssertRefusedApiKeyIsNamedAsync(HttpClient client)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent(
+                """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Add("X-API-Key", "refused-key");
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.Select(challenge => challenge.Scheme).Should().Contain("ApiKey").And.NotContain("Bearer");
+        (await response.Content.ReadAsStringAsync()).Should().Contain("The API key was refused").And.NotContain("bearer token");
+    }
+
     [Fact]
     [Trait("Category", "Unit")]
     public void ResolveAuthorizationServers_WhenOidcDisabled_IsEmpty()
@@ -209,6 +276,7 @@ public sealed class McpProtectedResourceMetadataTests
         var options = new OidcAuthenticationOptions
         {
             Enabled = false,
+            McpAuthorizationProviders = ["oidc"],
             Generic = new GenericOidcProviderOptions
             {
                 Enabled = true,
@@ -217,7 +285,7 @@ public sealed class McpProtectedResourceMetadataTests
             }
         };
 
-        McpProtectedResourceMetadata.ResolveAuthorizationServers(options).Should().BeEmpty(
+        OidcProviderCatalog.GetMcpAuthorizationServers(options).Should().BeEmpty(
             "a provider configured under a disabled OIDC section is not an authorization server for this resource");
     }
 
@@ -228,6 +296,7 @@ public sealed class McpProtectedResourceMetadataTests
         var options = new OidcAuthenticationOptions
         {
             Enabled = true,
+            McpAuthorizationProviders = ["oidc"],
             Generic = new GenericOidcProviderOptions
             {
                 Enabled = true,
@@ -235,15 +304,16 @@ public sealed class McpProtectedResourceMetadataTests
             }
         };
 
-        McpProtectedResourceMetadata.ResolveAuthorizationServers(options).Should().BeEmpty(
+        OidcProviderCatalog.GetMcpAuthorizationServers(options).Should().BeEmpty(
             "an authority without a client id is not a valid provider");
     }
 
-    private static DefaultHttpContext CreateHttpContext(bool oidcEnabled)
+    private static DefaultHttpContext CreateHttpContext(bool oidcEnabled, string[]? mcpProviders = null)
     {
         var oidcOptions = new OidcAuthenticationOptions
         {
             Enabled = oidcEnabled,
+            McpAuthorizationProviders = mcpProviders ?? ["oidc"],
             Generic = new GenericOidcProviderOptions
             {
                 Enabled = true,
@@ -290,6 +360,7 @@ public sealed class McpProtectedResourceMetadataTests
                 builder.UseSetting("Oidc:TokenValidation:ValidateIssuerSigningKey", "false");
                 builder.UseSetting("Oidc:TokenValidation:SymmetricSigningKey", "test-key-at-least-32-characters-long-for-testing");
                 builder.UseSetting("Oidc:Generic:Enabled", "true");
+                builder.UseSetting("Oidc:McpAuthorizationProviders:0", "oidc");
                 builder.UseSetting("Oidc:Generic:Authority", GenericAuthority);
                 builder.UseSetting("Oidc:Generic:ClientId", "generic-client-id");
                 builder.UseSetting("Oidc:Generic:DisplayName", "External Provider");

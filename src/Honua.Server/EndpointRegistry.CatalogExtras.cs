@@ -130,7 +130,7 @@ public static partial class EndpointRegistry
         new("GET", "/mcp"),
         new("DELETE", "/mcp"),
         // RFC 9728 protected-resource metadata for the /mcp resource. Mapped
-        // only when an OIDC authority is configured; absent otherwise.
+        // only when Oidc:McpAuthorizationProviders names a configured provider.
         new("GET", "/.well-known/oauth-protected-resource/mcp"),
 
         // Spec plan / apply engine.

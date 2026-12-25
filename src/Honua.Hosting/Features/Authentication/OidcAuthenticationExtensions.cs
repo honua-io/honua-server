@@ -21,7 +21,7 @@ namespace Honua.Infrastructure.Authentication;
 
 public static partial class OidcAuthenticationExtensions
 {
-    private sealed class EmptyRuntimeProviderSource : IOidcRuntimeProviderSource
+    internal sealed class EmptyRuntimeProviderSource : IOidcRuntimeProviderSource
     {
         public static readonly EmptyRuntimeProviderSource Instance = new();
 
