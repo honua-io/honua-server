@@ -347,7 +347,7 @@ public sealed class OgcRecordsEndpointTests : IClassFixture<OgcRecordsEndpointTe
             }
             else
             {
-                filtered.Should().BeEmpty();
+                filtered.Should().Equal($"layer:pub-layer-{WebAppFixture.TestLayerId}");
             }
         }
         finally
