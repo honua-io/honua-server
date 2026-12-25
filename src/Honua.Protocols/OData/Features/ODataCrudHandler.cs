@@ -155,6 +155,7 @@ internal sealed class ODataCrudHandler(
                     select: select);
             }
 
+            ODataCrsUtilities.SetContentCrsHeader(context, resource.ReadSrid() ?? 4326);
             HonuaTelemetry.SetSuccess(activity);
         }
 
