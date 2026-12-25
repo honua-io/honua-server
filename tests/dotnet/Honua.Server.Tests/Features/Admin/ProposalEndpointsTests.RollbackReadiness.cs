@@ -45,7 +45,7 @@ public sealed partial class ProposalEndpointsTests
             Message = "Reader compatibility is unknown, so the prior image was not started.",
         };
         var expectedDetail = RestoreGuardedDeployOperationExecutor.FormatRefusal(decision);
-        const string sensitiveReason = "token=c2VjcmV0\u202E";
+        const string sensitiveReason = "token=c2VjcmV0, \u202E";
         _host.DeployExecutor.PlanOverride = request => Task.FromResult<OperationProposalPlan?>(new OperationProposalPlan
         {
             Summary = "Deploy rev-141 to cell",
@@ -63,9 +63,10 @@ public sealed partial class ProposalEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         var json = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(json);
+        document.RootElement.GetProperty("code").GetString().Should().Be(PreMigrationRestoreCodes.ReadbackIncomplete);
         document.RootElement.GetProperty("blockingReasons").EnumerateArray()
             .Select(element => element.GetString())
-            .Should().Equal(expectedDetail, @"token=[REDACTED]\u202E");
+            .Should().Equal(expectedDetail, @"token=[REDACTED], \u202E");
         json.Should().NotContain("c2VjcmV0");
         document.RootElement.GetProperty("blockingReasons")[1].GetString().Should().NotContain("\u202E");
     }
