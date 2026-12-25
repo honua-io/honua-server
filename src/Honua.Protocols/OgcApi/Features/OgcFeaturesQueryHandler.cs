@@ -152,10 +152,11 @@ internal sealed partial class OgcFeaturesQueryHandler(
                 return StandardErrorHelpers.CreateBadRequest(context, cursorParse.Error ?? "Invalid cursor parameter.");
             }
 
-            var sortBinding = !string.IsNullOrWhiteSpace(sortby) && _providerQueryRouter is not null &&
+            var storageBinding = _providerQueryRouter is not null &&
                 service is not null && ShouldRouteProviderReader(publication)
                 ? snapshot.ResolveStorageBinding(publication)
                 : null;
+            var sortBinding = string.IsNullOrWhiteSpace(sortby) ? null : storageBinding;
             var queryAdapterResult = await input.ConvertAsync(_queryParameterAdapter, sortBinding, cancellationToken)
                 .ConfigureAwait(false);
             if (!queryAdapterResult.IsSuccess || queryAdapterResult.Query == null)
@@ -187,7 +188,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             var effectiveLimit = query.Limit ?? 0;
             var effectiveOffset = query.Offset ?? 0;
-            var canUseKeysetCursor = CanUseKeysetCursor(resource, sortby);
+            var canUseKeysetCursor = CanUseKeysetCursor(resource, storageBinding, sortby);
             var projectedProperties = query.OutFields?.ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
             query = EnsureGmlOutFields(WidenOutFieldsForComputed(query, exposedFields), callerResource, outputFormat);
             var hiddenFields = GetHiddenFields(resource);
@@ -246,6 +247,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             if (hasCompatibleStreamingStore && string.Equals(outputFormat, MediaTypes.Csv, StringComparison.OrdinalIgnoreCase))
             {
+                SignalCsvOffsetCap(context.Response, query, cursor);
                 var csvFieldNames = ResolveExposedCsvFieldNames(callerResource, projectedProperties, exposedFields);
                 return CreateStreamingCsvResult(streamingFeatureStore, new CsvStreamQuery(resource, layerId, query)
                 {

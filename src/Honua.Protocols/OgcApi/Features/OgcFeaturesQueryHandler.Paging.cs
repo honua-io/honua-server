@@ -61,9 +61,11 @@ internal sealed partial class OgcFeaturesQueryHandler
         public QueryResult<GmlFeature>? Gml { get; init; }
     }
 
-    private static bool CanUseKeysetCursor(MetadataV2Object resource, string? sortby)
+    private static bool CanUseKeysetCursor(
+        MetadataV2Object resource, MetadataV2StorageBinding? storageBinding, string? sortby)
         => string.IsNullOrWhiteSpace(sortby)
-            && resource.FindPrimaryIdField() is { Type: MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger };
+            && resource.FindPrimaryIdField() is { Type: MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger } idField
+            && (storageBinding is null || FeatureStorageMapping.FromMetadata(resource, storageBinding).IsKeyedBy(idField));
 
     private static UnifiedQuery OrderForCursor(UnifiedQuery query, long? cursor, MetadataV2Object resource)
         => cursor.HasValue && resource.FindPrimaryIdField() is { } idField
@@ -97,6 +99,17 @@ internal sealed partial class OgcFeaturesQueryHandler
         if (source.Gml is { Items.Length: > 0 } g) return g.Items[^1].Id;
         return null;
     }
+
+    // A CSV page carries no next link, so the header is the only sign that offset paging ends here.
+    private void SignalCsvOffsetCap(HttpResponse response, FeatureQuery query, long? cursor)
+        => SignalOffsetCap(response, new ItemsPagingState
+        {
+            Limit = query.Limit ?? 0,
+            Offset = query.Offset ?? 0,
+            MaxOffset = _maxOffset,
+            HasMoreResults = true,
+            AfterCursor = cursor
+        });
 
     private static void SignalOffsetCap(HttpResponse response, ItemsPagingState paging)
     {

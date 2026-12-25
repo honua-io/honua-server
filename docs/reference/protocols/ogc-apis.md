@@ -54,7 +54,7 @@ On managed PostgreSQL layers, concurrent PATCH requests may return `409 Conflict
 | Parameter | Notes |
 | --- | --- |
 | `f` | `geojson`, `json`, `gml`, `csv`, `html`. |
-| `limit`, `offset`, `cursor` | Paging, normalized by server limits. Default-order requests whose next page would pass `Limits:Query:MaxOffset` (default 1,000,000) continue via a keyset `next` link carrying `cursor=<last-id>` so every row remains reachable. Explicit `sortby` requests keep offset paging: a page that stops at the cap with rows remaining carries a `Honua-Paging-Limit` response header and no `next` link, and a larger `offset` returns 400 naming the setting. |
+| `limit`, `offset`, `cursor` | Paging, normalized by server limits. Default-order requests whose next page would pass `Limits:Query:MaxOffset` (default 1,000,000) continue via a keyset `next` link carrying `cursor=<last-id>` so every row remains reachable. Explicit `sortby` requests, and collections whose published id is not the storage key, keep offset paging: a page that stops at the cap with rows remaining carries a `Honua-Paging-Limit` response header and no `next` link, and a larger `offset` returns 400 naming the setting. A CSV page has no links, so it carries the header whenever the next offset would pass the cap. |
 | `ids`, `properties`, `sortby` | ID filter, property projection, `+`/`-`/`asc`/`desc` sorting. |
 | `bbox`, `bbox-crs` | 4 or 6 values; anti-meridian supported; any registry-resolvable EPSG CRS. |
 | `crs` | Output CRS; response includes `Content-Crs`. Part 2 CRS conformance is advertised and exercised by the CITE evidence bundle. |

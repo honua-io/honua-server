@@ -136,6 +136,13 @@ public sealed record FeatureStorageMapping(
     // Rows keep their attributes in one JSONB document beside the physical key, as in the managed store.
     public bool StoresAttributesAsDocument => !string.IsNullOrWhiteSpace(AttributesColumn);
 
+    // On a source table the public id may be any column. A document store serves its key as the declared public id.
+    public bool IsKeyedBy(MetadataV2Field publicIdField)
+        => publicIdField.Name.Equals(PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase)
+            || (StoresAttributesAsDocument
+                ? publicIdField.IsDeclaredIntegerPrimaryId()
+                : string.Equals(publicIdField.SourceColumn, PrimaryKeyColumn, StringComparison.Ordinal));
+
     public IReadOnlyList<string> Validate()
     {
         var errors = new List<string>();

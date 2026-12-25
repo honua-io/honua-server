@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit;
@@ -14,6 +15,7 @@ using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
 using Honua.TestKit.Providers;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
@@ -30,6 +32,7 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _fixture.ReplaceService<IFieldMaskSource>(_masks);
+        _fixture.ReplaceService<IOptions<LimitsOptions>>(Options.Create(new LimitsOptions { Query = new QueryLimits { MaxOffset = 3 } }));
         await _fixture.InitializeAsync();
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
         await using var command = connection.CreateCommand();
@@ -161,6 +164,41 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
         properties.GetProperty("area").GetDouble().Should().Be(2);
         properties.GetProperty("total").GetDouble().Should().Be(4);
         properties.TryGetProperty("double_area", out _).Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task GetItems_PublicIdOtherThanTheRowKey_DoesNotSwitchToACursor()
+    {
+        await _fixture.Postgres.ExecuteAsync(
+            $"INSERT INTO {Table} (objectid, geom, name, type, id) SELECT n, ST_SetSRID(ST_MakePoint(n, n), 4326), 'row', 'office', 90 - n FROM generate_series(3, 8) n",
+            _fixture.CurrentSchema!);
+        BindSource(new MetadataV2Field
+        {
+            Name = "public_key",
+            SourceColumn = "id",
+            Type = MetadataV2FieldType.BigInteger,
+            Nullable = false,
+            SemanticRoles = ["id.primary"]
+        });
+        (await NextLinkAtMaximumOffsetAsync()).Should().BeNull();
+
+        BindSource();
+        (await NextLinkAtMaximumOffsetAsync()).Should().Contain("cursor=");
+    }
+
+    private async Task<string?> NextLinkAtMaximumOffsetAsync()
+    {
+        using var client = _fixture.CreateClient();
+        using var response = await client.GetAsync("/ogc/features/collections/1/items?f=json&limit=1&offset=3");
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(System.Net.HttpStatusCode.OK, body);
+        using var json = JsonDocument.Parse(body);
+        json.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
+        return json.RootElement.GetProperty("links").EnumerateArray()
+            .Where(link => link.GetProperty("rel").GetString() == "next")
+            .Select(link => link.GetProperty("href").GetString())
+            .SingleOrDefault();
     }
 
     private void BindComputedArea()
