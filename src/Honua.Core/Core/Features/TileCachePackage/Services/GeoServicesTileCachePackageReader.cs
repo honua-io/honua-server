@@ -6,20 +6,23 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Xml;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.TileCachePackage.Abstractions;
 using Honua.Core.Features.TileCachePackage.Domain;
 
 namespace Honua.Core.Features.TileCachePackage.Services;
 
-public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
+public sealed partial class GeoServicesTileCachePackageReader : ITileCachePackageReader
 {
     // Compact Cache V2 constants (GSR spec).
     private const int CompactV2HeaderSize = 64;
     private const int CompactV2BlockEdge = 128;          // tiles per bundle row/column
     private const int CompactV2IndexEntries = CompactV2BlockEdge * CompactV2BlockEdge; // 16384
     private const int CompactV2IndexSize = CompactV2IndexEntries * 8;                  // 131072
+    private const int CompactV2SizeShift = 40;
     private const long CompactV2OffsetMask = 0xFF_FFFF_FFFFL; // low 40 bits
 
     internal const int MaxBundleBytes = 256 * 1024 * 1024;
@@ -31,6 +34,8 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
     internal const long MaxDecompressedBytes = 2L * 1024 * 1024 * 1024;
 
     internal const int MaxArchiveEntries = 100_000;
+
+    private const int MaxTileOriginCharacters = 256;
 
     private const int MaxInitialBufferCapacity = 64 * 1024;
 
@@ -59,6 +64,7 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
     {
         ArgumentNullException.ThrowIfNull(package);
 
+        ZipDirectoryLimits.Ensure(package, MaxArchiveEntries);
         using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
         ValidateArchiveEntryCount(archive, MaxArchiveEntries);
         var descriptor = ReadDescriptorCore(archive, new DecompressionBudget(MaxDecompressedBytes), cancellationToken);
@@ -75,13 +81,16 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(descriptor);
 
+        ZipDirectoryLimits.Ensure(package, MaxArchiveEntries);
         using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
         ValidateArchiveEntryCount(archive, MaxArchiveEntries);
         var budget = new DecompressionBudget(MaxDecompressedBytes);
+        var bundles = new BundleSelection(archive, descriptor, (minZoom, maxZoom));
+        EnsureTileCount(CountTiles(bundles, cancellationToken));
 
         IEnumerable<TileCachePackageTile> tiles = descriptor.StorageFormat switch
         {
-            TileCacheStorageFormat.CompactV2 => ReadCompactV2Tiles(archive, descriptor, minZoom, maxZoom, budget, cancellationToken),
+            TileCacheStorageFormat.CompactV2 => ReadCompactV2Tiles(bundles, budget, cancellationToken),
             TileCacheStorageFormat.Exploded => ReadExplodedTiles(archive, descriptor, minZoom, maxZoom, budget, cancellationToken),
             _ => throw new NotSupportedException($"Unsupported tile-cache storage format: {descriptor.StorageFormat}.")
         };
@@ -249,44 +258,7 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
 
                         break;
                     case "TileOrigin":
-                        using (var origin = reader.ReadSubtree())
-                        {
-                            var scalar = string.Empty;
-                            while (origin.Read())
-                            {
-                                if (origin.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
-                                {
-                                    scalar += origin.Value;
-                                    continue;
-                                }
-
-                                if (origin.NodeType != XmlNodeType.Element)
-                                {
-                                    continue;
-                                }
-
-                                if (origin.LocalName == "X" &&
-                                    double.TryParse(ReadElementText(origin), NumberStyles.Float, CultureInfo.InvariantCulture, out var x))
-                                {
-                                    originX = x;
-                                }
-                                else if (origin.LocalName == "Y" &&
-                                         double.TryParse(ReadElementText(origin), NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
-                                {
-                                    originY = y;
-                                }
-                            }
-
-                            // Honua's own tile-package writer emits "x y" text. GSR conf.xml
-                            // emits nested X and Y elements. Either form is a real origin.
-                            if (originX is null && originY is null &&
-                                TryParseScalarTileOrigin(scalar, out var scalarX, out var scalarY))
-                            {
-                                originX = scalarX;
-                                originY = scalarY;
-                            }
-                        }
-
+                        (originX, originY) = ReadTileOrigin(reader);
                         break;
                     case "LODInfo":
                         int? level = null;
@@ -366,53 +338,6 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
         };
     }
 
-    private static IEnumerable<TileCachePackageTile> ReadCompactV2Tiles(
-        ZipArchive archive,
-        TileCachePackageDescriptor descriptor,
-        int minZoom,
-        int maxZoom,
-        DecompressionBudget budget,
-        CancellationToken cancellationToken)
-    {
-        var prefix = descriptor.TileBundlesPath.Length == 0
-            ? string.Empty
-            : descriptor.TileBundlesPath + "/";
-
-        foreach (var entry in archive.Entries)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (!entry.FullName.EndsWith(".bundle", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (prefix.Length != 0 && !entry.FullName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!TryParseBundleName(entry.FullName, out var level, out var baseRow, out var baseCol))
-            {
-                continue;
-            }
-
-            if (level < minZoom || level > maxZoom)
-            {
-                continue;
-            }
-
-            // Compact Cache V2 bundles must be read with random access; ZIP entry
-            // streams are forward-only, so materialize the bundle under the byte cap.
-            var bundle = ReadBounded(entry, MaxBundleBytes, budget);
-
-            foreach (var tile in DecodeCompactV2Bundle(bundle, level, baseRow, baseCol, budget, cancellationToken))
-            {
-                yield return tile;
-            }
-        }
-    }
-
     private static IEnumerable<TileCachePackageTile> DecodeCompactV2Bundle(
         byte[] bundle,
         int level,
@@ -440,7 +365,7 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
             // Use a logical (unsigned) right shift so that tiles whose encoded size has bit 23
             // set (≥ 8 MB) are not sign-extended into a negative Int32, which would cause the
             // size <= 0 guard below to silently skip them.
-            var size = (int)((ulong)indexValue >> 40);
+            var size = (int)((ulong)indexValue >> CompactV2SizeShift);
             if (size <= 0)
             {
                 continue;
@@ -632,6 +557,49 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
         }
 
         return samples;
+    }
+
+    // Honua's own tile-package writer emits "x y" text. GSR conf.xml
+    // emits nested X and Y elements. Either form is a real origin.
+    private static (double? X, double? Y) ReadTileOrigin(XmlReader reader)
+    {
+        double? x = null;
+        double? y = null;
+        var scalar = new StringBuilder();
+        using var origin = reader.ReadSubtree();
+        while (origin.Read())
+        {
+            if (origin.NodeType is XmlNodeType.Text or XmlNodeType.CDATA)
+            {
+                AppendTileOriginText(scalar, origin.Value);
+            }
+            else if (origin is { NodeType: XmlNodeType.Element, LocalName: "X" })
+            {
+                x = ReadOrdinate(origin) ?? x;
+            }
+            else if (origin is { NodeType: XmlNodeType.Element, LocalName: "Y" })
+            {
+                y = ReadOrdinate(origin) ?? y;
+            }
+        }
+
+        return x is null && y is null && TryParseScalarTileOrigin(scalar.ToString(), out var scalarX, out var scalarY)
+            ? (scalarX, scalarY)
+            : (x, y);
+    }
+
+    private static double? ReadOrdinate(XmlReader reader)
+        => double.TryParse(ReadElementText(reader), NumberStyles.Float, CultureInfo.InvariantCulture, out var ordinate) ? ordinate : null;
+
+    private static void AppendTileOriginText(StringBuilder scalar, string text)
+    {
+        if (scalar.Length + text.Length > MaxTileOriginCharacters)
+        {
+            throw new InvalidDataException(
+                $"The tile-cache package's TileOrigin text is longer than the maximum of {MaxTileOriginCharacters} characters.");
+        }
+
+        scalar.Append(text);
     }
 
     // ReadElementContentAsString already advances past the end tag, so the text is taken through a subtree and the caller's next Read still lands on the next sibling.
