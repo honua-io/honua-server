@@ -42,6 +42,14 @@ An active rotation retaining that stored identity remains eligible; this approva
 check does not add credential-generation revocation semantics. These checks do not
 establish live OIDC revocation or stop effects that have already begun.
 
+A person approves a change that the review shows in full. In `executionPayload` each
+credential value is replaced at its own place with `[REDACTED]`, and a warning on the proposal
+gives the number of replaced values. A license file is named by its size and digest. A PNG,
+JPEG or GIF picture in a style or popup is named by its type, size and digest, and a second
+warning gives the number of pictures. When a part of the change cannot be shown, opening the
+approval review and approving both answer `409` with the reason and a remedy. The proposal can
+still be rejected.
+
 In [publish and share](../../guides/workflows/publish-share-map.md), identify the approved version, decision, and active result. A workflow requiring approval must retain that boundary across a fresh [session](session.md) or recovery.
 
 A refused nonhuman approval at REST preflight, or a current-authority or evidence

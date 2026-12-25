@@ -34,6 +34,43 @@ public sealed partial class ProposalEndpointsTests
         await AssertRestoreReadinessConflictAsync(response, created.ProposalId!, expectedDetail);
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/proposals/{id}/approve")]
+    public async Task ApproveProposal_RollbackRestoreReadinessRefused_RedactsAndEscapesBlockingReasons()
+    {
+        var decision = new RestoreDecision
+        {
+            Kind = RestoreDecisionKind.Refuse,
+            Code = PreMigrationRestoreCodes.ReadbackIncomplete,
+            Message = "Reader compatibility is unknown, so the prior image was not started.",
+        };
+        var expectedDetail = RestoreGuardedDeployOperationExecutor.FormatRefusal(decision);
+        const string sensitiveReason = "token=c2VjcmV0, \u202E";
+        _host.DeployExecutor.PlanOverride = request => Task.FromResult<OperationProposalPlan?>(new OperationProposalPlan
+        {
+            Summary = "Deploy rev-141 to cell",
+            RiskLevel = ProposalRiskLevel.High,
+            BlockingReasons = [expectedDetail, sensitiveReason],
+            ExecutionPayload = request.ExecutionPayload,
+        });
+        _host.DeployExecutor.ExecuteOverride = (_, _) =>
+            throw new PreMigrationRestoreRefusedException(decision.Code!, expectedDetail);
+
+        var created = await CreateRollbackProposalAsync();
+        using var human = await SignInAsync();
+        using var response = await human.ApproveAsync(created.ProposalId!);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var json = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(json);
+        document.RootElement.GetProperty("code").GetString().Should().Be(PreMigrationRestoreCodes.ReadbackIncomplete);
+        document.RootElement.GetProperty("blockingReasons").EnumerateArray()
+            .Select(element => element.GetString())
+            .Should().Equal(expectedDetail, @"token=[REDACTED], \u202E");
+        json.Should().NotContain("c2VjcmV0");
+        document.RootElement.GetProperty("blockingReasons")[1].GetString().Should().NotContain("\u202E");
+    }
+
     private string ConfigureRefusedRollbackExecutor()
     {
         var decision = new RestoreDecision

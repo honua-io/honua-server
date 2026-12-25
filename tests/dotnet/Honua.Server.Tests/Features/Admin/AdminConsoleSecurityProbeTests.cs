@@ -24,6 +24,8 @@ using Honua.Server.Features.Admin.Federation.Connectors;
 using Honua.Server.Features.Admin.Share;
 using Honua.Server.Features.Console;
 using Honua.Server.Features.Console.Services;
+using Honua.Server.Features.Operations;
+using Honua.Server.Tests.Features.OperationsToolset;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.TestHost;
@@ -136,10 +138,10 @@ public sealed class AdminConsoleSecurityProbeTests
     }
 
     [UnitTest]
-    public void ProposalEndpoints_SanitizeExecutionPayload_RedactsSensitiveArraysAndCredentialValues()
+    public void ProposalContentView_RedactsSensitiveArraysAndCredentialValues()
     {
-        var sanitized = ProposalEndpoints.SanitizeExecutionPayload(
-            """{"targetId":"ecs-prod","apiKeys":["sk_live_abc"],"tokens":["tok-1"],"endpoint":"https://svc:topsecret@api.example.com/v1","dsn":"Host=db;Password=pw123"}""");
+        var sanitized = ProposalContentView.Of(ReviewedProposal.With(
+            """{"targetId":"ecs-prod","apiKeys":["sk_live_abc"],"tokens":["tok-1"],"endpoint":"https://svc:topsecret@api.example.com/v1","dsn":"Host=db;Password=pw123"}""")).ExecutionPayload;
 
         sanitized.Should().NotBeNull();
         sanitized.Should().NotContain("sk_live_abc").And.NotContain("tok-1").And.NotContain("topsecret").And.NotContain("pw123");
@@ -148,7 +150,7 @@ public sealed class AdminConsoleSecurityProbeTests
         doc.RootElement.GetProperty("targetId").GetString().Should().Be("ecs-prod");
         doc.RootElement.GetProperty("apiKeys")[0].GetString().Should().Be("[REDACTED]");
         doc.RootElement.GetProperty("tokens")[0].GetString().Should().Be("[REDACTED]");
-        doc.RootElement.GetProperty("endpoint").GetString().Should().Be("[REDACTED]");
+        doc.RootElement.GetProperty("endpoint").GetString().Should().Be("https://svc:[REDACTED]@api.example.com/v1");
         doc.RootElement.GetProperty("dsn").GetString().Should().Be("[REDACTED]");
     }
 
