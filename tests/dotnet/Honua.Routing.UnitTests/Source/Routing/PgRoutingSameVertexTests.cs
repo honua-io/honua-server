@@ -181,7 +181,7 @@ public sealed class PgRoutingSameVertexTests
 
         await builder.BuildAsync("roads", 1, 1, CancellationToken.None);
 
-        var createEdgesSql = Assert.Single(session.Sql, sql => sql.Contains("_edges AS", StringComparison.Ordinal));
+        var createEdgesSql = Assert.Single(session.Sql, sql => sql.StartsWith("CREATE TABLE", StringComparison.Ordinal) && sql.Contains("_edges AS", StringComparison.Ordinal));
         Assert.Contains("\"drive_cost\"", createEdgesSql, StringComparison.Ordinal);
         Assert.Contains("\"drive_rev_cost\"", createEdgesSql, StringComparison.Ordinal);
         Assert.Contains("\"walk_cost\"", createEdgesSql, StringComparison.Ordinal);
@@ -323,6 +323,12 @@ public sealed class PgRoutingSameVertexTests
         protected override List<object?[]> RowsFor(string sql, object? parameters)
         {
             var args = parameters as IReadOnlyDictionary<string, object?>;
+            if (sql.Contains("pgr_trsp(", StringComparison.Ordinal))
+            {
+                var source = Convert.ToInt64(args!["source"], System.Globalization.CultureInfo.InvariantCulture);
+                return [[source, 10L, 1d]];
+            }
+
             if (sql.Contains("network_topology_restriction_edits", StringComparison.Ordinal)
                 && sql.Contains("to_regclass", StringComparison.Ordinal))
             {
@@ -332,12 +338,6 @@ public sealed class PgRoutingSameVertexTests
             if (sql.Contains("topology_shadow_roads_1_vertices", StringComparison.Ordinal))
             {
                 return [SnappedVertexRow(args!)];
-            }
-
-            if (sql.Contains("pgr_trsp(", StringComparison.Ordinal))
-            {
-                var source = Convert.ToInt64(args!["source"], System.Globalization.CultureInfo.InvariantCulture);
-                return [[source, 10L, 1d]];
             }
 
             if (sql.Contains("ST_MakeLine", StringComparison.Ordinal) && sql.Contains("WITH steps", StringComparison.Ordinal))

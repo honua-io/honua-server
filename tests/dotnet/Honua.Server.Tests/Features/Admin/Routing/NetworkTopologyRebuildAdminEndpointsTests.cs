@@ -358,7 +358,11 @@ public class NetworkTopologyRebuildAdminEndpointsTests
         Assert.NotNull(attempt);
         Assert.Equal(Honua.Routing.Features.Routing.Domain.NetworkTopologyRebuildAttemptState.Failed, attempt!.State);
         Assert.Equal("routing.topology.rebuild_orphaned", attempt.FailureCode);
+        await AssertRecoveredDirtyAndEditableAsync(datasetId, generation);
+    }
 
+    private async Task AssertRecoveredDirtyAndEditableAsync(string datasetId, long generation)
+    {
         var generationsResponse = await _client.GetAsync($"/api/v1/admin/network-datasets/{datasetId}/generations");
         var generations = await generationsResponse.Content.ReadFromJsonAsync<NetworkTopologyGenerationDto[]>(_jsonOptions);
         var reread = Assert.Single(generations!, g => g.Generation == generation);

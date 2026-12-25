@@ -456,7 +456,7 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
             return false;
         }
 
-        if (!await TryFailGenerationToDirtyAsync(transaction, (datasetId, generation), failureCode, cancellationToken)
+        if (!await TryFailGenerationToDirtyAsync(transaction, (datasetId, generation, failureCode), cancellationToken)
                 .ConfigureAwait(false))
         {
             return false;
@@ -501,7 +501,7 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
             return false;
         }
 
-        if (!await TryFailGenerationToDirtyAsync(transaction, (datasetId, generation), failureCode, cancellationToken)
+        if (!await TryFailGenerationToDirtyAsync(transaction, (datasetId, generation, failureCode), cancellationToken)
                 .ConfigureAwait(false))
         {
             return false;
@@ -515,11 +515,10 @@ internal sealed class PostgresNetworkTopologyRebuildStore : INetworkTopologyRebu
     // (keeping failure_code on the attempt row) so operators can edit and rebuild again.
     private static async Task<bool> TryFailGenerationToDirtyAsync(
         IDatabaseSession transaction,
-        (string DatasetId, long Generation) target,
-        string failureCode,
+        (string DatasetId, long Generation, string FailureCode) target,
         CancellationToken cancellationToken)
         => await TryTransitionGenerationAsync(
-                transaction, target.DatasetId, target.Generation, NetworkTopologyGenerationState.Failed, cancellationToken, failureCode)
+                transaction, target.DatasetId, target.Generation, NetworkTopologyGenerationState.Failed, cancellationToken, target.FailureCode)
                 .ConfigureAwait(false)
             && await TryTransitionGenerationAsync(
                 transaction, target.DatasetId, target.Generation, NetworkTopologyGenerationState.Dirty, cancellationToken, failureCode: null)
