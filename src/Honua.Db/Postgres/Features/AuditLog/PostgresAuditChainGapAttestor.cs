@@ -34,7 +34,7 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
         : this(
             new AuditChainGapAttestorDependencies(connectionProvider, auditLog, verifier),
             schemaName,
-            new AuditChainKeySet(chainKey, ReadOnlyMemory<byte>.Empty))
+            new AuditChainKeySet(chainKey.ToArray()))
     {
     }
 
@@ -47,7 +47,7 @@ internal sealed class PostgresAuditChainGapAttestor : IAuditChainGapAttestor
         _auditLog = dependencies.AuditLog ?? throw new ArgumentNullException(nameof(dependencies));
         _verifier = dependencies.Verifier ?? throw new ArgumentNullException(nameof(dependencies));
         _table = SchemaSearchPath.QualifyTable("audit_log", schemaName);
-        _keys = new AuditChainKeySet(keys.Current.ToArray(), keys.Previous.ToArray());
+        _keys = keys;
     }
 
     public async Task<AuditChainGapAttestationOutcome> AttestAsync(

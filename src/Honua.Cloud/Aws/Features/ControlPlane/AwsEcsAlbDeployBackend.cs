@@ -5,7 +5,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
-using System.Net;
 using System.Net.Http;
 using Amazon;
 using Amazon.ECS;
@@ -13,6 +12,7 @@ using Amazon.ECS.Model;
 using Amazon.ElasticLoadBalancingV2;
 using Amazon.ElasticLoadBalancingV2.Model;
 using Amazon.Runtime;
+using Honua.Cloud.Aws.Features.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.ServiceDefaults;
@@ -47,10 +47,15 @@ internal sealed record AwsAlbWeightSummary
 
     public bool IsNormalized => Sum == 100 && !HasUnexpectedTargets;
 
+    // Weights are relative, so any positive stable weight carries all traffic when the canary weight is zero.
+    private bool AllTrafficIsOnStable => CanaryShare == 0 && StableShare > 0 && !HasUnexpectedTargets;
+
     public bool MatchesExpectedShare(int expectedCanaryShare)
-        => IsNormalized
-            && CanaryShare == expectedCanaryShare
-            && StableShare == 100 - expectedCanaryShare;
+        => expectedCanaryShare == 0
+            ? AllTrafficIsOnStable
+            : IsNormalized
+                && CanaryShare == expectedCanaryShare
+                && StableShare == 100 - expectedCanaryShare;
 }
 
 internal sealed record AwsEcsDeploymentConvergence
@@ -1426,44 +1431,9 @@ internal sealed partial class AwsEcsAlbDeployBackend(
     }
 
     private static bool IsAwsRuntimeException(Exception ex)
-        => ex is AmazonServiceException or AmazonClientException || IsConnectionFailure(ex);
+        => ex is AmazonServiceException or AmazonClientException || AwsTransientErrors.IsConnectionFailure(ex);
 
-    private static bool IsUnreachable(Exception ex)
-        => ex is AmazonClientException || IsConnectionFailure(ex) || IsConnectionFailure(ex.InnerException);
-
-    // HttpClient reports its own timeout as a cancellation whose inner exception is a TimeoutException;
-    // a cancellation requested by the caller has no such inner exception.
-    private static bool IsConnectionFailure(Exception? ex)
-        => ex is HttpRequestException or IOException or TimeoutException or
-            OperationCanceledException { InnerException: TimeoutException };
-
-    private static bool IsTransientAwsException(Exception ex)
-    {
-        // AmazonClientException is raised before a request is sent, such as when the credential endpoint does not answer.
-        if (IsUnreachable(ex))
-        {
-            return true;
-        }
-
-        if (ex is AmazonServiceException serviceException)
-        {
-            if (serviceException.StatusCode is HttpStatusCode.InternalServerError
-                or HttpStatusCode.BadGateway
-                or HttpStatusCode.ServiceUnavailable
-                or HttpStatusCode.GatewayTimeout
-                or HttpStatusCode.TooManyRequests)
-            {
-                return true;
-            }
-
-            if (serviceException.ErrorCode is "Throttling" or "ThrottlingException" or "RequestLimitExceeded" or "TooManyRequestsException")
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static bool IsTransientAwsException(Exception ex) => AwsTransientErrors.IsTransient(ex);
 
     private static DeployObservation TransientRetryObservation(WorkflowOperationRecord operation, string message)
         => new()

@@ -55,14 +55,14 @@ internal sealed class LayerValidationSourceDriftProbe(
     {
         var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var bindings = snapshot.Index.StorageBindingsByStorageLayerId;
-        var layerIds = bindings.Keys.Order().ToArray();
+        var layerIds = bindings.Keys.Where(snapshot.Index.RoutablePublicationsByStorageLayerId.ContainsKey).Order().ToArray();
 
         // A caller that arrives during another caller's pass reads the results so far instead of queueing behind it.
         if (sweep.TryBeginPass())
         {
             try
             {
-                sweep.ForgetLayersExcept(bindings.Keys.ToHashSet());
+                sweep.ForgetLayersExcept(layerIds.ToHashSet());
                 await InspectNextLayersAsync(layerIds, bindings, cancellationToken).ConfigureAwait(false);
             }
             finally

@@ -425,9 +425,9 @@ Promotion to full traffic, automatic or manual, is held until the canary service
 
 An image candidate that already serves traffic is rolled back when its ECS service does not return to steady state within 15 minutes, for example when Fargate cannot place a replacement task. A task definition deploy has 30 minutes, because it serves traffic during its whole rollout. In both cases, while the service is unsettled and receiving traffic, a canary without any healthy target is rolled back three minutes after ECS started to replace its tasks. A task definition deploy whose canary service has no running tasks, or a desired count of 0, with a separate stable service leaves traffic on stable (resetting any leftover canary weight to zero) until the candidate has healthy targets and deployment alarms permit admission; the same applies when a submission interrupted before the traffic shift is resumed. That wait is bounded by the 30-minute rollout limit; the server does not change the desired count, so scale the canary service up. The first canary ramp step starts its bake time when the candidate first receives traffic.
 
-If you return traffic to the stable service yourself after the candidate has served it, the server leaves it there and rolls the deploy back, at the latest when the observation window ends or, with no window open, after the same time limit.
+If you return traffic to the stable service yourself after the candidate has served it, with a canary weight of 0 and any stable weight above 0, the server leaves it there and rolls the deploy back, at the latest when the observation window ends or, with no window open, after the same time limit.
 
-Transient provider errors (including throttling) on task definition submission and observation are deferred under the 30-minute transient retry limit rather than failing immediately or looping without a deadline. When a deployment alarm blocks further steps on an exposed candidate and no telemetry gate is configured, the reconciler rolls the candidate back instead of holding traffic indefinitely: at once for a canary ramp step, and after five minutes for a candidate that already has all traffic at the end of its observation window, so one failed alarm read does not undo a healthy deploy; when a telemetry gate is configured, it keeps holding while telemetry remains healthy. On non-checkpointed backends, a failed canary ramp step on an exposed candidate triggers rollback through the same bounded retry path as checkpointed backends.
+Transient provider errors (including throttling) on task definition submission and observation are deferred under the 30-minute transient retry limit rather than failing immediately or looping without a deadline. Database connection errors and timeouts while a deploy is reconciled are retried under the same limit; when it is reached the deploy ends in `ManualInterventionRequired` with the last error. A database migration that was interrupted is never started again automatically. When a deployment alarm blocks further steps on an exposed candidate and no telemetry gate is configured, the reconciler rolls the candidate back instead of holding traffic indefinitely: at once for a canary ramp step, and after five minutes for a candidate that already has all traffic at the end of its observation window, so one failed alarm read does not undo a healthy deploy; when a telemetry gate is configured, it keeps holding while telemetry remains healthy. On non-checkpointed backends, a failed canary ramp step on an exposed candidate triggers rollback through the same bounded retry path as checkpointed backends.
 
 ### Worker rollback and contract compatibility
 
@@ -600,8 +600,26 @@ or modified, and the restore's deployment, if it has one, has finished. Then a p
 deploy approval authority approves the `release-cell` action on the failed restore operation
 (Admin API operation `releaseRestoreCell`), with the approval review opened from an interactive
 Console session. API keys and MCP tokens cannot release a cell. The approval is recorded on the
-restore, and the next deploy or restore clears the cell. A restore that has not failed, or whose
-deployment is still running, cannot be released.
+restore, and the next deploy or restore clears the cell. A restore that has not failed or ended in
+manual intervention, or whose deployment is still running, cannot be released.
+
+The executor saves the host that the connection secret names before it points the secret at the
+restored database. If the change cannot be confirmed, or the deployment of the prior image fails or
+is rolled back, the executor points the secret back at the original database and then marks the
+restore `Failed`. Tasks that started while the secret named the restored database keep using it, so
+replace them. When the provider does not answer while the executor reads the secret or puts it back,
+the executor repeats the step for up to 30 minutes. A change to the restored database that cannot be
+confirmed is not repeated: the executor undoes it.
+
+The restore ends in `ManualInterventionRequired`, and the cell stays closed, when the secret cannot
+be put back, when it names a database that the restore did not select, or when the deployment of the
+prior image itself needs manual intervention. If the prior image was deployed but the final check
+fails, the restore is `Failed` and the secret keeps naming the restored database, because the running
+image uses it. In every case `currentPhase` on the operation names the step that failed and what is
+known about the database in the secret. If the executor finds another database in the secret
+when it puts the secret back, `currentPhase` says so without naming that database. When the executor
+leaves the secret as it is, `currentPhase` says where the secret was last pointed, so check the
+secret itself before you change it.
 
 Restore progress is recorded durably. After a restart, the executor resumes a known
 RDS restore or deployment from its checkpoint. If interruption leaves the provider
