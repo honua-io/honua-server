@@ -38,6 +38,28 @@ internal sealed partial class GeoservicesImportService
     private async Task<GeoservicesImportResult?> ReadCommittedImportAsync(
         ImportCommitReceiptContext context, CancellationToken cancellationToken)
     {
+        var committed = await ReadCommitReceiptAsync(context, cancellationToken);
+        if (committed is null || context.Request is not { OverwriteExisting: true, AutoPublish: false })
+        {
+            return committed;
+        }
+
+        // The earlier execution may have ended before it refreshed the layers that read the table.
+        try
+        {
+            await _layerPublicationService.RefreshLayersOfReplacedTableAsync(
+                new(_connectionProvider.GetConnectionString(), context.Schema, context.Request.TableName));
+            return committed;
+        }
+        catch (GeoservicesImportAbortedException ex)
+        {
+            return committed with { ErrorCode = ex.ErrorCode, ErrorMessage = ex.Message };
+        }
+    }
+
+    private async Task<GeoservicesImportResult?> ReadCommitReceiptAsync(
+        ImportCommitReceiptContext context, CancellationToken cancellationToken)
+    {
         var (connection, transaction, request, schema, _, _) = context;
         if (string.IsNullOrWhiteSpace(request.JobId))
         {
@@ -78,15 +100,20 @@ internal sealed partial class GeoservicesImportService
         };
     }
 
-    private async Task PrepareImportCommitAsync(ImportCommitReceiptContext context, GeoservicesLayerInfo layerInfo, CancellationToken cancellationToken)
+    private async Task IndexImportedRowsAsync(
+        ImportCommitReceiptContext context, (string Table, GeoservicesLayerInfo Source) imported, CancellationToken cancellationToken)
     {
         // Nonspatial source tables have no geometry column to index.
-        if (!string.IsNullOrEmpty(layerInfo.GeometryType))
+        if (!string.IsNullOrEmpty(imported.Source.GeometryType))
         {
-            await CreateSpatialIndexAsync(context.Connection, context.Schema, context.Request.TableName, cancellationToken);
+            await CreateSpatialIndexAsync(context.Connection, context.Schema, imported.Table, cancellationToken);
         }
 
-        await AnalyzeTableAsync(context.Connection, context.Schema, context.Request.TableName, cancellationToken);
+        await AnalyzeTableAsync(context.Connection, context.Schema, imported.Table, cancellationToken);
+    }
+
+    private async Task PrepareImportCommitAsync(ImportCommitReceiptContext context, CancellationToken cancellationToken)
+    {
         await RecordImportCommitAsync(context, cancellationToken);
         await JoinCommitAsync(context.Request.CommitParticipant, new ImportCommitScope
         {

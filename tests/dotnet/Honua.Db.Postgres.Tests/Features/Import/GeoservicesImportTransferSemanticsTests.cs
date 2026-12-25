@@ -499,6 +499,10 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
     };
 
     private GeoservicesImportService CreateService(HttpMessageHandler handler, string? applicationName = null, string? targetSchema = null)
+        => CreateService(new(NullLogger<GeoservicesLayerPublicationService>.Instance), handler, (applicationName, targetSchema));
+
+    private GeoservicesImportService CreateService(
+        GeoservicesLayerPublicationService publication, HttpMessageHandler handler, (string? ApplicationName, string? TargetSchema) connection)
     {
         var restClient = new GeoServicesRestClient(
             new HttpClient(handler),
@@ -507,12 +511,12 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
 
         return new GeoservicesImportService(
             restClient,
-            new FixtureConnectionProvider(fixture, applicationName),
+            new FixtureConnectionProvider(fixture, connection.ApplicationName),
             new Mock<ICrsRegistry>(MockBehavior.Loose).Object,
             new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors),
             NullLogger<GeoservicesImportService>.Instance,
-            new GeoservicesLayerPublicationService(NullLogger<GeoservicesLayerPublicationService>.Instance),
-            schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(targetSchema));
+            publication,
+            schemaConfiguration: ImportTestSchemaConfiguration.WithOperational(connection.TargetSchema));
     }
 
     private async Task SeedPriorTargetAsync(string schemaName)
@@ -605,6 +609,8 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
 
         public int? FeaturesReturned { get; init; }
 
+        public long? EmptyObjectIdWindow { get; init; }
+
         public int? CountAfterDiscovery { get; init; }
 
         public bool FailCountAfterDiscovery { get; init; }
@@ -668,7 +674,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
             else if (TryReadObjectIdWindow(pathAndQuery, out var objectId))
             {
                 OnObjectIdWindow?.Invoke(objectId);
-                payload = FeaturePage(FeaturesReturned == 0 ? [] : [objectId]);
+                payload = FeaturePage(FeaturesReturned == 0 || objectId == EmptyObjectIdWindow ? [] : [objectId]);
             }
             else if (pathAndQuery.Contains("resultOffset=0", StringComparison.Ordinal))
             {

@@ -214,8 +214,9 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
 
                 if (!await RefreshReplacedLayersAsync(request, outcome).ConfigureAwait(false))
                 {
-                    targetFailure ??= ImportFailureCodes.PublishedLayerNotRefreshedMessage;
-                    targetFailureCode ??= ImportFailureCodes.PublishedLayerNotRefreshed;
+                    // Committed rows that a layer does not serve yet outrank an earlier type whose table was kept.
+                    targetFailure = ImportFailureCodes.PublishedLayerNotRefreshedMessage;
+                    targetFailureCode = ImportFailureCodes.PublishedLayerNotRefreshed;
                     outcome = outcome with { Warnings = [.. outcome.Warnings, ImportFailureCodes.PublishedLayerNotRefreshedMessage] };
                 }
 
@@ -789,7 +790,7 @@ internal sealed partial class OgcWfsImportService : IOgcWfsImportService
         await SessionAdvisoryLock.ReleaseAsync(connection, $"wfs-overwrite:{schemaName}.{tableName}").ConfigureAwait(false);
     }
 
-    private static async Task PromoteStagingTableAsync(
+    private async Task PromoteStagingTableAsync(
         NpgsqlConnection connection,
         StagingPromotion promotion,
         CancellationToken cancellationToken)

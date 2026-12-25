@@ -12,6 +12,9 @@ namespace Honua.Geoprocessing.Execution;
 
 internal sealed partial class ImportDatasetJobExecutor
 {
+    private const string PublishFailedAfterImport =
+        $"{HandledProcessId} imported the new rows, but publishing them failed. The table already holds the new rows";
+
     private async Task<JobExecutionResult?> RefuseBeforeImportAsync(
         PublicationAdmission admission, (string ConnectionString, string OperationId) job, CancellationToken cancellationToken)
     {
@@ -43,7 +46,8 @@ internal sealed partial class ImportDatasetJobExecutor
 
         public Guid? ConnectionId { get; } = Guid.TryParse(inputs.ConnectionRef, out var connectionId) ? connectionId : null;
 
-        public LayerPublishRequest RequestBeforeImport() => RequestFor(OperationalSchema, ImportedTableNames.Current(inputs.TableName));
+        public IReadOnlyList<LayerPublishRequest> RequestsBeforeImport()
+            => [.. ImportedTableNames.Candidates(inputs.TableName).Select(table => RequestFor(OperationalSchema, table))];
 
         public LayerPublishRequest RequestFor(string schema, string table, ImportResult? imported = null) => new()
         {
@@ -65,19 +69,32 @@ internal sealed partial class ImportDatasetJobExecutor
 
     private sealed class PublicationAdmission(ILayerPublishingService publishingService, PublicationTarget target)
     {
-        // The importer reports a failed commit participant without its reason, so the reason is kept here.
+        // The import result cannot tell this refusal from its own, so the reason is kept here.
         public LayerPublishingException? ReplacementRefusal { get; private set; }
 
-        public Task RequireBeforeImportAsync(string connectionString, CancellationToken cancellationToken)
-            => publishingService.RequireImportCanBePublishedAsync(connectionString, target.RequestBeforeImport(), cancellationToken);
+        public async Task RequireBeforeImportAsync(string connectionString, CancellationToken cancellationToken)
+            => await publishingService.RequireImportCanBePublishedAsync(
+                connectionString, await RequestForTargetTableAsync(connectionString, cancellationToken).ConfigureAwait(false), cancellationToken)
+                .ConfigureAwait(false);
+
+        // A dataset imported before long names were hashed keeps its table, and its layer, under the earlier name.
+        private async Task<LayerPublishRequest> RequestForTargetTableAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            var requests = target.RequestsBeforeImport();
+            foreach (var earlier in requests.Skip(1))
+            {
+                if (await publishingService.FindPublishedSourceLayerAsync(connectionString, earlier, cancellationToken).ConfigureAwait(false)
+                    is not null)
+                {
+                    return earlier;
+                }
+            }
+
+            return requests[0];
+        }
 
         public async ValueTask RequireReplacementAsync(ImportCommitScope scope, CancellationToken cancellationToken)
         {
-            if (!scope.ReplacesExistingTable)
-            {
-                return;
-            }
-
             try
             {
                 await publishingService.RequireImportedTableCanBePublishedAsync(

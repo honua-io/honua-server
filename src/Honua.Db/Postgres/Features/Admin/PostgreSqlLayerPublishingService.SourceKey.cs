@@ -4,6 +4,8 @@
 using System.Globalization;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Queries.Filters;
+using Honua.Db.Postgres.Features.FileImport;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -63,6 +65,47 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 LayerPublishingErrorKind.Validation,
                 BuildPublishValidationFailureMessage(ToKeyCheck(candidate, SourceKeyProof.Repeats)));
         }
+    }
+
+    // The new rows can still be in a staging table, which lacks an index someone added to the live one.
+    private static async Task RequireIdentifyingKeyAsync(
+        ImportedRows rows, PublishedImportLayers.Layer layer, CancellationToken cancellationToken)
+    {
+        var candidate = new SourceKeyCandidate(rows.Schema, rows.Table, layer.KeyColumn);
+        if (candidate.Column is null
+            || await HasUniqueKeyConstraintAsync(rows.Connection, candidate, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        await using var command = new NpgsqlCommand(
+            RepeatedOrNullKeySql(candidate, RowsServedBy(layer, rows)), rows.Connection, rows.Transaction)
+        {
+            CommandTimeout = 0
+        };
+        try
+        {
+            if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true)
+            {
+                throw InvalidPublication($"{RepeatedKeyReason(candidate)} Layer '{layer.Name}' reads its features by that column.");
+            }
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedColumn)
+        {
+            throw InvalidPublication($"Key column '{candidate.Column}' of layer '{layer.Name}' is missing from the new rows.");
+        }
+    }
+
+    private static string RowsServedBy(PublishedImportLayers.Layer layer, ImportedRows rows)
+    {
+        if (layer.Binding == PublishedImportLayers.Binding.Table || string.IsNullOrWhiteSpace(rows.GeometryColumn))
+        {
+            return "TRUE";
+        }
+
+        var family = GeometryFamilyViews.Families.First(
+            family => GeometryFamilyViews.ViewName(rows.PublishedTable!, family) == layer.SourceTable);
+        return GeometryFamilyViews.RowPredicate(new(family, rows.GeometryColumn));
     }
 
     private async Task<SourceKeyProof> ProveSourceKeyUniqueAsync(
@@ -125,15 +168,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
     }
 
-    private static string RepeatedOrNullKeySql(SourceKeyCandidate candidate)
+    private static string RepeatedOrNullKeySql(SourceKeyCandidate candidate, string rows = "TRUE")
     {
         var source = $"{SqlIdentifier.QuoteIdentifier(candidate.Schema)}.{SqlIdentifier.QuoteIdentifier(candidate.Table)}";
         var key = SqlIdentifier.QuoteIdentifier(candidate.Column!);
         return $"""
-            SELECT EXISTS (SELECT 1 FROM {source} WHERE {key} IS NULL)
-                OR EXISTS (SELECT 1 FROM {source} GROUP BY {key} HAVING COUNT(*) > 1);
+            SELECT EXISTS (SELECT 1 FROM {source} WHERE {key} IS NULL AND ({rows}))
+                OR EXISTS (SELECT 1 FROM {source} WHERE {rows} GROUP BY {key} HAVING COUNT(*) > 1);
             """;
     }
+
+    private static string RepeatedKeyReason(SourceKeyCandidate candidate)
+        => $"Key column '{candidate.Column}' repeats or is null, so it cannot identify features.";
 
     private TablePublishValidationCheck ToKeyCheck(SourceKeyCandidate candidate, SourceKeyProof proof)
     {
@@ -149,7 +195,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 $"Key column '{candidate.Column}' has no repeated or null values."),
             SourceKeyProof.Repeats => Error(
                 PrimaryKeyUniqueCheckCode,
-                $"Key column '{candidate.Column}' repeats or is null, so it cannot identify features. {chooseAnother}",
+                $"{RepeatedKeyReason(candidate)} {chooseAnother}",
                 "unique, not null",
                 candidate.Column),
             _ => Error(

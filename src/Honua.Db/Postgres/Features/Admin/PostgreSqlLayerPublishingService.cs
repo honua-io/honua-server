@@ -894,7 +894,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             var publishedFamily = checks.Any(check => check.Code == "mixed-geometry" && check.Severity == SeverityWarning)
                 ? MixedGeometryFamily(request.GeometryType) ?? MixedGeometryFamily(geometryType)
                 : null;
-            var layerTable = publishedFamily is null ? table : GeometryFamilyViews.ViewName(table, publishedFamily);
+            var publishedTable = databases.PublishedTable ?? table;
+            var layerTable = publishedFamily is null ? publishedTable : GeometryFamilyViews.ViewName(publishedTable, publishedFamily);
             await AddExistingLayerCheckAsync(
                     databases.Catalog, new SourceTableKey(databases.ForeignConnectionId, schema, layerTable), checks, cancellationToken)
                 .ConfigureAwait(false);

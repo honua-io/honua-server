@@ -19,6 +19,8 @@ internal static class ImportPublishedGeometryGuard
         internal string? LiveGeometryType { get; init; }
 
         internal int? ReplacementSrid { get; init; }
+
+        internal string GeometryColumn { get; init; } = "geometry";
     }
 
     public static async Task ThrowIfContractChangesAsync(
@@ -99,7 +101,7 @@ internal static class ImportPublishedGeometryGuard
             : [$"the file holds {string.Join(" and ", foreign.Select(Plural))}, but the dataset holds {Plural(Family(liveType))}{Published(layers)}"];
     }
 
-    private static bool DeclaresOneKind(string type) => Family(type) is "POINT" or "LINESTRING" or "POLYGON";
+    internal static bool DeclaresOneKind(string type) => Family(type) is "POINT" or "LINESTRING" or "POLYGON";
 
     private static async Task<DeclaredGeometry?> ReadDeclaredGeometryAsync(
         NpgsqlTransaction transaction, PublishedImportLayers.Table live, CancellationToken cancellationToken)
@@ -121,19 +123,20 @@ internal static class ImportPublishedGeometryGuard
             ? string.Empty
             : $" (published as {string.Join(", ", layers.Select(layer => $"'{layer.Name}'"))})";
 
-    private static async Task<List<string>> ReadStagedFamiliesAsync(
+    internal static async Task<List<string>> ReadStagedFamiliesAsync(
         NpgsqlTransaction transaction, StagedGeometry staged, CancellationToken cancellationToken)
     {
         var stagingTable = $"{SqlIdentifier.QuoteIdentifier(staged.Live.Schema)}.{SqlIdentifier.QuoteIdentifier(staged.StagingTable)}";
+        var geometry = SqlIdentifier.QuoteIdentifier(staged.GeometryColumn);
         await using var command = new NpgsqlCommand($"""
-            SELECT DISTINCT CASE ST_GeometryType(geometry)
+            SELECT DISTINCT CASE ST_GeometryType({geometry})
                 WHEN 'ST_Point' THEN 'POINT' WHEN 'ST_MultiPoint' THEN 'POINT'
                 WHEN 'ST_LineString' THEN 'LINESTRING' WHEN 'ST_MultiLineString' THEN 'LINESTRING'
                 WHEN 'ST_Polygon' THEN 'POLYGON' WHEN 'ST_MultiPolygon' THEN 'POLYGON'
                 WHEN 'ST_GeometryCollection' THEN 'GEOMETRYCOLLECTION'
                 ELSE 'OTHER' END
             FROM {stagingTable}
-            WHERE geometry IS NOT NULL;
+            WHERE {geometry} IS NOT NULL;
             """, transaction.Connection, transaction);
         command.CommandTimeout = 0;
         var families = new List<string>();
@@ -146,10 +149,10 @@ internal static class ImportPublishedGeometryGuard
         return families;
     }
 
-    private static string Family(string geometryType)
+    internal static string Family(string geometryType)
         => geometryType.Replace("MULTI", string.Empty, StringComparison.Ordinal).TrimEnd('M');
 
-    private static string Plural(string family) => family switch
+    internal static string Plural(string family) => family switch
     {
         "POINT" => "points",
         "LINESTRING" => "lines",

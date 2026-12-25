@@ -183,7 +183,18 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
             PostgresDerivedRelationNames.Build(tableName, FieldNames.ObjectId, "seq"),
             (current, renamed) => $"ALTER SEQUENCE {schema}.{current} RENAME TO {renamed}",
             cancellationToken);
+        await RenameGeometryIndexAsync(connection, (schemaName, stagingTable, tableName), cancellationToken);
     }
+
+    private static Task RenameGeometryIndexAsync(
+        NpgsqlConnection connection, (string Schema, string From, string To) table, CancellationToken cancellationToken)
+        => RenameDerivedRelationAsync(
+            connection,
+            table.Schema,
+            PostgresDerivedRelationNames.Build(table.From, "geom", "idx"),
+            PostgresDerivedRelationNames.Build(table.To, "geom", "idx"),
+            (current, renamed) => $"ALTER INDEX {SqlIdentifier.QuoteIdentifier(table.Schema)}.{current} RENAME TO {renamed}",
+            cancellationToken);
 
     private static async Task RenameDerivedRelationAsync(
         NpgsqlConnection connection,

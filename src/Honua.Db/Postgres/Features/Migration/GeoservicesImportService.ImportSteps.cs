@@ -96,17 +96,7 @@ internal sealed partial class GeoservicesImportService
 
             Log.LayerDiscovered(_logger, layerInfo.Name, layerInfo.Fields.Length, layerInfo.FeatureCount);
 
-            foreach (var column in GeoservicesImportColumns.Map(layerInfo).Columns)
-            {
-                if (!column.Renamed)
-                {
-                    continue;
-                }
-
-                warnings.Add(string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"Source field '{column.Field.Name}' was imported as column '{column.ColumnName}' because '{column.SanitizedName}' is reserved or already used."));
-            }
+            warnings.AddRange(GeoservicesImportColumns.DescribeChangedFields(layerInfo));
 
             var totalFeatures = layerInfo.FeatureCount;
             var batchSize = request.BatchSize ?? layerInfo.MaxRecordCount ?? 1000;
@@ -136,7 +126,7 @@ internal sealed partial class GeoservicesImportService
 
             // A replacement must never trade a complete prior target for a weaker one. It loads
             // into a staging table and swaps it in just before commit, so the live target stays readable
-            // for the whole transfer and is locked only while the new rows are checked. The staging table is created inside the import
+            // for the whole transfer and is locked only for the swap. The staging table is created inside the import
             // transaction: a failure, a refused replacement, a cancellation or a crashed worker all remove
             // it with the rollback, and the prior target is never touched.
             var replacingExistingTarget = request.OverwriteExisting && targetExists;
@@ -251,7 +241,7 @@ internal sealed partial class GeoservicesImportService
                     request.Credentials,
                     objectIdWindows is null ? null : objectIdWindows[batchNumber - 1]);
 
-                if (queryResult.Features.Length == 0)
+                if (queryResult.Features.Length == 0 && objectIdWindows is null)
                 {
                     break;
                 }
@@ -379,21 +369,21 @@ internal sealed partial class GeoservicesImportService
                     $"{generatedObjectIds} feature(s) had no readable source OBJECTID and received new object IDs; ids held by other systems do not reach them."));
             }
 
-            if (replacingExistingTarget)
-            {
-                await ReplaceTargetAsync(transaction, (loadTable, intendedPublication), cancellationToken);
-                await _layerPublicationService.RequireReplacedRowsCanBePublishedAsync(transaction, intendedLayer, cancellationToken);
-            }
-
             // Phase 4: Create spatial index
             ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Publishing, request,
                 "Creating spatial index", featuresProcessed, totalFeatures, layerInfo.Name);
+            await IndexImportedRowsAsync(receiptContext, (loadTable, layerInfo), cancellationToken);
+            if (replacingExistingTarget)
+            {
+                var replacement = new GeoservicesLayerPublicationService.StagedLayer(intendedLayer, intendedPublication.Table, loadTable);
+                await ReplaceTargetAsync(transaction, (intendedPublication, replacement), cancellationToken);
+            }
 
             await PrepareImportCommitAsync(receiptContext with
             {
                 Features = featuresProcessed,
                 Failures = failedFeatures
-            }, layerInfo, cancellationToken);
+            }, cancellationToken);
 
             stage = ImportFailureStage.Committing;
             await transaction.CommitSafelyAsync(cancellationToken);
@@ -418,6 +408,11 @@ internal sealed partial class GeoservicesImportService
                     replacedSourceObjectIds: replacingExistingTarget ? objectIdMap : null,
                     importedAttachmentStore: _attachmentStore as IImportedAttachmentStore)
                     .ConfigureAwait(false);
+            }
+            else if (replacingExistingTarget)
+            {
+                await _layerPublicationService.RefreshLayersOfReplacedTableAsync(
+                    new(_connectionProvider.GetConnectionString(), targetSchema, request.TableName));
             }
 
             // Attachment accounting is kept on its own evidence (advertised / copied / failed /

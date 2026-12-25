@@ -36,7 +36,7 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Db/Postgres/Features/Admin/PostgreSqlLayerPublishingService.PublicationCopy.cs"] =
                 new(RuntimeDdlCategory.GeometryFamilyView, 2, "A publish that fails after its row copy committed drops the global-id index it built for its reserved layer id and the marker-named per-type view it created, each only when no layer row names that id or view."),
             ["src/Honua.Db/Postgres/Features/FileImport/ImportKeyField.cs"] =
-                new(RuntimeDdlCategory.GeneratedImportTarget, 1, "ImportKeyFields drops only the import's own fixed-name upsert key index on an import-owned table, inside the import transaction, when a Dataset's key field is set for the first time; the index is rebuilt over the new key in the same transaction. It never changes core schema or tables the importer does not own."),
+                new(RuntimeDdlCategory.GeneratedImportTarget, 2, "ImportKeyFields drops only the import's own fixed-name upsert key index on an import-owned table, inside the import transaction, when a Dataset's key field is set for the first time; the index is rebuilt over the new key in the same transaction. A replacement renames the key index of its staging table after the swap. It never changes core schema or tables the importer does not own."),
             ["src/Honua.Db/Postgres/Features/FileImport/ImportAppendColumnFit.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 1, "ImportAppendColumnFit widens whole-number columns of an import-owned table to double precision inside the staged append's transaction, only when every existing and appended value stays exact; its geometry-family views are dropped and recreated around the change. It never changes core schema or tables the importer does not own."),
             ["src/Honua.Db/Postgres/Features/FileImport/ReplaceImportFieldDrift.cs"] =
@@ -46,7 +46,7 @@ public sealed partial class RuntimeDdlGovernanceTests
             ["src/Honua.Db/Postgres/Features/Migration/OgcWfsImportService.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 7, "OgcWfsImportService owns atomic staging promotion and rollback/drop cleanup for its generated target table."),
             ["src/Honua.Db/Postgres/Features/Migration/GeoservicesImportService.cs"] =
-                new(RuntimeDdlCategory.GeneratedImportTarget, 5, "GeoservicesImportService owns the generated target index and the replacement swap (drop the prior target, rename the job-scoped staging table and its derived key and sequence) inside its import transaction; rollback discards the staging table (#4600)."),
+                new(RuntimeDdlCategory.GeneratedImportTarget, 6, "GeoservicesImportService owns the generated target index and the replacement swap (drop the prior target, rename the job-scoped staging table and its derived key, sequence and index) inside its import transaction; rollback discards the staging table (#4600)."),
             ["src/Honua.Db/Postgres/Features/Migration/GeoservicesImportService.ImportSteps.cs"] =
                 new(RuntimeDdlCategory.GeneratedImportTarget, 2, "GeoservicesImportService creates its generated import table, or job-scoped staging table, and schema inside the import transaction; rollback is the cleanup."),
             ["src/Honua.Db/Postgres/Features/Infrastructure/GeometryFamilyViews.cs"] =

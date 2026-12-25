@@ -19,6 +19,10 @@ public sealed partial class OgcWfsImportServiceTests
         public int TargetSrid { get; init; } = 4326;
 
         public string Features { get; init; } = FeatureWithoutGeometry;
+
+        public string OriginalGeometryType { get; init; } = "Point";
+
+        public string? LayerKey { get; init; }
     }
 
     public static TheoryData<SourceChange> ChangesALayerCannotServe =>
@@ -27,6 +31,22 @@ public sealed partial class OgcWfsImportServiceTests
         new SourceChange("EPSG:4326 to EPSG:3857") { TargetSrid = 3857 },
         new SourceChange("geometry changes from POINT to POLYGON") { GeometryType = "Polygon" },
         new SourceChange("cannot be converted to EPSG:3857") { Features = BuildPointFeatureCollection(("Second", 2, -157.85, 121.30)) },
+        new SourceChange("Key column 'population' repeats or is null")
+        {
+            LayerKey = "population",
+            Features = BuildPointFeatureCollection(("Second", 7, -157.85, 21.30), ("Third", 7, -155.08, 19.71))
+        },
+        new SourceChange("Key column 'population' repeats or is null")
+        {
+            LayerKey = "population",
+            Features = FeatureWithoutGeometry.Replace("\"population\":2", "\"population\":null", StringComparison.Ordinal)
+        },
+        new SourceChange("layer '{schema}' serves points, but the new rows hold polygons")
+        {
+            OriginalGeometryType = "Geometry",
+            GeometryType = "Geometry",
+            Features = PolygonFeature
+        },
     ];
 
     [Theory]
@@ -39,8 +59,9 @@ public sealed partial class OgcWfsImportServiceTests
             using var client = new HttpClient(new FakeWfsHandler(BuildPointFeatureCollection(("First", 1, -157.85, 21.30))));
             using var changed = new HttpClient(new FakeWfsHandler(change.Features));
             var request = OverwriteInto(schemaName);
-            await CreateService(client, BuildPointInventory(), targetSchema: schemaName).ImportFeaturesAsync(request);
-            await PublishCitiesAsync(schemaName);
+            await CreateService(client, InventoryOf(change with { GeometryType = change.OriginalGeometryType, DroppedField = null }), targetSchema: schemaName)
+                .ImportFeaturesAsync(request);
+            await PublishCitiesAsync(schemaName, new() { KeyColumn = change.LayerKey });
             var before = await ReadCityRowsAsync(schemaName, "wfs_cities");
 
             var result = await CreateService(changed, InventoryOf(change), targetSchema: schemaName)
@@ -51,11 +72,62 @@ public sealed partial class OgcWfsImportServiceTests
             result.ErrorCode.Should().Be(WfsPublishedContractException.Code);
             result.FeaturesCopied.Should().Be(0);
             result.FeatureTypes.Should().ContainSingle().Which.Warnings.Should().Contain(
-                warning => warning.Contains(change.ExpectedReason) && warning.Contains("existing table was kept"));
+                warning => warning.Contains(change.ExpectedReason.Replace("{schema}", schemaName)) && warning.Contains("existing table was kept"));
         }
         finally
         {
             await fixture.ApplyGlobalSeedSqlAsync($"DELETE FROM honua.layers WHERE table_schema = '{schemaName}';");
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [Fact]
+    public async Task ImportFeaturesAsync_LayerOfAnotherDatabaseReadsATableWithTheSameName_ReplacesTheRows()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("wfs_other_database");
+        try
+        {
+            using var client = new HttpClient(new FakeWfsHandler(BuildPointFeatureCollection(("First", 1, -157.85, 21.30))));
+            using var changed = new HttpClient(new FakeWfsHandler(BuildPointFeatureCollection(("Second", 2, -155.08, 19.71))));
+            await CreateService(client, BuildPointInventory(), schemaName).ImportFeaturesAsync(OverwriteInto(schemaName));
+            await PublishCitiesAsync(schemaName, new() { SourceConnectionId = Guid.NewGuid(), ServedField = "only_in_the_other_database" });
+
+            var result = await CreateService(changed, BuildPointInventory(), schemaName).ImportFeaturesAsync(OverwriteInto(schemaName));
+
+            result.Success.Should().BeTrue($"{result.ErrorMessage} {string.Join("; ", result.FeatureTypes.SelectMany(type => type.Warnings))}");
+            (await ReadCityRowsAsync(schemaName, "wfs_cities")).Should().ContainSingle().Which.Name.Should().Be("Second");
+        }
+        finally
+        {
+            await fixture.ApplyGlobalSeedSqlAsync($"DELETE FROM honua.layers WHERE table_schema = '{schemaName}';");
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [Fact]
+    public async Task ImportFeaturesAsync_LaterTypeIsCommittedButNotRefreshed_ReportsThatOverAnEarlierRefusal()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("wfs_failure_order");
+        try
+        {
+            await fixture.ApplyGlobalSeedSqlAsync($"CREATE TABLE \"{schemaName}\".wfs_cities (kept text);");
+            using var client = new HttpClient(new FakeWfsHandler(BuildPointFeatureCollection(("First", 1, -157.85, 21.30))));
+            var cities = BuildPointInventory();
+            var inventory = cities with
+            {
+                Resources = [cities.Resources[0], cities.Resources[0] with { Id = "feature-type:demo:towns", Name = "demo:towns" }]
+            };
+            var service = CreateService(client, inventory, schemaName);
+            service.RefreshPublishedLayers = _ => Task.FromResult(false);
+
+            var result = await service.ImportFeaturesAsync(OverwriteInto(schemaName));
+
+            result.FeatureTypesImported.Should().Be(1);
+            result.ErrorCode.Should().Be(ImportFailureCodes.PublishedLayerNotRefreshed);
+            result.ErrorMessage.Should().Be(ImportFailureCodes.PublishedLayerNotRefreshedMessage);
+        }
+        finally
+        {
             await fixture.DropSchemaAsync(schemaName);
         }
     }
@@ -132,6 +204,11 @@ public sealed partial class OgcWfsImportServiceTests
         {"type":"Feature","geometry":null,"properties":{"name":"Second","population":2}}]}
         """;
 
+    private const string PolygonFeature = """
+        {"type":"FeatureCollection","numberMatched":1,"features":[
+        {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]},"properties":{"name":"Second","population":2}}]}
+        """;
+
     private static OgcWfsImportRequest OverwriteInto(string schemaName) => new()
     {
         ServiceUrl = DefaultServiceUrl,
@@ -154,18 +231,32 @@ public sealed partial class OgcWfsImportServiceTests
         };
     }
 
-    private async Task PublishCitiesAsync(string schemaName)
+    private sealed record PublishedCities
+    {
+        public string? KeyColumn { get; init; }
+
+        public Guid? SourceConnectionId { get; init; }
+
+        public string ServedField { get; init; } = "population";
+    }
+
+    private async Task PublishCitiesAsync(string schemaName, PublishedCities published)
     {
         await using var command = fixture.DataSource.CreateCommand("""
             WITH layer AS (
-                INSERT INTO honua.layers (layer_id, layer_name, table_schema, table_name, geometry_type, srid, storage_srid)
-                SELECT COALESCE(max(layer_id), 0) + 100000, @schema, @schema, 'wfs_cities', 'Point', 3857, 4326 FROM honua.layers
+                INSERT INTO honua.layers (
+                    layer_id, layer_name, table_schema, table_name, geometry_type, srid, storage_srid, primary_key_column, source_connection_id)
+                SELECT COALESCE(max(layer_id), 0) + 100000, @schema, @schema, 'wfs_cities', 'Point', 3857, 4326,
+                    COALESCE(@key, 'honua_objectid'), @connection FROM honua.layers
                 RETURNING layer_id)
             INSERT INTO honua.layer_fields (layer_id, field_name, field_type, field_order, nullable, description)
             SELECT layer_id, field.name, field.type, field.position, true, ''
-            FROM layer CROSS JOIN (VALUES ('name', 'String', 0), ('population', 'BigInteger', 1)) AS field(name, type, position);
+            FROM layer CROSS JOIN (VALUES ('name', 'String', 0), (@field, 'BigInteger', 1)) AS field(name, type, position);
             """);
         command.Parameters.AddWithValue("schema", schemaName);
+        command.Parameters.AddWithValue("field", published.ServedField);
+        command.Parameters.AddWithValue("key", NpgsqlTypes.NpgsqlDbType.Text, (object?)published.KeyColumn ?? DBNull.Value);
+        command.Parameters.AddWithValue("connection", NpgsqlTypes.NpgsqlDbType.Uuid, published.SourceConnectionId is { } connection ? connection : DBNull.Value);
         (await command.ExecuteNonQueryAsync()).Should().Be(2);
     }
 }
