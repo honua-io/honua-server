@@ -636,7 +636,7 @@ internal static partial class ExpressionEvaluator
         var parts = new string[length - 1];
         for (int i = 1; i < length; i++)
         {
-            parts[i - 1] = Evaluate(array[i], properties, zoom)?.ToString() ?? "";
+            parts[i - 1] = ToText(Evaluate(array[i], properties, zoom)) ?? "";
         }
 
         return string.Concat(parts);
@@ -725,13 +725,15 @@ internal static partial class ExpressionEvaluator
     // ["to-string", number] stays a number here, so a style can name it as clients spell it or as it is stored.
     private static object? EvaluateOperand(MapLibreExpression expression, ImmutableDictionary<string, object?> properties, RenderZoom zoom)
     {
-        if (expression.Items is not [{ StringValue: "to-string" }, var inner])
+        var unwrappedToString = false;
+        while (expression.Items is [{ StringValue: "to-string" }, var inner])
         {
-            return Evaluate(expression, properties, zoom);
+            unwrappedToString = true;
+            expression = inner;
         }
 
-        var value = Evaluate(inner, properties, zoom);
-        return value is double or float or decimal ? value : ToText(value) ?? "";
+        var value = Evaluate(expression, properties, zoom);
+        return !unwrappedToString || value is double or float or decimal ? value : ToText(value) ?? "";
     }
 
     // A saved or generated renderer can hold the stored spelling, such as "12.00" for a decimal.
@@ -748,6 +750,7 @@ internal static partial class ExpressionEvaluator
     private static string? ToText(object? value) => value switch
     {
         null => null,
+        bool boolean => boolean ? "true" : "false",
         double number => EcmaScriptNumberFormatter.Format(number),
         float number => EcmaScriptNumberFormatter.Format(double.Parse(number.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)),
         decimal number when decimal.IsInteger(number) => decimal.Truncate(number).ToString(CultureInfo.InvariantCulture),

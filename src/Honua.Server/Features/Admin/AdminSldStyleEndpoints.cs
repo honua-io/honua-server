@@ -277,7 +277,55 @@ internal static class AdminSldStyleEndpoints
     {
         var entries = diagnostics.Select(static diagnostic => JsonSerializer.Serialize(
             diagnostic, SldStyleJsonContext.Default.SldConversionDiagnostic)).ToArray();
-        return $"[{string.Join(',', entries.Take(DiagnosticHeaderLimit.CountThatFits(entries, separatorLength: 1)))}]";
+        var shown = DiagnosticHeaderLimit.CountThatFits(entries, separatorLength: 1);
+        if (shown == 0 && diagnostics.Length > 0)
+        {
+            return $"[{SerializeTruncatedDiagnostic(diagnostics[0])}]";
+        }
+
+        return $"[{string.Join(',', entries.Take(shown))}]";
+    }
+
+    private static string SerializeTruncatedDiagnostic(SldConversionDiagnostic diagnostic)
+    {
+        const int maxFieldLength = 256;
+        var summary = new SldConversionDiagnostic
+        {
+            Severity = diagnostic.Severity,
+            Construct = TruncateHeaderField(diagnostic.Construct, maxFieldLength),
+            RuleName = diagnostic.RuleName is null ? null : TruncateHeaderField(diagnostic.RuleName, maxFieldLength),
+            Message = TruncateHeaderField(diagnostic.Message, maxFieldLength)
+        };
+        var json = JsonSerializer.Serialize(summary, SldStyleJsonContext.Default.SldConversionDiagnostic);
+        if (json.Length <= DiagnosticHeaderLimit.MaxEntriesLength - 2)
+        {
+            return json;
+        }
+
+        return JsonSerializer.Serialize(
+            new SldConversionDiagnostic
+            {
+                Severity = diagnostic.Severity,
+                Construct = TruncateHeaderField(diagnostic.Construct, 64),
+                Message = "Diagnostic message truncated to fit response header."
+            },
+            SldStyleJsonContext.Default.SldConversionDiagnostic);
+    }
+
+    private static string TruncateHeaderField(string value, int maxLength)
+    {
+        if (value.Length <= maxLength)
+        {
+            return value;
+        }
+
+        var cut = maxLength - 3;
+        if (cut > 0 && char.IsHighSurrogate(value[cut - 1]))
+        {
+            cut--;
+        }
+
+        return string.Concat(value.AsSpan(0, cut), "...");
     }
 
     private static IResult ExportFailure(string message, string construct, string diagnosticMessage)
