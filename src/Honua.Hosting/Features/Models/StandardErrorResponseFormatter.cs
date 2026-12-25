@@ -243,7 +243,9 @@ internal static class StandardErrorResponseFormatter
             """;
         BypassOutputCacheOnErrorEnvelopePolicy.MarkErrorEnvelope(context, errorResponse.StatusCode);
         // WMS 1.3.0 §7.3.3.4: ServiceExceptionReport MUST be returned with HTTP 200 OK.
-        return Results.Content(xmlContent, "application/xml", System.Text.Encoding.UTF8, StatusCodes.Status200OK);
+        return new ErrorEnvelopeResult(
+            Results.Content(xmlContent, "application/xml", System.Text.Encoding.UTF8, StatusCodes.Status200OK),
+            errorResponse.StatusCode);
     }
 
     private static string MapWmsAliasCode(StandardErrorResponse errorResponse)
@@ -264,7 +266,7 @@ internal static class StandardErrorResponseFormatter
         return FormatProblem(context, "https://honua.io/problems/admin", errorResponse, options);
     }
 
-    private static IResult FormatGeoServicesError(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)
+    private static ErrorEnvelopeResult FormatGeoServicesError(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)
     {
         var details = BuildGeoServicesDetails(context, errorResponse, options);
 
@@ -307,12 +309,13 @@ internal static class StandardErrorResponseFormatter
             bodyCode == StatusCodes.Status403Forbidden &&
             context.GetEndpoint()?.Metadata.GetMetadata<GeoServicesForbiddenHttpStatusMetadata>() is not null;
 
-        return Results.Json(
+        var envelope = Results.Json(
             apiErrorResponse,
             LimitsEnforcementJsonContext.Default.ApiErrorResponse,
             statusCode: options.GeoServicesUseHttpStatus || forbiddenUsesHttpStatus
                 ? errorResponse.StatusCode
                 : StatusCodes.Status200OK);
+        return new ErrorEnvelopeResult(envelope, bodyCode);
     }
 
     private static IResult FormatGenericError(HttpContext context, StandardErrorResponse errorResponse, ErrorResponseFormatterOptions options)

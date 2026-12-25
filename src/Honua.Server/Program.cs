@@ -1374,6 +1374,10 @@ app.UseSerilogRequestLogging(options =>
         diagnosticContext.Set("Protocol", httpContext.Request.Protocol);
         diagnosticContext.Set("HonuaProtocol", RequestTelemetryClassifier.ResolveProtocol(httpContext.Request.Path) ?? "unknown");
         diagnosticContext.Set("HonuaOperation", RequestTelemetryClassifier.ResolveOperation(httpContext) ?? "unknown");
+        if (ServedOutcome.ErrorCode(httpContext) is { } errorCode)
+        {
+            diagnosticContext.Set("ErrorCode", errorCode);
+        }
 
         if (httpContext.RequestServices.GetService<ITenantContext>()?.TenantId is { Length: > 0 } tenantId)
         {
