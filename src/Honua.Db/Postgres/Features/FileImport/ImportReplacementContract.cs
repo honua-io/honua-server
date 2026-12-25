@@ -29,6 +29,7 @@ internal static class ImportReplacementContract
         List<string> problems =
         [
             .. await DescribeGeometryChangesAsync(transaction, (staged, stagedType, layers), cancellationToken).ConfigureAwait(false),
+            .. await ImportPublishedGeometryGuard.DescribeLostGeometryAsync(transaction, (staged, layers), cancellationToken).ConfigureAwait(false),
             .. stagedType is null ? [] : DescribeOtherSrids(layers, replacement.Srid),
             .. await ReplaceImportPublishedFieldGuard.DescribeBrokenFieldsAsync(transaction, staged, cancellationToken).ConfigureAwait(false)
         ];
@@ -61,10 +62,9 @@ internal static class ImportReplacementContract
     {
         var layers = await PublishedImportLayers.ReadAsync(transaction, replacement.Live, cancellationToken).ConfigureAwait(false);
         var stagedType = await ReadGeometryTypeAsync(transaction, replacement.Live.Schema, replacement.StagingTable).ConfigureAwait(false);
-        return stagedType is null
-            ? [.. layers.Where(layer => layer.GeometryColumn is not null)
-                .Select(layer => $"layer '{layer.Name}' serves geometry, but the new rows have none")]
-            : [.. DescribeOtherSrids(layers, replacement.Srid)];
+        var staged = new ImportPublishedGeometryGuard.StagedGeometry(replacement.Live, replacement.StagingTable);
+        var lostGeometry = await ImportPublishedGeometryGuard.DescribeLostGeometryAsync(transaction, (staged, layers), cancellationToken).ConfigureAwait(false);
+        return stagedType is null ? lostGeometry : [.. lostGeometry, .. DescribeOtherSrids(layers, replacement.Srid)];
     }
 
     private static IEnumerable<string> DescribeOtherSrids(List<PublishedImportLayers.Layer> layers, int srid)

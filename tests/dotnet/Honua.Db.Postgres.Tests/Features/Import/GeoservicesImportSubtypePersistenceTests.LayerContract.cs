@@ -70,6 +70,26 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests
         result.ErrorCode.Should().Be("import.publication_refused");
     }
 
+    [IntegrationTheory]
+    [MemberData(nameof(EitherPublication))]
+    public async Task ImportLayerAsync_LayerReadsAnotherGeometryColumn_KeepsTheRows(string publication)
+    {
+        await using var published = await PublishEditedParcelsAsync();
+        await fixture.ApplyGlobalSeedSqlAsync($"""
+            ALTER TABLE "{published.Request.TargetSchema}".existing_parcels RENAME COLUMN geom TO shape;
+            UPDATE honua.layers SET geometry_column = 'shape'
+            WHERE table_schema = '{published.Request.TargetSchema}' AND table_name = 'existing_parcels';
+            """);
+
+        var result = await CreateService(published.Store, published.Request.TargetSchema!, false, handler: ParcelsSource())
+            .ImportLayerAsync(published.Request with { OverwriteExisting = true, AutoPublish = publication == "republished" });
+
+        (await ReadParcelStatusAsync(published)).Should().Be("edited here");
+        result.DataCommitted.Should().BeFalse();
+        result.ErrorCode.Should().Be("import.publication_refused");
+        result.ErrorMessage.Should().Contain("reads its geometry from column 'shape'");
+    }
+
     [IntegrationTest]
     public async Task ImportLayerAsync_GlobalIdFieldThatHoldsNoGuids_IsPublishedAsAnOrdinaryField()
     {
