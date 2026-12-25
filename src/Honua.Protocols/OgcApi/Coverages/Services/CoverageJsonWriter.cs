@@ -67,9 +67,9 @@ internal static class CoverageJsonWriter
         }
         writer.WriteEndObject();
 
-        if (definition is not null)
+        if (definition is { } resolved)
         {
-            WriteReferencing(writer, definition);
+            WriteReferencing(writer, resolved);
         }
 
         writer.WriteEndObject();
