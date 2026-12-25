@@ -115,7 +115,7 @@ public sealed class TileCacheGenerationCheckpointResumeTests
         var failingTiles = new HashSet<(int Z, int X, int Y)> { (1, 0, 0), (1, 1, 0), (1, 0, 1), (1, 1, 1) };
         Action<(int Z, int X, int Y)>? onCall = null;
 
-        var provider = CreateRecordingProvider(renderCounts, () => failingTiles, coords => onCall?.Invoke(coords));
+        var provider = CreateRecordingProviderWithCoords(renderCounts, () => failingTiles, coords => onCall?.Invoke(coords));
 
         using var services = CreateServiceProvider(provider);
         var core = CreateCore(store);
@@ -237,9 +237,9 @@ public sealed class TileCacheGenerationCheckpointResumeTests
         ConcurrentDictionary<(int Z, int X, int Y), int> renderCounts,
         Func<HashSet<(int, int, int)>> failingTiles,
         Action? onCall)
-        => CreateRecordingProvider(renderCounts, failingTiles, onCall is null ? null : _ => onCall());
+        => CreateRecordingProviderWithCoords(renderCounts, failingTiles, onCall is null ? null : _ => onCall());
 
-    private static ITileProvider CreateRecordingProvider(
+    private static ITileProvider CreateRecordingProviderWithCoords(
         ConcurrentDictionary<(int Z, int X, int Y), int> renderCounts,
         Func<HashSet<(int, int, int)>> failingTiles,
         Action<(int Z, int X, int Y)>? onCall)
