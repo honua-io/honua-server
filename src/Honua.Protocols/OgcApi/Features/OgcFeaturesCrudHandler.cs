@@ -118,68 +118,16 @@ internal sealed partial class OgcFeaturesCrudHandler(
             var inputCrs = buildResult.InputCrs!.Value;
             var feature = buildResult.Feature
                 ?? throw new InvalidOperationException("Feature build result was missing the feature payload.");
+            var commitContext = new CreateFeatureCommitContext(
+                collectionId, context, handler, layerValidation, layerId, resource, inputCrs, feature, activity);
 
-            var editResult = await handler.ExecuteEditAsync(
-                context,
-                layerId,
-                resource,
-                new OgcFeaturesEditRequest
-                {
-                    Operation = OgcFeaturesEditOperation.Create,
-                    Feature = feature,
-                    ServiceName = layerValidation.Service?.Metadata.Name,
-                    PublicLayerId = publication.LayerIndex
-                },
-                cancellationToken);
-            var createResult = editResult.CreateResults.FirstOrDefault();
-            if (!createResult.IsSuccess)
+            if (Honua.Infrastructure.Security.HttpWriteIdempotency.HasHeader(context))
             {
-                return OgcFeatureEditFailureMapper.ToResult(
-                    context, createResult, "An error occurred while creating the feature.");
+                await ExecuteCreateWithIdempotencyAsync(commitContext, requestFeature, cancellationToken).ConfigureAwait(false);
+                return Results.Empty;
             }
 
-            if (!createResult.ObjectId.HasValue)
-            {
-                return StandardErrorHelpers.CreateInternalServerError(context, "An error occurred while creating the feature.");
-            }
-
-            var objectId = createResult.ObjectId.Value;
-            await _mutationEventService.InvalidatePublishedLayerAsync(publication, layerId);
-            var created = await CommittedEditReadback.ReadOrFallbackAsync(
-                () => handler._featureReader.GetAsync(layerId, objectId, cancellationToken), null).ConfigureAwait(false);
-            await handler.TryPublishFeatureChangeAsync(
-                context,
-                layerId,
-                objectId,
-                "create",
-                created ?? feature).ConfigureAwait(false);
-            var responseFeature = created is null
-                ? null
-                : await CommittedEditReadback.ReadOrFallbackAsync(
-                    () => OgcFeaturesResponseHelpers.LoadFeatureForResponseAsync(
-                        handler._featureReader, layerId, resource, objectId, inputCrs, cancellationToken),
-                    null).ConfigureAwait(false);
-            if (created is not { } stored || responseFeature is not { } projected)
-            {
-                HonuaTelemetry.SetSuccess(activity);
-                return Results.StatusCode(StatusCodes.Status201Created);
-            }
-
-            var featureIdString = OgcFeatureIdentifierResolver.FormatPublicId(projected, resource);
-            var createLinks = OgcFeaturesUtilities.BuildFeatureLinks(
-                context.Request,
-                collectionId,
-                featureIdString,
-                MediaTypes.GeoJson,
-                inputCrs.Uri);
-            context.Response.Headers["Content-Crs"] = $"<{inputCrs.Uri}>";
-            context.Response.Headers.ETag = OgcFeatureEntityTag.Compute(stored, _etagService, resource);
-            var locationUrl = OgcFeaturesUtilities.BuildFeatureSelfUrl(context.Request, collectionId, featureIdString);
-            context.Response.Headers.Location = locationUrl;
-            var response = ToOgcFeature(projected, resource, inputCrs.AxisOrder, createLinks);
-
-            HonuaTelemetry.SetSuccess(activity);
-            return Results.Json(response, OgcJsonContext.Default.GeoJsonFeature, contentType: MediaTypes.GeoJson, statusCode: StatusCodes.Status201Created);
+            return await CommitCreatedFeatureAsync(commitContext, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
