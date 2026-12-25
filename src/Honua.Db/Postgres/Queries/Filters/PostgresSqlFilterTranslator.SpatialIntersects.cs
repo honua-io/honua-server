@@ -6,6 +6,7 @@ using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using GeometryType = Honua.Core.Features.Catalog.Domain.GeometryType;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Db.Postgres.Queries.Filters;
