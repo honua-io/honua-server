@@ -31,6 +31,7 @@ if sys.argv[1] != 'validate':
     print(json.dumps({'runAll': True, 'reason': 'fixture', 'capabilities': [],
                       'unmatchedSourceFiles': [], 'provingTestCount': 0}))
 ''')
+        self.write("scripts/ci/pr-gate-checks.py", "import sys\nprint('gate checks:', *sys.argv[1:])\n")
         self.write("scripts/ci/test-projects.py", '''import json, sys
 if sys.argv[1] == "gate-fast-actions":
     print("[]")
@@ -175,7 +176,22 @@ pathlib.Path(out).write_text(json.dumps({'projects': projects}))
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Mode: CI-SHELL-ONLY", result.stdout)
         self.assertIn("no restore/build/format/test", result.stdout)
+        self.assertIn(f"gate checks: plan --base {self.base} --ci-only", result.stdout)
         self.assertFalse((self.root / "artifacts/test-results/local-feedback").exists())
+
+    def test_ci_only_change_fails_with_its_gate_checks(self):
+        self.write("scripts/ci/fixture-ci-only.sh", "#!/bin/bash\ntrue\n", executable=True)
+        self.write("scripts/ci/pr-gate-checks.py", "raise SystemExit(1)\n")
+        self.commit()
+        self.assertEqual(self.execute("--affected-tests").returncode, 1)
+
+    def test_lint_only_change_check_runs_nothing_else(self):
+        self.write("scripts/ci/fixture-ci-only.sh", "#!/bin/bash\ntrue\n", executable=True)
+        self.commit()
+        result = self.execute("--affected-tests", "--lint-only")
+        self.assertEqual((result.returncode, result.stdout), (0, f"gate checks: lint --base {self.base}\n"))
+        for flags in (("--lint-only",), ("--affected-tests", "--lint-only", "--skip-lint")):
+            self.assertEqual(self.execute(*flags).returncode, 2)
 
     def test_stage_zero_full_fallback_bounds_build_without_analyzers(self):
         path = self.root / "scripts/ci/pre-pr-check.sh"

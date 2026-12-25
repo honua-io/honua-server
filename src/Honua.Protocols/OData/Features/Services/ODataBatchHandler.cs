@@ -17,7 +17,7 @@ namespace Honua.Protocols.OData.Services;
 
 internal sealed partial class ODataBatchHandler
 {
-    private const string AbsoluteBatchRequestUrlMessage = "Absolute batch request URLs are not supported.";
+    private const string AbsoluteBatchRequestUrlMessage = "A batch request URL must address this service.";
     private const string ODataProtocol = "OData";
 
     private readonly IFeatureWriter _featureWriter;
@@ -101,7 +101,11 @@ internal sealed partial class ODataBatchHandler
         CancellationToken cancellationToken)
     {
         var run = new BatchRun(context, baseUrl);
-        foreach (var segment in SplitIntoSegments(batchRequest.Requests))
+        var ownAddress = new ODataBatchOwnAddress(context.Request, baseUrl);
+        var requests = batchRequest.Requests
+            .Select(request => request.Url is null ? request : request with { Url = ownAddress.ToLocalUrl(request.Url) })
+            .ToImmutableArray();
+        foreach (var segment in SplitIntoSegments(requests))
         {
             if (segment.AtomicityGroup is null)
             {

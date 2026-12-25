@@ -21,6 +21,7 @@ using Honua.Core.Queries.Filters.Fes20;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -35,6 +36,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SkiaSharp;
 using static Honua.Infrastructure.Rendering.RasterMapRenderingPipeline;
 using static Honua.Protocols.Ogc.Classic.OgcClassicRequestHelpers;
+using BoundingBoxOrdinates = Honua.Core.Features.Validation.BoundingBoxOrdinates;
 
 using Honua.Core.Features.Metadata.Services;
 
@@ -478,6 +480,12 @@ internal static partial class WmsRequestHandlers
         ILogger logger,
         CancellationToken cancellationToken)
     {
+        var (declaredWarnings, dimensionFault) = ReadDeclaredDimensionValues(query, layers);
+        if (dimensionFault is not null)
+        {
+            return (null, [], CreateWmsServiceException(context, dimensionFault.Code, dimensionFault.Message));
+        }
+
         WmsTemporalSelection?[]? temporalSelections = null;
         for (var i = 0; i < layers.Length; i++)
         {
@@ -508,12 +516,11 @@ internal static partial class WmsRequestHandlers
         // request containing only static layers into an InvalidDimensionValue.
         if (temporalSelections is null)
         {
-            return (null, [], null);
+            return (null, declaredWarnings, null);
         }
 
         var timeParam = GetQueryValue(query, "TIME");
         var hasExplicitTime = !string.IsNullOrWhiteSpace(timeParam);
-        var warnings = new List<string>();
         DateTimeOffset? requestedStart;
         DateTimeOffset? requestedEnd;
 
@@ -530,6 +537,7 @@ internal static partial class WmsRequestHandlers
                 parseError ?? "Invalid TIME parameter."));
         }
 
+        List<string> warnings = [.. declaredWarnings];
         var temporalFilters = new TemporalFilter?[layers.Length];
         for (var i = 0; i < layers.Length; i++)
         {
@@ -550,7 +558,7 @@ internal static partial class WmsRequestHandlers
             {
                 effectiveStart = defaultValue;
                 effectiveEnd = defaultValue;
-                warnings.Add(BuildWmsDefaultWarning("time", FormatWmsTimestamp(defaultValue)));
+                warnings.Add(BuildWmsDefaultWarning("TIME", FormatWmsTimestamp(defaultValue), "ISO8601"));
             }
 
             if (hasExplicitTime && effectiveStart is DateTimeOffset instant && effectiveEnd == instant)
@@ -572,7 +580,7 @@ internal static partial class WmsRequestHandlers
                 {
                     if (nearestValue != instant)
                     {
-                        warnings.Add(BuildWmsNearestWarning("time", FormatWmsTimestamp(nearestValue)));
+                        warnings.Add(BuildWmsNearestWarning("TIME", FormatWmsTimestamp(nearestValue), "ISO8601"));
                     }
 
                     effectiveStart = nearestValue;
@@ -891,22 +899,25 @@ internal static partial class WmsRequestHandlers
         }
 
         // WMS requires strictly increasing BBOX ordinates, including for geographic
-        // CRSes. Range validation is intentionally deferred: GetMap must return a
-        // blank image when the requested area lies outside the CRS domain.
-        if (!RasterParsingHelpers.TryParseBoundingBox(
-                bbox,
-                ResolveWmsBboxAxisOrder(version, crsDefinition.AxisOrder),
-                isGeographic: false,
-                out var minX,
-                out var minY,
-                out var maxX,
-                out var maxY))
+        // CRSes. A box may reach past the CRS domain by any distance: that part of the
+        // map is blank.
+        if (bbox.Length > RasterParsingHelpers.MaxBboxLength ||
+            RasterParsingHelpers.ReadBoundingBox(
+                BoundingBoxOrdinates.Parse(bbox),
+                ResolveWmsBboxAxisOrder(version, crsDefinition.AxisOrder)) is not { } box ||
+            !IsIncreasingBox(box))
         {
             return false;
         }
 
-        extent = new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY);
+        extent = new SkiaMapRenderer.RenderExtent(box.MinX, box.MinY, box.MaxX, box.MaxY);
         return true;
+    }
+
+    private static bool IsIncreasingBox(BoundingBox box)
+    {
+        var (width, height) = (box.MaxX - box.MinX, box.MaxY - box.MinY);
+        return width > 0 && height > 0 && double.IsFinite(width) && double.IsFinite(height);
     }
 
     internal static bool TryParseWmsCrs(string? crs, out int srid, out string normalizedCrs)
@@ -1307,12 +1318,9 @@ internal static partial class WmsRequestHandlers
     {
         if (context is not null)
         {
-            context.RequestServices.GetService<RecentErrorBuffer>()?.Record(
+            context.RequestServices.GetService<RecentErrorBuffer>()?.RecordOgcException(
                 context,
-                statusCode,
-                code,
-                message,
-                includeClientErrors: true);
+                new StandardErrorResponse(statusCode, code, message));
         }
 
         var exceptionsValue = context is null ? null : GetQueryValue(context.Request.Query, "EXCEPTIONS");
@@ -1325,7 +1333,7 @@ internal static partial class WmsRequestHandlers
                 SharedCacheResponse.DoNotShare(context);
             }
 
-            return CreateWmsImageException(context, code, message, exceptionsValue);
+            return CreateWmsImageException(context, statusCode, $"{code}: {message}", exceptionsValue);
         }
 
         var version = context is null ? Wms13Version : GetRequestedWmsVersion(context.Request.Query);
@@ -1340,8 +1348,8 @@ internal static partial class WmsRequestHandlers
 
     private static WmsImageExceptionResult CreateWmsImageException(
         HttpContext? context,
-        string code,
-        string message,
+        int statusCode,
+        string errorText,
         string? exceptionsValue)
     {
         var query = context?.Request.Query;
@@ -1364,9 +1372,8 @@ internal static partial class WmsRequestHandlers
             height,
             imageFormat,
             contentType,
-            isInImage,
-            code,
-            message);
+            isInImage ? errorText : null,
+            statusCode);
     }
 
     private sealed class WmsImageExceptionResult(
@@ -1374,9 +1381,8 @@ internal static partial class WmsRequestHandlers
         int height,
         string imageFormat,
         string contentType,
-        bool isInImage,
-        string code,
-        string message) : IResult
+        string? drawnText,
+        int errorCode) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -1414,7 +1420,7 @@ internal static partial class WmsRequestHandlers
                 }
 
                 surface.Canvas.Clear(!string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase) ? SKColors.Transparent : SKColors.White);
-                if (isInImage)
+                if (drawnText is not null)
                 {
                     var textSize = Math.Max(12, Math.Min(width, height) / 12f);
                     using var paint = new SKPaint
@@ -1423,10 +1429,11 @@ internal static partial class WmsRequestHandlers
                         IsAntialias = true
                     };
                     using var font = new SKFont(RenderingTypeface.Default, textSize);
-                    surface.Canvas.DrawText($"{code}: {message}", 4, Math.Min(height - 4, font.Size + 4), SKTextAlign.Left, font, paint);
+                    surface.Canvas.DrawText(drawnText, 4, Math.Min(height - 4, font.Size + 4), SKTextAlign.Left, font, paint);
                 }
 
                 var bytes = SkiaMapRenderer.EncodeSurface(surface, imageFormat);
+                ServedOutcome.RecordError(httpContext, errorCode, errorCode);
                 httpContext.Response.StatusCode = StatusCodes.Status200OK;
                 httpContext.Response.ContentType = contentType;
                 httpContext.Response.ContentLength = bytes.Length;
@@ -1465,11 +1472,11 @@ internal static partial class WmsRequestHandlers
     private static string BuildWmsServiceExceptionReport(string code, string message, string? version)
         => WmsServiceExceptionReport.Build(code, message, version);
 
-    private static string BuildWmsDefaultWarning(string dimension, string value)
-        => $"99 Default value used: {dimension}={value}";
+    private static string BuildWmsDefaultWarning(string parameter, string value, string units)
+        => $"99 Default value used: {parameter}={value} {units}".TrimEnd();
 
-    private static string BuildWmsNearestWarning(string dimension, string value)
-        => $"99 Nearest value used: {dimension}={value}";
+    private static string BuildWmsNearestWarning(string parameter, string value, string units)
+        => $"99 Nearest value used: {parameter}={value} {units}".TrimEnd();
 
     private static string FormatWmsTimestamp(DateTimeOffset value)
         => TemporalExtentHelpers.FormatOgcTemporalValue(value);

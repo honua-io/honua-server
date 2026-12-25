@@ -41,7 +41,7 @@ internal sealed class OpsSelfCheckSource(
     internal const string HttpClientName = "honua-self-checks";
     internal const int MaximumResponseBytes = 65536;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
-    private const string ReleasesEndpoint = "https://api.github.com/repos/honua-io/honua-server/releases/latest";
+    internal const string ReleasesEndpoint = "https://api.github.com/repos/honua-io/honua-server/releases/latest";
 
     public bool HasManagedKey => environment.Ring is not null;
 

@@ -20,7 +20,7 @@ internal static class McpErrorMapper
 {
     private const string AuthenticationGuidance = "Use a scoped API key in X-API-Key, obtained from your Honua administrator, "
         + "or an OAuth access token in Authorization: Bearer from your configured identity provider. "
-        + "Discover OAuth authorization servers at " + McpProtectedResourceMetadata.RoutePath + ".";
+        + "If this server offers OAuth sign-in, " + McpProtectedResourceMetadata.RoutePath + " lists its authorization servers.";
 
     public static class Codes
     {
@@ -34,6 +34,7 @@ internal static class McpErrorMapper
         public const string InvalidRequestState = "invalid_request_state";
         public const string Unavailable = "unavailable";
         public const string AlreadyExists = "already_exists";
+        public const string Cancelled = "cancelled";
         public const string Internal = "internal";
     }
 
@@ -42,7 +43,7 @@ internal static class McpErrorMapper
     {
         Code = -32800,
         Message = "Request cancelled before completion.",
-        Data = new McpErrorData { Code = "cancelled" }
+        Data = new McpErrorData { Code = Codes.Cancelled }
     };
 
     public static McpJsonRpcError RequestRegistryUnavailable() => new()
@@ -389,7 +390,9 @@ internal static class McpErrorMapper
     public static McpJsonRpcError InvalidRequestState() => new()
     {
         Code = JsonRpcInvalidParams,
-        Message = "The requestState is invalid, expired or does not match this request. Start the call again without it.",
+        Message = "The requestState is invalid, expired or does not match this request. "
+            + "If the first call filed a proposal, read honua://proposals/{proposalId} for its result. "
+            + "Otherwise start the call again without requestState.",
         Data = new McpErrorData { Code = Codes.InvalidRequestState }
     };
 
@@ -404,6 +407,18 @@ internal static class McpErrorMapper
     {
         Code = JsonRpcServerError,
         Message = $"Authentication is required to use the MCP operator surface. {AuthenticationGuidance}",
+        Data = new McpErrorData
+        {
+            Code = Codes.Unauthenticated,
+            RequiresReauthentication = true
+        }
+    });
+
+    public static McpJsonRpcError InvalidApiKey() => McpRefusalNextAction.Apply(new McpJsonRpcError
+    {
+        Code = JsonRpcServerError,
+        Message = "The API key was refused: it is invalid, expired or revoked. "
+            + "Ask your Honua administrator for a new scoped API key and send it in X-API-Key.",
         Data = new McpErrorData
         {
             Code = Codes.Unauthenticated,

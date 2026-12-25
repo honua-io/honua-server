@@ -1747,6 +1747,7 @@ echo "Checking flake-hunt report contract..."
 # report at all. Untested, it silently emits an empty green report.
 run_fixture scripts/ci/summarize-flaky-detection.test.py "${PYTHON_BIN}" scripts/ci/summarize-flaky-detection.test.py
 run_fixture scripts/ci/test-workflow-input-hardening.py "${PYTHON_BIN}" scripts/ci/test-workflow-input-hardening.py
+run_fixture scripts/ci/test-workflow-token-permissions.py "${PYTHON_BIN}" scripts/ci/test-workflow-token-permissions.py
 
 echo "Checking shard headroom audit and its drain guard..."
 # #3204: the audit decides whether a shard still has room, and its
@@ -2145,6 +2146,8 @@ run_fixture scripts/ci/validate-foundation-families.sh scripts/ci/validate-found
 echo "Validating shared-router local test feedback..."
 if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-local-test-feedback.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-local-test-feedback.py
+  run_fixture scripts/ci/fixtures/validate-pr-gate-checks.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-gate-checks.py
+  run_fixture scripts/ci/fixtures/validate-pr-lints.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-pr-lints.py
 else
   echo "⚠️  Skipping local feedback fixtures (no working Python 3)."
 fi

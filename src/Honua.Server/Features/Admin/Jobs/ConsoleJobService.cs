@@ -73,7 +73,7 @@ internal sealed partial class ConsoleJobService(
                 continue;
             }
 
-            items.Add(MapSummary(context, job));
+            items.Add(MapSummary(context, ImportJobMessages.ForCaller(context.User, serviceProvider, job)));
         }
 
         return new ConsoleJobListResponse
@@ -94,6 +94,7 @@ internal sealed partial class ConsoleJobService(
             return null;
         }
 
+        job = ImportJobMessages.ForCaller(context.User, serviceProvider, job);
         var operatorView = await IsOperatorViewAsync(context.User, job, cancellationToken).ConfigureAwait(false);
         var summary = MapSummary(context, job);
         return new ConsoleJobDetail
@@ -141,7 +142,8 @@ internal sealed partial class ConsoleJobService(
             ChildJobIds = SplitList(GetParameter(job, ExecutionJobParameterKeys.ChildIds)),
             SelectedMetadata = SelectMetadata(job),
             Stages = await BuildStagesAsync(job, cancellationToken).ConfigureAwait(false),
-            Actions = await BuildActionsAsync(context, job, cancellationToken).ConfigureAwait(false)
+            Actions = await BuildActionsAsync(context, job, cancellationToken).ConfigureAwait(false),
+            RasterExecution = RasterExecutionTelemetryJson.TryDeserialize(job.RasterExecutionJson)
         };
     }
 
@@ -216,7 +218,7 @@ internal sealed partial class ConsoleJobService(
         {
             JobId = job.OperationId,
             CorrelationId = job.Audit.CorrelationId,
-            Items = items,
+            Items = IncludesFileLinks(context.User) ? items : WithoutFileLinks(items),
             NextCursor = artifactRefs.Length > effectiveLimit ? EncodeOffsetCursor(offset + effectiveLimit) : null
         };
     }
@@ -476,9 +478,11 @@ internal sealed partial class ConsoleJobService(
             ProviderOperationId = null,
             CancellationRequestedAt = null,
             ErrorMessage = null,
+            ErrorCode = null,
             PercentComplete = null,
             NextRetryAt = retryDispatch.IsRemote ? now : null,
             Warnings = Array.Empty<string>(),
+            RasterExecutionJson = null,
             ArtifactReferences = MergeRetainedArtifacts(retryGuard.RetainedArtifacts, job.CommittedEffectReferences),
             CurrentPhase = "Queued for manual retry",
             ManualRetryGeneration = checked(job.ManualRetryGeneration + 1)
@@ -763,8 +767,10 @@ internal sealed partial class ConsoleJobService(
     }
 
     private static string SafeArtifactIdentifier(string reference)
-        => IsSafeProviderLink(reference) ? reference
-            : "redacted-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(reference)));
+        => IsSafeProviderLink(reference) ? reference : RedactedIdentifier(reference);
+
+    private static string RedactedIdentifier(string reference)
+        => "redacted-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(reference)));
 
     private static bool IsDirectArtifactReference(string reference)
         => Uri.TryCreate(reference, UriKind.Absolute, out _)

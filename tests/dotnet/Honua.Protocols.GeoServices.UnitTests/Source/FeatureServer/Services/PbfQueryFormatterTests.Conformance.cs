@@ -3,10 +3,15 @@
 
 using System.Collections.Immutable;
 using FluentAssertions;
+using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Services;
 
@@ -28,6 +33,138 @@ public sealed partial class PbfQueryFormatterTests
         }
 
         offset.Should().Be(packed.Length);
+    }
+
+    [Fact]
+    public void FormatAsPbf_ZAndM_AreAbsoluteAtEachVertex() => AssertPublishedLayout(transform: null);
+
+    [Fact]
+    public void FormatAsPbf_ZAndMOfAQuantizedResponse_AreAbsoluteAtEachVertex()
+        => AssertPublishedLayout(new QuantizationTransform(QuantizationTransform.UpperLeft, 0.5, 0.5, 0, 90));
+
+    private void AssertPublishedLayout(QuantizationTransform? transform)
+    {
+        var (result, coordinates) = EncodeWithZAndM("LINESTRING ZM (0 0 10 100, 1 2 12.5 150, 2 4 15 175)", transform);
+
+        Ordinates(coordinates, offset: 2).Should().Equal(10_000_000, 12_500_000, 15_000_000);
+        Ordinates(coordinates, offset: 3).Should().Equal(100_000_000, 150_000_000, 175_000_000);
+        DecodeAsPublishedClient(result, coordinates).Should().Equal((0, 0), (1, 2), (2, 4));
+    }
+
+    [Theory]
+    [InlineData("POLYGON ZM ((0 0 1 5, 0 1 2 6, 1 1 3 7, 1 0 4 8, 0 0 1 5))")]
+    [InlineData("MULTIPOINT ZM ((0 0 1 5), (0 1 2 6), (1 1 3 7), (1 0 4 8), (0 0 1 5))")]
+    public void FormatAsPbf_ZAndMOfEveryVertexList_AreAbsolute(string wkt)
+    {
+        var (_, coordinates) = EncodeWithZAndM(wkt, transform: null);
+
+        Ordinates(coordinates, offset: 2).Should().Equal(1_000_000, 2_000_000, 3_000_000, 4_000_000, 1_000_000);
+        Ordinates(coordinates, offset: 3).Should().Equal(5_000_000, 6_000_000, 7_000_000, 8_000_000, 5_000_000);
+    }
+
+    [Fact]
+    public void FormatAsPbf_NoQuantizationParameters_CountsRowsDownFromTheDefaultOrigin()
+    {
+        var (response, _) = _sut.FormatAsPbf(
+            QueryResult<Feature>.Create(1, [Feature.Create(1, CreatePointWkb(10, 45), ImmutableDictionary<string, object?>.Empty)]),
+            CreatePointLayer(), true, null, false, false, null, null, null);
+        var result = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(response, 2), 1);
+
+        TryGetVarintField(GetFirstLengthDelimitedField(result, 12), 1, out _).Should().BeFalse("upperLeft is the default value");
+        ExtractGeometryCoords(response).Should().Equal(10_000_000_000, -45_000_000_000);
+    }
+
+    private (byte[] Result, List<long> Coordinates) EncodeWithZAndM(string wkt, QuantizationTransform? transform)
+    {
+        var geometry = new WKTReader().Read(wkt);
+        var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true, emitM: true).Write(geometry);
+        var (response, _) = _sut.FormatAsPbf(
+            QueryResult<Feature>.Create(1, [Feature.Create(1, wkb, ImmutableDictionary<string, object?>.Empty)]),
+            CreateLayer([], MetadataV2GeometryType.LineString),
+            true, null, true, true, null, null, null, transform);
+        return (GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(response, 2), 1), ExtractGeometryCoords(response));
+    }
+
+    private static IEnumerable<long> Ordinates(List<long> coordinates, int offset)
+        => coordinates.Where((_, index) => index % 4 == offset);
+
+    // The published client libraries do not read quantizeOriginPosition: y always counts down from yTranslate.
+    private static List<(double X, double Y)> DecodeAsPublishedClient(byte[] result, List<long> coordinates)
+    {
+        var transform = GetFirstLengthDelimitedField(result, 12);
+        var scale = GetFirstLengthDelimitedField(transform, 2);
+        var translate = GetFirstLengthDelimitedField(transform, 3);
+        var vertices = new List<(double X, double Y)>();
+        long x = 0;
+        long y = 0;
+        for (var i = 0; i < coordinates.Count; i += 4)
+        {
+            x += coordinates[i];
+            y += coordinates[i + 1];
+            vertices.Add((
+                Math.Round(ReadDoubleField(translate, 1) + (x * ReadDoubleField(scale, 1)), 6),
+                Math.Round(ReadDoubleField(translate, 2) - (y * ReadDoubleField(scale, 2)), 6)));
+        }
+
+        return vertices;
+    }
+
+    [Fact]
+    public async Task FormatAsPbfStream_ReturnCentroid_WritesAQuantizedCentroid()
+    {
+        var (response, _) = _sut.FormatAsPbfStream(CreateSquare(), SquareLayer, new() { ReturnGeometry = true, ReturnCentroid = true });
+
+        var feature = await ReadFeatureWithSquareCentroidAsync(response);
+        FindFirstLengthDelimitedField(feature, 2).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task FormatAsPbfStream_ReturnCentroidWithoutGeometry_WritesOnlyTheCentroid()
+    {
+        var (response, _) = _sut.FormatAsPbfStream(CreateSquare(), SquareLayer, new() { ReturnCentroid = true });
+
+        var feature = await ReadFeatureWithSquareCentroidAsync(response);
+        FindFirstLengthDelimitedField(feature, 2).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task FormatQueryResultAsync_PbfWithReturnCentroid_WritesTheCentroid()
+    {
+        var formatter = new QueryFormatter(Options.Create(new LimitsOptions()), _sut, NullLogger<QueryFormatter>.Instance);
+
+        var (response, _) = await formatter.FormatQueryResultAsync(
+            CreateSquare(), SquareLayer, format: "pbf", returnGeometry: true, outputSrid: null, returnZ: false, returnM: false,
+            geometryPrecision: null, maxAllowableOffset: null, returnCentroid: true);
+
+        await ReadFeatureWithSquareCentroidAsync((IResult)response);
+    }
+
+    private static MetadataV2Object SquareLayer => CreateLayer([], MetadataV2GeometryType.Polygon);
+
+    private static QueryResult<Feature> CreateSquare()
+    {
+        var square = new WKBWriter().Write(new GeometryFactory().ToGeometry(new Envelope(10, 20, 40, 50)));
+        return QueryResult<Feature>.Create(1, [Feature.Create(1, square, ImmutableDictionary<string, object?>.Empty)]);
+    }
+
+    private static async Task<byte[]> ReadFeatureWithSquareCentroidAsync(IResult response)
+    {
+        using var body = new MemoryStream();
+        var context = new DefaultHttpContext();
+        context.Response.Body = body;
+        await response.ExecuteAsync(context);
+
+        var result = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(body.ToArray(), 2), 1);
+        var scale = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(result, 12), 2);
+        var outputFeature = GetFirstLengthDelimitedField(result, 15);
+        var centroid = GetFirstLengthDelimitedField(outputFeature, 4);
+        var coordinates = DecodePackedSInt64Values(GetFirstLengthDelimitedField(centroid, 3));
+
+        GetFirstLengthDelimitedField(centroid, 2).Should().Equal(1);
+        coordinates.Should().HaveCount(2);
+        (coordinates[0] * ReadDoubleField(scale, 1)).Should().BeApproximately(15, 1e-6);
+        (coordinates[1] * ReadDoubleField(scale, 2)).Should().BeApproximately(-45, 1e-6);
+        return outputFeature;
     }
 
     [Fact]

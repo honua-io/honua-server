@@ -437,6 +437,39 @@ public class OgcMapsRenderingHandlerTests
         transform.ExtentCalls.Should().Be(2);
     }
 
+    [UnitTheory]
+    [InlineData(4269, "20,-158,22,-156")]
+    [InlineData(3857, "-158,20,-156,22")]
+    [InlineData(4326, "-158,20,-156,22")]
+    public async Task CollectionMap_WithoutARequestedCrs_GivesTheBoxInTheOrderOfTheContentCrs(int resultSrid, string expected)
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddResource("resource", "roads", MetadataV2ObjectType.FeatureDataset)
+            .AddStorageBinding("binding", "resource", "roads", storageLayerId: 1)
+            .AddService("service", "catalog", protocols: ["OGC-API-Maps"])
+            .AddPublication("publication", "service", "resource", layerIndex: 1)
+            .BuildProvider();
+        var renderer = Substitute.For<IRasterMapRenderer>();
+        renderer.RenderCollectionMapAsync(Arg.Any<int>(), Arg.Any<MapRenderRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new RasterResult
+            {
+                Data = [1],
+                ContentType = "image/png",
+                Width = 1,
+                Height = 1,
+                Srid = resultSrid,
+                Extent = new RasterExtent { XMin = -158, YMin = 20, XMax = -156, YMax = 22, Srid = resultSrid }
+            });
+        var handler = new OgcMapsRenderingHandler(
+            graph, renderer, Substitute.For<IOgcStyleProjection>(), NullLogger<OgcMapsRenderingHandler>.Instance);
+        var context = CreateGrantContext();
+
+        await handler.RenderCollectionMapAsync(
+            new RequestedMapCollection(1), new OgcMapRequest { Bbox = "-158,20,-156,22", Width = 1, Height = 1 }, context);
+
+        context.Response.Headers["Content-Bbox"].ToString().Should().Be(expected);
+    }
+
     [UnitTest]
     public async Task CollectionMap_SpatialHeaders_DistinguishCrs84FromEpsg4326WithoutQueryString()
     {

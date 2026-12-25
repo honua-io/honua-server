@@ -16,6 +16,7 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Scene.Grpc;
 
+[BindServiceMethod(typeof(HonuaElevationServiceBinding), nameof(HonuaElevationServiceBinding.BindService))]
 internal sealed partial class HonuaElevationGrpcService : Proto.ElevationService.ElevationServiceBase
 {
     private const int Wgs84 = 4326;

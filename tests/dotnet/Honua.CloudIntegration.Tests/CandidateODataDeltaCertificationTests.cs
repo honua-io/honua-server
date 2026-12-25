@@ -229,7 +229,7 @@ public sealed class CandidateODataDeltaCertificationTests
 
     private sealed class CandidateODataEnvironment : IAsyncDisposable
     {
-        private const string PostgresImage = "postgis/postgis:18-3.6";
+        private const string PostgresImage = PostgresFixture.DefaultImage;
         private const int CandidateContainerPort = 8080;
         private const string DatabasePassword = "candidate-3872-odata-delta";
 

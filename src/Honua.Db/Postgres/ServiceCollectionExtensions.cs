@@ -787,7 +787,10 @@ internal static partial class ServiceCollectionExtensions
                 cloudStorage,
                 serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(),
                 serviceProvider.GetService<Honua.Core.Features.Infrastructure.Crs.IDatumTransformationCatalog>(),
-                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
+                serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>())
+            {
+                RequirePublishedLayersAccessible = serviceProvider.GetRequiredService<ILayerPublishingService>().RequirePublishedLayersAccessibleAsync
+            });
         });
 
         // Shared catalog receipt for honua_ingest_job_artifact. Registered before MCP so the
@@ -975,7 +978,8 @@ internal static partial class ServiceCollectionExtensions
                 RefreshPublishedLayers = table => ImportedSnapshotRefresher.RefreshAsync(
                     new(serviceProvider, ex => OgcWfsImportService.LogPublishedLayersNotRefreshed(logger, table.PhysicalTable, ex)),
                     table,
-                    CancellationToken.None)
+                    CancellationToken.None),
+                RequirePublishedLayersAccessible = serviceProvider.GetRequiredService<ILayerPublishingService>().RequirePublishedLayersAccessibleAsync
             };
         });
 
@@ -1296,7 +1300,7 @@ internal static partial class ServiceCollectionExtensions
             return new PostgresAuditLogIntegrityVerifier(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 AuditLogSchema,
-                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.PreviousKey))
+                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.RetiredKeys))
             {
                 AnchorStore = serviceProvider.GetService<IAuditChainAnchorStore>(),
             };
@@ -1310,7 +1314,7 @@ internal static partial class ServiceCollectionExtensions
                     serviceProvider.GetRequiredService<IAuditLog>(),
                     serviceProvider.GetRequiredService<IAuditLogIntegrityVerifier>()),
                 AuditLogSchema,
-                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.PreviousKey));
+                new Honua.Core.Features.AuditLog.AuditChainKeySet(keys.Key, keys.RetiredKeys));
         });
     }
 }

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Net;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Attachments.Abstractions;
@@ -13,6 +14,7 @@ using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Attachments;
+using Honua.Infrastructure.Monitoring;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -237,8 +239,9 @@ internal static class WebAppFixturePostgresWiringMixin
 
         // Replace the Postgres-backed Metadata v2 provider with an in-memory fixture so
         // endpoints read the seeded snapshot without a migrated snapshot row being
-        // present in the test database.
-        WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services);
+        // present in the test database. Fall back to the fixture schema for background
+        // job scopes where the HTTP test-schema header is absent, matching ISchemaContext.
+        WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services, wiring.CurrentSchema);
         ApplyUserConfigurations(services, wiring);
     }
 
@@ -280,6 +283,7 @@ internal static class WebAppFixturePostgresWiringMixin
         services.RemoveAll<ISchemaContext>();
         services.AddScoped<ISchemaContext>(_ => new FixtureCurrentSchemaContext(currentSchemaAccessor));
         ShareEphemeralDataProtectionRing(services);
+        StubPublicReleaseFeed(services);
     }
 
     private static void ApplyUserConfigurations(IServiceCollection services, IsolatedHostWiring wiring)
@@ -322,6 +326,7 @@ internal static class WebAppFixturePostgresWiringMixin
         // present in the test database.
         WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services);
         ShareEphemeralDataProtectionRing(services);
+        StubPublicReleaseFeed(services);
 
         // Incremental shared-host seam: request-local service overrides are
         // selected by a per-fixture opaque header. General ConfigureServices actions
@@ -343,6 +348,34 @@ internal static class WebAppFixturePostgresWiringMixin
         if (registered?.ImplementationType == typeof(EphemeralDataProtectionProvider))
         {
             services.Replace(ServiceDescriptor.Singleton<IDataProtectionProvider>(SharedEphemeralRing));
+        }
+    }
+
+    // CI runners share an egress IP and hit GitHub's unauthenticated rate limit (HTTP 403)
+    // when every test host polls the public release feed on startup. Answer 404 for that
+    // single endpoint so tests do not depend on external reachability or quota.
+    private static void StubPublicReleaseFeed(IServiceCollection services)
+        => services.AddHttpClient(OpsSelfCheckSource.HttpClientName)
+            .AddHttpMessageHandler(static () => new MissingReleaseFeedHandler());
+
+    private sealed class MissingReleaseFeedHandler : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            if (string.Equals(
+                    request.RequestUri?.AbsoluteUri,
+                    OpsSelfCheckSource.ReleasesEndpoint,
+                    StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    RequestMessage = request,
+                });
+            }
+
+            return base.SendAsync(request, cancellationToken);
         }
     }
 }

@@ -503,6 +503,13 @@ does not establish an approver-only policy for all authentication schemes.
 
 Provider blocks exist for `Generic`, `AzureAd`, `Google`, `Okta`, and `Auth0`; OIDC providers can also be managed at runtime via `/api/v1/admin/oidc/providers`. When OIDC is enabled, `Authorization: Bearer` tokens are evaluated before API keys. Map your IdP's admin group to a role in `Oidc__AdminRoles` (default `admin`, `administrator`) — without it, signed-in users hold no admin rights.
 
+Agents that connect to `/mcp` are offered this sign-in only when you name the provider in
+`Oidc__McpAuthorizationProviders__0` (for example `oidc` for the generic provider). Name a
+provider from the `Oidc__*` settings once it issues `honua.mcp.*` scopes; until then agents
+connect with an API key, and the server says so once in its log at startup. A provider added at
+runtime cannot be named, because `/mcp` does not accept its tokens. See
+[AI agents and MCP](../connect/ai-agents-mcp.md#oauth-21-bearer-tokens-and-scope-mapping).
+
 Production deployments require issuer, audience, lifetime and signing-key validation
 to remain enabled; startup fails otherwise. These safeguards also apply when OIDC
 is disabled, so an unsafe configuration cannot be activated later. Prefer provider

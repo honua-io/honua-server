@@ -15,4 +15,5 @@ successful publish. Connect a real MCP client and list tools separately.
 
 If the check fails, inspect `docker compose ps` and a bounded log excerpt,
 redacting connection strings and credentials before sharing. Preserve the
-install's volumes and `secrets/`; reinstalling credentials can strand the data.
+install's volumes, `.env`, `managed-keys.json` and `secrets/`; new credentials or keys
+can strand the data.

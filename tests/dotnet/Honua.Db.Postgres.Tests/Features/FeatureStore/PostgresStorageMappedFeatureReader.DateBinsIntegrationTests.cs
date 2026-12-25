@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -139,6 +140,32 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         rows.Select(row => (row["boundary"], row["count"])).Should().Equal(
             (new DateTimeOffset(2024, 2, 1, 0, 0, 0, TimeSpan.Zero), 1L),
             (new DateTimeOffset(2024, 3, 1, 0, 0, 0, TimeSpan.Zero), 1L));
+    }
+
+    [Theory]
+    [InlineData("2024-01-15T12:00:00Z", "2024-01-15T12:00:00Z")]
+    [InlineData("2024-01-15T06:00:00Z", "2024-01-19T23:00:00Z")]
+    public async Task QueryAsync_InstantWithinTheDayOfADateColumn_ReturnsTheRowOfThatDay(string start, string end)
+    {
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities ADD COLUMN inspected date;
+            UPDATE {_schema}.cities SET inspected = '2024-01-15' WHERE objectid = 1;
+            UPDATE {_schema}.cities SET inspected = '2024-01-20' WHERE objectid = 2;
+            """);
+        var reader = CreateReader(additionalFields: [new MetadataV2Field { Name = "inspected", Type = MetadataV2FieldType.Date }]);
+
+        var result = await reader.QueryAsync(1, new FeatureQuery
+        {
+            TemporalFilter = new TemporalFilter
+            {
+                PropertyName = "inspected",
+                PropertyType = TemporalPropertyType.Date,
+                Start = DateTimeOffset.Parse(start, CultureInfo.InvariantCulture),
+                End = DateTimeOffset.Parse(end, CultureInfo.InvariantCulture)
+            }
+        });
+
+        result.Items.Select(item => item.Id).Should().Equal(1);
     }
 
     private Task SeedObservationsAsync() => _fixture.ExecuteAsync($"""

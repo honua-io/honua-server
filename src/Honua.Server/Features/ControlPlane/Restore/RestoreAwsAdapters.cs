@@ -80,9 +80,9 @@ internal sealed class AwsRdsSnapshotRestoreAdapter : IRdsSnapshotRestore, IDispo
     public void Dispose() => _client.Dispose();
 }
 
-internal sealed class AwsSecretHostRetarget(IOptions<RestoreCellOptions> options) : IConnectionSecretRetarget, IDisposable
+internal sealed class AwsSecretHostRetarget(IOptions<RestoreCellOptions> options, AwsSecretStringClient? secrets = null) : IConnectionSecretRetarget, IDisposable
 {
-    private readonly AwsSecretStringClient _secrets = new();
+    private readonly AwsSecretStringClient _secrets = secrets ?? new AwsSecretStringClient();
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(options.Value.ConnectionSecretId);
 
@@ -100,8 +100,12 @@ internal sealed class AwsSecretHostRetarget(IOptions<RestoreCellOptions> options
         }
 
         var readBack = await _secrets.GetAsync(secretId, cancellationToken).ConfigureAwait(false);
-        return readBack is not null
-            && string.Equals(ConnectionStringHostSwap.ReadHost(readBack), host, StringComparison.Ordinal);
+        if (readBack is null || !string.Equals(ConnectionStringHostSwap.ReadHost(readBack), host, StringComparison.Ordinal))
+        {
+            throw new TimeoutException("The changed connection is not visible yet.");
+        }
+
+        return true;
     }
 
     public async Task<string?> ReadHostAsync(string secretId, CancellationToken cancellationToken)

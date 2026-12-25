@@ -17,7 +17,7 @@ internal static class HumanApprovedOperation
     internal static Task<HttpClient> CreateAgentClientAsync(WebAppFixture fixture)
         => CreateKeyClientAsync(fixture, ["admin:write", "agent"]);
 
-    private static async Task<HttpClient> CreateKeyClientAsync(WebAppFixture fixture, string[] permissions)
+    internal static async Task<HttpClient> CreateKeyClientAsync(WebAppFixture fixture, string[] permissions)
     {
         var keys = fixture.Services.GetRequiredService<IAdminApiKeyStore>();
         var key = await keys.CreateAsync($"approval-proposer-{Guid.NewGuid():N}", permissions,

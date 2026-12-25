@@ -55,7 +55,7 @@ internal static class OpsIncidentEndpoints
         }
         catch (Exception exception) when (exception is NpgsqlException or IOException or TimeoutException)
         {
-            return Problem(StatusCodes.Status503ServiceUnavailable, "Persisted incident context is unavailable.");
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, "Persisted incident context is unavailable.");
         }
     }
 

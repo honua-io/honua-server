@@ -16,7 +16,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 public sealed class ImageServerProjectAndSensorRegressionTests
 {
     [UnitTest]
-    public void IsInteriorHoleRing_AntimeridianSameWindingHole_DetectsContainment()
+    public void HasHole_AntimeridianSameWindingHole_DetectsContainment()
     {
         var exterior = new (double X, double Y)[]
         {
@@ -32,12 +32,12 @@ public sealed class ImageServerProjectAndSensorRegressionTests
             (0d, 0d), (1d, 0d), (1d, 1d), (0d, 1d), (0d, 0d),
         };
 
-        ImageServerMensurationMath.IsInteriorHoleRing(reversedHole, exterior, unwrapLongitudes: true)
-            .Should().BeTrue();
-        ImageServerMensurationMath.IsInteriorHoleRing(sameWindingHole, exterior, unwrapLongitudes: true)
-            .Should().BeTrue();
-        ImageServerMensurationMath.IsInteriorHoleRing(disjointRing, exterior, unwrapLongitudes: true)
-            .Should().BeFalse();
+        var budget = new MensurationBudget(CancellationToken.None);
+        var ring = new ImageServerMensurationMath.GeographicExteriorRing(exterior);
+
+        ring.HasHole(reversedHole, budget).Should().BeTrue();
+        ring.HasHole(sameWindingHole, budget).Should().BeTrue();
+        ring.HasHole(disjointRing, budget).Should().BeFalse();
     }
 
     [UnitTheory]

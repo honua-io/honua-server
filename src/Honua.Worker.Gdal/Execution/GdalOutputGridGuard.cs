@@ -161,6 +161,7 @@ internal static class GdalOutputGridGuard
             return false;
         }
 
+        RasterExecutionRecorder.Current?.ObservePlannedOutput(pixels);
         return true;
     }
 

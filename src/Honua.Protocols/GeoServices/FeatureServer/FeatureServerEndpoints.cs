@@ -170,6 +170,7 @@ internal static partial class FeatureServerEndpoints
         .Produces(404);
 
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/applyEdits", HandleServiceApplyEdits)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithDisplayName("Apply Service-Level Feature Edits")
             .WithName("ServiceApplyEdits")
             // A refused edit must be observable by clients that use only HTTP status.
@@ -184,6 +185,7 @@ internal static partial class FeatureServerEndpoints
             .Produces(404);
 
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/{layerId:int}/applyEdits", HandleApplyEdits)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithDisplayName("Apply Feature Edits")
             .WithName("ApplyEdits")
             .WithMetadata(GeoServicesForbiddenHttpStatusMetadata.Instance)
@@ -197,6 +199,7 @@ internal static partial class FeatureServerEndpoints
         .Produces(404);
 
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/{layerId:int}/addFeatures", HandleAddFeatures)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithDisplayName("Add Features")
             .WithName("AddFeatures")
             .WithMetadata(GeoServicesForbiddenHttpStatusMetadata.Instance)
@@ -210,6 +213,7 @@ internal static partial class FeatureServerEndpoints
             .Produces(404);
 
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/{layerId:int}/updateFeatures", HandleUpdateFeatures)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithDisplayName("Update Features")
             .WithName("UpdateFeatures")
             .WithMetadata(GeoServicesForbiddenHttpStatusMetadata.Instance)
@@ -223,6 +227,7 @@ internal static partial class FeatureServerEndpoints
             .Produces(404);
 
         endpoints.MapPost("/rest/services/{serviceId}/FeatureServer/{layerId:int}/deleteFeatures", HandleDeleteFeatures)
+            .WithMetadata(HandlerAuthorizedEndpointMetadata.Instance)
             .WithDisplayName("Delete Features")
             .WithName("DeleteFeatures")
             .WithMetadata(GeoServicesForbiddenHttpStatusMetadata.Instance)

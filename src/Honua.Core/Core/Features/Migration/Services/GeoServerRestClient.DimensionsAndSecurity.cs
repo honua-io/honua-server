@@ -157,7 +157,8 @@ internal sealed partial class GeoServerRestClient
         };
     }
 
-    private async Task<GeoServerSecurityRule[]> GetSecurityRulesAsync(
+    // Null when the source did not return its rules, which differs from a source that has none.
+    private async Task<GeoServerSecurityRule[]?> TryGetSecurityRulesAsync(
         string baseUrl,
         CancellationToken cancellationToken)
     {
@@ -171,7 +172,7 @@ internal sealed partial class GeoServerRestClient
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException)
         {
             Log.SecurityRulesUnavailable(_logger, ex);
-            return [];
+            return null;
         }
     }
 
@@ -179,7 +180,7 @@ internal sealed partial class GeoServerRestClient
     {
         if (root.ValueKind != JsonValueKind.Object)
         {
-            return [];
+            throw new JsonException("The access rule document is not a JSON object.");
         }
 
         var rules = new List<GeoServerSecurityRule>();
@@ -187,7 +188,7 @@ internal sealed partial class GeoServerRestClient
         {
             if (property.Value.ValueKind != JsonValueKind.String)
             {
-                continue;
+                throw new JsonException("The access rule document holds a rule without a role list.");
             }
 
             var roles = (property.Value.GetString() ?? string.Empty)

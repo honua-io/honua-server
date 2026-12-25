@@ -711,6 +711,11 @@ internal static class RequestTelemetryClassifier
                 return "landing";
             }
 
+            if (string.Equals(path.TrimEnd('/'), "/ogc/features/query", StringComparison.OrdinalIgnoreCase))
+            {
+                return "items";
+            }
+
             if (path.EndsWith("/collections", StringComparison.OrdinalIgnoreCase))
             {
                 return "collections";
@@ -933,7 +938,7 @@ internal static class RequestTelemetryClassifier
 
     internal static int ResolveServingStatusCode(HttpContext context, string protocol)
     {
-        var statusCode = context.Response.StatusCode;
+        var statusCode = ServedOutcome.ResolveStatusCode(context);
         if (!string.Equals(protocol, HonuaTelemetry.Protocols.Grpc, StringComparison.Ordinal) ||
             statusCode != StatusCodes.Status200OK)
         {

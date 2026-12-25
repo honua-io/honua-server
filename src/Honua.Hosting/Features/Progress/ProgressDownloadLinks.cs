@@ -16,6 +16,24 @@ internal static class ProgressDownloadLinks
 {
     internal static readonly TimeSpan Lifetime = TimeSpan.FromHours(1);
 
+    public static IOperationProgress WithoutDirectLinks(IOperationProgress progress) => progress switch
+    {
+        ExportProgress export => export with { DownloadUrl = null },
+        PrintProgress print => print with { DownloadUrl = null },
+        TileOperationProgress tiles => tiles with
+        {
+            DownloadUrl = null,
+            PublishedArtifact = WithoutDirectLink(tiles.PublishedArtifact),
+        },
+        _ => progress,
+    };
+
+    // The range proxy applies the caller's own read access, so its link stays.
+    private static PMTilesArtifactDescriptor? WithoutDirectLink(PMTilesArtifactDescriptor? published)
+        => published is null or { UrlStrategy: PMTilesUrlStrategy.RangeProxy }
+            ? published
+            : published with { AccessUrl = null, AccessUrlExpiresAt = null };
+
     public static async Task<TProgress> SignAsync<TProgress>(
         ProgressLinkSigner? signer,
         TProgress progress,

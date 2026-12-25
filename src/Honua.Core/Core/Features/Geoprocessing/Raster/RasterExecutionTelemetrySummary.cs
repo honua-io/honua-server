@@ -3,23 +3,27 @@
 
 namespace Honua.Core.Features.Geoprocessing.Raster;
 
+// What the request implied before any pixel was processed. Null means the request did not say; it
+// never means zero.
 public sealed record RasterExecutionEstimateSummary
 {
     public required long SourceCount { get; init; }
 
-    public required long BandCount { get; init; }
+    public long? BandCount { get; init; }
 
-    public required long ZoneCount { get; init; }
+    public long? ZoneCount { get; init; }
 
-    public required long InputCells { get; init; }
+    public long? InputCells { get; init; }
 
-    public required long OutputCells { get; init; }
+    public long? OutputCells { get; init; }
 
-    public required long DecodedBytes { get; init; }
+    public long? DecodedBytes { get; init; }
 
-    public required long ExpectedScratchBytes { get; init; }
+    // The input artifacts plus one uncompressed copy of the inputs.
+    public long? ExpectedScratchBytes { get; init; }
 
-    public required bool UsesConservativeValues { get; init; }
+    // True when a value was taken from the opened input because the request did not declare it.
+    public required bool UsesMeasuredInput { get; init; }
 }
 
 // Null indicates the executor could not observe a measurement; it never means zero.
@@ -37,7 +41,20 @@ public sealed record RasterExecutionActualSummary
 
     public long? ArtifactWriteBytes { get; init; }
 
+    // Object-store operations the worker asked for; one operation can take several provider requests.
     public long? ArtifactRequestCount { get; init; }
+
+    public long? ArtifactReadRequestCount { get; init; }
+
+    public long? ArtifactWriteRequestCount { get; init; }
+
+    public long? ArtifactReadFailureCount { get; init; }
+
+    public long? ArtifactWriteFailureCount { get; init; }
+
+    public double? ArtifactReadSeconds { get; init; }
+
+    public double? ArtifactWriteSeconds { get; init; }
 
     public long? ArtifactRangeRequestCount { get; init; }
 
@@ -45,18 +62,26 @@ public sealed record RasterExecutionActualSummary
 
     public long? CacheMissCount { get; init; }
 
+    public long? CacheBypassCount { get; init; }
+
+    // The largest resident set of any single native tool process.
     public long? PeakRssBytes { get; init; }
 
     public long? PeakScratchBytes { get; init; }
 
+    // From submission to the first claim; null on a retry, whose wait includes the earlier attempts.
     public double? QueueSeconds { get; init; }
 
+    // From the claim until the raster dispatcher took the job.
     public double? StartSeconds { get; init; }
 
+    // The whole dispatch, publication and registration included.
     public double? RunSeconds { get; init; }
 
+    // Time spent writing output bytes to the artifact store.
     public double? PublicationSeconds { get; init; }
 
+    // Time spent recording output references on the durable job.
     public double? RegistrationSeconds { get; init; }
 
     public double? CancellationSeconds { get; init; }
@@ -109,6 +134,8 @@ public sealed record RasterExecutionTelemetrySummary
     public required RasterTelemetryOutcome Outcome { get; init; }
 
     public required string ReasonCode { get; init; }
+
+    public RasterTelemetryFailureClass? FailureClass { get; init; }
 
     public required RasterExecutionEstimateSummary Estimate { get; init; }
 

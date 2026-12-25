@@ -15,6 +15,7 @@ using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
 using Honua.TestKit.Providers;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
@@ -62,7 +63,8 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
                     options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName);
                 // Without OIDC, a signed-in caller keeps an empty role set instead of gaining the default role.
                 services.Replace(ServiceDescriptor.Scoped<IClaimsTransformation, ManagedMembershipClaimsTransformation>());
-                services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(_ => CreateDataSource()));
+                services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(
+                    provider => CreateDataSource(provider.GetRequiredService<IHttpContextAccessor>())));
             });
         await Fixture.InitializeAsync();
         (await Fixture.GetTestSecureConnectionIdAsync()).Should().NotBeNull();
@@ -145,7 +147,7 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
         return active;
     }
 
-    // The configuration poll runs beside requests, and the isolated test schema sets its path on each connection.
+    // A request may load the shared configuration, and the isolated test schema sets its path on each connection.
     protected string[] RequestRoundTrips()
         => [.. _roundTrips.Where(static sql => !sql.Contains("configuration_generation", StringComparison.Ordinal) &&
             !sql.StartsWith("SET search_path", StringComparison.Ordinal))];
@@ -221,16 +223,25 @@ public abstract class WmsRegisteredGetMapTestBase : IAsyncLifetime
         };
     }
 
-    private NpgsqlDataSource CreateDataSource()
+    // Background services of the host read through the same data source; only a request's own reads have an HTTP context.
+    private NpgsqlDataSource CreateDataSource(IHttpContextAccessor request)
     {
         var builder = new NpgsqlDataSourceBuilder(Fixture.Postgres.ConnectionString);
         builder.ConfigureTracing(tracing =>
         {
-            tracing.ConfigureCommandEnrichmentCallback((_, command) => _roundTrips.Enqueue(command.CommandText));
+            tracing.ConfigureCommandEnrichmentCallback((_, command) => Record(command.CommandText));
             tracing.ConfigureBatchEnrichmentCallback((_, batch) =>
-                _roundTrips.Enqueue(string.Join('\n', batch.BatchCommands.Cast<NpgsqlBatchCommand>().Select(c => c.CommandText))));
+                Record(string.Join('\n', batch.BatchCommands.Cast<NpgsqlBatchCommand>().Select(c => c.CommandText))));
         });
         return builder.Build();
+
+        void Record(string sql)
+        {
+            if (request.HttpContext is not null)
+            {
+                _roundTrips.Enqueue(sql);
+            }
+        }
     }
 
     protected ActivityListener CaptureRoundTrips()

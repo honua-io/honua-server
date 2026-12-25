@@ -35,7 +35,18 @@ NIGHTLY_IMAGE = "ghcr.io/honua-io/honua-server:nightly-aot"
 RELEASED_SCHEMAS = "eng/schema/released-schemas.v1.json"
 PUBLISHED_RELEASES = "https://api.github.com/repos/honua-io/honua-release/releases?per_page=100"
 RELEASE_NAME = re.compile(r"(\d+)\.(\d+)(?:\.(\d+))?(?:-rc\.(\d+))?")
-POSTGIS_IMAGE = "postgis/postgis:18-3.6"
+def _default_postgis_image() -> str:
+    fixture = REPO_ROOT / "tests/dotnet/Honua.TestKit.Postgres/PostgresFixture.cs"
+    match = re.search(
+        r'public\s+const\s+string\s+DefaultImage\s*=\s*"([^"]+)"\s*;',
+        fixture.read_text(encoding="utf-8"),
+    )
+    if not match:
+        raise RuntimeError(f"Could not find DefaultImage in {fixture}")
+    return match.group(1)
+
+
+POSTGIS_IMAGE = _default_postgis_image()
 SEED_SQL = "tests/seed/base-schema.sql"
 SEEDED_LAYER = "rest/services/test_service/FeatureServer/0"
 ADMIN_KEY = "previous-image-compat-admin-1a"

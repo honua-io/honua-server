@@ -356,6 +356,11 @@ internal sealed class OgcFeaturesQueryParameterAdapter(
             return ParameterParseResult<ImmutableArray<OrderByClause>?>.Ok(null);
         }
 
+        if (RequestedSort.ExceedsMaxTerms(rawSortBy))
+        {
+            return ParameterParseResult<ImmutableArray<OrderByClause>?>.Fail(RequestedSort.TooManyTermsMessage("sortby"));
+        }
+
         var tokens = rawSortBy.Split(',', StringSplitOptions.TrimEntries);
         if (Array.IndexOf(tokens, string.Empty) >= 0)
         {

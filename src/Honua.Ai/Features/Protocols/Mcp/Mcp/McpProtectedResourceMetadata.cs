@@ -43,22 +43,6 @@ internal static class McpProtectedResourceMetadata
 
     public static readonly IReadOnlyList<string> ScopesSupported = OperatorScopeCatalog.SupportedScopes;
 
-    public static IReadOnlyList<string> ResolveAuthorizationServers(OidcAuthenticationOptions options)
-    {
-        ArgumentNullException.ThrowIfNull(options);
-
-        if (!options.Enabled)
-        {
-            return [];
-        }
-
-        return OidcProviderCatalog.GetProviders(options)
-            .Where(provider => provider.IsValid && !string.IsNullOrWhiteSpace(provider.Authority))
-            .Select(provider => provider.Authority!)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-    }
-
     public static bool TryResolveResourceIdentifier(HttpContext context, out Uri resource)
     {
         ArgumentNullException.ThrowIfNull(context);

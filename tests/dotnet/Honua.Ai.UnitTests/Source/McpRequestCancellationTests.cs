@@ -220,7 +220,7 @@ public sealed partial class McpRequestCancellationTests
         var stopped = Task.Delay(Timeout.Infinite, request.Token);
         store.Fail = true;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopped.WaitAsync(TimeSpan.FromSeconds(4)));
-        Assert.False(await request.CompleteAsync());
+        Assert.True(await request.CompleteAsync(), "a call that finished keeps its result when only the bookkeeping write fails");
         await Assert.ThrowsAsync<McpSessionSharedStoreTests.SimulatedStoreOutageException>(async () =>
             await manager.StartRequestAsync(session, Alice, Id("2"), CancellationToken.None));
     }
@@ -250,7 +250,7 @@ public sealed partial class McpRequestCancellationTests
         }
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopped.WaitAsync(TimeSpan.FromSeconds(4)));
-        Assert.False(await request.CompleteAsync());
+        Assert.Equal(!callbackFailure, await request.CompleteAsync());
         Assert.Equal(0, manager.ActiveRequestCount);
         store.RequestReadException = null;
         var next = await manager.StartRequestAsync(session, Alice, Id("1"), CancellationToken.None);

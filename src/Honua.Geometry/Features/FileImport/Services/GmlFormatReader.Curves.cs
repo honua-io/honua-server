@@ -12,10 +12,10 @@ internal static partial class GmlFormatReader
     // Reads every position of a line or ring in document order: one posList or coordinates list, a run of
     // pos elements, or the positions of each LineStringSegment of a Curve joined end to start.
     private static async Task<(Coordinate[] Coordinates, GmlSrs ElementSrs)> ReadLinePositionsAsync(
-        XmlReader reader,
-        GmlSrs inheritedSrs,
+        GmlGeometryContext context,
         CancellationToken cancellationToken)
     {
+        var reader = context.Reader;
         var elementLocalName = reader.LocalName;
         if (reader.IsEmptyElement)
         {
@@ -23,7 +23,7 @@ internal static partial class GmlFormatReader
         }
 
         var depth = reader.Depth;
-        var positions = new LinePositions(reader, ResolveElementSrs(reader, inheritedSrs));
+        var positions = new LinePositions(context, ResolveElementSrs(reader, context.InheritedSrs));
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -40,14 +40,17 @@ internal static partial class GmlFormatReader
             }
         }
 
-        return (positions.ToArray(), positions.Srs);
+        var coordinates = positions.ToArray();
+        context.Budget.AddVertices(coordinates.Length);
+        return (coordinates, positions.Srs);
     }
 
     private static bool IsEndOfElement(XmlReader reader, string elementLocalName, int depth)
         => reader.NodeType == XmlNodeType.EndElement && reader.LocalName == elementLocalName && reader.Depth == depth;
 
-    private sealed class LinePositions(XmlReader reader, GmlSrs srs)
+    private sealed class LinePositions(GmlGeometryContext context, GmlSrs srs)
     {
+        private readonly XmlReader _reader = context.Reader;
         private readonly List<Coordinate> _coordinates = [];
         private int? _segmentStart;
 
@@ -55,17 +58,17 @@ internal static partial class GmlFormatReader
 
         public async Task ReadElementAsync(CancellationToken cancellationToken)
         {
-            if (IsNonLinearCurveSegment(reader.LocalName))
+            if (IsNonLinearCurveSegment(_reader.LocalName))
             {
-                throw new UnreadableGeometryException($"the {reader.LocalName} curve segment is not supported");
+                throw new UnreadableGeometryException($"the {_reader.LocalName} curve segment is not supported");
             }
 
-            if (reader.LocalName is "LineStringSegment" or "posList" or "coordinates")
+            if (_reader.LocalName is "LineStringSegment" or "posList" or "coordinates")
             {
                 _segmentStart = _coordinates.Count;
             }
 
-            if (reader.LocalName is "posList" or "coordinates" or "pos")
+            if (_reader.LocalName is "posList" or "coordinates" or "pos")
             {
                 await AppendPositionsAsync(cancellationToken);
                 if (_segmentStart is { } start && _coordinates.Count > start)
@@ -88,9 +91,10 @@ internal static partial class GmlFormatReader
 
         private async Task AppendPositionsAsync(CancellationToken cancellationToken)
         {
-            var isSinglePosition = reader.LocalName == "pos";
-            var dimension = ParseSrsDimension(reader.GetAttribute("srsDimension") ?? reader.GetAttribute("dimension")) ?? srs.SrsDimension;
-            var text = await BoundedXmlCoordinateTextReader.ReadElementTextAsync(reader, FormatLabel, cancellationToken);
+            var isSinglePosition = _reader.LocalName == "pos";
+            var dimension = ParseSrsDimension(_reader.GetAttribute("srsDimension") ?? _reader.GetAttribute("dimension")) ?? srs.SrsDimension;
+            var text = await BoundedXmlCoordinateTextReader.ReadCoordinateTextAsync(_reader, FormatLabel, cancellationToken);
+            EnsureRoomForPositions(context.Budget, text);
             if (isSinglePosition)
             {
                 _coordinates.Add(ParsePos(text, dimension)
@@ -101,7 +105,7 @@ internal static partial class GmlFormatReader
                 _coordinates.AddRange(ParsePosList(text, dimension));
             }
 
-            BoundedXmlCoordinateTextReader.EnsureVertexCount(_coordinates.Count, FormatLabel);
+            context.Budget.EnsureRoomForVertices(_coordinates.Count);
         }
 
         // Consecutive segments repeat the position where they meet; segments that do not meet are not bridged.
@@ -152,7 +156,7 @@ internal static partial class GmlFormatReader
 
             if (reader.NodeType == XmlNodeType.Element && reader.LocalName is "PolygonPatch" or "Triangle" or "Rectangle")
             {
-                patches.Add(await ParsePolygonAsync(reader, context.Factory, srs, cancellationToken));
+                patches.Add(await ParsePolygonAsync(context with { InheritedSrs = srs }, cancellationToken));
             }
         }
 

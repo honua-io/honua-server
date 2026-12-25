@@ -60,7 +60,9 @@ internal sealed partial class DockerGdalCommandRunner(
             network);
 
         Log.DispatchingToContainer(logger, tool, opts.Image, workingDirectory);
-        return await invoker.RunAsync(opts.DockerExecutable, dockerArgs, hardeningEnv, cancellationToken).ConfigureAwait(false);
+        return await GdalToolUsageMonitor.ObserveAsync(
+            invoker.RunAsync(opts.DockerExecutable, dockerArgs, hardeningEnv, cancellationToken),
+            workingDirectory).ConfigureAwait(false);
     }
 
     public static IReadOnlyList<string> BuildDockerRunArguments(

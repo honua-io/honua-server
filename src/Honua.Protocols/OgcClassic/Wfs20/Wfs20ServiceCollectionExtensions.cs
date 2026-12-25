@@ -35,9 +35,6 @@ internal static class Wfs20ServiceCollectionExtensions
         services.AddScoped<Wfs20Handler>();
         services.TryAddSingleton<IWfsStoredQueryStore, InMemoryWfsStoredQueryStore>();
 
-        // Register additional WFS 2.0 services for comprehensive OGC compliance
-        services.AddScoped<GmlSerializer>();
-
         return services;
     }
 }

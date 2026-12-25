@@ -227,7 +227,7 @@ Run `POST /api/v1/admin/tile-operations/jobs` with `{"operation":"seed","layerId
 | GET | `/api/v1/admin/operations/active` | List active operations |
 | GET | `/api/v1/admin/operations/type/{operationType}` | List operations by type |
 | GET | `/api/v1/admin/jobs` | List durable execution jobs (cursor pagination, queue/status/resource filters) |
-| GET | `/api/v1/admin/jobs/{jobId}` | Get durable job detail |
+| GET | `/api/v1/admin/jobs/{jobId}` | Get durable job detail. A raster job also carries [`rasterExecution`](../raster-execution-telemetry.md#job-summary): its estimate, measurements and failure class |
 | GET | `/api/v1/admin/jobs/{jobId}/logs` | Page structured execution logs |
 | GET | `/api/v1/admin/jobs/{jobId}/artifacts` | Page artifact references with availability state |
 | GET | `/api/v1/admin/jobs/{jobId}/actions` | List available job control actions |

@@ -1,9 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text;
-using System.Text.Json;
-using Honua.ControlPlane.Executors;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.ControlPlane;
@@ -180,7 +177,9 @@ internal static class ProposalEndpoints
             ? await instanceStore.GetAsync(instanceId, context.RequestAborted).ConfigureAwait(false)
             : null;
         var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
-        var detail = ToDetail(proposal, OperationProposalExecutionView.From(proposal, execution), staleReason);
+        var executionView = ProposalContentAccess.ForCaller(
+            context, proposal, OperationProposalExecutionView.From(proposal, execution));
+        var detail = ToDetail(ProposalContentAccess.ForCaller(context, proposal), executionView, staleReason);
         return Results.Json(await ProposalActorNames.For(context).NameAsync(detail, proposal).ConfigureAwait(false),
             ProposalJsonContext.Default.ProposalDetailResponse);
     }
@@ -296,7 +295,7 @@ internal static class ProposalEndpoints
                 ["code"] = code,
                 ["proposalId"] = resolved.ProposalId,
                 ["proposalStatus"] = resolved.Status.ToString(),
-                ["blockingReasons"] = resolved.Plan.BlockingReasons,
+                ["blockingReasons"] = ProposalContentView.Of(resolved).BlockingReasons,
             });
     }
 
@@ -364,8 +363,8 @@ internal static class ProposalEndpoints
             proposal = await SettleAsync(proposal, context).ConfigureAwait(false);
             var review = await authority.OpenReviewAsync(proposal, context).ConfigureAwait(false);
             var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
-            var detail = await ProposalActorNames.For(context).NameAsync(ToDetail(proposal, staleReason: staleReason), proposal)
-                .ConfigureAwait(false);
+            var shown = ToDetail(ProposalContentAccess.ForCaller(context, proposal), staleReason: staleReason);
+            var detail = await ProposalActorNames.For(context).NameAsync(shown, proposal).ConfigureAwait(false);
             return Results.Json(new ProposalHumanReviewResponse { Proposal = detail, Review = review },
                 ProposalHumanReviewJsonContext.Default.ProposalHumanReviewResponse);
         }
@@ -498,7 +497,7 @@ internal static class ProposalEndpoints
     }
 
     private static Task<ProposalDetailResponse> NamedDetailAsync(OperationProposal proposal, HttpContext context)
-        => ProposalActorNames.For(context).NameAsync(ToDetail(proposal), proposal);
+        => ProposalActorNames.For(context).NameAsync(ToDetail(ProposalContentAccess.ForCaller(context, proposal)), proposal);
 
     // The filtered list indexes approval records; detail reads include the bound execution outcome.
     private static ProposalSummaryResponse ToSummary(OperationProposal proposal) => new()
@@ -511,7 +510,7 @@ internal static class ProposalEndpoints
         FindingId = proposal.AutonomyMetadata?.FindingId,
         AutonomyRule = proposal.AutonomyMetadata?.Rule,
         ActionDiscriminator = proposal.AutonomyMetadata?.ActionDiscriminator,
-        Summary = proposal.Plan.Summary,
+        Summary = ProposalContentView.SummaryOf(proposal),
         RiskLevel = proposal.Plan.RiskLevel.ToString(),
         CreatedAt = proposal.CreatedAt,
         UpdatedAt = proposal.UpdatedAt,
@@ -542,7 +541,10 @@ internal static class ProposalEndpoints
 
     private static ProposalDetailResponse ToDetail(
         OperationProposal proposal, OperationProposalExecutionView? execution = null,
-        string? staleReason = null) => new()
+        string? staleReason = null)
+    {
+        var content = ProposalContentView.Of(proposal);
+        return new()
         {
             ProposalId = proposal.ProposalId,
             OperationId = proposal.OperationId,
@@ -559,13 +561,13 @@ internal static class ProposalEndpoints
             FindingId = proposal.AutonomyMetadata?.FindingId,
             AutonomyRule = proposal.AutonomyMetadata?.Rule,
             ActionDiscriminator = proposal.ActionDiscriminator ?? proposal.AutonomyMetadata?.ActionDiscriminator,
-            Summary = proposal.Plan.Summary,
-            Diff = proposal.Plan.Diff,
-            DryRun = proposal.Plan.DryRun,
-            ExecutionPayload = SanitizeExecutionPayload(proposal.Plan.ExecutionPayload),
+            Summary = content.Summary,
+            Diff = content.Diff,
+            DryRun = content.DryRun,
+            ExecutionPayload = content.ExecutionPayload,
             RiskLevel = proposal.Plan.RiskLevel.ToString(),
-            BlockingReasons = proposal.Plan.BlockingReasons,
-            Warnings = proposal.Plan.Warnings,
+            BlockingReasons = content.BlockingReasons,
+            Warnings = content.Warnings,
             GuardrailTier = proposal.GuardrailDecision?.Tier.ToString(),
             ResolvedBy = proposal.ResolvedBy,
             ResolutionReason = execution?.ResolutionReason ?? proposal.ResolutionReason,
@@ -574,6 +576,7 @@ internal static class ProposalEndpoints
             UpdatedAt = execution?.UpdatedAt ?? proposal.UpdatedAt,
             ResolvedAt = proposal.ResolvedAt,
         };
+    }
 
     // A publish or style preset whose pinned target changed can only succeed as a fresh proposal.
     private static string? StaleTargetReason(
@@ -608,88 +611,4 @@ internal static class ProposalEndpoints
             ? "Create a fresh proposal with a new idempotency key, then reopen it in Console for human approval."
             : null;
     }
-
-    internal static string? SanitizeExecutionPayload(string? executionPayload)
-    {
-        if (string.IsNullOrWhiteSpace(executionPayload))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(executionPayload);
-            using var stream = new MemoryStream();
-            using (var writer = new Utf8JsonWriter(stream))
-            {
-                WriteSanitizedElement(writer, document.RootElement);
-            }
-
-            return Encoding.UTF8.GetString(stream.ToArray());
-        }
-        catch (JsonException)
-        {
-            // A payload that cannot be parsed cannot be redacted, so it is withheld.
-            return null;
-        }
-    }
-
-    private enum ScalarRedaction
-    {
-        Preserve,
-        Redact,
-    }
-
-    private static void WriteSanitizedElement(Utf8JsonWriter writer, JsonElement element)
-        => WriteSanitizedElement(writer, element, ScalarRedaction.Preserve);
-
-    private static void WriteSanitizedElement(Utf8JsonWriter writer, JsonElement element, ScalarRedaction redaction)
-    {
-        switch (element.ValueKind)
-        {
-            case JsonValueKind.Object:
-                WriteSanitizedObject(writer, element);
-                break;
-            case JsonValueKind.Array:
-                writer.WriteStartArray();
-                foreach (var item in element.EnumerateArray())
-                {
-                    WriteSanitizedElement(writer, item, redaction);
-                }
-
-                writer.WriteEndArray();
-                break;
-            case JsonValueKind.String when redaction == ScalarRedaction.Redact
-                || ConfigurationSecretRedactor.LooksCredentialBearing(element.GetString()):
-            case JsonValueKind.Number when redaction == ScalarRedaction.Redact:
-                writer.WriteStringValue("[REDACTED]");
-                break;
-            default:
-                element.WriteTo(writer);
-                break;
-        }
-    }
-
-    private static void WriteSanitizedObject(Utf8JsonWriter writer, JsonElement element)
-    {
-        writer.WriteStartObject();
-        foreach (var property in element.EnumerateObject())
-        {
-            writer.WritePropertyName(property.Name);
-            var next = IsSensitiveProposalProperty(property.Name)
-                ? ScalarRedaction.Redact
-                : ScalarRedaction.Preserve;
-            WriteSanitizedElement(writer, property.Value, next);
-        }
-
-        writer.WriteEndObject();
-    }
-
-    private static bool IsSensitiveProposalProperty(string name)
-        => AdminConfigOperationExecutor.IsSensitiveParameterName(name)
-            || name.Contains("connectionstring", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("connection_string", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("dsn", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("sas", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("sharedaccesskey", StringComparison.OrdinalIgnoreCase);
 }

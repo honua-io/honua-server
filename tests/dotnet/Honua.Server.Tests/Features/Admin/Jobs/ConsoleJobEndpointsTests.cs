@@ -12,6 +12,7 @@ using NSubstitute;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
+using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
@@ -431,7 +432,8 @@ public sealed partial class ConsoleJobEndpointsTests
         jobStore.Set(CreateJob("job-scoped-read", ExecutionJobStatus.Succeeded, now.AddMinutes(-5), "corr-scoped-read") with
         {
             CompletedAt = now.AddMinutes(-3),
-            CurrentPhase = "Completed"
+            CurrentPhase = "Completed",
+            RasterExecutionJson = RasterExecutionTelemetryJson.Serialize(FailedRasterExecution())
         });
 
         var gatedFixture = new WebAppFixture()
@@ -464,13 +466,19 @@ public sealed partial class ConsoleJobEndpointsTests
                 client => client.DefaultRequestHeaders.Add("X-API-Key", nonAdminKey.Key));
 
             (await readClient.GetAsync("/api/v1/admin/jobs")).StatusCode.Should().Be(HttpStatusCode.OK);
-            (await readClient.GetAsync("/api/v1/admin/jobs/job-scoped-read")).StatusCode.Should().Be(HttpStatusCode.OK);
+            using (var detail = await ReadJsonAsync(await readClient.GetAsync("/api/v1/admin/jobs/job-scoped-read")))
+            {
+                detail.RootElement.TryGetProperty("rasterExecution", out _).Should().BeTrue();
+            }
 
             (await readApproveClient.GetAsync("/api/v1/admin/jobs")).StatusCode.Should().Be(HttpStatusCode.OK);
             (await readApproveClient.GetAsync("/api/v1/admin/jobs/job-scoped-read")).StatusCode
                 .Should().Be(HttpStatusCode.OK);
 
             (await nonAdminClient.GetAsync("/api/v1/admin/jobs")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            var refusedDetail = await nonAdminClient.GetAsync("/api/v1/admin/jobs/job-scoped-read");
+            refusedDetail.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await refusedDetail.Content.ReadAsStringAsync()).Should().NotContain("rasterExecution");
 
             var cancel = await readClient.PostAsync("/api/v1/admin/jobs/job-scoped-read/cancel", null);
             cancel.StatusCode.Should().Be(HttpStatusCode.Forbidden, "a read-only scoped key must not execute job control actions");

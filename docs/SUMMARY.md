@@ -219,6 +219,7 @@
 - [Geoprocessing operations](reference/geoprocessing-operations.md)
 - [GP process release descriptor and lock](reference/gp-process-release.md)
 - [GP harness events](reference/gp-harness-events.v1.md)
+- [Raster execution telemetry](reference/raster-execution-telemetry.md)
 - [Analysis content, artifacts & reports](reference/analysis-artifacts-and-reports.md)
 - [Spec plan/apply engine](reference/spec-engine.md)
 - [Spec grammar v1.0](developer/spec-grammar/spec-grammar-v1.0.md)

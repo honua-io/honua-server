@@ -28,7 +28,7 @@ conformance matrix so a regression fails CI.
 | Contingent values — partial update | Full effective row validated | Existing + changed values merged before validation | Supported |
 | Contingent values — OGC API Features and gRPC edits | Same rules on every edit surface | POST, PUT, PATCH (merged row) and batch items, and gRPC `ApplyEdits` (stored row merged into partial updates), are validated before the write | Supported |
 | Plugin edit hooks — OGC API Features and gRPC edits | Validators and edit hooks cannot be bypassed by protocol | Before-hooks run before the write and can reject rows; after-hooks see committed rows only and cannot fail the edit | Supported |
-| Attribute rules — immediate vs batch | Immediate inline; batch deferred | Immediate pass inline; batch pass explicit | Supported |
+| Attribute rules — immediate vs batch | Immediate inline; batch deferred | Immediate rules run on each edit; batch rules are stored but not applied, and a GeoServices import names them in a warning | Partial (no batch run yet) |
 | Attribute rules — triggeringEvents | Fire only on configured events | insert/update/delete gating | Supported |
 | Attribute rules — exclusion | Matching edit excluded/aborted | Exclusion (inverse-of-constraint) aborts with error | Supported |
 | Attribute rules — safe Arcade | Calculation/constraint Arcade | Documented safe subset + allow-list functions; unsupported routed out of scope | Partial (safe subset only; full Arcade is a non-goal) |

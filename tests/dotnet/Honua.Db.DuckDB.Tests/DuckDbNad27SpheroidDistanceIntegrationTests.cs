@@ -5,6 +5,7 @@ using System.Globalization;
 using DuckDB.NET.Data;
 using Honua.Db.DuckDB.Features.Infrastructure;
 using Honua.TestKit.Attributes;
+using Honua.Tests.ProviderUnitSupport;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Testcontainers.PostgreSql;
@@ -20,7 +21,7 @@ public sealed class DuckDbNad27SpheroidDistanceIntegrationTests
     public async Task Nad27ConusPair_MatchesPostgresSpheroidWithinOneMetreAfterTheSameShift()
     {
         await using var postgres = new PostgreSqlBuilder()
-            .WithImage("postgis/postgis:18-3.6")
+            .WithImage(PostgresDefaultImage.Value)
             .Build();
         await postgres.StartAsync();
 

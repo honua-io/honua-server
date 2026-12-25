@@ -81,6 +81,8 @@ public sealed class WithheldFieldStyleDocumentTests(WithheldFieldStyleDocumentFi
         var body = await GetOkAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/VectorTileServer/resources/styles/root.json");
 
+        LayerIds(body).Should().Contain(id => id.EndsWith(WithheldFieldStyleDocumentFixture.ClassLayerId, StringComparison.Ordinal))
+            .And.NotContain(id => id.EndsWith(WithheldFieldStyleDocumentFixture.FilterLayerId, StringComparison.Ordinal));
         AssertNoWithheldReference(body);
     }
 

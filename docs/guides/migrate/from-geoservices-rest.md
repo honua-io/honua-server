@@ -144,6 +144,13 @@ when it finishes, so the evidence is still there when you come back to it.
   belongs to another namespace. Both are checked before features are read. A replacement whose rows the service
   cannot serve, or that holds no rows, is refused with the same code before anything is committed, and the
   existing rows are kept.
+- **A published layer follows its table, with or without `autoPublish`.** Replacing the rows of a table that a
+  layer already publishes is refused with `import.publication_refused` when the layer's key column repeats or is
+  empty, the coordinate system changes, or the layer belongs to another tenant. With `autoPublish`, the layer's
+  fields and geometry type are then rewritten to match the new table. Without it, the replacement is also refused
+  when a field the layer serves is missing or changes type, or the geometry type changes. The layer
+  is refreshed from the new rows; the table already holds them if only that refresh fails. The job then ends with
+  `import.published_layer_not_refreshed` without `autoPublish`, and reports a warning with it.
 - **An incomplete read replaces nothing.** When the source returns fewer features than it reports, or returns
   none without reporting a count, a replacement fails with `import.source_incomplete` and the existing rows are
   kept. A first import fails with the same code, and creates no table, when the source repeats a page or returns

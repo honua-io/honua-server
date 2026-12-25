@@ -17,8 +17,7 @@ internal sealed class OpsAlarmIncidentCollector(
     {
         using var document = JsonDocument.Parse(externalEvent.Body);
         var root = document.RootElement;
-        if (Text(root, "source") != "aws.cloudwatch" ||
-            Text(root, "detail-type") != "CloudWatch Alarm State Change")
+        if (!OpsExternalEventMapper.IsOfKind(root, OpsExternalEventKind.CloudWatchAlarm))
         {
             return;
         }

@@ -56,6 +56,7 @@ Before creating the installation, use the host's tools to check:
 | Compose | `docker compose version` meets the [quickstart](quickstart.md) minimum, currently 2.23.1. A standalone old `docker-compose` command is not the same prerequisite. |
 | Supporting tools | Python 3.11+, OpenSSL 3, and the shell utilities used by the selected procedure. On Windows, choose the documented PowerShell/WSL path. |
 | Capacity and ownership | Available disk space on the installation and Docker storage filesystems, Docker memory allocation, a writable installation directory, and existing projects that must be preserved. Report measured values; do not invent a certified resource minimum. |
+| Managed keys | Two distinct AWS KMS or Vault Transit keys and a workload identity that can use them. The package does not start without them; see [Set the managed keys](quickstart.md#set-the-managed-keys). |
 | Ports | Unused loopback HTTP and gRPC ports, propagated consistently into configuration and client URLs. |
 | Published artifacts | The chosen server image is anonymously pullable for the intended platform, and the exact client versions can be fetched. Record the resolved image digest. |
 
@@ -68,13 +69,8 @@ is broken or that the evaluator needs registry credentials.
 
 ### Start, connect, and prove the installation
 
-Follow the [package quickstart](quickstart.md). Its `HONUA_IMAGE` is the
-2026.1 release channel `ghcr.io/honua-io/honua-server:2026.1-rc`. That tag is
-not published until release promotion. The
-[artifact receipt](../reference/local-preview-artifact.md) qualifies
-`nightly-0e03bdd` only; do not treat its digest or checks as evidence for the
-RC tag. Until the channel tag exists, a local evaluation uses that preview
-image and says so. Create an isolated Compose
+Follow the [package quickstart](quickstart.md) and use the server image that it
+sets. Create an isolated Compose
 project, generate installation secrets directly into protected local files,
 start Honua/PostGIS with persistent volumes, and verify readiness and an
 authenticated operation. Then connect the agent as described in step 3. For a
@@ -328,24 +324,28 @@ a map to Honua; perform step 8 when publication is requested.
 
 For cloud:
 
-> Set up Honua in my authorized AWS account and region. Use Lambda for serving,
-> PostGIS for platform data and durable work, S3 for shared files, and
-> Batch for large imports and processing. Show the selected deployment and
-> resource scope before provisioning, then verify the complete path.
+> Set up Honua in my authorized AWS account and region with the Launch Stack.
+> Show the parameters and the resource scope before anything is created, then
+> verify the complete path.
 
-Replace Lambda with ECS or EKS when that is the intended hosting model. The
-agent follows [cloud deployment](../guides/deploy/cloud-deployments.md) and the
-versioned [infrastructure operator guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/operator-deployment.md).
-An existing cluster uses the [Kubernetes guide](../guides/deploy/kubernetes.md).
+The agent starts with the [AWS Launch Stack](../guides/deploy/cloud-deployments.md#launch-stack-aws),
+a CloudFormation template that runs Honua on ECS Fargate. It is the only certified
+production target of this release and needs no other infrastructure tool.
+
+Other targets are self-managed and not certified: the Terraform modules, AWS Lambda,
+and Kubernetes, including EKS. Choose one only when you have a reason that the Launch
+Stack does not meet. The agent then follows [cloud deployment](../guides/deploy/cloud-deployments.md)
+with the versioned [infrastructure operator guide](https://github.com/honua-io/honua-iac/blob/trunk/docs/operator-deployment.md),
+or the [Kubernetes guide](../guides/deploy/kubernetes.md) for an existing cluster.
 Use the correct immutable artifact for the selected runtime; a generic web
 image and a Lambda image are different deployment inputs.
 
 | Component | Role in this deployment |
 | --- | --- |
 | Docker Compose | A local or single-host installation. |
-| ECS/Fargate | Long-lived serving containers behind a load balancer. |
-| EKS | Serving on an existing or provisioned Kubernetes cluster through Helm. |
-| Lambda | Request-serving instances with a target-specific image; background work must survive outside the request. |
+| ECS Fargate | Long-lived serving containers behind a load balancer. The Launch Stack uses it; certified. |
+| EKS | Serving on an existing or provisioned Kubernetes cluster through Helm. Not certified. |
+| Lambda | Request-serving instances with a target-specific image; background work must survive outside the request. Not certified. |
 | AWS Batch | Separate execution for supported long-running work; it is not the map/API endpoint. |
 | PostgreSQL/PostGIS | The platform's operational database, managed spatial storage, and the shared state for durable jobs, proposals, scheduling, and coordination. |
 | S3 or equivalent shared storage | Files and artifacts that separate API and worker processes must both reach. |

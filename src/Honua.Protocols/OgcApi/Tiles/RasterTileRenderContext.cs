@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Tiles;
+using SkiaSharp;
 
 namespace Honua.Protocols.Ogc.Api.Tiles;
 
@@ -13,4 +14,7 @@ internal sealed record RasterTileRenderContext(
     TileLimits TileLimits,
     TileOptions TileOptions,
     Activity? Activity,
-    string TileMatrixSetId);
+    string TileMatrixSetId)
+{
+    public SKSizeI TileSize { get; init; } = TileRenderer.DefaultSize;
+}

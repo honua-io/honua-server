@@ -17,7 +17,7 @@ namespace Honua.Server.Tests.Features.Identity;
 
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.IdentityManagement)]
-public class ScimProvisioningEndpointsTests : IAsyncLifetime
+public partial class ScimProvisioningEndpointsTests : IAsyncLifetime
 {
     private const string ScimToken = "scim-integration-bearer-token-32-characters";
     private const string ScimOidcIssuer = "https://issuer.example.com";
@@ -186,7 +186,7 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
 
         var body = await ReadAsync(response);
         Assert.Equal(1, body.GetProperty("totalResults").GetInt32());
-        var resources = body.GetProperty("resources");
+        var resources = body.GetProperty("Resources");
         Assert.Equal("filter-me@example.com", resources[0].GetProperty("userName").GetString());
     }
 
@@ -212,7 +212,7 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var error = await ReadAsync(response);
         Assert.Equal("invalidFilter", error.GetProperty("scimType").GetString());
-        Assert.False(error.TryGetProperty("resources", out _));
+        Assert.False(error.TryGetProperty("Resources", out _));
     }
 
     [IntegrationTheory]
@@ -230,7 +230,7 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await ReadAsync(response);
         Assert.Equal(1, body.GetProperty("totalResults").GetInt32());
-        Assert.Equal(userName, body.GetProperty("resources")[0].GetProperty("userName").GetString());
+        Assert.Equal(userName, body.GetProperty("Resources")[0].GetProperty("userName").GetString());
     }
 
     [IntegrationTest]
@@ -651,7 +651,7 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
 
         var body = await ReadAsync(response);
         Assert.Equal(2, body.GetProperty("totalResults").GetInt32());
-        var ids = body.GetProperty("resources").EnumerateArray()
+        var ids = body.GetProperty("Resources").EnumerateArray()
             .Select(r => r.GetProperty("id").GetString()).ToList();
         Assert.Contains("User", ids);
         Assert.Contains("Group", ids);
@@ -686,7 +686,7 @@ public class ScimProvisioningEndpointsTests : IAsyncLifetime
 
         var body = await ReadAsync(response);
         Assert.Equal(2, body.GetProperty("totalResults").GetInt32());
-        var ids = body.GetProperty("resources").EnumerateArray()
+        var ids = body.GetProperty("Resources").EnumerateArray()
             .Select(r => r.GetProperty("id").GetString()).ToList();
         Assert.Contains("urn:ietf:params:scim:schemas:core:2.0:User", ids);
         Assert.Contains("urn:ietf:params:scim:schemas:core:2.0:Group", ids);

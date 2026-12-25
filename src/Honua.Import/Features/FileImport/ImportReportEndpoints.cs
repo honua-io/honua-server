@@ -132,7 +132,7 @@ internal static class ImportReportEndpoints
         if (await RequireStoreAsync(context).ConfigureAwait(false) is { } store
             && await FindVisibleReportAsync(context, store).ConfigureAwait(false) is { } report)
         {
-            await Results.Json(report, ImportJsonContext.Default.ImportReport).ExecuteAsync(context).ConfigureAwait(false);
+            await Results.Json(ForCaller(context, report), ImportJsonContext.Default.ImportReport).ExecuteAsync(context).ConfigureAwait(false);
         }
     }
 
@@ -158,7 +158,8 @@ internal static class ImportReportEndpoints
             Limit = Math.Clamp(QueryInt(context, "limit") ?? DefaultRowPageSize, 1, MaxRowPageSize),
             Action = action.Length == 0 ? null : action,
         }, context.RequestAborted).ConfigureAwait(false);
-        await Results.Json(page, ImportJsonContext.Default.ImportReportRowPage).ExecuteAsync(context).ConfigureAwait(false);
+        var visible = AdminDataReadAuthority.CoversEveryLayer(context) ? page : page.WithoutSourceValues();
+        await Results.Json(visible, ImportJsonContext.Default.ImportReportRowPage).ExecuteAsync(context).ConfigureAwait(false);
     }
 
     private static async Task HandleAcknowledge(HttpContext context)
@@ -195,7 +196,12 @@ internal static class ImportReportEndpoints
 
     // Lists apply the same ownership rule as a single report, whatever the store's tenant filter returned.
     private static ImportReport[] Visible(HttpContext context, IEnumerable<ImportReport> reports)
-        => [.. reports.Where(report => OperationTenantAuthorization.CanAccess(context, report.TenantId))];
+        => [.. reports
+            .Where(report => OperationTenantAuthorization.CanAccess(context, report.TenantId))
+            .Select(report => ForCaller(context, report))];
+
+    private static ImportReport ForCaller(HttpContext context, ImportReport report)
+        => AdminDataReadAuthority.CoversEveryLayer(context) ? report : report.WithoutSourceValues();
 
     private static int? QueryInt(HttpContext context, string name)
         => int.TryParse(context.Request.Query[name], NumberStyles.None, CultureInfo.InvariantCulture, out var value)

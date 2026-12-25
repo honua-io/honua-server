@@ -32,13 +32,10 @@ internal sealed record StaQueryOptions
 
     public int Skip { get; init; }
 
-    public int? NextSkip
+    public int? NextSkipAfter(int entities)
     {
-        get
-        {
-            var next = (long)Skip + Top;
-            return next > int.MaxValue ? null : (int)next;
-        }
+        var next = (long)Skip + entities;
+        return next > int.MaxValue ? null : (int)next;
     }
 
     public bool Count { get; init; }

@@ -23,6 +23,7 @@ internal sealed partial class ExecutionQueueDepthCollectorBackgroundService(
                 var activeJobs = await jobStore.ListActiveAsync(kind: null, cancellationToken: stoppingToken).ConfigureAwait(false);
                 var snapshot = ControlPlaneTelemetry.ComputeQueueDepth(activeJobs);
                 ControlPlaneTelemetry.UpdateQueueDepth(snapshot);
+                RasterQueueAge.Update(activeJobs, DateTimeOffset.UtcNow);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

@@ -87,12 +87,6 @@ internal sealed class ODataQueryParameterAdapter(
             }
 
             var orderBy = ParseOrderByV2(parameters.OrderBy, resource);
-            if (!orderBy.HasValue || orderBy.Value.IsDefaultOrEmpty)
-            {
-                orderBy = ImmutableArray.Create(new OrderByClause(
-                    FieldNames.ObjectId,
-                    ascending: true));
-            }
 
             var metadata = new Dictionary<string, object>
             {
@@ -203,6 +197,11 @@ internal sealed class ODataQueryParameterAdapter(
         if (string.IsNullOrWhiteSpace(orderBy))
         {
             return null;
+        }
+
+        if (RequestedSort.ExceedsMaxTerms(orderBy))
+        {
+            throw new ArgumentException(RequestedSort.TooManyTermsMessage("$orderby"));
         }
 
         var clauses = new List<OrderByClause>();

@@ -6,6 +6,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Models;
+using Honua.Protocols.GeoServices.GeometryService.Services;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.ServiceDefaults;
@@ -82,19 +83,13 @@ internal sealed class ImageServerComputeClassStatisticsHandler
             }
 
             var requestSrid = ImageServerGeometryHelpers.TryParseSrid(ImageServerRequestValues.GetString(values, "sr"));
+            var parsing = new ImageServerClassDescriptions.Settings(
+                requestSrid, _options.MaxClasses, GeometryServiceOverlayBudget.Create(context));
             if (!ImageServerClassDescriptions.TryParse(
-                    ImageServerRequestValues.GetString(values, "classDescriptions") ?? string.Empty, requestSrid, out var parsedClasses, out var classesError))
+                    ImageServerRequestValues.GetString(values, "classDescriptions") ?? string.Empty, parsing, out var parsedClasses, out var classesError))
             {
                 ImageServerLog.InvalidClassStatisticsParameters(_logger, layerId, classesError ?? "Invalid classDescriptions");
                 return StandardErrorHelpers.CreateBadRequest(context, classesError ?? "Invalid classDescriptions.");
-            }
-
-            if (parsedClasses.Count > _options.MaxClasses)
-            {
-                ImageServerLog.InvalidClassStatisticsParameters(_logger, layerId, "too many classes");
-                return StandardErrorHelpers.CreateBadRequest(
-                    context,
-                    $"classDescriptions contains {parsedClasses.Count} classes, exceeding the limit of {_options.MaxClasses}.");
             }
 
             if (!ImageServerCatalogIdParser.TryParseBandIds(ImageServerRequestValues.GetString(values, "bandIds"), out var bands, out var bandIdsError))

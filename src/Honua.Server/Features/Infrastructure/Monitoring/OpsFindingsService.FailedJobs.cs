@@ -3,7 +3,9 @@
 
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Observability.Domain;
+using Honua.Server.Features.Admin.Jobs;
 
 namespace Honua.Infrastructure.Monitoring;
 
@@ -70,21 +72,36 @@ internal sealed partial class OpsFindingsService
 
         var recentFailures = await QueryRecentFailedJobsAsync(_jobStore, now, cancellationToken).ConfigureAwait(false);
 
-        findings.AddRange(recentFailures.Jobs
-            .GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal)
-            .Select(group => FailedJobFinding(group.Key, group.OrderByDescending(job => job.UpdatedAt).ToArray())));
+        foreach (var workload in recentFailures.Jobs.GroupBy(job => job.Spec.WorkloadName, StringComparer.Ordinal))
+        {
+            var failures = workload.OrderByDescending(job => job.UpdatedAt).ToArray();
+            var reason = await DescribeLatestFailureAsync(failures[0], cancellationToken).ConfigureAwait(false);
+            findings.Add(FailedJobFinding(workload.Key, failures, reason));
+        }
 
         return recentFailures.HasUnreadPages
             ? BuildTruncatedStoreSource(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, JobStoreBackendId, now)
             : BuildStoreSource(EvidencePostureVocabulary.SourceIds.FindingsFailedJobs, JobStoreBackendId, configured: true, now);
     }
 
-    private static OpsFinding FailedJobFinding(string workload, ExecutionJobRecord[] failures)
+    // A finding is stored once for every reader, so it names a failed import by its error code and job.
+    private async Task<string> DescribeLatestFailureAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
     {
-        var latest = failures[0];
+        if (!ImportJobMessages.ImportsAFile(job))
+        {
+            return string.IsNullOrWhiteSpace(job.ErrorMessage) ? "" : $" The latest failure: {job.ErrorMessage}";
+        }
+
+        var import = _jobProgress is null
+            ? null
+            : await _jobProgress.GetProgressAsync<ImportProgress>(job.OperationId, cancellationToken).ConfigureAwait(false);
+        return $" The latest failure: {ImportSourceValues.DescribeFailure(import?.ErrorCode)} Open import job '{job.OperationId}' for its details.";
+    }
+
+    private static OpsFinding FailedJobFinding(string workload, ExecutionJobRecord[] failures, string reason)
+    {
         var subject = new OpsFindingSubject { WorkloadId = workload };
         var runs = failures.Length == 1 ? "One run" : $"{failures.Length} runs";
-        var reason = string.IsNullOrWhiteSpace(latest.ErrorMessage) ? "" : $" The latest failure: {latest.ErrorMessage}";
         return new OpsFinding
         {
             Id = OpsFindingId.Create(RuleBackgroundJobFailed, subject),

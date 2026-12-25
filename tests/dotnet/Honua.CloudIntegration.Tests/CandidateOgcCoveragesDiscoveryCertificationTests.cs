@@ -17,7 +17,7 @@ public sealed class CandidateOgcCoveragesDiscoveryCertificationTests
 {
     private const string CandidateImageEnvVar = "HONUA_CANDIDATE_IMAGE";
     private const string ReceiptDirectoryEnvVar = "HONUA_CANDIDATE_RECEIPT_DIR";
-    private const string PostgresImage = "postgis/postgis:16-3.4";
+    private const string PostgresImage = PostgresFixture.DefaultImage;
     private const string DatabasePassword = "coverages_4564_pg";
     private const string AdminPassword = "Coverages4564!Candidate#Key";
     private const int ReplicaContainerPort = 8080;

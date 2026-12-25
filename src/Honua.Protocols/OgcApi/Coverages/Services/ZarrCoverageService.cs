@@ -832,19 +832,15 @@ internal sealed partial class ZarrCoverageService
             }
         }
 
+        var contentCrs = ResolveContentCrs(metadata.Srid);
         if (xMin.HasValue && xMax.HasValue && yMin.HasValue && yMax.HasValue)
         {
+            var box = new RasterExtent { XMin = xMin.Value, YMin = yMin.Value, XMax = xMax.Value, YMax = yMax.Value };
             context.Response.Headers.Append(
-                "Content-Bbox",
-                string.Join(
-                    ",",
-                    FormatDouble(xMin.Value),
-                    FormatDouble(yMin.Value),
-                    FormatDouble(xMax.Value),
-                    FormatDouble(yMax.Value)));
+                "Content-Bbox", CoverageContentBbox.Format(box, CoverageContentBbox.AxisOrderOf(contentCrs)));
         }
 
-        context.Response.Headers.Append("Content-Crs", $"<{ResolveContentCrs(metadata.Srid)}>");
+        context.Response.Headers.Append("Content-Crs", $"<{contentCrs}>");
     }
 
     // Longitude-first output of an EPSG:4326 store is CRS84.
@@ -861,7 +857,4 @@ internal sealed partial class ZarrCoverageService
 
     private static string CreateEpsgUri(int srid)
         => FormattableString.Invariant($"http://www.opengis.net/def/crs/EPSG/0/{srid}");
-
-    private static string FormatDouble(double value)
-        => value.ToString("G17", CultureInfo.InvariantCulture);
 }

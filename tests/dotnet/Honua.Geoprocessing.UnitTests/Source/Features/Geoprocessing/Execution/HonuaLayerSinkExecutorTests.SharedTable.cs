@@ -21,7 +21,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 public sealed partial class HonuaLayerSinkExecutorTests
 {
     [UnitTest]
-    public void FindExistingLayerIds_MultipleLayersBoundToSameTable_ReturnsAllDistinctLayerIds()
+    public void FindExistingLayers_MultipleDatasetsBoundToSameTable_ReturnsEachDataset()
     {
         var graph = new TestMetadataV2GraphBuilder()
             .AddResource("res-a", "parcels-a")
@@ -35,8 +35,9 @@ public sealed partial class HonuaLayerSinkExecutorTests
             .Build();
         var snapshot = new MetadataV2GraphSnapshot(graph, "\"sink-tests\"", DateTimeOffset.UnixEpoch);
 
-        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels")
-            .Should().BeEquivalentTo([42, 43]);
+        CatalogLayerWriteAccess.FindExistingLayers(snapshot, "etl", "parcels")
+            .Select(static layer => (layer.DatasetId, layer.LayerId))
+            .Should().BeEquivalentTo([("res-a", 42), ("res-b", 43), ("res-c", 42)]);
     }
 
     [Theory]
@@ -87,6 +88,55 @@ public sealed partial class HonuaLayerSinkExecutorTests
         sink.Request.Should().NotBeNull();
     }
 
+    [Theory]
+    [InlineData(42)]
+    [InlineData(43)]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_TableSharedWithAnUnpublishedDataset_IsLoadedByAnAdministrator(int unpublishedStorageNumber)
+    {
+        var (status, message, request) = await LoadTableSharedWithAnUnpublishedDatasetAsync("admin", unpublishedStorageNumber);
+
+        status.Should().Be(ExecutionJobStatus.Succeeded, message);
+        request.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData(42)]
+    [InlineData(43)]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_TableSharedWithAnUnpublishedDataset_IsDeniedToAnEditorOfTheOtherDataset(int unpublishedStorageNumber)
+    {
+        var (status, message, request) = await LoadTableSharedWithAnUnpublishedDatasetAsync("grantee", unpublishedStorageNumber);
+
+        status.Should().Be(ExecutionJobStatus.Failed, message);
+        request.Should().BeNull();
+    }
+
+    private static async Task<(ExecutionJobStatus Status, string? Message, object? Request)> LoadTableSharedWithAnUnpublishedDatasetAsync(
+        string role, int unpublishedStorageNumber)
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-a", "svc-a", protocols: [ServiceProtocols.FeatureServer])
+            .AddResource("res-a", "parcels-a")
+            .AddResource("res-b", "parcels-b")
+            .AddStorageBinding("bind-a", "res-a", "etl.parcels", storageLayerId: 42)
+            .AddStorageBinding("bind-b", "res-b", "etl.parcels", storageLayerId: unpublishedStorageNumber)
+            .AddPublication("pub-a", "svc-a", "res-a", layerIndex: 0, storageBindingId: "bind-a")
+            .Build();
+        using var securityScope = BeginSubmitterScope(role);
+        var sink = new CapturingLayerSink();
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, sink, ScopeFactory(graph, new HashSet<string>(StringComparer.Ordinal) { "svc-a" }));
+
+        var (status, _, message) = await RunAsync(
+            executor,
+            ("input", BuildInputUri(Feature(Point(1, 2), ("key", "a")))),
+            ("schema", "etl"),
+            ("layer", "parcels"),
+            ("loadMode", "append"));
+        return (status, message, sink.Request);
+    }
+
     private static IServiceScopeFactory SharedTableScopeFactoryGrantingFirstLayer()
         => SharedTableScopeFactory(new HashSet<string>(StringComparer.Ordinal) { "svc-a" });
 
@@ -105,22 +155,6 @@ public sealed partial class HonuaLayerSinkExecutorTests
             .AddPublication("pub-a", "svc-a", "res-a", layerIndex: 0, storageBindingId: "bind-a")
             .AddPublication("pub-b", "svc-b", "res-b", layerIndex: 0, storageBindingId: "bind-b")
             .Build();
-        var permissions = Substitute.For<IPermissionResolver>();
-        permissions.AuthorizeAsync(
-                Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<string>(), Arg.Any<string?>(),
-                Arg.Any<AuthorizationOperation>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
-            .Returns(call =>
-            {
-                var service = call.ArgAt<string>(2);
-                return grantedServices.Contains(service)
-                    ? PermissionDecision.Allow(new PermissionGrant { Service = service, Layer = "*", Operation = "write" })
-                    : PermissionDecision.NoMatch();
-            });
-        var services = new ServiceCollection();
-        services.AddOptions<RbacOptions>();
-        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
-        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(graph));
-        services.AddSingleton(permissions);
-        return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        return ScopeFactory(graph, grantedServices);
     }
 }

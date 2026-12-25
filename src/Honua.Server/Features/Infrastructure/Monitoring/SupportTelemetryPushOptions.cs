@@ -5,9 +5,9 @@ using System.Reflection;
 
 namespace Honua.Server.Features.Infrastructure.Monitoring;
 
-// Configuration for opt-in outbound telemetry snapshots pushed from honua-server to
-// honua-support (POST /api/v1/telemetry/ingest). Disabled by default so no deployment
-// sends outbound traffic unless explicitly configured.
+// Configuration for opt-in outbound telemetry snapshots pushed to a support service
+// (POST /api/v1/telemetry/ingest). Disabled by default so no deployment sends outbound
+// traffic unless explicitly configured.
 internal sealed class SupportTelemetryPushOptions
 {
     public const string SectionName = "SupportTelemetry";

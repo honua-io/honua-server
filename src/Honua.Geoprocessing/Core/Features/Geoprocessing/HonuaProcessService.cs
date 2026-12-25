@@ -12,6 +12,7 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Geoprocessing;
 
+[BindServiceMethod(typeof(HonuaProcessServiceBinding), nameof(HonuaProcessServiceBinding.BindService))]
 internal sealed partial class HonuaProcessService : Proto.ProcessService.ProcessServiceBase
 {
     private static readonly TimeSpan CancelTimeout = TimeSpan.FromSeconds(30);

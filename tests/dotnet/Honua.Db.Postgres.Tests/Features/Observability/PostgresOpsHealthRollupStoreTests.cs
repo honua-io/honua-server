@@ -248,6 +248,7 @@ public sealed partial class PostgresOpsHealthRollupStoreTests(PostgresFixture fi
                 db_active_connections INTEGER          NOT NULL DEFAULT 0,
                 cache_hit_ratio       DOUBLE PRECISION NOT NULL DEFAULT 0,
                 error_rate            DOUBLE PRECISION NOT NULL DEFAULT 0,
+                error_rate_measured   BOOLEAN          NOT NULL DEFAULT TRUE,
                 updated_at            TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
                 CONSTRAINT ops_health_rollup_vitals_pk PRIMARY KEY (replica_id, tier, bucket_start),
                 CONSTRAINT ops_health_rollup_vitals_valid_tier CHECK (tier IN (0, 1, 2))

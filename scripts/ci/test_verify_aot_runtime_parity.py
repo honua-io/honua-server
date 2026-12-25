@@ -340,6 +340,10 @@ class VerifyAotRuntimeParityTests(unittest.TestCase):
             "Unhandled exception. System.InvalidOperationException: boom",
             '{"@mt":"Connection id: An unhandled exception was thrown by the application.","@l":"Error"}',
             '{"@mt":"Database unavailable for {RequestPath} [CorrelationId: {CorrelationId}]","@l":"Warning"}',
+            '{"@mt":"No database connection became free in this server\'s pool for {RequestPath} '
+            '[CorrelationId: {CorrelationId}]","@l":"Warning"}',
+            '{"@mt":"The database accepted the connection but did not answer in time for {RequestPath} '
+            '[CorrelationId: {CorrelationId}]","@l":"Warning"}',
             '{"@mt":"Host terminated","@l":"Fatal"}',
             "Process terminated. Assertion failed.",
             '{"@mt":"BackgroundService failed","@l":"Error","@x":"System.InvalidOperationException: boom"}',

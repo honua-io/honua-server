@@ -36,7 +36,7 @@ public static class GeoServicesAttributeRuleParser
             return GeoServicesAttributeRuleParseResult.OverCap;
         }
 
-        var parsed = new List<MetadataV2AttributeRule>();
+        var parsed = new List<(int EvaluationOrder, MetadataV2AttributeRule Rule)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in rulesElement.EnumerateArray())
         {
@@ -70,7 +70,7 @@ public static class GeoServicesAttributeRuleParser
                 continue;
             }
 
-            parsed.Add(new MetadataV2AttributeRule
+            parsed.Add((GetInt(entry, "evaluationOrder") ?? int.MaxValue, new MetadataV2AttributeRule
             {
                 Name = name!,
                 Type = type,
@@ -78,8 +78,9 @@ public static class GeoServicesAttributeRuleParser
                 ScriptExpression = script!,
                 TriggeringEvents = ParseTriggeringEvents(entry),
                 ErrorMessage = GetString(entry, "errorMessage"),
-                IsEnabled = GetBool(entry, "isEnabled") ?? true
-            });
+                IsEnabled = GetBool(entry, "isEnabled") ?? true,
+                Batch = GetBool(entry, "batch") ?? false
+            }));
         }
 
         if (parsed.Count == 0)
@@ -87,8 +88,10 @@ public static class GeoServicesAttributeRuleParser
             return GeoServicesAttributeRuleParseResult.None;
         }
 
+        // A rule can read what an earlier one calculated, so the order of the source is kept.
         var ordered = parsed
-            .OrderBy(static rule => rule.Name, StringComparer.Ordinal)
+            .OrderBy(static entry => entry.EvaluationOrder)
+            .Select(static entry => entry.Rule)
             .ToArray();
 
         return new GeoServicesAttributeRuleParseResult(ordered, Truncated: false);
@@ -148,6 +151,13 @@ public static class GeoServicesAttributeRuleParser
     private static string? GetString(JsonElement element, string propertyName)
         => element.TryGetProperty(propertyName, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
+            : null;
+
+    private static int? GetInt(JsonElement element, string propertyName)
+        => element.TryGetProperty(propertyName, out var value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out var number)
+            ? number
             : null;
 
     private static bool? GetBool(JsonElement element, string propertyName)

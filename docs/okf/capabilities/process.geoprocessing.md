@@ -29,6 +29,7 @@ The facts above come from the server's capability registry and capability matrix
 - [Geoprocessing operations](../../reference/geoprocessing-operations.md)
 - [Custom-code worker runtime](../../reference/gp-customcode-runtime.md)
 - [GP harness events (honua.gp.events/v1)](../../reference/gp-harness-events.v1.md)
+- [Raster execution telemetry](../../reference/raster-execution-telemetry.md)
 
 ## Availability
 

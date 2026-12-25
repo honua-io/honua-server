@@ -28,7 +28,7 @@ internal static class McpBearerAuthenticationEndpointExtensions
             if (IsMcpTransportPath(httpContext.Request.Path)
                 && ApiKeyAuthenticationFailure.HasFailure(httpContext))
             {
-                // A rejected API key gets the same MCP 401 as a rejected bearer, never anonymous discovery.
+                // A rejected API key gets an MCP 401 like a rejected bearer, never anonymous discovery.
                 httpContext.Items[AuthenticationFailureKey] = true;
                 await next().ConfigureAwait(false);
                 return;
@@ -93,9 +93,21 @@ internal static class McpBearerAuthenticationEndpointExtensions
             }
 
             httpContext.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            McpProtectedResourceMetadataEndpointExtensions.StampChallengeOnUnauthorized(httpContext);
+            // An OAuth sign-in does not repair a refused API key, so that refusal names the key.
+            var apiKeyRefused = ApiKeyAuthenticationFailure.HasFailure(httpContext)
+                && !ApiKeyAuthenticationFailure.IsBearerFailure(httpContext);
+            if (apiKeyRefused)
+            {
+                AuthenticationChallenge.AppendCredentialChallenges(httpContext);
+            }
+            else
+            {
+                McpProtectedResourceMetadataEndpointExtensions.StampChallengeOnUnauthorized(httpContext);
+            }
+
             var requestId = await ReadRequestIdAsync(httpContext).ConfigureAwait(false);
-            await BuildUnauthorizedResult(McpErrorMapper.InvalidToken(), requestId).ExecuteAsync(httpContext).ConfigureAwait(false);
+            var error = apiKeyRefused ? McpErrorMapper.InvalidApiKey() : McpErrorMapper.InvalidToken();
+            await BuildUnauthorizedResult(error, requestId).ExecuteAsync(httpContext).ConfigureAwait(false);
         });
     }
 
@@ -215,7 +227,7 @@ internal static class McpBearerAuthenticationEndpointExtensions
 
         var options = context.RequestServices
             .GetRequiredService<IOptions<OidcAuthenticationOptions>>().Value;
-        return McpProtectedResourceMetadata.ResolveAuthorizationServers(options).Count > 0
+        return OidcProviderCatalog.HasTokenIssuer(options)
             ? OidcAuthenticationExtensions.CompositeScheme
             : null;
     }

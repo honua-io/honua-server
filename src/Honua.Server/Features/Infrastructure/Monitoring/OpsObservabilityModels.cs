@@ -231,6 +231,13 @@ public sealed class OpsPlatformReleaseView
 
 public sealed class OpsDatabaseView
 {
+    // These figures describe this one server process, not the whole cluster.
+    [JsonPropertyName("replicaId")]
+    public string? ReplicaId { get; init; }
+
+    [JsonPropertyName("clusterReplicaCount")]
+    public int? ClusterReplicaCount { get; init; }
+
     [JsonPropertyName("connectionPoolUtilization")]
     public double? ConnectionPoolUtilization { get; init; }
 
@@ -253,7 +260,8 @@ public sealed class OpsDatabaseView
     public required long CacheLookups { get; init; }
 
     [JsonPropertyName("errorRate")]
-    public required double ErrorRate { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? ErrorRate { get; init; }
 }
 
 public sealed class OpsHealthHistoryResponse
@@ -355,7 +363,8 @@ public sealed class OpsHealthHistoryVitalsPoint
     public required double CacheHitRatio { get; init; }
 
     [JsonPropertyName("errorRate")]
-    public required double ErrorRate { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required double? ErrorRate { get; init; }
 }
 
 public sealed class OpsFindingsListResponse

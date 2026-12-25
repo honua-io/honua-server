@@ -67,6 +67,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
                 builder.UseSetting("Oidc:TokenValidation:ValidIssuers:0", SecondIssuer);
                 builder.UseSetting("Oidc:TokenValidation:ValidAudiences:0", Audience);
                 builder.UseSetting("Oidc:Generic:Enabled", "true");
+                builder.UseSetting("Oidc:McpAuthorizationProviders:0", "oidc");
                 builder.UseSetting("Oidc:Generic:Authority", Issuer);
                 builder.UseSetting("Oidc:Generic:ClientId", Audience);
                 builder.UseSetting("Oidc:Generic:DisplayName", "Test IdP");
@@ -1266,6 +1267,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
                 builder.UseSetting("Oidc:TokenValidation:SymmetricSigningKey", SigningKey);
                 builder.UseSetting("Oidc:TokenValidation:EnableTokenReplayProtection", "false");
                 builder.UseSetting("Oidc:Generic:Enabled", "true");
+                builder.UseSetting("Oidc:McpAuthorizationProviders:0", "oidc");
                 builder.UseSetting("Oidc:Generic:Authority", Issuer);
                 builder.UseSetting("Oidc:Generic:ClientId", Audience);
                 builder.UseSetting("Oidc:Generic:DisplayName", "Test IdP");
@@ -1288,6 +1290,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
                 builder.UseSetting("Oidc:TokenValidation:SymmetricSigningKey", SigningKey);
                 builder.UseSetting("Oidc:TokenValidation:EnableTokenReplayProtection", "true");
                 builder.UseSetting("Oidc:Generic:Enabled", "true");
+                builder.UseSetting("Oidc:McpAuthorizationProviders:0", "oidc");
                 builder.UseSetting("Oidc:Generic:Authority", Issuer);
                 builder.UseSetting("Oidc:Generic:ClientId", Audience);
                 builder.UseSetting("Oidc:Generic:DisplayName", "Test IdP");
@@ -1373,6 +1376,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
                 builder.UseSetting("Oidc:TokenValidation:SymmetricSigningKey", SigningKey);
                 builder.UseSetting("Oidc:TokenValidation:EnableTokenReplayProtection", "false");
                 builder.UseSetting("Oidc:Generic:Enabled", oidcEnabled ? "true" : "false");
+                builder.UseSetting("Oidc:McpAuthorizationProviders:0", "oidc");
                 builder.UseSetting("Oidc:Generic:Authority", Issuer);
                 builder.UseSetting("Oidc:Generic:ClientId", Audience);
                 builder.UseSetting("Oidc:Generic:DisplayName", "Test IdP");

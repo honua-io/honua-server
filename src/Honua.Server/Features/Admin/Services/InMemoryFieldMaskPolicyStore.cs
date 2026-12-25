@@ -33,7 +33,7 @@ internal sealed class InMemoryFieldMaskPolicyStore : IFieldMaskPolicyStore
             string.Equals(existing.Attribute, policy.Attribute, StringComparison.OrdinalIgnoreCase));
         if (duplicate)
         {
-            throw new InvalidOperationException(
+            throw new DuplicateReadPolicyException(
                 $"A field-mask policy for role '{policy.Role}', service '{policy.Service}', layer '{policy.Layer}', attribute '{policy.Attribute}' already exists.");
         }
 

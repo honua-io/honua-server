@@ -139,11 +139,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
         var writeBaseEtag = expectedEtag;
         var pinned = request.ExpectedPublicationScope is not null;
-        if (expectedEtag is null && (request.ImportTarget is not null || pinned))
+        var bootstrap = expectedEtag is null && (request.ImportTarget is not null || pinned || sharedMetadataTransaction is not null)
+            ? await _metadataGraphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false)
+            : null;
+        if (bootstrap is not null && (request.ImportTarget is not null || pinned))
         {
             // Planned imports retain seeded services; pinned first publications also need
             // the synthesized bootstrap ETag so SaveAsync checks it under the store lock.
-            var bootstrap = await _metadataGraphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
             graph = bootstrap.Graph;
             expectedEtag = bootstrap.Etag;
             // Inside the shared transaction the catalog behind the bootstrap already holds this
@@ -302,7 +304,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var mutation = await PersistMetadataV2MutationAsync(
-                new MetadataV2GraphChange(graph, updatedGraph, writeBaseEtag),
+                new MetadataV2GraphChange(graph, updatedGraph, writeBaseEtag) { CatalogBeforeTransaction = bootstrap?.Graph },
                 sharedMetadataTransaction,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -401,7 +403,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
     }
 
-    internal sealed record MetadataV2GraphChange(MetadataV2Graph Previous, MetadataV2Graph Updated, string? ExpectedEtag);
+    internal sealed record MetadataV2GraphChange(MetadataV2Graph Previous, MetadataV2Graph Updated, string? ExpectedEtag)
+    {
+        public MetadataV2Graph? CatalogBeforeTransaction { get; init; }
+    }
 
     private void RequireServable(MetadataV2GraphChange change)
     {
@@ -422,8 +427,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var (previousGraph, updatedGraph, expectedEtag) = change;
         if (sharedMetadataTransaction is not null && _transactionalMetadataGraphStore is not null)
         {
+            var write = new Features.Metadata.MetadataV2GraphWrite(updatedGraph, expectedEtag)
+            {
+                CatalogBeforeTransaction = change.CatalogBeforeTransaction
+            };
             var staged = await _transactionalMetadataGraphStore
-                .SaveInTransactionAsync(sharedMetadataTransaction, new Features.Metadata.MetadataV2GraphWrite(updatedGraph, expectedEtag), cancellationToken)
+                .SaveInTransactionAsync(sharedMetadataTransaction, write, cancellationToken)
                 .ConfigureAwait(false);
             return new MetadataV2GraphMutation(previousGraph, staged.Graph, staged.Etag)
             {

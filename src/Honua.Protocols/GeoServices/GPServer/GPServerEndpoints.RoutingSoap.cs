@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Geoprocessing;
 using Honua.Protocols.GeoServices.GPServer.Models;
 using Honua.Protocols.GeoServices.NAServer;
@@ -97,7 +98,7 @@ internal static partial class GPServerEndpoints
                         StatusCodes.Status501NotImplemented, soap);
             }
 
-            return CreateSoapResponse(soap, operation.Name.Namespace, name + "Response", result);
+            return CreateSoapResponse(soap, operation.Name.NamespaceUri(), name + "Response", result);
         }
         catch (GeoprocessingValidationException error)
         {

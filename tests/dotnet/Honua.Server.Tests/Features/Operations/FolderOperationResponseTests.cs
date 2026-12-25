@@ -70,13 +70,13 @@ public sealed class FolderOperationResponseTests
     }
 
     [UnitTest]
-    public void ApprovedReplay_UnclassifiedRefusal_KeepsGenericReason()
+    public void ApprovedReplay_UnclassifiedRefusal_NamesTheProblemDetail()
     {
         var response = FolderOperationResponse.From(new FolderExecutionResult(null, null,
             new FolderExecutionFailure.Mutation(FolderMutationFailure.SnapshotChanged)), null);
 
         FolderOperationExecutor.FailureReason(response, new OperationPolicyContext { ApprovedProposalId = "approved" })
-            .Should().Be("Admin API returned 412 (Precondition Failed).");
+            .Should().Be($"Admin API returned 412 (Precondition Failed): {FolderMutationFailure.SnapshotChanged.Detail}");
     }
 
     private static (FolderExecutionFailure Failure, string Detail) Classified(string refusal) => refusal switch

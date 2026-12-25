@@ -59,12 +59,30 @@ internal static partial class ManagedImportConnection
             return;
         }
 
-        if (await StoresAsync(work, existing).ConfigureAwait(false))
+        if (await StoresSameDatabaseAsync(work, existing).ConfigureAwait(false))
         {
             return;
         }
 
         await RefreshAsync(work, existing).ConfigureAwait(false);
+    }
+
+    internal static async Task<string?> ResolveCurrentConnectionStringAsync(
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        var configuration = services.GetService<IConfiguration>();
+        if (configuration is null)
+        {
+            return null;
+        }
+
+        var connectionString = await ResolveServerConnectionStringAsync(services, configuration, cancellationToken)
+            .ConfigureAwait(false);
+        return ReadDatabase(connectionString) is null
+            ? null
+            : NormalizeForSecureResolver(connectionString!);
     }
 
     private static async Task<EnsureWork?> PrepareAsync(IServiceProvider services, CancellationToken cancellationToken)
@@ -159,16 +177,30 @@ internal static partial class ManagedImportConnection
         return connection;
     }
 
-    private static async Task<bool> StoresAsync(EnsureWork work, DataConnection existing)
+    private static Task<bool> StoresSameDatabaseAsync(EnsureWork work, DataConnection existing)
+        => MatchesStoredAsync(work, existing, stored => SameDatabase(work.ConnectionString, stored));
+
+    private static Task<bool> StoresAsync(EnsureWork work, DataConnection existing)
+        => MatchesStoredAsync(work, existing, stored => string.Equals(stored, work.ConnectionString, StringComparison.Ordinal));
+
+    private static async Task<bool> MatchesStoredAsync(
+        EnsureWork work,
+        DataConnection existing,
+        Func<string, bool> matches)
     {
         work.CancellationToken.ThrowIfCancellationRequested();
+        if (!string.IsNullOrWhiteSpace(existing.SecretRef) || existing.EncryptedConnectionString.Length == 0)
+        {
+            return false;
+        }
+
         try
         {
             var stored = await work.Encryption.DecryptConnectionStringAsync(
                 existing.ConnectionId,
                 existing.EncryptedConnectionString,
                 existing.EncryptionKeyVersion).ConfigureAwait(false);
-            return string.Equals(stored, work.ConnectionString, StringComparison.Ordinal);
+            return matches(stored);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

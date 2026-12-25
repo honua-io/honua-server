@@ -29,7 +29,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 
 public sealed partial class CopyFeaturesExecutionProofTests
 {
-    private const string ClientCompatPostgisImage = "postgis/postgis:16-3.4";
+    private const string ClientCompatPostgisImage = PostgresFixture.DefaultImage;
 
     [IntegrationTheory]
     [Protocol(TestProtocols.Infrastructure)]

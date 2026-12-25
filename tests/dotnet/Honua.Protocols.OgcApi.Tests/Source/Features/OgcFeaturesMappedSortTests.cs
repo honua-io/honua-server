@@ -168,7 +168,7 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public async Task GetItems_PublicIdOtherThanTheRowKey_DoesNotSwitchToACursor()
+    public async Task GetItems_PublicIdOtherThanTheRowKey_ContinuesByPublishedIdCursor()
     {
         await _fixture.Postgres.ExecuteAsync(
             $"INSERT INTO {Table} (objectid, geom, name, type, id) SELECT n, ST_SetSRID(ST_MakePoint(n, n), 4326), 'row', 'office', 90 - n FROM generate_series(3, 8) n",
@@ -181,7 +181,12 @@ public sealed class OgcFeaturesMappedSortTests : IAsyncLifetime
             Nullable = false,
             SemanticRoles = ["id.primary"]
         });
-        (await NextLinkAtMaximumOffsetAsync()).Should().BeNull();
+        var nextLink = await NextLinkAtMaximumOffsetAsync();
+        nextLink.Should().Contain("cursor=83");
+
+        using var client = _fixture.CreateClient();
+        using var nextJson = JsonDocument.Parse(await client.GetStringAsync(nextLink!));
+        nextJson.RootElement.GetProperty("features")[0].GetProperty("id").GetString().Should().Be("84");
 
         BindSource();
         (await NextLinkAtMaximumOffsetAsync()).Should().Contain("cursor=");

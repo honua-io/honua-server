@@ -1118,11 +1118,15 @@ public sealed partial class FormSubmissionServiceTests
         public Task<FormPackageSummary[]> ListPackagesAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
+        public FormPackageVersion[] Versions { get; init; } = [];
+
+        public bool HasReleasedVersion { get; init; } = true;
+
         public Task<FormPackageVersion?> GetCurrentVersionAsync(
             string formId,
             string status,
             CancellationToken cancellationToken = default)
-            => Task.FromResult<FormPackageVersion?>(PackageVersion);
+            => Task.FromResult(HasReleasedVersion ? PackageVersion : null);
 
         public Task<FormPackageVersion?> GetVersionAsync(
             string formId,
@@ -1133,7 +1137,7 @@ public sealed partial class FormSubmissionServiceTests
         public Task<FormPackageVersion[]> ListVersionsAsync(
             string formId,
             CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+            => Task.FromResult(Versions);
 
         public Task<FormPackageVersion> SaveDraftAsync(
             FormPackageDocument package,

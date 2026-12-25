@@ -11,6 +11,7 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Extensions;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.ImageServer;
 
@@ -441,6 +442,8 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
     [InlineData("lerc", "json")]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{id}/ImageServer/exportImage")]
+    [Endpoint("GET /rest/services/{serviceId}/ImageServer/exportImage")]
+    [Endpoint("POST /rest/services/{serviceId}/ImageServer/exportImage")]
     public async Task RestExportImage_RawFormatWithNativePixelType_ReturnsFixturePixelBlock(string format, string f)
     {
         await RunWithFixtureRasterAsync(async fixture =>
@@ -482,6 +485,11 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
                     AssertLercBlockMatchesFixture(block);
                     break;
             }
+
+            if (f == "image")
+            {
+                await AssertServiceRouteReturnsAsync(fixture, query, block);
+            }
         });
     }
 
@@ -503,6 +511,18 @@ public sealed class ImageServerRawPixelExportTests : IClassFixture<WebAppFixture
             error.GetProperty("code").GetInt32().Should().Be(501, body);
             error.GetProperty("details")[0].GetString().Should().StartWith("pixelType conversion is not implemented");
         });
+    }
+
+    private static async Task AssertServiceRouteReturnsAsync(WebAppFixture fixture, string query, byte[] expected)
+    {
+        const string route = $"/rest/services/{WebAppFixture.TestServiceId}/ImageServer/exportImage";
+        (await fixture.Client.GetByteArrayAsync(route + query)).Should().Equal(expected);
+
+        using var form = new FormUrlEncodedContent(
+            QueryHelpers.ParseQuery(query).Select(static field => KeyValuePair.Create(field.Key, field.Value.ToString())));
+        using var posted = await fixture.Client.PostAsync(route, form);
+        posted.Be200Ok();
+        (await posted.Content.ReadAsByteArrayAsync()).Should().Equal(expected);
     }
 
     private static byte Truth(int band, int column, int row)

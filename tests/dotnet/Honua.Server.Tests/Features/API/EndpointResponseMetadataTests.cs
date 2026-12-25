@@ -223,6 +223,23 @@ public sealed class EndpointResponseMetadataTests : IDisposable
         GetResponseMetadata("POST", path, StatusCodes.Status499ClientClosedRequest).Should().NotBeEmpty();
     }
 
+    [Theory]
+    [Trait("Category", "Architecture")]
+    [InlineData("/rest/services/{serviceId}/FeatureServer/applyEdits")]
+    [InlineData("/rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    [InlineData("/rest/services/{serviceId}/FeatureServer/{layerId}/addFeatures")]
+    [InlineData("/rest/services/{serviceId}/FeatureServer/{layerId}/updateFeatures")]
+    [InlineData("/rest/services/{serviceId}/FeatureServer/{layerId}/deleteFeatures")]
+    [InlineData("/geospatial.v1.FeatureService/ApplyEdits")]
+    [InlineData("/geospatial.v1.FeatureService/ApplyServiceEdits")]
+    [InlineData("/geospatial.v1.ProcessService/SubmitJob")]
+    public void EditEndpoints_LeaveAuthorizationOfTheBodyToTheHandler(string path)
+    {
+        using var _ = _factory.CreateClient();
+
+        FindEndpoint("POST", path).Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>().Should().NotBeNull();
+    }
+
     [Fact]
     [Trait("Category", "Architecture")]
     public void ODataEndpoints_PreserveAuthAndDeclaredResponseMetadata()

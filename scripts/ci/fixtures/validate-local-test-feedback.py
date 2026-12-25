@@ -307,7 +307,7 @@ class FeedbackTests(unittest.TestCase):
             ci.mkdir(parents=True)
             shutil.copyfile(SCRIPT.parent / 'pre-pr-check.sh', ci / 'pre-pr-check.sh')
             stub = 'import json,sys; print(json.dumps(sys.argv[1:]))'
-            (ci / 'local-test-feedback.py').write_text(stub)
+            (ci / 'pr-gate-checks.py').write_text(stub)
             (ci / 'test-projects.py').write_text(stub)
             binaries = root / 'bin'
             binaries.mkdir()
@@ -316,8 +316,10 @@ class FeedbackTests(unittest.TestCase):
             (binaries / 'python3').chmod(0o755)
             env = os.environ.copy()
             env['PATH'] = str(binaries) + os.pathsep + env['PATH']
-            for flags, expected in [(['--affected-tests'], ['--unit-only']),
-                                    (['--affected-tests', '--integration'], []),
+            for flags, expected in [(['--affected-tests'], []),
+                                    (['--affected-tests', '--integration'], ['--integration']),
+                                    (['--affected-tests', '--lint-only'], []),
+                                    (['--affected-tests', '--skip-lint'], ['--skip-lint']),
                                     (['--unit-only'], [])]:
                 result = subprocess.run(['bash', str(ci / 'pre-pr-check.sh'), *flags,
                                          '--dry-run', '--base', 'fixture-base'],
@@ -328,6 +330,15 @@ class FeedbackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             (Path(root) / 'good.trx').write_text('<TestRun xmlns="urn:test"><Counters total="1" executed="1"/></TestRun>')
             feedback.require_tests(root)
+
+    def test_built_plan_runs_its_tests_without_another_build(self):
+        calls = []
+        def run(command, **kwargs):
+            calls.append(command)
+            self.write_trx(command, kwargs)
+        with tempfile.TemporaryDirectory() as root:
+            feedback.execute(Path(root), self.plan([self.unit]) | {'alreadyBuilt': True}, run=run)
+        self.assertEqual([command[1] for command in calls], ['test'])
 
     def test_build_failure_stops_before_tests(self):
         calls = []

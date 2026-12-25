@@ -90,9 +90,9 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
         var vitalsSql = $"""
             INSERT INTO {_vitalsTable}
                 (replica_id, tier, bucket_start, overall_status, gp_queue_total, gp_queue_breakdown, alert_pending, alert_dead_lettered,
-                 db_pool_utilization, db_active_connections, cache_hit_ratio, error_rate, updated_at)
+                 db_pool_utilization, db_active_connections, cache_hit_ratio, error_rate, error_rate_measured, updated_at)
             VALUES (@replica_id, @tier, @bucket_start, @overall_status, @gp_queue_total, @gp_queue_breakdown, @alert_pending, @alert_dead_lettered,
-                    @db_pool_utilization, @db_active_connections, @cache_hit_ratio, @error_rate, @updated_at)
+                    @db_pool_utilization, @db_active_connections, @cache_hit_ratio, @error_rate, @error_rate_measured, @updated_at)
             ON CONFLICT (replica_id, tier, bucket_start) DO UPDATE SET
                 overall_status = EXCLUDED.overall_status,
                 gp_queue_total = EXCLUDED.gp_queue_total,
@@ -103,6 +103,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
                 db_active_connections = EXCLUDED.db_active_connections,
                 cache_hit_ratio = EXCLUDED.cache_hit_ratio,
                 error_rate = EXCLUDED.error_rate,
+                error_rate_measured = EXCLUDED.error_rate_measured,
                 updated_at = EXCLUDED.updated_at
             """;
 
@@ -120,7 +121,8 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
             vitalsCommand.Parameters.AddWithValue("db_pool_utilization", NpgsqlDbType.Double, (object?)vitals.DbPoolUtilization ?? DBNull.Value);
             vitalsCommand.Parameters.AddWithValue("db_active_connections", NpgsqlDbType.Integer, vitals.DbActiveConnections);
             vitalsCommand.Parameters.AddWithValue("cache_hit_ratio", NpgsqlDbType.Double, vitals.CacheHitRatio);
-            vitalsCommand.Parameters.AddWithValue("error_rate", NpgsqlDbType.Double, vitals.ErrorRate);
+            vitalsCommand.Parameters.AddWithValue("error_rate", NpgsqlDbType.Double, vitals.ErrorRate ?? 0);
+            vitalsCommand.Parameters.AddWithValue("error_rate_measured", NpgsqlDbType.Boolean, vitals.ErrorRate.HasValue);
             vitalsCommand.Parameters.AddWithValue("updated_at", NpgsqlDbType.TimestampTz, now);
             _ = await vitalsCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -165,7 +167,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
     {
         var sql = $"""
             SELECT replica_id, bucket_start, overall_status, gp_queue_total, alert_pending, alert_dead_lettered,
-                   db_pool_utilization, db_active_connections, cache_hit_ratio, error_rate, gp_queue_breakdown
+                   db_pool_utilization, db_active_connections, cache_hit_ratio, error_rate, gp_queue_breakdown, error_rate_measured
             FROM {_vitalsTable}
             WHERE tier = @tier AND bucket_start >= @from AND bucket_start <= @to
             ORDER BY bucket_start, replica_id
@@ -194,7 +196,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
                     DbPoolUtilization = reader.IsDBNull(6) ? null : reader.GetDouble(6),
                     DbActiveConnections = reader.GetInt32(7),
                     CacheHitRatio = reader.GetDouble(8),
-                    ErrorRate = reader.GetDouble(9),
+                    ErrorRate = reader.GetBoolean(11) ? reader.GetDouble(9) : null,
                     GpQueueBreakdown = ParseBreakdown(reader.IsDBNull(10) ? null : reader.GetString(10)),
                 },
             });
@@ -295,7 +297,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
                 SELECT replica_id,
                        to_timestamp(floor(extract(epoch FROM bucket_start) / @bucket_seconds) * @bucket_seconds) AS bucket,
                        overall_status, gp_queue_total, gp_queue_breakdown, alert_pending, alert_dead_lettered,
-                       db_pool_utilization, db_active_connections, cache_hit_ratio, error_rate
+                       db_pool_utilization, db_active_connections, cache_hit_ratio, error_rate, error_rate_measured
                 FROM {_vitalsTable}
                 WHERE tier = @source_tier
             ),
@@ -311,7 +313,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
             )
             INSERT INTO {_vitalsTable} AS stored
                 (replica_id, tier, bucket_start, overall_status, gp_queue_total, gp_queue_breakdown, alert_pending, alert_dead_lettered,
-                 db_pool_utilization, db_active_connections, cache_hit_ratio, error_rate, updated_at)
+                 db_pool_utilization, db_active_connections, cache_hit_ratio, error_rate, error_rate_measured, updated_at)
             SELECT
                 agg.replica_id,
                 @target_tier,
@@ -325,6 +327,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
                 agg.db_active_connections,
                 agg.cache_hit_ratio,
                 agg.error_rate,
+                agg.error_rate_measured,
                 @updated_at
             FROM (
                 SELECT
@@ -342,7 +345,8 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
                     AVG(db_pool_utilization) AS db_pool_utilization,
                     MAX(db_active_connections) AS db_active_connections,
                     AVG(cache_hit_ratio) AS cache_hit_ratio,
-                    MAX(error_rate) AS error_rate
+                    MAX(error_rate) AS error_rate,
+                    bool_or(error_rate_measured) AS error_rate_measured
                 FROM source
                 GROUP BY replica_id, bucket
             ) agg
@@ -357,6 +361,7 @@ internal sealed class PostgresOpsHealthRollupStore : IOpsHealthRollupStore
                 db_active_connections = EXCLUDED.db_active_connections,
                 cache_hit_ratio = EXCLUDED.cache_hit_ratio,
                 error_rate = EXCLUDED.error_rate,
+                error_rate_measured = EXCLUDED.error_rate_measured,
                 updated_at = EXCLUDED.updated_at
             WHERE {StoredRowPrecedesSourcePruning}
             """;

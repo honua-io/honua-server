@@ -106,7 +106,7 @@ internal static class ProductionHealthChecks
         // Scheduled audit hash-chain verification: surfaces a broken/tampered append-only
         // audit chain through the roll-up / ops-health snapshot as a paged signal, rather than only
         // catching it on a manual /verify. Reads the cached signal; never replays the chain on a
-        // probe. Healthy before the first pass and while the chain is intact.
+        // probe. Degraded when the chain head is not kept outside the database as configured.
         healthChecksBuilder.AddCheck<Honua.Server.Features.Infrastructure.AuditLog.AuditChainIntegrityHealthCheck>(
             "audit-chain-integrity",
             HealthStatus.Unhealthy,
@@ -361,7 +361,7 @@ internal sealed class ProductionMetricsHealthCheck : IHealthCheck
                 ["memoryPressureLevel"] = healthMetrics.MemoryPressureLevel,
                 ["cacheLookups"] = healthMetrics.CacheLookups,
                 ["cacheSampleStatus"] = healthMetrics.HasEnoughCacheLookups ? "available" : "not enough traffic yet",
-                ["errorRate"] = healthMetrics.ErrorRate,
+                ["errorRateSampleStatus"] = healthMetrics.ErrorRate.HasValue ? "available" : "not enough requests measured yet",
                 ["dbPoolUtilization"] = healthMetrics.DatabaseConnectionPoolUtilization,
                 ["activeAlerts"] = alertConditions.Count,
                 ["isHealthy"] = healthMetrics.IsHealthy()
@@ -372,6 +372,11 @@ internal sealed class ProductionMetricsHealthCheck : IHealthCheck
                 data["cacheHitRatio"] = healthMetrics.CacheHitRatio;
             }
 
+            if (healthMetrics.ErrorRate is { } errorRate)
+            {
+                data["errorRate"] = errorRate;
+            }
+
             if (!healthMetrics.IsHealthy())
             {
                 return HealthCheckResult.Degraded(
@@ -379,9 +384,7 @@ internal sealed class ProductionMetricsHealthCheck : IHealthCheck
                     data: data);
             }
 
-            return HealthCheckResult.Healthy(healthMetrics.HasEnoughCacheLookups
-                ? "Production metrics are healthy"
-                : "Production metrics are healthy; the cache has not seen enough traffic to judge yet", data);
+            return HealthCheckResult.Healthy(DescribeHealthy(healthMetrics), data);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -398,6 +401,15 @@ internal sealed class ProductionMetricsHealthCheck : IHealthCheck
                 });
         }
     }
+
+    private static string DescribeHealthy(ProductionHealthMetrics metrics)
+        => (metrics.HasEnoughCacheLookups, metrics.ErrorRate.HasValue) switch
+        {
+            (true, true) => "Production metrics are healthy",
+            (false, true) => "Production metrics are healthy; the cache has not seen enough traffic to judge yet",
+            (true, false) => "Production metrics are healthy; not enough requests measured yet to judge the error rate",
+            _ => "Production metrics are healthy; the cache has not seen enough traffic to judge yet, and not enough requests were measured yet to judge the error rate",
+        };
 }
 
 internal sealed class PluginHealthCheck : IHealthCheck

@@ -77,6 +77,16 @@ public class StyleDocumentWithheldFieldsTests
     }
 
     [UnitTest]
+    public void Sld_WithNothingToRemove_KeepsTheNamesTheStyleWrote()
+    {
+        const string sld = """
+            <!--legend--><StyledLayerDescriptor xmlns="http://www.opengis.net/sld" xmlns:parcelstyle="urn:example:style" version="1.0.0"><Rule><Filter xmlns="http://www.opengis.net/ogc"><PropertyIsEqualTo><PropertyName>name</PropertyName><Literal>a</Literal></PropertyIsEqualTo></Filter></Rule><Rule><ElseFilter /><parcelstyle:hint></parcelstyle:hint></Rule></StyledLayerDescriptor>
+            """;
+
+        StyleDocumentWithheldFields.WithoutWithheldSld(sld, Withheld).Should().Be(sld);
+    }
+
+    [UnitTest]
     public void MapLibre_KeepsLayoutVisibilityAndReturnsNullForADocumentThatIsNotJson()
     {
         var withheldNone = new HashSet<string>(["none"], StringComparer.OrdinalIgnoreCase);

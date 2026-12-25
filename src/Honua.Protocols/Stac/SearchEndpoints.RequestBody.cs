@@ -39,9 +39,15 @@ internal static partial class SearchEndpoints
             var request = await context.Request.ReadFromJsonAsync(
                 SearchRequestTypeInfo(context),
                 context.RequestAborted).ConfigureAwait(false);
-            return request is null
-                ? (null, StandardErrorHelpers.CreateBadRequest(context, "The search request body must be a JSON object."))
-                : (request, null);
+            var error = request switch
+            {
+                null => "The search request body must be a JSON object.",
+                { UnknownMembers: { Count: > 0 } unknown } => $"Unknown search member '{unknown.Keys.First()}'.",
+                _ => null
+            };
+            return error is null
+                ? (request, null)
+                : (null, StandardErrorHelpers.CreateBadRequest(context, error));
         }
         catch (JsonException ex)
         {

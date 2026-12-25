@@ -149,15 +149,29 @@ internal sealed class GlobalExceptionMiddleware(
     {
         if (ExceptionMapper.IsTransientDatabaseFailure(ex))
         {
-            GlobalExceptionLog.DatabaseUnavailable(
-                _logger,
-                context.Request.Path.Value ?? string.Empty,
-                context.TraceIdentifier,
-                StartupDatabaseResilience.DescribeFailureClass(ex));
+            LogDatabaseFailure(context, ex);
             return;
         }
 
         InfrastructureLog.UnhandledException(_logger, context.Request.Path, context.TraceIdentifier, ex.Message, ex);
+    }
+
+    private void LogDatabaseFailure(HttpContext context, Exception ex)
+    {
+        var requestPath = context.Request.Path.Value ?? string.Empty;
+        if (StartupDatabaseResilience.IsConnectionPoolExhausted(ex))
+        {
+            GlobalExceptionLog.ConnectionPoolExhausted(_logger, requestPath, context.TraceIdentifier, ex);
+        }
+        else if (StartupDatabaseResilience.IsDatabaseAnswerTimeout(ex))
+        {
+            GlobalExceptionLog.DatabaseAnswerTimedOut(_logger, requestPath, context.TraceIdentifier, ex);
+        }
+        else
+        {
+            GlobalExceptionLog.DatabaseUnavailable(
+                _logger, requestPath, context.TraceIdentifier, StartupDatabaseResilience.DescribeFailureClass(ex), ex);
+        }
     }
 
     private static ErrorResponseFormatterOptions CreateServiceUnavailableOptions(
@@ -184,31 +198,6 @@ internal sealed class GlobalExceptionMiddleware(
             RetryAfterSeconds = retryAfterSeconds
         };
     }
-}
-
-internal static partial class GlobalExceptionLog
-{
-    [LoggerMessage(
-        EventId = 5020,
-        Level = LogLevel.Information,
-        Message = "Fast-path exception {ExceptionType} handled in {RequestPath} [CorrelationId: {CorrelationId}]: {ErrorMessage}")]
-    public static partial void FastPathExceptionHandled(
-        ILogger logger,
-        string exceptionType,
-        string requestPath,
-        string correlationId,
-        string errorMessage,
-        Exception exception);
-
-    [LoggerMessage(
-        EventId = 5021,
-        Level = LogLevel.Warning,
-        Message = "Database unavailable for {RequestPath} [CorrelationId: {CorrelationId}]: {FailureClass}")]
-    public static partial void DatabaseUnavailable(
-        ILogger logger,
-        string requestPath,
-        string correlationId,
-        string failureClass);
 }
 
 internal static class GlobalExceptionMiddlewareExtensions

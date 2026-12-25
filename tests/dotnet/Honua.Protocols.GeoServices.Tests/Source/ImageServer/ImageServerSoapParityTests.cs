@@ -177,6 +177,7 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.ImageServer, "GetCatalogItemIDs")]
     [InterfaceOperation(TestProtocols.ImageServer, "GetCatalogItems")]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
+    [Endpoint("GET /rest/services/{serviceId}/ImageServer/query")]
     public async Task CatalogSoapOperations_MatchRestQuery()
     {
         var service = ServicePath();
@@ -328,6 +329,7 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.ImageServer, "GetRasterKeyProperties")]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
+    [Endpoint("GET /rest/services/{serviceId}/ImageServer/keyProperties")]
     public async Task KeyPropertiesSoap_MatchesRestKeyProperties()
     {
         var service = ServicePath();
@@ -641,6 +643,7 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
     [Operation(Operations.GetServiceInfo)]
     [InterfaceOperation(TestProtocols.ImageServer, "GetMultidimensionalInfo")]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
+    [Endpoint("GET /rest/services/{serviceId}/ImageServer/multidimensionalInfo")]
     public async Task MultidimensionalInfoAndSupportsTime_MatchRest()
     {
         await UseCoverageBackedFixtureAsync();
@@ -715,6 +718,7 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.ImageServer, "ComputeHistograms")]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
+    [Endpoint("GET /rest/services/{serviceId}/ImageServer/histograms")]
     public async Task HistogramsSoap_MatchRestHistograms()
     {
         using var rest = await _fixture.Client.GetAsync($"{ServicePath()}/histograms?f=json");
@@ -747,6 +751,7 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.ImageServer, "ComputeHistograms")]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
+    [Endpoint("GET /rest/services/{serviceId}/ImageServer/computeHistograms")]
     public async Task ComputeHistogramsAoi_MatchesRestComputeHistograms()
     {
         var service = ServicePath();

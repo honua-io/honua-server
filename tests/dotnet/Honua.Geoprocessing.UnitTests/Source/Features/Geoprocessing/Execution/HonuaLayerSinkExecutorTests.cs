@@ -426,56 +426,56 @@ public sealed partial class HonuaLayerSinkExecutorTests
     }
 
     [UnitTest]
-    public void FindExistingLayerIds_MatchingSchemaAndTable_ReturnsStorageLayerId()
+    public void FindExistingLayers_MatchingSchemaAndTable_ReturnsTheBoundLayer()
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels").Should().Equal(42);
+        CatalogLayerWriteAccess.FindExistingLayers(snapshot, "etl", "parcels").Should().ContainSingle().Which.LayerId.Should().Be(42);
     }
 
     [UnitTest]
-    public void FindExistingLayerIds_DifferentTable_DoesNotMatch()
+    public void FindExistingLayers_DifferentTable_DoesNotMatch()
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "other_table")
+        CatalogLayerWriteAccess.FindExistingLayers(snapshot, "etl", "other_table")
             .Should().BeEmpty("a different table name must never resolve to another layer's identity");
     }
 
     [UnitTest]
-    public void FindExistingLayerIds_DifferentSchema_DoesNotMatch()
+    public void FindExistingLayers_DifferentSchema_DoesNotMatch()
     {
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "other_schema", "parcels")
+        CatalogLayerWriteAccess.FindExistingLayers(snapshot, "other_schema", "parcels")
             .Should().BeEmpty("a same-named table in a different schema must never resolve to another tenant's layer");
     }
 
     [UnitTest]
-    public void FindExistingLayerIds_CaseMismatch_DoesNotMatch()
+    public void FindExistingLayers_CaseMismatch_DoesNotMatch()
     {
         // Postgres identifiers here are always double-quoted (case-sensitive literal); a
         // case-mismatched request must not be treated as the same destination.
         var snapshot = CatalogSnapshotWithRelationalLayer(layerId: 42, schema: "etl", table: "parcels");
 
-        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "ETL", "Parcels").Should().BeEmpty();
+        CatalogLayerWriteAccess.FindExistingLayers(snapshot, "ETL", "Parcels").Should().BeEmpty();
     }
 
     [UnitTest]
-    public void FindExistingLayerIds_LayerReadThroughAView_DoesNotMatch()
+    public void FindExistingLayers_LayerReadThroughAView_DoesNotMatch()
     {
         var snapshot = CatalogSnapshot(new CatalogLayer(42, "etl.parcels", MetadataV2StorageType.SqlView));
 
-        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels")
+        CatalogLayerWriteAccess.FindExistingLayers(snapshot, "etl", "parcels")
             .Should().BeEmpty("a load into a view-backed name stays admin-only, as for any destination without a table layer");
     }
 
     [UnitTest]
-    public void FindExistingLayerIds_EmptyCatalog_ReturnsEmpty()
+    public void FindExistingLayers_EmptyCatalog_ReturnsEmpty()
     {
         var snapshot = new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = 1 }, "\"empty\"", DateTimeOffset.UnixEpoch);
 
-        CatalogLayerWriteAccess.FindExistingLayerIds(snapshot, "etl", "parcels").Should().BeEmpty();
+        CatalogLayerWriteAccess.FindExistingLayers(snapshot, "etl", "parcels").Should().BeEmpty();
     }
 
     [Theory]
