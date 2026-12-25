@@ -3,6 +3,7 @@
 
 using System.Data;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
 using Honua.Routing.Features.Routing.Providers;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -211,8 +212,9 @@ public sealed class PgRoutingSameVertexTests
         var provider = new PgRoutingProvider(
             new SingleSessionFactory(session),
             NullLogger<PgRoutingProvider>.Instance,
-            networkDatasetId: "roads",
-            datasetResolver: new StaticDatasetResolver(dataset));
+            new StaticDatasetResolver(dataset),
+            Microsoft.Extensions.Options.Options.Create(new RoutingConfiguration { NetworkDatasetId = "roads" }),
+            new RoutingSolveCapacityLimiter());
 
         var result = await provider.SolveRouteAsync(
             new RouteSolveRequest([new RoutePoint(0, 0), new RoutePoint(0.01, 0)]),
