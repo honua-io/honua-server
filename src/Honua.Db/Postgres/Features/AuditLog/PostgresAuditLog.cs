@@ -5,6 +5,7 @@ using System.Globalization;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -73,7 +74,7 @@ internal sealed class PostgresAuditLog : IAuditLog
         {
             // Intentionally broad: audit-write failures must NOT block the audited action; we log
             // and continue. (The IAuditLog contract documents this best-effort policy.)
-            AuditLogPostgresLog.RecordFailed(_logger, auditEvent.Action, ex);
+            AuditLogPostgresLog.EventDropped(_logger, auditEvent, ex);
             return null;
         }
     }
@@ -108,8 +109,8 @@ internal sealed class PostgresAuditLog : IAuditLog
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // Connection or transport failure: retrying event by event would wait out the
-            // connect timeout once per event and log each, so the batch is reported once.
-            AuditLogPostgresLog.BatchDropped(_logger, auditEvents.Count, ex);
+            // connect timeout once per event, so the cause is reported once and each event without it.
+            AuditLogPostgresLog.BatchDropped(_logger, auditEvents, ex);
             return;
         }
 
@@ -365,11 +366,44 @@ internal sealed class PostgresAuditLog : IAuditLog
 
 internal static partial class AuditLogPostgresLog
 {
+    public static void BatchDropped(ILogger logger, IReadOnlyList<AuditEvent> auditEvents, Exception cause)
+    {
+        StoreUnreachable(logger, auditEvents.Count, cause);
+        foreach (var auditEvent in auditEvents)
+        {
+            EventDropped(logger, auditEvent);
+        }
+    }
+
+    // With the row lost, this line is the only record of who did what.
+    public static void EventDropped(ILogger logger, AuditEvent auditEvent, Exception? cause = null)
+        => EventNotPersisted(
+            logger,
+            auditEvent.Action,
+            auditEvent.Outcome,
+            LogValueRedactor.SanitizeForLog(auditEvent.Actor),
+            auditEvent.ActorType,
+            auditEvent.ResourceType,
+            LogValueRedactor.SanitizeForLog(auditEvent.ResourceId),
+            auditEvent.Timestamp,
+            auditEvent.CorrelationId,
+            cause);
+
     [LoggerMessage(
         EventId = 7301,
         Level = LogLevel.Error,
-        Message = "Failed to persist audit event for action '{Action}'. Event has been dropped.")]
-    public static partial void RecordFailed(ILogger logger, string action, Exception exception);
+        Message = "Failed to persist audit event '{Action}' ({Outcome}) by {Actor} ({ActorType}) on {ResourceType} '{ResourceId}' at {OccurredAt} [CorrelationId: {CorrelationId}]. The event has been dropped.")]
+    private static partial void EventNotPersisted(
+        ILogger logger,
+        string action,
+        AuditOutcome outcome,
+        string actor,
+        AuditActorType actorType,
+        string resourceType,
+        string resourceId,
+        DateTimeOffset occurredAt,
+        string correlationId,
+        Exception? exception);
 
     [LoggerMessage(
         EventId = 7304,
@@ -381,5 +415,5 @@ internal static partial class AuditLogPostgresLog
         EventId = 7305,
         Level = LogLevel.Error,
         Message = "Failed to reach the audit store for a batch of {Count} audit events. The batch has been dropped.")]
-    public static partial void BatchDropped(ILogger logger, int count, Exception exception);
+    private static partial void StoreUnreachable(ILogger logger, int count, Exception exception);
 }
