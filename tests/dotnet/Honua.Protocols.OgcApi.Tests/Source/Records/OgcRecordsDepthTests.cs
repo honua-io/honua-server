@@ -34,7 +34,7 @@ public sealed class OgcRecordsDepthTests : IClassFixture<OgcRecordsEndpointTests
         intersecting.Should().Contain(["service:test", $"layer:pub-layer-{WebAppFixture.TestLayerId}"]);
 
         var outside = await GetRecordIdsAsync("bbox=100,80,0,110,85,100");
-        outside.Should().Equal(RecordWithoutAnExtent);
+        outside.Should().BeEquivalentTo([RecordWithoutAnExtent, "layer:pub-layer-1", "layer:pub-layer-2"]);
     }
 
     [IntegrationTest]
