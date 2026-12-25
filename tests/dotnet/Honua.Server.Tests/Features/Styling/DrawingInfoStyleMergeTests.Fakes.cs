@@ -3,18 +3,38 @@
 
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
+using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Styling;
 
 public sealed partial class DrawingInfoStyleMergeTests
 {
-    private sealed class InMemoryLayerStyleCatalog(string initialJson, int version) : ILayerStyleCatalog
+    private sealed class InMemoryLayerStyleCatalog
     {
-        public string? StoredMapLibreJson { get; private set; } = initialJson;
-        public int StoredVersion { get; private set; } = version;
+        public InMemoryLayerStyleCatalog(string initialJson, int version)
+        {
+            StoredMapLibreJson = initialJson;
+            StoredVersion = version;
+            Catalog = Substitute.For<ILayerStyleCatalog>();
+            Catalog.GetLayerStyleAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+                .Returns(call => Snapshot(call.ArgAt<int>(0)));
+            Catalog.GetLayerStyleWriteVersionAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromResult<int?>(StoredVersion));
+            Catalog.SetStyleAsync(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+                .Returns(call => Save(call.ArgAt<int>(0), call.ArgAt<string>(1)));
+            Catalog.SetStyleIfVersionAsync(Arg.Any<int>(), Arg.Any<ConditionalStyleWrite>(), Arg.Any<CancellationToken>())
+                .Returns(call => SaveConditional(call.ArgAt<int>(0), call.ArgAt<ConditionalStyleWrite>(1)));
+        }
+
+        public ILayerStyleCatalog Catalog { get; }
+
+        public string? StoredMapLibreJson { get; private set; }
+
+        public int StoredVersion { get; private set; }
+
         public int? LastConditionalVersion { get; private set; }
 
-        public Task<LayerStyleDefinition?> GetLayerStyleAsync(int layerId, CancellationToken cancellationToken = default)
+        private Task<LayerStyleDefinition?> Snapshot(int layerId)
             => Task.FromResult<LayerStyleDefinition?>(new LayerStyleDefinition
             {
                 LayerId = layerId,
@@ -22,91 +42,70 @@ public sealed partial class DrawingInfoStyleMergeTests
                 StyleVersion = StoredVersion,
             });
 
-        public Task<int?> GetLayerStyleWriteVersionAsync(int layerId, CancellationToken cancellationToken = default)
-            => Task.FromResult<int?>(StoredVersion);
-
-        public Task<LayerStyleDefinition?> SetMapLibreStyleAsync(int layerId, string mapLibreStyleJson, string? revisedBy = null, string? changeSummary = null, CancellationToken cancellationToken = default)
+        private Task<LayerStyleDefinition?> Save(int layerId, string json)
         {
-            StoredMapLibreJson = mapLibreStyleJson;
+            StoredMapLibreJson = json;
             StoredVersion++;
-            return GetLayerStyleAsync(layerId, cancellationToken);
+            return Snapshot(layerId);
         }
 
-        public Task<LayerStyleDefinition?> SetStyleAsync(int layerId, string mapLibreStyleJson, string drawingInfoJson, string? revisedBy = null, string? changeSummary = null, CancellationToken cancellationToken = default)
-        {
-            StoredMapLibreJson = mapLibreStyleJson;
-            StoredVersion++;
-            return GetLayerStyleAsync(layerId, cancellationToken);
-        }
-
-        public Task<LayerStyleDefinition?> SetStyleIfVersionAsync(int layerId, ConditionalStyleWrite write, CancellationToken cancellationToken = default)
+        private Task<LayerStyleDefinition?> SaveConditional(int layerId, ConditionalStyleWrite write)
         {
             LastConditionalVersion = write.ExpectedVersion;
-            if (write.ExpectedVersion != StoredVersion)
-            {
-                return Task.FromResult<LayerStyleDefinition?>(null);
-            }
-
-            StoredMapLibreJson = write.MapLibreStyleJson;
-            StoredVersion++;
-            return GetLayerStyleAsync(layerId, cancellationToken);
+            return write.ExpectedVersion != StoredVersion
+                ? Task.FromResult<LayerStyleDefinition?>(null)
+                : Save(layerId, write.MapLibreStyleJson);
         }
-
-        public Task<LayerStyleDefinition?> SetDrawingInfoAsync(int layerId, string drawingInfoJson, CancellationToken cancellationToken = default)
-            => GetLayerStyleAsync(layerId, cancellationToken);
     }
 
-    private sealed class InMemoryCatalogStyleStore(string styleId, string initialJson, int version) : IStyleCatalog
+    private sealed class InMemoryCatalogStyleStore
     {
-        public string StoredMapLibreJson { get; private set; } = initialJson;
-        public int StoredVersion { get; private set; } = version;
+        public InMemoryCatalogStyleStore(string styleId, string initialJson, int version)
+        {
+            StoredMapLibreJson = initialJson;
+            StoredVersion = version;
+            Catalog = Substitute.For<IStyleCatalog>();
+            Catalog.GetStyleAsync(styleId, Arg.Any<CancellationToken>())
+                .Returns(_ => Record(styleId));
+            Catalog.ListStylesAsync(Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromResult<IReadOnlyList<StyleCatalogRecord>>([new StyleCatalogRecord { StyleId = styleId, MapLibreStyleJson = StoredMapLibreJson, StyleVersion = StoredVersion }]));
+            Catalog.ListAssociationsAsync(Arg.Any<CancellationToken>())
+                .Returns(_ => Task.FromResult<IReadOnlyList<StyleLayerAssociation>>([]));
+            Catalog.UpdateStyleAsync(styleId, Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+                .Returns(call => Save(styleId, call.ArgAt<string>(1)));
+            Catalog.UpdateStyleIfVersionAsync(styleId, Arg.Any<ConditionalStyleWrite>(), Arg.Any<CancellationToken>())
+                .Returns(call => SaveConditional(styleId, call.ArgAt<ConditionalStyleWrite>(1)));
+        }
+
+        public IStyleCatalog Catalog { get; }
+
+        public string StoredMapLibreJson { get; private set; }
+
+        public int StoredVersion { get; private set; }
+
         public int? LastExpectedVersion { get; private set; }
 
-        public Task<StyleCatalogRecord?> GetStyleAsync(string styleId1, CancellationToken cancellationToken = default)
-            => Task.FromResult(styleId1 == styleId ? new StyleCatalogRecord { StyleId = styleId, MapLibreStyleJson = StoredMapLibreJson, StyleVersion = StoredVersion } : null);
+        private Task<StyleCatalogRecord?> Record(string styleId)
+            => Task.FromResult<StyleCatalogRecord?>(new StyleCatalogRecord
+            {
+                StyleId = styleId,
+                MapLibreStyleJson = StoredMapLibreJson,
+                StyleVersion = StoredVersion,
+            });
 
-        public Task<IReadOnlyList<StyleCatalogRecord>> ListStylesAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<StyleCatalogRecord>>([new StyleCatalogRecord { StyleId = styleId, MapLibreStyleJson = StoredMapLibreJson, StyleVersion = StoredVersion }]);
-
-        public Task<IReadOnlyList<StyleCatalogRecord>> GetStylesForLayerAsync(int layerId, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<StyleCatalogRecord>>([]);
-
-        public Task<IReadOnlyList<StyleLayerAssociation>> ListAssociationsAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<StyleLayerAssociation>>([]);
-
-        public Task<StyleCatalogRecord?> CreateStyleAsync(string id, string mapLibreStyleJson, string? title = null, string? description = null, string? drawingInfoJson = null, string? revisedBy = null, string? changeSummary = null, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<StyleCatalogRecord> UpsertStyleAsync(string id, string mapLibreStyleJson, string? title = null, string? description = null, string? drawingInfoJson = null, string? revisedBy = null, string? changeSummary = null, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<StyleCatalogRecord?> UpdateStyleAsync(string id, string mapLibreStyleJson, string? title = null, string? description = null, string? drawingInfoJson = null, string? revisedBy = null, string? changeSummary = null, CancellationToken cancellationToken = default)
+        private Task<StyleCatalogRecord?> Save(string styleId, string json)
         {
-            StoredMapLibreJson = mapLibreStyleJson;
+            StoredMapLibreJson = json;
             StoredVersion++;
-            return GetStyleAsync(id, cancellationToken);
+            return Record(styleId);
         }
 
-        public Task<StyleCatalogRecord?> UpdateStyleIfVersionAsync(string id, ConditionalStyleWrite write, CancellationToken cancellationToken = default)
+        private Task<StyleCatalogRecord?> SaveConditional(string styleId, ConditionalStyleWrite write)
         {
             LastExpectedVersion = write.ExpectedVersion;
-            if (write.ExpectedVersion != StoredVersion)
-            {
-                return Task.FromResult<StyleCatalogRecord?>(null);
-            }
-
-            StoredMapLibreJson = write.MapLibreStyleJson;
-            StoredVersion++;
-            return GetStyleAsync(id, cancellationToken);
+            return write.ExpectedVersion != StoredVersion
+                ? Task.FromResult<StyleCatalogRecord?>(null)
+                : Save(styleId, write.MapLibreStyleJson);
         }
-
-        public Task<StyleCatalogDeleteResult> DeleteStyleAsync(string id, int? protectedLayerId = null, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<StyleCatalogRecord?> AssociatePrimaryLayerAsync(int layerId, string id, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<bool> AssociateLayerAsync(int layerId, string id, int ordinal = 0, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
     }
 }

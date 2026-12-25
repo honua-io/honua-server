@@ -102,7 +102,7 @@ internal static partial class DrawingInfoStyleMerger
         }
 
         var existingJson = request.ExistingMapLibreStyleJson!;
-        if (!TryParseStyleObject(existingJson, out var existingRoot)
+        if (ParseStyleObject(existingJson) is not { } existingRoot
             || existingRoot["layers"] is not JsonArray existingLayers)
         {
             return Early(WarningResult(
@@ -111,33 +111,57 @@ internal static partial class DrawingInfoStyleMerger
                 "The stored MapLibre style could not be parsed for merging; the converted style replaced it."));
         }
 
-        if (!TryParseStyleObject(request.ConvertedMapLibreStyleJson, out var convertedRoot)
+        if (ParseStyleObject(request.ConvertedMapLibreStyleJson) is not { } convertedRoot
             || convertedRoot["layers"] is not JsonArray convertedLayers)
         {
             return Early(new DrawingInfoStyleMergeResult(request.ConvertedMapLibreStyleJson, []));
         }
 
-        var selection = SelectExistingLayers(existingJson, existingLayers, request.Layer);
+        return BuildLoadedInputs(new MergeLoadState
+        {
+            Request = request,
+            ExistingJson = existingJson,
+            ExistingRoot = existingRoot,
+            ConvertedRoot = convertedRoot,
+        });
+    }
+
+    private sealed record MergeLoadState
+    {
+        public required DrawingInfoStyleMergeRequest Request { get; init; }
+
+        public required string ExistingJson { get; init; }
+
+        public required JsonObject ExistingRoot { get; init; }
+
+        public required JsonObject ConvertedRoot { get; init; }
+    }
+
+    private static LoadedMergeInputs BuildLoadedInputs(MergeLoadState state)
+    {
+        var existingLayers = (JsonArray)state.ExistingRoot["layers"]!;
+        var convertedLayers = (JsonArray)state.ConvertedRoot["layers"]!;
+        var selection = SelectExistingLayers(state.ExistingJson, existingLayers, state.Request.Layer);
         if (selection.PrimaryIndex < 0)
         {
             return Early(WarningResult(
-                request.ConvertedMapLibreStyleJson,
+                state.Request.ConvertedMapLibreStyleJson,
                 PrimaryMissingCode,
                 "Could not merge drawingInfo into the stored style because no matching primary layer was found; the converted style replaced it."));
         }
 
         return new LoadedMergeInputs
         {
-            ExistingJson = existingJson,
+            ExistingJson = state.ExistingJson,
             Documents = new MergeDocuments
             {
-                ExistingRoot = existingRoot,
+                ExistingRoot = state.ExistingRoot,
                 ExistingLayers = existingLayers,
-                ConvertedRoot = convertedRoot,
+                ConvertedRoot = state.ConvertedRoot,
                 ConvertedLayers = convertedLayers,
                 Selection = selection,
                 PrimaryLayer = existingLayers[selection.PrimaryIndex] as JsonObject,
-                Layer = request.Layer,
+                Layer = state.Request.Layer,
             },
         };
     }
@@ -254,25 +278,27 @@ internal static partial class DrawingInfoStyleMerger
         MergeSymbologyMetadata(docs.ExistingRoot, docs.ConvertedRoot);
     }
 
+    private readonly record struct LayerTypeTransition(string OldType, string NewType);
+
     private static void MergePrimaryLayer(JsonObject existingPrimary, JsonObject convertedPrimary)
     {
         var oldType = GetString(existingPrimary["type"]) ?? string.Empty;
         var newType = GetString(convertedPrimary["type"]) ?? oldType;
-        var typeChanged = !string.Equals(oldType, newType, StringComparison.OrdinalIgnoreCase);
+        var transition = new LayerTypeTransition(oldType, newType);
 
-        if (typeChanged)
+        if (!string.Equals(oldType, newType, StringComparison.OrdinalIgnoreCase))
         {
             existingPrimary["type"] = newType;
-            MergePaint(existingPrimary, convertedPrimary, oldType, newType);
+            MergePaint(existingPrimary, convertedPrimary, transition);
             ReplacePrimaryLayoutForNewType(existingPrimary, convertedPrimary);
             return;
         }
 
-        MergePaint(existingPrimary, convertedPrimary, oldType, newType);
+        MergePaint(existingPrimary, convertedPrimary, transition);
         MergePrimaryLayoutKeepingType(existingPrimary, convertedPrimary);
     }
 
-    private static void MergePaint(JsonObject existingLayer, JsonObject convertedLayer, string oldType, string newType)
+    private static void MergePaint(JsonObject existingLayer, JsonObject convertedLayer, LayerTypeTransition transition)
     {
         var existingPaint = existingLayer["paint"] as JsonObject;
         var convertedPaint = convertedLayer["paint"] as JsonObject;
@@ -282,8 +308,8 @@ internal static partial class DrawingInfoStyleMerger
         }
 
         var paint = existingPaint ?? [];
-        RemoveKeys(paint, RendererPaintKeysByType.GetValueOrDefault(oldType));
-        RemoveKeys(paint, RendererPaintKeysByType.GetValueOrDefault(newType));
+        RemoveKeys(paint, RendererPaintKeysByType.GetValueOrDefault(transition.OldType));
+        RemoveKeys(paint, RendererPaintKeysByType.GetValueOrDefault(transition.NewType));
         CopyProperties(convertedPaint, paint);
         SetOrRemoveObject(existingLayer, "paint", paint);
     }
@@ -340,7 +366,7 @@ internal static partial class DrawingInfoStyleMerger
             if (existingLayers[context.ExistingOutlineIndex] is JsonObject existingOutline
                 && convertedLayers[context.ConvertedOutlineIndex] is JsonObject convertedOutline)
             {
-                MergePaint(existingOutline, convertedOutline, "line", "line");
+                MergePaint(existingOutline, convertedOutline, new LayerTypeTransition("line", "line"));
                 MergeLayoutKeys(existingOutline, convertedOutline, []);
             }
 

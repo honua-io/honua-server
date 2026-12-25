@@ -60,41 +60,67 @@ internal static partial class DrawingInfoStyleMerger
             .Where(layer => IsGeneratedLabelLayer(layer, docs.Layer.Id))
             .ToList();
 
-        var pairCount = Math.Min(existingLabelIndices.Count, convertedLabels.Count);
-        for (var i = 0; i < pairCount; i++)
+        ApplyLabelLayerUpdates(new LabelUpdateContext
         {
-            if (docs.ExistingLayers[existingLabelIndices[i]] is JsonObject existingLabel)
-            {
-                MergePaintKeys(existingLabel, convertedLabels[i], LabelPaintKeys);
-                MergeLayoutKeys(existingLabel, convertedLabels[i], LabelLayoutKeys);
-            }
-        }
-
-        if (convertedLabels.Count > existingLabelIndices.Count)
-        {
-            var insertAt = existingLabelIndices.Count > 0
-                ? existingLabelIndices[^1] + 1
-                : docs.ExistingLayers.Count;
-            for (var i = pairCount; i < convertedLabels.Count; i++)
-            {
-                if (convertedLabels[i].DeepClone() is JsonObject extraLabel)
-                {
-                    ApplySourceBinding(extraLabel, primarySource, primarySourceLayer);
-                    docs.ExistingLayers.Insert(insertAt++, extraLabel);
-                }
-            }
-        }
-        else if (existingLabelIndices.Count > convertedLabels.Count)
-        {
-            for (var i = existingLabelIndices.Count - 1; i >= pairCount; i--)
-            {
-                docs.ExistingLayers.RemoveAt(existingLabelIndices[i]);
-            }
-        }
+            Documents = docs,
+            ExistingIndices = existingLabelIndices,
+            ConvertedLabels = convertedLabels,
+            PrimarySource = primarySource,
+            PrimarySourceLayer = primarySourceLayer,
+        });
 
         if (convertedLabels.Count > 0 && docs.ExistingRoot["glyphs"] is null && docs.ConvertedRoot["glyphs"] is { } glyphs)
         {
             docs.ExistingRoot["glyphs"] = glyphs.DeepClone();
+        }
+    }
+
+    private sealed record LabelUpdateContext
+    {
+        public required MergeDocuments Documents { get; init; }
+
+        public required List<int> ExistingIndices { get; init; }
+
+        public required List<JsonObject> ConvertedLabels { get; init; }
+
+        public string? PrimarySource { get; init; }
+
+        public string? PrimarySourceLayer { get; init; }
+    }
+
+    private static void ApplyLabelLayerUpdates(LabelUpdateContext context)
+    {
+        var existingLayers = context.Documents.ExistingLayers;
+        var pairCount = Math.Min(context.ExistingIndices.Count, context.ConvertedLabels.Count);
+        for (var i = 0; i < pairCount; i++)
+        {
+            if (existingLayers[context.ExistingIndices[i]] is JsonObject existingLabel)
+            {
+                MergePaintKeys(existingLabel, context.ConvertedLabels[i], LabelPaintKeys);
+                MergeLayoutKeys(existingLabel, context.ConvertedLabels[i], LabelLayoutKeys);
+            }
+        }
+
+        if (context.ConvertedLabels.Count > context.ExistingIndices.Count)
+        {
+            var insertAt = context.ExistingIndices.Count > 0
+                ? context.ExistingIndices[^1] + 1
+                : existingLayers.Count;
+            for (var i = pairCount; i < context.ConvertedLabels.Count; i++)
+            {
+                if (context.ConvertedLabels[i].DeepClone() is JsonObject extraLabel)
+                {
+                    ApplySourceBinding(extraLabel, context.PrimarySource, context.PrimarySourceLayer);
+                    existingLayers.Insert(insertAt++, extraLabel);
+                }
+            }
+        }
+        else if (context.ExistingIndices.Count > context.ConvertedLabels.Count)
+        {
+            for (var i = context.ExistingIndices.Count - 1; i >= pairCount; i--)
+            {
+                existingLayers.RemoveAt(context.ExistingIndices[i]);
+            }
         }
     }
 

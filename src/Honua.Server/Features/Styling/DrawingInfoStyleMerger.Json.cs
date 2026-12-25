@@ -169,23 +169,16 @@ internal static partial class DrawingInfoStyleMerger
     private static string? GetString(JsonNode? node)
         => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
-    private static bool TryParseStyleObject(string json, out JsonObject root)
+    private static JsonObject? ParseStyleObject(string json)
     {
-        root = null!;
         try
         {
-            if (JsonNode.Parse(json) is JsonObject obj)
-            {
-                root = obj;
-                return true;
-            }
+            return JsonNode.Parse(json) as JsonObject;
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
-
-        return false;
     }
 
     private static DrawingInfoStyleMergeResult WarningResult(string mapLibreJson, string code, string guidance)

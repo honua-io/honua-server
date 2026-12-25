@@ -140,8 +140,8 @@ public sealed partial class DrawingInfoStyleMergeTests
     public async Task OgcLayerStyle_DrawingInfoSave_PreservesUnrelatedLayersZoomFilterAndUnknownMembers()
     {
         var layerCatalog = new InMemoryLayerStyleCatalog(RichPolygonStyle, version: 3);
-        var styleService = new LayerStyleService(layerCatalog, NullLogger<LayerStyleService>.Instance);
-        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog, new GeoServicesStyleConverter());
+        var styleService = new LayerStyleService(layerCatalog.Catalog, NullLogger<LayerStyleService>.Instance);
+        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog.Catalog, new GeoServicesStyleConverter());
 
         var result = await projection.UpdateStyleFromDrawingInfoAsync(
             ResourceId,
@@ -158,8 +158,8 @@ public sealed partial class DrawingInfoStyleMergeTests
     public async Task OgcLayerStyle_DrawingInfoSave_WithStaleExpectedVersion_FailsPreconditionAndLeavesStyleUntouched()
     {
         var layerCatalog = new InMemoryLayerStyleCatalog(RichPolygonStyle, version: 5);
-        var styleService = new LayerStyleService(layerCatalog, NullLogger<LayerStyleService>.Instance);
-        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog, new GeoServicesStyleConverter());
+        var styleService = new LayerStyleService(layerCatalog.Catalog, NullLogger<LayerStyleService>.Instance);
+        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog.Catalog, new GeoServicesStyleConverter());
 
         var result = await projection.UpdateStyleFromDrawingInfoAsync(
             ResourceId,
@@ -176,7 +176,7 @@ public sealed partial class DrawingInfoStyleMergeTests
         var layerCatalog = Substitute.For<ILayerStyleCatalog>();
         var catalog = new InMemoryCatalogStyleStore(CatalogStyleId, RichPolygonStyle, version: 2);
         var styleService = new LayerStyleService(layerCatalog, NullLogger<LayerStyleService>.Instance);
-        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog, new GeoServicesStyleConverter(), catalog);
+        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog, new GeoServicesStyleConverter(), catalog.Catalog);
 
         var result = await projection.UpdateStyleFromDrawingInfoAsync(
             CatalogStyleId,
@@ -193,7 +193,7 @@ public sealed partial class DrawingInfoStyleMergeTests
     public async Task AdminLayerStyleService_DrawingInfoSave_PreservesUnrelatedLayersZoomFilterAndUnknownMembers()
     {
         var layerCatalog = new InMemoryLayerStyleCatalog(RichPolygonStyle, version: 1);
-        var service = new LayerStyleService(layerCatalog, NullLogger<LayerStyleService>.Instance);
+        var service = new LayerStyleService(layerCatalog.Catalog, NullLogger<LayerStyleService>.Instance);
         using var drawingInfoDoc = JsonDocument.Parse(UpdatedFillDrawingInfo);
 
         var result = await service.UpdateStyleAsync(
@@ -263,8 +263,8 @@ public sealed partial class DrawingInfoStyleMergeTests
             """;
 
         var layerCatalog = new InMemoryLayerStyleCatalog(RichPolygonStyle, version: 1);
-        var styleService = new LayerStyleService(layerCatalog, NullLogger<LayerStyleService>.Instance);
-        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog, new GeoServicesStyleConverter());
+        var styleService = new LayerStyleService(layerCatalog.Catalog, NullLogger<LayerStyleService>.Instance);
+        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog.Catalog, new GeoServicesStyleConverter());
 
         var result = await projection.UpdateStyleFromDrawingInfoAsync(ResourceId, drawingInfoWithLabels, new OgcStyleWriteOptions());
 
@@ -295,8 +295,8 @@ public sealed partial class DrawingInfoStyleMergeTests
             }
             """;
         var layerCatalog = new InMemoryLayerStyleCatalog(multiFilteredStyle, version: 1);
-        var styleService = new LayerStyleService(layerCatalog, NullLogger<LayerStyleService>.Instance);
-        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog, new GeoServicesStyleConverter());
+        var styleService = new LayerStyleService(layerCatalog.Catalog, NullLogger<LayerStyleService>.Instance);
+        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog.Catalog, new GeoServicesStyleConverter());
 
         var result = await projection.UpdateStyleFromDrawingInfoAsync(
             ResourceId,
@@ -322,8 +322,8 @@ public sealed partial class DrawingInfoStyleMergeTests
              "labelingInfo":[{"labelExpressionInfo":{"expression":"$feature.new_name"},"symbol":{"type":"esriTS","color":[0,0,0,255]}}]}
             """;
         var layerCatalog = new InMemoryLayerStyleCatalog(outlineFirstStyle, version: 1);
-        var styleService = new LayerStyleService(layerCatalog, NullLogger<LayerStyleService>.Instance);
-        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog, new GeoServicesStyleConverter());
+        var styleService = new LayerStyleService(layerCatalog.Catalog, NullLogger<LayerStyleService>.Instance);
+        var projection = new OgcStyleProjection(BuildGraph(), styleService, layerCatalog.Catalog, new GeoServicesStyleConverter());
 
         var result = await projection.UpdateStyleFromDrawingInfoAsync(ResourceId, dropOutlineAddLabel, new OgcStyleWriteOptions());
 
@@ -363,6 +363,11 @@ public sealed partial class DrawingInfoStyleMergeTests
         outline["paint"]!["x-paint"]!.GetValue<string>().Should().Be("keep-outline-paint");
         outline["layout"]!["x-layout"]!.GetValue<string>().Should().Be("keep-outline-layout");
 
+        AssertPreservedSecondaryLayers(layers);
+    }
+
+    private static void AssertPreservedSecondaryLayers(JsonArray layers)
+    {
         var secondLine = layers[2]!.AsObject();
         secondLine["id"]!.GetValue<string>().Should().Be("parcels-second-line");
         secondLine["x-layer"]!.GetValue<string>().Should().Be("keep-second-line");
