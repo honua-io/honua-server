@@ -152,6 +152,7 @@ The package's `skills/` directory contains five optional Agent Skills:
 - `skills/honua-ops/SKILL.md`: health, failed jobs and layers, keys and access, approvals, upgrades and rollback.
 - `skills/honua-services/SKILL.md`: import, publish, filtered queries and readback.
 - `skills/honua-tuning/SKILL.md`: measured layer publication budgets.
+- `skills/honua-wildfire-burn-impact/SKILL.md`: burn-impact analysis with GPU packs, which are off by default.
 
 Install the relevant skills from this directory before starting your host:
 
