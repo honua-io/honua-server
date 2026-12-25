@@ -13,21 +13,12 @@ namespace Honua.Core.Features.Operations.Services;
 public sealed class OperationEnvelopeFactory(
     IOperationInstanceStore instanceStore,
     IAuditLog auditLog,
-    TimeProvider clock) : IOperationEnvelopeFactory
+    TimeProvider clock,
+    ILogger? logger = null) : IOperationEnvelopeFactory
 {
-    private readonly OperationFaultLog _faultLog = new(NullLogger.Instance);
-
-    public ILogger<OperationEnvelopeFactory> Logger
-    {
-        init => _faultLog = new OperationFaultLog(value);
-    }
-
-    internal OperationFaultLog FaultLog
-    {
-        init => _faultLog = value;
-    }
-
     private const string RequestHashEvidencePrefix = "idempotency-request-sha256:";
+
+    private readonly OperationFaultLog _faultLog = new(logger ?? NullLogger.Instance);
 
     internal static IReadOnlyList<string> PreserveRequestBinding(OperationHandle envelope, IReadOnlyList<string> evidenceRefs)
     {

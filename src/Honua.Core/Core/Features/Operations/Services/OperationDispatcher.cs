@@ -52,7 +52,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         _instanceStore = instanceStore ?? new VolatileOperationInstanceStore();
         _auditLog = auditLog ?? new VolatileOperationAuditLog();
         _faultLog = new OperationFaultLog(logger ?? NullLogger<OperationDispatcher>.Instance);
-        _envelopeFactory = new OperationEnvelopeFactory(_instanceStore, _auditLog, clock) { FaultLog = _faultLog };
+        _envelopeFactory = new OperationEnvelopeFactory(_instanceStore, _auditLog, clock, logger);
         _approvalReplayVerifier = guards?.ApprovalReplayVerifier;
         _approvalCoverageVerifier = guards?.ApprovalCoverageVerifier;
         _agentAuthorityStore = guards?.AgentAuthorityStore;
@@ -479,8 +479,13 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
             {
                 executed = await executor.SubmitAsync(request, invocationContext, cancellationToken).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    _faultLog.Record(envelope, "actuation", ex);
+                }
+
                 executed = envelope with
                 {
                     Status = OperationHandleStatus.Indeterminate,
@@ -563,8 +568,9 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
                     terminalAuditTimeout.Token)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
+            _faultLog.Record(completed, "terminal audit", ex);
             terminalAuditId = null;
             completed = completed with
             {
@@ -595,8 +601,9 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         {
             return await PersistAsync(completed, terminalPersistenceTimeout.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
+            _faultLog.Record(completed, "terminal persistence", ex);
             return completed with
             {
                 Status = OperationHandleStatus.Indeterminate,

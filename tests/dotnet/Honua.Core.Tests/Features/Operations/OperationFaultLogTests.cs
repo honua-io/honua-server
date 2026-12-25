@@ -19,7 +19,7 @@ public sealed class OperationFaultLogTests
     private readonly CapturingLogger _logger = new();
     private readonly IOperationExecutor _executor = Substitute.For<IOperationExecutor>();
     private readonly IOperationPolicyDecisionPoint _policy = Substitute.For<IOperationPolicyDecisionPoint>();
-    private readonly VolatileOperationInstanceStore _instances = new();
+    private IOperationInstanceStore _instances = new VolatileOperationInstanceStore();
 
     public OperationFaultLogTests()
     {
@@ -68,11 +68,9 @@ public sealed class OperationFaultLogTests
         var handle = await SubmitAsync(audit);
 
         Assert.DoesNotContain(Cause.Message, handle.Reason, StringComparison.Ordinal);
-        var logged = Assert.Single(_logger.Entries);
-        Assert.Same(Cause, logged.Exception);
-        Assert.Contains(stage, logged.Message, StringComparison.Ordinal);
-        Assert.Contains(handle.OperationInstanceId, logged.Message, StringComparison.Ordinal);
-        Assert.Contains(Correlation, logged.Message, StringComparison.Ordinal);
+        AssertLoggedOnce(Cause, stage);
+        Assert.Contains(handle.OperationInstanceId, _logger.Entries[0].Message, StringComparison.Ordinal);
+        Assert.Contains(Correlation, _logger.Entries[0].Message, StringComparison.Ordinal);
     }
 
     [Trait("Tier", "Fast")]
@@ -85,7 +83,72 @@ public sealed class OperationFaultLogTests
         Assert.Empty(_logger.Entries);
     }
 
-    private Task<OperationHandle> SubmitAsync(IAuditLog audit)
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SubmitAsync_ExecutorTimesOut_LogsTheExceptionOnce()
+    {
+        var timeout = new TaskCanceledException("The request timed out.");
+        _executor.SubmitAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromException<OperationHandle>(timeout));
+
+        var handle = await SubmitAsync(new FailingAuditLog(null));
+
+        Assert.Equal(OperationHandleStatus.Indeterminate, handle.Status);
+        AssertLoggedOnce(timeout, "actuation");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SubmitAsync_CallerCancelsDuringActuation_LogsNothing()
+    {
+        using var caller = new CancellationTokenSource();
+        _executor.SubmitAsync(default!, default!, default).ReturnsForAnyArgs(async _ =>
+        {
+            await caller.CancelAsync();
+            throw new OperationCanceledException(caller.Token);
+        });
+
+        var handle = await SubmitAsync(new FailingAuditLog(null), caller.Token);
+
+        Assert.Equal(OperationHandleStatus.Indeterminate, handle.Status);
+        Assert.Empty(_logger.Entries);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SubmitAsync_TerminalAuditTimesOut_LogsTheExceptionOnce()
+    {
+        var timeout = new OperationCanceledException();
+
+        var handle = await SubmitAsync(new FailingAuditLog("operation.completed") { Failure = timeout });
+
+        Assert.Equal(OperationHandleStatus.Indeterminate, handle.Status);
+        AssertLoggedOnce(timeout, "terminal audit");
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task SubmitAsync_TerminalPersistenceTimesOut_LogsTheExceptionOnce()
+    {
+        var timeout = new OperationCanceledException();
+        _instances = Substitute.For<IOperationInstanceStore>();
+        _instances.TryCreateAsync(default!, default).ReturnsForAnyArgs(true);
+        _instances.SetAsync(Arg.Is<OperationHandle>(handle => handle.Status == OperationHandleStatus.Completed), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(timeout));
+
+        var handle = await SubmitAsync(new FailingAuditLog(null));
+
+        Assert.Equal(OperationHandleStatus.Indeterminate, handle.Status);
+        AssertLoggedOnce(timeout, "terminal persistence");
+    }
+
+    private void AssertLoggedOnce(Exception cause, string stage)
+    {
+        var logged = Assert.Single(_logger.Entries);
+        Assert.Same(cause, logged.Exception);
+        Assert.Contains(stage, logged.Message, StringComparison.Ordinal);
+    }
+
+    private Task<OperationHandle> SubmitAsync(IAuditLog audit, CancellationToken cancellationToken = default)
     {
         var catalog = Substitute.For<IOperationCatalog>();
         catalog.GetDescriptorAsync(default!, default).ReturnsForAnyArgs(Descriptor());
@@ -93,7 +156,8 @@ public sealed class OperationFaultLogTests
             catalog, [_executor], _policy, TimeProvider.System, instanceStore: _instances, auditLog: audit, logger: _logger);
         return dispatcher.SubmitAsync(
             new OperationRequest { OperationId = OperationId },
-            new OperationPolicyContext { PrincipalId = "operator", CorrelationId = Correlation, AuthorizationOutcome = "authorized" });
+            new OperationPolicyContext { PrincipalId = "operator", CorrelationId = Correlation, AuthorizationOutcome = "authorized" },
+            cancellationToken);
     }
 
     private static OperationDescriptor Descriptor() => new()
@@ -116,8 +180,10 @@ public sealed class OperationFaultLogTests
 
     private sealed class FailingAuditLog(string? failingAction) : IAuditLog
     {
+        public Exception Failure { get; init; } = Cause;
+
         public Task<string?> RecordAsync(AuditEvent auditEvent, CancellationToken cancellationToken = default)
-            => auditEvent.Action == failingAction ? Task.FromException<string?>(Cause) : Task.FromResult<string?>("audit-test");
+            => auditEvent.Action == failingAction ? Task.FromException<string?>(Failure) : Task.FromResult<string?>("audit-test");
     }
 
     private sealed class CapturingLogger : ILogger<OperationDispatcher>

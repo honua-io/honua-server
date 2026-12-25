@@ -7,7 +7,6 @@ using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Services;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Server.Features.Operations;
 
@@ -23,16 +22,7 @@ internal sealed class ScopedOperationEnvelopeFactory(
         await using var scope = scopeFactory.CreateAsyncScope();
         var services = scope.ServiceProvider;
         context = BindRequestTenant(context, services);
-        var factory = new OperationEnvelopeFactory(
-            services.GetRequiredService<IOperationInstanceStore>(),
-            useVolatileAudit
-                ? new VolatileOperationAuditLog()
-                : services.GetRequiredService<IAuditLog>(),
-            services.GetRequiredService<TimeProvider>())
-        {
-            Logger = services.GetService<ILogger<OperationEnvelopeFactory>>() ?? NullLogger<OperationEnvelopeFactory>.Instance,
-        };
-        return await factory.CreateAcceptedAsync(operationId, context, cancellationToken).ConfigureAwait(false);
+        return await CreateFactory(services).CreateAcceptedAsync(operationId, context, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<OperationHandle> CompleteCacheHitAsync(
@@ -45,16 +35,7 @@ internal sealed class ScopedOperationEnvelopeFactory(
         await using var scope = scopeFactory.CreateAsyncScope();
         var services = scope.ServiceProvider;
         context = BindRequestTenant(context, services);
-        var factory = new OperationEnvelopeFactory(
-            services.GetRequiredService<IOperationInstanceStore>(),
-            useVolatileAudit
-                ? new VolatileOperationAuditLog()
-                : services.GetRequiredService<IAuditLog>(),
-            services.GetRequiredService<TimeProvider>())
-        {
-            Logger = services.GetService<ILogger<OperationEnvelopeFactory>>() ?? NullLogger<OperationEnvelopeFactory>.Instance,
-        };
-        return await factory.CompleteCacheHitAsync(
+        return await CreateFactory(services).CompleteCacheHitAsync(
                 operationId,
                 context,
                 sourceOperationInstanceId,
@@ -62,6 +43,15 @@ internal sealed class ScopedOperationEnvelopeFactory(
                 cancellationToken)
             .ConfigureAwait(false);
     }
+
+    private OperationEnvelopeFactory CreateFactory(IServiceProvider services)
+        => new(
+            services.GetRequiredService<IOperationInstanceStore>(),
+            useVolatileAudit
+                ? new VolatileOperationAuditLog()
+                : services.GetRequiredService<IAuditLog>(),
+            services.GetRequiredService<TimeProvider>(),
+            services.GetService<ILogger<OperationEnvelopeFactory>>());
 
     private static OperationPolicyContext BindRequestTenant(OperationPolicyContext context, IServiceProvider services)
     {
