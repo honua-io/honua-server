@@ -399,6 +399,14 @@ These request limits are fixed. Unless a limit says otherwise, a request over it
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
 - **Geometry Service `distance`:** a planar distance makes at most 200,000,000 comparisons of vertices and segments. Two lines of 50,000 vertices that run side by side fit.
 - **ImageServer `measure`:** a geodesic area is measured in at most 500,000 steps of up to 10 km, with at least one for each edge. The number of rings times the vertices of the first ring may be at most 100,000,000.
+- **Form submission lists:** at most 100 `attachments`, 5,000 `values` and 10,000 row IDs and sections in `repeatRowIds`.
+
+These limits follow the named settings:
+
+- **Entries in a gRPC request message:** one per 16 bytes of the largest message the caller may send: 1,048,576 at the default `Grpc__MaxReceiveMessageSize` of 16 MB, and 65,536 at the default 1 MB without a credential. Each list element, attribute, coordinate and undefined field is one entry; packed number lists do not count. The call ends with `INVALID_ARGUMENT` and a text that names the limit.
+- **gRPC health check request:** at most 4,096 bytes (fixed), also after decompression. The call ends with `RESOURCE_EXHAUSTED`.
+- **gRPC message size after decompression:** `Grpc__MaxReceiveMessageSize` (16 MB) with a credential, and `Limits__Query__MaxReadOnlyPayloadSize` (1 MB) without one. The call ends with `RESOURCE_EXHAUSTED`.
+- **Edits without a credential:** the request body is at most `Limits__Query__MaxReadOnlyPayloadSize` (1 MB) on FeatureServer `applyEdits`, `addFeatures`, `updateFeatures` and `deleteFeatures`, GPServer `submitJob`, and every gRPC edit and plan call. HTTP routes answer with status 413, GeoServices routes with an error body that has code 413, and gRPC with `RESOURCE_EXHAUSTED`, or with HTTP status 413 if the request declares its length.
 
 ### Import limits
 
