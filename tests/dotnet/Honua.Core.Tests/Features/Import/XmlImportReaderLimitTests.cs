@@ -19,7 +19,7 @@ public sealed class XmlImportReaderLimitTests
     {
         const int lines = 11;
         var line = $"<LineString><coordinates>{string.Join(' ', Enumerable.Repeat("1,2", 10_000))}</coordinates></LineString>";
-        using var stream = Utf8(Kml($"<MultiGeometry>{string.Concat(Enumerable.Repeat(line, lines))}</MultiGeometry>") );
+        using var stream = Utf8(Kml($"<MultiGeometry>{string.Concat(Enumerable.Repeat(line, lines))}</MultiGeometry>"));
 
         var feature = (await CollectAsync(KmlFormatReader.ReadStreamingAsync(stream, CancellationToken.None))).Should().ContainSingle().Subject;
 
