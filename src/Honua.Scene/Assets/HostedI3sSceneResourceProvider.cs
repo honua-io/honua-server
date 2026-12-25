@@ -143,6 +143,7 @@ internal sealed partial class HostedI3sSceneResourceProvider(
     {
         private readonly List<Node> _nodes = [];
         private readonly List<I3sAssetIdentity> _assets = [];
+        private readonly SceneJsonBudget _tilesetJson = new(cancellationToken);
         private readonly HashSet<string> _activeTilesets = new(StringComparer.Ordinal);
         private long _readBytes;
         private int _vertices;
@@ -150,7 +151,7 @@ internal sealed partial class HostedI3sSceneResourceProvider(
         public async Task<I3sSceneResources> BuildAsync()
         {
             var rootBytes = await ReadAsync(scene.TilesetFileName).ConfigureAwait(false);
-            using var document = JsonDocument.Parse(rootBytes);
+            using var document = _tilesetJson.Parse(rootBytes);
             var axis = ReadAxis(document.RootElement);
             var root = document.RootElement.GetProperty("root");
             Walk(root, SceneAffineTransform.Identity, DirectoryOf(scene.TilesetFileName), axis, null, 0, true);
@@ -345,7 +346,7 @@ internal sealed partial class HostedI3sSceneResourceProvider(
                 if (Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
                 {
                     if (!_activeTilesets.Add(path)) { throw new InvalidDataException("Cyclic external tileset."); }
-                    using var nested = JsonDocument.Parse(bytes);
+                    using var nested = _tilesetJson.Parse(bytes);
                     Walk(nested.RootElement.GetProperty("root"), transform, DirectoryOf(path), ReadAxis(nested.RootElement), node, depth + 1, inheritedRefine: refine);
                     _activeTilesets.Remove(path);
                 }

@@ -391,6 +391,13 @@ The sign-in throttles are sized for an office behind one address: password sign-
 
 A refused request gets `429` with `Retry-After` and an error body that names the limit and the setting that controls it. MCP answers with HTTP 200 and a JSON-RPC error carrying the same text, `retryable` and `retryAfterSeconds`; gRPC answers with status 8 (`RESOURCE_EXHAUSTED`), the text in `grpc-message`, and the retry delay in response metadata. With PostgreSQL configured, policies persist across restarts and counters enforce one shared budget across replicas using database time for fixed windows, returning HTTP 503 with `Retry-After` when the shared policy or counter store is unavailable. Deployments without PostgreSQL use process-local policies and counters (a limit of N admits up to N requests per window on each replica). The removed keys `RateLimiting__Enabled`, `RateLimiting__GlobalRequestsPerMinute`, `RateLimiting__QueryRequestsPerMinute`, `RateLimiting__MetadataRequestsPerMinute`, `RateLimiting__UploadRequestsPerMinute` and `RateLimiting__StatusCode` are ignored: their values are not applied, and the server logs one startup configuration warning per key naming its replacement (`RateLimiting__General__*` or `RateLimiting__Throttles__*`; refusals always use `429`). Invalid values in the two new groups still stop startup.
 
+### Scene limits
+
+These limits are fixed. A scene over one of them is still served as 3D Tiles.
+
+- **Scene tilesets served as I3S:** at most 2,000,000 JSON names, values and brackets in the tilesets of one scene. The I3S layer description names the limit. If the server uses its own geometry provider, the tileset file can also hold at most 32 MiB, and the node page error names the limit.
+- **Scene height range:** the server reads it from tileset files of at most 128 MiB, in which one name or value can hold at most 1 MiB. Over a limit, the I3S layer document uses the heights stored with the scene, if any, and the server names the limit in its debug log.
+
 ### Fixed request limits
 
 These request limits are fixed. Unless a limit says otherwise, a request over it returns a 400 error that names the limit.
