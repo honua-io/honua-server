@@ -106,6 +106,17 @@ public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixtur
     }
 
     [IntegrationTest]
+    public async Task PublishLayerAsync_FirstSaveWithAPublicName_PublishesTheServiceUnderIt()
+    {
+        var (publisher, graphStore) = CreatePublisher();
+
+        await publisher.PublishLayerAsync(ConnectionString(), ParcelsRequest(publicName: _serviceName));
+
+        var service = (await graphStore.GetCurrentAsync()).Graph.Services.Single(service => service.Metadata.Name == _serviceName);
+        service.EffectivePublicName.Should().Be(_serviceName);
+    }
+
+    [IntegrationTest]
     public async Task PublishLayerAsync_WhenPublicationScopeIsStale_RollsBackLayerAndServiceRowsAtomically()
     {
         var (publisher, _) = CreatePublisher();
@@ -370,13 +381,14 @@ public sealed partial class SingleTransactionLayerPublishingTests(PostgresFixtur
             schemaConfiguration: schemaConfiguration);
     }
 
-    private LayerPublishRequest ParcelsRequest(IReadOnlyList<string>? fields = null) => new()
+    private LayerPublishRequest ParcelsRequest(IReadOnlyList<string>? fields = null, string? publicName = null) => new()
     {
         Fields = fields ?? [],
         Schema = _schema,
         Table = "parcels",
         LayerName = "Parcels",
         ServiceName = _serviceName,
+        PublicName = publicName,
         PrimaryKey = "id",
         GeometryColumn = "geom",
         GeometryType = "Point",
