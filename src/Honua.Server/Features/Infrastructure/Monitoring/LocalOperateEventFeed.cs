@@ -834,7 +834,7 @@ internal sealed class LocalOperateEventFeed : IOperateEventFeed
     }
 
     private static string? DescribeOutcome(string? error, string? phase)
-        => string.IsNullOrWhiteSpace(error) ? phase : GpDiagnosticRedactor.RedactProse(error);
+        => string.IsNullOrWhiteSpace(error) ? phase : GpDiagnosticRedactor.RedactProse(error, GpDiagnosticRedactor.ListedMessageLength);
 
     private static OperateEvent MapExecutionJob(ExecutionJobRecord job)
     {

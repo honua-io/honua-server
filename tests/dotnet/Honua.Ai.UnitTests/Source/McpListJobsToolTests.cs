@@ -66,6 +66,26 @@ public sealed class McpListJobsToolTests
     [Operation(Operations.Query)]
     [Endpoint("POST /mcp tools/call honua_list_jobs")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ToolsCall_ListJobs_ShortensALongErrorMessage()
+    {
+        _jobService
+            .ListJobsAsync(Arg.Any<GeoprocessingJobListFilter>(), Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<CancellationToken>())
+            .Returns(new GeoprocessingJobListPage
+            {
+                Items = [Job("gp-failed-long", ExecutionJobStatus.Failed, "Failed") with { ErrorMessage = string.Concat(Enumerable.Repeat("bad row ", 400)) }],
+                NextCursor = null
+            });
+
+        var response = await Dispatch(ToolCall("jobs-long", ListJobsTool.ToolName, "{}"));
+
+        var job = response!.Result!.Value.GetProperty("structuredContent").GetProperty("jobs").EnumerateArray().Single();
+        job.GetProperty("errorMessage").GetString().Should().StartWith("bad row").And.Subject.Length.Should().BeInRange(400, 520);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_list_jobs")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task ToolsCall_ListJobs_PassesStatusFilterAndClampedLimitToService()
     {
         GeoprocessingJobListFilter? captured = null;

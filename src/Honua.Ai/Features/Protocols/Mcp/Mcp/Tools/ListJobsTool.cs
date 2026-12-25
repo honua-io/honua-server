@@ -136,7 +136,9 @@ internal sealed class ListJobsTool : IMcpTool
                 JobId = job.OperationId,
                 Status = job.Status.ToString(),
                 Phase = job.CurrentPhase,
-                ErrorMessage = string.IsNullOrWhiteSpace(job.ErrorMessage) ? null : GpDiagnosticRedactor.RedactProse(job.ErrorMessage),
+                ErrorMessage = string.IsNullOrWhiteSpace(job.ErrorMessage)
+                    ? null
+                    : GpDiagnosticRedactor.RedactProse(job.ErrorMessage, GpDiagnosticRedactor.ListedMessageLength),
                 CorrelationId = job.Audit.CorrelationId,
                 Priority = job.Priority.ToString(),
                 CreatedAt = job.CreatedAt.ToString("O", CultureInfo.InvariantCulture),
