@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using System.Runtime;
 using FluentAssertions;
 
 namespace Honua.TestKit.Infrastructure;
@@ -72,9 +73,10 @@ public static class CancelledRequest
         return (ProcessorTime() - before) / elapsed.Elapsed;
     }
 
+    // The runtime can go on compiling in the background for more than a second, which is no work of the request.
     private static TimeSpan ProcessorTime()
     {
         using var process = Process.GetCurrentProcess();
-        return process.TotalProcessorTime;
+        return process.TotalProcessorTime - JitInfo.GetCompilationTime();
     }
 }
