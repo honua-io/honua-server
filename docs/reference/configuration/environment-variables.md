@@ -398,7 +398,7 @@ These limits are fixed. Unless a limit says otherwise, a request over it returns
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
 - **Scene tilesets served as I3S:** at most 2,000,000 JSON names, values and brackets in the tilesets of one scene. The I3S layer description names the limit. If the server uses its own geometry provider, the tileset file can also hold at most 32 MiB, and the node page error names the limit.
-- **Scene height range:** the server reads it from tileset files of at most 128 MiB, in which one name or value can hold at most 1 MiB. Over a limit, the I3S layer description uses the heights stored with the scene, if any, and the server logs a warning. The scene is still served as 3D Tiles.
+- **Scene height range:** the server reads it from tileset files of at most 128 MiB, in which one name or value can hold at most 1 MiB. Over a limit, the I3S layer document uses the heights stored with the scene, if any, and the server names the limit in its debug log. The scene is still served as 3D Tiles.
 
 ## Admission and pooling
 

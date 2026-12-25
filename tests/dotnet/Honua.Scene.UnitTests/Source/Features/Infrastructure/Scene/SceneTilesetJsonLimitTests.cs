@@ -85,6 +85,20 @@ public sealed class SceneTilesetJsonLimitTests : IDisposable
     }
 
     [UnitTest]
+    public void RootRegionReader_FileSplitAtAnyByte_FindsTheRootRegion()
+    {
+        var json = """{"asset":{"version":"1.1"},"r\u006fot":{"children":[{}],"boundingVolume":{"region":[-2.2,0.6,-2.1,0.7,-5,120]}}}"""u8;
+        for (var split = 0; split <= json.Length; split++)
+        {
+            var reader = new RootRegionReader();
+            var consumed = reader.Read(json[..split]);
+            reader.ReadLast(json[consumed..]);
+
+            reader.Range.Should().Be(RootRange, "the file is split at byte {0}", split);
+        }
+    }
+
+    [UnitTest]
     public async Task TryReadAsync_ValueLongerThanOneBlock_ReadsTheRootRegion()
     {
         WriteTileset("\uFEFF" + $$$"""{"extras":"{{{new string('x', 300_000)}}}","root":{{{{RootRegion}}}}}""");
@@ -131,6 +145,7 @@ public sealed class SceneTilesetJsonLimitTests : IDisposable
     [InlineData("""{"root":{"boundingVolume":{"region":"none"}}}""")]
     [InlineData("""{"root":{"children":[{"boundingVolume":{"region":[0,0,1,1,2,9]}}]},"boundingVolume":{"region":[0,0,1,1,2,9]}}""")]
     [InlineData("""{"asset":{"root":{"boundingVolume":{"region":[0,0,1,1,2,9]}}}}""")]
+    [InlineData("""{"ro\ud800":1,"root":{"boundingVolume":{"region":[0,0,1,1,2,9]}}}""")]
     [InlineData("[]")]
     [InlineData("{")]
     public async Task TryReadAsync_NoUsableRegion_HasNoRange(string tileset)

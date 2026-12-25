@@ -44,7 +44,8 @@ internal sealed partial record TilesetVerticalRange(double MinHeight, double Max
             Log.HeightRangeSkipped(logger, scene.Id, exception.Message);
             return null;
         }
-        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException or FormatException)
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException
+            or FormatException or InvalidOperationException)
         {
             return null;
         }
@@ -97,7 +98,7 @@ internal sealed partial record TilesetVerticalRange(double MinHeight, double Max
 
     private static partial class Log
     {
-        [LoggerMessage(EventId = 8496, Level = LogLevel.Warning,
+        [LoggerMessage(EventId = 8496, Level = LogLevel.Debug,
             Message = "The height range of scene '{SceneId}' was not read from its tileset: {Reason}")]
         public static partial void HeightRangeSkipped(ILogger logger, string sceneId, string reason);
     }
