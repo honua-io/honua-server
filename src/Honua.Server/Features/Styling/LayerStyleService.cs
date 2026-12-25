@@ -226,24 +226,32 @@ internal sealed class LayerStyleService : ILayerStyleService
             return new LayerStyleUpdateResult(LayerStyleUpdateStatus.NotFound, null, null);
         }
 
-        var generatedDrawingInfo = MapLibreToGeoServicesConverter.ConvertWithDowngrades(normalized, styleLayer);
-        var generatedDrawingInfoJson = generatedDrawingInfo.DrawingInfoJson;
-
-        await RetireSavedPresentationAsync(resource, styleLayer.Id).ConfigureAwait(false);
-        await SyncIndependentStyleCatalogAsync(
-            styleLayer.Id,
-            resource,
-            normalized,
-            generatedDrawingInfoJson,
-            request.RevisedBy,
-            request.ChangeSummary,
-            cancellationToken).ConfigureAwait(false);
+        var generatedDrawingInfo = await RetireAndSyncMapLibreStyleAsync(request, normalized, cancellationToken)
+            .ConfigureAwait(false);
 
         return new LayerStyleUpdateResult(
             LayerStyleUpdateStatus.Updated,
-            BuildSnapshot(await ReadSavedStyleAsync(updated, cancellationToken).ConfigureAwait(false), normalized, generatedDrawingInfoJson),
+            BuildSnapshot(await ReadSavedStyleAsync(updated, cancellationToken).ConfigureAwait(false), normalized, generatedDrawingInfo.DrawingInfoJson),
             null,
             generatedDrawingInfo.Downgrades);
+    }
+
+    private async Task<DrawingInfoConversion> RetireAndSyncMapLibreStyleAsync(
+        MapLibreStyleStore request,
+        string normalized,
+        CancellationToken cancellationToken)
+    {
+        var generatedDrawingInfo = MapLibreToGeoServicesConverter.ConvertWithDowngrades(normalized, request.StyleLayer);
+        await RetireSavedPresentationAsync(request.Resource, request.StyleLayer.Id).ConfigureAwait(false);
+        await SyncIndependentStyleCatalogAsync(
+            request.StyleLayer.Id,
+            request.Resource,
+            normalized,
+            generatedDrawingInfo.DrawingInfoJson,
+            request.RevisedBy,
+            request.ChangeSummary,
+            cancellationToken).ConfigureAwait(false);
+        return generatedDrawingInfo;
     }
 
     private sealed record MapLibreStyleStore
