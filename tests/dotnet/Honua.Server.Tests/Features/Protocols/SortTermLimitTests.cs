@@ -4,10 +4,15 @@
 using System.Net;
 using System.Text;
 using FluentAssertions;
+using Grpc.Core;
+using Grpc.Net.Client;
+using Grpc.Net.Client.Web;
 using Honua.Core.Features.Query;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
+using Proto = Geospatial.V1;
 
 namespace Honua.Server.Tests.Features.Protocols;
 
@@ -45,8 +50,14 @@ public sealed class SortTermLimitTests(EditableLayerRoundTrip roundTrip)
     [MemberData(nameof(SortParameters))]
     public async Task Sort_BeyondTheTermLimit_IsRefusedWithTheLimit(string request, string parameter)
     {
-        var (_, body) = await SendAsync(request, RequestedSort.MaxTerms + 1);
+        var (status, body) = await SendAsync(request, RequestedSort.MaxTerms + 1);
 
+        // GeoServices REST sends its error code in the body of a 200 response.
+        var (expectedStatus, expectedStart) = request.StartsWith("FeatureServer", StringComparison.Ordinal)
+            ? (HttpStatusCode.OK, "{\"error\":{\"code\":400,")
+            : (HttpStatusCode.BadRequest, string.Empty);
+        status.Should().Be(expectedStatus, body);
+        body.Should().StartWith(expectedStart);
         body.Should().Contain($"{parameter} accepts at most {RequestedSort.MaxTerms} sort terms.");
     }
 
@@ -63,6 +74,45 @@ public sealed class SortTermLimitTests(EditableLayerRoundTrip roundTrip)
 
         status.Should().Be(HttpStatusCode.OK, "{0} takes {1} terms: {2}", parameter, RequestedSort.MaxTerms, body);
         body.Should().NotContain("\"error\"");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Grpc)]
+    [Operation(Operations.Query)]
+    public async Task GrpcSort_BeyondTheTermLimit_IsRefusedWithTheLimit()
+    {
+        var refusal = await FluentActions.Awaiting(() => QueryOverGrpcAsync(RequestedSort.MaxTerms + 1)).Should().ThrowAsync<RpcException>();
+
+        refusal.Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        refusal.Which.Status.Detail.Should().Contain($"accepts at most {RequestedSort.MaxTerms} sort terms.");
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Grpc)]
+    [Operation(Operations.Query)]
+    public async Task GrpcSort_AtTheTermLimit_IsAnswered()
+        => (await QueryOverGrpcAsync(RequestedSort.MaxTerms)).Should().NotBeNull();
+
+    private async Task<Proto.QueryFeaturesResponse> QueryOverGrpcAsync(int terms)
+    {
+        using var channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
+        {
+            HttpHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, roundTrip.Host.CreateHandler())
+        });
+        var headers = new Metadata { { "X-API-Key", WebAppFixture.SharedAdminPassword } };
+        if (roundTrip.Host.CurrentSchema is { } schema)
+        {
+            headers.Add("X-Honua-Test-Schema", schema);
+        }
+
+        return await new Proto.FeatureService.FeatureServiceClient(channel).QueryFeaturesAsync(
+            new Proto.QueryFeaturesRequest
+            {
+                ServiceId = _layer.ServiceName,
+                LayerId = _layer.LayerIndex,
+                OrderBy = Terms("name", terms)
+            },
+            headers);
     }
 
     private async Task<(HttpStatusCode Status, string Body)> SendAsync(string request, int terms)
