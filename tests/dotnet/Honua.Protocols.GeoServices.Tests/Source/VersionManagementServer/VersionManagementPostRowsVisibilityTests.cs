@@ -115,9 +115,10 @@ public sealed class VersionManagementPostRowsVisibilityTests : IAsyncLifetime
             return body;
         }
 
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         do
         {
-            await Task.Delay(100);
+            await Task.Delay(100, timeout.Token);
             using var request = new HttpRequestMessage(HttpMethod.Get, status.GetString());
             body = await SendAsync(token, request);
         }

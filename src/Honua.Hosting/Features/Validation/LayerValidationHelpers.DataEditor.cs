@@ -17,6 +17,16 @@ internal static partial class LayerValidationHelpers
     internal static async Task<bool> MayLoadDatasetAsync(HttpContext context, DatasetLoad load, CancellationToken cancellationToken)
     {
         var snapshot = await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
+        MetadataV2Layer[] datasetLayers =
+        [
+            .. snapshot.PublicationsForStorageLayer(load.StorageLayerId)
+                .Where(layer => string.Equals(layer.ResourceId, load.DatasetId, StringComparison.Ordinal)),
+        ];
+        if (datasetLayers.Length == 0)
+        {
+            return await MayLoadUnpublishedDatasetAsync(context, (snapshot, load), cancellationToken).ConfigureAwait(false);
+        }
+
         var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
         var (publication, resource, service, _) = await SelectStorageTripleAsync(
             context,
@@ -25,12 +35,7 @@ internal static partial class LayerValidationHelpers
                 Snapshot = snapshot,
                 LayerId = load.StorageLayerId,
                 Operation = load.Operation,
-                Candidates =
-                [
-                    .. snapshot.PublicationsForStorageLayer(load.StorageLayerId)
-                        .Where(layer => string.Equals(layer.ResourceId, load.DatasetId, StringComparison.Ordinal)
-                            && IsPublicationVisibleToTenant(snapshot, layer, tenantId)),
-                ],
+                Candidates = [.. datasetLayers.Where(layer => IsPublicationVisibleToTenant(snapshot, layer, tenantId))],
             },
             cancellationToken).ConfigureAwait(false);
         if (resource is null
@@ -44,6 +49,16 @@ internal static partial class LayerValidationHelpers
         var admitted = new MetadataV2ValidationResult(true, publication, resource, service, null, snapshot);
         return (await AuthorizeDataEditorAsync(context, (admitted, load.Operation), cancellationToken).ConfigureAwait(false)).IsValid;
     }
+
+    // Without a layer there is no grant that could name the dataset, so only an administrator may load it.
+    private static async Task<bool> MayLoadUnpublishedDatasetAsync(
+        HttpContext context,
+        (MetadataV2GraphSnapshot Snapshot, DatasetLoad Load) unpublished,
+        CancellationToken cancellationToken)
+        => ServiceDataEditorAuthorization.IsAdminPrincipal(context)
+            && unpublished.Snapshot.Index.ResourcesById.TryGetValue(unpublished.Load.DatasetId, out var dataset)
+            && await AccessPolicyHelpers.RequireResourceAccessAsync(
+                context, dataset, unpublished.Load.Operation, service: null, cancellationToken).ConfigureAwait(false) is null;
 
     private static async Task<MetadataV2ValidationResult> AuthorizeDataEditorAsync(
         HttpContext context,

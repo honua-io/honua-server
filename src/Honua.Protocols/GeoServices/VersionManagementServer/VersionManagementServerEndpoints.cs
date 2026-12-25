@@ -650,8 +650,8 @@ public static partial class VersionManagementServerEndpoints
         [FromServices] IVersionJobRunner jobRunner,
         CancellationToken cancellationToken)
     {
-        var (gate, values, versionId) = await AuthorizeReadAndResolveVersionAsync(
-            new RouteVersionCall(serviceId, versionGuid, context), versionManager, cancellationToken).ConfigureAwait(false);
+        var (gate, service, values, versionId) = await AuthorizeReadServiceAndVersionAsync(
+            serviceId, versionGuid, context, versionManager, cancellationToken).ConfigureAwait(false);
         if (gate is not null)
         {
             return gate;
@@ -685,7 +685,7 @@ public static partial class VersionManagementServerEndpoints
         // job handle. The synchronous path stays the default for small/fast versions.
         if (ParseAsyncRequested(values!))
         {
-            var job = await jobRunner.StartReconcileAsync(serviceId, versionId, policy, detection, cancellationToken)
+            var job = await jobRunner.StartReconcileAsync(service!.Metadata.Id, versionId, policy, detection, cancellationToken)
                 .ConfigureAwait(false);
             return AcceptedJob(context, serviceId, versionGuid, job);
         }
@@ -970,7 +970,7 @@ public static partial class VersionManagementServerEndpoints
             return editSessionBlock;
         }
 
-        var target = new PostTarget(serviceId, versionId, partialPost);
+        var target = new PostTarget(service!.Metadata.Id, versionId, partialPost);
         // Async fast path: start a durable, pollable post job under the version lock.
         if (ParseAsyncRequested(values!))
         {

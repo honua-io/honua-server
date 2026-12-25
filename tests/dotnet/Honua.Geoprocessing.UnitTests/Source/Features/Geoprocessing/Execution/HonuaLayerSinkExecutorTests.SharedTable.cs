@@ -88,6 +88,55 @@ public sealed partial class HonuaLayerSinkExecutorTests
         sink.Request.Should().NotBeNull();
     }
 
+    [Theory]
+    [InlineData(42)]
+    [InlineData(43)]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_TableSharedWithAnUnpublishedDataset_IsLoadedByAnAdministrator(int unpublishedStorageNumber)
+    {
+        var (status, message, request) = await LoadTableSharedWithAnUnpublishedDatasetAsync("admin", unpublishedStorageNumber);
+
+        status.Should().Be(ExecutionJobStatus.Succeeded, message);
+        request.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData(42)]
+    [InlineData(43)]
+    [Trait("Tier", "Fast")]
+    public async Task HonuaLayerSink_TableSharedWithAnUnpublishedDataset_IsDeniedToAnEditorOfTheOtherDataset(int unpublishedStorageNumber)
+    {
+        var (status, message, request) = await LoadTableSharedWithAnUnpublishedDatasetAsync("grantee", unpublishedStorageNumber);
+
+        status.Should().Be(ExecutionJobStatus.Failed, message);
+        request.Should().BeNull();
+    }
+
+    private static async Task<(ExecutionJobStatus Status, string? Message, object? Request)> LoadTableSharedWithAnUnpublishedDatasetAsync(
+        string role, int unpublishedStorageNumber)
+    {
+        var graph = new TestMetadataV2GraphBuilder()
+            .AddService("svc-a", "svc-a", protocols: [ServiceProtocols.FeatureServer])
+            .AddResource("res-a", "parcels-a")
+            .AddResource("res-b", "parcels-b")
+            .AddStorageBinding("bind-a", "res-a", "etl.parcels", storageLayerId: 42)
+            .AddStorageBinding("bind-b", "res-b", "etl.parcels", storageLayerId: unpublishedStorageNumber)
+            .AddPublication("pub-a", "svc-a", "res-a", layerIndex: 0, storageBindingId: "bind-a")
+            .Build();
+        using var securityScope = BeginSubmitterScope(role);
+        var sink = new CapturingLayerSink();
+        var executor = new HonuaLayerSinkExecutor(
+            Options(), NullLogger<HonuaLayerSinkExecutor>.Instance, sink, ScopeFactory(graph, new HashSet<string>(StringComparer.Ordinal) { "svc-a" }));
+
+        var (status, _, message) = await RunAsync(
+            executor,
+            ("input", BuildInputUri(Feature(Point(1, 2), ("key", "a")))),
+            ("schema", "etl"),
+            ("layer", "parcels"),
+            ("loadMode", "append"));
+        return (status, message, sink.Request);
+    }
+
     private static IServiceScopeFactory SharedTableScopeFactoryGrantingFirstLayer()
         => SharedTableScopeFactory(new HashSet<string>(StringComparer.Ordinal) { "svc-a" });
 
