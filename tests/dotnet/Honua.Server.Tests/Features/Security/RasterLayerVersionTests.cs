@@ -19,6 +19,7 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
 {
     private const int RasterLayer = 0;
     private const int FeatureLayer = 1;
+    private const string NoFeatureLayers = "no feature layers";
     private static readonly string[] _addresses = [RasterCatalogFixture.RasterServiceName, RasterCatalogFixture.RasterService];
 
     private static readonly AccessPolicy _policy = new() { AllowAnonymous = true, AllowedWriteRoles = [RasterCatalogFixture.Editor] };
@@ -96,12 +97,7 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
         var accepted = await SendToVersionAsync(await CreateEditedVersionAsync(), "reconcile", [("async", inAJob)]);
         accepted.Should().NotContain("\"error\"");
 
-        await ExpectRefusalAsync(await CreateEditedVersionAsync(), async version =>
-        {
-            var refused = await SendToVersionAsync(version, "reconcile", [("async", inAJob)]);
-            refused.Should().Contain("no feature layers");
-            return refused;
-        });
+        await ExpectRefusalAsync(await CreateEditedVersionAsync(), version => SendToVersionAsync(version, "reconcile", [("async", inAJob)]));
     }
 
     [IntegrationTheory]
@@ -133,13 +129,13 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
     [IntegrationTest]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task EditInAVersion_RasterLayer_IsRefused()
-        => await ExpectRefusalAsync(await CreateEditedVersionAsync(), version => EditAsync(RasterCatalogFixture.RasterService, "OTHER", version));
+        => await ExpectRefusalAsync(await CreateEditedVersionAsync(), version => EditAsync(RasterCatalogFixture.RasterService, "OTHER", version), "\"error\"");
 
     private string VersionsUrl => $"/rest/services/{_service}/VersionManagementServer";
 
     private static string Rows(int layer) => $$"""[{"layerId":{{layer}},"objectIds":[1]}]""";
 
-    private async Task ExpectRefusalAsync(string version, Func<string, Task<string>> send)
+    private async Task ExpectRefusalAsync(string version, Func<string, Task<string>> send, string reason = NoFeatureLayers)
     {
         var stored = await fixture.StoredAsync();
         foreach (var order in Enum.GetValues<RasterCatalogFixture.CatalogOrder>())
@@ -149,12 +145,12 @@ public sealed class RasterLayerVersionTests(RasterCatalogFixture fixture) : ICla
             fixture.PublishRasterAsFeatureLayer();
             var refused = await send(version);
             (await fixture.StoredAsync()).Should().Be(stored, refused);
-            refused.Should().Contain("\"error\"");
+            refused.Should().Contain(reason);
 
             fixture.WithdrawFeatureLayer();
             refused = await send(version);
             (await fixture.StoredAsync()).Should().Be(stored, refused);
-            refused.Should().Contain("\"error\"");
+            refused.Should().Contain(reason);
         }
     }
 

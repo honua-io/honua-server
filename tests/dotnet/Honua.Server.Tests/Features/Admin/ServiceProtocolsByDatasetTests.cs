@@ -101,7 +101,11 @@ public sealed class ServiceProtocolsByDatasetTests(RasterCatalogFixture fixture)
         var rasterLayers = LayersOf(RasterCatalogFixture.RasterService);
         PublishLayers([]);
 
-        await SaveAsync([ServiceProtocols.OgcFeatures, ServiceProtocols.ImageServer]);
+        string[] saved = [ServiceProtocols.OgcFeatures, ServiceProtocols.ImageServer];
+        var (status, _, _) = await SaveAsync(saved, RasterCatalogFixture.RasterServiceName);
+        status.Should().Be(HttpStatusCode.OK);
+        ProtocolsOf(RasterCatalogFixture.RasterService).Should().BeEquivalentTo(saved);
+
         PublishLayers(rasterLayers);
         using var client = fixture.App.CreateClient();
         using var response = await client.DeleteAsync("/ogc/features/collections/0/items/1");
@@ -139,11 +143,11 @@ public sealed class ServiceProtocolsByDatasetTests(RasterCatalogFixture fixture)
     private IReadOnlyList<string> ProtocolsOf(string serviceId)
         => fixture.App.GetCurrentV2GraphSnapshot().Graph.Services.Single(service => service.Metadata.Id == serviceId).Protocols;
 
-    private async Task<(HttpStatusCode Status, string?[] Enabled, string? Message)> SaveAsync(string[] protocols)
+    private async Task<(HttpStatusCode Status, string?[] Enabled, string? Message)> SaveAsync(string[] protocols, string serviceName = "test")
     {
         using var admin = fixture.App.CreateAdminClient();
         using var content = new StringContent(JsonSerializer.Serialize(new { enabledProtocols = protocols }), Encoding.UTF8, "application/json");
-        using var response = await admin.PutAsync("/api/v1/admin/services/test/protocols", content);
+        using var response = await admin.PutAsync($"/api/v1/admin/services/{serviceName}/protocols", content);
         if (!response.IsSuccessStatusCode)
         {
             return (response.StatusCode, [], null);
