@@ -410,8 +410,11 @@ internal sealed partial class GeoServicesRestClient
                     ct),
                 cancellationToken).ConfigureAwait(false);
 
+            var attachmentStream = timeoutSeconds > 0
+                ? new IdleTimeoutReadStream(content.Content, TimeSpan.FromSeconds(timeoutSeconds))
+                : content.Content;
             return new GeoServicesAttachmentDownload(
-                content.Content,
+                attachmentStream,
                 content.Info.ContentType ?? "application/octet-stream",
                 content.Info.Size,
                 sourceHttpClient);

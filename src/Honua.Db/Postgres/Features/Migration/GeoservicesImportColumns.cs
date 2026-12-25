@@ -14,11 +14,14 @@ internal static class GeoservicesImportColumns
 {
     internal const int MaxIdentifierLength = 63;
 
+    // Lowercase PostgreSQL system columns fail CREATE TABLE and cannot be used as attribute names.
+    private static readonly string[] PostgresSystemColumns = ["xmin", "xmax", "cmin", "cmax", "ctid", "tableoid"];
+
     internal static GeoservicesImportColumnMap Map(GeoservicesLayerInfo layerInfo)
     {
         ArgumentNullException.ThrowIfNull(layerInfo);
         var spatial = !string.IsNullOrEmpty(layerInfo.GeometryType);
-        var used = new HashSet<string>(StringComparer.Ordinal) { "objectid" };
+        var used = new HashSet<string>(PostgresSystemColumns, StringComparer.Ordinal) { "objectid" };
         if (spatial)
         {
             used.Add("geom");

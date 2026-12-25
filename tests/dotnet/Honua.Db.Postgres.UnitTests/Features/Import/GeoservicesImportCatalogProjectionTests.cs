@@ -91,6 +91,47 @@ public sealed class GeoservicesImportCatalogProjectionTests
             finding.Subject == "Shape");
     }
 
+    [Fact]
+    public void ReconcileApplyInventory_RenamedSanitizedAndOidColumns_Pass()
+    {
+        var layer = new GeoservicesLayerInfo
+        {
+            Id = 4,
+            Name = "Wells",
+            GeometryType = "esriGeometryPoint",
+            Fields =
+            [
+                new GeoservicesFieldInfo { Name = "FID", Type = "esriFieldTypeOID" },
+                new GeoservicesFieldInfo { Name = "WELL.DEPTH", Type = "esriFieldTypeDouble" },
+                new GeoservicesFieldInfo { Name = "XMIN", Type = "esriFieldTypeString" },
+                new GeoservicesFieldInfo { Name = "Shape", Type = "esriFieldTypeGeometry" }
+            ]
+        };
+        var published = new MetadataV2Object
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "res-layer-9", Name = "Wells" },
+            Type = MetadataV2ObjectType.FeatureDataset,
+            SchemaFields =
+            [
+                new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger },
+                new MetadataV2Field { Name = "well_depth", Type = MetadataV2FieldType.Double },
+                new MetadataV2Field { Name = "xmin_src", Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "geom", Type = MetadataV2FieldType.Geometry }
+            ],
+            Spatial = new MetadataV2ObjectSpatial
+            {
+                PrimaryGeometryField = "geom",
+                GeometryType = MetadataV2GeometryType.Point
+            }
+        };
+
+        var inventory = GeoservicesLayerPublicationService.BuildInventoryResourceFromLayerInfo(layer);
+        var result = MigrationCatalogReconciler.ReconcileResource(inventory, published);
+
+        result.Classification.Should().Be(MigrationCatalogReconciliationClassifications.Pass);
+        result.Findings.Should().BeEmpty();
+    }
+
     private static GeoservicesLayerInfo SourceLayer(string geometryField) => new()
     {
         Id = 3,

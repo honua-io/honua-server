@@ -14,10 +14,14 @@ internal static class MigrationHttpContentReader
     public static async Task<string> ReadStringWithLimitAsync(
         HttpResponseMessage response,
         long maxBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? idleTimeout = null)
     {
         ThrowIfDeclaredLengthExceeds(response, maxBytes);
-        var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var rawStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        var stream = idleTimeout is { } limit && limit > TimeSpan.Zero && limit != Timeout.InfiniteTimeSpan
+            ? new IdleTimeoutReadStream(rawStream, limit)
+            : rawStream;
         await using (stream.ConfigureAwait(false))
         {
             using var buffered = new MemoryStream();

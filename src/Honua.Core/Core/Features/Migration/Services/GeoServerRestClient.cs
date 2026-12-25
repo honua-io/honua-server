@@ -903,7 +903,11 @@ internal sealed partial class GeoServerRestClient
 
         using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
         return await MigrationHttpContentReader
-            .ReadStringWithLimitAsync(response, MigrationHttpContentReader.DefaultMaxResponseBytes, cancellationToken)
+            .ReadStringWithLimitAsync(
+                response,
+                MigrationHttpContentReader.DefaultMaxResponseBytes,
+                cancellationToken,
+                _requestTimeout.Value)
             .ConfigureAwait(false);
     }
 
