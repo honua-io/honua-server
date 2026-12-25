@@ -112,8 +112,10 @@ public sealed class Wfs20DeclaredEditCapabilityTests
             Resource(),
             Changes("name", "after"),
             CancellationToken.None);
-        editable.Attributes["name"].Should().Be("after");
-        editable.Attributes["code"].Should().Be("A", "an untouched read-only field is carried through the merge");
+        editable.Attributes.Should().ContainKey("name").WhoseValue.Should().Be("after");
+        editable.Attributes.Should().NotContainKey("code", "an untouched read-only field is left to the writer");
+        editable.PreserveOmittedMaskedAttributes.Should().BeTrue();
+        editable.PreserveOmittedGeometry.Should().BeTrue();
 
         var readOnly = async () => await handler.BuildTransactionUpdatedFeatureAsync(
             existing,
@@ -138,8 +140,61 @@ public sealed class Wfs20DeclaredEditCapabilityTests
             Changes("name", "after"),
             CancellationToken.None);
 
-        updated.Attributes["name"].Should().Be("after");
-        updated.Attributes["inspected"].Should().Be(1_700_000_000_000L);
+        updated.Attributes.Should().ContainKey("name").WhoseValue.Should().Be("after");
+        updated.Attributes.Should().NotContainKey("inspected", "an untouched stored value is left to the writer");
+        updated.PreserveOmittedMaskedAttributes.Should().BeTrue();
+        updated.PreserveOmittedGeometry.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task BuildTransactionUpdatedFeatureAsync_OneNamedProperty_LeavesRoundedNumbersToTheWriter()
+    {
+        var handler = CreateHandler(CreateProvider(capabilities: null), Substitute.For<IFeatureWriter>());
+        var existing = Feature.Create(
+            1,
+            null,
+            ImmutableDictionary<string, object?>.Empty
+                .Add("name", "before")
+                .Add("pin", 1.2345678901234568E+23)
+                .Add("beyond_i64", 9.223372036854776E+18)
+                .Add("ratio", 0.12345678901234568d));
+
+        var updated = await handler.BuildTransactionUpdatedFeatureAsync(
+            existing,
+            Resource(),
+            Changes("name", "after"),
+            CancellationToken.None);
+
+        updated.Attributes.Should().ContainKey("name").WhoseValue.Should().Be("after");
+        updated.Attributes.Should().NotContainKeys("pin", "beyond_i64", "ratio");
+        updated.PreserveOmittedMaskedAttributes.Should().BeTrue();
+        updated.PreserveOmittedGeometry.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task Wfs20EditParameterAdapter_Update_ForwardsPreservationFlagsAndRemovals()
+    {
+        var adapter = new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance);
+        var feature = Feature.Create(
+            7,
+            null,
+            ImmutableDictionary<string, object?>.Empty.Add("name", "after")) with
+        {
+            PreserveOmittedMaskedAttributes = true,
+            PreserveOmittedGeometry = true,
+            ExplicitAttributeRemovals = ImmutableArray.Create("obsolete")
+        };
+
+        var result = await adapter.ConvertAsync(new Wfs20EditRequest
+        {
+            Operations = ImmutableArray.Create(new Wfs20EditOperation(FeatureEditOperation.Update(feature), EditUpdateMode.Merge))
+        });
+
+        result.IsSuccess.Should().BeTrue();
+        var editFeature = result.EditRequest!.Value.Operations.Single().Feature!.Value;
+        editFeature.PreserveOmittedMaskedAttributes.Should().BeTrue();
+        editFeature.PreserveOmittedGeometry.Should().BeTrue();
+        editFeature.ExplicitAttributeRemovals.Should().ContainSingle().Which.Should().Be("obsolete");
     }
 
     private enum StoredKindCase { Visible, Masked, Missing }
