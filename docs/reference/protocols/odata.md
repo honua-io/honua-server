@@ -38,7 +38,7 @@ On managed PostgreSQL layers, concurrent PATCH requests may return `409 Conflict
 | --- | --- | --- |
 | `$filter` | Partial | Operators and functions limited to the implemented subset below. |
 | `$select` | Implemented | Field projection; `*` returns all fields. |
-| `$orderby` | Partial | Simple field names with `asc`/`desc`; no expressions. At most 100 terms on `Layers` and on `$apply` results. |
+| `$orderby` | Partial | Simple field names with `asc`/`desc`; no expressions. At most 100 terms. |
 | `$top` / `$skip` | Implemented | Normalized by server limits; `$top` is capped to the server page size (`OData:MaxPageSize`, see below). |
 | `$skiptoken` | Implemented | Opaque cursor paging; mutually exclusive with `$skip`. |
 | `$count` | Implemented | `@odata.count` in payload; `/$count` routes return text. |
