@@ -182,6 +182,7 @@ internal static partial class DrawingInfoStyleMerger
         }
         catch (JsonException)
         {
+            return false;
         }
 
         return false;

@@ -383,7 +383,7 @@ public sealed partial class DrawingInfoStyleMergeTests
         Spatial = new MetadataV2ObjectSpatial { GeometryType = MetadataV2GeometryType.Polygon },
     };
 
-    private static Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider BuildGraph()
+    private static TestMetadataV2GraphProvider BuildGraph()
         => new TestMetadataV2GraphBuilder()
             .AddResource(ResourceId, SourceLayer, spatial: new MetadataV2ObjectSpatial { GeometryType = MetadataV2GeometryType.Polygon })
             .AddStorageBinding("binding-parcels", ResourceId, "public.parcels", storageLayerId: StorageLayerId)
