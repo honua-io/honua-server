@@ -398,22 +398,27 @@ Two request limits are fixed. A request over either one returns a 400 error that
 - **Sort terms:** at most 100 in `orderByFields` on an ImageServer query, and in `$orderby` on OData `Layers` and `$apply` results.
 - **Geometry Service `generalize`:** at most 50,000,000 distance checks. If a request is refused, send fewer vertices or raise `maxDeviation`.
 
-### Fixed import limits
+### Import limits
 
-These limits apply to every file import. A file over a file limit is refused with an error that names the limit. A row over a row limit is listed in the import report, and the other rows are imported.
+These limits apply to every file import. A file over a file limit is refused with an error that names the limit. A row over a row limit is listed in the import report, and the other rows are imported. A limit without a setting is fixed.
 
-| Applies to | Limit |
-| --- | --- |
-| CSV header, or attributes of one feature | 10,000 columns |
-| Geometry of one row | 100,000 vertices and 1,000 rings; a GeoJSON, CSV, WKT, KML, GML or GPX geometry is counted while it is read |
-| Invalid geometry of one row that needs repair | 10,000 places where its boundary crosses itself |
-| Import with a key field | 10,000,000 rows |
-| Archive (zipped shapefile, geodatabase or KMZ) | 10,000 entries |
-| Folders in a geodatabase archive | 1,000 folders, 16 levels deep |
-| `.prj` and `.cpg` file of a shapefile | 64 KiB each |
-| Table definitions of a GeoPackage | 16 MiB |
-| Decoded text and binary values of a GeoParquet file | 1 GiB, or 200 times the file size when that is more |
-| Tile package | 100,000 archive entries and 10,000,000 tiles in the imported zoom levels |
+| Applies to | Limit | Setting |
+| --- | --- | --- |
+| CSV header, or attributes of one feature | 10,000 columns | |
+| Vertices in the geometry of one row | 100,000; a GeoJSON, CSV, WKT, KML, GML or GPX geometry is counted while it is read | `Import__Limits__MaxVertices` |
+| Rings in the geometry of one row | 1,000 | `Import__Limits__MaxRings` |
+| Text of one KML or GML coordinate list | 16,777,216 characters | |
+| Invalid geometry of one row that needs repair | 10,000 places where its boundary crosses itself, and 20,000,000 segment comparisons to find them | |
+| Assigning the holes of one polygon to its outer rings | 10,000,000 comparisons | |
+| Key field of an import | 10,000,000 different values | |
+| Archive (zipped shapefile, geodatabase or KMZ) | 10,000 entries | `Import__Limits__MaxArchiveEntries` |
+| Folders in a geodatabase archive | 1,000 folders, 16 levels deep | |
+| `.prj` and `.cpg` file of a shapefile | 64 KiB each | |
+| Table definitions of a GeoPackage | 16 MiB | |
+| Decoded text, binary, list and struct values of a GeoParquet file | 1 GiB, or 200 times the file size when that is more | `Import__Limits__MaxArchiveExtractedBytes`, `Import__Limits__MaxArchiveCompressionRatio` |
+| Tile package | 100,000 archive entries and 10,000,000 tiles in the imported zoom levels | |
+
+A GeoParquet file can be uncompressed or use Snappy, GZIP, Brotli, Zstandard or LZ4_RAW compression. LZO compression is refused, and so is the older LZ4 compression when a column is delta-encoded; the error names the compression.
 
 ## Admission and pooling
 
