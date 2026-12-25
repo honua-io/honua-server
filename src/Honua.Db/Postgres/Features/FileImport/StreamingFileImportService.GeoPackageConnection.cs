@@ -13,7 +13,7 @@ internal sealed partial class StreamingFileImportService
     private const int GeoPackageMaxColumns = 1_000;
     private const int GeoPackageMaxExprDepth = 100;
     private const int GeoPackageMaxVdbeOps = 100_000;
-    private const string DamagedGeoPackageMessage = "The GeoPackage is damaged or incomplete: its SQLite database could not be read.";
+    internal const string DamagedGeoPackageMessage = "The GeoPackage is damaged or incomplete: its SQLite database could not be read.";
 
     // Corrupt pages, a truncated file, an unreadable header and GeoPackage tables missing required columns
     // all surface as these primary SQLite codes.

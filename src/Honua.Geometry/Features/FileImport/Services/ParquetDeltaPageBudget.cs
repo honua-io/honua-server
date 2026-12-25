@@ -131,6 +131,11 @@ internal static class ParquetDeltaPageBudget
 
     private static byte[] DecompressLz4(StoredValues stored)
     {
+        if (stored.UncompressedLength == 0)
+        {
+            return [];
+        }
+
         var content = new byte[Math.Max(stored.UncompressedLength, 0)];
         return LZ4Codec.Decode(stored.Content.Span, content) == content.Length ? content : throw Malformed();
     }

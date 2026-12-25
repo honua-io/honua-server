@@ -73,6 +73,35 @@ public sealed class XmlImportReaderLimitTests
     }
 
     [UnitTest]
+    public async Task ReadStreamingAsync_GmlFeatureWithTwoGeometriesWithinVertexLimit_KeepsTheLast()
+    {
+        const string property = "<{0}><gml:LineString srsName=\"EPSG:3857\"><gml:posList>{1}</gml:posList></gml:LineString></{0}>";
+        using var stream = Utf8("<gml:FeatureCollection xmlns:gml=\"http://www.opengis.net/gml\"><gml:featureMember><road>"
+            + string.Format(CultureInfo.InvariantCulture, property, "centerline", Repeated("1 2", 60_000))
+            + string.Format(CultureInfo.InvariantCulture, property, "edge", Repeated("1 2", 60_001))
+            + "</road></gml:featureMember></gml:FeatureCollection>");
+
+        var feature = (await CollectAsync(GmlFormatReader.ReadStreamingAsync(stream, CancellationToken.None))).Should().ContainSingle().Subject;
+
+        feature.Geometry.Should().NotBeNull();
+        feature.Geometry!.NumPoints.Should().Be(60_001);
+    }
+
+    [UnitTest]
+    public async Task ReadStreamingAsync_KmlPlacemarkWithTwoGeometriesWithinVertexLimit_KeepsTheLast()
+    {
+        const string line = "<LineString><coordinates>{0}</coordinates></LineString>";
+        using var stream = Utf8(Kml(
+            string.Format(CultureInfo.InvariantCulture, line, Repeated("1,2", 60_000))
+            + string.Format(CultureInfo.InvariantCulture, line, Repeated("1,2", 60_001))));
+
+        var feature = (await CollectAsync(KmlFormatReader.ReadStreamingAsync(stream, CancellationToken.None))).Should().ContainSingle().Subject;
+
+        feature.Geometry.Should().NotBeNull();
+        feature.Geometry!.NumPoints.Should().Be(60_001);
+    }
+
+    [UnitTest]
     public async Task ReadStreamingAsync_CoordinateListOverTextLimit_IsUnreadableAndTheRestIsRead()
     {
         const int positions = 5_000_000;

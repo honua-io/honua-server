@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Import.Domain;
 
@@ -22,7 +23,7 @@ internal sealed class GeoParquetDecodedBudget(ImportLimits limits, long fileByte
         _bytes += value switch
         {
             byte[] binary => binary.Length,
-            string text => text.Length,
+            string text => Encoding.UTF8.GetByteCount(text),
             JsonElement nested => JsonMarshal.GetRawUtf8Value(nested).Length,
             _ => 0
         };

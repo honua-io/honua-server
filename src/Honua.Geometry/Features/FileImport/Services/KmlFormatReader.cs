@@ -168,23 +168,26 @@ internal static partial class KmlFormatReader
                         }
                         reuseCurrentNode = true;
                         break;
-                    case "Point":
-                        geometry = await ParsePointAsync(context);
-                        break;
-                    case "LineString":
-                        geometry = await ParseLineStringAsync(context);
-                        break;
-                    case "Polygon":
-                        geometry = await ParsePolygonAsync(context);
-                        break;
-                    case "MultiGeometry":
-                        geometry = await ParseMultiGeometryAsync(context, depth: 0);
+                    case "Point" or "LineString" or "Polygon" or "MultiGeometry":
+                        geometry = await ParseGeometryAsync(context);
                         break;
                 }
             }
         }
 
         return new Feature(geometry, attributes);
+    }
+
+    private static Task<NtsGeometry?> ParseGeometryAsync(KmlParseContext context)
+    {
+        context.Budget.StartGeometry();
+        return context.Reader.LocalName switch
+        {
+            "Point" => ParsePointAsync(context),
+            "LineString" => ParseLineStringAsync(context),
+            "Polygon" => ParsePolygonAsync(context),
+            _ => ParseMultiGeometryAsync(context, depth: 0)
+        };
     }
 
     private static async Task ParseExtendedDataAsync(KmlParseContext context, AttributesTable attributes)

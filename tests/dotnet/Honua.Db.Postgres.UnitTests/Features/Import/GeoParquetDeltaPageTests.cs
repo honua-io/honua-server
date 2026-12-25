@@ -122,6 +122,18 @@ public sealed class GeoParquetDeltaPageTests
         await ensure.Should().NotThrowAsync();
     }
 
+    [UnitTest]
+    public async Task EnsureAsync_Lz4RawPageWithoutValues_CountsNothing()
+    {
+        const byte emptyBlock = 0;
+        var page = DeltaTextPages.Header(new(0, 1) { Version1Encoding = DeltaByteArray });
+        await using var stream = new MemoryStream([.. page, emptyBlock]);
+
+        var ensure = () => ParquetDeltaPageBudget.EnsureAsync(DeltaTextPages.RowGroup(stream, CompressionCodec.LZ4_RAW), CancellationToken.None);
+
+        await ensure.Should().NotThrowAsync();
+    }
+
     [UnitTheory]
     [InlineData(CompressionCodec.LZ4)]
     [InlineData(CompressionCodec.LZO)]

@@ -4,11 +4,9 @@
 using System.Buffers.Binary;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit.Attributes;
-using Honua.TestKit.Infrastructure;
 
 namespace Honua.Db.Postgres.UnitTests.Features.Import;
 
-[Collection(ProcessMeasurement.Name)]
 public sealed class GeoPackageSchemaSizeTests : IDisposable
 {
     private const int PageSize = 4_096;
@@ -41,16 +39,13 @@ public sealed class GeoPackageSchemaSizeTests : IDisposable
     }
 
     [UnitTest]
-    public async Task EnsureWithinLimitAsync_ManyCellsForTheSamePage_QueuesItOnce()
+    public async Task EnsureWithinLimitAsync_ManyCellsForTheSamePage_IsRefusedAsDamaged()
     {
-        const int pages = 2_000;
-        const long allocationAllowance = 2_000_000;
-        WriteInteriorPages(pages);
-        var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
+        WriteInteriorPages(pages: 4);
 
-        await GeoPackageSchemaSize.EnsureWithinLimitAsync(_path, CancellationToken.None);
+        var ensure = () => GeoPackageSchemaSize.EnsureWithinLimitAsync(_path, CancellationToken.None);
 
-        (GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore).Should().BeLessThan(allocationAllowance);
+        await ensure.Should().ThrowAsync<InvalidDataException>().WithMessage("The GeoPackage is damaged*");
     }
 
     public void Dispose() => File.Delete(_path);

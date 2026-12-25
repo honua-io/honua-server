@@ -117,7 +117,7 @@ internal static class GeoPackageSchemaSize
         return value;
     }
 
-    // Gives each page of the file once, however many cells point to it.
+    // The pages still to read. In a valid schema tree every page has one parent.
     private sealed class PendingPages(long pageCount)
     {
         private readonly HashSet<uint> _added = [];
@@ -125,10 +125,17 @@ internal static class GeoPackageSchemaSize
 
         public void Add(uint pageNumber)
         {
-            if (pageNumber != 0 && pageNumber <= pageCount && _added.Add(pageNumber))
+            if (pageNumber == 0 || pageNumber > pageCount)
             {
-                _pages.Push(pageNumber);
+                return;
             }
+
+            if (!_added.Add(pageNumber))
+            {
+                throw new InvalidDataException(StreamingFileImportService.DamagedGeoPackageMessage);
+            }
+
+            _pages.Push(pageNumber);
         }
 
         public uint? Take() => _pages.TryPop(out var pageNumber) ? pageNumber : null;

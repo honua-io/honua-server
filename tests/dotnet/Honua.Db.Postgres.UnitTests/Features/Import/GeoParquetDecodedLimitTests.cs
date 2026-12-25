@@ -51,6 +51,17 @@ public sealed class GeoParquetDecodedLimitTests
         (await CountAsync(stream, ImportLimits.Default)).Should().Be(500);
     }
 
+    [UnitTest]
+    public void Add_TextWithMultibyteCharacters_CountsItsBytes()
+    {
+        var limits = new ImportLimits { MaxArchiveExtractedBytes = 1_000, MaxArchiveCompressionRatio = 1 };
+        var budget = new GeoParquetDecodedBudget(limits, fileBytes: 0);
+
+        var add = () => budget.Add(new string('語', 400));
+
+        add.Should().Throw<InvalidDataException>().WithMessage("*1,000 bytes*");
+    }
+
     private static Task<MemoryStream> RepeatedTextParquetAsync(int rows)
     {
         var note = new DataField<string>("note");

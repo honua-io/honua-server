@@ -398,6 +398,7 @@ internal static partial class GmlFormatReader
     {
         var reader = context.Reader;
         var (localName, depth) = (reader.LocalName, reader.Depth);
+        context.Budget.StartGeometry();
         try
         {
             return (await TryParseGeometryAsync(context, 0, cancellationToken), null);

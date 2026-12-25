@@ -6,8 +6,8 @@ using Honua.Core.Features.Import.Domain;
 
 namespace Honua.Core.Features.FileImport.Services;
 
-// What one feature of an XML format may hold. The vertices of all its parts count together, and so does the
-// text of all its attributes, because each part and each attribute alone can be within its own limit.
+// What one feature of an XML format may hold. The vertices and rings of all parts of one geometry count together,
+// and so does the text of all attributes of the feature.
 internal sealed class XmlFeatureBudget(ImportLimits limits, string formatLabel)
 {
     private const int AttributeOverheadCharacters = 64;
@@ -16,6 +16,12 @@ internal sealed class XmlFeatureBudget(ImportLimits limits, string formatLabel)
     private long _vertices;
     private long _rings;
     private long _characters;
+
+    public void StartGeometry()
+    {
+        _vertices = 0;
+        _rings = 0;
+    }
 
     public void AddVertices(int count)
     {
