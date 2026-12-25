@@ -37,7 +37,8 @@ public sealed partial class AttachmentEndpointTests
         infos.Count(info => info.Name == filename).Should().Be(1);
 
         using var conflict = await PostAttachmentWithKeyAsync("different payload"u8.ToArray(), filename, "text/plain", key);
-        conflict.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        conflict.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await ReadErrorCodeAsync(conflict)).Should().Be(409);
         (await ListAttachmentInfosAsync()).Count(info => info.Name == filename).Should().Be(1);
     }
 
@@ -48,7 +49,14 @@ public sealed partial class AttachmentEndpointTests
     {
         using var response = await PostAttachmentWithKeyAsync("hello"u8.ToArray(), "blank.txt", "text/plain", "   ");
 
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await ReadErrorCodeAsync(response)).Should().Be(400);
+    }
+
+    private static async Task<int> ReadErrorCodeAsync(HttpResponseMessage response)
+    {
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("error").GetProperty("code").GetInt32();
     }
 
     private Task<HttpResponseMessage> PostAttachmentWithKeyAsync(byte[] payload, string filename, string contentType, string key)
