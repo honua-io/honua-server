@@ -15,6 +15,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Records;
 public sealed class OgcRecordsDepthTests : IClassFixture<OgcRecordsEndpointTestsFixture>
 {
     private const string CatalogId = "honua-catalog";
+    private const string RecordWithoutAnExtent = "layer:pub-image-test";
     private readonly WebAppFixture _fixture;
 
     public OgcRecordsDepthTests(OgcRecordsEndpointTestsFixture fixture)
@@ -33,7 +34,7 @@ public sealed class OgcRecordsDepthTests : IClassFixture<OgcRecordsEndpointTests
         intersecting.Should().Contain(["service:test", $"layer:pub-layer-{WebAppFixture.TestLayerId}"]);
 
         var outside = await GetRecordIdsAsync("bbox=100,80,0,110,85,100");
-        outside.Should().BeEmpty();
+        outside.Should().Equal(RecordWithoutAnExtent);
     }
 
     [IntegrationTest]

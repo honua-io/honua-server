@@ -122,7 +122,6 @@ under an OGC one.
 
 OGC API Features defines no aggregate operation. Honua adds one as an extension.
 
-
 `POST /ogc/features/collections/{collectionId}/aggregate` answers several dashboard figures in one
 request. The query string takes the same `filter`, `filter-lang`, `filter-crs`, `bbox`, `bbox-crs`,
 `datetime` and queryable parameters as `/items`; other parameters return `400`. The JSON body names

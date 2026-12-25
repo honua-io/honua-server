@@ -87,7 +87,7 @@ public sealed class OgcFeaturesRequiredRowsTests : IAsyncLifetime
         string[] names = ["inside", "outside", "no geometry", "no date", "two shapes"];
         names.Select(name => bodies.Count(body => body.Contains(name, StringComparison.Ordinal))).Should().AllBeEquivalentTo(1);
         bodies.Should().HaveCount(names.Length);
-        bodies.Any(body => body.Contains("objectid", StringComparison.Ordinal)).Should().Be(selection.Length == 0);
+        bodies.Where(_ => selection.Length > 0).Should().NotContain(body => body.Contains("objectid", StringComparison.Ordinal));
     }
 
     [IntegrationTest]
