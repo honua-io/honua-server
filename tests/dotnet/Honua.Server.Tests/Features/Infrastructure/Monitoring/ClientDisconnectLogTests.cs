@@ -6,6 +6,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Tests.Infrastructure;
+using Honua.ServiceDefaults;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -93,6 +94,7 @@ public sealed class ClientDisconnectLogTests(ClientDisconnectHost host) : IClass
         string path, string query, Func<Task<HttpResponseMessage>, Task> waitUntilTheServerIsBusy)
     {
         host.Logs.Events.Clear();
+        var errorsBefore = CountServerErrors();
         using var client = new CancellationTokenSource();
 
         var request = host.App.Client.GetAsync($"{path}?{query}", client.Token);
@@ -103,7 +105,13 @@ public sealed class ClientDisconnectLogTests(ClientDisconnectHost host) : IClass
         await WaitForTheRequestLineAsync(path);
         Assert.DoesNotContain(host.Logs.Events, entry =>
             entry.Level >= LogLevel.Error && entry.Exception is OperationCanceledException);
+        Assert.DoesNotContain(host.Logs.Events, entry => IsRequestLine(entry, path) && entry.Properties.ContainsKey("ErrorCode"));
+        Assert.Equal(errorsBefore, CountServerErrors());
     }
+
+    private static long CountServerErrors()
+        => HonuaTelemetry.GetServingLatencySnapshot().Protocols
+            .SingleOrDefault(item => item.Protocol == HonuaTelemetry.Protocols.FeatureServer)?.ErrorCount ?? 0;
 
     private static async Task WaitForABlockedReadAsync(NpgsqlConnection connection, Task<HttpResponseMessage> request)
     {
@@ -117,8 +125,10 @@ public sealed class ClientDisconnectLogTests(ClientDisconnectHost host) : IClass
     }
 
     private Task WaitForTheRequestLineAsync(string path)
-        => WaitUntilAsync(() => Task.FromResult(host.Logs.Events.Any(entry =>
-            entry.Properties.ContainsKey("HonuaProtocol") && entry.Properties["RequestPath"]?.ToString()?.Trim('"') == path)));
+        => WaitUntilAsync(() => Task.FromResult(host.Logs.Events.Any(entry => IsRequestLine(entry, path))));
+
+    private static bool IsRequestLine(CapturedLogEvent entry, string path)
+        => entry.Properties.ContainsKey("HonuaProtocol") && entry.Properties["RequestPath"]?.ToString()?.Trim('"') == path;
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {
