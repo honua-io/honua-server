@@ -13,7 +13,7 @@ public sealed class ODataBatchRequest
     public required ImmutableArray<ODataBatchRequestItem> Requests { get; init; }
 }
 
-public sealed class ODataBatchRequestItem
+public sealed record ODataBatchRequestItem
 {
     [JsonPropertyName("id")]
     public required string Id { get; init; }
