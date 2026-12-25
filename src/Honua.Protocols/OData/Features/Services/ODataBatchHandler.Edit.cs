@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 
@@ -71,7 +72,7 @@ internal sealed partial class ODataBatchHandler
     {
         var edit = CreateEditRequestFromFeature(
             request.Method.Equals("PATCH", StringComparison.OrdinalIgnoreCase) ? ODataOperation.Patch : ODataOperation.Update,
-            feature, objectId, request.Headers?.GetValueOrDefault("If-Match"), request.Headers?.GetValueOrDefault("If-None-Match"));
+            feature, objectId, GetHeaderValue(request.Headers, "If-Match"), GetHeaderValue(request.Headers, "If-None-Match"));
         return edit with
         {
             Payload = edit.Payload with
@@ -79,6 +80,15 @@ internal sealed partial class ODataBatchHandler
                 GeometrySpecified = TryGetGeometrySpecified(request.Body)
             }
         };
+    }
+
+    private static async Task<string?> DescribeMissingReplaceFieldsAsync(
+        HttpContext context, MetadataV2Object resource, Dictionary<string, object?> body)
+    {
+        var callerSchema = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, context.RequestAborted).ConfigureAwait(false);
+        return callerSchema is not null && ODataFeaturePayloadParser.TryParse(body, out var payload, out _)
+            ? EditProcessor.DescribeReplaceAttributeRejection(callerSchema, payload.Attributes)
+            : null;
     }
 
     private static bool TryGetGeometrySpecified(Dictionary<string, object?>? body)
@@ -159,8 +169,8 @@ internal sealed partial class ODataBatchHandler
         {
             var attributesResult = existing.HasValue || objectId.HasValue
                 ? _mutationValidator.ValidateUpdate(layer.Resource,
-                    new AttributeUpdate(submittedAttributes, existing?.Attributes ?? ImmutableDictionary<string, object?>.Empty), ValidationExtensions.AttributeValidationMode.Strict)
-                : _mutationValidator.ValidateAttributes(layer.Resource, submittedAttributes, ValidationExtensions.AttributeValidationMode.Strict);
+                    new AttributeUpdate(submittedAttributes, existing?.Attributes ?? ImmutableDictionary<string, object?>.Empty), ValidationExtensions.AttributeValidationMode.Json)
+                : _mutationValidator.ValidateAttributes(layer.Resource, submittedAttributes, ValidationExtensions.AttributeValidationMode.Json);
             if (!attributesResult.IsValid)
             {
                 throw new ArgumentException(attributesResult.ErrorMessage ?? "Invalid attributes.");
@@ -193,49 +203,51 @@ internal sealed partial class ODataBatchHandler
         return axisOrder;
     }
 
-    private Task<(bool IsValid, string? ErrorMessage)> ValidatePreconditionsAsync(
-        ODataBatchLayerContext layer,
-        Feature feature,
-        Dictionary<string, string>? headers,
-        CancellationToken cancellationToken)
+    private string? DescribeFailedPrecondition(ODataBatchRequestItem request, ODataBatchLayerContext layer, Feature feature)
+        => ConditionsOf(request) is { IsEmpty: false } conditions
+            ? conditions.DescribeFailure(_etagService, FeatureVersionToken.Compute(feature, layer.Resource))
+            : null;
+
+    private static ODataEditConditions ConditionsOf(ODataBatchRequestItem request)
     {
-        _ = cancellationToken;
-        var ifMatch = GetHeaderValue(headers, "If-Match");
-        var ifNoneMatch = GetHeaderValue(headers, "If-None-Match");
+        var beforeV401 = ODataProtocolHeaders.IsPayloadBeforeV401(
+            GetHeaderValue(request.Headers, ODataProtocolHeaders.ODataVersionHeader),
+            GetHeaderValue(request.Headers, ODataProtocolHeaders.ODataMaxVersionHeader));
+        return new ODataEditConditions(
+            GetHeaderValue(request.Headers, "If-Match"),
+            GetHeaderValue(request.Headers, "If-None-Match"),
+            beforeV401 ? null : ODataFeaturePayloadParser.ReadETag(request.Body));
+    }
 
-        if (string.IsNullOrWhiteSpace(ifMatch) && string.IsNullOrWhiteSpace(ifNoneMatch))
+    private static Dictionary<string, string>? WithInheritedVersions(
+        Dictionary<string, string>? partHeaders, IHeaderDictionary batchHeaders)
+    {
+        string[] versionHeaders = [ODataProtocolHeaders.ODataVersionHeader, ODataProtocolHeaders.ODataMaxVersionHeader];
+        var inherited = versionHeaders
+            .Where(name => batchHeaders.ContainsKey(name) && GetHeaderValue(partHeaders, name) is null)
+            .ToDictionary(static name => name, name => batchHeaders[name].ToString(), StringComparer.OrdinalIgnoreCase);
+        if (inherited.Count == 0)
         {
-            return Task.FromResult<(bool, string?)>((true, null));
+            return partHeaders;
         }
 
-        var etag = FeatureVersionToken.Compute(feature, layer.Resource);
-
-        if (!string.IsNullOrWhiteSpace(ifMatch) &&
-            !_etagService.MatchesPrecondition(ifMatch, etag))
+        foreach (var (name, value) in partHeaders ?? [])
         {
-            return Task.FromResult<(bool, string?)>((false, "ETag does not match the current resource."));
+            inherited[name] = value;
         }
 
-        if (!string.IsNullOrWhiteSpace(ifNoneMatch) &&
-            !_etagService.IsModified(ifNoneMatch, etag))
-        {
-            return Task.FromResult<(bool, string?)>((false, "Resource has not changed."));
-        }
-
-        return Task.FromResult<(bool, string?)>((true, null));
+        return inherited;
     }
 
     private static void RegisterPrecondition(
         Dictionary<int, List<FeatureEditPrecondition>> preconditionsByLayer,
         int layerId,
         long objectId,
-        Dictionary<string, string>? headers,
+        ODataEditConditions conditions,
         Feature existing,
         bool requireSnapshot = false)
     {
-        var ifMatch = GetHeaderValue(headers, "If-Match");
-        var ifNoneMatch = GetHeaderValue(headers, "If-None-Match");
-        if (!requireSnapshot && string.IsNullOrWhiteSpace(ifMatch) && string.IsNullOrWhiteSpace(ifNoneMatch))
+        if (!requireSnapshot && conditions.IsEmpty)
         {
             return;
         }

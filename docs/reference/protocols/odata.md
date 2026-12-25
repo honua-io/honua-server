@@ -26,6 +26,8 @@ Honua exposes layers and features as an OData v4 service at `/odata`, so BI tool
 
 A batch part may name its resource relative to the service root, by absolute path, or by an absolute address on this service.
 
+An ETag in the body of an OData 4.01 request (`@odata.etag`) is a condition like `If-Match`. A PUT that leaves out a required field is refused with 400. Other annotations in a request body are ignored.
+
 Connection-bound publications use their configured provider for reads, including $search, $apply, and entity-by-key lookups. OData writes to connection-bound or secondary providers return HTTP 501 ProviderWriteNotSupported, including batch changesets, until binding-aware writes are supported. Managed layers retain CRUD support.
 
 `{layerId}` is the `Id` that `/odata/Layers` lists for the layer: its storage layer id, which is unique across services. A GeoServices layer index is also accepted when exactly one layer you can read has it; when several services share that index the request returns `409 Conflict` with `AmbiguousIdentifier`, so use the listed `Id`.
