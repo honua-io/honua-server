@@ -51,10 +51,12 @@ public sealed class OgcFeaturesItemsArrowFormatTests(OgcFeaturesItemsTestsFixtur
         using var document = JsonDocument.Parse(body);
         var links = document.RootElement.GetProperty("links").EnumerateArray().ToArray();
 
-        links.Should().NotContain(link =>
-            link.GetProperty("href").GetString()!.Contains("f=arrow", StringComparison.OrdinalIgnoreCase) ||
-            (link.TryGetProperty("type", out var type) &&
-             type.GetString()!.Contains("arrow", StringComparison.OrdinalIgnoreCase)));
+        links.Any(static link =>
+                link.GetProperty("href").GetString()!.Contains("f=arrow", StringComparison.OrdinalIgnoreCase) ||
+                (link.TryGetProperty("type", out var type) &&
+                 type.GetString()!.Contains("arrow", StringComparison.OrdinalIgnoreCase)))
+            .Should()
+            .BeFalse("collection links should not advertise Arrow");
         links.Select(static link => link.TryGetProperty("type", out var type) ? type.GetString() : null)
             .Should()
             .Contain([MediaTypes.GeoJson, MediaTypes.Json, MediaTypes.Gml, MediaTypes.Csv, MediaTypes.Html]);
