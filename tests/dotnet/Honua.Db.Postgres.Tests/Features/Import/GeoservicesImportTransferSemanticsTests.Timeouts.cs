@@ -30,6 +30,31 @@ public sealed partial class GeoservicesImportTransferSemanticsTests
         }
     }
 
+    [IntegrationTest]
+    public async Task ImportLayerAsync_ReplacementBuildsItsIndex_KeepsThePriorTargetReadable()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync("ReadableWhileIndexing");
+        try
+        {
+            await SeedPriorTargetAsync(schemaName);
+            await using var slowIndex = await SlowIndexBuilds.InSchemaAsync(fixture, schemaName);
+
+            var import = Task.Run(() => CreateService(new TransferFeatureServerHandler(["CCC", "DDD"]), targetSchema: schemaName)
+                .ImportLayerAsync(BuildRequest(schemaName)));
+            await slowIndex.WaitUntilBuildingAsync();
+            var codesReadWhileIndexing = ReadCodes(schemaName, lockTimeout: "500ms");
+            var result = await import;
+
+            codesReadWhileIndexing.Should().Equal("AAA", "BBB");
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            (await ReadCodesAsync(schemaName)).Should().Equal("CCC", "DDD");
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private sealed class SlowPages(HttpMessageHandler source) : DelegatingHandler(source)
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

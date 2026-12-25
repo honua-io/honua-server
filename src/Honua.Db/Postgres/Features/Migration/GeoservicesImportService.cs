@@ -88,14 +88,15 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
     {
         await using var cmd = connection.CreateCommand();
         cmd.CommandTimeout = ImportStatementBudget.CommandTimeoutSeconds;
-        // Derived like PostgreSQL's own implicit names. A plain "<table>_geom_idx" is truncated to 63
-        // bytes, which for a 63-byte table name is the table's own name, so IF NOT EXISTS silently
-        // skipped the index.
-        cmd.CommandText = $"CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(PostgresDerivedRelationNames.Build(tableName, "geom", "idx"))} ON {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} USING GIST (geom)";
+        cmd.CommandText = $"CREATE INDEX IF NOT EXISTS {SqlIdentifier.QuoteIdentifier(SpatialIndexName(tableName))} ON {SqlIdentifier.QuoteIdentifier(schemaName)}.{SqlIdentifier.QuoteIdentifier(tableName)} USING GIST (geom)";
         await cmd.ExecuteNonQueryAsync(cancellationToken);
 
         Log.SpatialIndexCreated(_logger, tableName);
     }
+
+    // Derived like PostgreSQL's own implicit names. A plain "<table>_geom_idx" is truncated to 63
+    // bytes, which for a 63-byte table name is the table's own name, so IF NOT EXISTS would skip the index.
+    private static string SpatialIndexName(string tableName) => PostgresDerivedRelationNames.Build(tableName, "geom", "idx");
 
     private static async Task<bool> RelationExistsAsync(
         NpgsqlConnection connection,
@@ -169,20 +170,35 @@ internal sealed partial class GeoservicesImportService : IGeoservicesImportServi
                 + $"ALTER TABLE {schema}.{SqlIdentifier.QuoteIdentifier(stagingTable)} RENAME TO {target};",
             cancellationToken);
 
-        // The rename keeps the staging-derived primary-key and sequence names. Give them the names a
-        // first import of the target creates, unless another relation already holds that name.
+        await RenameDerivedRelationsAsync((connection, schemaName), (stagingTable, tableName), cancellationToken);
+    }
+
+    // The table rename keeps the staging-derived index, primary-key and sequence names. Give them the names a
+    // first import of the target creates, unless another relation already holds that name.
+    private static async Task RenameDerivedRelationsAsync(
+        (NpgsqlConnection Connection, string Schema) scope, (string Staging, string Target) tables, CancellationToken cancellationToken)
+    {
+        var schema = SqlIdentifier.QuoteIdentifier(scope.Schema);
+        var target = SqlIdentifier.QuoteIdentifier(tables.Target);
         await RenameDerivedRelationAsync(
-            connection,
-            schemaName,
-            PostgresDerivedRelationNames.Build(stagingTable, null, "pkey"),
-            PostgresDerivedRelationNames.Build(tableName, null, "pkey"),
+            scope.Connection,
+            scope.Schema,
+            PostgresDerivedRelationNames.Build(tables.Staging, null, "pkey"),
+            PostgresDerivedRelationNames.Build(tables.Target, null, "pkey"),
             (current, renamed) => $"ALTER TABLE {schema}.{target} RENAME CONSTRAINT {current} TO {renamed}",
             cancellationToken);
         await RenameDerivedRelationAsync(
-            connection,
-            schemaName,
-            PostgresDerivedRelationNames.Build(stagingTable, FieldNames.ObjectId, "seq"),
-            PostgresDerivedRelationNames.Build(tableName, FieldNames.ObjectId, "seq"),
+            scope.Connection,
+            scope.Schema,
+            SpatialIndexName(tables.Staging),
+            SpatialIndexName(tables.Target),
+            (current, renamed) => $"ALTER INDEX {schema}.{current} RENAME TO {renamed}",
+            cancellationToken);
+        await RenameDerivedRelationAsync(
+            scope.Connection,
+            scope.Schema,
+            PostgresDerivedRelationNames.Build(tables.Staging, FieldNames.ObjectId, "seq"),
+            PostgresDerivedRelationNames.Build(tables.Target, FieldNames.ObjectId, "seq"),
             (current, renamed) => $"ALTER SEQUENCE {schema}.{current} RENAME TO {renamed}",
             cancellationToken);
     }

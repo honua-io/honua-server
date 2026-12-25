@@ -45,7 +45,7 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
 
                     try
                     {
-                        codesReadMidTransfer = ReadCodesWithLockTimeout(schemaName);
+                        codesReadMidTransfer = ReadCodes(schemaName, lockTimeout: "2s");
                     }
                     catch (PostgresException ex)
                     {
@@ -554,10 +554,10 @@ public sealed partial class GeoservicesImportTransferSemanticsTests(PostgresFixt
     }
 
     // Synchronous on purpose: it runs inside the mock source's request handler, mid-transfer.
-    private string[] ReadCodesWithLockTimeout(string schemaName)
+    private string[] ReadCodes(string schemaName, string lockTimeout)
     {
         using var connection = fixture.DataSource.OpenConnection();
-        using (var setTimeout = new NpgsqlCommand("SET lock_timeout = '2s'", connection))
+        using (var setTimeout = new NpgsqlCommand($"SET lock_timeout = '{lockTimeout}'", connection))
         {
             setTimeout.ExecuteNonQuery();
         }

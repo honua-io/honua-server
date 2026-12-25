@@ -380,21 +380,23 @@ internal sealed partial class GeoservicesImportService
                     $"{generatedObjectIds} feature(s) had no readable source OBJECTID and received new object IDs; ids held by other systems do not reach them."));
             }
 
+            // Phase 4: Create spatial index
+            ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Publishing, request,
+                "Creating spatial index", featuresProcessed, totalFeatures, layerInfo.Name);
+
+            await IndexAndAnalyzeAsync((connection, targetSchema, loadTable), layerInfo, cancellationToken);
+
             if (replacingExistingTarget)
             {
                 await ReplaceTargetAsync(transaction, (loadTable, intendedPublication), cancellationToken);
                 await _layerPublicationService.RequireReplacedRowsCanBePublishedAsync(transaction, intendedLayer, cancellationToken);
             }
 
-            // Phase 4: Create spatial index
-            ReportProgress(progress, jobId, startedAt, GeoservicesImportStatus.Publishing, request,
-                "Creating spatial index", featuresProcessed, totalFeatures, layerInfo.Name);
-
             await PrepareImportCommitAsync(receiptContext with
             {
                 Features = featuresProcessed,
                 Failures = failedFeatures
-            }, layerInfo, cancellationToken);
+            }, cancellationToken);
 
             stage = ImportFailureStage.Committing;
             await transaction.CommitSafelyAsync(cancellationToken);

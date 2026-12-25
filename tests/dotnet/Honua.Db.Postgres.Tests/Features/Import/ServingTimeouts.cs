@@ -45,12 +45,13 @@ internal sealed class SlowIndexBuilds : IAsyncDisposable
 {
     private readonly PostgresFixture _fixture;
     private readonly string _name = $"slow_index_{Guid.NewGuid():N}";
+    private readonly string _schema;
 
-    private SlowIndexBuilds(PostgresFixture fixture) => _fixture = fixture;
+    private SlowIndexBuilds(PostgresFixture fixture, string schema) => (_fixture, _schema) = (fixture, schema);
 
     public static async Task<SlowIndexBuilds> InSchemaAsync(PostgresFixture fixture, string schema)
     {
-        var slow = new SlowIndexBuilds(fixture);
+        var slow = new SlowIndexBuilds(fixture, schema);
         await slow.ExecuteAsync($"""
             CREATE FUNCTION public.{slow._name}() RETURNS event_trigger LANGUAGE plpgsql AS $$
             BEGIN
@@ -63,6 +64,19 @@ internal sealed class SlowIndexBuilds : IAsyncDisposable
                 EXECUTE FUNCTION public.{slow._name}();
             """);
         return slow;
+    }
+
+    public async Task WaitUntilBuildingAsync()
+    {
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND position(@schema IN query) > 0)", connection);
+        command.Parameters.AddWithValue("schema", _schema);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (await command.ExecuteScalarAsync(timeout.Token) is not true)
+        {
+            await Task.Delay(20, timeout.Token);
+        }
     }
 
     public async ValueTask DisposeAsync()
