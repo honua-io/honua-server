@@ -107,8 +107,8 @@ public sealed partial class LayerPublishingIntegrationTests
                 factory.CreateLineString(
                 [
                     new CoordinateM(-157.85, 21.30, 10d),
-                    new CoordinateM(-157.84, 21.31, double.NaN),
-                    new CoordinateM(-157.83, 21.32, 20d)
+                    new CoordinateM(-152.00, 26.00, double.NaN),
+                    new CoordinateM(-147.85, 31.30, 20d)
                 ])
             ]),
             "MultiPolygonM" => factory.CreateMultiPolygon(
@@ -116,9 +116,9 @@ public sealed partial class LayerPublishingIntegrationTests
                 factory.CreatePolygon(
                 [
                     new CoordinateM(-157.85, 21.30, 5d),
-                    new CoordinateM(-157.84, 21.30, double.NaN),
-                    new CoordinateM(-157.84, 21.31, 7d),
-                    new CoordinateM(-157.85, 21.31, double.NaN),
+                    new CoordinateM(-147.85, 21.30, double.NaN),
+                    new CoordinateM(-147.85, 31.30, 7d),
+                    new CoordinateM(-157.85, 31.30, double.NaN),
                     new CoordinateM(-157.85, 21.30, 5d)
                 ])
             ]),
