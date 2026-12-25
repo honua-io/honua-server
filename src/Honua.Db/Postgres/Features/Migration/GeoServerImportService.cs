@@ -208,6 +208,10 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
 
             // Filter resources based on request
             var filteredResources = FilterRequestedResources(serviceInfo, request);
+            filteredResources = filteredResources with
+            {
+                SourceReview = await ReviewLayerSourcesAsync(serviceInfo, filteredResources.Layers, cancellationToken).ConfigureAwait(false)
+            };
             metricsRecorder.RecordResourceCount(
                 filteredResources.WorkspaceCount +
                 filteredResources.DataStoreCount +
@@ -264,6 +268,7 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             // sanitized failure result/progress update rather than letting a raw exception (which may
             // carry GeoServer URLs/credentials context) propagate to the caller.
             Log.ImportFailed(_logger, ex.Message, ex);
+            await TryRecordMigrationRunFailedAsync(jobId).ConfigureAwait(false);
 
             var errorProgress = currentProgress with
             {
@@ -528,7 +533,9 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
                 ResourceType = "Layer",
                 Name = layer.Name,
                 WorkspaceName = layer.WorkspaceName,
-                Notes = "Would be created"
+                Notes = string.Join(' ', resources.SourceReview[GetLayerId(layer)].Select(static item => item.Reason)) is { Length: > 0 } reasons
+                    ? $"Would need manual review. {reasons}"
+                    : "Would be created"
             });
         }
 
@@ -553,9 +560,10 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             warnings.Add("ISldStyleConverter is not registered; SLD styles will be skipped or warned at import time.");
         }
 
-        if (serviceInfo.CompatibilityAssessment?.IncompatibleResources > 0)
+        var incompatibleCount = CountIncompatibleResources(CreateFilteredServiceInfoForPlan(serviceInfo, resources));
+        if (incompatibleCount > 0)
         {
-            warnings.Add($"{serviceInfo.CompatibilityAssessment.IncompatibleResources} resources are incompatible and would need manual intervention");
+            warnings.Add($"{incompatibleCount} resources are incompatible and would need manual intervention");
         }
 
         return GeoServerImportResult.CreateSuccess(
@@ -572,7 +580,12 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             wasDryRun: true);
     }
 
-
+    private static int CountIncompatibleResources(GeoServerServiceInfo serviceInfo)
+        => serviceInfo.DataStores.Select(static store => store.Compatibility)
+            .Concat(serviceInfo.CoverageStores.Select(static store => store.Compatibility))
+            .Concat(serviceInfo.Layers.Select(static layer => layer.Compatibility))
+            .Concat(serviceInfo.Styles.Select(static style => style.Compatibility))
+            .Count(static compatibility => compatibility?.CompatibilityLevel == GeoServerCompatibilityLevel.Incompatible);
 
     // Helper classes for internal state tracking
     private sealed record FilteredResources
@@ -591,6 +604,9 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             new(StringComparer.OrdinalIgnoreCase);
 
         public GeoServerSecurityRule[] SecurityRules { get; init; } = [];
+
+        public ILookup<string, MigrationManifestReviewItem> SourceReview { get; init; } =
+            Array.Empty<MigrationManifestReviewItem>().ToLookup(static item => item.SourceId);
     }
 
     internal sealed record ImportStepResult
@@ -620,6 +636,9 @@ internal sealed partial class GeoServerImportService : IGeoServerImportService
             int dataStoreCount,
             int layerCount,
             int styleCount);
+
+        [LoggerMessage(79947, LogLevel.Warning, "The failure of GeoServer import {JobId} could not be recorded on its migration run")]
+        public static partial void MigrationRunFailureNotRecorded(ILogger logger, string jobId, Exception exception);
 
         [LoggerMessage(7993, LogLevel.Warning, "GeoServer import was cancelled")]
         public static partial void ImportCancelled(ILogger logger);

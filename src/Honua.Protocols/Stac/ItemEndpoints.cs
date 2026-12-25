@@ -139,8 +139,7 @@ internal static class ItemEndpoints
             var maxSearchLimit = StacConstants.ResolveMaxSearchLimit(context);
             var effectiveLimit = Math.Clamp(limit ?? StacConstants.DefaultSearchLimit, 1, maxSearchLimit);
             var effectiveOffset = offset ?? 0;
-            var maxOffset = context.RequestServices.GetService<IOptions<Honua.Core.Configuration.LimitsOptions>>()?.Value.Query.MaxOffset
-                ?? 1_000_000;
+            var maxOffset = StacConstants.ResolveMaxOffset(context);
             if (effectiveOffset > maxOffset)
             {
                 StacTelemetry.SetFailed(activity, "offset_limit_exceeded");
@@ -239,7 +238,7 @@ internal static class ItemEndpoints
                 title: "STAC Catalog"));
 
             var nextOffset = effectiveOffset + items.Length;
-            if (result.HasMoreResults)
+            if (result.HasMoreResults && nextOffset <= maxOffset)
             {
                 linksBuilder.Add(Link.Create(
                     href: $"{itemsPath}?{BuildItemsFilterQuery(effectiveLimit, nextOffset, bbox, datetime)}",

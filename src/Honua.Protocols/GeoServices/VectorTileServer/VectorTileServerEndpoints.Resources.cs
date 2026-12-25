@@ -249,8 +249,23 @@ internal static partial class VectorTileServerEndpoints
             service,
             AuthorizationOperation.Query,
             cancellationToken).ConfigureAwait(false);
+        var served = await WithoutRefusedLayersAsync(context, visible, cancellationToken).ConfigureAwait(false);
 
-        return new PrimaryVectorTilePublication(SelectPrimaryPublication(visible), accessError, NameTileLayers(visible));
+        return new PrimaryVectorTilePublication(SelectPrimaryPublication(served), accessError, NameTileLayers(served));
+    }
+
+    // A layer refused to the caller is left out of the service's tiles and style. When every layer is refused they are
+    // all kept, so the read itself answers 403.
+    private static async Task<IReadOnlyList<VectorTilePublicationDescriptor>> WithoutRefusedLayersAsync(
+        HttpContext context,
+        IReadOnlyList<VectorTilePublicationDescriptor> visible,
+        CancellationToken cancellationToken)
+    {
+        var readable = await CallerVisibleSchema.ReadableResourceIdsAsync(
+            context, visible.Select(static descriptor => descriptor.Resource), cancellationToken).ConfigureAwait(false);
+        return readable.Count == 0
+            ? visible
+            : [.. visible.Where(descriptor => readable.Contains(descriptor.Resource.Metadata.Id))];
     }
 
     // A resource published more than once in the service is one tile layer, from its preferred publication. A single
@@ -328,36 +343,27 @@ internal static partial class VectorTileServerEndpoints
         return candidateIndex < currentIndex;
     }
 
-    // The stored style without layers or properties that read a field withheld from this caller.
+    // The stored style without layers or properties that read a field withheld from this caller. The withheld fields come
+    // first: resolving them answers 403 for a refused layer, whether or not it has a stored style.
     private static async Task<string?> ResolveVisibleStoredStyleAsync(
         HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
     {
-        var stored = await ResolveStoredMapLibreStyleAsync(context, resource.Metadata.Name, cancellationToken).ConfigureAwait(false);
-        return stored is null
-            ? null
-            : StyleDocumentWithheldFields.WithoutWithheldMapLibre(
-                stored,
-                await StyleDocumentWithheldFields.ResolveAsync(context, resource, cancellationToken).ConfigureAwait(false));
+        var withheld = await StyleDocumentWithheldFields.ResolveAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        var stored = await ResolveStoredMapLibreStyleAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        return stored is null ? null : StyleDocumentWithheldFields.WithoutWithheldMapLibre(stored, withheld);
     }
 
     private static async Task<string?> ResolveStoredMapLibreStyleAsync(
-        HttpContext context,
-        string styleId,
-        CancellationToken cancellationToken)
+        HttpContext context, MetadataV2Object resource, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(styleId))
-        {
-            return null;
-        }
-
-        var projection = context.RequestServices.GetService<IOgcStyleProjection>();
-        if (projection is null)
+        if (context.RequestServices.GetService<IOgcStyleProjection>() is not { } projection)
         {
             return null;
         }
 
         var stylesheet = await projection
-            .GetStylesheetAsync(styleId, OgcStyleEncoding.GlStyle, cancellationToken)
+            .GetAssociatedStylesheetAsync(
+                resource.Metadata.Id, LayerStyleIds.Of(resource), OgcStyleEncoding.GlStyle, cancellationToken)
             .ConfigureAwait(false);
 
         return stylesheet?.Content;
@@ -404,7 +410,7 @@ internal static partial class VectorTileServerEndpoints
         }
     }
 
-    // A font stack with no served font, or a range that is not bundled, is not-found rather than an empty glyph stack.
+    // A renderer drops the whole tile when a glyph request fails, so every font stack is drawn with the bundled face.
     private static async Task<IResult> HandleGetGlyphRange(HttpContext context, string fontstack, string range)
     {
         var serviceError = await ValidateVectorTileServiceAsync(context);

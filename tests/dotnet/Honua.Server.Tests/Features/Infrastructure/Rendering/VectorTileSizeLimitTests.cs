@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
@@ -144,37 +145,94 @@ public sealed class VectorTileSizeLimitTests
     }
 
     [Fact]
-    public async Task ExecuteComposedAsync_BudgetSpent_StopsWithoutRenderingRemainingLayers()
+    public async Task ExecuteComposedAsync_LayersTogetherOverBudget_RendersTheLargestAgainWithinAShare()
+    {
+        var limits = new ConcurrentBag<(int Layer, long Limit)>();
+        int[] fullSizes = [100, 700, 900];
+
+        var (status, body) = await ComposeAsync(layerCount: 3, maxTileSize: 1000, (layerId, limit, _) =>
+        {
+            limits.Add((layerId, limit));
+            return Task.FromResult<byte[]?>(TileOfSize(Math.Min(fullSizes[layerId - 1], limit)));
+        });
+
+        status.Should().Be(200);
+        body.Should().Contain("layer1").And.Contain("layer2").And.Contain("layer3");
+        limits.Should().BeEquivalentTo([(1, 1000L), (2, 1000L), (3, 1000L), (2, 450L), (3, 450L)]);
+    }
+
+    [Fact]
+    public async Task ExecuteComposedAsync_LayersTogetherWithinBudget_RendersEachOnce()
+    {
+        var renders = 0;
+
+        var (status, _) = await ComposeAsync(layerCount: 3, maxTileSize: 1000, (_, _, _) =>
+        {
+            Interlocked.Increment(ref renders);
+            return Task.FromResult<byte[]?>(TileOfSize(300));
+        });
+
+        status.Should().Be(200);
+        renders.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task ExecuteComposedAsync_LayerThatCannotFitAlone_RefusesWithoutRenderingRemainingLayers()
+    {
+        var started = 0;
+
+        var (status, _) = await ComposeAsync(layerCount: 8, maxTileSize: 5, async (layerId, _, token) =>
+        {
+            Interlocked.Increment(ref started);
+            if (layerId > 1)
+            {
+                // The other layers stay busy until the oversized one cancels them.
+                await Task.Delay(Timeout.Infinite, token);
+            }
+
+            return new byte[6];
+        });
+
+        status.Should().Be(413);
+        started.Should().BeLessThan(8, "layers after the oversized one are never queried");
+    }
+
+    // One short layer (field 3), padded to an even size with a field that readers skip.
+    private static byte[] TileOfSize(long size)
+    {
+        const byte layerKey = 0x1A;
+        const byte paddingKey = 0x78;
+        var tile = new byte[size];
+        for (var position = 0; position < size; position += 2)
+        {
+            tile[position] = paddingKey;
+        }
+
+        tile[0] = layerKey;
+        tile[1] = 2;
+        return tile;
+    }
+
+    private static async Task<(int Status, string Body)> ComposeAsync(
+        int layerCount, long maxTileSize, Func<int, long, CancellationToken, Task<byte[]?>> render)
     {
         using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
         var context = new DefaultHttpContext { RequestServices = services };
         context.Request.Path = "/rest/services/test/VectorTileServer/tile/9/0/0.pbf";
         context.Response.Body = new MemoryStream();
-        var started = 0;
         var provider = Substitute.For<ITileProvider>();
         provider.GetMvtTileAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(),
             Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(), Arg.Any<TileLimits>(),
-            Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>()).Returns(call => RenderAsync(call.ArgAt<int>(0), call.ArgAt<CancellationToken>(8)));
-        var layers = await ComposedLayersAsync(context, provider, count: 8);
+            Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>())
+            .Returns(call => render(call.ArgAt<int>(0), call.ArgAt<TileLimits>(6).MaxTileSize, call.ArgAt<CancellationToken>(8)));
+        var layers = await ComposedLayersAsync(context, provider, layerCount);
 
-        async Task<byte[]?> RenderAsync(int layerId, CancellationToken token)
-        {
-            Interlocked.Increment(ref started);
-            if (layerId > 2)
-            {
-                // Later layers stay busy until the spent budget cancels them.
-                await Task.Delay(Timeout.Infinite, token);
-            }
-
-            return new byte[3];
-        }
-
-        var result = await VectorTileExecution.ExecuteComposedAsync(context, ComposedRequest(layers, maxTileSize: 5), CancellationToken.None)
+        var result = await VectorTileExecution.ExecuteComposedAsync(context, ComposedRequest(layers, maxTileSize), CancellationToken.None)
             .WaitAsync(TimeSpan.FromSeconds(10));
         await result.ExecuteAsync(context);
 
-        context.Response.StatusCode.Should().Be(413);
-        started.Should().BeLessThan(layers.Count, "layers after the spent budget are never queried");
+        context.Response.Body.Position = 0;
+        return (context.Response.StatusCode, await new StreamReader(context.Response.Body).ReadToEndAsync());
     }
 
     [Fact]

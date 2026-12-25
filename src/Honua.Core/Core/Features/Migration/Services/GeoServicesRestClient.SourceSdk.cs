@@ -55,7 +55,7 @@ internal sealed partial class GeoServicesRestClient
         CancellationToken cancellationToken)
     {
         var effectiveCredentials = await PrepareCredentialsAsync(
-            new TokenMintTarget(normalizedUrl, timeoutSeconds),
+            new TokenMintTarget(normalizedUrl, timeoutSeconds, maxRetries),
             credentials,
             cancellationToken).ConfigureAwait(false);
         using var sourceHttpClient = CreateSourceHttpClient(effectiveCredentials);
@@ -70,7 +70,7 @@ internal sealed partial class GeoServicesRestClient
             cancellationToken).ConfigureAwait(false);
     }
 
-    private readonly record struct TokenMintTarget(string NormalizedServiceUrl, int TimeoutSeconds);
+    private readonly record struct TokenMintTarget(string NormalizedServiceUrl, int TimeoutSeconds, int MaxRetries);
 
     private readonly record struct TokenMintRequest(
         string TokenUrl,
@@ -109,9 +109,11 @@ internal sealed partial class GeoServicesRestClient
             return WithMintedToken(credentials, cached.Token);
         }
 
-        var minted = await MintGeoServicesTokenAsync(
-                new TokenMintRequest(tokenUrl, target.TimeoutSeconds, credentials),
-                cancellationToken)
+        var mintRequest = new TokenMintRequest(tokenUrl, target.TimeoutSeconds, credentials);
+        var policy = CreateSourceRequestPolicy<CachedGeoServicesToken>(
+            BuildHttpOptions(target.MaxRetries), target.MaxRetries, cancellationToken);
+        var minted = await policy
+            .ExecuteAsync(ct => MintGeoServicesTokenAsync(mintRequest, ct), cancellationToken)
             .ConfigureAwait(false);
         StoreMintedToken(cacheKey, minted, now);
         return WithMintedToken(credentials, minted.Token);
@@ -141,21 +143,30 @@ internal sealed partial class GeoServicesRestClient
         using var response = await _httpClient
             .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
             .ConfigureAwait(false);
-        var statusCode = (int)response.StatusCode;
         var redactedUrl = RedactGeoServicesTokenParameters(mintRequest.TokenUrl);
         if (!response.IsSuccessStatusCode)
         {
-            throw new GeoServicesAuthenticationException(
-                GeoServicesAuthenticationFailureKind.CredentialDenied,
-                statusCode,
-                $"ArcGIS token request was rejected (HTTP {statusCode}) for '{redactedUrl}'.");
+            throw CreateTokenRequestFailure(response.StatusCode, redactedUrl);
         }
 
         var payload = await MigrationHttpContentReader.ReadStringWithLimitAsync(
             response,
             MigrationHttpContentReader.DefaultMaxResponseBytes,
             timeoutCts.Token).ConfigureAwait(false);
-        return ParseMintedTokenResponse(payload, statusCode, redactedUrl);
+        return ParseMintedTokenResponse(payload, redactedUrl);
+    }
+
+    // An error in the body with no code still refuses the request.
+    private const int StatusCodeOfUnspecifiedRefusal = 400;
+
+    private static HttpRequestException CreateTokenRequestFailure(HttpStatusCode status, string redactedUrl)
+    {
+        var statusCode = (int)status;
+        var message = $"ArcGIS token request failed (status {statusCode}) for '{redactedUrl}'.";
+        return statusCode is 400 or 401 or 403 or 498 or 499
+            ? new GeoServicesAuthenticationException(
+                GeoServicesAuthenticationFailureKind.CredentialDenied, statusCode, message)
+            : new HttpRequestException(message, inner: null, status);
     }
 
     private static List<KeyValuePair<string, string>> BuildGenerateTokenForm(GeoservicesCredentialDescriptor credentials)
@@ -180,27 +191,26 @@ internal sealed partial class GeoServicesRestClient
         return form;
     }
 
-    private static CachedGeoServicesToken ParseMintedTokenResponse(string payload, int statusCode, string redactedUrl)
+    private static CachedGeoServicesToken ParseMintedTokenResponse(string payload, string redactedUrl)
     {
         GeoServicesGenerateTokenResponse? parsed;
         try
         {
             parsed = JsonSerializer.Deserialize(payload, GeoServicesJsonContext.Default.GeoServicesGenerateTokenResponse);
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            throw new GeoServicesAuthenticationException(
-                GeoServicesAuthenticationFailureKind.CredentialDenied,
-                statusCode,
-                $"ArcGIS token endpoint returned an invalid response for '{redactedUrl}'.");
+            throw new HttpRequestException($"ArcGIS token endpoint returned an invalid response for '{redactedUrl}'.", ex);
         }
 
-        if (parsed?.Error is not null || string.IsNullOrWhiteSpace(parsed?.Token))
+        if (parsed?.Error is { } error)
         {
-            throw new GeoServicesAuthenticationException(
-                GeoServicesAuthenticationFailureKind.CredentialDenied,
-                parsed?.Error?.Code is > 0 ? parsed.Error.Code : statusCode,
-                $"ArcGIS token request was rejected for '{redactedUrl}'.");
+            throw CreateTokenRequestFailure((HttpStatusCode)(error.Code is > 0 ? error.Code : StatusCodeOfUnspecifiedRefusal), redactedUrl);
+        }
+
+        if (string.IsNullOrWhiteSpace(parsed?.Token))
+        {
+            throw new HttpRequestException($"ArcGIS token endpoint returned no token for '{redactedUrl}'.");
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -363,7 +373,7 @@ internal sealed partial class GeoServicesRestClient
         CancellationToken cancellationToken)
     {
         var builder = Policy<T>
-            .Handle<HttpRequestException>()
+            .Handle<HttpRequestException>(IsRetryableRequestFailure)
             .Or<HonuaFeatureServerException>(IsRetryableTransportFailure)
             .Or<OperationCanceledException>(_ => !cancellationToken.IsCancellationRequested);
 
@@ -385,7 +395,14 @@ internal sealed partial class GeoServicesRestClient
     // (GeoServicesErrorCode set) is a definitive source answer, and auth statuses never recover.
     private static bool IsRetryableTransportFailure(HonuaFeatureServerException exception)
         => exception.GeoServicesErrorCode is null
-            && ((int)exception.StatusCode >= 500 || exception.StatusCode == HttpStatusCode.TooManyRequests);
+            && IsRetryableStatus(exception.StatusCode);
+
+    private static bool IsRetryableRequestFailure(HttpRequestException exception)
+        => exception is not GeoServicesAuthenticationException
+            && (exception.StatusCode is not { } status || IsRetryableStatus(status));
+
+    private static bool IsRetryableStatus(HttpStatusCode status)
+        => (int)status >= 500 || status == HttpStatusCode.TooManyRequests;
 
     private static string GetSourceFailureMessage(Exception? exception) => exception switch
     {

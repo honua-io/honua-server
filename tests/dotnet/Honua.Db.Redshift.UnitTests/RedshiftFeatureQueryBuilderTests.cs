@@ -53,6 +53,15 @@ public class RedshiftFeatureQueryBuilderTests
         Assert.Equal("closed", result.WhereParameters[3]);
     }
     [Fact]
+    public void BuildSelectQuery_AfterFeatureId_ContinuesInKeyOrder()
+    {
+        var result = RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), new FeatureQuery { AfterFeatureId = 41, Limit = 10 }, _attributes);
+
+        Assert.Matches(@"WHERE .* > .* ORDER BY ", result.Sql.ReplaceLineEndings(" "));
+        Assert.Contains(41L, result.WhereParameters);
+    }
+
+    [Fact]
     public void BuildSelectQuery_DefaultQuery_QuotesIdentifiersAndProjectsAttributes()
     {
         var result = RedshiftFeatureQueryBuilder.BuildSelectQuery(Mapping(), new FeatureQuery(), _attributes);

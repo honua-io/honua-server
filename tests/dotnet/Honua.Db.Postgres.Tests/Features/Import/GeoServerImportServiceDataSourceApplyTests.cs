@@ -321,7 +321,7 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
             await cmd.ExecuteNonQueryAsync();
         }
 
-        private static GeoServerImportService CreateServiceForFixture(
+        internal static GeoServerImportService CreateServiceForFixture(
             HttpMessageHandler handler,
             string connectionString,
             string schemaOverride)
@@ -738,5 +738,8 @@ public sealed partial class GeoServerImportServiceDataSourceApplyTests
             MigrationRelationshipApplyRequest[] requests,
             CancellationToken cancellationToken = default)
             => Task.FromResult(Array.Empty<MigrationRelationshipApplyOutcome>());
+
+        public Task<MigrationTableColumn[]?> ReadTableColumnsAsync(string connectionString, MigrationTableName table, CancellationToken cancellationToken = default)
+            => Task.FromResult<MigrationTableColumn[]?>(null);
     }
 }

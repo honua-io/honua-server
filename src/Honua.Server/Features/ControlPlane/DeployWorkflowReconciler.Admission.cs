@@ -37,7 +37,7 @@ internal sealed partial class DeployWorkflowReconciler
             UpdatedAt = DateTimeOffset.UtcNow,
             Deploy = operation.Deploy! with { CanaryRamp = ramp with { CurrentStepStartedAt = DateTimeOffset.UtcNow } }
         };
-        await workflowStore.TrySetAsync(advanced, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await SaveStepOutcomeAsync(advanced, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task MonitorAdmissionHeldRampAsync(
@@ -72,8 +72,7 @@ internal sealed partial class DeployWorkflowReconciler
             };
         }
 
-        await workflowStore.TrySetAsync(monitored with { UpdatedAt = DateTimeOffset.UtcNow },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await SaveStepOutcomeAsync(monitored with { UpdatedAt = DateTimeOffset.UtcNow }, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<WorkflowOperationRecord> ApplyPostActivationProtectionWindowAsync(

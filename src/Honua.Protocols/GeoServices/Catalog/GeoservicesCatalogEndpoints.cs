@@ -7,6 +7,7 @@ using System.Xml.Schema;
 using System.Xml.Linq;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Capabilities;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -376,10 +377,7 @@ internal static class GeoservicesCatalogEndpoints
         try
         {
             using var reader = SoapRequestXml.CreateReader(context.Request.Body, MaxSoapRequestCharacters);
-            request = await XDocument.LoadAsync(
-                reader,
-                LoadOptions.None,
-                context.RequestAborted).ConfigureAwait(false);
+            request = await XmlDocumentLoader.LoadAsync(reader, context.RequestAborted).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is InvalidOperationException or XmlException or XmlSchemaValidationException)
         {
@@ -389,7 +387,7 @@ internal static class GeoservicesCatalogEndpoints
                 RequestedSoapNamespace(context.Request));
         }
 
-        var envelopeNamespace = request.Root?.Name.Namespace;
+        XNamespace? envelopeNamespace = request.Root?.Name.NamespaceUri();
         if (request.Root?.Name.LocalName != "Envelope" ||
             (envelopeNamespace != Soap11EnvelopeNamespace && envelopeNamespace != Soap12EnvelopeNamespace))
         {
@@ -429,8 +427,8 @@ internal static class GeoservicesCatalogEndpoints
 
         var operation = GeoServicesSoapProtocol.BindArgumentsByLocalName(operations[0]);
 
-        var operationNamespace = operation.Name.Namespace;
-        if (!GeoServicesSoapNamespaces.IsSupported(operationNamespace))
+        XNamespace operationNamespace = operation.Name.NamespaceUri();
+        if (!GeoServicesSoapNamespaces.IsSupported(operationNamespace.NamespaceName))
         {
             return GeoServicesSoapProtocol.CreateSoapFault(
                 "Unsupported ArcGIS SOAP operation namespace.",

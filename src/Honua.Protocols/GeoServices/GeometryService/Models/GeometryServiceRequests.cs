@@ -69,6 +69,7 @@ internal sealed class DistanceParameters
     public string? DistanceUnit { get; init; }
     public MeasurementCalculationType CalculationType { get; init; }
     public required GeometryServiceVertexBudget VertexBudget { get; init; }
+    public required GeometryWorkBudget Comparisons { get; init; }
 }
 
 internal sealed class RelationParameters

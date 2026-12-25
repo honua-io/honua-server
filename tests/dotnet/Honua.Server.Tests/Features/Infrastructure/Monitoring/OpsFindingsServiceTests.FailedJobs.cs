@@ -4,6 +4,10 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.FileImport.Domain;
+using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
@@ -29,7 +33,7 @@ public sealed partial class OpsFindingsServiceTests
         var import = BuildJob("import", ExecutionJobStatus.Failed, "local") with
         {
             Spec = BuildJob("import", ExecutionJobStatus.Failed, "local").Spec with { Kind = ExecutionJobKind.FileImport, WorkloadName = "file-import:parcels" },
-            ErrorMessage = "Invalid geometry",
+            ErrorMessage = "Row 4: Column 'name' holds 'row-value'.",
         };
         jobStore.QueryAsync(Arg.Is<ExecutionJobQuery>(query => query.Statuses.SequenceEqual(new[] { ExecutionJobStatus.Failed })),
                 Arg.Any<CancellationToken>())
@@ -43,7 +47,7 @@ public sealed partial class OpsFindingsServiceTests
                     import,
                 ],
             });
-        var service = CreateService(jobStore: jobStore);
+        var service = CreateServiceForFailedImport(jobStore, import);
 
         var findings = await service.EvaluateAsync();
 
@@ -57,7 +61,9 @@ public sealed partial class OpsFindingsServiceTests
 
         var importFinding = Assert.Single(jobFindings, f => f.Subject.WorkloadId == "file-import:parcels");
         Assert.Equal(OpsFindingSeverity.Warning, importFinding.Severity);
-        Assert.Contains("Invalid geometry", importFinding.Explanation, StringComparison.Ordinal);
+        Assert.Contains($"Import failed ({ImportValidationErrorCodes.SourceFileInvalid}).", importFinding.Explanation, StringComparison.Ordinal);
+        Assert.Contains($"import job '{import.OperationId}'", importFinding.Explanation, StringComparison.Ordinal);
+        Assert.DoesNotContain("row-value", importFinding.Explanation, StringComparison.Ordinal);
         Assert.Single(importFinding.EvidenceRefs);
     }
 
@@ -181,5 +187,29 @@ public sealed partial class OpsFindingsServiceTests
         using var collector = new ProductionMetricsCollector(pool, tracker, cache, requests,
             NullLogger<ProductionMetricsCollector>.Instance, services);
         return await action(collector);
+    }
+
+    private static OpsFindingsService CreateServiceForFailedImport(IExecutionJobStore jobStore, ExecutionJobRecord import)
+    {
+        var jobProgress = Substitute.For<IUniversalProgressStore>();
+        jobProgress.GetProgressAsync<ImportProgress>(import.OperationId, Arg.Any<CancellationToken>())
+            .Returns(new ImportProgress
+            {
+                JobId = import.OperationId,
+                Status = ImportStatus.Failed,
+                TableName = "parcels",
+                Format = SupportedFileFormat.Csv,
+                StartedAt = import.CreatedAt,
+                ErrorCode = ImportValidationErrorCodes.SourceFileInvalid,
+                ErrorMessage = import.ErrorMessage,
+            });
+        return new OpsFindingsService(
+            new StaticOptionsMonitor<OpsFindingsOptions>(new OpsFindingsOptions()),
+            new StaticOptionsMonitor<ControlPlaneOptions>(new ControlPlaneOptions()),
+            new FakeAlertDispatchHealth(),
+            new FakeDeployPreflightProbe(BuildDeploySnapshot()),
+            gateway: Substitute.For<IOperationGateway>(),
+            jobStore: jobStore,
+            extendedSignals: new OpsFindingsExtendedSignals { JobProgress = jobProgress });
     }
 }

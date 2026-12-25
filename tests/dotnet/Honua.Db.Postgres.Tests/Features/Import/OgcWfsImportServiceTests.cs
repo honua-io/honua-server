@@ -630,13 +630,19 @@ public sealed partial class OgcWfsImportServiceTests(PostgresFixture fixture)
         HttpClient httpClient,
         MigrationSourceInventoryArtifact inventory,
         string? targetSchema = null)
+        => CreateService(httpClient, inventory, (targetSchema, new FixtureConnectionProvider(fixture)));
+
+    private static OgcWfsImportService CreateService(
+        HttpClient httpClient,
+        MigrationSourceInventoryArtifact inventory,
+        (string? Schema, IAdoNetDatabaseConnectionProvider Connections) target)
     {
         return new OgcWfsImportService(
             new InMemoryScanner(inventory),
-            new FixtureConnectionProvider(fixture),
+            target.Connections,
             httpClient,
             NullLogger<OgcWfsImportService>.Instance,
-            ImportTestSchemaConfiguration.WithOperational(targetSchema));
+            ImportTestSchemaConfiguration.WithOperational(target.Schema));
     }
 
     private static MigrationSourceInventoryArtifact BuildPointInventory(

@@ -7,7 +7,8 @@ name: Scheduled failure issues
 # stop-the-line owner issue. Owners come from scripts/ci/scheduled-failure-owners.json. GitHub drops
 # most crons on this repository, so the honua-server nightlies also trigger it on completion, and a
 # trunk full CI run dispatches it with its own run id (a run dispatched with the Actions token raises
-# no workflow_run event). Plain REST calls; no model.
+# no workflow_run event). A run cancelled by a job's own time limit counts as failed. Plain API calls;
+# no model.
 on:
   schedule:
     - cron: "37 * * * *"
@@ -81,6 +82,7 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           permission-actions: read
+          permission-checks: read
           permission-issues: write
       - name: Open, update and close scheduled-failure issues
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

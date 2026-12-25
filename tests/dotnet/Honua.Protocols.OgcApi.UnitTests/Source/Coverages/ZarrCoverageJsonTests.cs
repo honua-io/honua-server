@@ -153,6 +153,19 @@ public sealed class ZarrCoverageJsonTests
         context.Response.Headers["Content-Bbox"].ToString().Should().Be("2,3,4,5");
     }
 
+    [UnitTheory]
+    [InlineData("?f=geotiff&subset=lon(2:4),lat(3:5)")]
+    [InlineData("?subset=lon(2:4),lat(3:5)")]
+    public async Task GetCoverageAsync_StoredInALatitudeFirstCrs_GivesTheBoxInThatOrder(string query)
+    {
+        var registration = await CreateRegistrationAsync(4269);
+
+        var context = await ExecuteAsync(registration, query);
+
+        context.Response.Headers["Content-Crs"].ToString().Should().Be("<http://www.opengis.net/def/crs/EPSG/0/4269>");
+        context.Response.Headers["Content-Bbox"].ToString().Should().Be("3,2,5,4");
+    }
+
     [UnitTest]
     public async Task GetCoverageAsync_AnotherDimensionNamedX_KeepsTheStoreNames()
     {

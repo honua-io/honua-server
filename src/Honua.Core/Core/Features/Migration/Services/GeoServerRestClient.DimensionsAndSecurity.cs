@@ -13,6 +13,7 @@ internal sealed partial class GeoServerRestClient
         public GeoServerDimensionInfo? TimeDimension { get; init; }
         public GeoServerDimensionInfo? ElevationDimension { get; init; }
         public string? NativeName { get; init; }
+        public GeoServerFeatureTypeInfo? FeatureType { get; init; }
         public string? Srs { get; init; }
         public string? NativeCrs { get; init; }
         public GeoServerBoundingBox? LatLonBoundingBox { get; init; }
@@ -24,11 +25,6 @@ internal sealed partial class GeoServerRestClient
         GeoServerLayerInfo layer,
         CancellationToken cancellationToken)
     {
-        if (layer.TimeDimension != null || layer.ElevationDimension != null)
-        {
-            return layer;
-        }
-
         if (string.IsNullOrWhiteSpace(layer.DataStoreName) && string.IsNullOrWhiteSpace(layer.CoverageStoreName))
         {
             return layer;
@@ -42,9 +38,10 @@ internal sealed partial class GeoServerRestClient
 
         return layer with
         {
-            TimeDimension = details.TimeDimension,
-            ElevationDimension = details.ElevationDimension,
+            TimeDimension = layer.TimeDimension ?? details.TimeDimension,
+            ElevationDimension = layer.ElevationDimension ?? details.ElevationDimension,
             NativeName = layer.NativeName ?? details.NativeName,
+            FeatureType = details.FeatureType,
             SRS = layer.SRS ?? details.Srs,
             NativeCRS = layer.NativeCRS ?? details.NativeCrs,
             LatLonBoundingBox = layer.LatLonBoundingBox ?? details.LatLonBoundingBox,
@@ -57,7 +54,7 @@ internal sealed partial class GeoServerRestClient
         GeoServerLayerInfo layer,
         CancellationToken cancellationToken)
     {
-        var resourceName = layer.NativeName ?? layer.Name;
+        var resourceName = layer.Name;
         var isFeatureType = !string.IsNullOrWhiteSpace(layer.DataStoreName);
         var relativePath = isFeatureType
             ? $"workspaces/{EscapePathSegment(layer.WorkspaceName)}/datastores/{EscapePathSegment(layer.DataStoreName!)}/featuretypes/{EscapePathSegment(resourceName)}"
@@ -74,23 +71,29 @@ internal sealed partial class GeoServerRestClient
                 return null;
             }
 
-            var (timeDim, elevDim) = ExtractDimensionsFromMetadata(resourceElement);
-            return new LayerResourceDetails
-            {
-                TimeDimension = timeDim,
-                ElevationDimension = elevDim,
-                NativeName = GetOptionalStringProperty(resourceElement, "nativeName"),
-                Srs = GetOptionalStringProperty(resourceElement, "srs"),
-                NativeCrs = GetOptionalStringProperty(resourceElement, "nativeCRS"),
-                LatLonBoundingBox = GetOptionalBoundingBox(resourceElement, "latLonBoundingBox"),
-                NativeBoundingBox = GetOptionalBoundingBox(resourceElement, "nativeBoundingBox")
-            };
+            return ParseLayerResource(resourceElement, isFeatureType ? ParseFeatureType(resourceElement) : null);
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException)
         {
             Log.FeatureTypeMetadataUnavailable(_logger, layer.WorkspaceName, resourceName, ex);
             return null;
         }
+    }
+
+    private static LayerResourceDetails ParseLayerResource(JsonElement resourceElement, GeoServerFeatureTypeInfo? featureType)
+    {
+        var (timeDim, elevDim) = ExtractDimensionsFromMetadata(resourceElement);
+        return new LayerResourceDetails
+        {
+            TimeDimension = timeDim,
+            ElevationDimension = elevDim,
+            NativeName = GetOptionalStringProperty(resourceElement, "nativeName"),
+            FeatureType = featureType,
+            Srs = GetOptionalStringProperty(resourceElement, "srs"),
+            NativeCrs = GetOptionalStringProperty(resourceElement, "nativeCRS"),
+            LatLonBoundingBox = GetOptionalBoundingBox(resourceElement, "latLonBoundingBox"),
+            NativeBoundingBox = GetOptionalBoundingBox(resourceElement, "nativeBoundingBox")
+        };
     }
 
     private static (GeoServerDimensionInfo? TimeDimension, GeoServerDimensionInfo? ElevationDimension) ExtractDimensionsFromMetadata(
@@ -154,7 +157,8 @@ internal sealed partial class GeoServerRestClient
         };
     }
 
-    private async Task<GeoServerSecurityRule[]> GetSecurityRulesAsync(
+    // Null when the source did not return its rules, which differs from a source that has none.
+    private async Task<GeoServerSecurityRule[]?> TryGetSecurityRulesAsync(
         string baseUrl,
         CancellationToken cancellationToken)
     {
@@ -168,7 +172,7 @@ internal sealed partial class GeoServerRestClient
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException)
         {
             Log.SecurityRulesUnavailable(_logger, ex);
-            return [];
+            return null;
         }
     }
 
@@ -176,7 +180,7 @@ internal sealed partial class GeoServerRestClient
     {
         if (root.ValueKind != JsonValueKind.Object)
         {
-            return [];
+            throw new JsonException("The access rule document is not a JSON object.");
         }
 
         var rules = new List<GeoServerSecurityRule>();
@@ -184,7 +188,7 @@ internal sealed partial class GeoServerRestClient
         {
             if (property.Value.ValueKind != JsonValueKind.String)
             {
-                continue;
+                throw new JsonException("The access rule document holds a rule without a role list.");
             }
 
             var roles = (property.Value.GetString() ?? string.Empty)

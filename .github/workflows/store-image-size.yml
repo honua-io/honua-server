@@ -113,6 +113,7 @@ jobs:
       # Keep generated evidence out of COPY . . on every BuildKit solve. In
       # particular, the OCI export must not cause a second native compilation.
       - name: Freeze serving build context
+        shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/store-image-context"
           git archive HEAD | tar -x -C "$RUNNER_TEMP/store-image-context"
@@ -236,7 +237,7 @@ jobs:
             image="$BASELINE"
             if [ "$version" = after ]; then image="$IMAGE"; fi
             docker run --rm -v "$docker_socket:/var/run/docker.sock" \
-              -v "$PWD/.trivyignore:/config/ignore:ro" aquasec/trivy:0.68.1 \
+              -v "$PWD/.trivyignore:/config/ignore:ro" aquasec/trivy:0.68.1@sha256:a93fd67162843c0f749002af9245fe9a2e5edc41445bd71d3949c803e95ef05b \
               image --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /config/ignore \
               --format json "$image" > "artifacts/trivy-$version.json"
           done

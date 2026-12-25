@@ -431,6 +431,12 @@ internal static partial class OracleFeatureQueryBuilder
 
     private static void AppendObjectIdsFilter(StringBuilder sb, OracleLayerMapping mapping, FeatureQuery query, List<object> parameters)
     {
+        if (query.AfterFeatureId is { } afterFeatureId)
+        {
+            sb.Append(" AND ").Append(mapping.QuotedPrimaryKeyColumn).Append(" > ").Append(":p" + parameters.Count.ToString(CultureInfo.InvariantCulture));
+            parameters.Add(afterFeatureId);
+        }
+
         if (!query.ObjectIds.HasValue || query.ObjectIds.Value.IsDefaultOrEmpty)
         {
             return;

@@ -9,6 +9,7 @@ using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.MultiTenancy;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
@@ -264,6 +265,28 @@ public sealed partial class UniversalImportJobServiceTests
                 value.ValueKind.Should().Be(JsonValueKind.Null, $"{progress.Status} jobs cannot be published from a completion receipt");
             }
         }
+    }
+
+    [UnitTest]
+    [Operation(Operations.Security)]
+    public async Task QueueImportAsync_ImportsAsTheTenantThatQueuedTheJob()
+    {
+        string? tenantDuringImport = null;
+        var importService = new FakeFileImportService((_, _, _) =>
+        {
+            tenantDuringImport = BackgroundJobTenant.Current;
+            return Task.FromResult(ImportResult.CreateFailure("widgets", SupportedFileFormat.GeoJson, "stop here"));
+        });
+        using var jobService = CreateService(importService, new AcceptingInMemoryProgressStore());
+        using var stream = new MemoryStream([0x01]);
+
+        var jobId = await jobService.QueueImportAsync(
+            new ImportRequest { FileStream = stream, FileName = "widgets.geojson", TableName = "widgets", TargetSrid = 4326, TenantId = "owner" },
+            fileSize: 1);
+        await WaitForTerminalProgressAsync(jobService, jobId);
+
+        tenantDuringImport.Should().Be("owner");
+        BackgroundJobTenant.Current.Should().BeNull("the tenant ends with the job");
     }
 
     internal static UniversalImportJobService CreateService(

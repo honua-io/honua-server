@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters.Fes20;
@@ -35,8 +37,8 @@ internal sealed partial class Wfs20Handler
         foreach (var filter in normalized.Descendants(XName.Get("Filter", OgcFilterNamespace)).ToArray())
         {
             foreach (var geometry in filter.Descendants().Where(element =>
-                         element.Name.NamespaceName == GmlLegacyNamespace &&
-                         element.Parent?.Name.NamespaceName != GmlLegacyNamespace))
+                         element.Name.NamespaceUri() == GmlLegacyNamespace &&
+                         element.Parent?.Name.NamespaceUri() != GmlLegacyNamespace))
             {
                 EnsureTwoDimensionalLegacyGeometry(geometry);
             }
@@ -53,8 +55,8 @@ internal sealed partial class Wfs20Handler
         // Preserve application properties, including names which happen to match GML
         // or filter element names. Only actual GML subtrees are normalized.
         foreach (var geometry in normalized.Descendants()
-                     .Where(element => element.Name.NamespaceName == GmlLegacyNamespace &&
-                         element.Parent?.Name.NamespaceName != GmlLegacyNamespace).ToArray())
+                     .Where(element => element.Name.NamespaceUri() == GmlLegacyNamespace &&
+                         element.Parent?.Name.NamespaceUri() != GmlLegacyNamespace).ToArray())
         {
             EnsureTwoDimensionalLegacyGeometry(geometry);
             var converted = NormalizeLegacyFilterElement(geometry);
@@ -114,9 +116,7 @@ internal sealed partial class Wfs20Handler
         var canonical = new XElement(filter);
         foreach (var geometry in GmlOrdinateAxes.TopLevelGeometries(canonical))
         {
-            var axisOrder = SpatialReference.Create(defaultSrid).IsGeographic
-                ? AxisOrder.NorthEast
-                : AxisOrder.EastNorth;
+            var axisOrder = EpsgAxisOrderCatalog.ResolveAxisOrder(defaultSrid);
             var srsName = geometry.Attribute("srsName")?.Value;
             if (!string.IsNullOrWhiteSpace(srsName))
             {
@@ -125,7 +125,7 @@ internal sealed partial class Wfs20Handler
                     throw new ArgumentException($"Unsupported or unrecognized srsName '{srsName}'.");
                 }
 
-                axisOrder = ResolveConventionalAxisOrder(crs);
+                axisOrder = crs.AxisOrder;
             }
 
             if (axisOrder == AxisOrder.NorthEast)

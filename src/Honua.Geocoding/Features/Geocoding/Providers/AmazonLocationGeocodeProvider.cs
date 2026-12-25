@@ -15,6 +15,8 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
 {
     public const string ProviderName = "amazon-location";
 
+    private const int MaxSuggestionsPerRequest = 15;
+
     private readonly AmazonLocationProviderConfiguration _configuration;
     private readonly IAmazonLocationService _locationClient;
     private readonly bool _disposeClient;
@@ -242,7 +244,7 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
             {
                 IndexName = _configuration.PlaceIndexName,
                 Text = request.Text,
-                MaxResults = ValidateMaxResults(request.MaxResults)
+                MaxResults = Math.Min(ValidateMaxResults(request.MaxResults), MaxSuggestionsPerRequest)
             };
 
             // Add country filter if provided
@@ -426,7 +428,7 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
                 DistanceMeters: result.Distance)
             {
                 MatchLevel = result.Place?.Interpolated == true ? "interpolated" : "exact",
-                AddressType = GetAddressType(result.Place?.Categories),
+                AddressType = GetAddressType(result.Place?.Categories) ?? UnclassifiedAddressType,
                 SpatialReferenceWkid = request.SpatialReferenceWkid,
                 StructuredAddress = ConvertPlace(result.Place)
             });
@@ -465,7 +467,7 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
             ProviderId: result.PlaceId,
             DistanceMeters: result.Distance)
         {
-            AddressType = GetAddressType(result.Place.Categories),
+            AddressType = GetAddressType(result.Place.Categories) ?? UnclassifiedAddressType,
             SpatialReferenceWkid = request.SpatialReferenceWkid,
             StructuredAddress = structuredAddress
         };
@@ -484,7 +486,7 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
                 MagicKey: result.PlaceId ?? $"aws_suggestion_{i}",
                 IsCollection: false)
             {
-                Category = result.Categories?.FirstOrDefault()
+                Category = GetAddressType(result.Categories)
             });
         }
 
@@ -500,27 +502,19 @@ internal sealed class AmazonLocationGeocodeProvider : BaseGeocodeProvider, IDisp
     }
 
     private static string? GetAddressType(List<string>? categories)
-    {
-        if (categories == null || categories.Count == 0)
+        => categories?.FirstOrDefault() switch
         {
-            return "Locality";
-        }
-
-        var category = categories.First();
-        return category switch
-        {
-            "ADDRESS" => "PointAddress",
-            "INTERPOLATED" => "StreetAddress",
-            "STREET" => "StreetAddress",
-            "NEIGHBORHOOD" => "Neighborhood",
-            "LOCALITY" => "City",
-            "SUB_REGION" => "County",
-            "REGION" => "State",
-            "COUNTRY" => "Country",
-            "POSTAL_CODE" => "PostalCode",
-            _ => "Locality"
+            "AddressType" => "PointAddress",
+            "StreetType" => "StreetAddress",
+            "IntersectionType" => "StreetAddress",
+            "NeighborhoodType" => "Neighborhood",
+            "MunicipalityType" => "City",
+            "SubRegionType" => "County",
+            "RegionType" => "State",
+            "CountryType" => "Country",
+            "PostalCodeType" => "PostalCode",
+            _ => null
         };
-    }
 
     private static StructuredAddress? ConvertPlace(Place? place)
     {

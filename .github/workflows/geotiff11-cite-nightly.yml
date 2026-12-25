@@ -116,6 +116,7 @@ jobs:
 
       - name: Build ets-geotiff11 console JAR
         if: ${{ inputs.base_url != '' }}
+        shell: bash
         run: |
           mvn -f /tmp/ets-geotiff11/pom.xml -DskipTests package
           jar_path="$(find /tmp/ets-geotiff11/target -maxdepth 1 -type f \( -name 'ets-geotiff11-*-aio.jar' -o -name 'ets-geotiff11-*-ctl.jar' \) | sort | head -n 1)"

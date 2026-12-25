@@ -106,6 +106,7 @@ internal static class ObservabilityServiceCollectionExtensions
                 && sp.GetService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphProvider>() is { } graph
                 ? new LayerValidationSourceDriftProbe(graph, validation, sp.GetRequiredService<LayerSourceDriftSweep>())
                 : null,
+            JobProgress = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.IUniversalProgressStore>(),
             CollectionLedger = sp.GetRequiredService<OpsFindingsCollectionLedger>(),
             TimeProvider = sp.GetService<TimeProvider>(),
             ManagedComposeObserver = sp.GetService<IManagedComposeObserver>(),
@@ -174,10 +175,7 @@ internal static class ObservabilityServiceCollectionExtensions
             {
                 ObservabilityTracker = tracker,
                 RevisionLagTracker = lagTracker,
-                CdnInvalidator = sp.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICdnInvalidator>(),
                 PurgeReliability = sp.GetService<Honua.Infrastructure.SharedCaching.CdnPurgeReliability>(),
-                OutputCacheTtl = sp.GetService<IOptions<OutputCacheTtlOptions>>(),
-                SharedCacheOptions = sp.GetService<IOptionsMonitor<Honua.Infrastructure.SharedCaching.SharedCacheOptions>>(),
             });
         });
     }

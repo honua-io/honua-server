@@ -124,6 +124,20 @@ public sealed class GeoServicesMigrationEvidenceEndpointTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/geoservices-rest/migrations/{runId}/parity")]
+    public async Task RecordParity_ClassificationInAnotherCase_StoresTheDocumentedValue()
+    {
+        await SeedRun("run-parity-case", "https://example.com/server/ParityCase");
+
+        var response = await _client.PostAsJsonAsync(
+            "/api/v1/admin/import/geoservices-rest/migrations/run-parity-case/parity",
+            new { parity = BuildParity("Fail") });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await _store.GetParityAsync("run-parity-case"))!.Classification.Should().Be(GeoServicesMigrationParityClassifications.Fail);
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /api/v1/admin/import/geoservices-rest/migrations")]
     public async Task ListMigrations_EmptyStore_ReturnsEmptyPage()
     {

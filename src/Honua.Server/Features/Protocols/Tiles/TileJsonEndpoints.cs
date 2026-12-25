@@ -81,7 +81,7 @@ internal static class TileJsonEndpoints
         }
 
         var extentLayerId = ResolveExtentStorageLayerId(layerValidation.Snapshot, publication, resource, layerId);
-        var publicLayerId = ResolvePublicTileLayerId(layerValidation.Snapshot, publication, layerId);
+        var publicLayerId = SharedLayerName.PublicNumber(layerValidation.Snapshot, publication, layerId);
 
         var tileLimits = limitsOptions.Value.Tiles;
         var minZoom = Math.Max(0, tileLimits.MinTileZoom);
@@ -140,20 +140,6 @@ internal static class TileJsonEndpoints
     {
         var storageLayerId = snapshot?.ResolveStorageLayerId(publication, resource);
         return storageLayerId ?? publication.LayerIndex ?? routeLayerId;
-    }
-
-    // The storage number while it leads back to this layer, and otherwise the number that led here.
-    internal static int ResolvePublicTileLayerId(
-        MetadataV2GraphSnapshot? snapshot,
-        MetadataV2Layer publication,
-        int routeLayerId)
-    {
-        if (snapshot?.ResolveStorageLayerId(publication, resource: null) is not { } storageLayerId)
-        {
-            return publication.LayerIndex ?? routeLayerId;
-        }
-
-        return SharedLayerName.ForStorageNumber(snapshot, storageLayerId).Means(publication) ? storageLayerId : routeLayerId;
     }
 
     // A single point (or a line along one axis) would advertise zero-width bounds; widen it to

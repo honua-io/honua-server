@@ -50,6 +50,10 @@ internal static class OgcTemporalFilterParser
         return true;
     }
 
+    // OGC 17-069r4 Requirement 26 C and OGC 20-057 Requirement 18 B: datetime also matches resources without a time.
+    public static TemporalFilter? IncludingUndated(this TemporalFilter? filter)
+        => filter is { } dated ? dated with { IncludeUndated = true } : null;
+
     public static bool TryParseRange(
         string? datetime,
         out DateTimeOffset? start,

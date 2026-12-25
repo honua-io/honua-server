@@ -1,10 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
-using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Internal;
@@ -16,13 +14,11 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
 {
     private const int MutationLockStripeCount = 64;
     private readonly LocalStorageOptions _options;
-    private readonly ConcurrentDictionary<string, CloudFile> _fileIndex;
-    private readonly ConcurrentDictionary<string, string> _metadataFilePaths = new(StringComparer.Ordinal);
+    private readonly LocalFileMetadataStore _records;
     private readonly SemaphoreSlim[] _mutationLocks = Enumerable.Range(0, MutationLockStripeCount)
         .Select(_ => new SemaphoreSlim(1, 1))
         .ToArray();
     private readonly string _basePath;
-    private readonly string _metadataPath;
 
     public LocalFileStorage(
         IOptions<LocalStorageOptions> options,
@@ -32,10 +28,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
     {
         _options = options.Value ?? throw new ArgumentNullException(nameof(options));
         _basePath = _options.ResolveBasePath();
-        // ".metadata" is a compile-time relative literal, so it cannot be rooted and this
-        // combine can never silently drop _basePath.
-        _metadataPath = Path.Join(_basePath, ".metadata");
-        _fileIndex = new ConcurrentDictionary<string, CloudFile>();
+        _records = new LocalFileMetadataStore(_basePath, logger);
 
         InitializeStorage();
     }
@@ -121,21 +114,19 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             await mutationLock.WaitAsync(linkedCancellationSource.Token).ConfigureAwait(false);
             mutationLockHeld = true;
 
+            var previousGeneration = await _records.FindAsync(fileId, linkedCancellationSource.Token).ConfigureAwait(false);
             if (conditional)
             {
-                _fileIndex.TryGetValue(fileId, out var current);
                 var preconditionMatches = expectedETag is null
-                    ? current is null
-                    : current is not null
-                      && string.Equals(current.ETag, expectedETag, StringComparison.Ordinal);
+                    ? previousGeneration is null
+                    : previousGeneration is not null
+                      && string.Equals(previousGeneration.ETag, expectedETag, StringComparison.Ordinal);
                 if (!preconditionMatches)
                 {
                     throw new InvalidOperationException(
                         $"The object '{fileId}' changed before the conditional upload could commit.");
                 }
             }
-
-            _fileIndex.TryGetValue(fileId, out var previousGeneration);
 
             // Ensure directory exists
             var directory = Path.GetDirectoryName(fullPath);
@@ -211,8 +202,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             // the new complete bytes. Unreferenced staging remnants are never served.
             File.Move(pendingPath, fullPath);
             pendingPath = null;
-            await SaveMetadataAsync(cloudFile, linkedCancellationSource.Token).ConfigureAwait(false);
-            _fileIndex[fileId] = cloudFile;
+            await _records.SaveAsync(cloudFile, linkedCancellationSource.Token).ConfigureAwait(false);
             published = true;
             if (previousGeneration is not null && previousGeneration.StoragePath != storagePath)
             {
@@ -337,7 +327,8 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         await mutationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!_fileIndex.TryGetValue(fileId, out var cloudFile))
+            var cloudFile = await _records.FindAsync(fileId, cancellationToken).ConfigureAwait(false);
+            if (cloudFile is null)
             {
                 return null;
             }
@@ -382,12 +373,8 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         await mutationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!_fileIndex.TryRemove(fileId, out var cloudFile))
-            {
-                return false;
-            }
-
-            return await DeleteRemovedFileAsync(fileId, cloudFile, cancellationToken).ConfigureAwait(false);
+            var cloudFile = await _records.FindAsync(fileId, cancellationToken).ConfigureAwait(false);
+            return cloudFile is not null && await DeleteStoredFileAsync(fileId, cloudFile, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -395,48 +382,31 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         }
     }
 
-    private async Task<bool> DeleteRemovedFileAsync(
+    private async Task<bool> DeleteStoredFileAsync(
         string fileId,
         CloudFile cloudFile,
         CancellationToken cancellationToken)
     {
-
-        var fullPath = GetSafeFullPath(cloudFile.StoragePath);
-        var metadataFile = GetMetadataFilePath(fileId);
-
         try
         {
+            // The record goes last, so that a failed delete can be tried again.
+            var fullPath = GetSafeFullPath(cloudFile.StoragePath);
             if (File.Exists(fullPath))
             {
                 File.Delete(fullPath);
             }
 
-            if (File.Exists(metadataFile))
-            {
-                File.Delete(metadataFile);
-            }
-
-            if (_metadataFilePaths.TryRemove(fileId, out var loadedMetadataFile)
-                && !string.Equals(loadedMetadataFile, metadataFile, StringComparison.Ordinal)
-                && File.Exists(loadedMetadataFile))
-            {
-                File.Delete(loadedMetadataFile);
-            }
-
-            // Remove from batch index if present
-            foreach (var batch in BatchIndex)
-            {
-                _ = batch.Value.TryRemove(fileId, out _);
-            }
+            _records.Delete(fileId);
         }
-        // Intentionally generic: any filesystem failure while deleting the blob or its metadata
-        // must roll back the in-memory index consistently before propagating.
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             FileStorageLog.FileDeleteFailed(Logger, ex, fileId);
-            // Re-add to index since deletion failed
-            _ = _fileIndex.TryAdd(fileId, cloudFile);
             throw;
+        }
+
+        foreach (var batch in BatchIndex)
+        {
+            _ = batch.Value.TryRemove(fileId, out _);
         }
 
         await CleanupUploadProgressAsync(fileId, cloudFile, cancellationToken).ConfigureAwait(false);
@@ -464,6 +434,22 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         }
     }
 
+    // Finds a batch that this process does not track, for example one uploaded before a restart.
+    protected override async Task<int> DeleteByPrefixAsync(string batchId, CancellationToken cancellationToken)
+    {
+        var deletedCount = 0;
+        await foreach (var file in _records.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (file.Metadata.TryGetValue("BatchId", out var storedBatchId)
+                && string.Equals(storedBatchId, batchId, StringComparison.Ordinal))
+            {
+                deletedCount += await DeleteBatchFileAsync(file.FileId, cancellationToken).ConfigureAwait(false) ? 1 : 0;
+            }
+        }
+
+        return deletedCount;
+    }
+
     protected override async Task<bool> DeleteBatchFileAsync(string fileId, CancellationToken cancellationToken)
     {
         try
@@ -489,15 +475,10 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         await mutationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!_fileIndex.TryGetValue(fileId, out var current)
-                || !string.Equals(current.ETag, expectedETag, StringComparison.Ordinal)
-                || !((ICollection<KeyValuePair<string, CloudFile>>)_fileIndex)
-                    .Remove(new KeyValuePair<string, CloudFile>(fileId, current)))
-            {
-                return false;
-            }
-
-            return await DeleteRemovedFileAsync(fileId, current, cancellationToken).ConfigureAwait(false);
+            var current = await _records.FindAsync(fileId, cancellationToken).ConfigureAwait(false);
+            return current is not null
+                && string.Equals(current.ETag, expectedETag, StringComparison.Ordinal)
+                && await DeleteStoredFileAsync(fileId, current, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -509,35 +490,40 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
 
-        _fileIndex.TryGetValue(fileId, out var cloudFile);
-        return Task.FromResult(cloudFile);
+        return _records.FindAsync(fileId, cancellationToken);
     }
 
-    public override Task<bool> ExistsAsync(string fileId, CancellationToken cancellationToken = default)
+    public override async Task<bool> ExistsAsync(string fileId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
 
-        var exists = _fileIndex.ContainsKey(fileId);
-        return Task.FromResult(exists);
+        return await _records.FindAsync(fileId, cancellationToken).ConfigureAwait(false) is not null;
     }
 
-    public override Task<IReadOnlyList<CloudFile>> ListFilesAsync(
+    public override async Task<IReadOnlyList<CloudFile>> ListFilesAsync(
         string? folder = null,
         int maxResults = 1000,
         bool includeMetadata = true,
         CancellationToken cancellationToken = default)
     {
-        // The local index already holds the full CloudFile (including metadata and expiry), so
-        // includeMetadata cannot save any work here and is intentionally ignored.
+        // A local record always holds the metadata and the expiry, so includeMetadata saves no work here.
         _ = includeMetadata;
         var prefix = NormalizeListPrefix(folder);
-        var files = _fileIndex.Values
-            .Where(f => prefix is null || MatchesFolderPrefix(f.StoragePath, prefix))
-            .OrderByDescending(f => f.UploadedAt)
-            .Take(maxResults)
-            .ToList();
+        var records = prefix is null
+            ? _records.ReadAllAsync(cancellationToken)
+            : _records.ReadFolderAsync(prefix, cancellationToken);
 
-        return Task.FromResult<IReadOnlyList<CloudFile>>(files);
+        var newest = new PriorityQueue<CloudFile, DateTimeOffset>();
+        await foreach (var record in records.ConfigureAwait(false))
+        {
+            newest.Enqueue(record, record.UploadedAt);
+            if (newest.Count > maxResults)
+            {
+                newest.Dequeue();
+            }
+        }
+
+        return [.. newest.UnorderedItems.Select(static item => item.Element).OrderByDescending(static file => file.UploadedAt)];
     }
 
     private static string? NormalizeListPrefix(string? folder)
@@ -552,11 +538,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         return prefix;
     }
 
-    private static bool MatchesFolderPrefix(string storagePath, string prefix)
-        => storagePath.Replace('\\', '/').TrimStart('/')
-            .StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-
-    public override Task<string?> GetPresignedUrlAsync(
+    public override async Task<string?> GetPresignedUrlAsync(
         string fileId,
         TimeSpan? expiresIn = null,
         CancellationToken cancellationToken = default)
@@ -565,13 +547,8 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
 
         // For local storage, we return the file path as a "URL"
         // In production, cloud providers would return actual presigned URLs
-        if (!_fileIndex.TryGetValue(fileId, out var cloudFile))
-        {
-            return Task.FromResult<string?>(null);
-        }
-
-        var fullPath = GetSafeFullPath(cloudFile.StoragePath);
-        return Task.FromResult<string?>(ToAbsoluteFileUri(fullPath));
+        var cloudFile = await _records.FindAsync(fileId, cancellationToken).ConfigureAwait(false);
+        return cloudFile is null ? null : ToAbsoluteFileUri(GetSafeFullPath(cloudFile.StoragePath));
     }
 
     public override Task<(string Url, string FileId)?> GetPresignedUploadUrlAsync(
@@ -603,25 +580,17 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
     public override async Task<int> CleanupExpiredFilesAsync(CancellationToken cancellationToken = default)
     {
         var now = DateTimeOffset.UtcNow;
-        var expiredFiles = _fileIndex.Values
-            .Where(f => f.ExpiresAt.HasValue && f.ExpiresAt.Value <= now)
-            .ToList();
-
-        // Not a `.Where(...).Count()`: DeleteIfMatchAsync is an awaited side-effecting deletion
-        // attempted for every expired file, not a pure predicate, so every element must still
-        // be visited regardless of its outcome; only the counting is conditional.
         var cleanedCount = 0;
-        // codeql[cs/linq/missed-where]: awaits a delete for every expired file, so the count is not a pure filter
-        foreach (var file in expiredFiles)
+        await foreach (var file in _records.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (string.IsNullOrWhiteSpace(file.ETag))
+            if (file.ExpiresAt is not { } expiresAt || expiresAt > now)
             {
                 continue;
             }
 
             try
             {
-                cleanedCount += await DeleteIfMatchAsync(file.FileId, file.ETag, cancellationToken)
+                cleanedCount += await DeleteIfMatchAsync(file.FileId, file.ETag!, cancellationToken)
                     .ConfigureAwait(false) ? 1 : 0;
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
@@ -646,115 +615,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             FileStorageLog.StorageDirectoryCreated(Logger, _basePath);
         }
 
-        if (!Directory.Exists(_metadataPath))
-        {
-            Directory.CreateDirectory(_metadataPath);
-        }
-
-        // Load existing metadata
-        LoadExistingMetadata();
-    }
-
-    private void LoadExistingMetadata()
-    {
-        if (!Directory.Exists(_metadataPath))
-        {
-            return;
-        }
-
-        var metadataFiles = Directory.GetFiles(_metadataPath, "*.json");
-        foreach (var file in metadataFiles)
-        {
-            try
-            {
-                var json = File.ReadAllText(file);
-                var cloudFile = JsonSerializer.Deserialize(json, FileStorageJsonContext.Default.CloudFile);
-                if (cloudFile is not null)
-                {
-                    // Metadata written before generation validators were introduced has no
-                    // ETag. Give that on-disk generation a stable legacy validator at startup
-                    // so expiry cleanup can remain conditional instead of either leaking it
-                    // forever or risking deletion of a later replacement.
-                    if (string.IsNullOrWhiteSpace(cloudFile.ETag))
-                    {
-                        cloudFile = cloudFile with
-                        {
-                            ETag = $"legacy-{cloudFile.UploadedAt.UtcDateTime.Ticks:x16}-{cloudFile.SizeBytes:x16}",
-                        };
-                    }
-
-                    _fileIndex[cloudFile.FileId] = cloudFile;
-                    _metadataFilePaths[cloudFile.FileId] = file;
-
-                    // Rebuild batch index
-                    if (cloudFile.Metadata.TryGetValue("BatchId", out var batchId))
-                    {
-                        var batchFiles = BatchIndex.GetOrAdd(batchId, _ => new ConcurrentDictionary<string, byte>());
-                        _ = batchFiles.TryAdd(cloudFile.FileId, 0);
-                    }
-                }
-            }
-            // Intentionally generic: this is best-effort startup metadata loading over every
-            // file in the metadata directory; a single corrupt or unreadable metadata file
-            // must not abort loading the rest or prevent storage from initializing.
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                FileStorageLog.MetadataLoadFailed(Logger, ex, file);
-            }
-        }
-
-        FileStorageLog.MetadataLoaded(Logger, _fileIndex.Count);
-    }
-
-    private async Task SaveMetadataAsync(CloudFile cloudFile, CancellationToken cancellationToken)
-    {
-        var metadataFile = GetMetadataFilePath(cloudFile.FileId);
-        var pending = metadataFile + "." + Guid.NewGuid().ToString("N") + ".pending";
-        try
-        {
-            var json = JsonSerializer.Serialize(cloudFile, FileStorageJsonContext.Default.CloudFile);
-            await File.WriteAllTextAsync(pending, json, cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(pending, metadataFile, overwrite: true);
-            if (_metadataFilePaths.TryGetValue(cloudFile.FileId, out var previousMetadataFile)
-                && !string.Equals(previousMetadataFile, metadataFile, StringComparison.Ordinal)
-                && File.Exists(previousMetadataFile))
-            {
-                TryDeleteGeneration(previousMetadataFile, cloudFile.FileId);
-            }
-
-            _metadataFilePaths[cloudFile.FileId] = metadataFile;
-        }
-        finally
-        {
-            TryDeleteGeneration(pending, cloudFile.FileId);
-        }
-    }
-
-    private string GetMetadataFilePath(string fileId)
-    {
-        // Deterministic publish flows can use slash-bearing object keys as fileIds.
-        // Percent-encode '%' and path/drive delimiters injectively so distinct keys
-        // (such as "a/b" and "a_b") never collide while keeping the metadata file flat
-        // under _metadataPath so Directory.GetFiles(*.json) still finds it.
-        var safeName = fileId
-            .Replace("%", "%25", StringComparison.Ordinal)
-            .Replace("/", "%2F", StringComparison.Ordinal)
-            .Replace("\\", "%5C", StringComparison.Ordinal)
-            .Replace(":", "%3A", StringComparison.Ordinal);
-
-        // Defence-in-depth: resolve and verify containment the same way GetSafeFullPath
-        // does for storage paths.
-        var candidate = Path.GetFullPath(Path.Join(_metadataPath, $"{safeName}.json"));
-        var root = Path.GetFullPath(_metadataPath) + Path.DirectorySeparatorChar;
-        if (!candidate.StartsWith(root, StringComparison.Ordinal))
-        {
-            throw new ArgumentException(
-                "The resolved metadata path escapes the metadata directory.",
-                nameof(fileId));
-        }
-
-        return candidate;
+        _records.Initialize();
     }
 
     private static void ValidateObjectKeyOverride(string objectKey)
@@ -819,7 +680,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
                 nameof(storagePath));
         }
 
-        var metadataRoot = Path.GetFullPath(_metadataPath);
+        var metadataRoot = _records.DirectoryPath;
         var metadataPrefix = metadataRoot + Path.DirectorySeparatorChar;
         if (string.Equals(combined, metadataRoot, StringComparison.OrdinalIgnoreCase)
             || combined.StartsWith(metadataPrefix, StringComparison.OrdinalIgnoreCase))

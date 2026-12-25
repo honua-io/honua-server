@@ -34,6 +34,7 @@ internal static class HealthEndpoints
         // expiration, so a store loss or dependency outage stays invisible to orchestration.
         _ = endpoints.MapMethods("/healthz/live", [HttpMethods.Get], HandleLivenessProbe)
             .WithDisplayName("Liveness Probe")
+            .WithMetadata(SkipCatalogOutputCacheMetadata.Instance)
             .CacheOutput(static policy => policy.NoCache())
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance);
         _ = endpoints.MapMethods("/healthz/live", NonGetMethods, HandleGetMethodNotAllowed)
@@ -42,6 +43,7 @@ internal static class HealthEndpoints
 
         _ = endpoints.MapMethods("/healthz/ready", [HttpMethods.Get], HandleReadinessProbe)
             .WithDisplayName("Readiness Probe")
+            .WithMetadata(SkipCatalogOutputCacheMetadata.Instance)
             .CacheOutput(static policy => policy.NoCache())
             .WithMetadata(TenantIndependentControlPlaneMetadata.Instance);
         _ = endpoints.MapMethods("/healthz/ready", NonGetMethods, HandleGetMethodNotAllowed)

@@ -24,6 +24,8 @@ internal sealed class GeoParquetNestedScalarWriter
     private const long MaxUnixSeconds = 253_402_300_799L;
     private const int MaxDecimalPrecision = 1000;
 
+    private static readonly double _bitsPerDecimalDigit = Math.Log2(10);
+
     private readonly (int Precision, int Scale)? _decimal;
     private readonly long? _timestampUnitsPerSecond;
     private readonly string _timestampSuffix;
@@ -147,11 +149,14 @@ internal sealed class GeoParquetNestedScalarWriter
             throw new InvalidDataException("GeoParquet decimal column has an invalid precision or scale.");
         }
 
-        var digits = BigInteger.Abs(unscaled).ToString(CultureInfo.InvariantCulture);
-        if (digits.Length > declared.Precision)
+        var magnitude = BigInteger.Abs(unscaled);
+        if (magnitude.GetBitLength() > Math.Ceiling(declared.Precision * _bitsPerDecimalDigit)
+            || magnitude >= BigInteger.Pow(10, declared.Precision))
         {
             throw new InvalidDataException("GeoParquet decimal value does not fit its declared precision and scale.");
         }
+
+        var digits = magnitude.ToString(CultureInfo.InvariantCulture);
         var sign = unscaled.Sign < 0 ? "-" : string.Empty;
         if (declared.Scale == 0)
         {

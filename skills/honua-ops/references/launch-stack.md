@@ -4,7 +4,7 @@ The install is one CloudFormation stack: ECS Fargate, RDS PostgreSQL, S3 and Clo
 
 ## Connect
 
-Use `/mcp` on the host in `HonuaUrl` with an agent key that a person created in Console, sent as `X-API-Key`. There is no separate management endpoint. No `/mcp` can be deliberate: `Mcp=Off` removes it, and `AdminAccess=IpAllowlist` limits it to listed addresses. Do not widen either without the owner's decision.
+Use `/mcp` on the host in `HonuaUrl` with an agent key that a person created in Console, sent as `X-API-Key`. There is no separate management endpoint. No `/mcp` can be deliberate: `Mcp=Off` removes it, so does an `EnabledProtocols` list without `mcp`, and `AdminAccess=IpAllowlist` limits it to listed addresses. Do not widen any of them without the owner's decision.
 
 ## Where to look
 
@@ -26,15 +26,17 @@ Use the person's read-only AWS access; never ask them to paste credentials. Stop
 5. Server logs from the time it began.
 6. Certificate status, DNS and web firewall blocks when the tasks and targets are healthy.
 
-Report the cause and the stack change that fixes it. If a health path answers and only `/mcp` does not, check the key, `Mcp` and `AdminAccess` before anything else.
+Report the cause and the stack change that fixes it. If a health path answers and only `/mcp` does not, check the key, `Mcp`, `EnabledProtocols` (empty, or a list that contains `mcp`) and `AdminAccess` before anything else.
 
 ## Upgrade
 
-An upgrade is a stack update to a newer published template, or a new `ServerImageUri` digest. The MCP upgrade and rollback proposals are for the Compose install; do not use them here.
+An upgrade is a stack update to a newer published template, or a new `ServerImageUri` digest. When `ServerImageUri` is set, it wins over the image of the template: a template update alone then keeps the old server. Ask the owner to clear it or to change it together with the template. The MCP upgrade and rollback proposals are for the Compose install; do not use them here.
 
-1. Create a change set and show the person what it replaces. They run it, with CloudFormation rollback on (`--no-disable-rollback`).
-2. The stack takes a database snapshot named `DB-pre-upgrade-TIMESTAMP` before new tasks start. Confirm that it is `available`.
-3. The upgrade is done when the stack is `UPDATE_COMPLETE`, the targets are healthy and `honua_ops_findings` shows nothing new.
+1. Note the current parameter values, the image of the running server task and `version` from `honua_admin_server_status` (`?view=configure`).
+2. Create a change set that passes every existing parameter: `UsePreviousValue=true` for each one that should stay, a value only for what the person asked to change. A parameter that is left out takes the default of the new template, which can change a setting the owner chose, such as `AdminAccess` or `Protection`.
+3. Compare all parameter values of the change set with the noted ones, and show the person every difference, every modified resource and every replacement. They run it, with CloudFormation rollback on (`--no-disable-rollback`).
+4. The stack takes a database snapshot named `DB-pre-upgrade-TIMESTAMP` before new tasks start. Confirm that it is `available`.
+5. The upgrade is done when the stack is `UPDATE_COMPLETE`, the targets are healthy, `honua_ops_findings` shows nothing new, and the server itself moved: the running tasks use the image digest that the new template or the new `ServerImageUri` names, and `honua_admin_server_status` reports the `version` of that release. The stack output `ReleaseVersion` names the template, not the running server.
 
 ## Failed upgrade
 

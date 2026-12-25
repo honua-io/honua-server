@@ -358,11 +358,14 @@ public sealed partial class AwsEcsAlbDeployBackendTests
         };
 
     private static Task<AwsAlbListenerRuleState> SetCanaryShareAsync(StubAwsAlbClient albClient, int share)
+        => SetWeightsAsync(albClient, share, 100 - share);
+
+    private static Task<AwsAlbListenerRuleState> SetWeightsAsync(StubAwsAlbClient albClient, int canaryWeight, int stableWeight)
         => albClient.UpdateListenerRuleWeightsAsync(
             ListenerRuleArn,
             [
-                new AwsAlbTargetGroupWeight { TargetGroupArn = CanaryTargetGroupArn, Weight = share },
-                new AwsAlbTargetGroupWeight { TargetGroupArn = StableTargetGroupArn, Weight = 100 - share }
+                new AwsAlbTargetGroupWeight { TargetGroupArn = CanaryTargetGroupArn, Weight = canaryWeight },
+                new AwsAlbTargetGroupWeight { TargetGroupArn = StableTargetGroupArn, Weight = stableWeight }
             ],
             "us-east-1");
 

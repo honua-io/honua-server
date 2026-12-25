@@ -71,6 +71,11 @@ internal sealed partial class FormSubmissionService
         activity?.SetTag("honua.operation", "submit");
         activity?.SetTag("honua.forms.form_id", formId);
 
+        if (await FindRefusalBeforeReadingAsync(context, formId).ConfigureAwait(false) is { } refusal)
+        {
+            return refusal;
+        }
+
         var parseResult = await ReadSubmissionAsync(context).ConfigureAwait(false);
         if (parseResult.Request is null)
         {
@@ -86,7 +91,7 @@ internal sealed partial class FormSubmissionService
         var packageVersion = await ResolvePackageVersionAsync(formId, request, context.RequestAborted).ConfigureAwait(false);
         if (packageVersion is null)
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, $"Published form package '{formId}' was not found.");
+            return FormNotFound(context, formId);
         }
 
         request = NormalizeAttachmentDescriptors(request, parseResult.Files);
@@ -95,25 +100,22 @@ internal sealed partial class FormSubmissionService
 
         var targetMetadata = await _targetMetadataResolver.ResolveAsync(packageVersion.Package.Target, context.RequestAborted)
             .ConfigureAwait(false);
-        if (targetMetadata.Service is null ||
-            targetMetadata.Publication is null ||
-            targetMetadata.Resource is null ||
-            targetMetadata.StorageLayerId is not int storageLayerId ||
-            !TenantScopeHelpers.IsTenantVisible(context, targetMetadata.Publication, targetMetadata.Resource, targetMetadata.Service))
+        if (!IsVisibleTarget(context, targetMetadata))
         {
-            return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status404NotFound, "Target service or layer for the form package was not found.");
+            return TargetNotFound(context);
         }
+
+        var storageLayerId = targetMetadata.StorageLayerId!.Value;
 
         var authorizationFailure = await ServiceDataEditorAuthorization.RequireResourceDataEditorAsync(
             context,
-            targetMetadata.Resource,
+            targetMetadata.Resource!,
             targetMetadata.Service,
             MapSubmissionOperation(request.Operation),
             context.RequestAborted).ConfigureAwait(false);
         if (authorizationFailure is not null)
         {
-            await RecordAuditAsync(context, "forms.submission.create", packageVersion.FormId, AuditOutcome.Denied, $"{{\"version\":{packageVersion.Version}}}", context.RequestAborted)
-                .ConfigureAwait(false);
+            await RecordDeniedSubmissionAsync(context, packageVersion).ConfigureAwait(false);
             return authorizationFailure;
         }
 
@@ -198,7 +200,7 @@ internal sealed partial class FormSubmissionService
             var submissionEdit = new FormSubmissionEdit(
                 submissionId,
                 targetMetadata,
-                BuildEditRequest(packageVersion.Package, request, targetMetadata.Resource))
+                BuildEditRequest(packageVersion.Package, request, targetMetadata.Resource!))
             {
                 Dispatch = dispatch
             };
@@ -314,10 +316,7 @@ internal sealed partial class FormSubmissionService
         if (request.FormVersion is int version)
         {
             var packageVersion = await _store.GetVersionAsync(formId, version, cancellationToken).ConfigureAwait(false);
-            return packageVersion is not null &&
-                   string.Equals(packageVersion.Status, FormPackageStatus.Published, StringComparison.OrdinalIgnoreCase)
-                ? packageVersion
-                : null;
+            return packageVersion is not null && IsReleased(packageVersion) ? packageVersion : null;
         }
 
         return await _store.GetCurrentVersionAsync(formId, FormPackageStatus.Published, cancellationToken)
@@ -441,8 +440,7 @@ internal sealed partial class FormSubmissionService
 
             using var reader = new StreamReader(context.Request.Body, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: false);
             var raw = await reader.ReadToEndAsync(context.RequestAborted).ConfigureAwait(false);
-            var jsonRequest = JsonSerializer.Deserialize(raw, FormPackageJsonContext.Default.FormSubmissionRequest);
-            return new SubmissionParseResult(jsonRequest, null, raw, new FormFileCollection());
+            return ParseSubmission(raw, new FormFileCollection());
         }
         catch (JsonException)
         {
@@ -468,8 +466,19 @@ internal sealed partial class FormSubmissionService
             return new SubmissionParseResult(null, "Multipart submissions must include a 'submission' JSON part.", string.Empty, new FormFileCollection());
         }
 
-        var request = JsonSerializer.Deserialize(submissionJson, FormPackageJsonContext.Default.FormSubmissionRequest);
-        return new SubmissionParseResult(request, null, submissionJson, form.Files);
+        return ParseSubmission(submissionJson, form.Files);
+    }
+
+    private static SubmissionParseResult ParseSubmission(string submissionJson, IFormFileCollection files)
+    {
+        var submission = Encoding.UTF8.GetBytes(submissionJson);
+        if (FormSubmissionEntryLimits.FindError(submission) is { } limitError)
+        {
+            return new SubmissionParseResult(null, limitError, string.Empty, files);
+        }
+
+        var request = JsonSerializer.Deserialize(submission, FormPackageJsonContext.Default.FormSubmissionRequest);
+        return new SubmissionParseResult(request, null, submissionJson, files);
     }
 
     private static FormSubmissionRequest ApplyHeaderClientId(FormSubmissionRequest request, HttpContext context)

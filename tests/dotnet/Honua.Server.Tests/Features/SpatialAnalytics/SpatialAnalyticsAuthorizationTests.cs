@@ -72,6 +72,12 @@ public sealed class SpatialAnalyticsAuthorizationTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.Security)]
+    [Endpoint("POST /ogc/features/query")]
+    public Task AdHocQuery_ProtectedLayer_AnonymousRequestIsUnauthorized()
+        => AssertProtectedLayerPostAsync("/ogc/features/query", """{"collections":["0"]}""");
+
+    [IntegrationTest]
+    [Operation(Operations.Security)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryH3")]
     [SecurityTest]
     public async Task H3_ProtectedLayer_AnonymousRequestIsUnauthorized()
@@ -101,11 +107,11 @@ public sealed class SpatialAnalyticsAuthorizationTests : IAsyncLifetime
         await response.AssertGeoServicesErrorAsync(403);
     }
 
-    private async Task AssertProtectedLayerPostAsync(string path)
+    private async Task AssertProtectedLayerPostAsync(string path, string json = "{}")
     {
         RestrictLayer();
         using var client = _fixture.CreateClient();
-        using var body = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var body = new StringContent(json, Encoding.UTF8, "application/json");
         using var response = await client.PostAsync(path, body);
 
         if (path.StartsWith("/rest/", StringComparison.Ordinal))

@@ -218,7 +218,7 @@ internal sealed partial class GeoServerImportService
             return CreateExecutionStepResult(
                 step,
                 "manual-review",
-                "The reviewed GeoServer migration plan requires operator review before this item can be applied.");
+                DescribeHeldStep(step, scope));
         }
 
         // Slice 1: persist layer-group catalog entries as Honua services. Data-copy,
@@ -327,21 +327,23 @@ internal sealed partial class GeoServerImportService
         // through to the original publish path which preserves slice-1 behavior.
         var publishSchema = target.Schema;
         var publishTable = target.Table;
+        MigrationFeatureCopyRequest? copyRequest = null;
         MigrationFeatureCopyOutcome? copyOutcome = null;
         if (scope.Request.ApplyMode && _catalogWriter != null)
         {
             var copyTargetTable = BuildFeatureCopyTargetTable(target, step.SourceId);
+            copyRequest = new MigrationFeatureCopyRequest
+            {
+                SourceSchema = target.Schema,
+                SourceTable = target.Table,
+                TargetSchema = FeatureCopySchema,
+                TargetTable = copyTargetTable
+            };
             try
             {
                 copyOutcome = await _catalogWriter.CopyFeatureDataAsync(
                         _connectionProvider.GetConnectionString(),
-                        new MigrationFeatureCopyRequest
-                        {
-                            SourceSchema = target.Schema,
-                            SourceTable = target.Table,
-                            TargetSchema = "honua_data",
-                            TargetTable = copyTargetTable
-                        },
+                        copyRequest,
                         cancellationToken)
                     .ConfigureAwait(false);
 
@@ -356,7 +358,7 @@ internal sealed partial class GeoServerImportService
                 if (copyOutcome.Status == MigrationFeatureCopyStatus.Copied ||
                     copyOutcome.Status == MigrationFeatureCopyStatus.AlreadyApplied)
                 {
-                    publishSchema = "honua_data";
+                    publishSchema = FeatureCopySchema;
                     publishTable = copyTargetTable;
                 }
             }
@@ -381,6 +383,7 @@ internal sealed partial class GeoServerImportService
                 Request = scope.Request
             });
 
+        var rowsNote = DescribeRows(copyOutcome, target, publishTable);
         try
         {
             var publishedLayer = await _layerPublishingService.PublishLayerAsync(
@@ -389,19 +392,10 @@ internal sealed partial class GeoServerImportService
                     cancellationToken)
                 .ConfigureAwait(false);
 
-            var copyNote = copyOutcome switch
-            {
-                { Status: MigrationFeatureCopyStatus.Copied } c =>
-                    $" Copied {c.RowCount} feature rows into honua_data.{publishTable}.",
-                { Status: MigrationFeatureCopyStatus.AlreadyApplied } c =>
-                    $" Reused existing honua_data.{publishTable} ({c.RowCount} feature rows present).",
-                _ => string.Empty
-            };
-
             return CreateExecutionStepResult(
                 step,
                 "applied",
-                $"Published catalog layer {publishedLayer.StorageLayerId} from target table {publishSchema}.{publishTable}.{copyNote}",
+                $"Published catalog layer {publishedLayer.StorageLayerId} from target table {publishSchema}.{publishTable}. {rowsNote}",
                 publishedLayer.StorageLayerId);
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Conflict)
@@ -411,6 +405,7 @@ internal sealed partial class GeoServerImportService
                     {
                         Step = step,
                         PublishRequest = publishRequest,
+                        RowsNote = rowsNote,
                         ExistingLayerId = ex.LayerId,
                         IsSourceTable = string.Equals(publishTable, target.Table, StringComparison.Ordinal),
                         PublishedLayerIdsBySourceId = scope.PublishedLayerIdsBySourceId
@@ -426,9 +421,12 @@ internal sealed partial class GeoServerImportService
         }
         catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Validation)
         {
-            return CreateUnpublishedLayerResult(
-                step,
-                "The target table failed catalog publication validation and requires operator review.");
+            if (copyRequest is not null && copyOutcome?.Status == MigrationFeatureCopyStatus.Copied)
+            {
+                await DiscardUnpublishedCopyAsync(step, copyRequest, cancellationToken).ConfigureAwait(false);
+            }
+
+            return CreateUnpublishedLayerResult(step, DescribeRefusedTable($"{publishSchema}.{publishTable}", copyOutcome, ex.Message));
         }
         catch (LayerPublishingException)
         {
@@ -445,107 +443,6 @@ internal sealed partial class GeoServerImportService
                 "failed",
                 "The catalog apply step failed unexpectedly and requires operator review.");
         }
-    }
-
-    private sealed record LayerPublishConflict
-    {
-        public required MigrationApplyPlanStep Step { get; init; }
-        public required LayerPublishRequest PublishRequest { get; init; }
-        public required int? ExistingLayerId { get; init; }
-
-        // False for the layer's own copy, which no other source layer can have published.
-        public required bool IsSourceTable { get; init; }
-        public required IReadOnlyDictionary<string, int> PublishedLayerIdsBySourceId { get; init; }
-    }
-
-    private async Task<MigrationApplyExecutionStepResult> HandleLayerPublishingConflictAsync(
-        LayerPublishConflict conflict,
-        CancellationToken cancellationToken)
-    {
-        var (step, publishRequest) = (conflict.Step, conflict.PublishRequest);
-        if (_layerPublishingService == null || conflict.ExistingLayerId is not { } existingLayerId)
-        {
-            return CreateExecutionStepResult(
-                step,
-                "manual-review",
-                "A catalog layer for the target table already exists, but the publisher did not return the existing layer id needed to link it to the target service.");
-        }
-
-        try
-        {
-            if (await FindOtherLayerOnTableAsync(conflict, existingLayerId, cancellationToken).ConfigureAwait(false) is { } otherLayer)
-            {
-                return CreateExecutionStepResult(
-                    step,
-                    "manual-review",
-                    $"Table {publishRequest.Schema}.{publishRequest.Table} is already published as catalog layer {existingLayerId} for '{otherLayer}'. A table publishes one layer, so this layer was not created; publish it from its own table or view.");
-            }
-
-            var linkedLayer = await _layerPublishingService.LinkExistingLayerToServiceAsync(
-                    _connectionProvider.GetConnectionString(),
-                    existingLayerId,
-                    publishRequest.ServiceName ?? "default",
-                    publishRequest.Enabled,
-                    cancellationToken)
-                .ConfigureAwait(false);
-
-            if (linkedLayer == null)
-            {
-                return CreateExecutionStepResult(
-                    step,
-                    "manual-review",
-                    "A catalog layer for the target table already exists, but it could not be linked to the target service automatically.");
-            }
-
-            return CreateExecutionStepResult(
-                step,
-                "already-applied",
-                $"Catalog layer {linkedLayer.StorageLayerId} already exists for target table {publishRequest.Schema}.{publishRequest.Table} and is linked to target service {linkedLayer.ServiceName}.",
-                linkedLayer.StorageLayerId);
-        }
-        catch (LayerPublishingException refused) when (refused.ErrorKind == LayerPublishingErrorKind.Validation)
-        {
-            return CreateExecutionStepResult(
-                step,
-                "manual-review",
-                $"Catalog layer {existingLayerId} already exists, but it could not be linked to the target service: {refused.Message}");
-        }
-        catch (LayerPublishingException)
-        {
-            return CreateExecutionStepResult(
-                step,
-                "failed",
-                "The catalog apply conflict recovery failed in the target catalog publisher and requires operator review.");
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Log.ApplyStepFailed(_logger, "conflict-recovery", step.SourceId, ex);
-            return CreateExecutionStepResult(
-                step,
-                "failed",
-                "The catalog apply conflict recovery failed unexpectedly and requires operator review.");
-        }
-    }
-
-    // Names the different source layer that already publishes the table, from this run or an earlier
-    // one; null when the published layer is this one.
-    private async Task<string?> FindOtherLayerOnTableAsync(
-        LayerPublishConflict conflict, int existingLayerId, CancellationToken cancellationToken)
-    {
-        if (!conflict.IsSourceTable)
-        {
-            return null;
-        }
-
-        if (conflict.PublishedLayerIdsBySourceId.FirstOrDefault(published => published.Value == existingLayerId).Key is { } sourceId)
-        {
-            return sourceId;
-        }
-
-        var existingName = await _layerPublishingService!.FindLayerNameAsync(
-                _connectionProvider.GetConnectionString(), existingLayerId, cancellationToken)
-            .ConfigureAwait(false);
-        return string.Equals(existingName, conflict.PublishRequest.LayerName, StringComparison.OrdinalIgnoreCase) ? null : existingName;
     }
 
     private async Task<IReadOnlyList<MigrationApplyExecutionStepResult>> ApplyWorkspaceCatalogStepsAsync(

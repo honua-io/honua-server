@@ -21,6 +21,7 @@
     "normalization-envelope": "v3",
     "export-collection": "1.0.0",
     "zarr-support": "v1",
-    "staged-artifact-reference": "1"
+    "staged-artifact-reference": "1",
+    "support-telemetry": "v1"
   }
 }

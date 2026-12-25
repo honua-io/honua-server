@@ -51,6 +51,7 @@ internal sealed partial class ConsoleJobService
             return null;
         }
 
+        job = ImportJobMessages.ForCaller(user, serviceProvider, job);
         if (eventCursor is not null && eventCursor != "start"
             && (eventCursor.Length > 128 || !TryDecodeOffsetCursor(eventCursor, out _, out _)))
         {
@@ -99,6 +100,12 @@ internal sealed partial class ConsoleJobService
         }
 
         var artifacts = await BuildDiagnosticArtifactsAsync(job, now, missing, cancellationToken).ConfigureAwait(false);
+        if (!IncludesFileLinks(user))
+        {
+            steps = WithoutFileLinks(steps);
+            artifacts = artifacts with { Items = WithoutFileLinks(artifacts.Items) };
+        }
+
         var release = BuildRelease(job, missing, operatorView);
         var lifecycle = BuildLifecycle(job, now, missing);
         var worker = BuildWorker(job, now, operatorView);

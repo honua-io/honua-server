@@ -87,7 +87,7 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
         {
-            throw new InvalidOperationException(
+            throw new DuplicateReadPolicyException(
                 $"A field-mask policy for role '{policy.Role}', service '{policy.Service}', layer '{policy.Layer}', attribute '{policy.Attribute}' already exists.",
                 ex);
         }

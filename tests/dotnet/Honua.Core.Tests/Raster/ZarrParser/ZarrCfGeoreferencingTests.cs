@@ -155,6 +155,85 @@ public sealed class ZarrCfGeoreferencingTests
         var objects = Store(latitudes: [37.70, 37.75, 37.80, 37.85]);
         objects[$"{Root}/sea_surface_temperature/0.0.0"] = Enumerable.Range(0, 16)
             .SelectMany(cell => BitConverter.GetBytes(100f + (cell / 4 * 10) + (cell % 4))).ToArray();
+        var firstHour = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        var result = await ReadPointAsync(objects, (-122.50, latitude), firstHour);
+
+        result.Status.Should().Be(ZarrPointSliceReadStatus.Success, result.Error);
+        result.Value.Should().Be(expected);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(-90, ZarrPointSliceReadStatus.Success, 103f)]
+    [InlineData(270, ZarrPointSliceReadStatus.Success, 103f)]
+    [InlineData(-359, ZarrPointSliceReadStatus.Success, 100f)]
+    [InlineData(-500, ZarrPointSliceReadStatus.OutsideCoverage, null)]
+    public async Task ReadPoint_LongitudesFrom0To360_ReadsTheCellAtThatLongitude(
+        double longitude, ZarrPointSliceReadStatus status, float? expected)
+    {
+        var objects = Store(latitudes: [37.70, 37.75, 37.80, 37.85]);
+        objects[$"{Root}/longitude/0"] = Float64([0, 90, 180, 270]);
+        objects[$"{Root}/sea_surface_temperature/0.0.0"] = Enumerable.Range(0, 16)
+            .SelectMany(cell => BitConverter.GetBytes(100f + (cell / 4 * 10) + (cell % 4))).ToArray();
+
+        var result = await ReadPointAsync(objects, (longitude, 37.70), new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        result.Status.Should().Be(status, result.Error);
+        result.Value.Should().Be(expected);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(new double[] { 0, 24, 96 }, null)]
+    [InlineData(new double[] { 48, 24, 0 }, null)]
+    [InlineData(new double[] { 0, 24, 48 }, "noleap")]
+    [InlineData(new double[] { 0, 24, 48 }, "360_day")]
+    public async Task ReadPoint_TimeAxisThatIsNotEvenAscendingGregorian_IsRefused(double[] hours, string? calendar)
+    {
+        var objects = StoreWithTimes(hours, calendar);
+
+        var metadata = await ReadAsync(objects);
+        var result = await ReadPointAsync(objects, (-122.50, 37.70), new DateTimeOffset(2024, 1, 2, 0, 0, 0, TimeSpan.Zero));
+
+        metadata.Srid.Should().Be(4326, "the grid itself is still usable");
+        metadata.Temporal.Should().BeNull();
+        result.Status.Should().Be(ZarrPointSliceReadStatus.InvalidSelection);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(null)]
+    [InlineData("proleptic_gregorian")]
+    public async Task ReadPoint_EvenGregorianTimeAxis_ReadsTheStepOfThatTime(string? calendar)
+    {
+        var result = await ReadPointAsync(
+            StoreWithTimes([0, 24, 48], calendar), (-122.50, 37.70), new DateTimeOffset(2024, 1, 2, 0, 0, 0, TimeSpan.Zero));
+
+        result.Status.Should().Be(ZarrPointSliceReadStatus.Success, result.Error);
+        result.Value.Should().Be(1f);
+    }
+
+    // Every cell of a time step holds the index of the step.
+    private static Dictionary<string, byte[]> StoreWithTimes(double[] hours, string? calendar)
+    {
+        var objects = Store(latitudes: [37.70, 37.75, 37.80, 37.85]);
+        Edit(objects, "time/.zarray", array => (array["shape"], array["chunks"]) = (new JsonArray(hours.Length), new JsonArray(hours.Length)));
+        Edit(objects, "time/.zattrs", attributes => attributes["calendar"] = calendar);
+        Edit(objects, "sea_surface_temperature/.zarray", array => array["shape"] = new JsonArray(hours.Length, 4, 4));
+        objects[$"{Root}/time/0"] = Float64(hours);
+        for (var step = 0; step < hours.Length; step++)
+        {
+            objects[$"{Root}/sea_surface_temperature/{step}.0.0"] =
+                Enumerable.Repeat((float)step, 16).SelectMany(BitConverter.GetBytes).ToArray();
+        }
+
+        return objects;
+    }
+
+    private static async Task<ZarrPointSliceReadResult> ReadPointAsync(
+        Dictionary<string, byte[]> objects, (double X, double Y) point, DateTimeOffset time)
+    {
         var registration = new ZarrRegistration
         {
             Id = 1,
@@ -169,13 +248,9 @@ public sealed class ZarrCfGeoreferencingTests
         var store = Substitute.For<IZarrStore>();
         store.ListByLayerAsync(5200, Arg.Any<CancellationToken>()).Returns(Task.FromResult(new[] { registration }));
         var reader = new ZarrPointSliceReader(store, new ZarrSubsetReader(), [new InMemoryZarrRangeReader(objects)]);
-        var firstHour = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
 
-        var result = await reader.ReadAsync(5200, -122.50, latitude, 4326,
-            [new ZarrPointSliceSelection("sea_surface_temperature", "time", firstHour)]);
-
-        result.Status.Should().Be(ZarrPointSliceReadStatus.Success, result.Error);
-        result.Value.Should().Be(expected);
+        return await reader.ReadAsync(5200, point.X, point.Y, 4326,
+            [new ZarrPointSliceSelection("sea_surface_temperature", "time", time.ToUnixTimeMilliseconds())]);
     }
 
     private static Task<ZarrStoreMetadata> ReadAsync(Dictionary<string, byte[]> objects)

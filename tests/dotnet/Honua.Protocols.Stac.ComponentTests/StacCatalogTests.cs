@@ -217,6 +217,36 @@ public sealed class StacCatalogTests : IClassFixture<StacComponentFixture>
 
     [IntegrationTest]
     [Operation(Operations.StacCatalog)]
+    [Endpoint("GET /stac/openapi.json")]
+    public async Task GetOpenApiSpec_DescribesEveryOperationsParametersBodyAndErrors()
+    {
+        using var json = JsonDocument.Parse(await _fixture.Client.GetStringAsync("/stac/openapi.json"));
+
+        var root = json.RootElement;
+        var operations = root.GetProperty("paths").EnumerateObject()
+            .SelectMany(path => path.Value.EnumerateObject()).Select(operation => operation.Value).ToArray();
+        operations.Should().AllSatisfy(operation =>
+        {
+            var responses = operation.GetProperty("responses");
+            responses.GetProperty("200").TryGetProperty("content", out _).Should().BeTrue();
+            responses.TryGetProperty("400", out _).Should().BeTrue();
+        });
+        operations.Select(operation => operation.GetProperty("operationId").GetString()).Should().OnlyHaveUniqueItems();
+
+        var search = root.GetProperty("paths").GetProperty("/stac/search");
+        var parameters = root.GetProperty("components").GetProperty("parameters");
+        search.GetProperty("get").GetProperty("parameters").EnumerateArray()
+            .Select(reference => parameters.GetProperty(reference.GetProperty("$ref").GetString()!.Split('/')[^1]).GetProperty("name").GetString())
+            .Should().BeEquivalentTo(
+                "limit", "offset", "bbox", "datetime", "intersects", "ids", "collections", "fields", "sortby", "filter", "filter-lang", "filter-crs");
+        parameters.GetProperty("limit").GetProperty("schema").GetProperty("minimum").GetInt32().Should().Be(1);
+        search.GetProperty("post").GetProperty("requestBody").GetProperty("required").GetBoolean().Should().BeTrue();
+        root.GetProperty("components").GetProperty("schemas").GetProperty("searchBody").GetProperty("properties")
+            .EnumerateObject().Select(member => member.Name).Should().Contain(["filter", "fields", "sortby", "token"]);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.StacCatalog)]
     [Endpoint("GET /stac")]
     public async Task GetCatalog_EmitsBothGetAndPostSearchLinksWithMethodField()
     {

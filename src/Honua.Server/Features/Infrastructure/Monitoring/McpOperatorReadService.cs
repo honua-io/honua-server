@@ -15,6 +15,7 @@ using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.MultiTenancy;
+using Honua.Server.Features.Admin.Jobs;
 using Honua.Server.Features.Operations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -57,7 +58,7 @@ internal sealed class McpOperatorReadService(
 
         var items = page.Items
             .Where(job => OperationTenantAuthorization.CanAccess(principal, services, OperationTenantAuthorization.OwnerTenantOf(job)))
-            .Select(MapImportSummary)
+            .Select(job => MapImportSummary(ImportJobMessages.ForCaller(principal, services, job)))
             .ToArray();
 
         return JsonSerializer.SerializeToElement(new McpImportListDto
@@ -103,7 +104,9 @@ internal sealed class McpOperatorReadService(
         }, cancellationToken).ConfigureAwait(false);
 
         return JsonSerializer.SerializeToElement(
-            MapImportReport(report, rowPage),
+            AdminDataReadAuthority.CoversEveryLayer(principal, services)
+                ? MapImportReport(report, rowPage)
+                : MapImportReport(report.WithoutSourceValues(), rowPage.WithoutSourceValues()),
             McpOperatorReadOutputJsonContext.Default.McpImportReportDto);
     }
 

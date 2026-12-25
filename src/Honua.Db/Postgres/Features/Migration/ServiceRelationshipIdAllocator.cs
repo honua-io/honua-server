@@ -7,6 +7,7 @@ namespace Honua.Db.Postgres.Features.Migration;
 
 // Assigns GeoServices relationship ids that stay unique across every layer of a target service
 // while keeping reciprocal origin/destination declarations on the same id.
+// A disabled layer keeps its ids for when it is enabled again, so publications count in every lifecycle state.
 internal sealed class ServiceRelationshipIdAllocator
 {
     private readonly Dictionary<string, HashSet<string>> _servicesByResource;
@@ -24,7 +25,7 @@ internal sealed class ServiceRelationshipIdAllocator
         var serviceIds = graph.Services.Select(static s => s.Metadata.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var publication in graph.Publications)
         {
-            if (!serviceIds.Contains(publication.ServiceId) || !IsActivePublication(publication))
+            if (!serviceIds.Contains(publication.ServiceId))
             {
                 continue;
             }
@@ -88,12 +89,6 @@ internal sealed class ServiceRelationshipIdAllocator
 
     private static bool IsUsedByAnotherClass(ServiceIdState[] states, RelationshipClassKey key, int candidateId)
         => states.Any(state => state.IsUsedByAnotherClass(key, candidateId));
-
-    private static bool IsActivePublication(MetadataV2Layer publication)
-        => publication.Status is null
-           || publication.Status.Lifecycle is not (
-               MetadataV2LifecycleStatus.Retired
-               or MetadataV2LifecycleStatus.Archived);
 
     private HashSet<string> CollectServices(string originResourceId, string relatedResourceId)
     {

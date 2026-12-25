@@ -4,7 +4,6 @@
 using Honua.ControlPlane;
 using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Observability.Domain;
-using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Monitoring;
 using Honua.Infrastructure.SharedCaching;
 using Honua.TestKit.Attributes;
@@ -59,33 +58,6 @@ public sealed partial class OpsFindingsServiceTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task Evaluate_CacheInProcessTtlExceedsCdn_EmitsOnlyWhenCdnConfigured()
-    {
-        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
-        var tracker = new SharedCacheObservabilityTracker(clock);
-        var outputTtl = new OutputCacheTtlOptions { MvtTile = TimeSpan.FromHours(1) };
-        var sharedOptions = new SharedCacheOptions { Tile = new SharedCacheLifetime { MaxAgeSeconds = 60, SharedMaxAgeSeconds = 300 } };
-
-        var noCdn = CreateCacheFindingsService(new CacheFindingsTestSetup(clock, tracker)
-        {
-            OutputTtl = outputTtl,
-            SharedOptions = sharedOptions,
-        });
-        Assert.DoesNotContain(await noCdn.EvaluateAsync(), f => f.Rule == OpsFindingsService.RuleCacheInProcessTtlExceedsCdn);
-
-        var withCdn = CreateCacheFindingsService(new CacheFindingsTestSetup(clock, tracker)
-        {
-            Runtime = new SharedCacheRuntimeContext { CdnConfigured = true },
-            OutputTtl = outputTtl,
-            SharedOptions = sharedOptions,
-        });
-        var findings = await withCdn.EvaluateAsync();
-        var tileFinding = Assert.Single(findings, f => f.Rule == OpsFindingsService.RuleCacheInProcessTtlExceedsCdn && f.Subject.WorkloadId == "Tile");
-        Assert.Equal(OpsFindingSeverity.Warning, tileFinding.Severity);
-    }
-
-    [UnitTest]
-    [Operation(Operations.TestInfrastructure)]
     public async Task Evaluate_CachePurgeStormAndFailedPurges_EmitDistinctFindings()
     {
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero));
@@ -99,7 +71,7 @@ public sealed partial class OpsFindingsServiceTests
 
         var service = CreateCacheFindingsService(new CacheFindingsTestSetup(clock, tracker)
         {
-            Runtime = new SharedCacheRuntimeContext { CdnConfigured = true, ReliabilityInFailureHoldOff = true },
+            Runtime = new SharedCacheRuntimeContext { ReliabilityInFailureHoldOff = true },
         });
         var findings = await service.EvaluateAsync();
 
@@ -163,9 +135,6 @@ public sealed partial class OpsFindingsServiceTests
         {
             Shared = setup.Tracker.GetSnapshot(setup.Runtime),
             RevisionLag = effectiveLagTracker.GetSnapshot(now, TimeSpan.FromMinutes(15)),
-            ConfiguredTtlMismatches = setup.Runtime.CdnConfigured
-                ? LiveOpsCacheObservabilitySignal.AuditConfiguredTtls(now, setup.OutputTtl, setup.SharedOptions)
-                : [],
         });
 
         return new OpsFindingsService(
@@ -185,8 +154,6 @@ public sealed partial class OpsFindingsServiceTests
         public CatalogRevisionLagTracker? LagTracker { get; init; }
         public OpsFindingsOptions? Options { get; init; }
         public SharedCacheRuntimeContext Runtime { get; init; }
-        public OutputCacheTtlOptions? OutputTtl { get; init; }
-        public SharedCacheOptions? SharedOptions { get; init; }
     }
 
     private sealed class FakeCacheObservabilitySignal(Func<DateTimeOffset, OpsCacheObservabilitySnapshot> snapshotFactory)

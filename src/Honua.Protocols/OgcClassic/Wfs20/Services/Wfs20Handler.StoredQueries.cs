@@ -15,6 +15,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Shared.Services;
@@ -271,9 +272,9 @@ internal sealed partial class Wfs20Handler
                 ?.Value
                 .Trim(),
             WfsTypeNameBinding.InScopeOf(query));
-        var filterXml = query.Elements()
-            .FirstOrDefault(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase))
-            ?.ToString(SaveOptions.DisableFormatting);
+        var filterElement = query.Elements()
+            .FirstOrDefault(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase));
+        var filterXml = filterElement is null ? null : XmlDocumentSerializer.Serialize(filterElement);
 
         var definition = new StoredQueryDefinition(
             id,

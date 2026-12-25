@@ -4,7 +4,6 @@
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Net.Http.Headers;
 using System.Text;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
@@ -323,9 +322,7 @@ public sealed partial class OgcCoverageImportService
             using var httpRequest = new HttpRequestMessage(HttpMethod.Get, coverageUri);
             if (!string.IsNullOrWhiteSpace(request.Username))
             {
-                var raw = $"{request.Username}:{request.Password ?? string.Empty}";
-                var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(raw));
-                httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Basic", encoded);
+                httpRequest.Headers.Authorization = BasicAuthenticationHeader.Create(request.Username, request.Password);
             }
 
             using var response = await _httpClient

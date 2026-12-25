@@ -101,6 +101,7 @@ internal sealed class FakeFeatureChangeEventStore(int maxRetained = int.MaxValue
             IReadOnlyList<FeatureChangeEvent> matches = _events
                 .Where(e => e.Cursor > (query.Cursor ?? 0))
                 .Where(e => (query.From is null || e.Timestamp >= query.From) && (query.To is null || e.Timestamp <= query.To))
+                .Where(e => query.LayerIds is null || query.LayerIds.Contains(e.LayerId))
                 .Take(query.Limit)
                 .ToArray();
             QueryCompleted?.Invoke();

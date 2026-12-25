@@ -180,7 +180,9 @@ internal static class ProposalEndpoints
             ? await instanceStore.GetAsync(instanceId, context.RequestAborted).ConfigureAwait(false)
             : null;
         var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
-        var detail = ToDetail(proposal, OperationProposalExecutionView.From(proposal, execution), staleReason);
+        var executionView = ProposalContentAccess.ForCaller(
+            context, proposal, OperationProposalExecutionView.From(proposal, execution));
+        var detail = ToDetail(ProposalContentAccess.ForCaller(context, proposal), executionView, staleReason);
         return Results.Json(await ProposalActorNames.For(context).NameAsync(detail, proposal).ConfigureAwait(false),
             ProposalJsonContext.Default.ProposalDetailResponse);
     }
@@ -364,8 +366,8 @@ internal static class ProposalEndpoints
             proposal = await SettleAsync(proposal, context).ConfigureAwait(false);
             var review = await authority.OpenReviewAsync(proposal, context).ConfigureAwait(false);
             var staleReason = await ReadStaleReasonAsync(proposal, context).ConfigureAwait(false);
-            var detail = await ProposalActorNames.For(context).NameAsync(ToDetail(proposal, staleReason: staleReason), proposal)
-                .ConfigureAwait(false);
+            var shown = ToDetail(ProposalContentAccess.ForCaller(context, proposal), staleReason: staleReason);
+            var detail = await ProposalActorNames.For(context).NameAsync(shown, proposal).ConfigureAwait(false);
             return Results.Json(new ProposalHumanReviewResponse { Proposal = detail, Review = review },
                 ProposalHumanReviewJsonContext.Default.ProposalHumanReviewResponse);
         }
@@ -498,7 +500,7 @@ internal static class ProposalEndpoints
     }
 
     private static Task<ProposalDetailResponse> NamedDetailAsync(OperationProposal proposal, HttpContext context)
-        => ProposalActorNames.For(context).NameAsync(ToDetail(proposal), proposal);
+        => ProposalActorNames.For(context).NameAsync(ToDetail(ProposalContentAccess.ForCaller(context, proposal)), proposal);
 
     // The filtered list indexes approval records; detail reads include the bound execution outcome.
     private static ProposalSummaryResponse ToSummary(OperationProposal proposal) => new()

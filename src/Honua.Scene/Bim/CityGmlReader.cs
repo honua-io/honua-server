@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Core.Features.Scene.Domain;
 
 namespace Honua.Core.Features.Scene.Bim;
@@ -86,7 +87,7 @@ public static class CityGmlReader
     {
         // Pre-scan depth with a streaming reader (no tree materialization) so a
         // pathologically deep document is rejected as a CityGmlFormatException
-        // instead of StackOverflowing XDocument.Load below.
+        // instead of StackOverflowing the load below.
         EnsureDepthWithinLimit(source, length, cancellationToken);
 
         XDocument document;
@@ -94,7 +95,7 @@ public static class CityGmlReader
         {
             using var stream = new CancellableReadStream(source, length, cancellationToken);
             using var reader = System.Xml.XmlReader.Create(stream, CreateReaderSettings());
-            document = XDocument.Load(reader);
+            document = XmlDocumentLoader.Load(reader);
         }
         catch (System.Xml.XmlException ex)
         {

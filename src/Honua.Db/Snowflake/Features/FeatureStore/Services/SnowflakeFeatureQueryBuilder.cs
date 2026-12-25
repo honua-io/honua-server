@@ -475,6 +475,12 @@ internal static partial class SnowflakeFeatureQueryBuilder
 
     private static void AppendObjectIdsFilter(StringBuilder sb, SnowflakeLayerMapping mapping, FeatureQuery query, List<object> parameters)
     {
+        if (query.AfterFeatureId is { } afterFeatureId)
+        {
+            sb.Append(" AND ").Append(mapping.QuotedPrimaryKeyColumn).Append(" > ?");
+            parameters.Add(afterFeatureId);
+        }
+
         if (!query.ObjectIds.HasValue || query.ObjectIds.Value.IsDefaultOrEmpty)
         {
             return;

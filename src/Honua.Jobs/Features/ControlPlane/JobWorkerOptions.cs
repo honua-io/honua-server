@@ -44,7 +44,8 @@ internal sealed record JobExecutionCoordination(
 
 internal sealed record JobExecutionRuntime(
     JobExecutionCoordination Coordination,
-    ILogger<JobExecutionService> Logger);
+    ILogger<JobExecutionService> Logger,
+    ITaskDeploymentProbe? DeploymentProbe = null);
 
 internal sealed record JobReconciliationContext(
     IJobStoreClock? StoreClock = null,

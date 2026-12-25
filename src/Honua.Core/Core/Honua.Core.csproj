@@ -54,8 +54,10 @@
     <!-- CRS feature: GSR default datum-transformation parity table. -->
     <EmbeddedResource Include="Features/Infrastructure/Crs/Resources/esri-default-datum-transformations.json" />
     <!-- CRS feature: authoritative PROJJSON catalog for GeoParquet non-4326 output CRS metadata. -->
+    <EmbeddedResource Include="Features/Infrastructure/Crs/Resources/epsg-axis-order.txt" />
     <EmbeddedResource Include="Features/Infrastructure/Crs/Resources/geoparquet-crs-projjson.json" />
     <EmbeddedResource Include="Features/Tiles/Catalog/*.json" />
+    <EmbeddedResource Include="Features/Infrastructure/Xml/XmlNameVocabulary.txt" LogicalName="Honua.Core.XmlNameVocabulary.txt" />
   </ItemGroup>
 
   <ItemGroup>

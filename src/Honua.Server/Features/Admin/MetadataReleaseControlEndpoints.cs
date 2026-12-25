@@ -113,12 +113,9 @@ internal static class MetadataReleaseControlEndpoints
                 ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
                 ConflictMessage);
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException exception)
         {
-            return Results.Problem(
-                title: ProblemDetailsHelpers.GetTitle(StatusCodes.Status503ServiceUnavailable),
-                detail: ControlUnavailableMessage,
-                statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, ControlUnavailableMessage);
         }
     }
 }

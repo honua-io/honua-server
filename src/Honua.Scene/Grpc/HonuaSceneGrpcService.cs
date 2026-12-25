@@ -16,6 +16,7 @@ using Proto = Geospatial.V1;
 
 namespace Honua.Scene.Grpc;
 
+[BindServiceMethod(typeof(HonuaSceneServiceBinding), nameof(HonuaSceneServiceBinding.BindService))]
 internal sealed partial class HonuaSceneGrpcService : Proto.SceneService.SceneServiceBase
 {
     private const int MaxPageSize = 1000;

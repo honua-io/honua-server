@@ -5,15 +5,20 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Features.Operations.Services;
 
 public sealed class OperationEnvelopeFactory(
     IOperationInstanceStore instanceStore,
     IAuditLog auditLog,
-    TimeProvider clock) : IOperationEnvelopeFactory
+    TimeProvider clock,
+    ILogger? logger = null) : IOperationEnvelopeFactory
 {
     private const string RequestHashEvidencePrefix = "idempotency-request-sha256:";
+
+    private readonly OperationFaultLog _faultLog = new(logger ?? NullLogger.Instance);
 
     internal static IReadOnlyList<string> PreserveRequestBinding(OperationHandle envelope, IReadOnlyList<string> evidenceRefs)
     {
@@ -45,6 +50,7 @@ public sealed class OperationEnvelopeFactory(
             OperationInstanceId = operationInstanceId,
             OperationId = operationId,
             TenantId = context.TenantId,
+            SubmittedBy = context.PrincipalId,
             CorrelationId = string.IsNullOrWhiteSpace(context.CorrelationId)
                 ? $"corr-{Guid.NewGuid():N}"
                 : context.CorrelationId,
@@ -133,6 +139,7 @@ public sealed class OperationEnvelopeFactory(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _faultLog.Record(envelope, "acceptance", ex);
             if (!ownsAcceptance)
             {
                 return Failure(envelope, $"The idempotent invocation could not be read or audited ({ex.GetType().Name}).");
@@ -222,6 +229,7 @@ public sealed class OperationEnvelopeFactory(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _faultLog.Record(attempted, "acceptance cleanup", ex);
             // Preserve the original dependency/cancellation failure. Never grant
             // actuation when the durable result cannot be established.
         }
@@ -236,6 +244,7 @@ public sealed class OperationEnvelopeFactory(
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _faultLog.Record(failed, "failure persistence", ex);
             return failed with
             {
                 Reason = $"{reason} The failure envelope could not be durably persisted ({ex.GetType().Name}).",

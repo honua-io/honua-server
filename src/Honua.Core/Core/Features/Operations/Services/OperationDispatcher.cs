@@ -8,6 +8,8 @@ using Honua.Core.Exceptions;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Honua.Core.Features.Operations.Services;
 
@@ -26,6 +28,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
     private readonly IOperationApprovalCoverageVerifier? _approvalCoverageVerifier;
     private readonly TimeProvider _clock;
     private readonly IAgentAuthorityStore? _agentAuthorityStore;
+    private readonly OperationFaultLog _faultLog;
 
     public OperationDispatcher(
         IOperationCatalog catalog,
@@ -35,7 +38,8 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         IOperationApprovalBridge? approvalBridge = null,
         IOperationInstanceStore? instanceStore = null,
         IAuditLog? auditLog = null,
-        OperationActuationGuards? guards = null)
+        OperationActuationGuards? guards = null,
+        ILogger<OperationDispatcher>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(executors);
@@ -47,7 +51,8 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         _approvalBridge = approvalBridge;
         _instanceStore = instanceStore ?? new VolatileOperationInstanceStore();
         _auditLog = auditLog ?? new VolatileOperationAuditLog();
-        _envelopeFactory = new OperationEnvelopeFactory(_instanceStore, _auditLog, clock);
+        _faultLog = new OperationFaultLog(logger ?? NullLogger<OperationDispatcher>.Instance);
+        _envelopeFactory = new OperationEnvelopeFactory(_instanceStore, _auditLog, clock, logger);
         _approvalReplayVerifier = guards?.ApprovalReplayVerifier;
         _approvalCoverageVerifier = guards?.ApprovalCoverageVerifier;
         _agentAuthorityStore = guards?.AgentAuthorityStore;
@@ -312,6 +317,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _faultLog.Record(envelope, "validation", ex);
             return await PersistFailureAsync(
                     envelope,
                     $"Operation validation failed ({ex.GetType().Name}).",
@@ -356,6 +362,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _faultLog.Record(envelope, "policy evaluation", ex);
             return await PersistFailureAsync(
                     envelope,
                     $"Operation policy evaluation or evidence persistence failed ({ex.GetType().Name}).",
@@ -417,6 +424,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                _faultLog.Record(envelope, "decision routing", ex);
                 return await PersistFailureAsync(
                         envelope,
                         $"Operation decision routing failed ({ex.GetType().Name}).",
@@ -471,8 +479,9 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
             {
                 executed = await executor.SubmitAsync(request, invocationContext, cancellationToken).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
+                RecordActuationTimeout(envelope, ex, cancellationToken);
                 executed = envelope with
                 {
                     Status = OperationHandleStatus.Indeterminate,
@@ -494,6 +503,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                _faultLog.Record(envelope, "actuation", ex);
                 return await PersistFailureAsync(
                         envelope,
                         $"Operation actuation failed ({ex.GetType().Name}).",
@@ -520,6 +530,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
             OperationInstanceId = operationInstanceId,
             OperationId = descriptor.OperationId,
             TenantId = envelope.TenantId,
+            SubmittedBy = envelope.SubmittedBy,
             CorrelationId = correlationId,
             AuditId = acceptanceAuditId,
             // Actuators return execution results, not approval authority. Retain the
@@ -554,8 +565,9 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
                     terminalAuditTimeout.Token)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
+            _faultLog.Record(completed, "terminal audit", ex);
             terminalAuditId = null;
             completed = completed with
             {
@@ -564,6 +576,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _faultLog.Record(completed, "terminal audit", ex);
             terminalAuditId = null;
             completed = completed with
             {
@@ -585,8 +598,9 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         {
             return await PersistAsync(completed, terminalPersistenceTimeout.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
+            _faultLog.Record(completed, "terminal persistence", ex);
             return completed with
             {
                 Status = OperationHandleStatus.Indeterminate,
@@ -596,12 +610,21 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _faultLog.Record(completed, "terminal persistence", ex);
             return completed with
             {
                 Status = OperationHandleStatus.Indeterminate,
                 UpdatedAt = _clock.GetUtcNow(),
                 Reason = $"Actuation returned, but the terminal envelope could not be persisted ({ex.GetType().Name}).",
             };
+        }
+    }
+
+    private void RecordActuationTimeout(OperationHandle envelope, OperationCanceledException exception, CancellationToken caller)
+    {
+        if (!caller.IsCancellationRequested)
+        {
+            _faultLog.Record(envelope, "actuation", exception);
         }
     }
 
@@ -631,12 +654,9 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         {
             await _instanceStore.SetAsync(failed, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
+            _faultLog.Record(failed, "failure persistence", ex);
             return failed with
             {
                 Reason = $"{reason} The failure envelope could not be durably persisted ({ex.GetType().Name}).",
@@ -694,6 +714,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            _faultLog.Record(cancelled, "cancellation persistence", ex);
             // Cancellation must still propagate. The bounded compensation is best-effort when
             // durable infrastructure itself is unavailable and cannot extend request lifetime.
         }
@@ -891,6 +912,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
                 ?? throw new InvalidOperationException("The canonical operation instance id was not assigned."),
             OperationId = descriptor.OperationId,
             TenantId = context.TenantId,
+            SubmittedBy = context.PrincipalId,
             CorrelationId = context.CorrelationId
                 ?? throw new InvalidOperationException("The canonical correlation id was not assigned."),
             Status = status,

@@ -114,6 +114,8 @@ internal sealed class McpOpsObservabilityReader(
             From = argument.From,
             To = argument.To,
             RuleId = ruleId,
+            RuleName = ruleName,
+            Source = ParseAlertSource(argument.Source),
             Severities = OptionalList(McpOpsReaderHelpers.ParseOptionalEnum<AlertSeverity>(argument.Severity, "severity")),
             LifecycleStatuses = OptionalList(McpOpsReaderHelpers.ParseOptionalEnum<AlertLifecycleStatus>(
                 argument.LifecycleState,
@@ -123,9 +125,7 @@ internal sealed class McpOpsObservabilityReader(
         };
 
         var page = await query.ListAsync(filter, cancellationToken).ConfigureAwait(false);
-        var items = ApplyAlertPostFilters(page.Items, argument.Source, ruleName)
-            .Select(ObservabilityAlertEventResponseMapper.Map)
-            .ToArray();
+        var items = page.Items.Select(ObservabilityAlertEventResponseMapper.Map).ToArray();
 
         var response = new ObservabilityAlertEventPageResponse
         {
@@ -242,34 +242,13 @@ internal sealed class McpOpsObservabilityReader(
         }
     }
 
-    private static IEnumerable<AlertEventSummary> ApplyAlertPostFilters(
-        IReadOnlyList<AlertEventSummary> items,
-        string? source,
-        string? ruleName)
+    private static AlertEventSource? ParseAlertSource(string? source) => Clean(source)?.ToLowerInvariant() switch
     {
-        var filtered = items.AsEnumerable();
-
-        if (!string.IsNullOrWhiteSpace(source))
-        {
-            filtered = source.Trim().ToLowerInvariant() switch
-            {
-                "gis" => filtered.Where(item => item.RuleId is not null),
-                "ops" => filtered.Where(item => item.RuleId is null),
-                _ => throw new GeoprocessingValidationException(
-                    $"Unsupported source '{source}'. Expected 'gis' or 'ops'.")
-            };
-        }
-
-        if (!string.IsNullOrWhiteSpace(ruleName))
-        {
-            filtered = filtered.Where(item => string.Equals(
-                item.RuleName,
-                ruleName,
-                StringComparison.OrdinalIgnoreCase));
-        }
-
-        return filtered;
-    }
+        null => null,
+        "gis" => AlertEventSource.Gis,
+        "ops" => AlertEventSource.Ops,
+        _ => throw new GeoprocessingValidationException($"Unsupported source '{source}'. Expected 'gis' or 'ops'.")
+    };
 
     private static List<OperateEventKind>? ParseOperateKinds(IReadOnlyList<string>? values)
     {

@@ -52,6 +52,15 @@ public sealed class FeatureQueryBuilderOrderingTests
     }
 
     [Fact]
+    public void BuildSelectQuery_AfterFeatureId_ContinuesInKeyOrder()
+    {
+        var result = CreateBuilder().BuildSelectQuery(layerId: 1, new FeatureQuery { AfterFeatureId = 41, Limit = 10 });
+
+        result.Sql.Should().MatchRegex(@"AND objectid > \$\d+ ORDER BY objectid ASC");
+        result.WhereParameters.Should().Contain(41L);
+    }
+
+    [Fact]
     public void BuildQuery_OrderByWithoutNullOrdering_EmitsNoNullsQualifier()
     {
         // Protocols that do not request explicit null placement (CQL2/WFS/GeoServices)

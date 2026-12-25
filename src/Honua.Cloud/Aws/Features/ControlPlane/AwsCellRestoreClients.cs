@@ -8,6 +8,7 @@ using Amazon.RDS.Model;
 using Amazon.Runtime;
 using Amazon.SecretsManager;
 using Amazon.SecretsManager.Model;
+using Honua.Core.Features.ControlPlane.Domain;
 
 namespace Honua.Cloud.Aws.Features.ControlPlane;
 
@@ -440,6 +441,10 @@ internal sealed class AwsSecretStringClient : IDisposable
                 .ConfigureAwait(false);
             return string.IsNullOrWhiteSpace(response.SecretString) ? null : response.SecretString;
         }
+        catch (Exception ex) when (AwsTransientErrors.IsTransient(ex))
+        {
+            throw new DeployProviderTransientException("The secret provider did not answer.", ex);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return null;
@@ -455,6 +460,10 @@ internal sealed class AwsSecretStringClient : IDisposable
                     cancellationToken)
                 .ConfigureAwait(false);
             return true;
+        }
+        catch (Exception ex) when (AwsTransientErrors.IsTransient(ex))
+        {
+            throw new DeployProviderTransientException("The secret provider did not answer.", ex);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

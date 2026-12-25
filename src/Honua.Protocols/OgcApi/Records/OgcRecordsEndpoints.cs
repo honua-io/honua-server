@@ -764,7 +764,7 @@ internal static partial class OgcRecordsEndpoints
                 continue;
             }
 
-            if (bbox is not null && (record.Bbox is null || !Intersects(bbox, record.Bbox.Value)))
+            if (bbox is not null && record.Bbox is { } extent && !Intersects(bbox, extent))
             {
                 continue;
             }

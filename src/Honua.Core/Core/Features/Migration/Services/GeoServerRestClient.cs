@@ -3,7 +3,6 @@
 
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using System.Globalization;
@@ -97,7 +96,7 @@ internal sealed partial class GeoServerRestClient
         var previousAllowUnsafeLocalUrls = UnsafeLocalUrlsAllowed.Value;
 
         _requestAuthorization.Value = !string.IsNullOrEmpty(username) && !string.IsNullOrEmpty(password)
-            ? new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.ASCII.GetBytes($"{username}:{password}")))
+            ? BasicAuthenticationHeader.Create(username, password)
             : null;
         _requestTimeout.Value = TimeSpan.FromSeconds(timeoutSeconds);
         UnsafeLocalUrlsAllowed.Value = allowUnsafeLocalUrls;
@@ -132,7 +131,7 @@ internal sealed partial class GeoServerRestClient
             var serviceEndpoints = await GetServiceEndpointsAsync(baseUrl, cancellationToken);
 
             // Get per-layer security rules when GeoServer REST exposes /security/acl/layers.json
-            var securityRules = await GetSecurityRulesAsync(baseUrl, cancellationToken);
+            var securityRules = await TryGetSecurityRulesAsync(baseUrl, cancellationToken);
 
             // Perform compatibility analysis
             var compatibility = includeCompatibilityAnalysis
@@ -153,7 +152,8 @@ internal sealed partial class GeoServerRestClient
                 LayerGroups = layerGroups,
                 Styles = styles,
                 ServiceEndpoints = serviceEndpoints,
-                SecurityRules = securityRules,
+                SecurityRules = securityRules ?? [],
+                SecurityRulesUnavailable = securityRules is null,
                 CompatibilityAssessment = compatibility,
                 DiscoveredAt = DateTimeOffset.UtcNow
             };

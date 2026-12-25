@@ -5,6 +5,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Schema;
 using System.Xml.Linq;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Infrastructure.Authentication;
 
 namespace Honua.Protocols.GeoServices.Soap;
@@ -45,8 +46,8 @@ internal static class GeoServicesSoapProtocol
         try
         {
             using var reader = SoapRequestXml.CreateReader(context.Request.Body, MaxRequestCharacters);
-            var request = await XDocument.LoadAsync(reader, LoadOptions.None, context.RequestAborted).ConfigureAwait(false);
-            var envelopeNamespace = request.Root?.Name.Namespace;
+            var request = await XmlDocumentLoader.LoadAsync(reader, context.RequestAborted).ConfigureAwait(false);
+            XNamespace? envelopeNamespace = request.Root?.Name.NamespaceUri();
             if (request.Root?.Name.LocalName != "Envelope" ||
                 (envelopeNamespace != Soap11EnvelopeNamespace && envelopeNamespace != Soap12EnvelopeNamespace))
             {
@@ -85,7 +86,7 @@ internal static class GeoServicesSoapProtocol
                     soap));
             }
 
-            if (!GeoServicesSoapNamespaces.IsSupported(operations[0].Name.Namespace))
+            if (!GeoServicesSoapNamespaces.IsSupported(operations[0].Name.NamespaceUri()))
             {
                 return (null, soap, CreateSoapFault(
                     "Unsupported ArcGIS SOAP operation namespace.",
@@ -111,10 +112,7 @@ internal static class GeoServicesSoapProtocol
         // codeql[cs/linq/missed-where]: renames namespaced arguments in place on the same element tree
         foreach (var argument in operation.Descendants())
         {
-            if (argument.Name.Namespace != XNamespace.None)
-            {
-                argument.Name = XNamespace.None + argument.Name.LocalName;
-            }
+            argument.Name = argument.Name.RenamedTo(argument.Name.LocalName, string.Empty);
         }
 
         return operation;

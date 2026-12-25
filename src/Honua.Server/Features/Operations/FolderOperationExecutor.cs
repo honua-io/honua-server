@@ -78,7 +78,10 @@ internal sealed class FolderOperationExecutor(
     internal static string FailureReason(FolderOperationResponse response, OperationPolicyContext context)
         => !string.IsNullOrWhiteSpace(context.ApprovedProposalId) && response.ApprovalRefusal is { } refusal
             ? refusal
-            : $"Admin API returned {response.Status} ({Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(response.Status)}).";
+            : AdminApiFailureReason.Describe(
+                context,
+                $"Admin API returned {response.Status} ({Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(response.Status)})",
+                response.Payload);
 
     public Task<OperationStatus> GetStatusAsync(OperationHandle handle, CancellationToken cancellationToken = default)
         => Task.FromResult(OperationStatusProjection.FromHandle(handle));

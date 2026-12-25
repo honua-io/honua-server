@@ -228,72 +228,82 @@ internal static partial class VectorTileExecution
             : Results.Bytes(MvtTileComposer.Compose(rendered), MvtContentType);
     }
 
-    // Layers render a few at a time; once their running total passes the size budget the remaining layers are cancelled.
+    // Every layer first renders within the whole budget. When the layers together pass it, the largest render once
+    // more within an equal share of what the smaller ones leave, so the tile fits as a single-layer tile would.
     private static async Task<ComposedRendering> RenderComposedLayersAsync(
         ComposedTileRequest request, CancellationToken cancellationToken)
     {
-        using var budget = new ComposedTileBudget(request, cancellationToken);
+        var tiles = new byte[]?[request.Layers.Count];
+        var pass = new ComposedPass(tiles, [.. Enumerable.Range(0, tiles.Length)], request.TileLimits);
+        var oversized = await RenderPassAsync(request, pass, cancellationToken).ConfigureAwait(false);
+        if (oversized is not null || LargestLayerShare(tiles, request.TileLimits.MaxTileSize) is not { } share)
+        {
+            return new ComposedRendering(tiles, oversized);
+        }
+
+        var tooLarge = pass.LayerIndexes.Where(index => tiles[index]?.LongLength > share).ToArray();
+        pass = new ComposedPass(tiles, tooLarge, request.TileLimits.WithMaxTileSize(share));
+        return new ComposedRendering(tiles, await RenderPassAsync(request, pass, cancellationToken).ConfigureAwait(false));
+    }
+
+    // Null when the tiles fit together.
+    private static long? LargestLayerShare(byte[]?[] tiles, long budget)
+    {
+        var sizes = tiles.OfType<byte[]>().Select(static tile => tile.LongLength).Order().ToArray();
+        var remaining = budget;
+        for (var index = 0; index < sizes.Length; index++)
+        {
+            var share = remaining / (sizes.Length - index);
+            if (sizes[index] > share)
+            {
+                return share;
+            }
+
+            remaining -= sizes[index];
+        }
+
+        return null;
+    }
+
+    // Layers render a few at a time; one that cannot fit its limit refuses the tile and cancels the rest.
+    private static async Task<OversizedLayer?> RenderPassAsync(
+        ComposedTileRequest request, ComposedPass pass, CancellationToken cancellationToken)
+    {
+        OversizedLayer? oversized = null;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
             await Parallel.ForEachAsync(
-                Enumerable.Range(0, request.Layers.Count),
-                new ParallelOptions { MaxDegreeOfParallelism = ComposedLayerParallelism, CancellationToken = budget.Token },
+                pass.LayerIndexes,
+                new ParallelOptions { MaxDegreeOfParallelism = ComposedLayerParallelism, CancellationToken = cancellation.Token },
                 async (index, token) =>
                 {
-                    var tile = await RenderComposedLayerAsync(request, request.Layers[index], token).ConfigureAwait(false);
-                    budget.Accept(index, tile);
+                    var layer = new ComposedLayerRender(request, request.Layers[index], pass.Limits);
+                    var (data, oversizedBytes) = await RenderComposedLayerAsync(layer, token).ConfigureAwait(false);
+                    pass.Tiles[index] = data;
+                    if (oversizedBytes is { } bytes &&
+                        Interlocked.CompareExchange(ref oversized, new OversizedLayer(index, bytes), null) is null)
+                    {
+                        await cancellation.CancelAsync().ConfigureAwait(false);
+                    }
                 }).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (budget.Oversized is not null && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (Volatile.Read(ref oversized) is not null && !cancellationToken.IsCancellationRequested)
         {
-            // The budget was spent; the remaining layers were cancelled rather than rendered.
+            // The tile is refused; the remaining layers were cancelled rather than rendered.
         }
 
-        return new ComposedRendering(budget.Tiles, budget.Oversized);
+        return oversized;
     }
 
-    private sealed class ComposedTileBudget(ComposedTileRequest request, CancellationToken cancellationToken) : IDisposable
-    {
-        private readonly CancellationTokenSource _cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        private OversizedLayer? _oversized;
-        private long _encodedBytes;
+    private sealed record ComposedPass(byte[]?[] Tiles, int[] LayerIndexes, TileLimits Limits);
 
-        internal byte[]?[] Tiles { get; } = new byte[]?[request.Layers.Count];
-
-        internal OversizedLayer? Oversized => Volatile.Read(ref _oversized);
-
-        internal CancellationToken Token => _cancellation.Token;
-
-        internal void Accept(int index, (byte[]? Data, long? OversizedBytes) tile)
-        {
-            if (tile.OversizedBytes is { } layerBytes)
-            {
-                Refuse(index, layerBytes);
-                return;
-            }
-
-            Tiles[index] = tile.Data;
-            var total = Interlocked.Add(ref _encodedBytes, tile.Data?.LongLength ?? 0);
-            if (total > request.TileLimits.MaxTileSize)
-            {
-                Refuse(index, total);
-            }
-        }
-
-        public void Dispose() => _cancellation.Dispose();
-
-        private void Refuse(int index, long bytes)
-        {
-            if (Interlocked.CompareExchange(ref _oversized, new OversizedLayer(index, bytes), null) is null)
-            {
-                _cancellation.Cancel();
-            }
-        }
-    }
+    private readonly record struct ComposedLayerRender(ComposedTileRequest Request, ComposedTileLayer Layer, TileLimits Limits);
 
     private static async Task<(byte[]? Data, long? OversizedBytes)> RenderComposedLayerAsync(
-        ComposedTileRequest request, ComposedTileLayer layer, CancellationToken cancellationToken)
+        ComposedLayerRender render, CancellationToken cancellationToken)
     {
+        var (request, layer, limits) = render;
         try
         {
             using var definitionFilterScope = LayerDefinitionFilterScope.Push(layer.Publication);
@@ -304,10 +314,15 @@ internal static partial class VectorTileExecution
                 request.ZoomLevel,
                 layer.Query.Value,
                 request.TileOptions,
-                request.TileLimits,
+                limits,
                 gridGeometry: null,
                 cancellationToken).ConfigureAwait(false);
-            return (data is { Length: > 0 } ? data : null, null);
+            return data switch
+            {
+                null or { Length: 0 } => (null, null),
+                _ when data.LongLength > limits.MaxTileSize => (null, data.LongLength),
+                _ => (data, null)
+            };
         }
         catch (TileSizeLimitExceededException ex)
         {

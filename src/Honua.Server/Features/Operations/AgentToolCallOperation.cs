@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Core.Features.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
@@ -334,7 +335,7 @@ internal sealed class AgentToolCallApprovalMapper(IServiceProvider services) : I
             Plan = new OperationProposalPlan
             {
                 Summary = description.Summary,
-                Diff = [$"tool: {payload.ToolName}", $"arguments: {McpApprovedToolCall.PreviewArguments(payload.Arguments)}"],
+                Diff = [$"tool: {payload.ToolName}", ProposalInlineData.ArgumentsLine(payload.Arguments)],
                 RiskLevel = ProposalRiskLevel.Medium,
                 ExecutionPayload = serialized,
             },

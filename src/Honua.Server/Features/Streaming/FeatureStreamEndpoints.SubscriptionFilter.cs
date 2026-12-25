@@ -574,12 +574,12 @@ internal static partial class FeatureStreamEndpoints
                 .Where(publication => selection.PublicationIds.Contains(publication.Metadata.Id) && snapshot.IsRoutable(publication))
                 .Select(publication => LayerReadSecurityTarget.ForLayer(snapshot, resource, publication))];
 
-    private static bool IsFeatureStreamLayer(MetadataV2ObjectType type)
+    internal static bool IsFeatureStreamLayer(MetadataV2ObjectType type)
         // Raster and other non-feature publications may reuse a numeric layer ID.
         // They cannot supply feature events and must not contribute read policies.
         => type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table;
 
-    private static async Task<bool> IsAccessibleStreamLayerAsync(
+    internal static async Task<bool> IsAccessibleStreamLayerAsync(
         AccessPolicyHelpers.ResourceAccessRefreshContext accessRefresh,
         (HttpContext Context, MetadataV2Service Service, StreamLayerDescriptor Layer) target,
         CancellationToken cancellationToken)
@@ -588,7 +588,7 @@ internal static partial class FeatureStreamEndpoints
            TenantScopeHelpers.IsTenantVisible(
                target.Context, target.Layer.Publication!, target.Layer.Resource, target.Service);
 
-    private static async Task<(StreamLayerReadPolicy? Policy, bool Unstreamable)> ResolveSingleLayerPolicyAsync(
+    internal static async Task<(StreamLayerReadPolicy? Policy, bool Unstreamable)> ResolveSingleLayerPolicyAsync(
         LayerReadSecurityTarget[] targets,
         (IRowLevelSecurityFilterSource RowSource, IFieldMaskSource FieldSource, IFilterExpressionService FilterService) sources,
         CancellationToken cancellationToken)
@@ -883,7 +883,7 @@ internal static partial class FeatureStreamEndpoints
         return serviceIds;
     }
 
-    private static IEnumerable<StreamLayerDescriptor> ResolveServiceStreamLayers(
+    internal static IEnumerable<StreamLayerDescriptor> ResolveServiceStreamLayers(
         MetadataV2GraphSnapshot snapshot,
         MetadataV2Service service)
         => snapshot.Index.PublicationsByService[service.Metadata.Id]

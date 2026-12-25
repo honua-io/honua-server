@@ -65,6 +65,16 @@ public class MySqlFeatureQueryBuilderTests
     }
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
+    public void BuildSelectQuery_AfterFeatureId_ContinuesInKeyOrder()
+    {
+        var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery { AfterFeatureId = 41, Limit = 10 });
+
+        Assert.Matches(@"WHERE .* > .* ORDER BY ", result.Sql.ReplaceLineEndings(" "));
+        Assert.Contains(41L, result.WhereParameters);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
     public void BuildSelectQuery_DefaultQuery_QuotesIdentifiersAndProjectsAttributes()
     {
         var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery());

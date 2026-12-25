@@ -7,6 +7,9 @@ namespace Honua.Core.Features.Publishing.Content.Abstractions;
 
 public interface IContentPublicationService
 {
+    // Applies every check PublishAsync makes, without publishing.
+    Task EnsureCanPublishAsync(PublishContentRequest request, CancellationToken cancellationToken = default);
+
     Task<ContentPublicationDetail> PublishAsync(
         PublishContentRequest request,
         string actor,

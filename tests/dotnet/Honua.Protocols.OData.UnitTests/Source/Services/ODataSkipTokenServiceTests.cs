@@ -141,12 +141,4 @@ public sealed class ODataSkipTokenServiceTests
         ODataSkipTokenService.IsKeysetToken(offsetToken).Should().BeFalse();
         ODataSkipTokenService.IsKeysetToken("10").Should().BeFalse();
     }
-
-    [Theory]
-    [InlineData(null, "objectid gt 7")]
-    [InlineData("name eq 'a' or name eq 'b'", "(name eq 'a' or name eq 'b') and objectid gt 7")]
-    public void ApplyCursor_WithCursor_AppendsObjectIdPredicate(string? filter, string expected)
-    {
-        ODataKeysetPaging.ApplyCursor(filter, 7).Should().Be(expected);
-    }
 }

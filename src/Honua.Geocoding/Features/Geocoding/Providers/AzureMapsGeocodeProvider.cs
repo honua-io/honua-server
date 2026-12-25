@@ -555,7 +555,7 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
                 DistanceMeters: result.Dist)
             {
                 MatchLevel = GetMatchLevel(result.MatchCode),
-                AddressType = GetAddressType(result.Type, result.EntityType),
+                AddressType = GetAddressType(result.Type, result.EntityType) ?? UnclassifiedAddressType,
                 SpatialReferenceWkid = request.SpatialReferenceWkid,
                 StructuredAddress = structuredAddress
             });
@@ -589,7 +589,7 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
             Attributes: attributes,
             ProviderId: result.Id)
         {
-            AddressType = GetAddressType(result.Type, result.EntityType),
+            AddressType = GetAddressType(result.Type, result.EntityType) ?? UnclassifiedAddressType,
             SpatialReferenceWkid = request.SpatialReferenceWkid,
             StructuredAddress = structuredAddress
         };
@@ -608,7 +608,7 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
                 MagicKey: result.Id ?? $"azure_suggestion_{i}",
                 IsCollection: result.Type?.Contains("Geography") == true)
             {
-                Category = result.Type
+                Category = GetAddressType(result.Type, result.EntityType)
             });
         }
 
@@ -651,24 +651,18 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
                 "AdminDivision1" => "State",
                 "AdminDivision2" => "County",
                 "CountryRegion" => "Country",
-                _ => "Locality"
+                _ => null
             };
         }
 
-        if (!string.IsNullOrEmpty(type))
+        return type switch
         {
-            return type switch
-            {
-                "Point Address" => "PointAddress",
-                "Address Range" => "StreetAddress",
-                "Street" => "StreetAddress",
-                "Cross Street" => "StreetAddress",
-                "Geography" => "Locality",
-                _ => "Locality"
-            };
-        }
-
-        return "Locality";
+            "Point Address" => "PointAddress",
+            "Address Range" => "StreetAddress",
+            "Street" => "StreetAddress",
+            "Cross Street" => "StreetAddress",
+            _ => null
+        };
     }
 
     private static StructuredAddress? ConvertAddress(AzureMapsAddress? address)

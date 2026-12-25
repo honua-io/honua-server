@@ -12,6 +12,7 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
@@ -386,7 +387,7 @@ internal static partial class Wps20Endpoint
         if (input.Kind is EchoValueKind.Complex or EchoValueKind.ComplexText && input.Id == "boundingBoxInput")
         {
             var box = ValidateEchoBoundingBox(ParseEchoBoundingBoxElement(input));
-            input = input with { Kind = EchoValueKind.BoundingBox, Value = box.ToString(SaveOptions.DisableFormatting) };
+            input = input with { Kind = EchoValueKind.BoundingBox, Value = XmlDocumentSerializer.Serialize(box) };
         }
         var output = request.Outputs.SingleOrDefault();
         var outputId = output?.Id ?? input.Kind switch
@@ -689,7 +690,7 @@ internal static partial class Wps20Endpoint
 
         var document = await LoadXmlDocumentAsync(context).ConfigureAwait(false);
         var root = document.Root ?? throw new WpsRequestException("MissingParameterValue", "The request document is empty.", "request");
-        if (root.Name.NamespaceName != WpsNamespace)
+        if (root.Name.NamespaceUri() != WpsNamespace)
         {
             throw new WpsRequestException("InvalidParameterValue", "The request root must use the WPS 2.0 namespace.", "request");
         }
@@ -790,7 +791,7 @@ internal static partial class Wps20Endpoint
         using var bodyStream = new MemoryStream(bodyRead.Body ?? [], writable: false);
         using var innerReader = XmlReader.Create(bodyStream, settings);
         using var reader = new BoundedDepthXmlReader(innerReader, RemoteXmlDocumentParser.DefaultMaxElementDepth);
-        return await XDocument.LoadAsync(reader, LoadOptions.None, context.RequestAborted).ConfigureAwait(false);
+        return await XmlDocumentLoader.LoadAsync(reader, context.RequestAborted).ConfigureAwait(false);
     }
 
     private static WpsRequest FromValues(Dictionary<string, string> values)
@@ -907,7 +908,7 @@ internal static partial class Wps20Endpoint
         {
             var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
             using var reader = XmlReader.Create(new StringReader($"<data>{input.Value}</data>"), settings);
-            return XElement.Load(reader, LoadOptions.None);
+            return XmlDocumentLoader.Load(reader).Root!;
         }
         catch (XmlException)
         {

@@ -746,7 +746,8 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
 
             var attributesSelect = budgetStep.OmitAttributes
                 ? null
-                : BuildMaskedAttributesColumn(
+                : ApplyMaskRemoval(
+                    TileAttributes,
                     ResolveMaskedFields(query ?? new FeatureQuery()),
                     ref paramIndex,
                     parameters);
@@ -885,7 +886,8 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
 
             var attributesSelect = budgetStep.OmitAttributes
                 ? null
-                : BuildMaskedAttributesColumn(
+                : ApplyMaskRemoval(
+                    TileAttributes,
                     ResolveMaskedFields(query ?? new FeatureQuery()),
                     ref paramIndex,
                     parameters);

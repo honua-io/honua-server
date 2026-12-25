@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Infrastructure.Xml;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -144,7 +145,7 @@ internal static partial class PrintingToolsEndpoints
                         soap);
             }
 
-            return CreateSoapResponse(soap, operation.Name.Namespace, name + "Response", result);
+            return CreateSoapResponse(soap, operation.Name.NamespaceUri(), name + "Response", result);
         }
         catch (GeoprocessingValidationException exception)
         {
@@ -243,7 +244,7 @@ internal static partial class PrintingToolsEndpoints
                     var output = GPServerSoapExecution.BuildResult(
                         [new GPResultResponse { ParamName = "Output_JSON", DataType = "GPString", Value = json }],
                         ToGpMessages(info.Messages));
-                    return CreateSoapResponse(soap, operation.Name.Namespace, name + "Response", output);
+                    return CreateSoapResponse(soap, operation.Name.NamespaceUri(), name + "Response", output);
                 }
 
                 context.Items[ForceJsonResultItemKey] = true;
@@ -252,7 +253,7 @@ internal static partial class PrintingToolsEndpoints
                     : await HandleExecute(context, cancellationToken).ConfigureAwait(false);
                 if (response is IValueHttpResult { Value: PrintSubmitJobResponse { JobId: not null } submitted })
                 {
-                    return CreateSoapResponse(soap, operation.Name.Namespace, name + "Response", new XElement("Result", submitted.JobId));
+                    return CreateSoapResponse(soap, operation.Name.NamespaceUri(), name + "Response", new XElement("Result", submitted.JobId));
                 }
 
                 if (response is IValueHttpResult { Value: PrintExecuteResponse executed }
@@ -263,7 +264,7 @@ internal static partial class PrintingToolsEndpoints
                     var output = GPServerSoapExecution.BuildResult(
                         [new GPResultResponse { ParamName = "Output_File", DataType = "GPDataFile", Value = reference }],
                         ToGpMessages(executed.Messages));
-                    return CreateSoapResponse(soap, operation.Name.Namespace, name + "Response", output);
+                    return CreateSoapResponse(soap, operation.Name.NamespaceUri(), name + "Response", output);
                 }
 
                 return FaultFromResult(response, soap, "The GP operation failed.");
@@ -337,7 +338,7 @@ internal static partial class PrintingToolsEndpoints
                         soap);
             }
 
-            return CreateSoapResponse(soap, operation.Name.Namespace, name + "Response", result);
+            return CreateSoapResponse(soap, operation.Name.NamespaceUri(), name + "Response", result);
         }
         finally
         {
@@ -373,7 +374,7 @@ internal static partial class PrintingToolsEndpoints
             }
         }
 
-        return CreateSoapResponse(soap, operation.Name.Namespace, "CancelJobResponse", null);
+        return CreateSoapResponse(soap, operation.Name.NamespaceUri(), "CancelJobResponse", null);
     }
 
     private static GPTaskInfoResponse[] BuildTasks(HttpContext context)

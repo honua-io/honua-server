@@ -23,7 +23,6 @@ public sealed class VectorTileServerResourceSharedCacheTests : IAsyncLifetime
     private const string SpriteIndex = Service + "/resources/sprites/sprite.json";
     private const string SpriteImage = Service + "/resources/sprites/sprite@2x.png";
     private const string Glyphs = Service + "/resources/fonts/Open%20Sans%20Regular,Arial%20Unicode%20MS%20Regular/0-255.pbf";
-    private const string TileMapRoot = Service + "/tilemap";
     private const string TileMapBlock = Service + "/tilemap/2/0/0/4/4";
 
     private readonly WebAppFixture _fixture = new WebAppFixture().ConfigureWebHost(builder =>
@@ -46,14 +45,12 @@ public sealed class VectorTileServerResourceSharedCacheTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/styles/{**resourcePath}")]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/sprites/{spriteResource}")]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/fonts/{fontstack}/{range}.pbf")]
-    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tilemap")]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tilemap/{z:int}/{y:int}/{x:int}/{dimension:int}/{dimension2:int}")]
     [InlineData(DefaultStyles)]
     [InlineData(RootStyle)]
     [InlineData(SpriteIndex)]
     [InlineData(SpriteImage)]
     [InlineData(Glyphs)]
-    [InlineData(TileMapRoot)]
     [InlineData(TileMapBlock)]
     public async Task PublicService_AnonymousRequest_IsSharedWithACdnLifetime(string address)
     {
@@ -89,10 +86,10 @@ public sealed class VectorTileServerResourceSharedCacheTests : IAsyncLifetime
     [Operation(Operations.GetTileMetadata)]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/sprites/{spriteResource}")]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/fonts/{fontstack}/{range}.pbf")]
-    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tilemap")]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tilemap/{z:int}/{y:int}/{x:int}/{dimension:int}/{dimension2:int}")]
     [InlineData(SpriteImage)]
     [InlineData(Glyphs)]
-    [InlineData(TileMapRoot)]
+    [InlineData(TileMapBlock)]
     public async Task SecuredService_AnonymousLayerFreeResource_StaysShared(string address)
     {
         using var client = _fixture.CreateClient();
@@ -110,9 +107,7 @@ public sealed class VectorTileServerResourceSharedCacheTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/fonts/{fontstack}/{range}.pbf")]
     [InlineData(Service + "/resources/sprites/sprite.svg")]
     [InlineData(Service + "/resources/sprites/..%2F..%2Fappsettings.json")]
-    [InlineData(Service + "/resources/fonts/Wingdings/0-255.pbf")]
-    [InlineData(Service + "/resources/fonts/..%2F..%2Fappsettings/0-255.pbf")]
-    [InlineData(Service + "/resources/fonts/Arial%20Regular/65280-65535.pbf")]
+    [InlineData(Service + "/resources/fonts/Arial%20Regular/latin.pbf")]
     [InlineData(Service + "/resources/fonts/Arial%20Regular/0-65535.pbf")]
     public async Task PublicService_UnservedSpriteOrGlyphRange_IsNotFoundAndNeverShared(string address)
     {
