@@ -260,9 +260,9 @@ internal static class CoordinatedReleaseControlEndpoints
         {
             return HumanApprovalDenied(exception);
         }
-        catch (ServiceUnavailableException)
+        catch (ServiceUnavailableException exception)
         {
-            return Results.Problem(detail: ControlUnavailableMessage, statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, ControlUnavailableMessage);
         }
         catch (InvalidOperationException)
         {
@@ -306,9 +306,9 @@ internal static class CoordinatedReleaseControlEndpoints
         {
             return HumanApprovalDenied(exception);
         }
-        catch (ServiceUnavailableException)
+        catch (ServiceUnavailableException exception)
         {
-            return Results.Problem(detail: ControlUnavailableMessage, statusCode: StatusCodes.Status503ServiceUnavailable);
+            return ProblemDetailsHelpers.CreateAdminUnavailable(context, exception, ControlUnavailableMessage);
         }
     }
 

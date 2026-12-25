@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Net;
-using System.Text.Json;
 using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,9 +11,6 @@ namespace Honua.Server.Tests.Features.Infrastructure.Monitoring;
 // Layer 1 of the test service cannot be read although its table and columns are as published; layer 0 can.
 public sealed class UnreadableLayerHost : IAsyncLifetime
 {
-    internal const string UnreadableLayerQuery = "/rest/services/test/FeatureServer/1/query?where=1%3D1&outFields=*&f=json";
-    internal const string ReadableLayerQuery = "/rest/services/test/FeatureServer/0/query?where=1%3D1&outFields=*&f=json";
-
     internal WebAppFixture App { get; }
 
     internal LogEventCapture Logs { get; } = new();
@@ -44,12 +39,4 @@ public sealed class UnreadableLayerHost : IAsyncLifetime
     }
 
     public Task DisposeAsync() => App.DisposeAsync();
-
-    internal async Task<int?> QueryErrorCodeAsync(string path)
-    {
-        using var response = await App.Client.GetAsync(path);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return body.RootElement.TryGetProperty("error", out var error) ? error.GetProperty("code").GetInt32() : null;
-    }
 }

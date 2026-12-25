@@ -58,22 +58,14 @@ public sealed class AdminServerErrorLogTests(UnavailableAdminHost host) : IClass
         using var body = new StringContent("""{"targetEnvironment":"test"}""", Encoding.UTF8, "application/json");
 
         using var incident = await client.GetAsync($"/api/v1/admin/observability/incidents/{Guid.NewGuid()}");
-        await AssertLoggedOnceAsync(incident, HttpStatusCode.ServiceUnavailable);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, incident.StatusCode);
+        await host.Logs.AssertCauseLoggedOnceAsync(incident, UnavailableAdminHost.Cause);
         using var prevalidation = await client.PostAsync("/api/v1/admin/metadata/prevalidate", body);
-        await AssertLoggedOnceAsync(prevalidation, HttpStatusCode.InternalServerError);
+        Assert.Equal(HttpStatusCode.InternalServerError, prevalidation.StatusCode);
+        await host.Logs.AssertCauseLoggedOnceAsync(prevalidation, UnavailableAdminHost.Cause);
     }
 
     [UnitTest]
     public void UnavailableAnswerWithoutRequestServices_StillAnswers()
         => Assert.NotNull(StandardErrorHelpers.CreateRetryableUnavailable(new DefaultHttpContext(), new TimeoutException(), "Retry later."));
-
-    private async Task AssertLoggedOnceAsync(HttpResponseMessage response, HttpStatusCode expected)
-    {
-        Assert.Equal(expected, response.StatusCode);
-        Assert.DoesNotContain(UnavailableAdminHost.Cause, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
-        var correlationId = Assert.Single(response.Headers.GetValues("X-Correlation-ID"));
-        var logged = Assert.Single(host.Logs.Events, entry =>
-            entry.Exception is not null && entry.Properties.GetValueOrDefault("CorrelationId")?.ToString()?.Trim('"') == correlationId);
-        Assert.Contains(UnavailableAdminHost.Cause, logged.Exception!.ToString(), StringComparison.Ordinal);
-    }
 }

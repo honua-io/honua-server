@@ -86,13 +86,14 @@ internal static class StandardErrorHelpers
     // For a caller that has no log line of its own for the failed query.
     internal static IResult CreateLoggedQueryFailure(HttpContext context, Exception exception, string internalErrorDetail)
     {
-        var statusCode = ExceptionMapper.Map(exception).StatusCode;
+        var answer = CreateQueryFailure(context, exception, internalErrorDetail);
+        var statusCode = (answer as IStatusCodeHttpResult)?.StatusCode ?? StatusCodes.Status500InternalServerError;
         if (statusCode >= StatusCodes.Status500InternalServerError)
         {
             ServerErrorLog.Record(context, exception, statusCode);
         }
 
-        return CreateQueryFailure(context, exception, internalErrorDetail);
+        return answer;
     }
 
     // A retryable outage, a refused layer, or a layer source refusal keeps its own status and message; anything else is a generic 500.

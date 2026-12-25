@@ -14,6 +14,8 @@ namespace Honua.Server.Features.Admin;
 
 internal static class MetadataPrevalidationEndpoints
 {
+    private const string UnreadableBodyMessage = "Request body could not be read.";
+
     public static void MapMetadataPrevalidationEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/metadata")
@@ -34,7 +36,7 @@ internal static class MetadataPrevalidationEndpoints
             .WithRouteAgentRule("Changes nothing.");
     }
 
-    private static async Task<IResult> HandlePrevalidate(
+    internal static async Task<IResult> HandlePrevalidate(
         [FromServices] IMetadataCompatibilityPrevalidationService prevalidationService,
         HttpContext context)
     {
@@ -53,6 +55,10 @@ internal static class MetadataPrevalidationEndpoints
         {
             return ProblemDetailsHelpers.CreateAdminProblem(context, StatusCodes.Status400BadRequest, ex.Message);
         }
+        catch (BadHttpRequestException ex)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(context, ex.StatusCode, UnreadableBodyMessage);
+        }
         catch (JsonException)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
@@ -69,10 +75,7 @@ internal static class MetadataPrevalidationEndpoints
 
     private static async ValueTask<MetadataPrevalidateRequest> ReadRequestAsync(HttpContext context)
     {
-        using var document = await JsonDocument.ParseAsync(
-                context.Request.Body,
-                cancellationToken: context.RequestAborted)
-            .ConfigureAwait(false);
+        using var document = await ParseBodyAsync(context).ConfigureAwait(false);
 
         if (document.RootElement.ValueKind != JsonValueKind.Object)
         {
@@ -83,6 +86,19 @@ internal static class MetadataPrevalidationEndpoints
 
         return document.RootElement.Deserialize(MetadataPrevalidationJsonContext.Default.MetadataPrevalidateRequest)
             ?? throw new ArgumentException("Request body is required.");
+    }
+
+    // A client that leaves while it sends the body ends the read with a plain IOException.
+    private static async Task<JsonDocument> ParseBodyAsync(HttpContext context)
+    {
+        try
+        {
+            return await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (IOException ex) when (ex is not BadHttpRequestException)
+        {
+            throw new BadHttpRequestException(UnreadableBodyMessage, ex);
+        }
     }
 
     private static void ValidateDataScriptCollections(JsonElement root)
