@@ -154,6 +154,36 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Endpoint("GET /api/v1/console/publications")]
+    [Endpoint("GET /api/v1/console/publications/{publicationId}")]
+    [Endpoint("GET /api/v1/console/publications/{publicationId}/versions/{versionSelector}")]
+    [Endpoint("PATCH /api/v1/console/publications/{publicationId}/policy")]
+    [Endpoint("GET /api/v1/published/{*routeSlug}")]
+    public async Task PublicLinkWithoutToken_IdIsForAFullAdministrator_WhoCanRevokeIt()
+    {
+        var publicationId = (await PublishAsync("open-link-map", ContentPublicationKind.Map)).Route.PublicationId;
+        var linkId = (await UpdatePolicyAsync(publicationId, new UpdatePublicationPolicyRequest
+        {
+            CreatePublicLink = new ContentPublicLinkRequest { Label = "open-link" },
+        })).CreatedPublicLinkId!;
+        // The new version keeps a copy of the route policy.
+        await RepublishAsync(publicationId, new RepublishContentRequest { Title = "open-link-map" });
+        using var reader = await HumanApprovedOperation.CreateKeyClientAsync(_fixture, ["admin:read"]);
+
+        foreach (var path in new[] { "", $"/{publicationId}", $"/{publicationId}/versions/2" })
+        {
+            (await ReadPublicationsAsync(_adminClient, path)).Should().Contain(linkId, path);
+            (await ReadPublicationsAsync(reader, path)).Should().Contain("open-link").And.Contain("expiresAt")
+                .And.Contain("\"revoked\":false").And.NotContain(linkId, path);
+        }
+
+        var link = $"/api/v1/published/open-link-map?link={linkId}";
+        (await _anonymousClient.GetAsync(link)).StatusCode.Should().Be(HttpStatusCode.OK);
+        await UpdatePolicyAsync(publicationId, new UpdatePublicationPolicyRequest { RevokePublicLinkId = linkId });
+        (await _anonymousClient.GetAsync(link)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [IntegrationTest]
     [Endpoint("GET /api/v1/published/{*routeSlug}")]
     public async Task Embed_DeniedWhenNotAllowedOrOriginMismatched_AndAllowedForAllowedOrigin()
     {
@@ -230,6 +260,14 @@ public sealed class PublishedRouteEndpointsTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var view = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return view.RootElement.TryGetProperty("contentPayload", out var payload) ? payload.GetString() : null;
+    }
+
+    private static async Task<string> ReadPublicationsAsync(HttpClient client, string path)
+    {
+        using var response = await client.GetAsync("/api/v1/console/publications" + path);
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return body;
     }
 
     private async Task RepublishAsync(string publicationId, RepublishContentRequest request)

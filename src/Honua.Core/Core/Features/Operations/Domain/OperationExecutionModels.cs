@@ -146,6 +146,9 @@ public sealed record OperationHandle
 {
     public string? TenantId { get; init; }
 
+    // The canonical actor id of the caller that submitted or proposed the operation.
+    public string? SubmittedBy { get; init; }
+
     public long Version { get; init; }
 
     public required string OperationInstanceId { get; init; }

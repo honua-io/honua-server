@@ -520,6 +520,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
             OperationInstanceId = operationInstanceId,
             OperationId = descriptor.OperationId,
             TenantId = envelope.TenantId,
+            SubmittedBy = envelope.SubmittedBy,
             CorrelationId = correlationId,
             AuditId = acceptanceAuditId,
             // Actuators return execution results, not approval authority. Retain the
@@ -891,6 +892,7 @@ public sealed partial class OperationDispatcher : IOperationInvoker, IOperationP
                 ?? throw new InvalidOperationException("The canonical operation instance id was not assigned."),
             OperationId = descriptor.OperationId,
             TenantId = context.TenantId,
+            SubmittedBy = context.PrincipalId,
             CorrelationId = context.CorrelationId
                 ?? throw new InvalidOperationException("The canonical correlation id was not assigned."),
             Status = status,

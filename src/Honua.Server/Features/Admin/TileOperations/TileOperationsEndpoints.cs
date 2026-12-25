@@ -139,8 +139,7 @@ internal static class TileOperationsEndpoints
             return StandardErrorHelpers.CreateNotFound(context, $"Tile job '{jobId}' not found.");
         }
 
-        var signed = await ProgressDownloadLinks.SignAsync(
-            ProgressLinkSigner.From(context.RequestServices), progress, cancellationToken).ConfigureAwait(false);
+        var signed = await OperationProgressView.ForCallerAsync(context, progress, cancellationToken).ConfigureAwait(false);
         return Results.Json(signed, TileOperationsJsonContext.Default.TileOperationProgress);
     }
 
@@ -151,13 +150,12 @@ internal static class TileOperationsEndpoints
     {
         var jobService = context.RequestServices.GetRequiredService<ITileCacheJobService>();
         var listed = await jobService.ListAsync(activeOnly ? TileOperationListScope.Active : TileOperationListScope.All, cancellationToken).ConfigureAwait(false);
-        var signer = ProgressLinkSigner.From(context.RequestServices);
         var jobs = new List<TileOperationProgress>(listed.Count);
         foreach (var job in listed)
         {
             if (await OperationTenantAuthorization.CanAccessJobAsync(context, job.JobId, cancellationToken).ConfigureAwait(false))
             {
-                jobs.Add(await ProgressDownloadLinks.SignAsync(signer, job, cancellationToken).ConfigureAwait(false));
+                jobs.Add(await OperationProgressView.ForCallerAsync(context, job, cancellationToken).ConfigureAwait(false));
             }
         }
 

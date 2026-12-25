@@ -199,6 +199,28 @@ public sealed class AdminOperationDryRunAndPasswordTests
         await jobs.Received(1).GetProgressAsync("job-3", Arg.Any<CancellationToken>());
     }
 
+    [UnitTheory]
+    [InlineData(ImportValidationErrorCodes.SourceFileInvalid, "Import failed (import.source_file_invalid).")]
+    [InlineData(null, "Import failed.")]
+    public async Task GetStatus_FailedImport_NamesTheErrorCode(string? errorCode, string reason)
+    {
+        var jobs = Substitute.For<IImportJobService>();
+        jobs.GetProgressAsync("job-1", Arg.Any<CancellationToken>()).Returns(new ImportProgress
+        {
+            JobId = "job-1",
+            Status = ImportStatus.Failed,
+            TableName = "features",
+            Format = SupportedFileFormat.GeoJson,
+            ErrorCode = errorCode,
+            ErrorMessage = "Row 2: Column 'name' holds 'row-value'.",
+        });
+
+        var failed = await Executor("admin.import.upload-url", jobs).GetStatusAsync(Handle(OperationHandleStatus.Queued, "job-1"));
+
+        failed.Status.Should().Be(OperationHandleStatus.Failed);
+        failed.Reason.Should().Be(reason);
+    }
+
     private static AdminConnectImportOperationExecutor Executor(
         string operationId = "admin.connections.test-draft",
         IImportJobService? jobs = null)

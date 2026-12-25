@@ -111,6 +111,10 @@ internal static class CanonicalSecurityActor
         return claim;
     }
 
+    public static bool IsActor(ClaimsPrincipal? principal, string? actorId)
+        => !string.IsNullOrWhiteSpace(actorId)
+            && string.Equals(actorId, Resolve(principal)?.ActorId, StringComparison.Ordinal);
+
     public static CanonicalSecurityActorIdentity? Resolve(ClaimsPrincipal? principal)
     {
         if (principal?.Identity is not ClaimsIdentity { IsAuthenticated: true } identity)

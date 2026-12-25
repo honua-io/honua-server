@@ -175,6 +175,23 @@ public sealed partial class ContentPublicationServiceTests
     }
 
     [UnitTest]
+    public async Task Publish_LinkWithAHashAlgorithmAndNoHash_IsRefused()
+    {
+        var (service, _) = CreateService();
+        var link = new ContentPublicLink { LinkId = "share", TokenHashAlgorithm = "SHA-256", CreatedBy = "u", CreatedAt = DateTimeOffset.UtcNow };
+        var request = new PublishContentRequest
+        {
+            Kind = ContentPublicationKind.Map,
+            RouteSlug = "map",
+            Policy = new ContentPublicationPolicy { PublicLink = new ContentPublicLinkPolicy { Enabled = true, Links = [link] } },
+        };
+
+        var act = () => service.PublishAsync(request, Actor, null);
+
+        await act.Should().ThrowAsync<ContentPublicationValidationException>().WithMessage("*token hash*");
+    }
+
+    [UnitTest]
     [Operation(Operations.Update)]
     public async Task Republish_AllocatesNextRevision_MovesPointer_AndKeepsOldVersionImmutable()
     {
