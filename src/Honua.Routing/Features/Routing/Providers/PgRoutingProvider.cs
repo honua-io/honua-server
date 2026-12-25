@@ -641,7 +641,14 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     // Materialize the route geometry for the chosen pair via a single
                     // pgr_dijkstra leg, then merge into a LineString.
                     var leg = await SolveDijkstraLegAsync(
-                        session, edgesSql, incidentVertex.Value, facilityVertices[facilityId].VertexId!.Value, cancellationToken)
+                        session,
+                        new RouteLegQuery
+                        {
+                            EdgesSql = edgesSql,
+                            SourceVertex = incidentVertex.Value,
+                            TargetVertex = facilityVertices[facilityId].VertexId!.Value,
+                        },
+                        cancellationToken)
                         .ConfigureAwait(false);
 
                     var geometry = string.Empty;

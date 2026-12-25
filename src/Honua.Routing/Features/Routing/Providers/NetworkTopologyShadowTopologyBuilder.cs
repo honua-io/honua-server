@@ -177,7 +177,7 @@ public sealed class NetworkTopologyShadowTopologyBuilder
             : (NetworkDatasetRegistry.ParseTravelProfiles(profilesJson), true);
     }
 
-    private static async Task<(string Sql, IReadOnlyList<string> CostColumns)> BuildDraftEdgesSqlAsync(
+    private static async Task<(string Sql, string[] CostColumns)> BuildDraftEdgesSqlAsync(
         ShadowBuild build,
         CancellationToken cancellationToken)
     {
@@ -215,7 +215,7 @@ public sealed class NetworkTopologyShadowTopologyBuilder
         return (sql, costColumns);
     }
 
-    private static IReadOnlyList<string> ResolveAndValidateCostColumns(
+    private static string[] ResolveAndValidateCostColumns(
         ShadowBuild build,
         IReadOnlySet<string> numericColumns)
     {
@@ -313,7 +313,7 @@ public sealed class NetworkTopologyShadowTopologyBuilder
 
     private static async Task CreateEdgeTableAsync(
         ShadowBuild build,
-        (string Sql, IReadOnlyList<string> CostColumns) draftEdges,
+        (string Sql, string[] CostColumns) draftEdges,
         CancellationToken cancellationToken)
     {
         var (transaction, edgeTable) = (build.Transaction, build.EdgeTable);
