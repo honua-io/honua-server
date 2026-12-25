@@ -49,12 +49,17 @@ public sealed class WebMercatorAntimeridianSqlTests(PostgresFixture fixture)
     }
 
     [IntegrationTheory]
-    [InlineData("POLYGON((179 0,181 0,181 1,179 1,179 0))", 0, 1, true)]
-    [InlineData("LINESTRING(190 0,200 1)", 0, 1, true)]
-    [InlineData("LINESTRING(-181 0,-179 0)", 3, 1, true)]
-    [InlineData("POLYGON((179 0,181 0,181 1,179 1,179 0))", 2, 1, false)]
-    public async Task WebMercatorTile_FarSideOfAntimeridian_SelectsMovedPartWithIndex(
-        string wkt, int x, int y, bool expectedMatch)
+    [InlineData("POLYGON((179 0,181 0,181 1,179 1,179 0))", 0, 1)]
+    [InlineData("LINESTRING(190 0,200 1)", 0, 1)]
+    [InlineData("LINESTRING(-181 0,-179 0)", 3, 1)]
+    public Task WebMercatorTile_FarSideOfAntimeridian_SelectsMovedPartWithIndex(string wkt, int x, int y)
+        => AssertTileMatchCountUsesIndexAsync(wkt, (x, y), expectedCount: 1);
+
+    [IntegrationTest]
+    public Task WebMercatorTile_MidMap_SkipsAntimeridianShapeWithIndex()
+        => AssertTileMatchCountUsesIndexAsync("POLYGON((179 0,181 0,181 1,179 1,179 0))", (2, 1), expectedCount: 0);
+
+    private async Task AssertTileMatchCountUsesIndexAsync(string wkt, (int X, int Y) tile, long expectedCount)
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(WebMercatorTile_FarSideOfAntimeridian_SelectsMovedPartWithIndex));
         try
@@ -65,7 +70,7 @@ public sealed class WebMercatorAntimeridianSqlTests(PostgresFixture fixture)
                 INSERT INTO {{schema}}.shapes (objectid, geom) VALUES (1, ST_GeomFromText('{{wkt}}', 4326));
                 """);
 
-            var envelope = $"(SELECT ST_Transform(ST_Intersection(ST_TileEnvelope(2, {x}, {y}), ST_TileEnvelope(0, 0, 0)), 4326))";
+            var envelope = $"(SELECT ST_Transform(ST_Intersection(ST_TileEnvelope(2, {tile.X}, {tile.Y}), ST_TileEnvelope(0, 0, 0)), 4326))";
             var predicate = MvtTileFilterSql.BuildWrappedTileIntersectsClause("geom", envelope);
 
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
@@ -75,7 +80,7 @@ public sealed class WebMercatorAntimeridianSqlTests(PostgresFixture fixture)
             command.CommandText = $"SELECT COUNT(*) FROM {schema}.shapes WHERE {predicate}";
             var count = (long)(await command.ExecuteScalarAsync())!;
 
-            count.Should().Be(expectedMatch ? 1 : 0);
+            count.Should().Be(expectedCount);
 
             command.CommandText = "SET LOCAL enable_seqscan = off";
             await command.ExecuteNonQueryAsync();
