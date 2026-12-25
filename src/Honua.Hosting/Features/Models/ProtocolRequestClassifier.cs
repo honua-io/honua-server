@@ -153,6 +153,11 @@ internal static class ProtocolRequestClassifier
 
     internal static bool IsWmsAlias(PathString path)
     {
+        if (IsCatalogOgcAlias(path, "/ogc/wms"))
+        {
+            return true;
+        }
+
         if (path.StartsWithSegments("/ogc/services", out var remaining))
         {
             return MatchesOgcServiceSegment(remaining, "wms");
@@ -168,6 +173,11 @@ internal static class ProtocolRequestClassifier
 
     internal static bool IsWmtsAlias(PathString path)
     {
+        if (IsCatalogOgcAlias(path, "/ogc/wmts"))
+        {
+            return true;
+        }
+
         if (path.StartsWithSegments("/ogc/services", out var remaining))
         {
             return MatchesOgcServiceSegment(remaining, "wmts");
@@ -180,6 +190,10 @@ internal static class ProtocolRequestClassifier
 
         return false;
     }
+
+    private static bool IsCatalogOgcAlias(PathString path, PathString catalogPath) =>
+        path.StartsWithSegments(catalogPath, StringComparison.OrdinalIgnoreCase, out var remaining)
+        && (!remaining.HasValue || remaining.Value == "/");
 
     private static bool MatchesOgcServiceSegment(PathString remaining, ReadOnlySpan<char> service)
     {
