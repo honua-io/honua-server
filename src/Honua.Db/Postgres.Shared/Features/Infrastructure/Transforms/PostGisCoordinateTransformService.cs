@@ -444,12 +444,7 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
                 return null;
             }
 
-            if (reader.IsDBNull(0) || reader.IsDBNull(1))
-            {
-                return null;
-            }
-
-            return (reader.GetDouble(0), reader.GetDouble(1));
+            return ReadFinitePoint(reader);
         }
         catch (OperationCanceledException)
         {
@@ -506,13 +501,14 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
             var index = 0;
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (index >= xs.Length || reader.IsDBNull(0) || reader.IsDBNull(1))
+                if (index >= xs.Length || ReadFinitePoint(reader) is not { } point)
                 {
                     return false;
                 }
 
-                xs[index] = reader.GetDouble(0);
-                ys[index] = reader.GetDouble(1);
+                // Equal-area projections return NaN outside the globe outline without raising a SQL error.
+                xs[index] = point.X;
+                ys[index] = point.Y;
                 index++;
             }
 
@@ -530,6 +526,18 @@ internal sealed partial class PostGisCoordinateTransformService : ICoordinateTra
             Log.PostGisTransformFailed(_logger, fromSrid, toSrid, ex);
             return false;
         }
+    }
+
+    private static (double X, double Y)? ReadFinitePoint(System.Data.Common.DbDataReader reader)
+    {
+        if (reader.IsDBNull(0) || reader.IsDBNull(1))
+        {
+            return null;
+        }
+
+        var x = reader.GetDouble(0);
+        var y = reader.GetDouble(1);
+        return double.IsFinite(x) && double.IsFinite(y) ? (x, y) : null;
     }
 
     private static void AddParameter(System.Data.Common.DbCommand command, string name, object value)

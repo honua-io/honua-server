@@ -106,7 +106,7 @@ internal static class DatumTransformSql
         {
             var wgs84 = SpatialReference.WGS84.Wkid.ToString(CultureInfo.InvariantCulture);
             var source = fromSrid.ToString(CultureInfo.InvariantCulture);
-            var sourceEdges = "ST_Segmentize(f.g, GREATEST(ST_XMax(f.g) - ST_XMin(f.g), ST_YMax(f.g) - ST_YMin(f.g), 1e-9) / 32)";
+            var sourceEdges = "ST_Segmentize(f.g, GREATEST(ST_XMax(f.g) - ST_XMin(f.g), ST_YMax(f.g) - ST_YMin(f.g), 1e-9) / 512)";
             clipped = $"ST_Transform(ST_Segmentize(ST_ClipByBox2D(ST_Transform({sourceEdges}, {wgs84}), a.box), {densify}), {source})";
         }
 
