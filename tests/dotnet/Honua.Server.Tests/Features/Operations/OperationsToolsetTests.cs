@@ -1074,7 +1074,7 @@ public sealed class OperationsToolsetTests
     [UnitTest]
     public async Task LaneD_Executor_WritesAotSafeBody_WithoutRouteOrAbsentOptionalParameters()
     {
-        var handler = new CapturingHandler(HttpStatusCode.OK, "{\"ok\":true}");
+        var handler = new CapturingHandler(HttpStatusCode.OK, "{\"status\":\"RolledBack\"}");
         using var client = new HttpClient(handler);
         var executor = BuildAdminExecutor("admin.metadata.coordinated-releases.rollback", client);
         var request = new OperationRequest
