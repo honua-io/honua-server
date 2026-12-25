@@ -11,7 +11,6 @@ using Honua.FileStorage;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.FileStorage;
 
@@ -21,7 +20,6 @@ public sealed class LocalFileStorageMemoryTests : IDisposable
     private const int StoredFiles = 4_000;
     private const long MaxHeldBytes = 512 * 1024;
     private readonly string _basePath = Path.Join(Path.GetTempPath(), $"honua-local-memory-{Guid.NewGuid():N}");
-    private readonly IUploadProgressStore _progressStore = Substitute.For<IUploadProgressStore>();
 
     [UnitTest]
     public async Task UploadAsync_ManyFiles_HoldsNoMemoryForEachStoredFile()
@@ -176,7 +174,7 @@ public sealed class LocalFileStorageMemoryTests : IDisposable
         => new(
             Options.Create(new LocalStorageOptions { BasePath = _basePath, CreateDirectoryIfNotExists = true }),
             NullLogger<LocalFileStorage>.Instance,
-            _progressStore);
+            new DiscardedUploadProgress());
 
     private static string TileKey(int tile) => $"tiles/layer-1/14/{tile / 100}/{tile % 100}.mvt";
 
@@ -212,7 +210,7 @@ public sealed class LocalFileStorageMemoryTests : IDisposable
                 FileStorageJsonContext.Default.CloudFile));
 
     // Each upload keeps a timer that checks for cancellation until its next tick after the upload has ended.
-    private async Task<long> HeldBytesAfterUploadsEndAsync(long before)
+    private static async Task<long> HeldBytesAfterUploadsEndAsync(long before)
     {
         var timeout = Stopwatch.StartNew();
         var held = LiveBytes() - before;
@@ -225,9 +223,21 @@ public sealed class LocalFileStorageMemoryTests : IDisposable
         return held;
     }
 
-    private long LiveBytes()
+    private static long LiveBytes() => GC.GetTotalMemory(forceFullCollection: true);
+
+    // Keeps nothing, unlike a substitute, which remembers each call that it answers.
+    private sealed class DiscardedUploadProgress : IUploadProgressStore
     {
-        _progressStore.ClearReceivedCalls();
-        return GC.GetTotalMemory(forceFullCollection: true);
+        Task IUploadProgressStore.SetProgressAsync(string uploadId, UploadProgress progress, TimeSpan? ttl, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        Task<bool> IUploadProgressStore.TrySetUnlessEndedAsync(UploadProgress progress, TimeSpan ttl, CancellationToken cancellationToken) => Task.FromResult(true);
+
+        Task<UploadProgress?> IUploadProgressStore.GetProgressAsync(string uploadId, CancellationToken cancellationToken) => Task.FromResult<UploadProgress?>(null);
+
+        Task IUploadProgressStore.DeleteProgressAsync(string uploadId, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        Task<IReadOnlyList<string>> IUploadProgressStore.GetActiveUploadIdsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
+
+        Task<IReadOnlyList<UploadProgress>> IUploadProgressStore.GetActiveUploadsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<UploadProgress>>([]);
     }
 }
