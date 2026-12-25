@@ -50,33 +50,41 @@ public sealed partial class LineDirectionOtherFormatsTests(LineLayerPages pages)
     private static readonly (double X, double Y)[] FirstMultiLinePart = [(21.5, 1), (22.5, 2)];
     private static readonly (double X, double Y)[] SecondMultiLinePart = [(23.5, 3), (24.5, 4)];
 
-    // protects=FeatureServer query outputs, vector tiles and admin exports keep stored line and multi-line vertex order; fails_when=any of these format paths reverses vertices
+    // protects=FeatureServer query outputs and vector tiles keep stored line and multi-line vertex order; fails_when=any of these format paths reverses vertices
     [IntegrationTheory]
-    [InlineData("featureserver-json", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=json", false)]
-    [InlineData("featureserver-geojson", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=geojson", false)]
-    [InlineData("featureserver-pbf", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=pbf", false)]
-    [InlineData("featureserver-fgb", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=fgb", false)]
-    [InlineData("featureserver-geobuf", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=geobuf", false)]
-    [InlineData("featureserver-parquet", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=parquet", false)]
-    [InlineData("featureserver-arrow", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=arrow", false)]
-    [InlineData("mvt", "/tiles/{layer}/0/0/0.mvt", false)]
-    [InlineData("export-csv", "/api/v1/admin/services/{service}/layers/{layer}/export?format=csv", true)]
-    [InlineData("export-geojson", "/api/v1/admin/services/{service}/layers/{layer}/export?format=geojson", true)]
-    [InlineData("export-shapefile", "/api/v1/admin/services/{service}/layers/{layer}/export?format=shapefile", true)]
-    [InlineData("export-gpkg", "/api/v1/admin/services/{service}/layers/{layer}/export?format=gpkg", true)]
-    [InlineData("export-geoparquet", "/api/v1/admin/services/{service}/layers/{layer}/export?format=geoparquet", true)]
+    [InlineData("featureserver-json", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=json")]
+    [InlineData("featureserver-geojson", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=geojson")]
+    [InlineData("featureserver-pbf", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=pbf")]
+    [InlineData("featureserver-fgb", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=fgb")]
+    [InlineData("featureserver-geobuf", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=geobuf")]
+    [InlineData("featureserver-parquet", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=parquet")]
+    [InlineData("featureserver-arrow", "/rest/services/{service}/FeatureServer/{layer}/query?where=1%3D1&outFields=*&f=arrow")]
+    [InlineData("mvt", "/tiles/{layer}/0/0/0.mvt")]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
+    public Task ReadLines_QueryAndTileFormats_KeepTheirStoredVertexOrder(string format, string pathTemplate)
+        => AssertFormatPreservesVertexOrderAsync(pages.Host.Client, format, pathTemplate);
+
+    // protects=admin exports keep stored line and multi-line vertex order; fails_when=any export format reverses vertices
+    [IntegrationTheory]
+    [InlineData("export-csv", "/api/v1/admin/services/{service}/layers/{layer}/export?format=csv")]
+    [InlineData("export-geojson", "/api/v1/admin/services/{service}/layers/{layer}/export?format=geojson")]
+    [InlineData("export-shapefile", "/api/v1/admin/services/{service}/layers/{layer}/export?format=shapefile")]
+    [InlineData("export-gpkg", "/api/v1/admin/services/{service}/layers/{layer}/export?format=gpkg")]
+    [InlineData("export-geoparquet", "/api/v1/admin/services/{service}/layers/{layer}/export?format=geoparquet")]
+    [Operation(Operations.Query)]
     [Endpoint("GET /api/v1/admin/services/{serviceId}/layers/{layerIndex}/export")]
-    public async Task ReadLines_OtherFormats_KeepTheirStoredVertexOrder(string format, string pathTemplate, bool useAdminClient)
+    public Task ReadLines_AdminExportFormats_KeepTheirStoredVertexOrder(string format, string pathTemplate)
+        => AssertFormatPreservesVertexOrderAsync(pages.AdminClient, format, pathTemplate);
+
+    private async Task AssertFormatPreservesVertexOrderAsync(HttpClient client, string format, string pathTemplate)
     {
         await StoreLinesAsync();
 
         var path = pathTemplate
             .Replace("{layer}", $"{WebAppFixture.TestLayerId}", StringComparison.Ordinal)
             .Replace("{service}", WebAppFixture.TestServiceId, StringComparison.Ordinal);
-        var client = useAdminClient ? pages.AdminClient : pages.Host.Client;
         using var response = await client.GetAsync(path);
         var bytes = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(bytes.AsSpan(0, Math.Min(bytes.Length, 600))));

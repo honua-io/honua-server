@@ -123,44 +123,57 @@ public sealed partial class LineDirectionOtherFormatsTests
     private static string[] ParseCsvRow(string row)
     {
         var cells = new List<string>();
-        var current = new StringBuilder();
-        var inQuotes = false;
-        for (var i = 0; i < row.Length; i++)
+        var index = 0;
+        while (index <= row.Length)
         {
-            var ch = row[i];
-            if (inQuotes)
+            var (value, nextIndex) = ReadCsvCell(row, index);
+            cells.Add(value);
+            if (nextIndex > row.Length)
             {
-                if (ch == '"' && i + 1 < row.Length && row[i + 1] == '"')
-                {
-                    current.Append('"');
-                    i++;
-                }
-                else if (ch == '"')
-                {
-                    inQuotes = false;
-                }
-                else
-                {
-                    current.Append(ch);
-                }
+                break;
             }
-            else if (ch == '"')
-            {
-                inQuotes = true;
-            }
-            else if (ch == ',')
-            {
-                cells.Add(current.ToString());
-                current.Clear();
-            }
-            else
-            {
-                current.Append(ch);
-            }
+
+            index = nextIndex;
         }
 
-        cells.Add(current.ToString());
         return cells.ToArray();
+    }
+
+    private static (string Value, int NextIndex) ReadCsvCell(string row, int start)
+    {
+        if (start < row.Length && row[start] == '"')
+        {
+            return ReadQuotedCsvCell(row, start + 1);
+        }
+
+        var comma = row.IndexOf(',', start);
+        return comma < 0
+            ? (row[start..], row.Length + 1)
+            : (row[start..comma], comma + 1);
+    }
+
+    private static (string Value, int NextIndex) ReadQuotedCsvCell(string row, int start)
+    {
+        var builder = new StringBuilder();
+        for (var i = start; i < row.Length; i++)
+        {
+            if (row[i] != '"')
+            {
+                builder.Append(row[i]);
+                continue;
+            }
+
+            if (i + 1 < row.Length && row[i + 1] == '"')
+            {
+                builder.Append('"');
+                i++;
+                continue;
+            }
+
+            return (builder.ToString(), i + 2);
+        }
+
+        return (builder.ToString(), row.Length + 1);
     }
 
     private static List<(double X, double Y)[]> DecodeShapefile(byte[] bytes)

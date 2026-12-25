@@ -8,11 +8,21 @@ namespace Honua.Server.Tests.Features.Protocols;
 
 public sealed partial class LineDirectionOtherFormatsTests
 {
-    private readonly record struct PbfTransform(bool LowerLeft, double ScaleX, double ScaleY, double TranslateX, double TranslateY);
+    private enum PbfOrigin
+    {
+        UpperLeft,
+        LowerLeft
+    }
+
+    private readonly record struct PbfAxisTransform(double Scale, double Translate);
+
+    private readonly record struct PbfTransform(PbfOrigin Origin, PbfAxisTransform X, PbfAxisTransform Y);
+
+    private sealed record PbfQueryContent(PbfTransform? Transform, List<(uint[] Lengths, long[] Coords)> Parts);
 
     private static List<(double X, double Y)[]> DecodeGeoServicesPbf(byte[] bytes)
     {
-        var transform = new PbfTransform(false, 1.0, 1.0, 0.0, 0.0);
+        var transform = new PbfTransform(PbfOrigin.UpperLeft, new PbfAxisTransform(1.0, 0.0), new PbfAxisTransform(1.0, 0.0));
         var rawParts = new List<(uint[] Lengths, long[] Coords)>();
 
         using var root = new CodedInputStream(bytes);
@@ -24,17 +34,22 @@ public sealed partial class LineDirectionOtherFormatsTests
                 continue;
             }
 
-            ReadPbfQueryResult(root.ReadBytes(), ref transform, rawParts);
+            var content = ReadPbfQueryResult(root.ReadBytes());
+            if (content.Transform is { } foundTransform)
+            {
+                transform = foundTransform;
+            }
+
+            rawParts.AddRange(content.Parts);
         }
 
         return DecodePbfParts(transform, rawParts);
     }
 
-    private static void ReadPbfQueryResult(
-        ByteString queryResultBytes,
-        ref PbfTransform transform,
-        List<(uint[] Lengths, long[] Coords)> rawParts)
+    private static PbfQueryContent ReadPbfQueryResult(ByteString queryResultBytes)
     {
+        PbfTransform? transform = null;
+        var parts = new List<(uint[] Lengths, long[] Coords)>();
         using var queryResult = queryResultBytes.CreateCodedInput();
         for (var qTag = queryResult.ReadTag(); qTag != 0; qTag = queryResult.ReadTag())
         {
@@ -55,7 +70,7 @@ public sealed partial class LineDirectionOtherFormatsTests
                     case 15:
                         if (ReadFeatureGeometryMessage(featureResult.ReadBytes(), geometryFieldNumber: 2) is { } geometry)
                         {
-                            rawParts.Add(geometry);
+                            parts.Add(geometry);
                         }
                         break;
                     default:
@@ -64,6 +79,8 @@ public sealed partial class LineDirectionOtherFormatsTests
                 }
             }
         }
+
+        return new PbfQueryContent(transform, parts);
     }
 
     private static List<(double X, double Y)[]> DecodePbfParts(
@@ -83,10 +100,10 @@ public sealed partial class LineDirectionOtherFormatsTests
                 {
                     accX += coords[offset++];
                     accY += coords[offset++];
-                    var x = transform.TranslateX + (accX * transform.ScaleX);
-                    var y = transform.LowerLeft
-                        ? transform.TranslateY + (accY * transform.ScaleY)
-                        : transform.TranslateY - (accY * transform.ScaleY);
+                    var x = transform.X.Translate + (accX * transform.X.Scale);
+                    var y = transform.Origin == PbfOrigin.LowerLeft
+                        ? transform.Y.Translate + (accY * transform.Y.Scale)
+                        : transform.Y.Translate - (accY * transform.Y.Scale);
                     part[i] = (x, y);
                 }
 
@@ -99,7 +116,7 @@ public sealed partial class LineDirectionOtherFormatsTests
 
     private static PbfTransform ReadPbfTransform(ByteString message)
     {
-        var lowerLeft = false;
+        var origin = PbfOrigin.UpperLeft;
         double scaleX = 1.0, scaleY = 1.0, translateX = 0.0, translateY = 0.0;
         using var input = message.CreateCodedInput();
         for (var tag = input.ReadTag(); tag != 0; tag = input.ReadTag())
@@ -107,7 +124,7 @@ public sealed partial class LineDirectionOtherFormatsTests
             switch (WireFormat.GetTagFieldNumber(tag))
             {
                 case 1:
-                    lowerLeft = input.ReadEnum() == 1;
+                    origin = input.ReadEnum() == 1 ? PbfOrigin.LowerLeft : PbfOrigin.UpperLeft;
                     break;
                 case 2:
                     (scaleX, scaleY) = ReadXyDoubles(input.ReadBytes());
@@ -121,7 +138,7 @@ public sealed partial class LineDirectionOtherFormatsTests
             }
         }
 
-        return new PbfTransform(lowerLeft, scaleX, scaleY, translateX, translateY);
+        return new PbfTransform(origin, new PbfAxisTransform(scaleX, translateX), new PbfAxisTransform(scaleY, translateY));
     }
 
     private static (double X, double Y) ReadXyDoubles(ByteString message)
