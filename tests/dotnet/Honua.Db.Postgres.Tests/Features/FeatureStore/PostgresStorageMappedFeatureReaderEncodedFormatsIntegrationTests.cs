@@ -536,6 +536,39 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             .Should().Equal(1L, 1L);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueryStatisticsAsync_PagedGroupsWithoutOrderBy_OrdersDeterministicallyAcrossPages(bool useAttributes)
+    {
+        await _fixture.ExecuteAsync($"""
+            INSERT INTO {_schema}.cities (objectid, name, population) VALUES
+                (3, 'Hilo', 45000), (4, 'Kailua', 40000);
+            UPDATE {_schema}.cities SET attributes =
+                jsonb_build_object('name', name, 'population', population);
+            """);
+        var reader = CreateReader(attributesColumn: useAttributes ? "attributes" : null);
+        var seen = new List<string?>();
+        for (var offset = 0; offset < 4; offset += 2)
+        {
+            var page = await reader.QueryStatisticsAsync(1, new FeatureQuery
+            {
+                GroupByFields = ["name"],
+                OutStatistics = [new StatisticDefinition
+                {
+                    StatisticType = StatisticType.Count,
+                    OnStatisticField = "objectid",
+                    OutStatisticFieldName = "feature_count"
+                }],
+                Limit = 2,
+                Offset = offset
+            }, CancellationToken.None);
+            seen.AddRange(page.Select(row => row["name"]?.ToString()));
+        }
+
+        seen.Should().Equal("Hilo", "Honolulu", "Kahului", "Kailua");
+    }
+
     [Fact]
     public async Task QueryPageAsync_SmallintHint_UsesOrdinaryIndexWithoutNarrowingLiteral()
     {

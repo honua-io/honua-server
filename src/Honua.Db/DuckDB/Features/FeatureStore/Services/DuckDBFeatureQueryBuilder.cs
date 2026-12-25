@@ -338,7 +338,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         }
 
         AppendStatisticsHavingClause(sb, mapping, query, ref paramIndex, parameters);
-        AppendStatisticsOrderByClause(sb, query.OrderBy, query.OutStatistics.Value, query.GroupByFields);
+        AppendStatisticsOrderByClause(sb, query, query.OutStatistics.Value, query.GroupByFields, groupByColumns);
         AppendPagination(sb, query, ref paramIndex, parameters);
 
         return new ParameterizedQuery(sb.ToString(), parameters);
@@ -381,17 +381,23 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
 
     private static void AppendStatisticsOrderByClause(
         StringBuilder sb,
-        System.Collections.Immutable.ImmutableArray<OrderByClause>? orderBy,
+        FeatureQuery query,
         System.Collections.Immutable.ImmutableArray<StatisticDefinition> statistics,
-        System.Collections.Immutable.ImmutableArray<string>? groupByFields)
+        System.Collections.Immutable.ImmutableArray<string>? groupByFields,
+        IReadOnlyList<string> groupByColumns)
     {
-        if (!orderBy.HasValue || orderBy.Value.IsDefaultOrEmpty)
+        if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
         {
+            if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query) && groupByColumns.Count > 0)
+            {
+                sb.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", groupByColumns.Select(static col => $"{col} ASC"))}");
+            }
+
             return;
         }
 
         var terms = new List<string>();
-        foreach (var clause in orderBy.Value)
+        foreach (var clause in query.OrderBy.Value)
         {
             var expression = ResolveStatisticsOrderByExpression(clause.Field, statistics, groupByFields);
             terms.Add($"{expression} {(clause.Ascending ? "ASC" : "DESC")}");

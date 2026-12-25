@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -52,7 +53,7 @@ internal sealed partial class FeatureQueryBuilder
                 AppendHavingClause(sql, query.Having.Value, ref paramIndex, parameters);
             }
 
-            AppendStatisticsOrderByClause(sql, query.OrderBy, statistics, groupByFields);
+            AppendStatisticsOrderByClause(sql, query, statistics, groupByFields);
 
             if (query.Limit.HasValue)
             {
@@ -226,22 +227,37 @@ internal sealed partial class FeatureQueryBuilder
 
     private static void AppendStatisticsOrderByClause(
         StringBuilder sql,
-        ImmutableArray<OrderByClause>? orderBy,
+        FeatureQuery query,
         ImmutableArray<StatisticDefinition> statistics,
         ImmutableArray<string>? groupByFields)
     {
-        if (!orderBy.HasValue || orderBy.Value.IsDefaultOrEmpty)
+        if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
         {
+            if (RelationalFeatureStoreHelpers.RequiresPrimaryKeyPageOrder(query)
+                && groupByFields is { IsDefaultOrEmpty: false } defaultGroups)
+            {
+                AppendDefaultStatisticsOrderByClause(sql, defaultGroups);
+            }
+
             return;
         }
 
         var first = true;
-        foreach (var clause in orderBy.Value)
+        foreach (var clause in query.OrderBy.Value)
         {
             var expression = ResolveStatisticsOrderByExpression(clause.Field, statistics, groupByFields);
             sql.Append(first ? " ORDER BY " : ", ");
             sql.Append(CultureInfo.InvariantCulture, $"{expression} {(clause.Ascending ? "ASC" : "DESC")}");
             first = false;
+        }
+    }
+
+    private static void AppendDefaultStatisticsOrderByClause(StringBuilder sql, ImmutableArray<string> groupByFields)
+    {
+        for (var i = 0; i < groupByFields.Length; i++)
+        {
+            sql.Append(i == 0 ? " ORDER BY " : ", ");
+            sql.Append(CultureInfo.InvariantCulture, $"{GetFieldExpression(groupByFields[i])} ASC");
         }
     }
 
