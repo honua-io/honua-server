@@ -12,12 +12,13 @@ public static class I3sSceneStatisticsBuilder
 
     public static I3sAttributeStatisticsDocument Build(
         SceneDataset scene,
-        I3sAttributeStorageInfo field)
+        I3sAttributeStorageInfo field,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scene);
         ArgumentNullException.ThrowIfNull(field);
 
-        var nodeGeometryCount = CountContentNodes(scene);
+        var nodeGeometryCount = CountContentNodes(scene, cancellationToken);
 
         // The OBJECTID key is the per-node feature key: every addressable node
         // geometry contributes at least one value, so the node-geometry count is
@@ -139,15 +140,7 @@ public static class I3sSceneStatisticsBuilder
         };
     }
 
-    private static long CountContentNodes(SceneDataset scene)
-    {
-        if (!I3sNodeStore.TryBuildNodePages(scene, out var pages))
-        {
-            return 0;
-        }
-
-        long count = pages.Sum(page => page.Nodes.Count(node => node.Mesh is not null));
-
-        return count;
-    }
+    private static long CountContentNodes(SceneDataset scene, CancellationToken cancellationToken)
+        => I3sNodeStore.ReadNodePages(scene, cancellationToken).Pages
+            .Sum(page => (long)page.Nodes.Count(node => node.Mesh is not null));
 }

@@ -135,6 +135,7 @@ vertex counts once for each triangle that uses it, and detail levels count too.
 | Vertices in one scene | 500,000 |
 | Bytes in one scene, both its files and the I3S data built from them | 64 MiB |
 | Tileset nodes in one scene | 4,096 |
+| JSON names, values and brackets in the tilesets of one scene | 2,000,000 |
 
 An extruded building with a square footprint has 36 vertices. Generation splits a polygon
 layer into several tiles when one tile would pass the limit, so up to about 12,000 such

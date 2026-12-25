@@ -8,55 +8,34 @@ using Honua.Scene.Assets;
 
 namespace Honua.Scene;
 
-public static class I3sNodeStore
+internal static class I3sNodeStore
 {
-    public static bool TryBuildNodePages(
-        SceneDataset scene,
-        out IReadOnlyList<I3sNodePageDocument> pages)
-    {
-        pages = [];
-        if (!TryLoadTileset(scene, out var document))
-        {
-            return false;
-        }
-
-        var projected = I3sNodePageProjector.BuildPages(document);
-        if (projected.Count == 0)
-        {
-            return false;
-        }
-
-        pages = projected;
-        return true;
-    }
-
-    public static bool TryLoadTileset(
-        SceneDataset scene,
-        out TilesetDocument document)
+    public static I3sNodePages ReadNodePages(SceneDataset scene, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scene);
-        document = new TilesetDocument();
-
         if (!SceneAssetResolver.TryResolve(scene, scene.TilesetFileName, out var resolved, out _))
         {
-            return false;
+            return I3sNodePages.None;
         }
 
         try
         {
-            var json = new SceneJsonBudget(CancellationToken.None).Admit(SceneJsonBudget.ReadFile(resolved.File.FullName));
-            var parsed = JsonSerializer.Deserialize(json.Span, TilesetJsonContext.Default.TilesetDocument);
-            if (parsed is null)
-            {
-                return false;
-            }
-
-            document = parsed;
-            return true;
+            var json = new SceneJsonBudget(cancellationToken).Admit(SceneJsonBudget.ReadFile(resolved.File.FullName));
+            var tileset = JsonSerializer.Deserialize(json.Span, TilesetJsonContext.Default.TilesetDocument);
+            return tileset is null ? I3sNodePages.None : new I3sNodePages(I3sNodePageProjector.BuildPages(tileset), LimitExceeded: null);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
+        catch (InvalidDataException exception)
         {
-            return false;
+            return new I3sNodePages([], exception.Message);
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return I3sNodePages.None;
         }
     }
+}
+
+internal sealed record I3sNodePages(IReadOnlyList<I3sNodePageDocument> Pages, string? LimitExceeded)
+{
+    public static readonly I3sNodePages None = new([], LimitExceeded: null);
 }

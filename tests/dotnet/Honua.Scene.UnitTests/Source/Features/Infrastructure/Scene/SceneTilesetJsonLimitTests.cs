@@ -1,12 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text;
 using FluentAssertions;
 using Honua.Core.Features.Scene.Domain;
 using Honua.Scene;
 using Honua.Scene.Assets;
 using Honua.TestKit.Attributes;
+using Honua.Tests.Shared;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -17,6 +19,12 @@ public sealed class SceneTilesetJsonLimitTests : IDisposable
     private const long Mebibyte = 1024 * 1024;
     private const string TokenLimit = "The JSON of a scene can hold at most 2,000,000 names, values and brackets.";
 
+    private const int CityTiles = 200_000;
+    private const string RootRegion = "\"boundingVolume\":{\"region\":[-2.2,0.6,-2.1,0.7,-5,120]}";
+
+    private static readonly TilesetVerticalRange RootRange = new(-5, 120);
+
+    private readonly RecordingLogger<TilesetVerticalRange> _logger = new();
     private readonly string _root = Directory.CreateTempSubdirectory("honua-tileset-json-").FullName;
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
@@ -61,19 +69,59 @@ public sealed class SceneTilesetJsonLimitTests : IDisposable
     }
 
     [UnitTest]
-    public async Task TryReadAsync_TilesetOverTheJsonLimit_HasNoRange()
+    public async Task TryReadAsync_CityOf200000Tiles_ReadsTheRootRegion()
     {
-        WriteTilesetWithChildren(SceneJsonBudget.MaxTokens / 2);
+        WriteCityTileset($"{RootRegion},{Children(CityTiles)}");
 
-        (await TilesetVerticalRange.TryReadAsync(Scene, CancellationToken.None)).Should().BeNull();
+        (await ReadRangeAsync()).Should().Be(RootRange);
     }
 
     [UnitTest]
-    public async Task TryReadAsync_TilesetOfALargeCity_ReadsTheRootRegion()
+    public async Task TryReadAsync_ChildrenBeforeTheRootRegion_ReadsTheRootRegion()
     {
-        WriteTilesetWithChildren(100_000);
+        WriteCityTileset($"{Children(CityTiles)},{RootRegion}");
 
-        (await TilesetVerticalRange.TryReadAsync(Scene, CancellationToken.None)).Should().Be(new TilesetVerticalRange(-5, 120));
+        (await ReadRangeAsync()).Should().Be(RootRange);
+    }
+
+    [UnitTest]
+    public async Task TryReadAsync_ValueLongerThanOneBlock_ReadsTheRootRegion()
+    {
+        WriteTileset("\uFEFF" + $$$"""{"extras":"{{{new string('x', 300_000)}}}","root":{{{{RootRegion}}}}}""");
+
+        (await ReadRangeAsync()).Should().Be(RootRange);
+    }
+
+    [UnitTest]
+    public async Task TryReadAsync_ValueOverTheLimit_HasNoRangeAndLogsTheLimit()
+    {
+        WriteTileset($$$"""{"extras":"{{{new string('x', TilesetVerticalRange.MaxTokenBytes)}}}","root":{{{{RootRegion}}}}}""");
+
+        (await ReadRangeAsync()).Should().BeNull();
+        _logger.Messages.Should().ContainSingle().Which.Should().Contain("scene-1").And.Contain("at most 1 MiB");
+    }
+
+    [UnitTest]
+    public async Task TryReadAsync_FileOverTheLimit_HasNoRangeAndLogsTheLimit()
+    {
+        WriteTileset($$$"""{"root":{{{{RootRegion}}}}}""");
+        using (var file = File.OpenWrite(TilesetPath))
+        {
+            file.SetLength(TilesetVerticalRange.MaxFileBytes + 1);
+        }
+
+        (await ReadRangeAsync()).Should().BeNull();
+        _logger.Messages.Should().ContainSingle().Which.Should().Contain("scene-1").And.Contain("at most 128 MiB");
+    }
+
+    [UnitTest]
+    public async Task TryReadAsync_Cancelled_Stops()
+    {
+        WriteTileset($$$"""{"root":{{{{RootRegion}}}}}""");
+
+        var act = () => TilesetVerticalRange.TryReadAsync(Scene, _logger, new CancellationToken(canceled: true));
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
     [UnitTheory]
@@ -81,24 +129,36 @@ public sealed class SceneTilesetJsonLimitTests : IDisposable
     [InlineData("""{"root":{"boundingVolume":{"region":[0,0,1,1]}}}""")]
     [InlineData("""{"root":{"boundingVolume":{"box":[0,0,0,1,0,0,0,1,0,0,0,1]}}}""")]
     [InlineData("""{"root":{"boundingVolume":{"region":"none"}}}""")]
+    [InlineData("""{"root":{"children":[{"boundingVolume":{"region":[0,0,1,1,2,9]}}]},"boundingVolume":{"region":[0,0,1,1,2,9]}}""")]
+    [InlineData("""{"asset":{"root":{"boundingVolume":{"region":[0,0,1,1,2,9]}}}}""")]
     [InlineData("[]")]
     [InlineData("{")]
     public async Task TryReadAsync_NoUsableRegion_HasNoRange(string tileset)
     {
         WriteTileset(tileset);
 
-        (await TilesetVerticalRange.TryReadAsync(Scene, CancellationToken.None)).Should().BeNull();
+        (await ReadRangeAsync()).Should().BeNull();
     }
 
     [UnitTest]
-    public void TryBuildNodePages_TilesetOverTheJsonLimit_IsRefusedBeforeItIsParsed()
+    public void ReadNodePages_TilesetOverTheJsonLimit_IsRefusedBeforeItIsParsed()
     {
         WriteTilesetWithChildren(SceneJsonBudget.MaxTokens / 2);
         var before = GC.GetAllocatedBytesForCurrentThread();
 
-        I3sNodeStore.TryBuildNodePages(Scene, out _).Should().BeFalse();
+        I3sNodeStore.ReadNodePages(Scene, CancellationToken.None).Should().Be(new I3sNodePages([], TokenLimit));
 
         (GC.GetAllocatedBytesForCurrentThread() - before).Should().BeLessThan(10 * Mebibyte);
+    }
+
+    [UnitTest]
+    public void ReadNodePages_Cancelled_Stops()
+    {
+        WriteTilesetWithChildren(10_000);
+
+        var act = () => I3sNodeStore.ReadNodePages(Scene, new CancellationToken(canceled: true));
+
+        act.Should().Throw<OperationCanceledException>();
     }
 
     [UnitTest]
@@ -115,7 +175,19 @@ public sealed class SceneTilesetJsonLimitTests : IDisposable
 
     private SceneDataset Scene => new() { Id = "scene-1", Name = "Scene 1", AssetRoot = _root, TilesetFileName = "tileset.json" };
 
-    private void WriteTileset(string json) => File.WriteAllText(Path.Join(_root, "tileset.json"), json);
+    private string TilesetPath => Path.Join(_root, "tileset.json");
+
+    private Task<TilesetVerticalRange?> ReadRangeAsync()
+        => TilesetVerticalRange.TryReadAsync(Scene, _logger, CancellationToken.None);
+
+    private void WriteTileset(string json) => File.WriteAllText(TilesetPath, json);
+
+    private void WriteCityTileset(string rootMembers)
+        => WriteTileset($$$"""{"asset":{"version":"1.1"},"geometricError":500,"root":{"geometricError":100,"refine":"REPLACE",{{{rootMembers}}}}}""");
+
+    private static string Children(int tiles)
+        => "\"children\":[" + string.Join(',', Enumerable.Range(0, tiles).Select(tile => string.Create(CultureInfo.InvariantCulture,
+            $$$"""{"boundingVolume":{"box":[{{{tile * 0.75}}},{{{tile * 0.5}}},21.5,48.25,0,0,0,51.75,0,0,0,21.5]},"geometricError":0,"content":{"uri":"tiles/{{{tile}}}.glb"}}"""))) + "]";
 
     private void WriteTilesetWithChildren(int children)
         => WriteTileset("""{"asset":{"version":"1.1"},"root":{"boundingVolume":{"region":[-2.2,0.6,-2.1,0.7,-5,120]},"children":["""
