@@ -186,7 +186,7 @@ if [[ "${AFFECTED_TESTS}" == "1" ]]; then
         -p:UseSharedCompilation=false "-maxCpuCount:${stage0_cpu}" -nodeReuse:false)
 fi
 
-# Stage 0 runs the PR Gate's Format and Fast-and-architecture checks plus the
+# Stage 0 runs the PR Gate's format, architecture and governance checks plus the
 # affected units; component/integration shards are opt-in. Positive CI-only
 # evidence then continues to the existing governance fast path.
 scope_output="$(scripts/ci/classify-pre-pr-changes.sh "${BASE_REF}" HEAD 2>/dev/null || echo UNKNOWN)"

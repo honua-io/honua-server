@@ -15,7 +15,6 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 DEFINITION = gate.GateDefinition(ROOT)
-ALL_GROUPS = ('architecture', 'unit-fast', 'server-fast', 'server-governance')
 
 
 def parity_errors(definition, checks=gate.CHECKS):
@@ -28,7 +27,7 @@ def parity_errors(definition, checks=gate.CHECKS):
 class RecordingRunner:
     """Accepts every step and answers the selection steps like the workflow does."""
 
-    def __init__(self, workspace, groups=ALL_GROUPS, docs_only='false', format_mode='affected'):
+    def __init__(self, workspace, groups=gate.LOCAL_GROUPS, docs_only='false', format_mode='affected'):
         self.definition = copy.deepcopy(DEFINITION)
         self.workspace = workspace
         self.environment = {'DOTNET_PROCESSOR_COUNT': '2'}
@@ -37,7 +36,7 @@ class RecordingRunner:
         self.context = {'steps.docs-only.outputs.docs_only': docs_only,
                         'steps.format-scope.outputs.mode': format_mode}
         self.context |= {f'steps.fast-selection.outputs.{group}': str(group in groups).lower()
-                         for group in ALL_GROUPS}
+                         for group in gate.LOCAL_GROUPS}
 
     def run(self, key):
         self.ran.append(key)
@@ -125,12 +124,11 @@ class ExecutionTests(unittest.TestCase):
         self.assertLessEqual({gate.DOCS_ONLY, *gate.UNCONDITIONAL}, set(runner.ran))
         self.assertFalse(set(runner.ran) & {gate.FORMAT, *gate.CONTRACTS, *gate.TESTS})
 
-    def test_unselected_fast_groups_are_left_out(self):
-        ran = self.execute(groups=('architecture', 'server-governance'), format_mode='skip').ran
+    def test_unselected_group_and_format_are_left_out(self):
+        ran = self.execute(groups=('architecture',), format_mode='skip').ran
         self.assertNotIn(gate.FORMAT, ran)
-        self.assertNotIn(('lean-gate', 'Run .NET Tests (Server Fast Tier)'), ran)
-        self.assertNotIn(('lean-gate', 'Run .NET Tests (Isolated Unit Fast Tier)'), ran)
-        self.assertIn(('lean-gate', 'Run .NET Tests (Server Governance/Drift)'), ran)
+        self.assertNotIn(('lean-gate', 'Run .NET Tests (Server Governance/Drift)'), ran)
+        self.assertIn(('lean-gate', 'Run .NET Tests (Architecture)'), ran)
 
     def test_failed_check_is_reported_with_its_output(self):
         with tempfile.TemporaryDirectory() as directory:

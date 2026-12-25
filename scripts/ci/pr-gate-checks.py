@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the PR Gate's Format and Fast-and-architecture checks on the local change.
+"""Run the PR Gate's format, architecture and governance checks on the local change.
 
 The commands come from the workflow and its composite actions. This file only
 says which steps run, in which order, and which steps stay in the PR Gate.
@@ -49,22 +49,25 @@ CONTRACTS = (
     ('lean-gate', 'OpenAPI <-> EndpointRegistry drift'),
 )
 TESTS = (
-    ('lean-gate', 'Run .NET Tests (Server Fast Tier)'),
     ('lean-gate', 'Run .NET Tests (Architecture)'),
     ('lean-gate', 'Run .NET Tests (Server Governance/Drift)'),
-    ('lean-gate', 'Run .NET Tests (Isolated Unit Fast Tier)'),
     ('lean-gate', 'Run .NET Tests (Architecture Source)'),
     ('lean-gate', 'Run .NET Tests (MCP Registry/Taxonomy Drift)'),
 )
-MATRIX_ROWS = tuple((MATRIX_SOURCE, row) for row in (
-    'Format', 'architecture', 'unit-fast', 'server-fast', 'server-governance'))
+LOCAL_GROUPS = ('architecture', 'server-governance')
+MATRIX_ROWS = tuple((MATRIX_SOURCE, row) for row in ('Format', *LOCAL_GROUPS))
 CHECKS = (*MATRIX_ROWS, DOCS_ONLY, FAST_SELECTION, FORMAT_SCOPE, FORMAT, RESTORE, BUILD, REGENERATE,
           OPERATION_JOIN, *UNCONDITIONAL, *CONTRACTS, *TESTS)
 
 ANALYZERS = 'the analyzer partitions stay in the PR Gate'
 HOSTED_JOB = 'prepares or admits a hosted job; checks nothing in the change'
 ONE_BUILD = 'one local build covers the test roots of every selected group'
+FAST_SUITES = 'whole Fast suites take minutes for every change; the affected unit projects run instead'
 DELIBERATE_DIFFERENCES = {
+    (MATRIX_SOURCE, 'unit-fast'): FAST_SUITES,
+    (MATRIX_SOURCE, 'server-fast'): FAST_SUITES,
+    ('lean-gate', 'Run .NET Tests (Server Fast Tier)'): FAST_SUITES,
+    ('lean-gate', 'Run .NET Tests (Isolated Unit Fast Tier)'): FAST_SUITES,
     (MATRIX_SOURCE, 'Analyzers'): ANALYZERS,
     (MATRIX_SOURCE, 'Analyzers (tests)'): ANALYZERS,
     (MATRIX_SOURCE, 'Analyzers (server tests)'): ANALYZERS,
@@ -327,9 +330,8 @@ class PrePrRun:
             return True
         if not self.runner.run(FAST_SELECTION) or not self.runner.run(FORMAT_SCOPE):
             return False
-        prefix = 'steps.fast-selection.outputs.'
-        self.groups = [name.removeprefix(prefix) for name, value in context.items()
-                       if name.startswith(prefix) and value != 'false']
+        self.groups = [group for group in LOCAL_GROUPS
+                       if context[f'steps.fast-selection.outputs.{group}'] != 'false']
         self.formats = context['steps.format-scope.outputs.mode'] != 'skip'
         return True
 
