@@ -424,11 +424,9 @@ internal sealed partial class ODataStreamingQueryHandler(
                 Format = format,
                 Count = countValue
             };
-            var effectiveFilter = ODataKeysetPaging.ApplyCursor(
-                deltaSince.HasValue
-                    ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaDefinition.UpperBoundTimestamp)
-                    : filter,
-                pageCursor.AfterObjectId);
+            var effectiveFilter = deltaSince.HasValue
+                ? ODataDeltaService.BuildDeltaFilter(filter, deltaSince.Value, deltaDefinition.UpperBoundTimestamp)
+                : filter;
 
             var requestActivity = Activity.Current;
             requestActivity?.SetTag(HonuaTelemetry.Tags.Protocol, HonuaTelemetry.Protocols.OData);
@@ -496,6 +494,8 @@ internal sealed partial class ODataStreamingQueryHandler(
             {
                 return ODataUtilityService.CreateODataError(context, "InvalidQuery", queryError);
             }
+
+            featureQuery = featureQuery with { AfterFeatureId = pageCursor.AfterObjectId };
 
             // Determine if we should use streaming. Base the decision on the originally
             // requested $top, not the server page-size-clamped pagination.Limit:

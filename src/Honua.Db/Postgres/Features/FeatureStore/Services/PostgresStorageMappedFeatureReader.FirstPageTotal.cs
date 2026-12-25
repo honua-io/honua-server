@@ -108,7 +108,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         IsLineOrPolygonSource() && _layerDiscriminatorColumn is null && CanUseScopedSpatialPlan(query) &&
         query.Limit is > 0 and <= MaxAutomaticSerialCountLimit && query.StatementBudget is null &&
         string.IsNullOrWhiteSpace(query.Where) && query.TextSearch is null && query.TemporalFilter is null &&
-        query.ObjectIds is null && query.TopFilter is null && HasDefaultPlannerOrder(query) &&
+        query.ObjectIds is null && query.AfterFeatureId is null && query.TopFilter is null && HasDefaultPlannerOrder(query) &&
         IsSharedSpatialPredicate(query, expression) && IsAdmissionSaturated() && !IsKnownOverBudget(null);
 
     private static bool IsSharedSpatialPredicate(FeatureQuery query, FilterExpression expression) => expression switch
